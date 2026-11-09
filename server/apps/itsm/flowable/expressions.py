@@ -28,15 +28,9 @@ def _expr(node: dict[str, Any]) -> str:
     if op in _OPS:
         return f"{field} {_OPS[op]} {_literal(value)}"
     if op == "in":
-        items = value if isinstance(value, list) else []
-        if not items:
-            return "false"
-        return "(" + " || ".join(f"{field} == {_literal(item)}" for item in items) + ")"
+        return "(" + " || ".join(f"{field} == {_literal(item)}" for item in value or []) + ")"
     if op == "not_in":
-        items = value if isinstance(value, list) else []
-        if not items:
-            return "true"
-        return "(" + " && ".join(f"{field} != {_literal(item)}" for item in items) + ")"
+        return "(" + " && ".join(f"{field} != {_literal(item)}" for item in value or []) + ")"
     if op == "contains":
         return f"{field}.contains({_literal(value)})"
     if op == "is_empty":

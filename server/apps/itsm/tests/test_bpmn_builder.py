@@ -17,7 +17,7 @@ APPENDIX_B = {
             "field_perm": {"priority": "editable", "*": "readonly"},
         },
         {"id": "gw_1", "type": "exclusive"},
-        {"id": "auto_1", "type": "auto", "name": "记录申请", "auto": {"kind": "table", "table_key": "requests"}},
+        {"id": "auto_1", "type": "auto", "name": "初始化主机", "auto": {"kind": "job"}},
         {"id": "handle_1", "type": "handle", "name": "运维处理", "assignee": {"source": "handler_group", "value": 3}, "fallback": "admin"},
         {"id": "end", "type": "end"},
     ],
@@ -41,6 +41,6 @@ def test_appendix_b_contains_flowable_mapping():
     assert "nrOfCompletedInstances &gt;= 1" in xml or "nrOfCompletedInstances >= 1" in xml
     assert "out_approve_1_result == 'approve'" in xml
     assert 'topic="itsm.auto"' in xml or "itsm.auto" in xml
-    assert "getVariable('initiator')" in xml
+    assert "${initiator}" in xml
     Path("/tmp/itsm-appendix-b.bpmn").write_text(xml, encoding="utf-8")
     json.dumps(APPENDIX_B)
