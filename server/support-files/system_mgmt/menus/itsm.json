@@ -1,7 +1,7 @@
 {
-  "client_id": "itsp",
-  "name": "IT SERVICE PORTAL",
-  "url": "/itsp/portal",
+  "client_id": "itsm",
+  "name": "ITSM",
+  "url": "/itsm/portal",
   "icon": "itsm",
   "tags": [
     "tag.itsm_portal",
@@ -9,7 +9,7 @@
     "tag.itsm_workflow",
     "tag.itsm_form"
   ],
-  "description": "app.itsp",
+  "description": "app.itsm",
   "menus": [
     {
       "name": "Portal",
@@ -57,7 +57,6 @@
             "View",
             "Add",
             "Edit",
-            "Draft",
             "Delete",
             "Publish"
           ]
@@ -177,6 +176,26 @@
           ]
         },
         {
+          "id": "biz_object",
+          "name": "Business Object",
+          "operation": [
+            "View",
+            "Add",
+            "Edit",
+            "Delete"
+          ]
+        },
+        {
+          "id": "chat",
+          "name": "Chat",
+          "operation": [
+            "View",
+            "Add",
+            "Edit",
+            "Delete"
+          ]
+        },
+        {
           "id": "ai",
           "name": "AI",
           "operation": [
@@ -221,7 +240,7 @@
   "roles": [
     {
       "name": "admin",
-      "role_name": "itsp--admin",
+      "role_name": "itsm--admin",
       "menus": [
         "portal-View",
         "ticket-View",
@@ -234,7 +253,6 @@
         "workflow-View",
         "workflow-Add",
         "workflow-Edit",
-        "workflow-Draft",
         "workflow-Delete",
         "workflow-Publish",
         "form-View",
@@ -276,6 +294,14 @@
         "handover-Add",
         "handover-Edit",
         "handover-Delete",
+        "biz_object-View",
+        "biz_object-Add",
+        "biz_object-Edit",
+        "biz_object-Delete",
+        "chat-View",
+        "chat-Add",
+        "chat-Edit",
+        "chat-Delete",
         "ai-View",
         "ai-Add",
         "ai-Edit",
@@ -289,8 +315,82 @@
       ]
     },
     {
+      "name": "manager",
+      "role_name": "itsm--manager",
+      "menus": [
+        "portal-View",
+        "ticket-View",
+        "ticket-Add",
+        "ticket-Operate",
+        "ticket-Export",
+        "ticket-Delete",
+        "ticket_center_setting-View",
+        "ticket_center_setting-Edit",
+        "workflow-View",
+        "workflow-Add",
+        "workflow-Edit",
+        "workflow-Delete",
+        "workflow-Publish",
+        "form-View",
+        "form-Add",
+        "form-Edit",
+        "form-Delete",
+        "form-Publish",
+        "data-View",
+        "data-Add",
+        "data-Edit",
+        "data-Delete",
+        "rule-View",
+        "rule-Add",
+        "rule-Edit",
+        "rule-Delete",
+        "status_stage-View",
+        "status_stage-Edit",
+        "knowledge-View",
+        "knowledge-Add",
+        "knowledge-Edit",
+        "knowledge-Delete",
+        "duty-View",
+        "duty-Add",
+        "duty-Edit",
+        "duty-Delete",
+        "change-View",
+        "change-Add",
+        "change-Edit",
+        "change-Delete",
+        "survey-View",
+        "survey-Add",
+        "survey-Edit",
+        "survey-Delete",
+        "print-View",
+        "print-Add",
+        "print-Edit",
+        "print-Delete",
+        "handover-View",
+        "handover-Add",
+        "handover-Edit",
+        "handover-Delete",
+        "biz_object-View",
+        "biz_object-Add",
+        "biz_object-Edit",
+        "biz_object-Delete",
+        "chat-View",
+        "chat-Add",
+        "chat-Edit",
+        "chat-Delete",
+        "ai-View",
+        "ai-Add",
+        "ai-Edit",
+        "ai-Delete",
+        "org-View",
+        "org-Edit",
+        "notify-View",
+        "notify-Edit"
+      ]
+    },
+    {
       "name": "handler",
-      "role_name": "itsp--handler",
+      "role_name": "itsm--handler",
       "menus": [
         "ticket-View",
         "ticket-Operate",
@@ -299,23 +399,11 @@
     },
     {
       "name": "user",
-      "role_name": "itsp--user",
+      "role_name": "itsm--user",
       "menus": [
         "portal-View",
         "ticket-View",
         "ticket-Add"
-      ]
-    },
-    {
-      "name": "designer",
-      "role_name": "itsp--designer",
-      "menus": [
-        "workflow-View",
-        "workflow-Add",
-        "workflow-Draft",
-        "form-View",
-        "form-Add",
-        "form-Edit"
       ]
     }
   ]
