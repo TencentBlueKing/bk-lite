@@ -7,11 +7,11 @@ class ExpressionError(ValueError):
     pass
 
 
-def match_when(when: dict[str, Any] | None, data: dict[str, Any], *, strict=True) -> bool:
+def match_when(when: dict[str, Any] | None, data: dict[str, Any]) -> bool:
     if not when:
         return True
     if "logic" in when:
-        items = [match_when(item, data, strict=strict) for item in when.get("items") or []]
+        items = [match_when(item, data) for item in when.get("items") or []]
         return all(items) if when.get("logic") == "and" else any(items)
     actual = _value_at(data, str(when.get("field") or ""))
     op = when.get("op")
@@ -21,46 +21,24 @@ def match_when(when: dict[str, Any] | None, data: dict[str, Any], *, strict=True
     if op == "!=":
         return actual != expected
     if op == ">":
-        return _ordered(actual, expected, lambda left, right: left > right)
+        return actual is not None and actual > expected
     if op == ">=":
-        return _ordered(actual, expected, lambda left, right: left >= right)
+        return actual is not None and actual >= expected
     if op == "<":
-        return _ordered(actual, expected, lambda left, right: left < right)
+        return actual is not None and actual < expected
     if op == "<=":
-        return _ordered(actual, expected, lambda left, right: left <= right)
+        return actual is not None and actual <= expected
     if op == "in":
-        expected_list = expected or []
-        if isinstance(actual, list):
-            return any(_contains(expected_list, item, strict) for item in actual)
-        return _contains(expected_list, actual, strict)
+        return actual in (expected or [])
     if op == "not_in":
-        return not _contains(expected or [], actual, strict)
+        return actual not in (expected or [])
     if op == "contains":
-        return _contains(actual, expected, strict)
+        return expected in actual if actual is not None else False
     if op == "is_empty":
         return actual in (None, "", [], {})
     if op == "not_empty":
         return actual not in (None, "", [], {})
     return False
-
-
-def _contains(collection, value, strict):
-    if strict:
-        return value in collection if collection is not None else False
-    if isinstance(collection, list):
-        return value in collection
-    if isinstance(collection, (str, dict)) and isinstance(value, str):
-        return value in collection
-    return False
-
-
-def _ordered(actual: Any, expected: Any, compare) -> bool:
-    if actual is None or expected is None:
-        return False
-    try:
-        return bool(compare(actual, expected))
-    except TypeError:
-        return False
 
 
 def _value_at(data: dict[str, Any], field: str) -> Any:
