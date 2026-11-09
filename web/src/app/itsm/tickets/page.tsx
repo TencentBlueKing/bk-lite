@@ -1,7 +1,18 @@
-import { TicketWorkbench } from '../components/ticket-workbench';
+'use client';
 
-export default async function TicketsPage({ searchParams }: { searchParams: Promise<{ tab?: string; restore?: string }> }) {
-  const { tab, restore } = await searchParams;
-  const initialTab = ['all', 'mine', 'created', 'following', 'history'].includes(tab || '') ? tab : 'all';
-  return <TicketWorkbench key={initialTab} initialTab={initialTab} restoreView={restore === '1'} />;
+import CustomTable from '@/components/custom-table';
+
+const rows = [{ id: 1, title: '示例工单', status: '新' }];
+
+export default function TicketsPage() {
+  return (
+    <CustomTable
+      rowKey="id"
+      dataSource={rows}
+      columns={[
+        { title: '标题', dataIndex: 'title', key: 'title' },
+        { title: '状态', dataIndex: 'status', key: 'status' },
+      ]}
+    />
+  );
 }

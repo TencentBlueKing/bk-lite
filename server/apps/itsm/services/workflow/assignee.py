@@ -36,8 +36,6 @@ class AssigneeResolver:
     def _from_source(self, kind: str | None, value: Any, ticket_ctx: dict[str, Any]) -> list[str]:
         if kind in {"user", "users"}:
             return list(value or [])
-        if kind == "service_group":
-            return ticket_ctx.get("service_assignees", [])
         if kind == "handler_group":
             group = self.groups.get(int(value), {})
             return list(group.get("members") or [])
@@ -54,7 +52,7 @@ class AssigneeResolver:
             return list(ticket_ctx.get("initiator_leader") or [])
         if name.startswith("form."):
             raw = (ticket_ctx.get("form") or {}).get(name.split(".", 1)[1])
-            return [raw] if isinstance(raw, str) and raw else list(raw or [])
+            return list(raw or [])
         if name.startswith("node."):
             return list((ticket_ctx.get("node_assignees") or {}).get(name.split(".", 1)[1]) or [])
         return []
