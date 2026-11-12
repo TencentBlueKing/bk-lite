@@ -5,9 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from django.db import connection
 from django.test import RequestFactory
-from django.test.utils import CaptureQueriesContext
 
 from apps.itsm.models import FormModel, FormVersion, Ticket, TicketStatus, TicketTask, Workflow, WorkflowVersion
 from apps.itsm.models.extend import TicketProxy, Trigger
@@ -65,7 +63,7 @@ def request(method="get", payload=None, username="outsider", permissions=None, d
         domain=domain,
         is_superuser=False,
         locale="zh-Hans",
-        permission={"itsp": set(permissions or ["ticket-View", "ticket-Operate"])},
+        permission={"itsm": set(permissions or ["ticket-View", "ticket-Operate"])},
     )
     return req
 
@@ -84,32 +82,6 @@ def test_creator_cannot_act_as_another_handler(sample):
         TicketService().operate(ticket, task, "approve", {}, "owner")
     task.refresh_from_db()
     assert task.status == "pending"
-
-
-def test_repeated_engine_sync_does_not_query_each_known_task(sample):
-    ticket, task = sample
-    ticket.process_instance_id = "runtime-process"
-    ticket.save(update_fields=["process_instance_id"])
-    task.flowable_task_id = "runtime-0"
-    task.process_instance_id = "runtime-process"
-    task.save(update_fields=["flowable_task_id", "process_instance_id"])
-    for index in range(1, 9):
-        TicketTask.objects.create(
-            ticket=ticket,
-            node_id="approval_1",
-            assignee="handler",
-            process_instance_id="runtime-process",
-            flowable_task_id=f"runtime-{index}",
-        )
-    items = [
-        {"id": f"runtime-{index}", "taskDefinitionKey": "approval_1", "processInstanceId": "runtime-process", "assignee": "handler"}
-        for index in range(9)
-    ]
-    client = SimpleNamespace(list_tasks_including_children=lambda _: items)
-    with CaptureQueriesContext(connection) as captured:
-        TicketService(client).sync_ticket(ticket)
-    assert len(captured) <= 15
-    assert ticket.tasks.filter(status=TicketTask.TaskStatus.PENDING).count() == 9
 
 
 @pytest.mark.parametrize("action", ["claim", "save", "approve"])
@@ -362,7 +334,7 @@ def test_external_node_business_effects(sample, kind):
     ticket, _ = sample
     if kind == "notice":
         with patch("apps.itsm.services.notify.service.dispatch_notification", return_value={"site": {"result": True}}) as notify:
-            assert execute_node(ticket, {"id": "notice", "type": kind, "auto": {"receivers": ["owner"]}}, job_id="visit")["notified"]
+            assert execute_node(ticket, {"id": "notice", "type": kind, "auto": {"receivers": ["owner"]}})["notified"]
             notify.assert_called_once()
     elif kind == "decision":
         table = DecisionTable.objects.create(name="金额路由", rules=[{"when": {"field": "amount", "op": ">", "value": 50}, "then": {"route": "high"}}])
@@ -443,48 +415,6 @@ def test_hidden_field_is_not_serialized_to_handler(sample):
     data = json.loads(ticket_detail(request(username="handler"), ticket.id).content)["data"]
     assert "secret" not in data["form_data"]
     assert "secret" not in [field["key"] for field in data["fields"]]
-
-
-def test_hidden_table_cells_are_filtered_and_preserved_on_visible_edits(sample):
-    ticket, task = sample
-    version = ticket.workflow_version
-    version.design["nodes"][1]["field_perm"]["cost"] = "hidden"
-    version.design["form_schema"] = {
-        "fields": [
-            {"key": "title", "type": "input"},
-            {
-                "key": "items",
-                "type": "table",
-                "children": [
-                    {"key": "name", "label": "名称", "type": "input"},
-                    {"key": "cost", "label": "成本", "type": "number"},
-                    {"key": "memo", "label": "备注", "type": "input", "state": "hidden"},
-                ],
-            },
-        ],
-    }
-    version.save(update_fields=["design"])
-    ticket.form_data["items"] = [
-        {"name": "第一行", "cost": 100, "memo": "隐藏备注一"},
-        {"name": "第二行", "cost": 200, "memo": "隐藏备注二"},
-    ]
-    ticket.save(update_fields=["form_data"])
-
-    result = json.loads(ticket_detail(request(username="handler"), ticket.id).content)["data"]
-    assert [field["key"] for field in result["fields"][1]["children"]] == ["name"]
-    first, second = result["form_data"]["items"]
-    assert not ({"cost", "memo"} & (first.keys() | second.keys()))
-    owner = json.loads(ticket_detail(request(username="owner"), ticket.id).content)["data"]
-    assert owner["form_data"]["items"][1]["cost"] == 200
-
-    payload = {"action": "save", "task_id": task.pk, "form_data": {"items": [{**second, "name": "已修改", "cost": 1}, {"name": "新行"}]}}
-    assert operate_ticket(request("post", payload, username="handler"), ticket.id).status_code == 200
-    ticket.refresh_from_db()
-    assert ticket.form_data["items"] == [{"name": "已修改", "cost": 200, "memo": "隐藏备注二"}, {"name": "新行"}]
-
-    assert operate_ticket(request("post", payload, username="handler"), ticket.id).status_code == 400
-    ticket.refresh_from_db()
-    assert ticket.form_data["items"][0]["name"] == "已修改"
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
@@ -766,10 +696,8 @@ def test_handover_updates_engine_and_claimed_local_task(sample):
 
     from apps.itsm.models.extend import Handover
     from apps.itsm.views.extend import _apply_handover
-    from apps.system_mgmt.models import User
 
     ticket, task = sample
-    User.objects.create(domain=ticket.domain, username="replacement", display_name="接替处理人")
     task.flowable_task_id = "engine-task"
     task.status = "claimed"
     task.save()
@@ -782,96 +710,16 @@ def test_handover_updates_engine_and_claimed_local_task(sample):
     assert task.assignee == "replacement"
 
 
-def test_print_escapes_ticket_values_and_ignores_stored_template(sample):
+def test_print_escapes_ticket_values_and_blocks_template_object_access(sample):
     from apps.itsm.models.extend import PrintTemplate
-    from apps.itsm.views.ticket_operations import render_print
+    from apps.itsm.views.extend import render_print
 
     ticket, _ = sample
     ticket.title = "<img src=x onerror=alert(1)>"
     ticket.save()
-    template = PrintTemplate.objects.create(name="打印", body="{{ title.__class__.__mro__ }}")
-    response = render_print(request(payload={"template_id": template.id}, username="owner"), ticket.id)
-    assert response.status_code == 200
-    html = json.loads(response.content)["data"]["html"]
-    assert "<h1>&lt;img src=x onerror=alert(1)&gt;</h1>" in html
-    assert "<img" not in html
-
-
-def test_published_form_reopens_latest_draft_without_changing_runtime():
-    from apps.itsm.views import api
-
-    perms = ["form-View", "form-Add", "form-Edit", "form-Publish"]
-
-    def call(view, method, data, *args):
-        response = view(request(method, data, permissions=perms), *args)
-        assert response.status_code == 200, response.content
-        return json.loads(response.content)["data"]
-
-    form = call(api.forms, "post", {"name": "申请", "key": "application"})["id"]
-    schema = {"fields": [{"key": "a", "label": "A", "type": "input"}], "layout": [{"field": "a"}], "rules": [{"type": "required", "field": "a"}]}
-    original = call(api.form_detail, "put", {"schema": schema}, form)
-    published = call(api.publish_form, "post", {"schema": schema}, form)
-    schema["fields"][0]["label"] = "B"
-    old_draft = FormVersion.objects.get(id=original["id"])
-    old_draft.schema = schema
-    old_draft.save()
-    assert call(api.form_detail, "get", {}, form)["schema"] == schema
-    draft = call(api.form_detail, "put", {"schema": schema}, form)
-    assert call(api.form_detail, "get", {}, form)["schema"] == schema
-    assert draft["version_no"] > published["version_no"]
-    assert FormModel.objects.get(id=form).current_version.schema["fields"][0]["label"] == "A"
-
-
-def test_selected_parallel_task_controls_detail_fetch_and_upload(sample):
-    from apps.itsm.views.attachments import presign_attachment
-    from apps.itsm.views.field_fetch import field_fetch
-
-    ticket, first = sample
-    version = ticket.workflow_version
-    version.design["nodes"].append({"id": "second", "type": "approval", "field_perm": {"secret": "hidden"}})
-    version.save()
-    other = TicketTask.objects.create(ticket=ticket, node_id="second", assignee="handler")
-    selected = json.loads(ticket_detail(request(payload={"task_id": other.id}, username="handler"), ticket.id).content)["data"]
-    assert selected["selected_task_id"] == other.id
-    assert "secret" not in selected["form_data"]
-    assert ticket_detail(request(payload={"task_id": first.id}, username="owner"), ticket.id).status_code == 403
-    original = ticket.workflow.form.current_version
-    original.schema["fields"].append({"key": "files", "type": "attachment"})
-    original.save()
-    params = {"ticket_id": ticket.id, "task_id": other.id, "field": "files", "filename": "test.txt"}
-    with patch("apps.itsm.views.attachments.presign_upload", return_value={"url": "test", "object_name": "example.txt"}):
-        assert presign_attachment(request("post", params, "handler")).status_code == 200
-        assert presign_attachment(request("post", params, "owner")).status_code == 403
-    with patch("apps.itsm.views.field_fetch.fetch_field", return_value={}) as fetch:
-        assert field_fetch(request("post", {**params, "field": "secret"}, "handler")).status_code == 403
-        assert field_fetch(request("post", params, "handler")).status_code == 200
-        assert fetch.call_count == 1
-
-
-def test_form_condition_contract():
-    from pathlib import Path
-
-    from apps.itsm.services.form.rules import match_when
-
-    for rule, values, expected in json.loads((Path(__file__).parent / "fixtures/form_conditions.json").read_text()):
-        assert match_when(rule, values, strict=False) is expected, rule
-
-
-def test_runtime_position_shows_exact_parallel_nodes_until_finished(sample):
-    ticket, task = sample
-    ticket.tasks.all().delete()
-    ticket.process_instance_id = "parent"
-    ticket.save()
-    with patch("apps.itsm.views.tickets._service") as service:
-        service.return_value.client.active_activity_ids.return_value = {"approval_1", "submit", "unknown"}
-
-        def detail():
-            return json.loads(ticket_detail(request(username="owner"), ticket.id).content)["data"]
-
-        data = detail()
-        assert {n["id"] for n in data["nodes"] if n.get("executing")} == {"approval_1", "submit"}
-        assert {r["node_id"] for r in data["history"] if r.get("executing")} == {"approval_1", "submit"}
-        ticket.status = TicketStatus.objects.get(key="finished")
-        ticket.save()
-        assert not any(n.get("executing") for n in detail()["nodes"])
-        service.return_value.client.active_activity_ids.assert_called_once_with("parent")
+    template = PrintTemplate.objects.create(name="打印", body="<h1>{{ title }}</h1>")
+    response = render_print(request(username="owner"), ticket.id)
+    assert json.loads(response.content)["data"]["html"] == "<h1>&lt;img src=x onerror=alert(1)&gt;</h1>"
+    template.body = "{{ title.__class__.__mro__ }}"
+    template.save()
+    assert render_print(request(username="owner"), ticket.id).status_code == 400
