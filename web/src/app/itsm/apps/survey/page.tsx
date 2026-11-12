@@ -1,5 +1,7 @@
-import { redirect } from 'next/navigation';
+'use client';
 
-export default function SurveyPage() {
-  redirect('/itsp/settings/survey-templates');
+import { ResourceBoard } from '../../components/resource-board';
+
+export default function Page() {
+  return <ResourceBoard title="满意度模板" kind="surveys" fields={['name']} />;
 }

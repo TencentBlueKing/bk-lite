@@ -1,28 +1,19 @@
 'use client';
 
-import { Alert, Button, Select, Tabs, message } from 'antd';
-import { showItsmError } from '@/app/itsm/components/error-feedback';
-import { EditableDesignerName } from '../../../components/editable-designer-name';
-import { DesignerLoadStatus, useDesignerLoad } from '../../../components/designer-load';
-import { ItsmBackButton } from '@/app/itsm/components/back-button';
+import { Alert, Button, Tabs, message } from 'antd';
+import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useItsmApi } from '../../../api/useItsmApi';
 import { useTranslation } from '@/utils/i18n';
-import { ItsmModal as OperateModal, usePageLeave } from '@/app/itsm/components/interaction-surfaces';
-import { flattenNodeFields } from '../../../components/node-settings';
 import { FlowDesigner } from '../../../components/flow-designer';
-import { publishDesignedWorkflow } from '../../../components/publish-designed-workflow';
 import { FormDesigner } from '../../../components/form-designer';
-import { WorkflowPreview } from '../../../components/workflow-preview';
 import { FormRenderer } from '../../../components/form-renderer';
 import { DEMO_FLOW, type FlowDesign } from '../../../constants/demo-flow';
 import type { FormFieldSchema, FormSchema } from '../../../types';
 
 interface DesignPayload extends FlowDesign {
   locked?: boolean;
-  can_publish: boolean;
-  form_schema?: FormSchema;
   form_id?: number | null;
   workflow_name?: string;
   version_no?: number;
@@ -35,71 +26,51 @@ const missing = (design: FlowDesign) => {
 };
 
 export default function WorkflowDesignerPage() {
-  const params = useParams<{ id: string }>();
-  return <WorkflowEditor key={params.id} workflowId={Number(params.id)} />;
-}
-
-function WorkflowEditor({ workflowId }: { workflowId: number }) {
   const { t } = useTranslation();
+  const params = useParams<{ id: string }>();
+  const workflowId = Number(params.id);
   const api = useItsmApi();
   const [name, setName] = useState('');
   const [versionNo, setVersionNo] = useState(0);
   const [locked, setLocked] = useState(false);
-  const [canPublish, setCanPublish] = useState(false);
   const [formId, setFormId] = useState<number | null>(null);
   const [fields, setFields] = useState<FormFieldSchema[]>([]);
   const [design, setDesign] = useState<FlowDesign>(DEMO_FLOW);
-  const [baseline,setBaseline]=useState('');
-  usePageLeave(!!baseline && JSON.stringify({design,fields})!==baseline);
   const [invalid, setInvalid] = useState<string[]>([]);
   const [tab, setTab] = useState('form');
   const [preview, setPreview] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [templateOpen, setTemplateOpen] = useState(false);
-  const [templates, setTemplates] = useState<{id:number;name:string}[]>([]);
-  const [templateId, setTemplateId] = useState<number>();
-  const [templateSchema, setTemplateSchema] = useState<FormSchema>();
-  const [formBase, setFormBase] = useState<Partial<FormSchema>>({});
-  const [templateLoading, setTemplateLoading] = useState(false);
-  const templateRequest = useRef(0);
-  const openTemplates = async () => {
-    templateRequest.current++; setTemplateOpen(true); setTemplateSchema(undefined); setTemplateId(undefined); setTemplateLoading(true);
-    try { const result = await api.listForms() as {items:{id:number;name:string}[]}; setTemplates(result.items || []); }
-    catch (error) { showItsmError(error, t('itsm.ticket.loadFailed'), message.error); }
-    finally { setTemplateLoading(false); }
-  };
-  const selectTemplate = async (id:number) => {
-    const request = ++templateRequest.current;
-    setTemplateId(id); setTemplateSchema(undefined); setTemplateLoading(true);
-    try { const result = await api.getForm(id) as {schema:FormSchema}; if (request === templateRequest.current) setTemplateSchema(result.schema); }
-    catch (error) { if (request === templateRequest.current) showItsmError(error, t('itsm.ticket.loadFailed'), message.error); }
-    finally { if (request === templateRequest.current) setTemplateLoading(false); }
-  };
 
-  const read = useCallback(async () => {
+  const load = useCallback(async () => {
     const data = await api.getDesign(workflowId) as DesignPayload;
-    if (data.form_schema) return { data, schema: data.form_schema };
-    const form = data.form_id ? await api.getForm(data.form_id) as { schema?: FormSchema } : null;
-    return { data, schema: form?.schema };
-  }, [api.getDesign, api.getForm, workflowId]);
-  const apply = useCallback(({ data, schema }: Awaited<ReturnType<typeof read>>) => {
-    setName(data.workflow_name || '');
+    setName(data.workflow_name || t('itsm.design.flowFallback'));
     setVersionNo(data.version_no || 0);
     setLocked(Boolean(data.locked));
-    setCanPublish(data.can_publish);
     setFormId(data.form_id ?? null);
-    const nextDesign = data.nodes?.length ? { nodes: data.nodes, edges: data.edges || [], settings: data.settings } : DEMO_FLOW;
-    const nextFields = schema?.fields || [];
-    setDesign(nextDesign);
-    setFormBase(schema || {});
-    setFields(nextFields);
-    setBaseline(JSON.stringify({ design: nextDesign, fields: nextFields }));
-  }, []);
-  const { ready, error, load } = useDesignerLoad(api.ready && Boolean(workflowId), read, apply);
+    if (data.nodes?.length) {
+      setDesign({ nodes: data.nodes, edges: data.edges || [] });
+    }
+    if (data.form_id) {
+      const form = await api.getForm(data.form_id) as { schema?: FormSchema };
+      setFields(form.schema?.fields || []);
+    }
+  }, [api.getDesign, api.getForm, workflowId]);
 
-  const updateDesign = useCallback((next: FlowDesign) => setDesign((current) => ({ ...current, ...next })), []);
+  useEffect(() => {
+    if (!api.ready || !workflowId) {
+      return;
+    }
+    void load().catch((error: unknown) => message.error(error instanceof Error ? error.message : t('itsm.ticket.loadFailed')));
+  }, [api.ready, load, workflowId]);
 
-  const schema: FormSchema = { ...formBase, version: 1, fields };
+  const schema: FormSchema = { version: 1, fields };
+
+  const saveForm = async () => {
+    if (!formId) {
+      return;
+    }
+    await api.saveForm(formId, schema);
+  };
 
   const ensureForm = async () => {
     if (formId) {
@@ -119,25 +90,25 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
         await api.saveForm(id, schema);
       }
       if (!locked) {
-        await api.saveDesign(workflowId, { ...design, form_schema: schema });
+        await api.saveDesign(workflowId, design);
       }
       message.success(locked ? t('itsm.design.lockedSave') : t('itsm.design.saved'));
       await load();
     } catch (error) {
-      showItsmError(error, t('itsm.design.saveFailed'), message.error);
+      message.error(error instanceof Error ? error.message : t('itsm.design.saveFailed'));
     } finally {
       setBusy(false);
     }
   };
 
-  const createDraft = async () => {
+  const copyDesign = async () => {
     setBusy(true);
     try {
-      await api.saveDesign(workflowId, { draft_from_version: versionNo });
-      message.success('已打开草稿');
+      await api.saveDesign(workflowId, design);
+      message.success(t('itsm.design.copied'));
       await load();
     } catch (error) {
-      showItsmError(error, t('itsm.design.copyFailed'), message.error);
+      message.error(error instanceof Error ? error.message : t('itsm.design.copyFailed'));
     } finally {
       setBusy(false);
     }
@@ -153,27 +124,30 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
     }
     setBusy(true);
     try {
-      const id = await ensureForm();
-      await publishDesignedWorkflow(api, workflowId, id, schema, design);
+      await saveForm();
+      if (!locked) {
+        await api.saveDesign(workflowId, design);
+      }
+      await api.publishWorkflow(workflowId);
       message.success(t('itsm.design.published'));
       await load();
     } catch (error) {
-      showItsmError(error, t('itsm.design.publishFailed'), message.error);
+      message.error(error instanceof Error ? error.message : t('itsm.design.publishFailed'));
     } finally {
       setBusy(false);
     }
   };
 
-  if (!ready) return <DesignerLoadStatus error={error} retry={load} href="/itsp/workflow" label="返回流程列表" />;
-
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg bg-[var(--color-bg)]">
-      <div className="sticky top-0 z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2">
-        <div className="flex items-center gap-2">
-          <ItsmBackButton href="/itsp/workflow" label="返回流程列表" />
+    <div className="flex h-full min-h-0 flex-col gap-2 overflow-hidden">
+      <div className="sticky top-0 z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] px-4 py-2 shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+        <div className="flex items-center gap-3">
+          <Link href="/itsm/workflow">
+            <Button size="small">{t('itsm.common.back')}</Button>
+          </Link>
+          <div className="h-4 w-px bg-[var(--color-border)]" />
           <div className="flex items-center gap-2.5">
-            <EditableDesignerName name={name} label="流程名称" fallback={t('itsm.design.flowFallback')} disabled={busy}
-              onSave={async next => { await api.renameWorkflow(workflowId, next); setName(next); }} />
+            <span className="text-sm font-medium text-[var(--color-text-1)]">{name}</span>
             <span className="rounded bg-[var(--color-fill-1)] px-2 py-0.5 text-xs font-medium text-[var(--color-text-2)]">
               V{versionNo || 1}
             </span>
@@ -189,28 +163,13 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="link" disabled={locked} className="px-0 mr-1" onClick={()=>void openTemplates()}>选择表单模板</Button>
           <Button onClick={() => setPreview((current) => !current)}>{preview ? t('itsm.design.backDesign') : t('itsm.design.preview')}</Button>
           <div className="mx-1 h-4 w-px bg-[var(--color-border)]" />
-          <Button loading={busy} disabled={locked} onClick={() => { void save(); }}>{t('itsm.common.save')}</Button>
-          <Button loading={busy} disabled={!locked} onClick={() => { void createDraft(); }}>新建草稿</Button>
-          {canPublish && <Button type="primary" loading={busy} disabled={locked} onClick={() => { void publish(); }}>{t('itsm.design.publish')}</Button>}
+          <Button loading={busy} onClick={() => { void save(); }}>{t('itsm.common.save')}</Button>
+          <Button loading={busy} onClick={() => { void copyDesign(); }}>{t('itsm.design.copyFlow')}</Button>
+          <Button type="primary" loading={busy} disabled={locked} onClick={() => { void publish(); }}>{t('itsm.design.publish')}</Button>
         </div>
       </div>
-      <OperateModal title="从表单模板创建" open={templateOpen} width={800} onCancel={()=>{ templateRequest.current++; setTemplateOpen(false); }} confirmLoading={templateLoading} okButtonProps={{disabled:!templateSchema || templateLoading}} onOk={()=>{
-        if (!templateSchema) return;
-        setFormId(null); setFormBase(structuredClone(templateSchema)); setFields(structuredClone(templateSchema.fields));
-        setDesign(current=>({...current,nodes:current.nodes.map(node=>({...node,field_perm:{}})),settings:{...current.settings,template_source_id:templateId}}));
-        setTemplateOpen(false); message.success('已复制模板，请保存流程');
-      }}>
-        <div className="flex flex-col gap-6">
-          <div>
-            <Select className="w-full" aria-label="选择表单模板" placeholder="请选择表单模板" showSearch optionFilterProp="label" loading={templateLoading} value={templateId} options={templates.map(item=>({value:item.id,label:item.name}))} onChange={id=>void selectTemplate(id)} />
-            <p className="m-0 mt-1 text-xs text-[var(--color-text-3)]">复制后独立维护，不影响原模板。应用将替换当前表单并清空节点字段权限，请重新检查节点配置。</p>
-          </div>
-          {templateSchema && <FormRenderer key={templateId} schema={templateSchema} readOnly hideSubmit onSubmit={()=>undefined} />}
-        </div>
-      </OperateModal>
       {locked ? (
         <Alert
           type="warning"
@@ -219,9 +178,13 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
         />
       ) : null}
       {preview ? (
-        <WorkflowPreview schema={schema} design={design} />
+        <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-[var(--color-border-1)] bg-[var(--color-fill-1)] p-4">
+          <div className="mx-auto max-w-4xl rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+            <FormRenderer schema={schema} onSubmit={() => undefined} />
+          </div>
+        </div>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg)] px-3">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] px-3 pb-3 shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
           <Tabs
             className="flex min-h-0 flex-1 flex-col [&_.ant-tabs-content]:h-full [&_.ant-tabs-content-holder]:min-h-0 [&_.ant-tabs-content-holder]:flex-1 [&_.ant-tabs-nav]:sticky [&_.ant-tabs-nav]:top-0 [&_.ant-tabs-nav]:z-20 [&_.ant-tabs-nav]:mb-2 [&_.ant-tabs-nav]:bg-[var(--color-bg)] [&_.ant-tabs-tabpane]:h-full"
             activeKey={tab}
@@ -231,7 +194,7 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
                 key: 'form',
                 label: t('itsm.design.formTab'),
                 children: (
-                  <div className={`h-full min-h-0 overflow-hidden ${locked ? 'pointer-events-none opacity-60' : ''}`}>
+                  <div className={`h-full ${locked ? 'pointer-events-none opacity-60' : ''}`}>
                     <FormDesigner fields={fields} onChange={setFields} />
                   </div>
                 ),
@@ -243,10 +206,9 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
                   <div className={`h-full ${locked ? 'pointer-events-none opacity-60' : ''}`}>
                     <FlowDesigner
                       design={design}
-                      fields={flattenNodeFields(fields).map((field) => field.key)}
-                      formFields={fields}
+                      fields={fields.map((field) => field.key)}
                       invalidNodeIds={invalid}
-                      onChange={updateDesign}
+                      onChange={setDesign}
                     />
                   </div>
                 ),

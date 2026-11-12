@@ -1,11 +1,9 @@
+import base64
 import json
-import re
-from functools import wraps
+from io import BytesIO
 
-from django.db import transaction
-from django.db.models import Q
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_http_methods
+from openpyxl import Workbook, load_workbook
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.web_utils import WebUtils
@@ -18,6 +16,7 @@ from apps.itsm.models import (
     SLAPolicy,
     StatusTransition,
     Ticket,
+    TicketAttachment,
     TicketComment,
     TicketFollower,
     TicketRelation,
@@ -28,7 +27,6 @@ from apps.itsm.models import (
     WorkflowVariable,
     WorkflowVersion,
 )
-from apps.itsm.views.access import api_errors, domain_of, get_ticket, has_permission, list_page, method_permission, ticket_scope
 
 
 def _body(request):
@@ -38,19 +36,17 @@ def _body(request):
 
 
 def _user(request):
-    return getattr(getattr(request, "user", None), "username", "") or ""
+    return getattr(getattr(request, "user", None), "username", "") or "admin"
 
 
 @csrf_exempt
-@api_errors
 @HasPermission("portal-View")
-@transaction.atomic
 def portal_draft(request):
     from apps.itsm.models import ItsmSetting
 
     username = _user(request)
-    setting, _created = ItsmSetting.objects.select_for_update().get_or_create(
-        domain=domain_of(request),
+    setting, _created = ItsmSetting.objects.get_or_create(
+        domain="domain.com",
         key="portal_drafts",
         defaults={"value": {}, "created_by": username, "updated_by": username},
     )
@@ -62,25 +58,18 @@ def portal_draft(request):
     service_id = str(payload.get("service_id") or "")
     if not service_id:
         return WebUtils.response_error("缺少服务")
-    if payload.get("clear"):
-        mine.pop(service_id, None)
-    else:
-        values = payload.get("form_data", {"title": str(payload.get("title") or "")})
-        if not isinstance(values, dict):
-            raise ValueError("草稿必须是表单对象")
-        mine[service_id] = values
+    mine[service_id] = str(payload.get("title") or "")
     drafts[username] = mine
     setting.value = drafts
     setting.updated_by = username
     setting.save(update_fields=["value", "updated_by", "updated_at"])
-    return WebUtils.response_success({"service_id": service_id, "form_data": mine.get(service_id)})
+    return WebUtils.response_success({"service_id": service_id, "title": mine[service_id]})
 
 
-@api_errors
 @HasPermission("ticket-View")
 def todo_summary(request):
     username = _user(request)
-    visible = ticket_scope(request)
+    visible = Ticket.objects.visible_to(username)
     pending = visible.filter(tasks__status="pending", tasks__assignee=username).distinct().count()
     finished = visible.filter(status__key="finished").count()
     breached = visible.filter(sla_records__breached=True).distinct().count()
@@ -88,7 +77,6 @@ def todo_summary(request):
 
 
 @csrf_exempt
-@api_errors
 @HasPermission("workflow-Edit")
 def statuses(request):
     if request.method == "DELETE":
@@ -129,7 +117,6 @@ def statuses(request):
 
 
 @csrf_exempt
-@api_errors
 @HasPermission("workflow-Edit")
 def status_transitions(request):
     if request.method == "DELETE":
@@ -162,24 +149,22 @@ def status_transitions(request):
 
 
 @csrf_exempt
-@api_errors
 @HasPermission("workflow-Edit")
 def stages(request):
     if request.method == "DELETE":
-        deleted, _rows = WorkflowStage.objects.filter(domain=domain_of(request)).filter(id=request.GET.get("id")).delete()
+        deleted, _rows = WorkflowStage.objects.filter(id=request.GET.get("id")).delete()
         if not deleted:
             return WebUtils.response_error("阶段不存在")
         return WebUtils.response_success({"id": request.GET.get("id")})
     if request.method == "GET":
         workflow_id = request.GET.get("workflow_id")
-        queryset = WorkflowStage.objects.filter(domain=domain_of(request)).all()
+        queryset = WorkflowStage.objects.all()
         if workflow_id:
             queryset = queryset.filter(workflow_id=workflow_id)
         items = [{"id": item.id, "workflow_id": item.workflow_id, "key": item.key, "name": item.name, "node_ids": item.node_ids} for item in queryset]
         return WebUtils.response_success({"items": items})
     payload = _body(request)
     item = WorkflowStage.objects.create(
-        domain=domain_of(request),
         workflow_id=payload["workflow_id"],
         key=payload["key"],
         name=payload["name"],
@@ -192,218 +177,103 @@ def stages(request):
 
 
 @csrf_exempt
-@api_errors
 @HasPermission("ticket-View")
-@transaction.atomic
 def comments(request, ticket_id):
-    ticket = get_ticket(request, ticket_id)
+    ticket = Ticket.objects.visible_to(_user(request)).get(id=ticket_id)
     if request.method == "GET":
-        items = [
-            {
-                "id": item.id,
-                "content": item.content,
-                "operator": item.created_by,
-                "parent_id": item.parent_id,
-                "created_at": item.created_at.isoformat(),
-                "attachment_ids": [file.id for file in item.attachments.all()],
-            }
-            for item in ticket.comments.prefetch_related("attachments").order_by("id")
-        ]
+        items = [{"id": item.id, "content": item.content, "operator": item.created_by} for item in ticket.comments.order_by("id")]
         return WebUtils.response_success({"items": items})
-    if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
     payload = _body(request)
-    content = str(payload.get("content") or "").strip()
-    ids = payload.get("attachment_ids") or []
-    if not isinstance(ids, list) or len(ids) > 20 or len(content) > 10000 or (not content and not ids):
-        raise ValueError("评论内容或附件无效")
-    parent = ticket.comments.get(id=payload["parent_id"]) if payload.get("parent_id") else None
-    files = list(ticket.attachments.select_for_update().filter(id__in=ids, created_by=_user(request), comment__isnull=True))
-    if len(files) != len(set(ids)):
-        raise PermissionError()
-    item = TicketComment.objects.create(ticket=ticket, parent=parent, content=content, created_by=_user(request), updated_by=_user(request))
-    ticket.attachments.filter(id__in=[file.id for file in files]).update(comment=item)
+    item = TicketComment.objects.create(
+        ticket=ticket, content=payload["content"], mentions=payload.get("mentions") or [], created_by=_user(request), updated_by=_user(request)
+    )
     return WebUtils.response_success({"id": item.id})
 
 
-def attachment_data(item, username):
-    return {
-        "id": item.id,
-        "name": item.name,
-        "size": item.size,
-        "operator": item.created_by,
-        "created_at": item.created_at.isoformat(),
-        "comment_id": item.comment_id,
-        "can_delete": item.created_by == username,
-    }
-
-
 @csrf_exempt
-@api_errors
-@HasPermission("ticket-View")
+@HasPermission("ticket-Operate")
 def attachments(request, ticket_id):
-    from apps.itsm.services.attachment import register_upload
-
-    ticket = get_ticket(request, ticket_id)
+    ticket = Ticket.objects.visible_to(_user(request)).get(id=ticket_id)
     if request.method == "GET":
-        return WebUtils.response_success({"items": [attachment_data(item, _user(request)) for item in ticket.attachments.order_by("id")]})
-    if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
-    item = register_upload(ticket, _user(request), _body(request))
-    return WebUtils.response_success(attachment_data(item, _user(request)))
+        items = [{"id": item.id, "name": item.name, "object_name": item.object_name} for item in ticket.attachments.order_by("id")]
+        return WebUtils.response_success({"items": items})
+    payload = _body(request)
+    item = TicketAttachment.objects.create(
+        ticket=ticket,
+        object_name=payload["object_name"],
+        name=payload.get("name") or payload["object_name"],
+        size=payload.get("size") or 0,
+        created_by=_user(request),
+        updated_by=_user(request),
+    )
+    return WebUtils.response_success({"id": item.id})
 
 
 @csrf_exempt
-@api_errors
 @HasPermission("ticket-View")
-def attachment_item(request, ticket_id, attachment_id):
-    from apps.itsm.services.attachment import BUCKET, download_url, storage_client
-
-    ticket = get_ticket(request, ticket_id)
-    item = ticket.attachments.get(id=attachment_id)
-    if request.method == "GET":
-        return WebUtils.response_success({"url": download_url(item)})
-    if request.method != "DELETE":
-        return WebUtils.response_error("不支持的方法", status_code=405)
-    if item.created_by != _user(request):
-        raise PermissionError()
-    storage_client().remove_object(BUCKET, item.object_name)
-    item.delete()
-    return WebUtils.response_success({"deleted": True})
-
-
-@csrf_exempt
-@api_errors
-@HasPermission("ticket-View")
-@transaction.atomic
 def followers(request, ticket_id):
-    ticket = get_ticket(request, ticket_id)
+    ticket = Ticket.objects.visible_to(_user(request)).get(id=ticket_id)
     if request.method == "GET":
         names = list(ticket.followers.values_list("username", flat=True))
         return WebUtils.response_success({"items": names, "following": _user(request) in names})
-    if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
-    following = _body(request).get("following")
-    if not isinstance(following, bool):
-        return WebUtils.response_error("请指定关注状态", status_code=400)
-    Ticket.objects.select_for_update().get(pk=ticket.pk)
     username = _user(request)
-    if following:
-        TicketFollower.objects.get_or_create(ticket=ticket, username=username, defaults={"domain": ticket.domain, "created_by": username})
-    else:
-        ticket.followers.filter(username=username).delete()
-    return WebUtils.response_success({"following": following})
+    follower = ticket.followers.filter(username=username).first()
+    if follower:
+        follower.delete()
+        return WebUtils.response_success({"following": False})
+    TicketFollower.objects.create(ticket=ticket, username=username, created_by=username, updated_by=username)
+    return WebUtils.response_success({"following": True})
 
 
 @csrf_exempt
-@api_errors
-@method_permission("ticket-View", "ticket-Operate")
-@transaction.atomic
+@HasPermission("ticket-Operate")
 def ticket_tags(request, ticket_id):
-    ticket = get_ticket(request, ticket_id)
+    ticket = Ticket.objects.visible_to(_user(request)).get(id=ticket_id)
     if request.method == "GET":
-        return WebUtils.response_success(
-            {
-                "items": [{"id": item.id, "name": item.name, "color": item.color} for item in ticket.tags.all()],
-                "can_manage": has_permission(request, "ticket-Operate"),
-            }
-        )
+        return WebUtils.response_success({"items": [{"id": item.id, "name": item.name} for item in ticket.tags.all()]})
     payload = _body(request)
-    if request.method == "DELETE":
-        tag = ticket.tags.get(pk=payload.get("id"))
-        ticket.tags.remove(tag)
-        return WebUtils.response_success({"deleted": True})
-    if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
-    name = payload.get("name")
-    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 64:
-        return WebUtils.response_error("标签名称需为 1–64 个字符", status_code=400)
-    color = payload.get("color") or "#1677ff"
-    if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
-        raise ValueError("标签颜色须为六位十六进制颜色")
     tag, _created = TicketTag.objects.get_or_create(
-        domain=domain_of(request),
-        name=name.strip(),
-        defaults={"created_by": _user(request), "updated_by": _user(request), "color": color.lower()},
+        domain="domain.com",
+        name=payload["name"],
+        defaults={"color": payload.get("color") or "#1677ff", "created_by": _user(request), "updated_by": _user(request)},
     )
     ticket.tags.add(tag)
-    return WebUtils.response_success({"id": tag.id, "name": tag.name, "color": tag.color})
-
-
-def visible_relations(request, ticket):
-    visible = ticket_scope(request).values("pk")
-    return TicketRelation.objects.filter(Q(ticket=ticket, related_id__in=visible) | Q(related=ticket, ticket_id__in=visible))
+    return WebUtils.response_success({"id": tag.id, "name": tag.name})
 
 
 @csrf_exempt
-@api_errors
-@method_permission("ticket-View", "ticket-Operate")
-@transaction.atomic
+@HasPermission("ticket-Operate")
 def relations(request, ticket_id):
-    ticket = get_ticket(request, ticket_id)
+    ticket = Ticket.objects.visible_to(_user(request)).get(id=ticket_id)
     if request.method == "GET":
-        items = []
-        seen = set()
-        for item in visible_relations(request, ticket).select_related("ticket", "related"):
-            other = item.related if item.ticket_id == ticket.id else item.ticket
-            key = (other.id, item.relation_type)
-            if key in seen:
-                continue
-            seen.add(key)
-            items.append(
-                {
-                    "id": item.id,
-                    "related_id": other.id,
-                    "related_sn": other.sn,
-                    "related_title": other.title,
-                    "relation_type": item.relation_type,
-                    "can_remove": item.relation_type == "related" and has_permission(request, "ticket-Operate"),
-                }
-            )
-        return WebUtils.response_success({"items": items, "can_manage": has_permission(request, "ticket-Operate")})
+        items = [
+            {"id": item.id, "related_id": item.related_id, "related_sn": item.related.sn, "relation_type": item.relation_type}
+            for item in ticket.relations.select_related("related")
+        ]
+        return WebUtils.response_success({"items": items})
     payload = _body(request)
-    if request.method == "DELETE":
-        item = visible_relations(request, ticket).get(pk=payload.get("id"))
-        if item.relation_type != "related":
-            return WebUtils.response_error("业务关联需通过对应流程管理，不能在此解除", status_code=400)
-        list(Ticket.objects.filter(pk__in=[item.ticket_id, item.related_id]).order_by("pk").select_for_update())
-        TicketRelation.objects.filter(
-            Q(ticket_id=item.ticket_id, related_id=item.related_id) | Q(ticket_id=item.related_id, related_id=item.ticket_id),
-            relation_type="related",
-        ).delete()
-        return WebUtils.response_success({"deleted": True})
-    if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
-    related_id = payload.get("related_id")
-    if isinstance(related_id, bool) or not isinstance(related_id, int) or related_id <= 0:
-        return WebUtils.response_error("请选择有效工单", status_code=400)
-    related = get_ticket(request, related_id)
-    if related.pk == ticket.pk:
-        return WebUtils.response_error("不能关联当前工单自身", status_code=400)
-    if payload.get("relation_type", "related") != "related":
-        return WebUtils.response_error("此入口仅支持普通关联", status_code=400)
-    # 固定顺序锁定两端，避免反向并发请求建立重复关系。
-    list(Ticket.objects.filter(pk__in=[ticket.pk, related.pk]).order_by("pk").select_for_update())
-    if TicketRelation.objects.filter(Q(ticket=ticket, related=related) | Q(ticket=related, related=ticket)).exists():
-        return WebUtils.response_error("这两张工单已经关联", status_code=400)
+    related = Ticket.objects.get(id=payload["related_id"])
     item = TicketRelation.objects.create(
-        ticket=ticket, related=related, relation_type="related", domain=ticket.domain, created_by=_user(request), updated_by=_user(request)
+        ticket=ticket,
+        related=related,
+        relation_type=payload.get("relation_type") or "related",
+        created_by=_user(request),
+        updated_by=_user(request),
     )
     return WebUtils.response_success({"id": item.id})
 
 
 @csrf_exempt
-@api_errors
 @HasPermission("workflow-Edit")
 def workflow_variables(request):
     if request.method == "GET":
         workflow_id = request.GET.get("workflow_id")
-        queryset = WorkflowVariable.objects.filter(domain=domain_of(request)).all()
+        queryset = WorkflowVariable.objects.all()
         if workflow_id:
             queryset = queryset.filter(workflow_id=workflow_id)
         return WebUtils.response_success({"items": [{"id": item.id, "key": item.key, "name": item.name} for item in queryset]})
     payload = _body(request)
-    workflow = Workflow.objects.filter(domain=domain_of(request)).get(id=payload["workflow_id"])
+    workflow = Workflow.objects.get(id=payload["workflow_id"])
     if payload.get("from_form") and workflow.form_id and workflow.form.current_version_id:
         created = []
         for field in workflow.form.current_version.schema.get("fields") or []:
@@ -421,7 +291,6 @@ def workflow_variables(request):
                 created.append(item.id)
         return WebUtils.response_success({"ids": created})
     item = WorkflowVariable.objects.create(
-        domain=domain_of(request),
         workflow=workflow,
         key=payload["key"],
         name=payload.get("name") or payload["key"],
@@ -433,23 +302,18 @@ def workflow_variables(request):
 
 
 @csrf_exempt
-@api_errors
 @HasPermission("workflow-Publish")
-@transaction.atomic
 def enable_version(request, workflow_id, version_id):
-    from apps.itsm.services.service_assignment import activate_service_version
-
-    if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
-    workflow = Workflow.objects.select_for_update().filter(domain=domain_of(request)).get(id=workflow_id)
-    version = WorkflowVersion.objects.get(id=version_id, workflow=workflow, is_published=True)
-    activate_service_version(workflow, version)
+    workflow = Workflow.objects.get(id=workflow_id)
+    version = WorkflowVersion.objects.get(id=version_id, workflow=workflow)
+    workflow.current_version = version
+    workflow.save(update_fields=["current_version", "updated_at"])
     from django.utils import timezone
 
     from apps.itsm.models import ItsmSetting
 
     setting, _created = ItsmSetting.objects.get_or_create(
-        domain=domain_of(request),
+        domain="domain.com",
         key="version_log",
         defaults={"value": [], "created_by": _user(request), "updated_by": _user(request)},
     )
@@ -462,7 +326,6 @@ def enable_version(request, workflow_id, version_id):
 
 
 @csrf_exempt
-@api_errors
 @HasPermission("workflow-Edit")
 def test_start(request, workflow_id):
     from django.conf import settings
@@ -470,7 +333,7 @@ def test_start(request, workflow_id):
     from apps.itsm.flowable.client import FlowableClient
     from apps.itsm.services.ticket.service import TicketService
 
-    workflow = Workflow.objects.filter(domain=domain_of(request)).get(id=workflow_id)
+    workflow = Workflow.objects.get(id=workflow_id)
     version = workflow.current_version
     client = FlowableClient(settings.FLOWABLE_URL, settings.FLOWABLE_USER, settings.FLOWABLE_PASSWORD) if settings.FLOWABLE_PASSWORD else None
     ticket = TicketService(client).create(version, _body(request).get("form_data") or {"title": "测试单"}, _user(request), is_test=True)
@@ -478,154 +341,94 @@ def test_start(request, workflow_id):
 
 
 @csrf_exempt
-@api_errors
 @HasPermission("workflow-Edit")
 def cleanup_test_tickets(request):
-    deleted, _details = Ticket.objects.filter(domain=domain_of(request)).filter(is_test=True).delete()
+    deleted, _details = Ticket.objects.filter(is_test=True).delete()
     return WebUtils.response_success({"deleted": deleted})
 
 
-def _save_sla_policy(request, payload):
-    from django.utils import timezone
-
-    from apps.itsm.models.extend import SLAPolicyLog
-    from apps.itsm.services.sla import ServiceClock, calendar_config
-    from apps.itsm.services.sla_notices import active_recipients
-
-    org = domain_of(request)
-    policy_id = payload.get("policy_id")
-    policy = (
-        SLAPolicy.objects.select_for_update().get(domain=org, id=policy_id)
-        if policy_id
-        else SLAPolicy(domain=org, created_by=_user(request), minutes=60, target=SLAPolicy.Target.RESPONSE)
-    )
-    workflow_id = payload.get("workflow_id", policy.workflow_id)
-    calendar_id = payload.get("calendar_id", policy.calendar_id)
-    target = payload.get("target", policy.target)
-    if type(workflow_id) is not int or type(calendar_id) is not int:
-        return WebUtils.response_error("请选择流程和服务窗口")
-    policy.workflow = Workflow.objects.get(domain=org, id=workflow_id)
-    policy.calendar = ServiceCalendar.objects.get(domain=org, id=calendar_id)
-    try:
-        ServiceClock(calendar_config(policy.calendar))
-    except (TypeError, ValueError, KeyError):
-        return WebUtils.response_error("服务窗口配置无效")
-    if target not in SLAPolicy.Target.values:
-        return WebUtils.response_error("请选择有效的计时目标")
-    if policy_id and policy.records.exclude(ticket__workflow_id=workflow_id, target=target).exists():
-        return WebUtils.response_error("已有工单使用此策略，不能更换流程或计时目标")
-    if SLAPolicy.objects.filter(domain=org, workflow_id=workflow_id, target=target).exclude(pk=policy_id).exists():
-        return WebUtils.response_error("该流程已有相同计时目标的策略")
-    policy.target = target
-    minutes = payload.get("minutes", policy.minutes)
-    warning = payload.get("warning_minutes", policy.warning_minutes)
-    if type(minutes) is not int or type(warning) is not int or not 1 <= minutes <= 525600 or not 0 <= warning < minutes:
-        return WebUtils.response_error("时限须为 1 到 525600 分钟，预警提前量须小于时限，0 表示关闭预警")
-    if "escalation_users" in payload:
-        recipients = payload["escalation_users"]
-        if (
-            not isinstance(recipients, list)
-            or len(recipients) > 20
-            or any(not isinstance(name, str) or not name or len(name) > 100 for name in recipients)
-        ):
-            return WebUtils.response_error("最多选择 20 位升级对象")
-        recipients = list(dict.fromkeys(recipients))
-        if active_recipients(org, recipients, timezone.now()) != recipients:
-            return WebUtils.response_error("升级对象必须为当前组织内的有效用户")
-        policy.escalation_users = recipients
-    name = payload.get("name", policy.name)
-    category = payload.get("category", policy.category)
-    enabled = payload.get("is_enabled", policy.is_enabled)
-    if not isinstance(name, str) or not name.strip() or len(name) > 128 or category not in {"sla", "slo", "ola", "uc"} or type(enabled) is not bool:
-        return WebUtils.response_error("策略名称、类别或启用状态无效")
-    policy.name = name.strip()
-    policy.category = category
-    policy.is_enabled = enabled
-    policy.minutes = minutes
-    policy.warning_minutes = warning
-    policy.updated_by = _user(request)
-    from django.db import IntegrityError
-
-    try:
-        with transaction.atomic():
-            policy.save()
-    except IntegrityError:
-        return WebUtils.response_error("该流程已有相同计时目标的策略")
-    if policy_id:
-        SLAPolicyLog.objects.create(
-            policy=policy,
-            domain=org,
-            message=f"category={policy.category} enabled={policy.is_enabled}",
-            created_by=_user(request),
-            updated_by=_user(request),
-        )
-    return WebUtils.response_success({"id": policy.id, "category": policy.category, "is_enabled": policy.is_enabled})
-
-
 @csrf_exempt
-@require_http_methods(["GET", "POST"])
-@api_errors
-@method_permission("workflow-View", "workflow-Edit")
-@transaction.atomic
+@HasPermission("workflow-View")
 def sla_settings(request):
     if request.method == "POST":
         payload = _body(request)
         if payload.get("kind") == "calendar":
-            from apps.itsm.services.sla import ServiceClock, calendar_config
-
-            org = domain_of(request)
-            item = (
-                ServiceCalendar.objects.filter(domain=org).get(id=payload["id"])
-                if payload.get("id")
-                else ServiceCalendar(
-                    domain=org,
-                    work_days=[1, 2, 3, 4, 5],
-                    created_by=_user(request),
-                )
+            if payload.get("id"):
+                item = ServiceCalendar.objects.get(id=payload["id"])
+                item.name = payload.get("name") or item.name
+                item.work_days = payload.get("work_days") or item.work_days
+                item.work_start = payload.get("work_start") or item.work_start
+                item.work_end = payload.get("work_end") or item.work_end
+                item.updated_by = _user(request)
+                item.save()
+                return WebUtils.response_success({"id": item.id})
+            item = ServiceCalendar.objects.create(
+                name=payload["name"],
+                work_days=payload.get("work_days") or [1, 2, 3, 4, 5],
+                work_start=payload.get("work_start") or "09:00",
+                work_end=payload.get("work_end") or "18:00",
+                created_by=_user(request),
+                updated_by=_user(request),
             )
-            for field in ("name", "work_days", "work_start", "work_end", "timezone"):
-                if field in payload:
-                    setattr(item, field, payload[field])
-            try:
-                ServiceClock(calendar_config(item))
-            except (TypeError, ValueError, KeyError):
-                return WebUtils.response_error("服务窗口的工作日、工作时间或时区无效")
-            if not isinstance(item.name, str) or not item.name.strip() or len(item.name) > 128:
-                return WebUtils.response_error("请输入服务窗口名称")
-            item.updated_by = _user(request)
-            item.save()
             return WebUtils.response_success({"id": item.id})
-        return _save_sla_policy(request, payload)
+        if payload.get("kind") == "policy" and not payload.get("policy_id"):
+            policy = SLAPolicy.objects.create(
+                name=payload["name"],
+                target=payload.get("target") or "response",
+                minutes=int(payload.get("minutes") or 60),
+                calendar_id=payload["calendar_id"],
+                category=payload.get("category") or "sla",
+                workflow_id=payload.get("workflow_id"),
+                created_by=_user(request),
+                updated_by=_user(request),
+            )
+            return WebUtils.response_success({"id": policy.id})
+        policy = SLAPolicy.objects.get(id=payload["policy_id"])
+        if "is_enabled" in payload:
+            policy.is_enabled = bool(payload["is_enabled"])
+        category = payload.get("category")
+        if category in {"sla", "slo", "ola", "uc"}:
+            policy.category = category
+        if "minutes" in payload:
+            policy.minutes = int(payload["minutes"])
+        if payload.get("name"):
+            policy.name = payload["name"]
+        policy.updated_by = _user(request)
+        policy.save()
+        from apps.itsm.models.extend import SLAPolicyLog
+
+        SLAPolicyLog.objects.create(
+            policy=policy,
+            message=f"category={policy.category} enabled={policy.is_enabled}",
+            created_by=_user(request),
+            updated_by=_user(request),
+        )
+        return WebUtils.response_success({"id": policy.id, "category": policy.category, "is_enabled": policy.is_enabled})
     calendars = [
-        {"id": item.id, "name": item.name, "work_days": item.work_days, "work_start": item.work_start, "work_end": item.work_end, "timezone": item.timezone}
-        for item in ServiceCalendar.objects.filter(domain=domain_of(request)).all()
+        {"id": item.id, "name": item.name, "work_days": item.work_days, "work_start": item.work_start, "work_end": item.work_end}
+        for item in ServiceCalendar.objects.all()
     ]
     policies = [
         {
             "id": item.id,
             "name": item.name,
             "workflow_id": item.workflow_id,
-            "workflow_name": item.workflow.name if item.workflow_id else "",
-            "calendar_id": item.calendar_id,
             "target": item.target,
             "minutes": item.minutes,
-            "warning_minutes": item.warning_minutes,
-            "escalation_users": item.escalation_users,
             "category": item.category,
             "is_enabled": item.is_enabled,
         }
-        for item in SLAPolicy.objects.filter(domain=domain_of(request)).select_related("workflow")
+        for item in SLAPolicy.objects.all()
     ]
-    return WebUtils.response_success({"calendars": calendars, "policies": policies, "can_edit": has_permission(request, "workflow-Edit")})
+    return WebUtils.response_success({"calendars": calendars, "policies": policies})
 
 
 @csrf_exempt
-@api_errors
 @HasPermission("form-Edit")
 def view_templates(request):
     if request.method == "GET":
         form_id = request.GET.get("form_id")
-        queryset = FormViewTemplate.objects.filter(domain=domain_of(request)).all()
+        queryset = FormViewTemplate.objects.all()
         if form_id:
             queryset = queryset.filter(form_id=form_id)
         items = [
@@ -634,7 +437,6 @@ def view_templates(request):
         return WebUtils.response_success({"items": items})
     payload = _body(request)
     item = FormViewTemplate.objects.create(
-        domain=domain_of(request),
         form_id=payload["form_id"],
         name=payload["name"],
         layout=payload.get("layout") or {},
@@ -645,127 +447,28 @@ def view_templates(request):
     return WebUtils.response_success({"id": item.id})
 
 
-def data_table_errors(view):
-    @wraps(view)
-    def wrapped(*args, **kwargs):
-        try:
-            return view(*args, **kwargs)
-        except ValueError as exc:
-            return WebUtils.response_error(error_message=str(exc))
-
-    return wrapped
-
-
 @csrf_exempt
-@require_http_methods(["GET", "POST"])
-@api_errors
-@data_table_errors
-@method_permission("data-View", "data-Add")
-@transaction.atomic
+@HasPermission("data-View")
 def data_tables(request):
-    from apps.itsm.services.data_tables import validate_fields
-
     if request.method == "GET":
-        items = list(DataTable.objects.filter(domain=domain_of(request)).values("id", "name", "key"))
-        return WebUtils.response_success(
-            {"items": items, "can_add": has_permission(request, "data-Add"), "can_edit": has_permission(request, "data-Edit")}
-        )
+        items = [{"id": item.id, "name": item.name, "key": item.key} for item in DataTable.objects.all()]
+        return WebUtils.response_success({"items": items})
     payload = _body(request)
-    name, key = str(payload.get("name", "")).strip(), str(payload.get("key", "")).strip()
-    if not name or len(name) > 128 or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", key):
-        raise ValueError("名称不能为空，标识须以字母开头且只含字母、数字、下划线")
-    fields = validate_fields(payload.get("fields"))
-    if DataTable.objects.filter(domain=domain_of(request), key=key).exists():
-        raise ValueError("数据表标识已存在")
-    item = DataTable.objects.create(domain=domain_of(request), name=name, key=key, created_by=_user(request), updated_by=_user(request))
-    for field in fields:
+    item = DataTable.objects.create(name=payload["name"], key=payload["key"], created_by=_user(request), updated_by=_user(request))
+    for field in payload.get("fields") or []:
         DataTableField.objects.create(
-            table=item,
-            key=field["key"],
-            label=field["label"],
-            field_type=field["type"],
-            domain=item.domain,
-            created_by=_user(request),
-            updated_by=_user(request),
+            table=item, key=field["key"], field_type=field.get("type") or "string", created_by=_user(request), updated_by=_user(request)
         )
-    return WebUtils.response_success({"id": item.id, "name": item.name, "key": item.key})
+    return WebUtils.response_success({"id": item.id})
 
 
 @csrf_exempt
-@require_http_methods(["GET", "PUT"])
-@api_errors
-@data_table_errors
-@method_permission("data-View", "data-Edit")
-@transaction.atomic
-def data_table_detail(request, table_id):
-    from apps.itsm.services.data_tables import field_definitions, validate_fields, validate_row
-
-    tables = DataTable.objects if request.method == "GET" else DataTable.objects.select_for_update()
-    table = tables.get(id=table_id, domain=domain_of(request))
-    if request.method == "PUT":
-        body = _body(request)
-        name = str(body.get("name", table.name)).strip()
-        if not name or len(name) > 128:
-            raise ValueError("名称不能为空且不超过128字")
-        fields = validate_fields(body.get("fields"))
-        previous = set(table.fields.values_list("key", flat=True))
-        if previous - {f["key"] for f in fields}:
-            raise ValueError("已有字段标识不能修改或删除；可修改显示名称、类型或新增字段")
-        for data in table.rows.values_list("data", flat=True).iterator(chunk_size=500):
-            validate_row(data, fields)
-        for field in fields:
-            DataTableField.objects.update_or_create(
-                table=table,
-                key=field["key"],
-                defaults={"label": field["label"], "field_type": field["type"], "domain": table.domain, "updated_by": _user(request)},
-            )
-        table.name, table.updated_by = name, _user(request)
-        table.save(update_fields=["name", "updated_by", "updated_at"])
-    return WebUtils.response_success({"id": table.id, "name": table.name, "key": table.key, "fields": field_definitions(table)})
-
-
-@csrf_exempt
-@require_http_methods(["GET", "POST"])
-@api_errors
-@data_table_errors
-@method_permission("data-View", "data-Edit")
-@transaction.atomic
-def data_table_rows(request, table_id):
-    from apps.itsm.services.data_tables import field_definitions, validate_row
-
-    tables = DataTable.objects if request.method == "GET" else DataTable.objects.select_for_update()
-    table = tables.get(domain=domain_of(request), id=table_id)
-    fields = field_definitions(table)
-    if request.method == "GET":
-        page = list_page(request.GET, table.rows.order_by("id").values("id", "data"))
-        return WebUtils.response_success(
-            {
-                "items": list(page),
-                "total": page.paginator.count,
-                "page": page.number,
-                "fields": fields,
-                "can_edit": has_permission(request, "data-Edit"),
-            }
-        )
-    data = validate_row(_body(request).get("data"), fields)
-    row = DataTableRow.objects.create(table=table, data=data, domain=table.domain, created_by=_user(request), updated_by=_user(request))
-    return WebUtils.response_success({"id": row.id})
-
-
-@csrf_exempt
-@require_http_methods(["PUT"])
-@api_errors
-@data_table_errors
 @HasPermission("data-Edit")
-@transaction.atomic
-def data_table_row_detail(request, table_id, row_id):
-    from apps.itsm.services.data_tables import field_definitions, validate_row
-
-    table = DataTable.objects.select_for_update().get(id=table_id, domain=domain_of(request))
-    row = table.rows.get(id=row_id)
-    row.data = validate_row(_body(request).get("data"), field_definitions(table))
-    row.updated_by = _user(request)
-    row.save(update_fields=["data", "updated_by", "updated_at"])
+def data_table_rows(request, table_id):
+    table = DataTable.objects.get(id=table_id)
+    if request.method == "GET":
+        return WebUtils.response_success({"items": [{"id": row.id, "data": row.data} for row in table.rows.all()]})
+    row = DataTableRow.objects.create(table=table, data=_body(request).get("data") or {}, created_by=_user(request), updated_by=_user(request))
     return WebUtils.response_success({"id": row.id})
 
 
@@ -773,53 +476,64 @@ def _table_keys(table):
     return [field.key for field in table.fields.order_by("id")]
 
 
-@api_errors
-@data_table_errors
 @HasPermission("data-View")
 def data_table_export(request, table_id):
-    table = DataTable.objects.get(domain=domain_of(request), id=table_id)
-    from apps.itsm.services.import_copy import export_table
-
-    return WebUtils.response_success(export_table(table))
-
-
-@csrf_exempt
-@api_errors
-@data_table_errors
-@HasPermission("data-Add")
-def data_table_import(request):
-    if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
-    from apps.itsm.services.import_copy import copy_table
-
-    return WebUtils.response_success(copy_table(request, _body(request)))
+    table = DataTable.objects.prefetch_related("fields", "rows").get(id=table_id)
+    keys = _table_keys(table)
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "data"
+    sheet.append(keys)
+    for row in table.rows.all():
+        sheet.append([row.data.get(key, "") for key in keys])
+    buffer = BytesIO()
+    book.save(buffer)
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    return WebUtils.response_success({"filename": f"{table.key}.xlsx", "content_base64": encoded})
 
 
 @csrf_exempt
-@api_errors
+@HasPermission("data-Edit")
+def data_table_import(request, table_id):
+    table = DataTable.objects.prefetch_related("fields").get(id=table_id)
+    payload = _body(request)
+    raw = base64.b64decode(payload.get("content_base64") or "")
+    book = load_workbook(BytesIO(raw), read_only=True, data_only=True)
+    sheet = book.active
+    rows = list(sheet.iter_rows(values_only=True))
+    if not rows:
+        return WebUtils.response_success({"created": 0})
+    header = [str(cell) for cell in rows[0] if cell]
+    keys = _table_keys(table) or header
+    created = []
+    for values in rows[1:]:
+        data = {}
+        for index, key in enumerate(keys):
+            value = values[index] if index < len(values) else None
+            if value is not None:
+                data[key] = value
+        if not data:
+            continue
+        row = DataTableRow.objects.create(table=table, data=data, created_by=_user(request), updated_by=_user(request))
+        created.append(row.id)
+    return WebUtils.response_success({"created": len(created), "ids": created})
+
+
+@csrf_exempt
 @HasPermission("data-Edit")
 def data_table_row_delete(request, table_id):
-    DataTable.objects.get(id=table_id, domain=domain_of(request))
     ids = _body(request).get("ids") or []
     deleted, _details = DataTableRow.objects.filter(table_id=table_id, id__in=ids).delete()
     return WebUtils.response_success({"deleted": deleted})
 
 
-@api_errors
 @HasPermission("workflow-View")
 def workflow_export(request, workflow_id):
-    workflow = Workflow.objects.filter(domain=domain_of(request)).get(id=workflow_id)
+    workflow = Workflow.objects.get(id=workflow_id)
     version = workflow.current_version or workflow.versions.order_by("-version_no").first()
-    form = None
-    if workflow.form_id:
-        fv = workflow.form.current_version or workflow.form.versions.order_by("-version_no").first()
-        form = {"key": workflow.form.key, "name": workflow.form.name, "schema": fv.schema if fv else {"fields": []}}
     return WebUtils.response_success(
         {
             "key": workflow.key,
-            "description": workflow.description,
-            "form": form,
-            "variables": list(workflow.variables.values("key", "name", "value_type", "source", "default")),
             "name": workflow.name,
             "version_no": version.version_no if version else 0,
             "design": version.design if version else {},
@@ -828,22 +542,26 @@ def workflow_export(request, workflow_id):
 
 
 @csrf_exempt
-@api_errors
-@HasPermission("workflow-Add")
-def workflow_import(request):
-    if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
-    from apps.itsm.services.import_copy import copy_workflow
-
-    return WebUtils.response_success(copy_workflow(request, _body(request)))
+@HasPermission("workflow-Edit")
+def workflow_import(request, workflow_id):
+    workflow = Workflow.objects.get(id=workflow_id)
+    design = _body(request).get("design") or {}
+    version_no = (workflow.versions.order_by("-version_no").values_list("version_no", flat=True).first() or 0) + 1
+    version = WorkflowVersion.objects.create(
+        workflow=workflow,
+        version_no=version_no,
+        design=design,
+        created_by=_user(request),
+        updated_by=_user(request),
+    )
+    return WebUtils.response_success({"id": version.id, "version_no": version.version_no})
 
 
 @csrf_exempt
-@api_errors
 @HasPermission("workflow-View")
 def workflow_variable_test(request):
     payload = _body(request)
-    variable = WorkflowVariable.objects.filter(domain=domain_of(request)).get(workflow_id=payload["workflow_id"], key=payload["key"])
+    variable = WorkflowVariable.objects.get(workflow_id=payload["workflow_id"], key=payload["key"])
     form_data = payload.get("form_data") if isinstance(payload.get("form_data"), dict) else {}
     sample = payload.get("sample") if isinstance(payload.get("sample"), dict) else {}
     if variable.source == WorkflowVariable.Source.FORM:
@@ -856,15 +574,13 @@ def workflow_variable_test(request):
     return WebUtils.response_success({"key": variable.key, "source": variable.source, "value": value})
 
 
-@api_errors
 @HasPermission("workflow-View")
 def workflow_versions(request, workflow_id):
     from django.db.models import Count
 
-    workflow = Workflow.objects.filter(domain=domain_of(request)).get(id=workflow_id)
+    workflow = Workflow.objects.get(id=workflow_id)
     usage = {
-        row["workflow_version_id"]: row["n"]
-        for row in Ticket.objects.filter(domain=domain_of(request)).filter(workflow=workflow).values("workflow_version_id").annotate(n=Count("id"))
+        row["workflow_version_id"]: row["n"] for row in Ticket.objects.filter(workflow=workflow).values("workflow_version_id").annotate(n=Count("id"))
     }
     items = [
         {
