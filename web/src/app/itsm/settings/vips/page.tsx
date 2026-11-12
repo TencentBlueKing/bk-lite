@@ -1,16 +1,10 @@
 'use client';
 
-import { ItsmRowActions, ItsmListToolbar, ItsmCreateButton } from '@/app/itsm/components/list-controls';
-import { showItsmError } from '@/app/itsm/components/error-feedback';
-
-import { message } from 'antd';
-import { ItsmModal as OperateModal } from '@/app/itsm/components/interaction-surfaces';
-import { FieldRow } from '../../components/field-row';
+import { Button, Popconfirm, message } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
-import CustomTable from '@/app/itsm/components/itsm-list-table';
+import CustomTable from '@/components/custom-table';
 import { useItsmApi } from '../../api/useItsmApi';
 import { useTranslation } from '@/utils/i18n';
-import { UserNames } from '../../components/user-names';
 import { UserSelector } from '../../components/user-selector';
 
 interface VipItem {
@@ -21,12 +15,8 @@ interface VipItem {
 export default function Page() {
   const { t } = useTranslation();
   const api = useItsmApi();
-  const [open,setOpen] = useState(false);
-  const [keyword,setKeyword] = useState('');
-  const [saving,setSaving] = useState(false);
   const [items, setItems] = useState<VipItem[]>([]);
   const [username, setUsername] = useState<string[]>([]);
-  const [userError, setUserError] = useState('');
 
   const load = useCallback(async () => {
     const data = await api.listResources('vips') as { items?: VipItem[] };
@@ -37,32 +27,48 @@ export default function Page() {
     if (!api.ready) {
       return;
     }
-    void load().catch((error: unknown) => showItsmError(error, t('itsm.ticket.loadFailed'), message.error));
+    void load().catch((error: unknown) => message.error(error instanceof Error ? error.message : t('itsm.ticket.loadFailed')));
   }, [api.ready, load]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
-      <div className="flex min-h-0 flex-1 flex-col">
-        <ItsmListToolbar search={{value:keyword,onChange:setKeyword,placeholder:'搜索用户'}} actions={<ItsmCreateButton onClick={() => { setUserError(''); setOpen(true); }} />} />
-        <CustomTable fill queryKey={keyword}
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center justify-between rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3">
+        <div className="text-base font-semibold leading-tight text-[var(--color-text-1)]">{t('itsm.admin.vip')}</div>
+        <div className="flex gap-2">
+          <div className="w-56">
+            <UserSelector multiple={false} value={username} onChange={setUsername} />
+          </div>
+          <Button type="primary" onClick={() => {
+            if (!username[0]) {
+              return;
+            }
+            void api.createResource('vips', { username: username[0] }).then(() => {
+              setUsername([]);
+              return load();
+            });
+          }}>{t('itsm.admin.addUser')}</Button>
+        </div>
+      </div>
+      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+        <CustomTable
           rowKey="id"
-          dataSource={items.filter(item => `${item.username}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
+          dataSource={items}
+          pagination={false}
           locale={{ emptyText: t('itsm.admin.emptyVip') }}
           columns={[
-            { title: t('itsm.admin.username'), dataIndex: 'username', key: 'username', render: (value: string) => <UserNames names={value ? [value] : []} /> },
-            { fixed: 'right' as const, width: 120,
+            { title: t('itsm.admin.username'), dataIndex: 'username', key: 'username' },
+            {
               title: t('itsm.ticket.action'),
               key: 'actions',
-              render: (_value: unknown, item: VipItem) => <ItsmRowActions items={[{key: 'action-0', label: t('itsm.common.delete'), kind: 'delete' as const, danger: true, confirm: {title: t('itsm.admin.deleteUser'), content: undefined }, onClick: () => { void api.deleteResource('vips', item.id).then(load); }}]} />,
+              render: (_value: unknown, item: VipItem) => (
+                <Popconfirm title={t('itsm.admin.deleteUser')} onConfirm={() => { void api.deleteResource('vips', item.id).then(load); }}>
+                  <Button type="link" size="small" danger>{t('itsm.common.delete')}</Button>
+                </Popconfirm>
+              ),
             },
           ]}
         />
       </div>
-      <OperateModal formValue={username} title="新建" open={open} onCancel={() => setOpen(false)} confirmLoading={saving} onOk={async () => {
-        if (!username[0]) { setUserError('请选择用户'); return; }
-        setSaving(true);
-        try { await api.createResource('vips',{username:username[0]}); setOpen(false);setUsername([]);await load(); } catch(error) { showItsmError(error, t('itsm.common.saveFailed'), message.error); } finally { setSaving(false); }
-      }}><div className="flex flex-col gap-4"><FieldRow label={t('itsm.admin.username')} required error={userError}><UserSelector ariaLabel={t('itsm.admin.username')} status={userError ? 'error' : undefined} multiple={false} value={username} onChange={value => { setUsername(value); setUserError(''); }} /></FieldRow></div></OperateModal>
     </div>
   );
 }

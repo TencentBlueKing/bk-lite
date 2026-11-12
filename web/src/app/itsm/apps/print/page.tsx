@@ -1,5 +1,7 @@
-import { redirect } from 'next/navigation';
+'use client';
 
-export default function PrintPage() {
-  redirect('/itsp/settings/print-templates');
+import { ResourceBoard } from '../../components/resource-board';
+
+export default function Page() {
+  return <ResourceBoard title="打印模板" kind="prints" fields={['name', 'body']} />;
 }

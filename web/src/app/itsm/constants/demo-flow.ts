@@ -1,23 +1,14 @@
-import type { ConditionGroup, NodeActionDisplay } from '../types';
-import { readNodeActionDisplay } from './node-catalog';
-
-export type TransferScope =
-  | { type: 'users'; users: string[] }
-  | { type: 'handler_groups'; group_ids: number[] };
+import type { ConditionGroup } from '../types';
 
 export interface DesignNode {
   id: string;
   type: string;
   name: string;
-  assignee?: { source: string; value: string[] | string | number };
+  assignee?: { source: string; value: string[] };
   multi?: { mode: string };
   fallback?: string;
   actions?: string[];
-  action_display?: NodeActionDisplay[];
-  required_opinion_actions?: string[];
-  transfer_scope?: TransferScope | null;
   field_perm?: Record<string, string>;
-  auto?: Record<string, unknown>;
 }
 
 export interface DesignEdge {
@@ -28,7 +19,6 @@ export interface DesignEdge {
 }
 
 export interface FlowDesign {
-  settings?: Record<string, unknown>;
   nodes: DesignNode[];
   edges: DesignEdge[];
 }
@@ -37,18 +27,10 @@ export interface CanvasNodeData extends Record<string, unknown> {
   label: string;
   nodeType: string;
   assignees: string[];
-  assigneeSource?: string;
-  assigneeValue?: string | number;
   orSign: boolean;
-  multiMode?: string;
   actions?: string[];
-  actionDisplay?: NodeActionDisplay[];
-  requiredOpinionActions?: string[];
-  transferScope?: TransferScope | null;
   notify?: boolean;
   fieldPerm?: Record<string, string>;
-  auto?: Record<string, unknown>;
-  original?: DesignNode;
   condition?: ConditionGroup;
 }
 
@@ -106,18 +88,8 @@ export const canvasFromDesign = (design: FlowDesign): { nodes: CanvasNode[]; edg
     data: {
       label: node.name || node.id,
       nodeType: node.type,
-      assignees: Array.isArray(node.assignee?.value) ? node.assignee.value : [],
-      assigneeSource: node.assignee?.source || 'users',
-      assigneeValue: Array.isArray(node.assignee?.value) ? undefined : node.assignee?.value,
+      assignees: node.assignee?.value || [],
       orSign: node.multi?.mode === 'any',
-      multiMode: node.multi?.mode,
-      fieldPerm: node.field_perm,
-      actions: node.actions,
-      actionDisplay: node.action_display === undefined ? undefined : readNodeActionDisplay(node.action_display),
-      requiredOpinionActions: node.required_opinion_actions,
-      transferScope: node.transfer_scope,
-      auto: node.auto,
-      original: node,
     },
   })),
   edges: design.edges.map((edge, index) => ({
@@ -132,37 +104,19 @@ export const canvasFromDesign = (design: FlowDesign): { nodes: CanvasNode[]; edg
 export const designFromCanvas = (nodes: CanvasNode[], edges: CanvasEdge[]): FlowDesign => ({
   nodes: nodes.map((node) => {
     const designNode: DesignNode = {
-      ...node.data.original,
       id: node.id,
       type: node.data.nodeType,
       name: node.data.label,
     };
-    if (['approval', 'handle', 'manual', 'submit', 'subprocess_handle'].includes(node.data.nodeType) && (node.data.original?.assignee || node.data.assignees.length || node.data.assigneeValue || node.data.assigneeSource === 'service_group')) {
-      const source = node.data.assigneeSource || 'users';
-      const value = source === 'users' ? node.data.assignees : node.data.assigneeValue ?? '';
-      designNode.assignee = { source, value: source === 'service_group' ? [] : value };
-      designNode.fallback = source === 'service_group' ? 'block' : node.data.original?.fallback || 'block';
+    if (node.data.assignees.length > 0) {
+      designNode.assignee = { source: 'users', value: node.data.assignees };
+      designNode.fallback = 'admin';
     }
-    if (node.data.auto) designNode.auto = node.data.auto;
-    if (node.data.multiMode) {
-      if (node.data.multiMode === 'single') delete designNode.multi;
-      else designNode.multi = { ...designNode.multi, mode: node.data.multiMode };
-    } else if (node.data.orSign) {
+    if (node.data.orSign) {
       designNode.multi = { mode: 'any' };
     }
-    if (node.data.actions !== undefined) {
+    if (node.data.actions?.length) {
       designNode.actions = node.data.actions;
-    }
-    if (node.data.actionDisplay !== undefined) {
-      designNode.action_display = node.data.actionDisplay;
-    }
-    if (node.data.requiredOpinionActions !== undefined) {
-      designNode.required_opinion_actions = node.data.requiredOpinionActions;
-    }
-    if (node.data.transferScope === null) {
-      delete designNode.transfer_scope;
-    } else if (node.data.transferScope) {
-      designNode.transfer_scope = node.data.transferScope;
     }
     if (node.data.fieldPerm) {
       designNode.field_perm = node.data.fieldPerm;

@@ -1,113 +1,158 @@
 'use client';
 
-import { Alert, App, Button, Switch } from 'antd';
-import { showItsmError } from '@/app/itsm/components/error-feedback';
+import { Button, Input, Popconfirm, Select, Switch, message } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
-import { ItsmListEntry } from '@/app/itsm/components/list-entry';
-import { ItsmRowActions, ItsmListToolbar, ItsmCreateButton } from '@/app/itsm/components/list-controls';
-import ItsmListTable from '@/app/itsm/components/itsm-list-table';
-import { useTranslation } from '@/utils/i18n';
+import OperateModal from '@/components/operate-modal';
+import CustomTable from '@/components/custom-table';
 import { useItsmApi } from '../../api/useItsmApi';
-import { TriggerEditor } from './trigger-editor';
-import { readTriggerActions, TRIGGER_ACTIONS, type TriggerItem } from './trigger-config';
+import { FieldRow } from '../../components/field-row';
+import { useTranslation } from '@/utils/i18n';
 
-interface TriggerList {
-  items: TriggerItem[];
-  can_add?: boolean;
-  can_edit?: boolean;
-  can_delete?: boolean;
+interface TriggerItem {
+  id: number;
+  name: string;
+  event: string;
+  action: string;
+  config: { when?: { field?: string; op?: string; value?: string }; response?: string };
+  is_enabled: boolean;
 }
+
+const EVENTS = [
+  'ticket_create',
+  'ticket_update',
+  'ticket_suspend',
+  'ticket_recovery',
+  'ticket_back',
+  'ticket_withdraw',
+  'ticket_end',
+  'ticket_finish',
+  'ticket_close',
+  'ticket_terminate',
+  'ticket_urging',
+  'activity_into',
+];
+
+const ACTIONS = [
+  { value: 'tag', labelKey: 'itsm.rule.tag' },
+  { value: 'notice', labelKey: 'itsm.rule.notice' },
+  { value: 'status', labelKey: 'itsm.rule.changeStatus' },
+];
 
 export default function Page() {
   const { t } = useTranslation();
-  const { message } = App.useApp();
-  const { ready, listResources, getTriggerOptions, createResource, updateResource, deleteResource } = useItsmApi();
-  const [keyword, setKeyword] = useState('');
-  const [list, setList] = useState<TriggerList>({ items: [] });
-  const [editing, setEditing] = useState<TriggerItem | 'new' | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
-  const [changing, setChanging] = useState<number | null>(null);
+  const api = useItsmApi();
+  const [items, setItems] = useState<TriggerItem[]>([]);
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<TriggerItem | null>(null);
+  const [name, setName] = useState('');
+  const [event, setEvent] = useState('ticket_create');
+  const [action, setAction] = useState('notice');
+  const [field, setField] = useState('');
+  const [op, setOp] = useState('eq');
+  const [value, setValue] = useState('');
+  const [response, setResponse] = useState('');
 
   const load = useCallback(async () => {
-    setLoading(true);
-    setLoadError(false);
-    try {
-      setList(await listResources('triggers') as unknown as TriggerList);
-    } catch {
-      setLoadError(true);
-    } finally {
-      setLoading(false);
-    }
-  }, [listResources]);
+    const data = await api.listResources('triggers') as { items?: TriggerItem[] };
+    setItems(data.items || []);
+  }, [api.listResources]);
 
   useEffect(() => {
-    if (ready) void load();
-  }, [ready, load]);
-
-  const toggle = async (id: number, isEnabled: boolean) => {
-    setChanging(id);
-    try {
-      await updateResource('triggers', id, { is_enabled: isEnabled });
-      await load();
-    } catch (error) {
-      showItsmError(error, t('itsm.rule.triggerSaveFailed'), message.error);
-    } finally {
-      setChanging(null);
+    if (!api.ready) {
+      return;
     }
+    void load().catch((error: unknown) => message.error(error instanceof Error ? error.message : t('itsm.ticket.loadFailed')));
+  }, [api.ready, load]);
+
+  const start = (item?: TriggerItem) => {
+    setEditing(item || null);
+    setName(item?.name || '');
+    setEvent(item?.event || 'ticket_create');
+    setAction(item?.action || 'notice');
+    setField(item?.config?.when?.field || '');
+    setOp(item?.config?.when?.op || 'eq');
+    setValue(item?.config?.when?.value || '');
+    setResponse(item?.config?.response || '');
+    setOpen(true);
   };
 
-  const actionLabel = (type: string) => {
-    const action = TRIGGER_ACTIONS.find(option => option.value === type);
-    return action ? t(`itsm.rule.${action.labelKey}`) : type;
+  const save = async () => {
+    const body = { name, event, action, config: { when: { field, op, value }, response } };
+    if (editing) {
+      await api.updateResource('triggers', editing.id, body);
+    } else {
+      await api.createResource('triggers', body);
+    }
+    setOpen(false);
+    message.success(editing ? t('itsm.portal.saved') : t('itsm.portal.created'));
+    await load();
   };
-  const query = keyword.trim().toLowerCase();
-  const canOperate = list.can_edit || list.can_delete;
 
-  return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
-    <div className="flex min-h-0 flex-1 flex-col">
-      <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: t('itsm.rule.triggerSearch') }}
-        actions={list.can_add && <ItsmCreateButton onClick={() => setEditing('new')} />} />
-      {loadError && <Alert className="mb-4" type="error" showIcon message={t('itsm.ticket.loadFailed')}
-        action={<Button size="small" onClick={() => void load()}>{t('common.retry')}</Button>} />}
-      <ItsmListTable<TriggerItem> fill
-        queryKey={keyword}
-        loading={loading}
-        rowKey="id"
-        dataSource={list.items.filter(item => item.name.toLowerCase().includes(query) || String(item.id).includes(query))}
-        locale={{ emptyText: t('itsm.rule.emptyTrigger') }}
-        columns={[
-          { title: t('itsm.portal.name'), dataIndex: 'name', key: 'name',
-            render: (name, item) => <ItsmListEntry onClick={() => setEditing(item)}>{name}</ItsmListEntry> },
-          { title: t('itsm.rule.event'), dataIndex: 'event', key: 'event', render: event => t(`itsm.rule.${event}`, event) },
-          { title: t('itsm.rule.triggerScope'), key: 'scope',
-            render: (_, item) => t(`itsm.rule.triggerScope_${item.config?.scope?.mode ?? 'all'}`) },
-          { title: t('itsm.rule.response'), key: 'actions_summary',
-            render: (_, item) => readTriggerActions(item).map(action => actionLabel(action.type)).join(' → ') || '—' },
-          { title: t('itsm.admin.enable'), dataIndex: 'is_enabled', key: 'is_enabled',
-            render: (enabled, item) => <Switch aria-label={item.name} checked={enabled} loading={changing === item.id}
-              disabled={!list.can_edit || changing !== null} onChange={checked => void toggle(item.id, checked)} /> },
-          ...(canOperate ? [{
-            fixed: 'right' as const, width: 160, title: t('itsm.ticket.action'), key: 'operations',
-            render: (_: unknown, item: TriggerItem) => <ItsmRowActions items={[
-              { key: 'edit', label: t('itsm.common.edit'), kind: 'edit', hidden: !list.can_edit, onClick: () => setEditing(item) },
-              { key: 'delete', label: t('itsm.common.delete'), kind: 'delete', hidden: !list.can_delete, danger: true,
-                confirm: { title: t('itsm.rule.deleteTrigger') }, onClick: async () => {
-                  await deleteResource('triggers', item.id);
-                  await load();
-                } },
-            ]} />,
-          }] : []),
-        ]}
-      />
+  const eventOptions = EVENTS.map((value) => ({ value, label: t(`itsm.rule.${value}`) }));
+  const actionOptions = ACTIONS.map((item) => ({ value: item.value, label: t(item.labelKey) }));
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center justify-between rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3">
+        <div className="text-sm font-medium text-[var(--color-text-1)]">{t('itsm.rule.trigger')}</div>
+        <Button type="primary" onClick={() => start()}>{t('itsm.common.create')}</Button>
+      </div>
+      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+        <CustomTable
+          rowKey="id"
+          dataSource={items}
+          pagination={false}
+          locale={{ emptyText: t('itsm.rule.emptyTrigger') }}
+          columns={[
+            { title: t('itsm.portal.name'), dataIndex: 'name', key: 'name' },
+            { title: t('itsm.rule.event'), dataIndex: 'event', key: 'event', render: (value: string) => eventOptions.find((item) => item.value === value)?.label || value },
+            { title: t('itsm.rule.response'), dataIndex: 'action', key: 'action', render: (value: string) => actionOptions.find((item) => item.value === value)?.label || value },
+            {
+              title: t('itsm.admin.enable'),
+              dataIndex: 'is_enabled',
+              key: 'is_enabled',
+              render: (value: boolean, item: TriggerItem) => (
+                <Switch checked={value} onChange={(checked) => { void api.updateResource('triggers', item.id, { is_enabled: checked }).then(load); }} />
+              ),
+            },
+            {
+              title: t('itsm.ticket.action'),
+              key: 'actions',
+              render: (_value: unknown, item: TriggerItem) => (
+                <span className="inline-flex gap-2">
+                  <Button type="link" size="small" onClick={() => start(item)}>{t('itsm.common.edit')}</Button>
+                  <Popconfirm title={t('itsm.rule.deleteTrigger')} onConfirm={() => { void api.deleteResource('triggers', item.id).then(load); }}>
+                    <Button type="link" size="small" danger>{t('itsm.common.delete')}</Button>
+                  </Popconfirm>
+                </span>
+              ),
+            },
+          ]}
+        />
+      </div>
+      <OperateModal title={editing ? t('itsm.rule.editTrigger') : t('itsm.rule.newTrigger')} open={open} onCancel={() => setOpen(false)} onOk={() => { void save(); }}>
+        <div className="flex flex-col gap-3 text-sm">
+          <FieldRow label={t('itsm.portal.name')}>
+            <Input value={name} onChange={(event) => setName(event.target.value)} />
+          </FieldRow>
+          <FieldRow label={t('itsm.rule.event')}>
+            <Select className="w-full" value={event} options={eventOptions} onChange={setEvent} />
+          </FieldRow>
+          <FieldRow label={t('itsm.rule.when')}>
+            <div className="flex gap-2">
+              <Input placeholder={t('itsm.rule.field')} value={field} onChange={(event) => setField(event.target.value)} />
+              <Select className="w-28" value={op} options={[{ value: 'eq', label: t('itsm.rule.eq') }, { value: 'contains', label: t('itsm.rule.contains') }]} onChange={setOp} />
+              <Input placeholder={t('itsm.rule.value')} value={value} onChange={(event) => setValue(event.target.value)} />
+            </div>
+          </FieldRow>
+          <FieldRow label={t('itsm.rule.response')}>
+            <Select className="w-full" value={action} options={actionOptions} onChange={setAction} />
+          </FieldRow>
+          <FieldRow label={t('itsm.rule.value')}>
+            <Input placeholder={t('itsm.rule.responseHint')} value={response} onChange={(event) => setResponse(event.target.value)} />
+          </FieldRow>
+        </div>
+      </OperateModal>
     </div>
-    {editing && <TriggerEditor item={editing === 'new' ? undefined : editing}
-      getOptions={getTriggerOptions} onCancel={() => setEditing(null)} onSave={(editing === 'new' ? list.can_add : list.can_edit) ? async payload => {
-        if (editing === 'new') await createResource('triggers', payload);
-        else await updateResource('triggers', editing.id, payload);
-        setEditing(null);
-        message.success(t(editing === 'new' ? 'itsm.portal.created' : 'itsm.portal.saved'));
-        await load();
-      } : undefined} />}
-  </div>;
+  );
 }

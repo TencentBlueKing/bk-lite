@@ -1,14 +1,9 @@
 'use client';
 
-import { ItsmListEntry } from '@/app/itsm/components/list-entry';
-import { showItsmError } from '@/app/itsm/components/error-feedback';
-
-import { ItsmRowActions, ItsmListToolbar, ItsmCreateButton } from '@/app/itsm/components/list-controls';
-
-import { Button, Input, Select, message } from 'antd';
+import { Button, Input, Popconfirm, Select, message } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
-import { ItsmDrawer as OperateModal } from '@/app/itsm/components/interaction-surfaces';
-import CustomTable from '@/app/itsm/components/itsm-list-table';
+import OperateModal from '@/components/operate-modal';
+import CustomTable from '@/components/custom-table';
 import { useItsmApi } from '../../api/useItsmApi';
 import { FieldRow } from '../../components/field-row';
 import { useTranslation } from '@/utils/i18n';
@@ -68,7 +63,6 @@ const asRules = (rules: DecisionItem['rules'], priority: string, group: string):
 export default function Page() {
   const { t } = useTranslation();
   const api = useItsmApi();
-  const [keyword, setKeyword] = useState('');
   const [items, setItems] = useState<DecisionItem[]>([]);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<DecisionItem | null>(null);
@@ -86,7 +80,7 @@ export default function Page() {
     if (!api.ready) {
       return;
     }
-    void load().catch((error: unknown) => showItsmError(error, t('itsm.ticket.loadFailed'), message.error));
+    void load().catch((error: unknown) => message.error(error instanceof Error ? error.message : t('itsm.ticket.loadFailed')));
   }, [api.ready, load]);
 
   const start = (item?: DecisionItem) => {
@@ -109,26 +103,36 @@ export default function Page() {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
-      <div className="flex min-h-0 flex-1 flex-col">
-        <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: '搜索名称或标识' }} actions={<ItsmCreateButton onClick={() => start()} />} />
-        <CustomTable fill queryKey={keyword}
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center justify-between rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3">
+        <div className="text-sm font-medium text-[var(--color-text-1)]">{t('itsm.rule.decision')}</div>
+        <Button type="primary" onClick={() => start()}>{t('itsm.common.create')}</Button>
+      </div>
+      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+        <CustomTable
           rowKey="id"
-          dataSource={items.filter(item => `${item.name}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
+          dataSource={items}
+          pagination={false}
           locale={{ emptyText: t('itsm.rule.emptyDecision') }}
           columns={[
-            { title: t('itsm.portal.name'), dataIndex: 'name', key: 'name', render: (value: string, item: DecisionItem) => <ItsmListEntry onClick={() => start(item)}>{value}</ItsmListEntry> },
-            { fixed: 'right' as const, width: 220,
+            { title: t('itsm.portal.name'), dataIndex: 'name', key: 'name' },
+            {
               title: t('itsm.ticket.action'),
               key: 'actions',
-              render: (_value: unknown, item: DecisionItem) => <ItsmRowActions items={[{key: 'action-0', label: t('itsm.common.edit'), kind: 'edit' as const, onClick: () => start(item)},
-                {key: 'action-1', label: t('itsm.rule.reference'), kind: 'reference' as const, onClick: () => setReference(item)},
-                {key: 'action-2', label: t('itsm.common.delete'), kind: 'delete' as const, danger: true, confirm: {title: t('itsm.rule.deleteDecision'), content: undefined }, onClick: () => { void api.deleteResource('decisions', item.id).then(load); }}]} />,
+              render: (_value: unknown, item: DecisionItem) => (
+                <span className="inline-flex gap-2">
+                  <Button type="link" size="small" onClick={() => start(item)}>{t('itsm.common.edit')}</Button>
+                  <Button type="link" size="small" onClick={() => setReference(item)}>{t('itsm.rule.reference')}</Button>
+                  <Popconfirm title={t('itsm.rule.deleteDecision')} onConfirm={() => { void api.deleteResource('decisions', item.id).then(load); }}>
+                    <Button type="link" size="small" danger>{t('itsm.common.delete')}</Button>
+                  </Popconfirm>
+                </span>
+              ),
             },
           ]}
         />
       </div>
-      <OperateModal formValue={{name,rules}} title={editing ? t('itsm.rule.editDecision') : t('itsm.rule.newDecision')} open={open} onCancel={() => setOpen(false)} onOk={save} width={720}>
+      <OperateModal title={editing ? t('itsm.rule.editDecision') : t('itsm.rule.newDecision')} open={open} onCancel={() => setOpen(false)} onOk={() => { void save(); }} width={720}>
         <div className="flex flex-col gap-3 text-sm">
           <FieldRow label={t('itsm.portal.name')}>
             <Input value={name} onChange={(event) => setName(event.target.value)} />

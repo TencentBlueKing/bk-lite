@@ -1,5 +1,3 @@
-import type { NodeActionDisplay } from '../types';
-
 export interface CatalogNode {
   type: string;
   label: string;
@@ -10,7 +8,7 @@ export interface CatalogNode {
 export const NODE_GROUPS: Array<{ id: string; name: string; items: CatalogNode[] }> = [
   {
     id: 'event',
-    name: '起止',
+    name: '',
     items: [
       { type: 'start', label: '开始', group: 'event' },
       { type: 'end', label: '结束', group: 'event' },
@@ -43,7 +41,7 @@ export const NODE_GROUPS: Array<{ id: string; name: string; items: CatalogNode[]
     id: 'dispatch',
     name: '派单',
     items: [
-      { type: 'manual_trigger', label: '手动触发', group: 'dispatch', actions: ['submit', 'save'] },
+      { type: 'manual_trigger', label: '手动触发', group: 'dispatch' },
       { type: 'rule_trigger', label: '规则组触发', group: 'dispatch' },
       { type: 'auto_dispatch', label: '自动派单', group: 'dispatch' },
     ],
@@ -72,14 +70,6 @@ export const nodeLabelId = (type: string) => `itsm.node.${type}`;
 export const nodeGroupId = (name: string) => `itsm.nodeGroup.${name}`;
 
 export const NODE_ACTIONS = [
-  { label: '撤回（提单人）', value: 'withdraw' },
-  { label: '催办（提单人）', value: 'urge' },
-  { label: '挂起 / 恢复', value: 'suspend' },
-  { label: '响应', value: 'respond' },
-  { label: '关闭', value: 'close' },
-  { label: '终止', value: 'terminate' },
-  { label: '回退', value: 'return' },
-  { label: '转交', value: 'transfer' },
   { label: '提交', value: 'submit' },
   { label: '保存草稿', value: 'save' },
   { label: '保存模板', value: 'template' },
@@ -89,26 +79,3 @@ export const NODE_ACTIONS = [
   { label: '重试', value: 'retry' },
   { label: '手动执行', value: 'manual_run' },
 ];
-
-const nodeActionLabels = new Map(NODE_ACTIONS.map(({ value, label }) => [value, label]));
-const ticketActionLabels = new Map(Object.entries({ reject: '驳回', save: '保存', withdraw: '撤回', urge: '催办', suspend: '挂起', resume: '恢复', reopen: '重新打开' }));
-
-export const nodeActionLabel = (action: string) => nodeActionLabels.get(action) ?? action;
-export const ticketActionLabel = (action: string) => ticketActionLabels.get(action) ?? nodeActionLabel(action);
-export const displayActionLabel = ({ action, label }: NodeActionDisplay, defaultLabel = nodeActionLabel) => label?.trim() || defaultLabel(action);
-
-export function readNodeActionDisplay(value: unknown): NodeActionDisplay[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter(row => typeof row?.action === 'string' && (row.label === undefined || typeof row.label === 'string'));
-}
-
-export function orderedNodeActions(actions: string[], display: NodeActionDisplay[] = []) {
-  const presentation = new Map(display.map(row => [row.action, row]));
-  const order = new Set([...presentation.keys(), ...actions]);
-  const enabled = new Set(actions);
-  return [...order].filter(action => enabled.has(action)).map(action => presentation.get(action) ?? { action });
-}
-
-export function runningNodeLabel(type: string) {
-  return ['call', 'subprocess', 'subprocess_submit'].includes(type) ? '等待子流程办理' : '执行中';
-}
