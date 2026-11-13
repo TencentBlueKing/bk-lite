@@ -22,7 +22,7 @@ export function TicketTagSelector({ value, onChange }: { value: string; onChange
     }, 250);
     return () => { active = false; window.clearTimeout(timer); };
   }, [api.ready, api.searchTicketTags, keyword, refresh]);
-  return <Select aria-label="筛选标签" className="w-full" showSearch allowClear filterOption={false} placeholder="搜索并选择标签"
+  return <Select aria-label="筛选标签" className="w-40" showSearch allowClear filterOption={false} placeholder="搜索并选择标签"
     value={value || undefined} options={options} loading={loading} onSearch={setKeyword} onChange={next => onChange(next || '')}
     onOpenChange={open => { if (open) setRefresh(current => current + 1); }}
     notFoundContent={loading ? <Spin size="small" /> : error ? '加载失败，请重新展开重试' : '暂无可选标签'} />;

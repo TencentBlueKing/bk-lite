@@ -1,11 +1,9 @@
 """详情协作、节点操作及流转信息的行为回归。"""
 import json
-from types import SimpleNamespace
 
 import pytest
-from django.utils import timezone
 
-from apps.itsm.models import TicketAttachment, TicketComment, TicketStatus
+from apps.itsm.models import TicketAttachment, TicketComment
 from apps.itsm.services.ticket.service import TicketService
 from apps.itsm.tests import test_review_regressions as review
 from apps.itsm.tests.test_review_regressions import request
@@ -76,47 +74,6 @@ def test_flow_history_has_real_step_and_time(sample):
     assert step["name"] == "主管审批"
     assert step["operator"] == "handler"
     assert step["finished_at"]
-
-
-def test_finished_ticket_history_shows_end_node_once(sample):
-    ticket, task = sample
-    version = ticket.workflow_version
-    version.design["nodes"].append({"id": "end", "type": "end", "name": "结束"})
-    version.save(update_fields=["design"])
-    before = json.loads(ticket_detail(request(username="owner"), ticket.id).content)["data"]
-    assert not any(item["node_id"] == "end" for item in before["history"])
-
-    task.status = "done"
-    task.save(update_fields=["status"])
-    ticket.status = TicketStatus.objects.get(key="finished")
-    ticket.finished_at = timezone.now()
-    ticket.save(update_fields=["status", "finished_at"])
-    for _ in range(2):
-        data = json.loads(ticket_detail(request(username="owner"), ticket.id).content)["data"]
-        ended = [item for item in data["history"] if item["node_id"] == "end"]
-        assert len(ended) == 1
-        assert ended[0]["name"] == "结束"
-        assert ended[0]["state"] == "done"
-        assert ended[0]["finished_at"] == ticket.finished_at.isoformat()
-
-
-def test_natural_completion_records_end_transition(sample):
-    ticket, task = sample
-    version = ticket.workflow_version
-    version.design["nodes"].append({"id": "end", "type": "end", "name": "结束"})
-    version.save(update_fields=["design"])
-    task.status = "done"
-    task.save(update_fields=["status"])
-    ticket.process_instance_id = "ended-process"
-    ticket.save(update_fields=["process_instance_id"])
-    client = SimpleNamespace(_request=lambda method, path: {"id": "ended-process", "endTime": "2026-12-01T09:00:00Z"})
-
-    TicketService(client=client).finish_if_ended(ticket)
-    TicketService(client=client).finish_if_ended(ticket)
-
-    assert ticket.logs.filter(action="end").count() == 1
-    data = json.loads(ticket_detail(request(username="owner"), ticket.id).content)["data"]
-    assert len([item for item in data["history"] if item["node_id"] == "end"]) == 1
 
 
 def test_other_uploader_cannot_delete_attachment(sample):
@@ -219,10 +176,10 @@ def test_itsm_init_creates_default_menu_idempotently():
 
     from apps.system_mgmt.models import CustomMenuGroup
 
-    CustomMenuGroup.objects.filter(app="itsp").delete()
+    CustomMenuGroup.objects.filter(app="itsm").delete()
     call_command("init_itsm", verbosity=0)
     call_command("init_itsm", verbosity=0)
-    group = CustomMenuGroup.objects.get(app="itsp")
+    group = CustomMenuGroup.objects.get(app="itsm")
     assert group.is_enabled and group.is_build_in
     assert group.menus == []
 
@@ -232,11 +189,11 @@ def test_itsm_init_preserves_custom_menu():
 
     from apps.system_mgmt.models import CustomMenuGroup
 
-    CustomMenuGroup.objects.filter(app="itsp").delete()
-    group = CustomMenuGroup.objects.create(app="itsp", display_name="我的菜单", is_enabled=True, menus=[{"name": "ticket"}])
+    CustomMenuGroup.objects.filter(app="itsm").delete()
+    group = CustomMenuGroup.objects.create(app="itsm", display_name="我的菜单", is_enabled=True, menus=[{"name": "ticket"}])
     call_command("init_itsm", verbosity=0)
     group.refresh_from_db()
-    assert CustomMenuGroup.objects.filter(app="itsp").count() == 1
+    assert CustomMenuGroup.objects.filter(app="itsm").count() == 1
     assert group.is_enabled and not group.is_build_in
     assert group.menus == [{"name": "ticket"}]
 
@@ -264,75 +221,3 @@ def test_reopen_resets_progress_but_preserves_history(sample):
     TicketLog.objects.create(ticket=ticket, task=submit, action="submit", operator="owner")
     detail = json.loads(ticket_detail(request(username="owner"), ticket.id).content)["data"]
     assert next(node for node in detail["nodes"] if node["id"] == "submit")["state"] == "done"
-
-
-def test_ticket_history_exposes_only_row_and_job_record_reference(sample):
-    from apps.itsm.models import AutoExecution
-
-    ticket, _ = sample
-    execution = AutoExecution.objects.create(
-        ticket=ticket,
-        kind="external",
-        status="done",
-        detail={
-            "node_id": "inventory",
-            "job_template": {
-                "rows": [
-                    {"row": 1, "job_id": 94, "params": "private"},
-                    {"row": 2, "job_id": 95},
-                ]
-            },
-        },
-    )
-    data = json.loads(ticket_detail(request(username="owner"), ticket.id).content)["data"]
-    step = next(item for item in data["history"] if item.get("execution_id") == execution.id)
-    assert step["job_records"] == [{"row": 1, "job_id": 94}, {"row": 2, "job_id": 95}]
-
-
-def test_node_and_history_report_same_batch_without_exposing_parameters(sample):
-    from apps.itsm.models import AutoExecution
-
-    ticket, _ = sample
-    version = ticket.workflow_version
-    version.design["nodes"].append({"id": "job", "type": "auto", "name": "核对资产", "auto": {"kind": "job_template", "mode": "each", "batch_size": 1}})
-    version.save()
-    data = json.loads(ticket_detail(request(username="owner"), ticket.id).content)["data"]
-    node = next(node for node in data["nodes"] if node["id"] == "job")
-    assert node["job_progress"] == {"mode": "each", "dispatch_mode": "batch", "batch_size": 1}
-    execution = AutoExecution.objects.create(
-        ticket=ticket,
-        kind="external",
-        status="awaiting_job",
-        detail={
-            "node_id": "job",
-            "process_id": ticket.process_instance_id,
-            "job_template": {
-                "mode": "each",
-                "total": 3,
-                "batch_size": 1,
-                "pending_params": ["private"],
-                "rows": [{"row": 1, "job_id": 94, "status": "success", "params": ["private"]}, {"row": 2, "job_id": 95, "status": "running"}],
-            },
-        },
-    )
-    data = json.loads(ticket_detail(request(username="owner"), ticket.id).content)["data"]
-    step = next(item for item in data["history"] if item.get("execution_id") == execution.id)
-    node = next(node for node in data["nodes"] if node["id"] == "job")
-    assert node["job_progress"] == step["job_progress"] == {"mode": "each", "dispatch_mode": "batch", "batch_size": 1, "total": 3}
-    assert (
-        node["job_records"] == step["job_records"] == [{"row": 1, "job_id": 94, "status": "success"}, {"row": 2, "job_id": 95, "status": "running"}]
-    )
-    assert "private" not in json.dumps(step)
-
-
-def test_node_progress_accepts_preindexed_history_without_changing_result():
-    from apps.itsm.services.ticket.history import index_history_by_node, node_progress
-
-    history = [
-        {"node_id": "a", "state": "done", "action": "approve", "operator": "alice", "started_at": "1", "finished_at": "2"},
-        {"node_id": "b", "state": "current", "action": "auto", "operator": "系统", "started_at": "3", "finished_at": ""},
-        {"node_id": "a", "state": "current", "action": "auto", "operator": "系统", "started_at": "4", "finished_at": ""},
-    ]
-    indexed = index_history_by_node(history)
-    for node in ({"id": "a", "state": "current"}, {"id": "b", "state": "pending"}, {"id": "missing", "state": "pending"}):
-        assert node_progress(node, indexed) == node_progress(node, history)

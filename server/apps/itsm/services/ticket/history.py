@@ -1,11 +1,4 @@
 """使用任务实例和操作记录还原流转，不把技术动作名作为步骤名。"""
-
-from apps.itsm.services.ticket.actions import SIDE_OPINION_ACTIONS, TASK_ACTIONS
-from apps.job_mgmt.constants import ExecutionStatus
-
-JOB_STATUSES = frozenset(status for status, _ in ExecutionStatus.CHOICES)
-OPINION_ACTIONS = TASK_ACTIONS | SIDE_OPINION_ACTIONS | {"resume", "auto_reconcile"}
-
 ACTION_LABELS = {
     "create": "发起工单",
     "submit": "提交",
@@ -25,34 +18,7 @@ ACTION_LABELS = {
     "respond": "响应",
     "survey_ready": "邀请评价",
     "auto": "自动处理",
-    "auto_reconcile": "人工核对",
-    "auto_retry": "请求重试",
-    "end": "结束",
 }
-
-
-def job_execution_progress(delivery):
-    if not delivery:
-        return {}
-    records = [
-        {
-            "row": record["row"],
-            "job_id": record["job_id"],
-            **({"previous_job_ids": record["attempts"][:-1]} if record.get("attempts") else {}),
-            **({"verified_success": True} if record.get("confirmed_success") else {}),
-            **({"status": record["status"]} if record.get("status") in JOB_STATUSES else {}),
-        }
-        for record in delivery.get("rows", [])
-        if record.get("job_id")
-    ]
-    progress = {
-        "mode": delivery.get("mode", "each"),
-        "dispatch_mode": delivery.get("dispatch_mode", "batch" if delivery.get("batch_size") else "parallel"),
-        "total": delivery.get("total", len(records)),
-    }
-    if delivery.get("batch_size"):
-        progress["batch_size"] = delivery["batch_size"]
-    return {"job_progress": progress, "job_records": records}
 
 
 def ticket_history(ticket, tasks, design):
@@ -62,69 +28,37 @@ def ticket_history(ticket, tasks, design):
     for log in ticket.logs.all():
         task = task_map.get(log.task_id)
         label = ACTION_LABELS.get(log.action, "流程处理")
-        detail = log.detail or {}
-        destination = detail.get("return_node_name") if log.action == "return" else None
-        opinion = detail.get("opinion") if log.operator != "system" and log.action in OPINION_ACTIONS else None
-        if destination:
-            label = f"回退至 {destination}"
         node_id = (
             task.node_id
             if task
-            else (
-                next((key for key, node in nodes.items() if node.get("type") == "start"), "start")
-                if log.action == "create"
-                else detail.get("node_id", "")
-            )
+            else (next((key for key, node in nodes.items() if node.get("type") == "start"), "start") if log.action == "create" else "")
         )
         rows.append(
             {
                 "id": f"log-{log.id}",
                 "node_id": node_id,
-                "name": (task.node_name or nodes.get(node_id, {}).get("name") or node_id) if task else nodes.get(node_id, {}).get("name") or label,
+                "name": (task.node_name or nodes.get(node_id, {}).get("name") or node_id) if task else label,
                 "action_label": label,
                 "action": log.action,
-                "operator": "系统" if log.action == "end" else log.operator,
+                "operator": log.operator,
                 "state": "done",
                 "started_at": task.created_at.isoformat() if task else log.created_at.isoformat(),
                 "finished_at": log.created_at.isoformat(),
                 "message": log.message if log.message != log.action else "",
-                **({"opinion": opinion} if isinstance(opinion, str) and opinion.strip() else {}),
             }
         )
     for execution in ticket.auto_executions.all():
         node_id = execution.detail.get("node_id", "")
-        failed = execution.status in {"unknown", "failed"} or (execution.status == "executed" and bool(execution.detail.get("reason")))
-        queued = execution.status == "queued" or execution.detail.get("retry_requested")
         rows.append(
             {
                 "id": f"auto-{execution.id}",
                 "node_id": node_id,
                 "name": nodes.get(node_id, {}).get("name") or "自动处理",
-                "action_label": "待核对" if execution.status == "unknown" else "等待重试" if queued else "自动节点失败" if failed else "自动处理",
-                "action": "auto",
+                "action_label": "自动处理",
                 "operator": "系统",
-                "state": "done" if execution.status == "done" else "failed" if failed and not queued else "current",
+                "state": "done" if execution.status == "done" else "current",
                 "started_at": execution.created_at.isoformat(),
-                "finished_at": execution.updated_at.isoformat() if execution.status == "done" or failed else "",
-                "message": execution.detail.get("reason") or ("执行结果未确认，请先核对外部系统" if failed else ""),
-                "execution_id": execution.id,
-                **({"job_template": True} if "job_template" in execution.detail else {}),
-                **job_execution_progress(execution.detail.get("job_template") or {}),
-            }
-        )
-    end_node = next((node for node in nodes.values() if node.get("type") == "end"), None)
-    if end_node and ticket.status_id and ticket.status.key == "finished" and ticket.finished_at and not any(row["action"] == "end" for row in rows):
-        rows.append(
-            {
-                "id": f"end-{ticket.id}",
-                "node_id": end_node["id"],
-                "name": end_node.get("name") or "结束",
-                "action_label": "结束",
-                "action": "end",
-                "operator": "系统",
-                "state": "done",
-                "started_at": ticket.finished_at.isoformat(),
-                "finished_at": ticket.finished_at.isoformat(),
+                "finished_at": execution.updated_at.isoformat() if execution.status == "done" else "",
                 "message": "",
             }
         )
@@ -147,37 +81,16 @@ def ticket_history(ticket, tasks, design):
     return rows
 
 
-def index_history_by_node(history):
-    indexed = {}
-    for row in history:
-        indexed.setdefault(row["node_id"], []).append(row)
-    return indexed
-
-
-def node_progress(node, history, auto=None):
-    rows = history.get(node["id"], []) if isinstance(history, dict) else [row for row in history if row["node_id"] == node["id"]]
-    current = [row for row in rows if row["state"] in {"current", "failed"}]
+def node_progress(node, history):
+    rows = [row for row in history if row["node_id"] == node["id"]]
+    current = [row for row in rows if row["state"] == "current"]
     selected = current or rows[-1:]
     outcome = node["state"]
     if outcome == "done":
         action = selected[-1].get("action") if selected else None
         outcome = {"approve": "accepted", "reject": "rejected"}.get(action, "passed")
-    job = next((row for row in reversed(rows) if "job_progress" in row), None)
-    job_data = {}
-    if job:
-        job_data = {"job_progress": job["job_progress"], "job_records": job["job_records"]}
-    elif auto and auto.get("kind") == "job_template":
-        mode = auto.get("mode") or ("each" if auto.get("table_key") else "once")
-        job_data = {
-            "job_progress": {
-                "mode": mode,
-                "dispatch_mode": auto.get("dispatch_mode", "batch" if auto.get("batch_size") else "parallel"),
-                **({"batch_size": auto["batch_size"]} if auto.get("batch_size") else {}),
-            }
-        }
     return {
         **node,
-        **job_data,
         "outcome": outcome,
         "assignees": list(dict.fromkeys(row["operator"] for row in selected if row["operator"])),
         "started_at": selected[0]["started_at"] if selected else "",
