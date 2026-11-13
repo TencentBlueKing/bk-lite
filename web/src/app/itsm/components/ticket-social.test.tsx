@@ -42,7 +42,6 @@ it('移除标签必须确认', async () => {
 it('搜索请求当前工单的可关联候选', async () => {
   api.listRelations.mockResolvedValue({ items: [], can_manage: true });
   render(<TicketRelations ticketId={8} />);
-  fireEvent.click(await screen.findByRole('button',{name:'添加关联单'}));
   await screen.findByRole('combobox', { name: '搜索关联工单' });
   await waitFor(() => expect(api.listTickets).toHaveBeenCalledWith(expect.objectContaining({ relation_for: 8, page_size: 20 })), { timeout: 2000 });
 });
@@ -51,7 +50,6 @@ it('部分单号搜索展示名称与单号，选定后才可关联', async () =
   api.listRelations.mockResolvedValue({ items: [], can_manage: true });
   api.listTickets.mockResolvedValue({ items: [{ id: 9, sn: 'REQ202611130009', title: '数据库扩容申请' }] });
   render(<TicketRelations ticketId={8} />);
-  fireEvent.click(await screen.findByRole('button',{name:'添加关联单'}));
   const input = await screen.findByRole('combobox', { name: '搜索关联工单' });
   expect((screen.getByRole('button', { name: '建立关联' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(input, { target: { value: '130009' } });
@@ -84,7 +82,7 @@ it('三个快捷图标无可见文字，新标签使用选中配色', async () =
   render(<TicketHeaderSocial ticketId={1} sn="REQ1" />);
   const group = await screen.findByRole('group', { name: '工单快捷操作' });
   expect(group.textContent).toBe('');
-  fireEvent.click(screen.getByRole('button', { name: '标签' }));
+  fireEvent.click(screen.getByRole('button', { name: '标签', exact: true }));
   fireEvent.change(await screen.findByRole('textbox', { name: '标签名称' }), { target: { value: '紫色标签' } });
   fireEvent.click(screen.getByRole('button', { name: '配色 #722ed1' }));
   fireEvent.click(screen.getByRole('button', { name: /添\s*加/ }));

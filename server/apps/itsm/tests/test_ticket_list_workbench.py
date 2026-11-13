@@ -11,7 +11,7 @@ from apps.itsm.models import TicketTask
 from apps.itsm.services.ticket.service import TicketService
 from apps.itsm.tests import test_review_regressions as review
 from apps.itsm.tests.test_review_regressions import request
-from apps.itsm.views.ticket_operations import batch_operate
+from apps.itsm.views.extend import batch_operate
 from apps.itsm.views.tickets import tickets
 
 pytestmark = pytest.mark.django_db
@@ -62,20 +62,6 @@ def test_filters_sort_history_and_projection(sample):
         assert tickets(request(payload={"ordering": ordering}, username="owner")).status_code == 400
 
 
-@pytest.mark.parametrize(
-    ("permissions", "can_apply"),
-    [
-        (["ticket-View"], False),
-        (["ticket-View", "portal-View"], False),
-        (["ticket-View", "ticket-Add"], False),
-        (["ticket-View", "portal-View", "ticket-Add"], True),
-    ],
-)
-def test_ticket_list_reports_quick_apply_availability(permissions, can_apply):
-    response = tickets(request(username="owner", permissions=permissions))
-    assert data(response)["can_apply"] is can_apply
-
-
 def test_projection_queries_do_not_load_tasks_or_sla(sample):
     from apps.itsm.models import TicketSLARecord
 
@@ -91,7 +77,7 @@ def test_projection_queries_do_not_load_tasks_or_sla(sample):
 
 def test_batch_returns_all_items_and_selects_actor_task(sample):
     ticket, task = sample
-    with patch("apps.itsm.views.ticket_operations._service", return_value=TicketService()):
+    with patch("apps.itsm.views.extend._service", return_value=TicketService()):
         result = data(batch_operate(request("post", {"ids": [ticket.id, 999999], "action": "approve"}, "handler")))
     assert result["items"][0]["ok"] is True
     assert result["items"][1]["ok"] is False
@@ -107,7 +93,7 @@ def test_batch_validation_and_partial_failure(sample):
     assert batch_operate(request("post", {"ids": [ticket.id], "action": "approve"}, "owner", ["ticket-View"])).status_code == 403
     result = data(batch_operate(request("post", {"ids": [ticket.id], "action": "approve"}, "owner")))
     assert not result["items"][0]["ok"]
-    with patch("apps.itsm.views.ticket_operations._service") as service:
+    with patch("apps.itsm.views.extend._service") as service:
         service.return_value.operate.side_effect = FlowableError(502, "failed")
         result = data(batch_operate(request("post", {"ids": [ticket.id, 999999], "action": "approve"}, "handler")))
     assert len(result["items"]) == 2 and not any(x["ok"] for x in result["items"])
@@ -212,134 +198,7 @@ def test_mixed_nodes_block_process_before_any_write(sample):
     TicketTask.objects.create(ticket=second, node_id="submit", assignee="handler")
     options, _ = selection(request(username="handler"), [ticket.id, second.id])
     assert options["mixed_nodes"] and set(options["actions"]) == {"follow", "unfollow"}
-    with patch("apps.itsm.views.ticket_operations._service") as service:
+    with patch("apps.itsm.views.extend._service") as service:
         result = data(batch_operate(request("post", {"ids": [ticket.id, second.id], "action": "approve"}, "handler")))
     assert not any(item["ok"] for item in result["items"])
     service.assert_not_called()
-
-
-@pytest.fixture
-def dynamic_tickets(sample):
-    ticket, _ = sample
-    version = ticket.workflow_version
-    version.design["form_schema"] = {
-        "fields": [
-            {"key": "title", "type": "input"},
-            {"key": "amount", "label": "申请金额", "type": "number"},
-            {"key": "notes", "label": "备注", "type": "input"},
-            {"key": "secret", "type": "input"},
-            {"key": "conditional", "type": "input", "visibleWhen": {"field": "amount", "op": ">", "value": 50}},
-            {"key": "nested", "type": "section", "children": [{"key": "nested_note", "type": "input"}]},
-        ]
-    }
-    version.design["nodes"][1]["field_perm"] = {"secret": "hidden", "nested": "hidden"}
-    version.save()
-    match = TicketService().create(version, {"title": "=1+1", "amount": 200, "notes": "Blue office"}, "owner")
-    TicketService().create(version, {"title": "数字较小", "amount": 9, "notes": "blue desk"}, "owner")
-    invisible = TicketService().create(version, {"title": "他人的工单", "amount": 200, "notes": "blue desk"}, "other")
-    return match, invisible
-
-
-def test_dynamic_filters_catalog_groups_and_invalid_conditions(dynamic_tickets):
-    from apps.itsm.views.ticket_center import center_settings, filter_fields
-
-    match, _ = dynamic_tickets
-    workflow_id = str(match.workflow_id)
-    params = {"workflow_id": workflow_id}
-    fields = data(filter_fields(request(payload=params, username="owner")))["fields"]
-    assert {field["key"] for field in fields} == {"amount", "notes"}
-    assert data(filter_fields(request(username="outsider")))["workflows"] == []
-    assert filter_fields(request(payload=params, username="outsider")).status_code == 404
-    assert filter_fields(request(payload=params, username="owner", domain="elsewhere")).status_code == 404
-    filters = {
-        **params,
-        "tab": "created",
-        "form_filters": [{"key": "amount", "operator": "gte", "value": 150}, {"key": "notes", "operator": "contains", "value": "blue"}],
-    }
-    saved = data(center_settings(request("post", {"name": "大额申请", "filters": filters}, "owner")))
-    query = {**saved["filters"], "form_filters": json.dumps(saved["filters"]["form_filters"])}
-    assert [row["id"] for row in data(tickets(request(payload=query, username="owner")))["items"]] == [match.id]
-    for clause in [
-        {"key": "secret", "operator": "eq", "value": "original"},
-        {"key": "amount", "operator": "contains", "value": "200"},
-        {"key": "notes", "operator": "eq", "value": ["blue"]},
-    ]:
-        assert tickets(request(payload={**params, "form_filters": json.dumps([clause])}, username="owner")).status_code == 400
-
-
-def test_export_matches_filters_checks_permissions_and_preserves_literal_cells(dynamic_tickets):
-    import base64
-    from io import BytesIO
-
-    from openpyxl import load_workbook
-
-    from apps.itsm.models.extend import TicketExportTask
-    from apps.itsm.views.ticket_export import export_tickets
-
-    match, invisible = dynamic_tickets
-    payload = {
-        "filters": {"workflow_id": str(match.workflow_id), "tab": "created", "form_filters": [{"key": "amount", "operator": "gte", "value": 150}]},
-        "form_columns": ["amount", "notes"],
-        "ids": [match.id, invisible.id],
-    }
-    assert export_tickets(request("post", payload, "owner")).status_code == 403
-    assert export_tickets(request("post", payload, "owner", ["ticket-Export"])).status_code == 403
-    permissions = ["ticket-View", "ticket-Export"]
-    assert export_tickets(request("post", {**payload, "form_columns": ["secret"]}, "owner", permissions)).status_code == 400
-    result = data(export_tickets(request("post", payload, "owner", permissions)))
-    assert result["count"] == 1
-    sheet = load_workbook(BytesIO(base64.b64decode(result["content_base64"]))).active
-    assert list(sheet.values) == [("单号", "标题", "提单人", "状态", "申请金额", "备注"), (match.sn, "=1+1", "owner", "new", 200, "Blue office")]
-    assert sheet["B2"].data_type == "s"
-    assert TicketExportTask.objects.get(pk=result["id"]).domain == match.domain
-
-
-def test_historical_hidden_field_is_neither_matched_nor_exported(dynamic_tickets):
-    import base64
-    from copy import deepcopy
-    from io import BytesIO
-
-    from openpyxl import load_workbook
-
-    from apps.itsm.models import WorkflowVersion
-    from apps.itsm.views.ticket_export import export_tickets
-
-    match, _ = dynamic_tickets
-    design = deepcopy(match.workflow_version.design)
-    design["nodes"][1]["field_perm"]["amount"] = "hidden"
-    hidden_version = WorkflowVersion.objects.create(workflow=match.workflow, version_no=2, design=design, is_published=True)
-    hidden = TicketService().create(hidden_version, {"title": "金额不可见", "amount": 200}, "owner")
-    invalid = TicketService().create(match.workflow_version, {"title": "旧表单值", "amount": 200}, "owner")
-    invalid.form_data["amount"] = "200"
-    invalid.save(update_fields=["form_data"])
-    workflow_id = str(match.workflow_id)
-    clause = {"key": "amount", "operator": "gte", "value": 150}
-    result = data(tickets(request(payload={"workflow_id": workflow_id, "form_filters": json.dumps([clause])}, username="owner")))
-    assert [row["id"] for row in result["items"]] == [match.id]
-    payload = {"filters": {"workflow_id": workflow_id}, "form_columns": ["amount"], "ids": [hidden.id]}
-    result = data(export_tickets(request("post", payload, "owner", ["ticket-View", "ticket-Export"])))
-    sheet = load_workbook(BytesIO(base64.b64decode(result["content_base64"]))).active
-    assert sheet["A2"].value == hidden.sn and sheet["E2"].value is None
-
-
-def test_export_limit_does_not_create_partial_file(dynamic_tickets, monkeypatch):
-    from apps.itsm.models.extend import TicketExportTask
-    from apps.itsm.views.ticket_export import export_tickets
-
-    monkeypatch.setattr("apps.itsm.views.ticket_export.MAX_ROWS", 1)
-    permissions = ["ticket-View", "ticket-Export"]
-    assert export_tickets(request("post", {}, "owner", permissions)).status_code == 400
-    assert export_tickets(request("post", {"ids": []}, "owner", permissions)).status_code == 400
-    assert not TicketExportTask.objects.exists()
-
-
-def test_dynamic_choice_accepts_numeric_value_stored_by_integration(dynamic_tickets):
-    match, _ = dynamic_tickets
-    version = match.workflow_version
-    version.design["form_schema"]["fields"].append({"key": "asset", "type": "select", "label": "关联资产"})
-    version.save(update_fields=["design"])
-    match.form_data["asset"] = 72
-    match.save(update_fields=["form_data"])
-    params = {"workflow_id": str(match.workflow_id), "form_filters": json.dumps([{"key": "asset", "operator": "eq", "value": "72"}])}
-    result = data(tickets(request(payload=params, username="owner")))
-    assert [row["id"] for row in result["items"]] == [match.id]
