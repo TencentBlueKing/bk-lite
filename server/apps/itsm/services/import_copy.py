@@ -26,11 +26,11 @@ from apps.itsm.models import (
 )
 
 
-def identity(key, name, suffix_label="导入副本"):
+def identity(key, name):
     if not isinstance(key, str) or not key.strip() or not isinstance(name, str) or not name.strip():
         raise ValueError("名称和标识不能为空")
     suffix = uuid4().hex[:12]
-    return {"key": f"{key.strip()[:51]}_{suffix}", "name": f"{name.strip()[:110]}（{suffix_label}）"}
+    return {"key": f"{key.strip()[:51]}_{suffix}", "name": f"{name.strip()[:110]}（导入副本）"}
 
 
 def actor(request):
@@ -82,23 +82,24 @@ def copy_dictionaries(request, rows):
 
 
 @transaction.atomic
-def copy_workflow(request, payload, *, suffix_label="导入副本"):
-    if not isinstance(payload, dict):
-        raise ValueError("流程文件必须是 JSON 对象")
+def copy_workflow(request, source, payload):
     design = payload.get("design")
     if not isinstance(design, dict) or not isinstance(design.get("nodes"), list) or not isinstance(design.get("edges", []), list):
         raise ValueError("流程设计格式无效")
     clone = Workflow.objects.create(
-        **identity(payload.get("key", "imported_flow"), payload.get("name", "导入流程"), suffix_label),
-        description=str(payload.get("description", ""))[:500],
+        **identity(payload.get("key", source.key), payload.get("name", source.name)),
+        description=str(payload.get("description", source.description))[:500],
         **actor(request),
     )
     form = payload.get("form")
+    if "form" not in payload and source.form_id:
+        fv = source.form.current_version or source.form.versions.order_by("-version_no").first()
+        form = {"key": source.form.key, "name": source.form.name, "schema": fv.schema if fv else {"fields": []}}
     if form:
         schema = form.get("schema")
         if not isinstance(schema, dict) or not isinstance(schema.get("fields"), list):
             raise ValueError("流程表单格式无效")
-        copied_form = FormModel.objects.create(**identity(form["key"], form["name"], suffix_label), **actor(request))
+        copied_form = FormModel.objects.create(**identity(form["key"], form["name"]), **actor(request))
         fv = FormVersion.objects.create(form=copied_form, version_no=1, schema=schema, **actor(request))
         copied_form.current_version = fv
         copied_form.save(update_fields=["current_version"])
@@ -142,17 +143,12 @@ def export_table(table):
             if isinstance(value, (dict, list)) or (key in row and value in (None, "")):
                 value = json.dumps(value, ensure_ascii=False)
                 json_cells.append(f"{row_index}:{col}")
-            if isinstance(value, str) and len(value.encode("utf-16-le")) > 65534:
-                raise ValueError("数据超过 Excel 单元格容量，请缩短内容后导出")
             cell = sheet.cell(row_index, col, value)
             if isinstance(value, str):
                 cell.data_type = "s"
     meta = book.create_sheet("_itsm")
-    meta.append(["format", "itsm-table-v2"])
-    metadata = json.dumps({"key": table.key, "name": table.name, "fields": fields, "json_cells": json_cells}, separators=(",", ":"))
-    for row_index, start in enumerate(range(0, len(metadata), 16000), 2):
-        meta.cell(row_index, 1, "metadata")
-        meta.cell(row_index, 2, metadata[start : start + 16000]).data_type = "s"
+    meta.append(["format", "itsm-table-v1"])
+    meta.append(["metadata", json.dumps({"key": table.key, "name": table.name, "fields": fields, "json_cells": json_cells}, ensure_ascii=False)])
     meta.sheet_state = "hidden"
     out = BytesIO()
     book.save(out)
@@ -193,10 +189,9 @@ def copy_table(request, payload):
     try:
         meta = {}
         if "_itsm" in book:
-            chunks = book["_itsm"].iter_rows(min_col=2, max_col=2, values_only=True)
-            if next(chunks, (None,))[0] not in ("itsm-table-v1", "itsm-table-v2"):
+            if book["_itsm"]["B1"].value != "itsm-table-v1":
                 raise ValueError("不支持的数据表格式")
-            meta = json.loads("".join(chunk for (chunk,) in chunks))
+            meta = json.loads(book["_itsm"]["B2"].value)
         sheet = book["data"] if "data" in book else book.active
         iterator = sheet.iter_rows(values_only=True)
         header = list(next(iterator, []))
