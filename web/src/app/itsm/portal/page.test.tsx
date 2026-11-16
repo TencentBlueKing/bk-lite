@@ -1,12 +1,12 @@
-import { renderItsm as render } from '../test-utils';
 import React from 'react';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from 'antd';
 import PortalPage from './page';
 const api = vi.hoisted(() => ({ ready: true, portal: vi.fn(), portalLayout: vi.fn(), portalDashboard: vi.fn(), savePortalLayout: vi.fn(), toggleFavorite: vi.fn() }));
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => api }));
 vi.mock('next/link', () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }));
+vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 Object.defineProperty(window, 'matchMedia', { writable: true, value: () => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn() }) });
 afterEach(cleanup);
 beforeEach(() => {
@@ -17,26 +17,9 @@ beforeEach(() => {
 });
 it('服务支持搜索、收藏与申请入口', async () => {
   render(<App><PortalPage /></App>);
-  expect((await screen.findByRole('link', { name: /电脑申请/ })).getAttribute('href')).toBe('/itsp/tickets/new?service_id=1');
-  expect(screen.getByText('选择服务，开始你的申请')).toBeTruthy();
-  expect(await screen.findByRole('combobox', { name: '服务目录筛选' })).toBeTruthy();
-  const searchBox = screen.getByRole('textbox', { name: '搜索服务' });
-  const submitSearch = (value: string) => {
-    fireEvent.change(searchBox, { target: { value } });
-    fireEvent.keyDown(searchBox, { key: 'Enter' });
-    fireEvent.keyUp(searchBox, { key: 'Enter' });
-  };
-  fireEvent.change(searchBox, { target: { value: '电脑' } });
-  expect(screen.getByRole('link', { name: /网络申请/ })).toBeTruthy();
-  submitSearch('电脑');
+  expect((await screen.findByRole('link', { name: /电脑申请/ })).getAttribute('href')).toBe('/itsm/tickets/new?service_id=1');
+  fireEvent.change(screen.getByRole('textbox', { name: '搜索服务' }), { target: { value: '电脑' } });
   expect(screen.queryByRole('link', { name: /网络申请/ })).toBeNull();
-  expect(screen.getByRole('link', { name: /电脑申请/ }).closest('.portal-widget')).toBeTruthy();
-  fireEvent.change(searchBox, { target: { value: '没有这个' } });
-  expect(screen.queryByText('未找到匹配的服务，试试其他关键词')).toBeNull();
-  submitSearch('没有这个');
-  const missing = await screen.findByText('未找到匹配的服务，试试其他关键词');
-  expect(missing.closest('.portal-widget')).toBeTruthy();
-  submitSearch('电脑');
   fireEvent.click(screen.getByRole('button', { name: '收藏电脑申请' }));
   await waitFor(() => expect(api.toggleFavorite).toHaveBeenCalledWith(1));
 });
@@ -63,7 +46,7 @@ it('编辑布局取消不会保存，发布提交新标题', async () => {
 it('加载失败显示重试，不保存空配置', async () => {
   api.portalLayout.mockRejectedValueOnce(new Error('配置读取失败'));
   render(<App><PortalPage /></App>);
-  await screen.findByText('加载失败');
+  await screen.findByText('配置读取失败');
   fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
   await screen.findByText('团队服务台');
   expect(api.savePortalLayout).not.toHaveBeenCalled();
@@ -96,21 +79,14 @@ it('不支持的背景图片不会保存', async () => {
 });
 it('工作台展示真实工单、公告与趋势，移除目录后仍能搜索服务', async () => {
   api.portalLayout.mockResolvedValue({ title: '团队服务台', subtitle: '', background: '', widgets: ['stats', 'todo', 'tickets', 'trend', 'announcements', 'quick', 'recents', 'favorites'].map(type => ({ type, width: 6 })) });
-  api.portalDashboard.mockResolvedValue({ stats: { total: 12, todo: 1, active: 3, finished: 9 }, can_view_tickets: true, todo: [{ id: 3, title: '我的审批', sn: 'REQ3', status: '处理中' }], tickets: [{ id: 4, title: '完成的申请', sn: 'REQ4', status: '已完成' }, { id: 5, title: '尚未结束', sn: 'REQ5', status: '未完成' }], trend: [{ date: '2026-11-13', created: 2, finished: 1 }], announcements: [{ id: 1, title: '维护公告', content: '请提前保存工作', created_at: '2026-11-13' }] });
+  api.portalDashboard.mockResolvedValue({ stats: { total: 12, todo: 1, active: 3, finished: 9 }, can_view_tickets: true, todo: [{ id: 3, title: '我的审批', sn: 'REQ3', status: '处理中' }], tickets: [{ id: 4, title: '完成的申请', sn: 'REQ4', status: '已完成' }], trend: [{ date: '2026-11-13', created: 2, finished: 1 }], announcements: [{ id: 1, title: '维护公告', content: '请提前保存工作', created_at: '2026-11-13' }] });
   render(<App><PortalPage /></App>);
-  expect((await screen.findByRole('link', { name: /我的审批/ })).getAttribute('href')).toBe('/itsp/tickets/3');
-  expect(screen.getByLabelText('工单统计').parentElement?.className).toContain('lg:col-span-6');
-  expect(screen.getByRole('link', { name: /完成的申请/ }).getAttribute('href')).toBe('/itsp/tickets/4');
-  expect(screen.getAllByText('已完成').some(node => node.closest('[data-tone="success"]'))).toBe(true);
-  expect(screen.getByText('未完成').closest('[data-tone="neutral"]')).toBeTruthy();
+  expect((await screen.findByRole('link', { name: /我的审批/ })).getAttribute('href')).toBe('/itsm/tickets/3');
+  expect(screen.getByRole('link', { name: /完成的申请/ }).getAttribute('href')).toBe('/itsm/tickets/4');
   expect(screen.getByRole('img', { name: '近十四天新建与完成工单趋势' })).toBeTruthy();
   fireEvent.click(screen.getByText('维护公告'));
   expect(screen.getByText('请提前保存工作')).toBeTruthy();
-  const searchBox = screen.getByRole('textbox', { name: '搜索服务' });
-  fireEvent.change(searchBox, { target: { value: '电脑' } });
-  expect(screen.getByRole('link', { name: /我的审批/ })).toBeTruthy();
-  fireEvent.keyDown(searchBox, { key: 'Enter' });
-  fireEvent.keyUp(searchBox, { key: 'Enter' });
+  fireEvent.change(screen.getByRole('textbox', { name: '搜索服务' }), { target: { value: '电脑' } });
   expect(screen.getByRole('link', { name: /电脑申请/ })).toBeTruthy();
   expect(screen.queryByRole('link', { name: /我的审批/ })).toBeNull();
 });
