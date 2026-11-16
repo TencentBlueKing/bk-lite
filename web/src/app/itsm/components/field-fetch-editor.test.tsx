@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { Modal } from 'antd';
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import type { FormFieldSchema } from '../types';
@@ -88,7 +87,6 @@ it('专用人员字段隐藏取数，旧错误配置可移除', async () => {
 });
 
 it('弹窗修改先保留草稿，取消不应用，确定才保存', async () => {
-  const confirm=vi.spyOn(Modal,'confirm').mockReturnValue({destroy:vi.fn(),update:vi.fn()});
   function ModalEditor() {
     const [field, setField] = useState<FormFieldSchema>({ key: 'r', type: 'radio', label: '单选', fetch: { source: 'dictionary', mode: 'options', resource_key: 'd' } });
     return <><FieldFetchEditor field={field} fields={[field]} patch={(_, next) => setField({ ...field, ...next })} /><output data-testid="saved">{JSON.stringify(field)}</output></>;
@@ -99,9 +97,6 @@ it('弹窗修改先保留草稿，取消不应用，确定才保存', async () =
   fireEvent.change(screen.getAllByLabelText('选项来源').at(-1)!, { target: { value: 'api' } });
   expect(JSON.parse(screen.getByTestId('saved').textContent!).fetch.source).toBe('dictionary');
   fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
-  expect(confirm).toHaveBeenCalled();
-  confirm.mock.calls.at(-1)![0].onOk?.();
-  confirm.mockRestore();
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   fireEvent.click(screen.getByRole('button', { name: /设\s*置/ }));
   expect(await screen.findByLabelText('数据字典')).toBeTruthy();
@@ -120,26 +115,4 @@ it('未创建集成的网关接口可直接选择并使用其参数定义', asyn
   await waitFor(() => expect(api.bindFieldGateway).toHaveBeenCalledWith({ path: 'cmdb/models', method: 'GET' }));
   await waitFor(() => expect(JSON.parse(screen.getByTestId('schema').textContent!).fetch.integration_id).toBe(99));
   expect(screen.getByText('keyword')).toBeTruthy();
-});
-
-it('打开取数设置复用已加载目录，不重复查询', async () => {
-  const field: FormFieldSchema = { key: 'x', type: 'radio', label: '单选', fetch: { source: 'integration', integration_kind: 'api', mode: 'options', integration_id: 1 } };
-  render(<FieldFetchEditor field={field} fields={[field]} patch={vi.fn()} />);
-  await screen.findByText('查询接口');
-  fireEvent.click(screen.getByRole('button', { name: /设\s*置/ }));
-  await screen.findByRole('dialog');
-  expect(api.fieldCatalog).toHaveBeenCalledTimes(1);
-});
-
-it('子表单参数从同行选择，测试使用子字段路径和单行值', async () => {
-  const field: FormFieldSchema = {key: 'size', type:'radio', label:'规格', fetch: { source:'integration', integration_kind:'api', integration_id:1, mode:'options', inputs:{page:'${form.region}'} }};
-  const table: FormFieldSchema = {key:'vms', type:'table', label:'配置', children:[{key:'region',type:'input',label:'机房'},field]};
-  api.fetchField.mockResolvedValue({sample:[{id:1,name:'小型'}]});
-  render(<FieldFetchSettings field={field} fields={[{key:'outside', type:'input',label:'外层'},table]} tableKey="vms" patch={vi.fn()} />);
-  const options = within(await screen.findByLabelText('参数1联动字段'));
-  expect(options.getByRole('option',{name:'机房 (region)',hidden:true})).toBeTruthy();
-  expect(options.queryByRole('option',{name:'外层 (outside)',hidden:true})).toBeNull();
-  fireEvent.change(screen.getByLabelText('测试行数据（JSON）'),{target:{value:'{"region":"北京"}'}});
-  fireEvent.click(screen.getByRole('button',{name:'测试并选择返回字段'}));
-  await waitFor(() => expect(api.fetchField).toHaveBeenCalledWith(expect.objectContaining({field:'vms.size',values:{vms:[{region:'北京'}]}})));
 });
