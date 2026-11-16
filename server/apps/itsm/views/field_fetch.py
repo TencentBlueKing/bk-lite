@@ -11,10 +11,8 @@ from apps.core.utils.web_utils import WebUtils
 from apps.itsm.models import DataDictionary, DataTable
 from apps.itsm.models.integration import Integration
 from apps.itsm.services.form.capabilities import FIELD_CAPABILITIES
-from apps.itsm.services.form.fetch import fetch_field, field_safe, form_scope, freeze_schema, row_choice, task_fetch_context
-from apps.itsm.services.form.rules import match_when
-from apps.itsm.services.form.table_columns import hidden_column, merge_table_rows, protected_column
-from apps.itsm.services.form.validator import FormValidator, visible_field_keys
+from apps.itsm.services.form.fetch import fetch_field, field_safe, freeze_schema, walk
+from apps.itsm.services.form.validator import FormValidator, _is_visible
 from apps.itsm.services.integrations import request_identity
 from apps.itsm.services.service_access import visible_services
 from apps.itsm.services.ticket.service import _find_node, _normalize_perm, workflow_schema
@@ -90,58 +88,39 @@ def field_fetch(request):
     if body.get("inspect") and not body.get("preview"):
         raise PermissionError()
     original = {}
-    row_context = ""
     if body.get("preview"):
         require(request, "form-Edit")
         schema = freeze_schema(body.get("schema") or {}, domain_of(request), sampling_field=body.get("field") if body.get("inspect") else None)
         perm, context = {}, "preview"
     elif body.get("service_id"):
         require(request, "ticket-Add")
-        service = visible_services(request, service_id=body["service_id"]).select_related("workflow__current_version").get()
+        service = visible_services(request).select_related("workflow__current_version").get(id=body["service_id"])
         version = service.workflow.current_version
         schema = workflow_schema(version)
         perm = _find_node(version.design, node_type="submit").get("field_perm")
         context = f"version:{version.id}"
     elif body.get("ticket_id"):
-        require(request, "ticket-View")
+        require(request, "ticket-Operate")
         ticket = get_ticket(request, body["ticket_id"])
-        from apps.itsm.views.tickets import editable_task
+        from apps.itsm.views.tickets import _ticket_detail
 
-        task = editable_task(request, ticket, body.get("task_id"))
+        detail = _ticket_detail(ticket, request.user.username, bool(getattr(request.user, "is_superuser", False)))
+        task = next((t for t in detail["tasks"] if t["can_operate"]), None)
+        if not task:
+            raise PermissionError()
         schema = workflow_schema(ticket.workflow_version)
-        perm = _find_node(ticket.workflow_version.design, node_id=task.node_id).get("field_perm")
-        context, original = task_fetch_context(ticket, task), ticket.form_data or {}
-        row_context = f"ticket:{ticket.pk}"
+        perm, context, original = task["field_perm"], f"ticket:{ticket.id}", ticket.form_data or {}
     else:
         raise ValueError("请指定服务或工单")
     validator = FormValidator(schema, _normalize_perm(perm))
-    writable = {f.key for f, mode in validator._fields(include_table_columns=False) if mode not in {"hidden", "readonly"}}
-    visible = {f.key for f, mode in validator._fields(include_table_columns=False) if mode != "hidden"}
+    writable = {f.key for f, mode in validator._fields() if mode not in {"hidden", "readonly"}}
+    visible = {f.key for f, mode in validator._fields() if mode != "hidden"}
     values = {**original, **{k: v for k, v in values.items() if k in writable}}
     key = body.get("field")
-    if not isinstance(key, str) or not key:
-        raise ValueError("请选择取数字段")
-    active_keys = visible_field_keys(validator.schema, values)
-    if "." in key:
-        parent, field = row_choice(schema, key)
-        if parent not in writable or parent not in active_keys or protected_column(field, validator.field_perm):
-            raise PermissionError()
-        table = next(f for f in form_scope(schema.get("fields", [])) if f["key"] == parent)
-        rows = values.get(parent)
-        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
-            raise ValueError("请提供当前子表单行")
-        values[parent] = merge_table_rows(table, original.get(parent), rows, validator.field_perm, row_context or context)
-        row = values[parent][0]
-        active_keys = {c["key"] for c in table["children"] if match_when(c.get("visibleWhen"), row, strict=False)}
-        visible = {c["key"] for c in table["children"] if not hidden_column(c, validator.field_perm)}
-        writable = {c["key"] for c in table["children"] if not protected_column(c, validator.field_perm)}
-        field_key = field["key"]
-    else:
-        field = next((f for f in form_scope(schema.get("fields", [])) if f["key"] == key), None)
-        field_key = key
-    if not field or field_key not in writable & active_keys:
+    field = next((f for f in walk(schema.get("fields", [])) if f["key"] == key), None)
+    if key not in writable or not field or not _is_visible(validator.schema, key, values):
         raise PermissionError()
-    if set((field.get("fetch") or {}).get("dependencies", [])) - (visible & active_keys):
+    if set((field.get("fetch") or {}).get("dependencies", [])) - visible:
         raise PermissionError()
     result = fetch_field(
         schema,

@@ -28,21 +28,6 @@ def walk(fields):
         yield from walk(field.get("children", []))
 
 
-def form_scope(fields):
-    for field in fields:
-        yield field
-        if field.get("type") != "table":
-            yield from form_scope(field.get("children", []))
-
-
-def binding_scopes(schema):
-    form = {f["key"]: f for f in form_scope(schema.get("fields", []))}
-    yield "", form
-    for key, table in form.items():
-        if table.get("type") == "table":
-            yield key + ".", {c["key"]: c for c in table.get("children", [])}
-
-
 def digest(value):
     def canonical(item):
         if isinstance(item, dict):
@@ -151,19 +136,9 @@ def field_safe(item):
     )
 
 
-def require_field_source(item):
-    if not item.is_enabled:
-        raise ValueError("绑定的集成已停用")
-    if item.kind == "api" and item.config.get("transport") != "external":
-        service, _, path = item.config.get("path", "").partition("/")
-        if default_registry.find(service, path, item.config.get("method", "GET")) is None:
-            raise ValueError("绑定的查询接口已下线，请重新选择字段取数接口")
-    if not field_safe(item):
-        raise ValueError("绑定的接口不允许字段取数")
-
-
 def snapshot(item):
-    require_field_source(item)
+    if not item.is_enabled or not field_safe(item):
+        raise ValueError("字段只能使用启用的查询 API 或隔离 Python 集成")
     return {
         "id": item.id,
         "name": item.name,
@@ -202,23 +177,14 @@ def validate_api_inputs(item, cfg):
 
 def freeze_schema(schema, domain, *, sampling_field=None):
     schema = copy.deepcopy(schema)
-    for prefix, fields in binding_scopes(schema):
-        _freeze_scope(fields, domain, prefix, sampling_field)
-    return schema
-
-
-def _freeze_scope(fields, domain, prefix, sampling_field):
+    fields = {f["key"]: f for f in walk(schema.get("fields", []))}
     graph = {}
     for field in fields.values():
         cfg = field.get("fetch")
         if not cfg:
             continue
-        if prefix and (cfg["source"] != "integration" or cfg.get("transform_id")):
-            raise ValueError("子表单动态字段需要选择查询 API")
         if cfg["source"] == "integration":
             item = Integration.objects.get(id=cfg.get("integration_id"), domain=domain)
-            if prefix and item.kind != "api":
-                raise ValueError("子表单动态字段需要选择查询 API")
             cfg["snapshot"] = snapshot(item)
             cfg["integration_kind"] = item.kind
             validate_api_inputs(item, cfg)
@@ -229,7 +195,7 @@ def _freeze_scope(fields, domain, prefix, sampling_field):
                 columns = set(resource.fields.values_list("key", flat=True))
                 if set(cfg.get("inputs", {})) - columns:
                     raise ValueError("数据表筛选条件必须使用已定义的列")
-                if not cfg.get("transform_id") and prefix + field["key"] != sampling_field:
+                if not cfg.get("transform_id") and field["key"] != sampling_field:
                     paths = (
                         list((cfg.get("columns") or {}).values())
                         if cfg.get("mode") == "table"
@@ -247,7 +213,7 @@ def _freeze_scope(fields, domain, prefix, sampling_field):
             cfg["transform_snapshot"] = snapshot(item)
         else:
             cfg.pop("transform_snapshot", None)
-        validate_binding(field, inspect=prefix + field["key"] == sampling_field)
+        validate_binding(field, inspect=field["key"] == sampling_field)
         rows_ref = cfg.get("inputs", {}).get("rows") if cfg.get("integration_kind") == "python" else None
         if isinstance(rows_ref, str):
             name = rows_ref.removeprefix("${form.").removesuffix("}")
@@ -276,6 +242,7 @@ def _freeze_scope(fields, domain, prefix, sampling_field):
 
     for key in graph:
         visit(key, set())
+    return schema
 
 
 def public_schema(schema, labels=None):
@@ -285,11 +252,6 @@ def public_schema(schema, labels=None):
             cfg = field["fetch"]
             cfg.pop("snapshot", None)
             cfg.pop("transform_snapshot", None)
-        if labels and field.get("type") == "table":
-            for column in field.get("children", []):
-                path = f"{field['key']}.{column['key']}"
-                if path in labels:
-                    column["source"] = {"type": "static", "options": labels[path]}
         if labels and field["key"] in labels:
             field["source"] = {"type": "static", "options": labels[field["key"]]}
     return schema
@@ -329,9 +291,12 @@ def active_snapshot(cfg, key, identity):
     if not snap:
         raise ValueError("字段取数配置未发布，请重新发布表单")
     live = Integration.objects.get(id=snap["id"], domain=identity.domain)
+    if not live.is_enabled:
+        raise ValueError("绑定的集成已停用")
     frozen = copy.copy(live)
     frozen.kind, frozen.config = snap["kind"], snap["config"]
-    require_field_source(frozen)
+    if not field_safe(frozen):
+        raise ValueError("绑定的接口不允许字段取数")
     return frozen
 
 
@@ -394,32 +359,10 @@ def fetch_source_data(cfg, params, identity, query, page, tree):
     return data
 
 
-def row_choice(schema, key):
-    """解析一行内的目录选项，避免把同名的顶层字段或其他表的列当作取数配置。"""
-    parent, _, child = key.partition(".")
-    table = next((f for f in form_scope(schema.get("fields", [])) if f["key"] == parent and f.get("type") == "table"), {})
-    field = next((f for f in table.get("children", []) if f["key"] == child), {})
-    cfg = field.get("fetch") or {}
-    if cfg.get("mode") not in {"value", "options"} or (cfg.get("snapshot") or {}).get("kind") != "api":
-        raise ValueError("子表单字段未配置查询 API")
-    return parent, field
-
-
-def _field_inputs(schema, key, values):
-    if "." in key:
-        parent, field = row_choice(schema, key)
-        rows = values.get(parent)
-        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
-            raise ValueError("请提供当前子表单行")
-        return field, rows[0], parent + "."
-    field = next((f for f in form_scope(schema.get("fields", [])) if f["key"] == key), None)
-    return field, values, ""
-
-
 def fetch_field(schema, key, values, identity, *, context, query="", page=1, inspect=False):
     if inspect and context != "preview":
         raise ValueError("样本探查仅用于表单编辑调试")
-    field, values, prefix = _field_inputs(schema, key, values)
+    field = next((f for f in walk(schema.get("fields", [])) if f["key"] == key), None)
     if not field or not field.get("fetch"):
         raise ValueError("字段未配置取数")
     cfg = field["fetch"]
@@ -429,12 +372,7 @@ def fetch_field(schema, key, values, identity, *, context, query="", page=1, ins
     refs = cfg.get("dependencies", sorted(dependencies(cfg.get("inputs", {}))))
     if any(values.get(name) in (None, "", []) for name in refs):
         raise ValueError("请先填写依赖字段")
-    params = bind(
-        cfg.get("inputs", {}),
-        values,
-        identity,
-        {"keyword": str(query)[:100], "page": max(1, int(page)), "page_size": 20, "preview": context == "preview"},
-    )
+    params = bind(cfg.get("inputs", {}), values, identity, {"keyword": str(query)[:100], "page": max(1, int(page)), "page_size": 20})
     dependency_values = {name: values.get(name) for name in refs}
     stamp = {
         "binding": digest([field["type"], cfg]),
@@ -491,7 +429,7 @@ def fetch_field(schema, key, values, identity, *, context, query="", page=1, ins
             mapped["value"] = read_path(data, cfg.get("value_path", ""))
         if cfg["mode"] != "options":
             validate_result(field, mapped["value"])
-        targets = dict(binding_scopes(schema))[prefix]
+        targets = {f["key"]: f for f in walk(schema.get("fields", []))}
         for fill in mapped["fills"].values():
             for target, value in fill.items():
                 validate_result(targets[target], value)
@@ -501,14 +439,14 @@ def fetch_field(schema, key, values, identity, *, context, query="", page=1, ins
     return {**mapped, "receipt": signing.dumps({**stamp, "field": key, "result": mapped}, salt=SALT, compress=True)}
 
 
-def verify_fields(schema, values, identity, *, context, original=None, allowed=None, prefix=""):
+def verify_fields(schema, values, identity, *, context, original=None, allowed=None):
     result = dict(values)
     original = original or {}
     labels = dict(original.get("_field_labels") or {})
     receipts = values.get("_field_receipts") or {}
     if not isinstance(receipts, dict):
         raise ValueError("字段取数凭据必须是对象")
-    for field in form_scope(schema.get("fields", [])):
+    for field in walk(schema.get("fields", [])):
         key, cfg = field["key"], field.get("fetch")
         if not cfg or (allowed is not None and key not in allowed):
             continue
@@ -529,17 +467,12 @@ def verify_fields(schema, values, identity, *, context, original=None, allowed=N
             "deps": digest({ref: values.get(ref) for ref in refs}),
         }
         valid = []
-        tokens = receipts.get(key) or []
-        if not isinstance(tokens, list):
-            raise ValueError({key: "字段取数凭据必须是列表"})
-        for token in tokens[-20:]:
-            if not isinstance(token, str):
-                continue
+        for token in list(receipts.get(key) or [])[-20:]:
             try:
                 proof = signing.loads(token, salt=SALT, max_age=900)
             except (signing.BadSignature, TypeError):
                 continue
-            if proof.get("field") == prefix + key and all(proof.get(k) == v for k, v in expected.items()):
+            if proof.get("field") == key and all(proof.get(k) == v for k, v in expected.items()):
                 valid.append(proof["result"])
         if not valid:
             raise ValueError({key: "取数结果已失效，请刷新字段后重试"})
@@ -559,100 +492,23 @@ def verify_fields(schema, values, identity, *, context, original=None, allowed=N
     return result
 
 
-def _verify_row_fields(schema, verified, submitted, original, permissions, allowed, identity, context, receipt_context):
-    from .rules import match_when
-    from .table_columns import ROW_REFERENCE, protected_column, row_signature
-
-    saved_labels = original.get("_field_labels") or {}
-    labels = verified["_field_labels"]
-    for prefix, columns in binding_scopes(schema):
-        table = prefix.rstrip(".")
-        if not prefix or table not in allowed or table not in submitted:
-            continue
-        dynamic = [col for col in columns.values() if col.get("fetch")]
-        if not dynamic:
-            continue
-        if submitted[table] is not None and not isinstance(submitted[table], list):
-            raise ValueError({table: "子表单值必须为行数组"})
-        old_rows = original.get(table) or []
-        if verified.get(table) == old_rows:
-            continue
-        if verified.get(table) is None and not submitted[table]:
-            verified[table] = []
-        for label_key in list(labels):
-            if label_key.startswith(prefix):
-                labels.pop(label_key)
-        source_indices = {row_signature(row, i, context, table): i for i, row in enumerate(old_rows)}
-        for index, row in enumerate(verified[table]):
-            source = submitted[table][index]
-            original_index = source_indices.get(source.get(ROW_REFERENCE))
-            old = old_rows[original_index] if original_index is not None else {}
-            path = f"{prefix}{index}."
-            old_path = f"{prefix}{original_index}."
-            original_labels = {c["key"]: saved_labels[old_path + c["key"]] for c in dynamic if old_path + c["key"] in saved_labels}
-            editable = {c["key"] for c in dynamic if not protected_column(c, permissions) and match_when(c.get("visibleWhen"), row, strict=False)}
-            try:
-                clean = verify_fields(
-                    {"fields": dynamic},
-                    {**row, "_field_receipts": source.get("_field_receipts", {})},
-                    identity,
-                    context=receipt_context,
-                    original={**old, "_field_labels": original_labels},
-                    allowed=editable,
-                    prefix=prefix,
-                )
-            except ValueError as exc:
-                message = exc.args[0]
-                if isinstance(message, dict):
-                    key, reason = next(iter(message.items()))
-                    message = f"{columns[key].get('label') or key}：{reason}"
-                raise ValueError({table: f"第 {index + 1} 行：{message}"}) from exc
-            labels.update({path + key: options for key, options in clean.pop("_field_labels").items()})
-            row.update(clean)
-
-
-def task_fetch_context(ticket, task):
-    return f"ticket:{ticket.id}:task:{task.id}"
-
-
-def validate_submission(schema, values, identity, context, original=None, field_perm=None, *, receipt_context=None):
+def validate_submission(schema, values, identity, context, original=None, field_perm=None):
     """先按节点权限过滤，再验证取数凭据；只保存服务端验证过的标签。"""
     from apps.itsm.services.form.schema import LAYOUT_ONLY
-    from apps.itsm.services.form.table_columns import TABLE_FIELDS, merge_table_rows
-    from apps.itsm.services.form.validator import FormValidator, visible_field_keys
+    from apps.itsm.services.form.validator import FormValidator, _is_visible
 
     original = original or {}
     validator = FormValidator(schema, field_perm)
-    editable = {
-        f.key: f for f, mode in validator._fields(include_table_columns=False) if mode not in {"hidden", "readonly"} and f.type not in LAYOUT_ONLY
-    }
-    incoming = {key: value for key, value in values.items() if key in editable}
-    for key, value in incoming.items():
-        field = editable[key]
-        if field.type in TABLE_FIELDS:
-            incoming[key] = merge_table_rows(field.model_dump(exclude_unset=True), original.get(key), value, validator.field_perm, context)
-    merged = {**original, **incoming}
-    allowed = editable.keys() & visible_field_keys(validator.schema, merged)
+    editable = {f.key for f, mode in validator._fields() if mode not in {"hidden", "readonly"} and f.type not in LAYOUT_ONLY}
+    merged = {**original, **{k: v for k, v in values.items() if k in editable}}
+    allowed = {k for k in editable if _is_visible(validator.schema, k, merged)}
     merged["_field_receipts"] = values.get("_field_receipts", {})
-    verified = verify_fields(schema, merged, identity, context=receipt_context or context, original=original, allowed=allowed)
-    _verify_row_fields(schema, verified, values, original, validator.field_perm, allowed, identity, context, receipt_context or context)
+    verified = verify_fields(schema, merged, identity, context=context, original=original, allowed=allowed)
     # 动态选项由凭据验证，不能再拿旧静态选项二次判断。
     checked_schema = copy.deepcopy(schema)
-    labels = verified.get("_field_labels", {})
-    for prefix, fields in binding_scopes(checked_schema):
-        for field in fields.values():
-            if not field.get("fetch") or field["fetch"].get("mode") != "options":
-                continue
-            if prefix:
-                options = [
-                    option
-                    for key, row_options in labels.items()
-                    if key.startswith(prefix) and key.rsplit(".", 1)[-1] == field["key"]
-                    for option in row_options
-                ]
-            else:
-                options = labels.get(field["key"], [])
-            field["source"] = {"type": "static", "options": options}
+    for field in walk(checked_schema.get("fields", [])):
+        if field.get("fetch") and field["fetch"].get("mode") == "options":
+            field["source"] = {"type": "static", "options": verified.get("_field_labels", {}).get(field["key"], [])}
     cleaned, errors = FormValidator(checked_schema, field_perm).merge(original, verified)
     if errors:
         raise ValueError(errors)

@@ -90,21 +90,6 @@ def test_write_api_cannot_be_used_for_fields():
         )
 
 
-def test_retired_platform_field_source_has_actionable_error():
-    from apps.itsm.services.form.fetch import active_snapshot
-
-    item = Integration.objects.create(name="旧查询接口", kind="api", config={"path": "itsm/removed-catalog", "method": "GET"})
-    schema = {"fields": [{"key": "x", "type": "select", "fetch": {"source": "integration", "integration_id": item.id, "mode": "options"}}]}
-    with pytest.raises(ValueError, match="接口已下线"):
-        freeze_schema(schema, "domain.com")
-    with pytest.raises(ValueError, match="接口已下线"):
-        active_snapshot(
-            {"snapshot": {"id": item.id, "kind": "api", "config": item.config}},
-            "snapshot",
-            CallerIdentity("reader", "domain.com", "jwt"),
-        )
-
-
 def test_failure_never_returns_unrestricted_options(setup):
     _, schema, identity = setup
     with patch("apps.itsm.services.form.fetch.execute", return_value={"status": "failed", "code": "timeout"}):
@@ -225,19 +210,11 @@ def test_service_and_ticket_field_endpoints_enforce_scope(setup):
     assert json.loads(response.content)["data"]["options"][0]["value"] == "a1"
     # 空的非必填选项可以先创建草稿，再由当前节点处理人取数。
     ticket = TicketService().create(version, {"department": "研发"}, "reader")
-    first = TicketTask.objects.create(ticket=ticket, node_id="submit", assignee="reader")
-    second = TicketTask.objects.create(ticket=ticket, node_id="parallel", assignee="reader")
+    TicketTask.objects.create(ticket=ticket, node_id="submit", assignee="reader")
     body.pop("service_id")
     body["ticket_id"] = ticket.id
     with patch("apps.itsm.services.form.fetch.execute", return_value={"status": "done", "output": [{"id": "a1", "name": "资产一"}]}):
-        selected = field_fetch(request("post", {**body, "task_id": second.id}, username="reader"))
-        assert selected.status_code == 200
-    proof = json.loads(selected.content)["data"]["receipt"]
-    update = {"action": "save", "form_data": {"asset": "a1", "_field_receipts": {"asset": [proof]}}}
-    from apps.itsm.views.tickets import operate_ticket
-
-    assert operate_ticket(request("post", {**update, "task_id": first.id}, username="reader"), ticket.id).status_code == 400
-    assert operate_ticket(request("post", {**update, "task_id": second.id}, username="reader"), ticket.id).status_code == 200
+        assert field_fetch(request("post", body, username="reader")).status_code == 200
     body["field"] = "unknown"
     assert field_fetch(request("post", body, username="reader")).status_code == 403
     body["field"] = "asset"
@@ -419,150 +396,3 @@ def test_sample_inspection_requires_edit_permission_and_never_relaxes_publish(se
     assert len(data["sample"]) == 3 and "receipt" not in data
     with pytest.raises(ValueError):
         freeze_schema(schema, "domain.com")
-
-
-def test_manual_child_validates_receipt_as_requester_and_inherits_test_flag(setup):
-    import json
-
-    from apps.itsm.models import Ticket, Workflow, WorkflowVersion
-    from apps.itsm.services.integrations import request_identity
-    from apps.itsm.tests.test_review_regressions import request
-    from apps.itsm.views.ticket_operations import create_child
-
-    _, schema, _ = setup
-    workflow = Workflow.objects.create(name="子单", key="dynamic-child")
-    version = WorkflowVersion.objects.create(workflow=workflow, version_no=1, design={"form_schema": schema})
-    parent = Ticket.objects.create(workflow=workflow, workflow_version=version, sn="PARENT", title="测试父单", creator="reader", is_test=True)
-    actor = {"username": "reader", "permissions": ["ticket-Add"]}
-    identity = request_identity(request(**actor))
-    with patch("apps.itsm.services.form.fetch.execute", return_value={"status": "done", "output": [{"id": "a1", "name": "资产一"}]}):
-        result = fetch_field(schema, "asset", {"department": "研发"}, identity, context=f"version:{version.pk}")
-    data = {"department": "研发", "asset": "a1", "_field_receipts": {"asset": [result["receipt"]]}}
-    response = json.loads(create_child(request("post", {"form_data": data}, **actor), parent.id).content)
-    assert response["result"], response
-    child = Ticket.objects.get(pk=response["data"]["id"])
-    assert child.is_test and child.creator == "reader" and child.form_data["asset"] == "a1"
-
-
-def test_row_api_receipts_follow_sibling_inputs_and_never_enter_ticket_values(setup):
-    from apps.itsm.services.form.fetch import validate_submission
-
-    _, _, identity = setup
-    api = Integration.objects.create(
-        name="规格查询",
-        kind="api",
-        config={
-            "transport": "external",
-            "method": "GET",
-            "request_schema": {"type": "object", "properties": {"region": {"type": "string"}}},
-        },
-    )
-    cols = [
-        {"key": "region", "type": "input"},
-        {
-            "key": "size",
-            "label": "规格",
-            "type": "select",
-            "fetch": {
-                "source": "integration",
-                "integration_id": api.pk,
-                "mode": "options",
-                "inputs": {"region": "${form.region}"},
-                "label_path": "name",
-                "value_path": "id",
-            },
-        },
-    ]
-    schema = freeze_schema({"fields": [{"type": "table", "key": "machines", "children": cols}]}, identity.domain)
-    rows = []
-    for region in ["east", "west"]:
-        with patch("apps.itsm.services.form.fetch.execute", return_value={"status": "done", "output": [{"id": region, "name": region}]}):
-            result = fetch_field(schema, "machines.size", {"machines": [{"region": region}]}, identity, context="create")
-        rows.append({"region": region, "size": region, "_field_receipts": {"size": [result["receipt"]]}})
-    submitted = validate_submission(schema, {"machines": rows}, identity, "create")
-    assert submitted["machines"] == [{"region": r, "size": r} for r in ["east", "west"]]
-    assert submitted["_field_labels"]["machines.1.size"] == [{"label": "west", "value": "west"}]
-    from apps.itsm.services.form.table_columns import visible_table_rows
-
-    presented = visible_table_rows(submitted["machines"], cols, "ticket:1", "machines", preserve_hidden=True, labels=submitted["_field_labels"])
-    moved = validate_submission(schema, {"machines": list(reversed(presented))}, identity, "ticket:1", original=submitted)
-    assert moved["_field_labels"]["machines.0.size"] == [{"value": "west", "label": "west"}]
-    assert moved["machines"][0] == {"region": "west", "size": "west"}
-    with pytest.raises(ValueError, match="行数组"):
-        validate_submission(schema, {"machines": '[{"region":"east","size":"unverified"}]'}, identity, "create")
-    rows[1]["_field_receipts"] = rows[0]["_field_receipts"]
-    with pytest.raises(ValueError, match="第 2 行"):
-        validate_submission(schema, {"machines": rows}, identity, "create")
-    with pytest.raises(ValueError):
-        fetch_field(schema, "size", {"region": "east"}, identity, context="create")
-
-
-def test_generic_row_value_fetch_uses_its_sibling_scope(setup):
-    from apps.itsm.services.form.fetch import validate_submission
-
-    _, _, identity = setup
-    api = Integration.objects.create(
-        name="容量查询",
-        kind="api",
-        config={"transport": "external", "method": "GET", "request_schema": {"type": "object", "properties": {"region": {"type": "string"}}}},
-    )
-    column = {
-        "key": "capacity",
-        "type": "number",
-        "fetch": {
-            "source": "integration",
-            "integration_id": api.pk,
-            "mode": "value",
-            "value_path": "capacity",
-            "inputs": {"region": "${form.region}"},
-            "enforce": True,
-        },
-    }
-    fields = [{"key": "region", "type": "input"}, {"type": "table", "key": "machines", "children": [column]}]
-    with pytest.raises(ValueError, match="依赖字段"):
-        freeze_schema({"fields": fields}, identity.domain)
-    fields[1]["children"].append({"key": "region", "type": "input"})
-    schema = freeze_schema({"fields": fields}, identity.domain)
-    row = {"region": "east"}
-    with patch("apps.itsm.services.form.fetch.execute", return_value={"status": "done", "output": {"capacity": 8}}):
-        proof = fetch_field(schema, "machines.capacity", {"region": "west", "machines": [row]}, identity, context="v1")
-    assert proof["value"] == 8
-    value = validate_submission(
-        schema, {"machines": [{**row, "capacity": 1000, "_field_receipts": {"capacity": [proof["receipt"]]}}]}, identity, "v1"
-    )
-    assert value["machines"] == [{**row, "capacity": 8}]
-
-
-def test_row_options_without_sibling_dependencies_accept_one_shared_receipt(setup):
-    from apps.itsm.services.form.fetch import validate_submission
-
-    _, _, identity = setup
-    api = Integration.objects.create(
-        name="通用选项",
-        kind="api",
-        config={"transport": "external", "method": "GET", "request_schema": {"type": "object", "properties": {}}},
-    )
-    schema = freeze_schema(
-        {
-            "fields": [
-                {
-                    "type": "table",
-                    "key": "machines",
-                    "children": [
-                        {"key": "name", "type": "input"},
-                        {
-                            "key": "flavor",
-                            "type": "select",
-                            "fetch": {"source": "integration", "integration_id": api.pk, "mode": "options", "label_path": "name", "value_path": "id"},
-                        },
-                    ],
-                }
-            ]
-        },
-        identity.domain,
-    )
-    with patch("apps.itsm.services.form.fetch.execute", return_value={"status": "done", "output": [{"id": "small", "name": "小规格"}]}):
-        result = fetch_field(schema, "machines.flavor", {"machines": [{"name": "one"}]}, identity, context="create")
-    rows = [{"name": name, "flavor": "small", "_field_receipts": {"flavor": [result["receipt"]]}} for name in ("one", "two")]
-    submitted = validate_submission(schema, {"machines": rows}, identity, "create")
-    assert submitted["machines"] == [{"name": name, "flavor": "small"} for name in ("one", "two")]
