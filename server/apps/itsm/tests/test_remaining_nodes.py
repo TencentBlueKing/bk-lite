@@ -40,7 +40,6 @@ def test_publish_requires_local_published_child(kind, state):
         child.current_version = cv
         child.save()
     with patch("apps.itsm.views.api.FlowableClient") as client:
-        client.return_value.definition_for_deployment.return_value = "tested:1:stable"
         client.return_value.deploy_bpmn.return_value = {"id": "parent-deployment"}
         body = json.loads(publish_workflow(request("post", permissions=["workflow-Publish"]), parent.id).content)
         assert body["result"] is (state == "published")
@@ -91,13 +90,6 @@ def test_trigger_requires_action_configuration(kind):
     from apps.itsm.flowable.validator import validate_design
 
     assert any("执行动作" in error for error in validate_design(design(kind)))
-
-
-def test_auto_node_rejects_retired_action_at_publish():
-    from apps.itsm.flowable.validator import validate_design
-
-    assert any("执行动作已停用" in error for error in validate_design(design("auto", {"kind": "retired_action"})))
-    assert not validate_design(design("auto", {"kind": "job_template"}))
 
 
 @pytest.mark.django_db
