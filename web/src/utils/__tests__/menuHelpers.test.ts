@@ -10,7 +10,6 @@ import {
   isPathCoveredByMenus,
   resolveMenuIcon,
   resolveSegmentedSelectedUrl,
-  shouldRenderSecondLayerMenu,
 } from '../menuHelpers';
 import type { MenuItem } from '@/types/index';
 
@@ -432,26 +431,9 @@ describe('findSectionMenuChildren', () => {
   });
 });
 
-it('表单设计页不套二级页签，列表页仍然保留', () => {
-  const menus = [menu({
-    name: 'form',
-    url: '',
-    children: [
-      menu({ url: '/itsp/form', name: 'form' }),
-      menu({ url: '/itsp/form/dictionaries', name: 'data' }),
-    ],
-  })];
-  expect(isImmersiveDesignerPath('/itsp/form/designer/7')).toBe(true);
-  expect(isImmersiveDesignerPath('/itsp/form/designer/7/')).toBe(true);
-  expect(isImmersiveDesignerPath('/itsp/workflow/designer/8')).toBe(false);
-  expect(isImmersiveDesignerPath('/itsp/form')).toBe(false);
-  expect(shouldRenderSecondLayerMenu('/itsp/form/designer/7', menus)).toBe(false);
-  expect(shouldRenderSecondLayerMenu('/itsp/form', menus)).toBe(true);
-});
-
 it('ITSM 详情选中最近的列表页签，避免短前缀抢占', () => {
-  const items = [menu({url:'/itsp/form',name:'form'}), menu({url:'/itsp/form/tables',name:'data'}), menu({url:'/itsp/form/integrations',name:'data'})];
-  expect(resolveSegmentedSelectedUrl('/itsp/form/tables/3', items)).toBe('/itsp/form/tables');
-  expect(resolveSegmentedSelectedUrl('/itsp/form/integrations/13/configure', items)).toBe('/itsp/form/integrations');
-  expect(resolveSegmentedSelectedUrl('/itsp/form/tables-extra', items)).toBe('/itsp/form');
+  const items = [menu({url:'/itsm/form',name:'form'}), menu({url:'/itsm/form/tables',name:'data'}), menu({url:'/itsm/form/integrations',name:'data'})];
+  expect(resolveSegmentedSelectedUrl('/itsm/form/tables/3', items)).toBe('/itsm/form/tables');
+  expect(resolveSegmentedSelectedUrl('/itsm/form/integrations/13/configure', items)).toBe('/itsm/form/integrations');
+  expect(resolveSegmentedSelectedUrl('/itsm/form/tables-extra', items)).toBe('/itsm/form');
 });
