@@ -11,7 +11,6 @@ from django.utils.dateparse import parse_date
 
 from apps.itsm.models import WorkflowVersion
 from apps.itsm.services.form.options import resolve_options
-from apps.itsm.services.form.table_columns import TABLE_FIELDS, configured_table_columns
 from apps.itsm.views.access import domain_of
 
 MAX_FORM_FILTERS = 8
@@ -63,7 +62,7 @@ def is_number(value):
     return type(value) in {float, int} and abs(value) <= 10**100 and math.isfinite(value)
 
 
-def version_fields(design, *, export=False):
+def version_fields(design):
     snapshot = design.get("form_schema")
     if not isinstance(snapshot, dict):
         return
@@ -83,11 +82,8 @@ def version_fields(design, *, export=False):
         for field in fields:
             if not visible(field):
                 continue
-            if export and field.get("type") in TABLE_FIELDS:
-                yield {**field, "export_columns": [column for column in configured_table_columns(field) if visible(column)]}
-            else:
-                yield field
-                yield from walk(field.get("children") or [])
+            yield field
+            yield from walk(field.get("children") or [])
 
     yield from walk(snapshot.get("fields") or [])
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Alert, Button, DatePicker, Input, InputNumber, Select, Tooltip } from 'antd';
-import { DeleteOutlined, PlusOutlined, QuestionCircleOutlined } from '@ant-design/icons';
+import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { useItsmApi } from '../api/useItsmApi';
 import type { TicketCenterFilters, TicketFilterField, TicketFilterWorkflow, TicketFormCondition, TicketFormOperator } from '../types';
@@ -69,12 +69,7 @@ export function TicketFormFilters({ filters, active, onChange }: {
   const workflowOptions = workflow && !workflows.some(item => item.id === workflow.id) ? [workflow, ...workflows] : workflows;
 
   return <div className="col-span-2 flex min-w-0 flex-col gap-2 border-t border-[var(--color-border)] pt-3">
-    <label className="flex flex-col gap-1">
-      <span className="inline-flex items-center gap-1">流程
-        <Tooltip title="选择流程后可按表单字段筛选。多条条件须同时满足。">
-          <button type="button" aria-label="流程筛选说明" className="inline-flex cursor-help border-0 bg-transparent p-0 text-[var(--color-text-3)]" onClick={event => event.preventDefault()}><QuestionCircleOutlined /></button>
-        </Tooltip>
-      </span>
+    <label className="flex flex-col gap-1 text-xs text-[var(--color-text-2)]">流程
       <Select aria-label="筛选流程" showSearch allowClear filterOption={false} placeholder="搜索有可见工单的流程"
         options={workflowOptions.map(item => ({ label: item.name, value: String(item.id) }))}
         loading={searching} notFoundContent={workflowsError || '暂无匹配流程'}
@@ -82,8 +77,10 @@ export function TicketFormFilters({ filters, active, onChange }: {
         onOpenChange={value => { setOpen(value); if (!value) { setKeyword(''); setSearching(false); } }}
         onChange={value => onChange({ ...filters, workflow_id: value || '', form_filters: [] })} />
     </label>
+    {!filters.workflow_id && <span className="text-xs text-[var(--color-text-3)]">选择流程后可按表单字段筛选。</span>}
     {error && <Alert showIcon type="warning" message={error} />}
     {filters.workflow_id && !loading && !error && !fields.length && <span className="text-xs text-[var(--color-text-3)]">该流程暂无可筛选的表单字段。</span>}
+    {conditions.length > 1 && <span className="text-xs text-[var(--color-text-3)]">结果须同时满足所有表单条件。</span>}
     {conditions.map((condition, index) => {
       const field = fields.find(item => item.key === condition.key);
       const operators = field ? OPERATORS[field.type] : [];
