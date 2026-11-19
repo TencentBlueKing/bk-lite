@@ -6,13 +6,17 @@ from apps.console_mgmt.services.notifications import create_targeted_notificatio
 from apps.core.logger import itsm_logger as logger
 from apps.itsm.models import Ticket, TicketSLARecord, TicketTask
 from apps.itsm.models.sla import SLANotice
-from apps.itsm.services.notify.recipients import active_users
+from apps.system_mgmt.models import User
 
 INACTIVE = {"suspended", "finished", "terminated", "cancelled"}
 
 
 def active_recipients(domain, names, now):
-    valid = set(active_users(domain, now=now).filter(username__in=names).values_list("username", flat=True))
+    valid = set(
+        User.objects.filter(domain=domain, username__in=names, disabled=False)
+        .filter(Q(account_expires_at__isnull=True) | Q(account_expires_at__gt=now))
+        .values_list("username", flat=True)
+    )
     return list(dict.fromkeys(name for name in names if name in valid))
 
 
@@ -48,11 +52,11 @@ def _notify(record, ticket, kind, now):
             with transaction.atomic():
                 for offset in range(0, len(recipients), 20):
                     notification = create_targeted_notification(
-                        app_module="itsp",
+                        app_module="itsm",
                         source="itsm",
                         recipient_domain=ticket.domain,
                         content=f"SLA {title}\n{ticket.sn} · {ticket.title}（{target}时限）",
-                        target_url=f"/itsp/tickets/{ticket.id}",
+                        target_url=f"/itsm/tickets/{ticket.id}",
                         event_key=f"itsm-sla-{record.id}-{kind}-{offset // 20}",
                         recipient_usernames=recipients[offset : offset + 20],
                     )
