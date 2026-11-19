@@ -10,8 +10,7 @@ from django.utils.html import strip_tags
 
 from apps.itsm.models import SLAPolicy, TicketLog, TicketSLARecord, TicketTag, TicketTask
 from apps.itsm.services.form.options import resolve_options
-from apps.itsm.services.form.table_columns import TABLE_FIELDS
-from apps.itsm.services.ticket.form_filters import InvalidFormFilter, is_number, version_fields, workflow_versions
+from apps.itsm.services.ticket.form_filters import TABLE_FIELDS, InvalidFormFilter, is_number, version_fields, workflow_versions
 
 
 def excel_time(value):
@@ -136,13 +135,13 @@ def project_export(queryset, columns, fields):
     return queryset
 
 
-def option_labels(options):
+def _labels(options):
     labels = {}
     for item in options:
         value = item.get("value")
         if isinstance(value, str) or is_number(value):
             labels[value] = str(item.get("label", value))
-        labels.update(option_labels(item.get("children") or []))
+        labels.update(_labels(item.get("children") or []))
     return labels
 
 
@@ -186,24 +185,17 @@ def read_form_value(ticket, field):
     schema = field["schemas"].get(ticket.workflow_version_id)
     if schema is None:
         return None
-    return format_form_value(
-        ticket.form_data.get(field["key"]),
-        field["type"],
-        columns=schema.get("export_columns"),
-        labels=schema.get("export_labels"),
-    )
-
-
-def format_form_value(value, kind, *, columns=None, labels=None):
+    value = ticket.form_data.get(field["key"])
+    kind = field["type"]
     if kind in TABLE_FIELDS:
-        return _table_value(value, columns or ())
+        return _table_value(value, schema["export_columns"])
     if kind == "attachment":
         if not isinstance(value, list):
             return None
         return joined(path.split("/")[-1] for path in value if isinstance(path, str) and "://" not in path)
     if kind == "richtext" and isinstance(value, str):
         return strip_tags(value) or None
-    labels = labels or {}
+    labels = schema.get("export_labels", {})
     if kind in LIST_FIELDS and isinstance(value, list):
         safe_values = (part for entry in value for part in (entry if isinstance(entry, list) else [entry]))
         return joined(_simple_label(part, labels) for part in safe_values)
@@ -227,4 +219,4 @@ def set_option_labels(fields):
     for field in fields:
         if field["type"] in OPTION_TYPES:
             for schema in field["schemas"].values():
-                schema["export_labels"] = option_labels(resolve_options(schema))
+                schema["export_labels"] = _labels(resolve_options(schema))
