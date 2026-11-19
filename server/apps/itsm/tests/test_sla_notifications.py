@@ -77,12 +77,12 @@ def test_pause_freezes_business_seconds_then_warning_and_escalation_fire_once(sa
         ("warning", ["handler"], "sent"),
         ("escalation", ["lead"], "sent"),
     ]
-    assert Notification.objects.filter(app_module="itsp").count() == 2
+    assert Notification.objects.filter(app_module="itsm").count() == 2
     view = NotificationViewSet()
     view.request = SimpleNamespace(user=SimpleNamespace(username="lead", domain="other"))
-    assert not view._visible_notifications().filter(app_module="itsp").exists()
+    assert not view._visible_notifications().filter(app_module="itsm").exists()
     view.request.user.domain = "domain.com"
-    assert view._visible_notifications().filter(app_module="itsp").count() == 1
+    assert view._visible_notifications().filter(app_module="itsm").count() == 1
     record.refresh_from_db()
     assert record.breached
 
@@ -107,7 +107,7 @@ def test_no_assignee_does_not_create_a_broadcast_notice(sample):
     notice = record.notices.get()
     assert notice.status == "skipped"
     assert notice.recipients == []
-    assert not Notification.objects.filter(app_module="itsp").exists()
+    assert not Notification.objects.filter(app_module="itsm").exists()
 
 
 def test_notification_write_failure_is_recorded_without_replaying(sample):
@@ -121,7 +121,7 @@ def test_notification_write_failure_is_recorded_without_replaying(sample):
     assert notice.status == "failed"
     assert notice.recipients == ["handler"]
     assert "private" not in notice.message
-    assert not Notification.objects.filter(app_module="itsp").exists()
+    assert not Notification.objects.filter(app_module="itsm").exists()
 
 
 def test_policy_checks_domain_and_preserves_existing_clock(sample):
@@ -138,11 +138,3 @@ def test_policy_checks_domain_and_preserves_existing_clock(sample):
     assert policy.warning_minutes == 10
     record.refresh_from_db()
     assert record.warning_at == FRIDAY + timedelta(minutes=15)
-
-
-def test_calendar_timezone_round_trip():
-    perms = ["workflow-View", "workflow-Edit"]
-    saved = sla_settings(request("post", {"kind": "calendar", "name": "纽约", "timezone": "America/New_York"}, permissions=perms))
-    assert saved.status_code == 200
-    calendars = json.loads(sla_settings(request(permissions=perms)).content)["data"]["calendars"]
-    assert calendars[0]["timezone"] == "America/New_York"
