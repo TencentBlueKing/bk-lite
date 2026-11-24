@@ -6,8 +6,6 @@ from uuid import uuid4
 from django.db import transaction
 from django.utils import timezone
 
-from apps.core.logger import itsm_logger as logger
-from apps.core.logger import safe_log_value
 from apps.itsm.flowable.client import FlowableError, FlowableNotSent
 from apps.itsm.models import Ticket, TicketLog, TicketStatus
 from apps.itsm.models.ticket import ManualOperation
@@ -20,10 +18,6 @@ ASSIGNMENTS = {"claim", "transfer"}
 DELETIONS = {"withdraw", "terminate", "close"}
 PENDING = ("prepared", "sending", "applied")
 CONFIRM_AFTER = timedelta(minutes=5)
-
-
-class ManualReceiptPending(NodeActionValidationError):
-    """引擎尚未确认，保留原操作等待后续核对。"""
 
 
 def active_operations(ticket):
@@ -48,8 +42,6 @@ def creates_child(ticket, action, data):
 
 
 def prepare(service, ticket, task, action, data, operator, node, *, handover_id=None, local_parent=False):
-    if task and action in COMPLETIONS and not node.get("id"):
-        node = {**node, "id": task.node_id}
     payload = {"data": data, "node": node, "previous_assignee": task.assignee if task else "", "local_parent": local_parent}
     transitions = {"withdraw": "cancelled", "terminate": "terminated", "close": "finished", "suspend": "suspended", "resume": "processing"}
     target = transitions.get(action)
@@ -70,7 +62,7 @@ def prepare(service, ticket, task, action, data, operator, node, *, handover_id=
         materialize_subforms(service, ticket, ticket_schema(ticket), operator, operation_key=str(token), defer_children=True)
         payload["form"] = ticket.form_data
         if action in COMPLETIONS and not local_parent:
-            payload["assignees"] = service._assignee_variables(ticket.workflow_version, ticket.creator, payload["form"], service_id=ticket.service_id)
+            payload["assignees"] = service._assignee_variables(ticket.workflow_version, ticket.creator, payload["form"])
     return ManualOperation.objects.create(
         ticket=ticket,
         task=task,
@@ -87,7 +79,7 @@ def _send(client, op):
     if op.action in COMPLETIONS:
         node_id = op.payload["node"]["id"]
         variables = {
-            **_form_variables(op.payload["form"], op.ticket.workflow_version),
+            **_form_variables(op.payload["form"]),
             **op.payload["assignees"],
             "result": op.action,
             f"out_{node_id}_result": op.action,
@@ -138,33 +130,6 @@ def _send_claimed(client, operation):
             op.status = "applied"
         op.save(update_fields=["status", "updated_at"])
         _finish_handover(op)
-        if error is not None:
-            args = (
-                op.ticket_id,
-                op.pk,
-                safe_log_value(op.process_id or "-"),
-                safe_log_value(op.task_ref or "-"),
-                op.action,
-                op.status,
-                type(error).__name__,
-                error.status,
-            )
-            transaction.on_commit(
-                lambda: logger.warning(
-                    "event=itsm_manual_operation_transition ticket_id=%s operation_id=%s process_id=%s task_id=%s "
-                    "action=%s from_state=sending to_state=%s failed_stage=engine_send error_type=%s status_code=%s",
-                    *args,
-                )
-            )
-        else:
-            args = (op.ticket_id, op.pk, safe_log_value(op.process_id or "-"), safe_log_value(op.task_ref or "-"), op.action)
-            transaction.on_commit(
-                lambda: logger.info(
-                    "event=itsm_manual_operation_transition ticket_id=%s operation_id=%s process_id=%s task_id=%s "
-                    "action=%s from_state=sending to_state=applied",
-                    *args,
-                )
-            )
     if error is not None:
         raise error
 
@@ -230,27 +195,7 @@ def advance(service, operation):
     operation.refresh_from_db()
     if operation.status == "sending":
         if not service.client.confirmed_manual_action(operation):
-            # 旧版缺少节点 ID 会在构造 complete_task 的参数时中断，尚未发出请求。
-            if (
-                operation.action in COMPLETIONS
-                and "id" not in operation.payload["node"]
-                and operation.task_id
-                and operation.task.flowable_task_id == operation.task_ref
-                and operation.task.process_instance_id == operation.process_id
-                and service.client.manual_action_unchanged(operation)
-            ):
-                with transaction.atomic():
-                    changed = ManualOperation.objects.filter(pk=operation.pk, status="sending").update(status="rejected", updated_at=timezone.now())
-                    if changed:
-                        TicketLog.objects.create(
-                            ticket_id=operation.ticket_id,
-                            domain=operation.ticket.domain,
-                            operator=operation.operator,
-                            action="manual_reconcile",
-                            message="原提交缺少节点标识，已核实引擎待办仍在，可重新办理",
-                        )
-                return operation.ticket
-            raise ManualReceiptPending("引擎操作尚无确认回执，请稍后核对")
+            raise NodeActionValidationError("引擎操作尚无确认回执，请稍后核对")
         ManualOperation.objects.filter(pk=operation.pk, status="sending").update(status="applied", updated_at=timezone.now())
     with transaction.atomic():
         ticket = Ticket.objects.select_for_update().get(pk=operation.ticket_id)
@@ -277,18 +222,7 @@ def reconcile_manual_operations(client, limit=100):
     for op in due:
         try:
             advance(TicketService(client), op)
-        except (FlowableError, ValueError) as exc:
-            logger.warning(
-                "event=itsm_manual_reconcile_failed ticket_id=%s operation_id=%s process_id=%s task_id=%s "
-                "action=%s failed_stage=manual_reconcile error_type=%s status_code=%s",
-                op.ticket_id,
-                op.pk,
-                safe_log_value(op.process_id or "-"),
-                safe_log_value(op.task_ref or "-"),
-                op.action,
-                type(exc).__name__,
-                exc.status if isinstance(exc, FlowableError) else "-",
-            )
+        except (FlowableError, ValueError):
             ManualOperation.objects.filter(pk=op.pk, status__in=PENDING).update(updated_at=timezone.now())
         else:
             applied += 1
