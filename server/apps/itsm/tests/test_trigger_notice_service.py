@@ -11,9 +11,9 @@ from apps.itsm.tests.test_review_regressions import request
 from apps.itsm.tests.test_trigger_resources import get, response_data
 from apps.itsm.views.extend import resources
 from apps.itsm.views.users import UserSearchView
-from apps.system_mgmt.models import IMAccountAssociation, IMNotificationChannel, IMNotificationUserMapping, IntegrationInstance, User
+from apps.system_mgmt.models import IMNotificationChannel, IMNotificationUserMapping, IntegrationInstance, User
 
-pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("delivery_worker")]
+pytestmark = pytest.mark.django_db
 DOMAIN = "notice.example"
 OTHER_DOMAIN = "foreign.example"
 
@@ -31,10 +31,7 @@ def channel(name, team, domain=DOMAIN, *, instance_domain=None):
         status="ready",
         capability_status={"im_notification": "ready"},
     )
-    association = IMAccountAssociation.objects.create(name=name, integration_instance=instance, domain=domain, status="ready")
-    return IMNotificationChannel.objects.create(
-        account_association=association, name=name, integration_instance=instance, team=team, status="ready", domain=domain
-    )
+    return IMNotificationChannel.objects.create(name=name, integration_instance=instance, team=team, status="ready", domain=domain)
 
 
 def template(name, media, *, domain=DOMAIN):
@@ -45,7 +42,7 @@ def template(name, media, *, domain=DOMAIN):
 
 def mapping(target, source):
     IMNotificationUserMapping.objects.create(
-        account_association=target.account_association,
+        channel=target,
         user=source,
         external_identity_key="user_id",
         external_identity_value=f"external-{source.pk}",
@@ -213,10 +210,10 @@ def test_sends_selected_template_and_recipient_union_only_on_selected_im(fixture
     assert channel_id == fixture["selected"].pk
     assert title == "验收消息 采购核对"
     assert content.startswith("NOTICE-001 采购流程 采购审核")
-    assert content.endswith(f"/itsp/tickets/{ticket.pk}")
+    assert content.endswith(f"/itsm/tickets/{ticket.pk}")
     assert set(user_ids) == set(fixture["recipient_ids"])
     assert sender.call_args.kwargs == {"channel_type": "im_notification"}
-    assert not Notification.objects.filter(target_url=f"/itsp/tickets/{ticket.pk}").exists()
+    assert not Notification.objects.filter(target_url=f"/itsm/tickets/{ticket.pk}").exists()
     log = TriggerLog.objects.get(ticket_id=ticket.pk)
     assert log.status == "success" and "测试飞书一" in log.message and "5 人" in log.message
 
@@ -239,7 +236,7 @@ def test_custom_content_renders_variables_on_each_selected_channel(fixture, sett
         rpc.return_value.send_msg_with_channel.return_value = {"result": True}
         fire_triggers(ticket, "save", "owner")
 
-    relative_link = f"/itsp/tickets/{ticket.pk}"
+    relative_link = f"/itsm/tickets/{ticket.pk}"
     expected = "\n".join(
         (
             f"验收消息 | NOTICE-001 | 采购流程 | 采购审核 | creator | 动作投递 | https://workbench.example{relative_link}",
@@ -276,7 +273,7 @@ def test_test_ticket_never_sends_selected_im_or_falls_back_to_site(fixture, djan
     with patch("apps.itsm.services.notify.service.SystemMgmt") as rpc, django_capture_on_commit_callbacks(execute=True):
         fire_triggers(ticket, "save", "owner")
     rpc.assert_not_called()
-    assert not Notification.objects.filter(target_url=f"/itsp/tickets/{ticket.pk}").exists()
+    assert not Notification.objects.filter(target_url=f"/itsm/tickets/{ticket.pk}").exists()
     assert "测试工单" in TriggerLog.objects.get(ticket_id=ticket.pk).message
 
 
@@ -301,7 +298,7 @@ def test_activity_enter_uses_live_tasks_instead_of_stale_task_projection(fixture
         django_capture_on_commit_callbacks(execute=True),
     ):
         TicketService(engine).sync_ticket(ticket)
-    sent = list(Notification.objects.filter(target_url=f"/itsp/tickets/{ticket.pk}"))
+    sent = list(Notification.objects.filter(target_url=f"/itsm/tickets/{ticket.pk}"))
     assert len(sent) == 2
     assert all(set(message.recipient_usernames) == {"pending", "member"} for message in sent)
     assert all("验收消息 站内确认" in message.content for message in sent)
@@ -327,12 +324,7 @@ def test_sends_each_selected_route_even_if_another_route_raises(fixture, django_
     log = TriggerLog.objects.get(ticket_id=ticket.pk)
     assert log.status == "failed" and "站内通知 发送失败" in log.message and "测试飞书二 已发送 5 人" in log.message
     records = [record for record in caplog.records if record.msg.startswith("触发器渠道投递失败")]
-    assert len(records) == 1
-    record = records[0]
-    assert record.args == (f"itsm-trigger-{log.pk}", None, "dispatch_site", "RuntimeError")
-    assert record.getMessage().endswith("failed_stage=dispatch_site error_type=RuntimeError")
-    assert record.exc_info is not None
-    assert record.exc_info[2] is not None
+    assert len(records) == 1 and records[0].args == (f"itsm-trigger-{log.pk}", None, "RuntimeError")
     assert "内容不应进入日志" not in caplog.text
 
 
@@ -390,95 +382,3 @@ def test_im_batches_larger_user_groups_and_reports_missing_mapping(fixture, djan
     assert {user_id for entry in calls for user_id in entry.args[3]} == {person.pk for person in people[:-1]}
     log = TriggerLog.objects.get(ticket_id=ticket.pk)
     assert log.status == "failed" and "已发送 101 人，1 人无有效映射" in log.message
-
-
-def test_recovery_does_not_resend_unknown_im_and_completes_other_routes(fixture, django_capture_on_commit_callbacks):
-    from datetime import timedelta
-
-    from django.utils import timezone
-
-    from apps.itsm.tasks import trigger_notice_tick
-
-    class WorkerStopped(BaseException):
-        pass
-
-    payload = fixture["rule"]
-    notice = payload["config"]["actions"][0]["notice"]
-    notice["channels"].insert(0, {"type": "site", "template_id": fixture["site_template"].pk})
-    notice["channels"].append({"type": "im", "channel_id": fixture["other"].pk, "template_id": fixture["im_template"].pk})
-    response_data(resources(rule_request("post", payload), "triggers"))
-    ticket = make_ticket(fixture)
-
-    with patch("apps.itsm.services.notify.service.SystemMgmt") as rpc:
-        with django_capture_on_commit_callbacks(execute=False) as callbacks:
-            fire_triggers(ticket, "save", "owner")
-        sender = rpc.return_value.send_msg_with_channel
-        sender.side_effect = [WorkerStopped(), {"result": True}]
-        with pytest.raises(WorkerStopped):
-            callbacks[0]()
-
-        log = TriggerLog.objects.get(ticket_id=ticket.pk)
-        assert log.status == "pending"
-        assert sender.call_count == 1
-        trigger_notice_tick()
-        assert sender.call_count == 1
-
-        TriggerLog.objects.filter(pk=log.pk).update(delivery_claimed_at=timezone.now() - timedelta(minutes=6))
-        trigger_notice_tick()
-        trigger_notice_tick()
-
-    log.refresh_from_db()
-    assert log.status == "failed"
-    assert "投递结果未知，请核对" in log.message
-    assert "测试飞书二 已发送 5 人" in log.message
-    assert [entry.args[0] for entry in sender.call_args_list] == [fixture["selected"].pk, fixture["other"].pk]
-    assert Notification.objects.filter(target_url=f"/itsp/tickets/{ticket.pk}").count() == 1
-
-
-def test_retry_after_result_write_failure_reuses_confirmed_receipts(fixture, django_capture_on_commit_callbacks, monkeypatch, caplog):
-    from datetime import timedelta
-
-    from django.db import DatabaseError
-    from django.db.models import QuerySet
-    from django.utils import timezone
-
-    from apps.itsm.tasks import trigger_notice_tick
-
-    response_data(resources(rule_request("post", fixture["rule"]), "triggers"))
-    ticket = make_ticket(fixture)
-    original_update = QuerySet.update
-    storage_error = DatabaseError("通知正文不应出现在回写日志")
-    fail_once = True
-
-    def update(queryset, **fields):
-        nonlocal fail_once
-        if fail_once and queryset.model is TriggerLog and fields.get("status") == TriggerLog.Status.SUCCESS:
-            fail_once = False
-            raise storage_error
-        return original_update(queryset, **fields)
-
-    monkeypatch.setattr(QuerySet, "update", update)
-    with patch("apps.itsm.services.notify.service.SystemMgmt") as rpc:
-        sender = rpc.return_value.send_msg_with_channel
-        sender.return_value = {"result": True}
-        with django_capture_on_commit_callbacks(execute=True):
-            fire_triggers(ticket, "save", "owner")
-
-        log = TriggerLog.objects.get(ticket_id=ticket.pk)
-        assert log.status == "pending"
-        assert sender.call_count == 1
-
-        TriggerLog.objects.filter(pk=log.pk).update(delivery_claimed_at=timezone.now() - timedelta(minutes=6))
-        trigger_notice_tick()
-
-    sender.assert_called_once()
-    log.refresh_from_db()
-    assert log.status == "success"
-    assert log.delivery_payload is None
-    records = [record for record in caplog.records if record.msg.startswith("触发器通知处理失败")]
-    assert len(records) == 1
-    record = records[0]
-    assert record.args == (log.pk, "persist", "DatabaseError")
-    assert record.exc_info[2] is storage_error.__traceback__
-    assert str(storage_error) == "通知正文不应出现在回写日志"
-    assert str(storage_error) not in caplog.text

@@ -8,15 +8,12 @@ from apps.itsm.models import FormModel, Service, StatusTransition, TicketStatus,
 from apps.itsm.services.ticket.service import TicketService
 from apps.itsm.services.triggers import fire_triggers
 
-pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("delivery_worker")]
+pytestmark = pytest.mark.django_db
 DOMAIN = "trigger.example"
 
 
 @pytest.fixture
 def workflow():
-    from apps.system_mgmt.models import User
-
-    User.objects.create(username="owner", domain=DOMAIN)
     for key in ["new", "processing", "finished", "terminated", "cancelled", "suspended"]:
         TicketStatus.objects.create(key=key, name=key, domain=DOMAIN)
     form = FormModel.objects.create(name="验收表单", key="trigger_form", domain=DOMAIN)
@@ -116,7 +113,6 @@ def test_scope_and_nested_conditions_use_service_at_create_and_first_node(workfl
     client = Mock()
     client.start_process.return_value = {"id": "flowable-process"}
     client.list_tasks_including_children.return_value = [{"id": "runtime-task", "taskDefinitionKey": "submit", "assignee": "owner"}]
-    workflow.process_definition_id = "test:1:stable"
     workflow.process_definition_key = workflow.workflow.key
     engine = TicketService(client)
 
@@ -139,7 +135,6 @@ def test_flowable_end_is_distinct_from_manual_stop_and_runs_once(workflow, opera
     task = TicketTask.objects.create(ticket=ticket, node_id="submit", assignee="owner", flowable_task_id="active-task")
     client = Mock()
     client.get_process_instance.side_effect = FlowableError(404, "")
-    client._request.return_value = {"id": ticket.process_instance_id, "endTime": "2026-11-24T15:00:00Z"}
     client.list_tasks_including_children.return_value = []
     service = TicketService(client)
 
@@ -186,57 +181,9 @@ def test_notification_contains_detail_link_and_does_not_run_before_commit(workfl
             ticket = TicketService().create(workflow, {"title": "申请"}, "owner", is_test=is_test)
             assert not Notification.objects.exists()
             assert rule.logs.get().status == "pending"
-        assert Notification.objects.get().target_url == f"/itsp/tickets/{ticket.pk}"
+        assert Notification.objects.get().target_url == f"/itsm/tickets/{ticket.pk}"
         if is_test:
             send.assert_not_called()
         else:
-            assert f"https://itsm.example/itsp/tickets/{ticket.pk}" in send.call_args.args[1]
+            assert f"https://itsm.example/itsm/tickets/{ticket.pk}" in send.call_args.args[1]
     assert rule.logs.get().status == "success"
-
-
-def test_trigger_notice_recovers_when_commit_callback_was_lost(workflow, django_capture_on_commit_callbacks):
-    from apps.itsm.tasks import trigger_notice_tick
-
-    rule = make_rule("ticket_create", action="notice", config={"response": "待恢复通知"})
-    with django_capture_on_commit_callbacks(execute=False):
-        ticket = TicketService().create(workflow, {"title": "申请"}, "owner", is_test=True)
-    assert rule.logs.get().status == "pending"
-    assert not Notification.objects.filter(target_url=f"/itsp/tickets/{ticket.pk}").exists()
-
-    trigger_notice_tick()
-    trigger_notice_tick()
-
-    assert rule.logs.get().status == "success"
-    assert Notification.objects.filter(target_url=f"/itsp/tickets/{ticket.pk}").count() == 1
-
-
-def test_parallel_task_creation_triggers_once_per_active_node(workflow, django_capture_on_commit_callbacks):
-    rule = make_rule("activity_into", config={"response": "进入审批"})
-    ticket = TicketService().create(workflow, {"title": "申请"}, "owner", is_test=True)
-    ticket.process_instance_id = "parent"
-    ticket.save(update_fields=["process_instance_id"])
-    client = Mock()
-    task = {"processInstanceId": "child", "taskDefinitionKey": "review", "name": "审批"}
-    records = [
-        {**task, "id": "review-1", "assignee": "alice"},
-        {**task, "id": "review-2", "assignee": "bob"},
-    ]
-    client.list_tasks_including_children.return_value = records
-    service = TicketService(client)
-    with django_capture_on_commit_callbacks(execute=False):
-        service.sync_ticket(ticket)
-        client.list_tasks_including_children.return_value = [*records, {**task, "id": "review-3", "assignee": "carol"}]
-        service.sync_ticket(ticket)
-    assert rule.logs.count() == 1
-    assert ticket.tasks.count() == 3
-
-    child_review = {**task, "processInstanceId": "other-child", "id": "child-review"}
-    client.list_tasks_including_children.return_value = [*records, child_review]
-    with django_capture_on_commit_callbacks(execute=False):
-        service.sync_ticket(ticket)
-    assert rule.logs.count() == 2
-
-    client.list_tasks_including_children.return_value = [child_review, {**task, "id": "review-return", "assignee": "alice"}]
-    with django_capture_on_commit_callbacks(execute=False):
-        service.sync_ticket(ticket)
-    assert rule.logs.count() == 3

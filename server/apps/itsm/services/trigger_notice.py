@@ -1,24 +1,23 @@
+from collections import defaultdict
 from string import Template
 from typing import Annotated, Literal
 
 from django.conf import settings
-from django.db import DatabaseError
 from jinja2 import TemplateError
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from apps.core.logger import itsm_logger as logger
-from apps.core.logger import safe_exception_info
 from apps.itsm.models import HandlerGroup, NotifyTemplate, TicketTask
-from apps.itsm.services.notify.recipients import active_users
 from apps.itsm.services.notify.service import (
-    mapped_channel_users,
-    ready_im_channels,
     render_notification_template,
     render_template,
+    send_im_channel,
     send_site_notification,
     ticket_notice_variables,
 )
-from apps.itsm.services.trigger_fields import person_form_fields
+from apps.itsm.services.trigger_fields import person_field_catalog, person_form_fields
+from apps.system_mgmt.models import IMNotificationChannel, IMNotificationUserMapping, User
+from apps.system_mgmt.models.im_notification_channel import IMNotificationChannelStatusChoices
 from apps.system_mgmt.services.capability_contract_service import get_integration_capability_availability
 from apps.system_mgmt.services.im_channel_access import filter_accessible_im_channels
 
@@ -82,12 +81,23 @@ class NoticeConfigError(ValueError):
     pass
 
 
-class NoticeClaimLost(Exception):
-    pass
+def notice_options(domain, user, field_groups):
+    return {
+        "groups": list(HandlerGroup.objects.filter(domain=domain).order_by("name", "id").values("id", "name")),
+        "channels": [{"id": item.pk, "name": item.name} for item in _ready_channels(domain, user=user).values()],
+        "templates": list(
+            NotifyTemplate.objects.filter(domain=domain, channel_type__in=("site", "im"))
+            .order_by("event", "channel_type", "id")
+            .values("id", "event", "channel_type", "title_tpl")
+        ),
+        "form_field_groups": field_groups,
+    }
 
 
 def _ready_channels(domain, *, user=None, ids=None):
-    queryset = ready_im_channels(domain)
+    queryset = IMNotificationChannel.objects.select_related("integration_instance").filter(
+        domain=domain, integration_instance__domain=domain, enabled=True, status=IMNotificationChannelStatusChoices.READY
+    )
     if ids is not None:
         queryset = queryset.filter(id__in=ids)
     if user is not None:
@@ -100,14 +110,24 @@ def _ready_channels(domain, *, user=None, ids=None):
 
 
 def _active_users(domain, names):
-    return active_users(domain).filter(username__in=names).order_by("username")
+    return User.objects.filter(domain=domain, disabled=False, username__in=names).order_by("username")
 
 
 def _notice_templates(domain, routes):
     return NotifyTemplate.objects.filter(domain=domain).in_bulk([route.template_id for route in routes if route.template_id is not None])
 
 
-def validate_notice_references(notice: TriggerNotice, domain, user, field_keys):
+def _matches_form_scope(group, scope):
+    if scope["mode"] != "include":
+        return True
+    return (
+        ("workflow_ids" not in scope or group.get("workflow_id") in scope["workflow_ids"])
+        and ("form_ids" not in scope or group.get("form_id") in scope["form_ids"])
+        and ("service_ids" not in scope or set(group.get("service_ids", [])).intersection(scope["service_ids"]))
+    )
+
+
+def validate_notice_references(notice: TriggerNotice, domain, user, scope):
     recipients = notice.recipients
     names, groups = set(recipients.users), set(recipients.group_ids)
     channel_ids = {route.channel_id for route in notice.channels if isinstance(route, IMRoute)}
@@ -117,8 +137,10 @@ def validate_notice_references(notice: TriggerNotice, domain, user, field_keys):
         raise NoticeConfigError("请选择本组织有效的用户组")
     if channel_ids and _ready_channels(domain, user=user, ids=channel_ids).keys() != channel_ids:
         raise NoticeConfigError("请选择当前有权限且可用的通知渠道")
-    if not field_keys.issuperset(recipients.field_keys):
-        raise NoticeConfigError("请选择生效范围内的表单人员字段")
+    if recipients.field_keys:
+        fields = {field["key"] for group in person_field_catalog(domain) if _matches_form_scope(group, scope) for field in group["fields"]}
+        if not fields.issuperset(recipients.field_keys):
+            raise NoticeConfigError("请选择生效范围内的表单人员字段")
     templates = _notice_templates(domain, notice.channels)
     for route in notice.channels:
         if route.template_id is None:
@@ -166,13 +188,11 @@ def resolve_notice(ticket, notice, *, current_tasks=None):
     return receivers, variables
 
 
-def deliver_configured_notice(notice, variables, receivers, *, domain, event_key, is_test, im_sender):
-    current = set(_active_users(domain, [name for _, name in receivers]).values_list("id", "username"))
-    receivers = [(user_id, name) for user_id, name in receivers if (user_id, name) in current]
+def deliver_configured_notice(notice, variables, receivers, *, domain, event_key, is_test):
     channel_ids = [route.channel_id for route in notice.channels if isinstance(route, IMRoute)]
     channels = _ready_channels(domain, ids=channel_ids)
     templates = _notice_templates(domain, notice.channels)
-    mapped = mapped_channel_users(channels.values(), [user_id for user_id, _ in receivers]) if not is_test else {}
+    mapped = _mapped_notice_users(channels, receivers) if not is_test else {}
     custom_message = None
     if notice.content_mode == "custom":
         title = variables["title"]
@@ -201,27 +221,26 @@ def deliver_configured_notice(notice, variables, receivers, *, domain, event_key
                     domain=domain,
                     event_key=event_key,
                     custom_message=custom_message,
-                    im_sender=im_sender,
                 )
-            except (DatabaseError, NoticeClaimLost):
-                raise
             except Exception as error:
                 ok, outcome = False, "发送失败"
-                logger.error(
-                    "触发器渠道投递失败 event_key=%s channel_id=%s failed_stage=%s error_type=%s",
-                    event_key,
-                    channel_id,
-                    "dispatch_site" if channel_id is None else "dispatch_im",
-                    type(error).__name__,
-                    exc_info=safe_exception_info(error),
-                )
+                logger.warning("触发器渠道投递失败 event_key=%s channel_id=%s error_type=%s", event_key, channel_id, type(error).__name__)
         results.append(f"{label} {outcome}")
         failures += not ok
     message = "；".join(results)
     return failures == 0, (f"{failures} 个渠道未完整投递。{message}" if failures else message)[:200]
 
 
-def _deliver_route(route, variables, receivers, template, mapped_user_ids, *, domain, event_key, custom_message, im_sender):
+def _mapped_notice_users(channels, receivers):
+    result = defaultdict(list)
+    mappings = IMNotificationUserMapping.objects.filter(channel_id__in=channels, user_id__in=[user_id for user_id, _ in receivers])
+    for channel_id, user_id, key, snapshot in mappings.values_list("channel_id", "user_id", "external_receive_key", "external_snapshot"):
+        if str((snapshot or {}).get(key) or "").strip():
+            result[channel_id].append(user_id)
+    return result
+
+
+def _deliver_route(route, variables, receivers, template, mapped_user_ids, *, domain, event_key, custom_message):
     if custom_message is not None:
         title, content = custom_message
     elif route.template_id is None:
@@ -231,14 +250,7 @@ def _deliver_route(route, variables, receivers, template, mapped_user_ids, *, do
             return False, "模板不可用"
         try:
             title, content = render_notification_template(template, variables)
-        except TemplateError as error:
-            logger.error(
-                "触发器模板渲染失败 event_key=%s template_id=%s failed_stage=render error_type=%s",
-                event_key,
-                template.pk,
-                type(error).__name__,
-                exc_info=safe_exception_info(error),
-            )
+        except TemplateError:
             return False, "模板渲染失败"
     if isinstance(route, SiteRoute):
         sent = send_site_notification(f"{title}\n{content}".strip(), [username for _, username in receivers], domain, variables["url"], event_key)
@@ -247,15 +259,19 @@ def _deliver_route(route, variables, receivers, template, mapped_user_ids, *, do
         return False, f"{len(receivers)} 人无有效映射"
     link = variables["ticket_link"]
     body = content if link in content else f"{content}\n工单详情：{link}"
-    results = [
-        im_sender(route.channel_id, title, body, mapped_user_ids[start : start + IM_BATCH_SIZE])
-        for start in range(0, len(mapped_user_ids), IM_BATCH_SIZE)
-    ]
-    if any(result.get("unknown") for result in results):
-        return False, "有通知投递结果未知，请核对"
-    if any(not result.get("result") or (result.get("data") or {}).get("partial_success") for result in results):
+    success = _send_im_batches(route.channel_id, title, body, mapped_user_ids)
+    if not success:
         return False, "有通知未发送成功"
     skipped = len(receivers) - len(mapped_user_ids)
     if skipped:
         return False, f"已发送 {len(mapped_user_ids)} 人，{skipped} 人无有效映射"
     return True, f"已发送 {len(mapped_user_ids)} 人"
+
+
+def _send_im_batches(channel_id, title, body, user_ids):
+    succeeded = True
+    for start in range(0, len(user_ids), IM_BATCH_SIZE):
+        result = send_im_channel(channel_id, title, body, user_ids[start : start + IM_BATCH_SIZE])
+        if not result.get("result") or (result.get("data") or {}).get("partial_success"):
+            succeeded = False
+    return succeeded

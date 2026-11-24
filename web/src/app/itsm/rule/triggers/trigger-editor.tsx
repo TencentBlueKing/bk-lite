@@ -4,12 +4,10 @@ import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, PlusOutlined } from
 import { Alert, Button, ConfigProvider, Input, Radio, Select } from 'antd';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ItsmDrawer } from '@/app/itsm/components/interaction-surfaces';
-import { ItsmInputError } from '@/app/itsm/components/error-feedback';
 import { useTranslation } from '@/utils/i18n';
 import { ConditionFields } from './condition-fields';
 import { conditionFieldCatalog, type ConditionFieldCatalog } from './trigger-condition-fields';
 import { TriggerNotification } from './trigger-notification';
-import { mergeTriggerPages, savedTriggerChoices, type TriggerOptionsQuery } from './trigger-option-pages';
 import {
   buildTriggerPayload, newCondition, newConditionGroup, newTriggerAction, newTriggerNotice, readTriggerDraft,
   TRIGGER_ACTIONS, TRIGGER_EVENTS, TRIGGER_SCOPES,
@@ -73,7 +71,7 @@ function ConditionGroup({ group, change, catalog, depth = 0, position = '' }: Gr
 
 interface TriggerEditorProps {
   item?: TriggerItem;
-  getOptions: (query: TriggerOptionsQuery) => Promise<TriggerOptions>;
+  getOptions: () => Promise<TriggerOptions>;
   onCancel: () => void;
   onSave?: (payload: Payload) => Promise<void>;
 }
@@ -82,49 +80,35 @@ export function TriggerEditor({ item, getOptions, onCancel, onSave }: TriggerEdi
   const { t } = useTranslation();
   const readOnly = !onSave;
   const [draft, setDraft] = useState(() => readTriggerDraft(item));
-  const [nameError, setNameError] = useState('');
   const [choices, setChoices] = useState<TriggerOptions | null>(null);
   const [choicesError, setChoicesError] = useState(false);
-  const [loadingChoices, setLoadingChoices] = useState(true);
-  const [page, setPage] = useState(1);
   const [attempt, setAttempt] = useState(0);
-  const [selected] = useState(() => savedTriggerChoices(draft, item));
-  const optionsRequest = useRef<{ page: number; attempt: number; load: typeof getOptions; promise: Promise<TriggerOptions> } | null>(null);
+  const optionsRequest = useRef<{ attempt: number; load: typeof getOptions; promise: Promise<TriggerOptions> } | null>(null);
 
   useEffect(() => {
     let active = true;
     const cached = optionsRequest.current;
-    if (!cached || cached.attempt !== attempt || cached.page !== page || cached.load !== getOptions) {
-      optionsRequest.current = { page, attempt, load: getOptions, promise: getOptions({ page, ...(page === 1 && { selected }) }) };
+    if (!cached || cached.attempt !== attempt || cached.load !== getOptions) {
+      optionsRequest.current = { attempt, load: getOptions, promise: getOptions() };
     }
-    void optionsRequest.current?.promise.then(result => {
-      if (active) setChoices(previous => page === 1 || !previous ? result : mergeTriggerPages(previous, result));
-    }).catch(() => {
-      if (active) setChoicesError(true);
-    }).finally(() => {
-      if (active) setLoadingChoices(false);
-    });
+    void optionsRequest.current?.promise.then(result => { if (active) setChoices(result); })
+      .catch(() => { if (active) setChoicesError(true); });
     return () => { active = false; };
-  }, [getOptions, attempt, page, selected]);
+  }, [getOptions, attempt]);
 
   const catalog = useMemo(() => conditionFieldCatalog(choices, draft.scope), [choices, draft.scope]);
   const patch = (changes: Partial<TriggerDraft>) => setDraft(current => ({ ...current, ...changes }));
 
   const save = async () => {
-    if (!draft.name.trim()) {
-      setNameError(t('itsm.rule.triggerNameRequired'));
-      return;
-    }
-    setNameError('');
     const payload = (() => {
       try {
         return buildTriggerPayload(draft);
       } catch (error) {
-        throw new ItsmInputError(t(error instanceof Error ? error.message : 'itsm.rule.triggerValidationFailed'));
+        throw new Error(t(error instanceof Error ? error.message : 'itsm.rule.triggerValidationFailed'));
       }
     })();
     if (payload.config.actions.some(action => action.type === 'status' && !choices?.statuses.some(status => status.key === action.value))) {
-      throw new ItsmInputError(t('itsm.rule.triggerStatusRequired'));
+      throw new Error(t('itsm.rule.triggerStatusRequired'));
     }
     await onSave?.(payload);
   };
@@ -134,13 +118,9 @@ export function TriggerEditor({ item, getOptions, onCancel, onSave }: TriggerEdi
     <div className="space-y-5">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="min-w-0 space-y-1">
-          <span className="text-sm font-medium">
-            <span className="mr-1 text-[var(--color-fail)]" aria-hidden="true">*</span>
-            {t('itsm.portal.name')}
-          </span>
-          <Input aria-label={t('itsm.portal.name')} status={nameError ? 'error' : undefined} value={draft.name} maxLength={128}
-            onChange={event => { setNameError(''); patch({ name: event.target.value }); }} />
-          {nameError && <p role="alert" className="m-0 text-xs leading-5 text-[var(--color-fail)]">{nameError}</p>}
+          <span className="text-sm font-medium">{t('itsm.portal.name')}</span>
+          <Input aria-label={t('itsm.portal.name')} value={draft.name} maxLength={128}
+            onChange={event => patch({ name: event.target.value })} />
         </div>
         <div className="min-w-0 space-y-1">
           <span className="text-sm font-medium">{t('itsm.rule.event')}</span>
@@ -151,17 +131,9 @@ export function TriggerEditor({ item, getOptions, onCancel, onSave }: TriggerEdi
         </div>
       </div>
       {choicesError && <Alert type="error" showIcon message={t('itsm.rule.triggerOptionsFailed')}
-        action={<Button size="small" disabled={false} onClick={() => {
-          setChoicesError(false);
-          setLoadingChoices(true);
-          setAttempt(current => current + 1);
-        }}>
+        action={<Button size="small" disabled={false} onClick={() => { setChoicesError(false); setAttempt(current => current + 1); }}>
           {t('common.retry')}
         </Button>} />}
-      {choices?.has_more && !choicesError && <Button size="small" disabled={loadingChoices} loading={loadingChoices}
-        onClick={() => { setLoadingChoices(true); setPage(current => current + 1); }}>
-        {t('itsm.rule.triggerLoadMoreOptions')}
-      </Button>}
       <Section title={t('itsm.rule.triggerScope')} hint={draft.scope.mode === 'all' ? undefined : t('itsm.rule.triggerScopeHint')}>
         <Radio.Group aria-label={t('itsm.rule.triggerScope')} value={draft.scope.mode}
           options={(['all', 'include', 'exclude'] satisfies ScopeMode[]).map(value => ({

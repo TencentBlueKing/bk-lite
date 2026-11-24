@@ -1,11 +1,10 @@
 import re
 
-from django.db.models import Case, OuterRef, Q, Subquery, When
+from django.db.models import Q
 from pydantic import ValidationError
 
 from apps.core.models.maintainer_info import DEFAULT_MAINTAINER_DOMAIN
 from apps.itsm.models import FormModel, Service, TicketStatus, Workflow
-from apps.itsm.services.trigger_fields import scoped_person_field_keys
 from apps.itsm.services.trigger_notice import NoticeConfigError, TriggerNotice, validate_notice_references
 
 EVENT_ALIASES = {
@@ -131,12 +130,13 @@ def status_target(domain, key):
     return row
 
 
-def status_option_queryset(domain):
-    candidates = _status_candidates(domain)
-    preferred = candidates.filter(key=OuterRef("key")).order_by(
-        Case(When(domain=domain, then=0), When(domain="", then=1), default=2), "id"
-    )
-    return candidates.filter(pk=Subquery(preferred.values("pk")[:1])).order_by("order", "id")
+def status_options(domain):
+    choices = {}
+    for row in sorted(_status_candidates(domain), key=lambda item: _status_priority(item, domain)):
+        choices.setdefault(row.key, row)
+    rows = sorted(choices.values(), key=lambda item: (item.order, item.id))
+    all_options = [{"key": row.key, "name": row.name} for row in rows]
+    return [option for row, option in zip(rows, all_options) if _eligible_status(row)], all_options
 
 
 def _normalize_actions(action, config, name):
@@ -201,14 +201,12 @@ def normalize_trigger(values, *, domain, user, current=None):
             raise TriggerConfigError("生效范围内存在无效或其他组织的项目")
     when = normalize_condition(config.get("when"))
     actions = _normalize_actions(fields["action"], config, name.strip())
-    requested = {key for action in actions if "notice" in action for key in action["notice"].recipients.field_keys}
-    field_keys = scoped_person_field_keys(domain, scope, requested)
     for action in actions:
         if action["type"] == "status":
             status_target(domain, action["value"])
         if "notice" in action:
             try:
-                validate_notice_references(action["notice"], domain, user, field_keys)
+                validate_notice_references(action["notice"], domain, user, scope)
             except NoticeConfigError as exc:
                 raise TriggerConfigError(str(exc)) from exc
             action["notice"] = action["notice"].model_dump(exclude_none=True)
