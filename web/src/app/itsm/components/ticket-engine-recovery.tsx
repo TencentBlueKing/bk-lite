@@ -1,7 +1,6 @@
 'use client';
 
 import { Alert, App, Button, Input } from 'antd';
-import { showItsmError, useItsmErrorText } from '@/app/itsm/components/error-feedback';
 import { useState } from 'react';
 import { useItsmApi } from '../api/useItsmApi';
 import { ticketActionLabel } from '../constants/node-catalog';
@@ -9,7 +8,6 @@ import type { TicketDetail } from '../types';
 import { ItsmModal } from './interaction-surfaces';
 
 export function TicketEngineRecovery({ ticket, refresh }: { ticket: TicketDetail; refresh: () => Promise<void> }) {
-  const t = useItsmErrorText();
   const api = useItsmApi();
   const { message } = App.useApp();
   const [busy, setBusy] = useState(false);
@@ -29,13 +27,12 @@ export function TicketEngineRecovery({ ticket, refresh }: { ticket: TicketDetail
         if (!manual?.token || !manual.sent_at) return;
         await api.recoverOperation(ticket.id, { decision: 'abandon', token: manual.token, sent_at: manual.sent_at, verified: true, reason: reason.trim() });
       } else {
-        const result = await api.recoverOperation(ticket.id);
-        if (result.status === 'pending') message.info('引擎尚未确认，已保留原提交，系统将继续核对。');
+        await api.recoverOperation(ticket.id);
       }
       setOpen(false);
       await refresh();
     } catch (error) {
-      showItsmError(error, t('itsm.common.operationFailed', '操作失败，请重试'), message.error, true);
+      message.error(error instanceof Error ? error.message : '核对失败，请刷新后重试');
     } finally {
       setBusy(false);
     }
