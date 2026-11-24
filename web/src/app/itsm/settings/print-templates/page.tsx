@@ -1,11 +1,9 @@
 'use client';
 
-import { Alert, Button } from 'antd';
+import { Alert, Button, Spin } from 'antd';
 import { useEffect, useState } from 'react';
 import { useItsmApi } from '../../api/useItsmApi';
-import { useTranslation } from '@/utils/i18n';
-import { PrintDocument, PrintDocumentSkeleton } from '../../components/print-document';
-import { getItsmInlineError } from '../../components/error-feedback';
+import { PrintDocument } from '../../components/print-document';
 
 type PrintPreviewState =
   | { status: 'loading' }
@@ -14,10 +12,8 @@ type PrintPreviewState =
 
 export default function PrintPreviewPage() {
   const { ready, previewPrintTemplate } = useItsmApi();
-  const { t } = useTranslation();
   const [preview, setPreview] = useState<PrintPreviewState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
-  const fallback = t('itsm.print.sampleFailed');
 
   useEffect(() => {
     if (!ready) return;
@@ -26,19 +22,19 @@ export default function PrintPreviewPage() {
     void previewPrintTemplate().then(({ html }) => {
       if (current) setPreview({ status: 'ready', html });
     }).catch(error => {
-      if (current) {
-        const inlineError = getItsmInlineError(error, fallback);
-        if (inlineError) setPreview({ status: 'error', message: inlineError });
-      }
+      if (current) setPreview({ status: 'error', message: error instanceof Error ? error.message : '无法加载打印样例' });
     });
     return () => { current = false; };
-  }, [attempt, fallback, previewPrintTemplate, ready]);
+  }, [attempt, previewPrintTemplate, ready]);
 
-  return <section className="flex h-full min-h-0 flex-col gap-3 overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
-    <p className="m-0 mx-auto w-full max-w-5xl shrink-0 text-center text-sm text-[var(--color-text-2)]">{t('itsm.print.sampleDescription')}</p>
-    {preview.status === 'loading' && <PrintDocumentSkeleton label={t('itsm.print.loading')} />}
+  return <section className="mx-auto flex w-full flex-col gap-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+    <header className="flex flex-wrap items-center gap-3 border-b border-[var(--color-border)] pb-3">
+      <h1 className="text-base font-semibold">打印预览</h1>
+      <p className="text-sm text-[var(--color-text-2)]">此处使用示例数据，打印时填入工单的实际字段值。</p>
+    </header>
+    {preview.status === 'loading' && <div className="flex justify-center py-12" role="status" aria-label="正在加载打印预览"><Spin /></div>}
     {preview.status === 'error' && <Alert type="error" message={preview.message}
-      action={<Button onClick={() => setAttempt(value => value + 1)}>{t('itsm.common.retry')}</Button>} />}
-    {preview.status === 'ready' && <PrintDocument title={t('itsm.print.samplePreview')} html={preview.html} />}
+      action={<Button onClick={() => setAttempt(value => value + 1)}>重试</Button>} />}
+    {preview.status === 'ready' && <PrintDocument title="打印样例预览" html={preview.html} />}
   </section>;
 }
