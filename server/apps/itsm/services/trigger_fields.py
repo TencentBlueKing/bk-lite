@@ -4,7 +4,7 @@ from collections import defaultdict
 from itertools import islice
 from operator import attrgetter
 
-from django.db.models import Case, F, JSONField, Q, When
+from django.db.models import F
 
 from apps.itsm.models import FormModel, Service, Workflow
 from apps.itsm.services.form.options import resolve_options
@@ -41,48 +41,76 @@ def trigger_condition_values(ticket):
     return {**data, "status": system["status"], "$ticket": system, "$form": data}
 
 
-def _form_schema_groups(domain, forms, service_ids, *, workflow_ids=None):
-    workflows = Workflow.objects.filter(
-        domain=domain, current_version__domain=domain, current_version__is_published=True, current_version__workflow_id=F("id")
-    ).order_by("name", "id")
-    if workflow_ids is not None:
-        workflows = workflows.filter(pk__in=workflow_ids)
-    workflow_rows = list(
-        workflows.annotate(
-            snapshot=F("current_version__design__form_schema"),
-            snapshot_form_id=F("current_version__design__form_model_id"),
-            snapshot_has_form=Case(When(current_version__design__has_key="form_model_id", then=True), default=False),
-        ).values("id", "name", "form_id", "snapshot", "snapshot_form_id", "snapshot_has_form")
+def trigger_option_catalog(domain, user):
+    from apps.itsm.services.trigger_config import status_options
+    from apps.itsm.services.trigger_notice import notice_options
+
+    workflows = list(Workflow.objects.filter(domain=domain).order_by("name", "id").values("id", "name"))
+    forms = _forms(domain)
+    services, service_ids = _services(domain)
+    schemas = _form_schema_groups(domain, forms, service_ids)
+    action_statuses, condition_statuses = status_options(domain)
+    choices = {
+        "status": _options(condition_statuses, "key"),
+        "workflow_id": _options(workflows),
+        "service_id": _options(services),
+        "is_test": [{"label": "是", "value": True}, {"label": "否", "value": False}],
+    }
+    return {
+        "workflows": workflows,
+        "forms": forms,
+        "services": services,
+        "statuses": action_statuses,
+        "system_fields": [
+            {"key": f"$ticket.{key}", "label": label, "type": kind, **({"options": choices[key]} if key in choices else {})}
+            for key, (label, kind, _) in SYSTEM_FIELDS.items()
+        ],
+        "form_field_groups": _catalog_fields(schemas, _form_fields),
+        "notice": notice_options(domain, user, _catalog_fields(schemas, person_form_fields)),
+    }
+
+
+def _options(rows, key="id"):
+    return [{"label": row["name"], "value": row[key]} for row in rows]
+
+
+def _forms(domain):
+    return list(FormModel.objects.filter(domain=domain).order_by("name", "id").values("id", "name"))
+
+
+def _services(domain):
+    services, service_ids = [], defaultdict(list)
+    for row in Service.objects.filter(domain=domain).order_by("name", "id").values("id", "name", "workflow_id"):
+        services.append({"id": row["id"], "name": row["name"]})
+        service_ids[row["workflow_id"]].append(row["id"])
+    return services, service_ids
+
+
+def _form_schema_groups(domain, forms, service_ids):
+    form_schemas = dict(
+        FormModel.objects.filter(
+            domain=domain, current_version__domain=domain, current_version__is_published=True, current_version__form_id=F("id")
+        ).values_list("id", "current_version__schema")
+    )
+    workflows = (
+        Workflow.objects.filter(
+            domain=domain, current_version__domain=domain, current_version__is_published=True, current_version__workflow_id=F("id")
+        )
+        .order_by("name", "id")
+        .values("id", "name", "form_id", "current_version__design")
     )
     form_ids = {form["id"] for form in forms}
-    for workflow in workflow_rows:
-        if type(workflow["snapshot_form_id"]) is int:
-            form_ids.add(workflow["snapshot_form_id"])
-        if workflow["form_id"] is not None:
-            form_ids.add(workflow["form_id"])
-    form_schemas = dict(
-        FormModel.objects.filter(domain=domain, pk__in=form_ids)
-        .annotate(
-            schema=Case(
-                When(
-                    current_version__domain=domain,
-                    current_version__is_published=True,
-                    current_version__form_id=F("id"),
-                    then=F("current_version__schema"),
-                ),
-                output_field=JSONField(),
-            )
-        )
-        .values_list("id", "schema")
-    )
     groups = []
-    for workflow in workflow_rows:
-        schema = workflow["snapshot"]
+    for workflow in workflows:
+        design = workflow["current_version__design"]
+        if not isinstance(design, dict):
+            design = {}
+        schema = design.get("form_schema")
         if not isinstance(schema, dict):
             schema = form_schemas.get(workflow["form_id"])
         group = {"name": workflow["name"], "workflow_id": workflow["id"], "service_ids": service_ids[workflow["id"]]}
-        form_id = workflow["snapshot_form_id"] if workflow["snapshot_has_form"] else workflow["form_id"]
-        if type(form_id) is int and form_id in form_schemas:
+        form_id = design.get("form_model_id", workflow["form_id"])
+        if type(form_id) is int and form_id in form_ids:
             group["form_id"] = form_id
         groups.append((group, schema))
     for form in forms:
@@ -94,45 +122,9 @@ def _catalog_fields(schemas, reader):
     return [{**group, "fields": fields} for group, schema in schemas if (fields := reader(schema))]
 
 
-def scoped_person_field_keys(domain, scope, requested):
-    if not requested:
-        return set()
-    forms = FormModel.objects.filter(domain=domain, current_version__domain=domain, current_version__is_published=True, current_version__form_id=F("pk"))
-    workflows = Workflow.objects.filter(domain=domain, current_version__domain=domain, current_version__is_published=True, current_version__workflow_id=F("pk"))
-    match = Q()
-    if "workflow_ids" in scope:
-        match &= Q(pk__in=scope["workflow_ids"])
-    if "form_ids" in scope:
-        match &= Q(current_version__design__form_model_id__in=scope["form_ids"]) | (
-            ~Q(current_version__design__has_key="form_model_id") & Q(form_id__in=scope["form_ids"])
-        )
-    if scope["mode"] == "include":
-        if "service_ids" in scope:
-            match &= Q(pk__in=Service.objects.filter(domain=domain, pk__in=scope["service_ids"]).values("workflow_id"))
-        workflows = workflows.filter(match)
-        if "workflow_ids" in scope or "service_ids" in scope:
-            forms = forms.none()
-        elif "form_ids" in scope:
-            forms = forms.filter(pk__in=scope["form_ids"])
-    elif scope["mode"] == "exclude" and "service_ids" not in scope:
-        workflows = workflows.exclude(match)
-        if "form_ids" in scope and "workflow_ids" not in scope:
-            forms = forms.exclude(pk__in=scope["form_ids"])
-    fallback = Case(
-        When(form__domain=domain, form__current_version__domain=domain, form__current_version__form_id=F("form_id"),
-             form__current_version__is_published=True, then=F("form__current_version__schema")), output_field=JSONField(),
-    )
-    found = set()
-    for snapshot, published_form in workflows.values_list("current_version__design__form_schema", fallback).iterator(chunk_size=50):
-        schema = snapshot if isinstance(snapshot, dict) else published_form
-        found.update(key for key, kind, _, _ in _schema_fields(schema) if kind in PERSON_FIELDS and key in requested)
-        if found == requested:
-            return found
-    for schema in forms.values_list("current_version__schema", flat=True).iterator(chunk_size=50):
-        found.update(key for key, kind, _, _ in _schema_fields(schema) if kind in PERSON_FIELDS and key in requested)
-        if found == requested:
-            break
-    return found
+def person_field_catalog(domain):
+    _, service_ids = _services(domain)
+    return _catalog_fields(_form_schema_groups(domain, _forms(domain), service_ids), person_form_fields)
 
 
 def _schema_fields(schema):
