@@ -5,8 +5,6 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.core.logger import itsm_logger as logger
-from apps.core.logger import safe_log_value
 from apps.itsm.flowable.client import FlowableError, FlowableNotSent, NoStartedInstance
 from apps.itsm.models import Ticket, TicketLog, TicketStatus
 from apps.itsm.models.ticket import TicketStartAttempt
@@ -26,8 +24,8 @@ def _instance(service, attempt):
     if attempt.state == "ready":
         variables = {
             "initiator": ticket.creator,
-            **service._assignee_variables(ticket.workflow_version, ticket.creator, ticket.form_data, service_id=ticket.service_id),
-            **_form_variables(ticket.form_data, ticket.workflow_version),
+            **service._assignee_variables(ticket.workflow_version, ticket.creator, ticket.form_data),
+            **_form_variables(ticket.form_data),
         }
     sent_at = timezone.now()
     with transaction.atomic():
@@ -54,38 +52,10 @@ def _instance(service, attempt):
             current.instance_id = instance_id
             current.state = "bound"
             current.save(update_fields=["instance_id", "state"])
-            transaction.on_commit(
-                lambda: logger.info(
-                    "event=itsm_start_attempt_transition ticket_id=%s attempt_id=%s process_id=%s " "from_state=sending to_state=bound kind=%s",
-                    ticket.pk,
-                    current.pk,
-                    safe_log_value(instance_id),
-                    current.kind,
-                )
-            )
             return instance_id
-    except FlowableNotSent as exc:
+    except FlowableNotSent:
         if claimed:
             TicketStartAttempt.objects.filter(pk=attempt.pk, state="sending", sent_at=sent_at).update(state="ready")
-        logger.warning(
-            "event=itsm_start_attempt_failed ticket_id=%s attempt_id=%s from_state=sending to_state=%s "
-            "failed_stage=start_dispatch error_type=%s status_code=%s",
-            ticket.pk,
-            attempt.pk,
-            "ready" if claimed else "sending",
-            type(exc).__name__,
-            exc.status,
-        )
-        raise
-    except FlowableError as exc:
-        logger.warning(
-            "event=itsm_start_attempt_failed ticket_id=%s attempt_id=%s from_state=sending to_state=sending "
-            "failed_stage=start_dispatch error_type=%s status_code=%s",
-            ticket.pk,
-            attempt.pk,
-            type(exc).__name__,
-            exc.status,
-        )
         raise
 
 
@@ -292,17 +262,7 @@ def reconcile_starts(client, limit=100):
                 if not attempt:
                     continue
                 _finish_reopen(service, attempt)
-        except (FlowableError, ValueError, PermissionError) as exc:
-            attempt = ticket.start_attempts.exclude(state="complete").order_by("-id").first()
-            logger.warning(
-                "event=itsm_start_reconcile_failed ticket_id=%s attempt_id=%s process_id=%s "
-                "failed_stage=start_reconcile error_type=%s status_code=%s",
-                ticket.pk,
-                attempt.pk if attempt else "-",
-                safe_log_value(ticket.process_instance_id or "-"),
-                type(exc).__name__,
-                exc.status if isinstance(exc, FlowableError) else "-",
-            )
+        except (FlowableError, ValueError, PermissionError):
             continue
         completed += 1
     cache.set(cursor_key, max(ids) if ids else 0, timeout=600)

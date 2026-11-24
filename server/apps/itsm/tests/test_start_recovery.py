@@ -1,4 +1,3 @@
-import logging
 from datetime import timedelta
 from unittest.mock import Mock
 
@@ -58,24 +57,6 @@ def test_reopen_timed_out_retries_only_lookup(setup):
     assert engine.start_process.call_count == 1
     reconcile_starts(engine)
     assert TicketLog.objects.filter(ticket=ticket, action="reopen").count() == 1
-
-
-def test_start_reconcile_failure_logs_attempt_without_business_data(setup, caplog):
-    service, version, engine = setup
-    engine.start_process.side_effect = FlowableError(0, "private-secret")
-    with pytest.raises(FlowableError):
-        service.create(version, {}, "owner", creation_key="trace-key")
-    ticket = Ticket.objects.get()
-    attempt = ticket.start_attempts.get()
-    engine.instance_for_business_key.side_effect = FlowableError(503, "private-secret")
-    with caplog.at_level(logging.WARNING, logger="itsm"):
-        assert reconcile_starts(engine) == 0
-    messages = [record.getMessage() for record in caplog.records]
-    assert any(
-        f"event=itsm_start_reconcile_failed ticket_id={ticket.pk} attempt_id={attempt.pk}" in message and "error_type=FlowableError" in message
-        for message in messages
-    )
-    assert all("private-secret" not in message for message in messages)
 
 
 def test_first_start_ambiguous_needs_explicit_confirmation(setup):

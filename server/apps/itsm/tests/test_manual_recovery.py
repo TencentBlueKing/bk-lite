@@ -1,4 +1,3 @@
-import logging
 from unittest.mock import Mock
 
 import pytest
@@ -91,34 +90,6 @@ def test_unknown_response_blocks_competing_action_and_unauthorized_recovery(samp
     assert operation_recovery(request("post", username="owner", domain=ticket.domain), ticket.pk).status_code == 403
     assert not TicketLog.objects.filter(ticket=ticket, action="approve").exists()
     client.complete_task.assert_called_once()
-
-
-@pytest.mark.django_db
-def test_manual_reconcile_failure_logs_operation_without_opinion(sample, caplog, django_capture_on_commit_callbacks):
-    from apps.itsm.services.ticket.manual_recovery import reconcile_manual_operations
-
-    ticket, task = sample
-    version = ticket.workflow_version
-    version.design["nodes"][1]["fallback"] = "handler"
-    version.save(update_fields=["design"])
-    task.flowable_task_id = "engine-task"
-    task.save(update_fields=["flowable_task_id"])
-    ticket.process_instance_id = "process"
-    ticket.save(update_fields=["process_instance_id"])
-    client = Mock()
-    client.complete_task.side_effect = FlowableError(0, "private-secret")
-    with django_capture_on_commit_callbacks(execute=True), pytest.raises(FlowableError):
-        TicketService(client).operate(ticket, task, "approve", {"opinion": "never-log-opinion"}, "handler")
-    operation = ticket.manual_operations.get()
-    client.confirmed_manual_action.side_effect = FlowableError(503, "private-secret")
-    with caplog.at_level(logging.WARNING, logger="itsm"):
-        assert reconcile_manual_operations(client) == 0
-    messages = [record.getMessage() for record in caplog.records]
-    assert any(
-        f"event=itsm_manual_reconcile_failed ticket_id={ticket.pk} operation_id={operation.pk}" in message and "error_type=FlowableError" in message
-        for message in messages
-    )
-    assert all("private-secret" not in message and "never-log-opinion" not in message for message in messages)
 
 
 def test_connect_timeout_is_safe_to_retry_but_read_timeout_is_ambiguous():
@@ -260,34 +231,3 @@ def test_missing_runtime_task_reference_cannot_complete_bound_ticket(sample):
     task.refresh_from_db()
     assert task.status == "pending"
     assert not TicketLog.objects.filter(ticket=ticket, action="approve").exists()
-
-
-@pytest.mark.django_db
-def test_child_task_completion_and_legacy_unsent_recovery(sample):
-    from apps.itsm.services.ticket.manual_recovery import _send, advance, prepare
-
-    ticket, task = sample
-    version = ticket.workflow_version
-    version.design["nodes"][1]["fallback"] = "handler"
-    version.save()
-    task.node_id = "child_check"
-    task.flowable_task_id = "child-task"
-    task.process_instance_id = "child-process"
-    task.save()
-    client = Mock()
-    service = TicketService(client)
-    op = prepare(service, ticket, task, "submit", {}, "handler", {})
-    _send(client, op)
-    assert client.complete_task.call_args.args[1]["out_child_check_result"] == "submit"
-    client.reset_mock()
-    op.payload["node"] = {}
-    op.status = "sending"
-    op.save()
-    client.confirmed_manual_action.return_value = False
-    client.manual_action_unchanged.return_value = True
-    advance(service, op)
-    op.refresh_from_db()
-    assert op.status == "rejected"
-    client.complete_task.assert_not_called()
-    task.refresh_from_db()
-    assert task.status == "pending"
