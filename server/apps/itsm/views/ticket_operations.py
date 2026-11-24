@@ -87,19 +87,15 @@ def batch_operate(request):
 
 
 @csrf_exempt
-@require_POST
 @api_errors
 @HasPermission("ticket-Add")
 def create_child(request, ticket_id):
     parent = ticket_scope(request).select_related("workflow_version").get(id=ticket_id)
     payload = json_object(request)
-    child = _service(request).create(
-        parent.workflow_version, payload.get("form_data") or {"title": parent.title}, _user(request), is_test=parent.is_test
-    )
+    child = _service().create(parent.workflow_version, payload.get("form_data") or {"title": parent.title}, _user(request))
     TicketRelation.objects.create(
         ticket=parent,
         related=child,
-        domain=parent.domain,
         relation_type="child",
         created_by=_user(request),
         updated_by=_user(request),
@@ -143,11 +139,8 @@ def run_auto(request, ticket_id):
         raise PermissionError()
     kind = payload.get("kind") or "table"
     config = payload.get("config") or {}
-    from apps.itsm.services.auto_action_policy import supports_action
     from apps.itsm.services.auto_runner import run_auto_action
 
-    if not supports_action("auto", kind) or kind == "job_template":
-        raise ValueError({"kind": ["该自动动作已停用或不支持手动执行"]})
     status, detail = run_auto_action(ticket, kind, config, _user(request))
     item = AutoExecution.objects.create(
         ticket=ticket,
