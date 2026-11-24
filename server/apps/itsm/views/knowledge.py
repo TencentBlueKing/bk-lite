@@ -1,4 +1,6 @@
 import json
+from functools import partial
+from html import unescape
 from uuid import uuid4
 
 from django.conf import settings
@@ -6,17 +8,15 @@ from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from django.utils.html import strip_tags
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from apps.core.decorators.api_permission import HasPermission
-from apps.core.logger import itsm_logger as logger
-from apps.core.logger import safe_exception_info
 from apps.core.utils.web_utils import WebUtils
-from apps.itsm.models.extend import KnowledgeArticle, KnowledgeAttachmentCleanup
+from apps.itsm.models.extend import KnowledgeArticle
 from apps.itsm.services.attachment import BUCKET, download_url, storage_client
 from apps.itsm.services.basic_settings import attachment_type_allowed
-from apps.itsm.services.knowledge_attachments import cleanup_attachment, queue_attachment_cleanup, reserve_upload
 from apps.itsm.views.access import api_errors, domain_of, has_permission, ticket_scope
 
 PUBLISHED_STATUSES = ("published", "synced")
@@ -99,7 +99,8 @@ def _apply_article_values(article, payload, *, creating):
         return "请先保存草稿，再发布文章"
     changed_content = (content, content_format) != (article.content, article.content_format)
     if status in PUBLISHED_STATUSES and (article.status not in PUBLISHED_STATUSES or changed_content):
-        if not article.has_publishable_content(content, content_format):
+        publish_content = unescape(strip_tags(content)) if content_format == KnowledgeArticle.ContentFormat.RICH_TEXT else content
+        if not publish_content.strip():
             return "发布前请填写正文"
     article.title, article.content, article.status = title.strip(), content, status
     article.content_format, article.category = content_format, category.strip()
@@ -151,7 +152,8 @@ def _write_article(request, queryset, domain, username, *, item_id):
     else:
         article = get_object_or_404(queryset.select_for_update(), id=item_id)
     if request.method == "DELETE":
-        queue_attachment_cleanup(article.attachments.values_list("object_name", flat=True))
+        for object_name in article.attachments.values_list("object_name", flat=True):
+            transaction.on_commit(partial(_remove_attachment, object_name), robust=True)
         article.delete()
         return WebUtils.response_success({"id": item_id})
     payload = json.loads(request.body or b"{}")
@@ -180,11 +182,14 @@ def _write_article(request, queryset, domain, username, *, item_id):
     return WebUtils.response_success(_detail(request, article))
 
 
-def _require_attachment_editor(request, article_id, *, lock=True):
+def _remove_attachment(object_name):
+    storage_client().remove_object(BUCKET, object_name)
+
+
+def _require_attachment_editor(request, article_id):
     if not (has_permission(request, "knowledge-Edit") or has_permission(request, "knowledge-Add")):
         raise PermissionError()
-    articles = _article_scope(request)
-    article = get_object_or_404(articles.select_for_update() if lock else articles, pk=article_id)
+    article = get_object_or_404(_article_scope(request).select_for_update(), pk=article_id)
     if not _can_manage_attachments(request, article):
         raise PermissionError()
     return article
@@ -194,8 +199,9 @@ def _require_attachment_editor(request, article_id, *, lock=True):
 @require_POST
 @api_errors
 @HasPermission("knowledge-View")
+@transaction.atomic
 def upload_knowledge_attachment(request, article_id):
-    article = _require_attachment_editor(request, article_id, lock=False)
+    article = _require_attachment_editor(request, article_id)
     upload = request.FILES.get("file")
     if upload is None:
         return WebUtils.response_error(error_message="请选择附件")
@@ -205,27 +211,8 @@ def upload_knowledge_attachment(request, article_id):
         return WebUtils.response_error(error_message="附件不得超过 20 MB")
     if not settings.MINIO_ACCESS_KEY or not settings.MINIO_SECRET_KEY:
         return WebUtils.response_error(error_message="对象存储未配置", status_code=502)
-    reservation = reserve_upload(f"knowledge/{article.id}/{uuid4().hex}")
-    try:
-        with transaction.atomic():
-            # 清理任务与上传共用这把锁，避免回收仍在传输的对象。
-            intent = KnowledgeAttachmentCleanup.objects.select_for_update().get(pk=reservation.pk)
-            storage_client().put_object(BUCKET, intent.object_name, upload, upload.size, content_type="application/octet-stream")
-            article = _require_attachment_editor(request, article_id)
-            item = article.attachments.create(name=upload.name, size=upload.size, object_name=intent.object_name)
-            intent.delete()
-    except Exception:
-        try:
-            cleanup_attachment(reservation.object_name, force=True)
-        except Exception as error:
-            logger.warning(
-                "event=itsm_knowledge_attachment_cleanup_failed cleanup_id=%s failed_stage=%s error_type=%s",
-                reservation.pk,
-                "compensate_upload",
-                type(error).__name__,
-                exc_info=safe_exception_info(error),
-            )
-        raise
+    item = article.attachments.create(name=upload.name, size=upload.size, object_name=f"knowledge/{article.id}/{uuid4().hex}")
+    storage_client().put_object(BUCKET, item.object_name, upload, upload.size, content_type="application/octet-stream")
     return WebUtils.response_success(_attachment_data(item, can_delete=True))
 
 
@@ -237,7 +224,7 @@ def upload_knowledge_attachment(request, article_id):
 def delete_knowledge_attachment(request, article_id, attachment_id):
     article = _require_attachment_editor(request, article_id)
     item = get_object_or_404(article.attachments, pk=attachment_id)
-    queue_attachment_cleanup([item.object_name])
+    transaction.on_commit(partial(_remove_attachment, item.object_name), robust=True)
     item.delete()
     return WebUtils.response_success({"deleted": True})
 
