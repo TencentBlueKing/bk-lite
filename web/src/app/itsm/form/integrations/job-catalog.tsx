@@ -5,13 +5,10 @@ import { Alert, Button, Table, Tag } from 'antd';
 import { ItsmModal } from '../../components/interaction-surfaces';
 import { useItsmApi, type JobParameter, type WorkflowJobOptions } from '../../api/useItsmApi';
 import ItsmListTable from '../../components/itsm-list-table';
-import { getItsmInlineError, useItsmErrorText } from '../../components/error-feedback';
 
 type Script = WorkflowJobOptions['scripts'][number];
 
 export function JobCatalog({ keyword }: { keyword: string }) {
-  const t = useItsmErrorText();
-  const loadFailed = t('itsm.integration.jobCatalogLoadFailed', '读取作业目录失败');
   const { ready, integrationJobCatalog } = useItsmApi();
   const [catalog, setCatalog] = useState<WorkflowJobOptions & { can_execute: boolean }>();
   const [detail, setDetail] = useState<Script>();
@@ -23,10 +20,10 @@ export function JobCatalog({ keyword }: { keyword: string }) {
     integrationJobCatalog().then(data => {
       if (active) setCatalog(data);
     }).catch(reason => {
-      if (active) setError(getItsmInlineError(reason, loadFailed) || '');
+      if (active) setError(reason instanceof Error ? reason.message : '读取作业目录失败');
     });
     return () => { active = false; };
-  }, [ready, integrationJobCatalog, attempt, loadFailed]);
+  }, [ready, integrationJobCatalog, attempt]);
 
   if (error) return <Alert type="error" showIcon message={error} action={
     <Button size="small" onClick={() => { setError(''); setAttempt(value => value + 1); }}>重试</Button>
