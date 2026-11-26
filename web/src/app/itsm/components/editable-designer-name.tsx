@@ -1,7 +1,6 @@
 'use client';
 
 import { EditOutlined } from '@ant-design/icons';
-import { showItsmError } from './error-feedback';
 import { Input, message } from 'antd';
 import { useRef, useState } from 'react';
 
@@ -31,14 +30,14 @@ export function EditableDesignerName({ name, fallback, label, disabled, maxLengt
       await onSave(next);
       setEditName(null);
     } catch (error) {
-      showItsmError(error, `${label}修改失败`, message.error);
+      message.error(error instanceof Error ? error.message : `${label}修改失败`);
     } finally {
       setRenaming(false);
     }
   };
   return editName === null ? (
     <button type="button" aria-label={`修改${label}`} title={name}
-      className="inline-flex max-w-[min(50vw,28rem)] cursor-pointer items-center gap-2 text-sm font-medium text-[var(--color-text-1)] hover:text-[var(--color-primary)] disabled:cursor-not-allowed"
+      className="inline-flex max-w-[min(50vw,28rem)] items-center gap-2 text-sm font-medium text-[var(--color-text-1)] hover:text-[var(--color-primary)]"
       disabled={disabled} onClick={() => setEditName(name)}>
       <span className="truncate">{name || fallback}</span>
       <EditOutlined />
