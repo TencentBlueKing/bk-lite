@@ -256,6 +256,13 @@ class ExecutionService:
                 updated_by=username,
             )
 
+                attrs["converge_deadline_at"] = ExecutionTimeoutService.pending_deadline()
+                execution, created = JobExecution.objects.get_or_create(client_request_id=client_request_id, defaults=attrs)
+                if not created:
+                    raise ExecutionAlreadySubmitted(execution)
+            else:
+                execution = JobExecution.objects.create(**attrs)
+
         return execution
 
     @classmethod

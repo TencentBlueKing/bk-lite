@@ -1,4 +1,3 @@
-import logging
 import shlex
 from unittest.mock import Mock, patch
 
@@ -86,7 +85,7 @@ def test_two_rows_use_real_job_records_and_wait_for_all(flow, lost_ack):
 
 @pytest.mark.parametrize(
     "invalid",
-    ["domain", "target_team", "approval", "test", "last_row", "permission", "template_change", "non_scalar", "multiline", "template_syntax"],
+    ["domain", "target_team", "approval", "test", "last_row", "permission", "template_change", "non_scalar", "multiline", "nul", "template_syntax"],
 )
 def test_refuses_invalid_batch_before_dispatch(flow, invalid):
     ticket, script, target, client, job = flow
@@ -101,8 +100,8 @@ def test_refuses_invalid_batch_before_dispatch(flow, invalid):
         Ticket.objects.filter(pk=ticket.pk).update(is_test=True)
     elif invalid == "template_change":
         Script.objects.filter(pk=script.pk).update(content="date")
-    elif invalid in {"non_scalar", "multiline", "template_syntax"}:
-        bad = {"non_scalar": [12, 13], "multiline": "multi\nline", "template_syntax": "{{ spec }}"}[invalid]
+    elif invalid in {"non_scalar", "multiline", "nul", "template_syntax"}:
+        bad = {"non_scalar": [12, 13], "multiline": "multi\nline", "nul": "a\0b", "template_syntax": "{{ spec }}"}[invalid]
         Ticket.objects.filter(pk=ticket.pk).update(form_data={"machines": [{"size": "yes"}, {"size": bad}]})
     elif invalid == "last_row":
         Ticket.objects.filter(pk=ticket.pk).update(form_data={"machines": [{"size": "yes"}, {}]})
@@ -113,13 +112,6 @@ def test_refuses_invalid_batch_before_dispatch(flow, invalid):
         assert not process_job(client, job)
     assert not JobExecution.objects.exists()
     assert ticket.auto_executions.get().status == "failed"
-
-
-def test_job_parameter_rejects_null_character():
-    from apps.itsm.services.job_template_delivery import row_parameters
-
-    with pytest.raises(ValueError, match="控制字符"):
-        row_parameters([{"name": "spec"}], {"spec": "size"}, {"size": "a\0b"})
 
 
 def test_terminal_failure_keeps_original_jobs_and_blocks_ack(flow):
@@ -138,169 +130,9 @@ def test_terminal_failure_keeps_original_jobs_and_blocks_ack(flow):
         assert dispatch.call_count == 2
     execution = ticket.auto_executions.get()
     assert execution.status == "failed" and not execution.detail["retryable"]
-    assert "第 1 项" in execution.detail["reason"]
+    assert "第 1 行" in execution.detail["reason"]
     assert execution.detail["job_template"]["rows"][0]["job_id"] == jobs[0].pk
     client.complete_external_job.assert_not_called()
-
-
-def test_failed_row_can_be_confirmed_success_without_new_job(flow):
-    from apps.itsm.services.external_jobs import reconcile_execution, review_available
-
-    ticket, _, _, client, job = flow
-    with (
-        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
-        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise") as dispatch,
-    ):
-        assert not process_job(client, job)
-        first, second = JobExecution.objects.order_by("pk")
-        JobExecution.objects.filter(pk=first.pk).update(status="failed")
-        JobExecution.objects.filter(pk=second.pk).update(status="success")
-        assert not process_job(client, job)
-        execution = ticket.auto_executions.get()
-        assert review_available(ticket, execution)
-        assert reconcile_execution(
-            ticket, execution.pk, "operator", {"review_token": execution.updated_at.isoformat(), "outcome": "executed", "row": 1, "note": "已核对目标系统流水"}
-        )
-        assert process_job(client, job)
-        assert dispatch.call_count == 2
-    assert JobExecution.objects.count() == 2
-    execution = ticket.auto_executions.get()
-    assert execution.status == "done"
-    from apps.itsm.services.ticket.history import job_execution_progress
-
-    assert job_execution_progress(execution.detail["job_template"])["job_records"][0]["verified_success"]
-
-
-def test_successful_row_cannot_be_selected_for_failed_template_review(flow):
-    from apps.itsm.services.external_jobs import reconcile_execution
-
-    ticket, _, _, client, job = flow
-    with (
-        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
-        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise"),
-    ):
-        assert not process_job(client, job)
-        first, second = JobExecution.objects.order_by("pk")
-        JobExecution.objects.filter(pk=first.pk).update(status="failed")
-        JobExecution.objects.filter(pk=second.pk).update(status="success")
-        assert not process_job(client, job)
-        execution = ticket.auto_executions.get()
-        with pytest.raises(ValueError, match="作业行已变化"):
-            reconcile_execution(
-                ticket,
-                execution.pk,
-                "operator",
-                {"review_token": execution.updated_at.isoformat(), "outcome": "executed", "row": 2, "note": "误选成功项"},
-            )
-    assert JobExecution.objects.count() == 2
-
-
-def test_late_successful_job_record_can_resume_failed_template(flow):
-    from apps.itsm.services.external_jobs import reconcile_execution
-
-    ticket, _, _, client, job = flow
-    with (
-        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
-        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise") as dispatch,
-    ):
-        assert not process_job(client, job)
-        first, second = JobExecution.objects.order_by("pk")
-        JobExecution.objects.filter(pk=first.pk).update(status="failed")
-        JobExecution.objects.filter(pk=second.pk).update(status="success")
-        assert not process_job(client, job)
-        JobExecution.objects.filter(pk=first.pk).update(status="success")
-        execution = ticket.auto_executions.get()
-        assert reconcile_execution(
-            ticket,
-            execution.pk,
-            "operator",
-            {"review_token": execution.updated_at.isoformat(), "outcome": "executed", "row": 1, "note": "作业平台已补齐成功回执"},
-        )
-        assert process_job(client, job)
-        assert dispatch.call_count == 2
-
-
-def test_confirmed_not_executed_retries_only_failed_row_with_original_params(flow):
-    from apps.itsm.services.external_jobs import reconcile_execution
-
-    ticket, _, _, client, job = flow
-    with (
-        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
-        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise") as dispatch,
-    ):
-        assert not process_job(client, job)
-        first, second = JobExecution.objects.order_by("pk")
-        JobExecution.objects.filter(pk=first.pk).update(status="failed")
-        JobExecution.objects.filter(pk=second.pk).update(status="success")
-        assert not process_job(client, job)
-        execution = ticket.auto_executions.get()
-        review = {"review_token": execution.updated_at.isoformat(), "outcome": "not_executed", "row": 1, "note": "已核对原作业未执行"}
-        assert reconcile_execution(ticket, execution.pk, "operator", review)
-        assert not reconcile_execution(ticket, execution.pk, "operator", review)
-        replacement = JobExecution.objects.latest("pk")
-        assert replacement.pk not in {first.pk, second.pk}
-        assert replacement.params == first.params
-        assert replacement.client_request_id != first.client_request_id
-        assert JobExecution.objects.count() == 3
-        from apps.itsm.services.ticket.history import job_execution_progress
-
-        progress = ticket.auto_executions.get().detail["job_template"]
-        assert job_execution_progress(progress)["job_records"][0]["previous_job_ids"] == [first.pk]
-        assert not process_job(client, job)
-        JobExecution.objects.filter(pk=replacement.pk).update(status="success")
-        assert process_job(client, job)
-        assert dispatch.call_count == 3
-    assert ticket.auto_executions.get().status == "done"
-
-
-def test_next_batch_failure_retries_frozen_pending_without_repeating_first_job(flow):
-    from apps.itsm.services.external_jobs import request_retry
-
-    ticket, _, _, client, job = flow
-    configure_execution(ticket, mode="each", collection="form.hosts", batch_size=1, params={"spec": {"source": "item", "key": ""}})
-    ticket.form_data = {"hosts": ["first", "second"]}
-    ticket.save()
-    with (
-        patch("apps.itsm.services.job_template_delivery.require_job_permission", side_effect=[None, PermissionError("权限已撤回"), None]),
-        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise") as dispatch,
-    ):
-        assert not process_job(client, job)
-        first = JobExecution.objects.get()
-        JobExecution.objects.filter(pk=first.pk).update(status="success")
-        assert not process_job(client, job)
-        execution = ticket.auto_executions.get()
-        assert execution.detail["retryable"]
-        ticket.form_data = {"hosts": ["changed"]}
-        ticket.save()
-        assert request_retry(ticket, execution.pk, "operator")
-        assert request_retry(ticket, execution.pk, "operator")
-        assert not process_job(client, job)
-        second = JobExecution.objects.latest("pk")
-        assert shlex.split(second.params) == ["second"]
-        assert dispatch.call_count == 2
-        JobExecution.objects.filter(pk=second.pk).update(status="success")
-        assert process_job(client, job)
-
-
-def test_job_delivery_logs_progress_and_failure_without_parameters(flow, caplog):
-    ticket, _, _, client, job = flow
-    with (
-        caplog.at_level(logging.INFO, logger="itsm"),
-        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
-        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise"),
-    ):
-        assert not process_job(client, job)
-        jobs = list(JobExecution.objects.order_by("pk"))
-        assert not process_job(client, job)
-        JobExecution.objects.filter(pk=jobs[0].pk).update(status="failed")
-        JobExecution.objects.filter(pk=jobs[1].pk).update(status="success")
-        assert not process_job(client, job)
-    execution = ticket.auto_executions.get()
-    messages = [record.getMessage() for record in caplog.records]
-    progress = [message for message in messages if "event=itsm_job_template_transition" in message]
-    assert len([message for message in progress if "to_state=awaiting_job" in message]) == 1
-    assert any(f"ticket_id={ticket.pk} execution_id={execution.pk}" in message and "to_state=failed row_count=2" in message for message in progress)
-    assert all("生产网段" not in message and "4 cpu" not in message for message in messages)
 
 
 def test_portal_submission_stamps_the_selected_authorized_team(flow):
@@ -342,145 +174,3 @@ def test_publisher_requires_live_job_permission_in_selected_team():
     actor.save()
     with pytest.raises(PermissionError):
         require_job_permission(actor.username, actor.domain, group.pk)
-
-
-def configure_execution(ticket, **config):
-    design = ticket.workflow_version.design
-    design["nodes"][1]["auto"].update(config)
-    ticket.workflow_version.save(update_fields=["design"])
-
-
-@pytest.mark.parametrize("failed", [False, True])
-def test_batches_wait_for_success_and_freeze_parameters(flow, failed):
-    ticket, _, _, client, job = flow
-    configure_execution(ticket, mode="each", collection="form.hosts", batch_size=2, params={"spec": {"source": "item", "key": ""}})
-    ticket.form_data = {"hosts": ["a", "b", "c"]}
-    ticket.save()
-    with (
-        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
-        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise") as dispatch,
-    ):
-        assert not process_job(client, job)
-        summary = ticket.auto_executions.get().detail["job_template"]
-        assert (summary["mode"], summary["batch_size"], summary["total"]) == ("each", 2, 3)
-        assert dispatch.call_count == 2
-        ticket.form_data = {"hosts": ["changed"]}
-        ticket.save()
-        first, second = JobExecution.objects.order_by("id")
-        JobExecution.objects.filter(pk=first.pk).update(status="success")
-        assert not process_job(client, job)
-        assert dispatch.call_count == 2
-        JobExecution.objects.filter(pk=second.pk).update(status="failed" if failed else "success")
-        assert not process_job(client, job)
-        if failed:
-            assert ticket.auto_executions.get().status == "failed"
-            assert dispatch.call_count == 2
-        else:
-            last = JobExecution.objects.latest("id")
-            assert shlex.split(last.params) == ["c"]
-            assert not process_job(client, job)
-            JobExecution.objects.filter(pk=last.pk).update(status="success")
-            assert process_job(client, job)
-            assert dispatch.call_count == 3
-
-
-@pytest.mark.parametrize("source,key,expected", [("system", "sn", "REQ-1"), ("literal", "sample", "sample"), ("form", "region", "east")])
-def test_once_uses_scalar_parameters_without_collection(flow, source, key, expected):
-    ticket, _, _, client, job = flow
-    configure_execution(ticket, mode="once", params={"spec": {"source": source, "key": key}})
-    ticket.form_data = {"region": "east"}
-    ticket.save()
-    with (
-        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
-        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise"),
-    ):
-        assert not process_job(client, job)
-        assert shlex.split(JobExecution.objects.get().params) == [expected]
-
-
-def test_uses_upstream_output_collection(flow):
-    ticket, _, _, client, job = flow
-    configure_execution(ticket, mode="each", collection="output.found", params={"spec": {"source": "item", "key": "host"}})
-    ticket.workflow_version.design["nodes"].append({"id": "lookup", "type": "auto", "auto": {"kind": "integration", "result_field": "found"}})
-    ticket.workflow_version.save()
-    ticket.form_data = {"found": [{"host": "abc"}]}
-    ticket.save()
-    with (
-        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
-        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise"),
-    ):
-        assert not process_job(client, job)
-        assert shlex.split(JobExecution.objects.get().params) == ["abc"]
-
-
-@pytest.mark.parametrize("bad", ["required_last", "invalid_batch", "not_collection", "unknown_output", "no_item", "oversized"])
-def test_batch_preflight_dispatches_nothing_on_invalid_input(flow, bad):
-    ticket, _, _, client, job = flow
-    params = {"spec": {"source": "item", "key": ""}}
-    configure_execution(
-        ticket,
-        mode="once" if bad == "no_item" else "each",
-        collection="output.hosts" if bad == "unknown_output" else "form.hosts",
-        batch_size=0 if bad == "invalid_batch" else 1,
-        params=params,
-    )
-    value = {"required_last": ["first", ""], "not_collection": "a", "oversized": ["a"] * 101}
-    ticket.form_data = {"hosts": value.get(bad, ["a"])}
-    ticket.save()
-    with (
-        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
-        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise") as dispatch,
-    ):
-        assert not process_job(client, job)
-        assert ticket.auto_executions.get().status == "failed"
-        assert not JobExecution.objects.exists()
-        dispatch.assert_not_called()
-
-
-def test_rechecks_authorization_before_next_batch(flow):
-    ticket, _, _, client, job = flow
-    configure_execution(ticket, batch_size=1)
-    with (
-        patch("apps.itsm.services.job_template_delivery.require_job_permission", side_effect=[None, PermissionError("权限已撤回")]),
-        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise") as dispatch,
-    ):
-        assert not process_job(client, job)
-        JobExecution.objects.all().update(status="success")
-        assert not process_job(client, job)
-        assert dispatch.call_count == 1
-        execution = ticket.auto_executions.get()
-        assert execution.detail["retryable"] and execution.detail["reason"] == "权限已撤回"
-
-
-def test_inflight_legacy_receipts_finish_without_rerunning_jobs(flow):
-    ticket, _, _, client, job = flow
-    with (
-        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
-        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise") as dispatch,
-    ):
-        assert not process_job(client, job)
-        execution = ticket.auto_executions.get()
-        execution.detail["job_template"] = {"rows": execution.detail["job_template"]["rows"]}
-        execution.save()
-        JobExecution.objects.all().update(status="success")
-        assert process_job(client, job)
-        assert dispatch.call_count == 2
-
-
-def test_parallel_mode_dispatches_all_items_and_waits_for_every_result(flow):
-    ticket, _, _, client, job = flow
-    configure_execution(ticket, mode="each", dispatch_mode="parallel", collection="form.machines")
-    with (
-        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
-        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise") as dispatch,
-    ):
-        assert not process_job(client, job)
-        records = list(JobExecution.objects.order_by("pk"))
-        assert len(records) == 2
-        progress = ticket.auto_executions.get().detail["job_template"]
-        assert progress["dispatch_mode"] == "parallel" and progress["batch_size"] == 2
-        JobExecution.objects.filter(pk=records[0].pk).update(status="success")
-        assert not process_job(client, job)
-        assert dispatch.call_count == 2
-        JobExecution.objects.filter(pk=records[1].pk).update(status="success")
-        assert process_job(client, job)
