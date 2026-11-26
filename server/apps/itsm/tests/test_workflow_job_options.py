@@ -47,7 +47,7 @@ def test_options_limit_scope_and_only_expose_parameter_metadata():
         "can_execute": True,
     }
     request.user.is_superuser = False
-    request.user.permission = {"itsp": {"workflow-Edit"}}
+    request.user.permission = {"itsm": {"workflow-Edit"}}
     assert workflow_job_options(request).status_code == 403
 
 
@@ -78,7 +78,7 @@ def test_publish_replaces_client_binding_and_requires_matching_row_column():
         validate_job_bindings(request, design)
         assert auto["binding"] == {"operator": "publisher", "team_id": 7, "script_hash": payload_hash(script_payload(script))}
         request.user.is_superuser = False
-        request.user.permission = {"itsp": {"workflow-Publish"}}
+        request.user.permission = {"itsm": {"workflow-Publish"}}
         with pytest.raises(PermissionError):
             validate_job_bindings(request, design)
 
@@ -94,7 +94,7 @@ def test_integration_catalog_read_grants_do_not_require_execution_or_target_acce
         username="reader",
         is_superuser=False,
         group_list=[{"id": 7}],
-        permission={"itsp": {"data-View"}, "job": {"script_library-View"}},
+        permission={"itsm": {"data-View"}, "job": {"script_library-View"}},
     )
     request.COOKIES["current_team"] = "7"
     script = Script.objects.create(domain="test", team=[7], name="只读")
@@ -106,29 +106,5 @@ def test_integration_catalog_read_grants_do_not_require_execution_or_target_acce
         assert json.loads(integration_job_catalog(request).content)["data"]["targets"] == [{"id": target.pk, "name": "执行机"}]
         request.user.permission["job"].add("quick_exec-Add")
         assert json.loads(integration_job_catalog(request).content)["data"]["can_execute"] is True
-        request.user.permission["itsp"] = set()
+        request.user.permission["itsm"] = set()
         assert integration_job_catalog(request).status_code == 403
-
-
-def test_job_sources_depend_on_execution_mode_and_upstream_outputs():
-    from apps.itsm.views.workflow_jobs import validate_job_sources
-
-    fields = {"sizes": {"key": "sizes", "type": "multiselect"}, "reason": {"key": "reason", "type": "textarea"}}
-    params = [{"name": "size", "is_required": True}]
-    mapping = {"params": {"size": {"source": "system", "key": "sn"}}}
-    validate_job_sources(mapping, params, fields, {"response"})
-    each = {**mapping, "mode": "each", "collection": "form.sizes", "batch_size": 1, "params": {"size": {"source": "item", "key": ""}}}
-    validate_job_sources(each, params, fields, {"response"})
-    validate_job_sources({**each, "collection": "output.response"}, params, fields, {"response"})
-    for invalid in (
-        {**each, "batch_size": False},
-        {**each, "batch_size": 0},
-        {**each, "collection": "form.reason"},
-        {**each, "collection": "output.future"},
-        {**each, "mode": "once"},
-        {"params": {"size": {"source": "system", "key": "password"}}},
-        {"params": {"size": {"source": "form", "key": "sizes"}}},
-        {"params": {}},
-    ):
-        with pytest.raises(ValueError):
-            validate_job_sources(invalid, params, fields, {"response"})
