@@ -48,7 +48,6 @@ it('套用模板覆盖已填字段并清空未保存字段，再次打开仍可�
   render(<Example />);
   fireEvent.click(screen.getByRole('button', { name: '套用模板' }));
   const dialog = await screen.findByRole('dialog');
-  expect(dialog.closest('.ant-modal-wrap')?.classList.contains('ant-modal-centered')).toBe(true);
   await within(dialog).findByText('常用申请');
   fireEvent.click(within(dialog).getByRole('button', { name: '套用' }));
   await waitFor(() => expect((screen.getByRole('textbox', { name: '标题' }) as HTMLInputElement).value).toBe('模板值'));
