@@ -18,7 +18,7 @@ def request(method="get", payload=None, *, username="owner", domain="domain.com"
         req = factory.delete(f"/?id={(payload or {}).get('id', '')}")
     else:
         req = factory.post("/", data=json.dumps(payload or {}), content_type="application/json")
-    req.user = SimpleNamespace(username=username, domain=domain, is_superuser=False, permission={"itsp": {"ticket-Add"}})
+    req.user = SimpleNamespace(username=username, domain=domain, is_superuser=False, permission={"itsm": {"ticket-Add"}})
     return req
 
 
