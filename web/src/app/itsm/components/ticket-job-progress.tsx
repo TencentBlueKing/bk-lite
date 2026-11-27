@@ -26,11 +26,8 @@ export function TicketJobRecords({ progress, records }: { progress: TicketJobPro
       const record = byRow.get(row);
       return <li key={row} className="flex items-center gap-2 border-b border-[var(--color-border)] py-1.5 last:border-b-0">
         {progress.mode === 'each' && <span>第 {row} 项</span>}
-        <span>{record?.verified_success ? '人工核对成功' : record ? statusLabels[record.status || ''] || '已派发' : '未派发'}</span>
-        {record && <div className="ml-auto flex flex-wrap gap-2">
-          {(record.previous_job_ids || []).map(id => <a key={id} target="_blank" rel="noopener noreferrer" href={`/job/execution/job-record?id=${id}`}>历史作业 #{id}</a>)}
-          <a target="_blank" rel="noopener noreferrer" href={`/job/execution/job-record?id=${record.job_id}`}>作业 #{record.job_id}</a>
-        </div>}
+        <span>{record ? statusLabels[record.status || ''] || '已派发' : '未派发'}</span>
+        {record && <a className="ml-auto" target="_blank" rel="noopener noreferrer" href={`/job/execution/job-record?id=${record.job_id}`}>作业 #{record.job_id}</a>}
       </li>;
     })}
   </ol>;
