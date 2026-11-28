@@ -81,7 +81,7 @@ Cover_Nginx(){
     for pid in "${nginx_pid[@]}"
     do
         exe_path=$(readlink /proc/"$pid"/exe)
-        # if [[ "${inst_name_array[*]}" =~ $bk_host_innerip-nginx-$port_str ]]; then
+        # if [[ "${inst_name_array[*]}" =~ $bk_host_innerip-nginx ]]; then
         #     continue
         # fi
         
@@ -117,11 +117,11 @@ Cover_Nginx(){
         if [ -z "$port_str" ]; then
             port_str="unknown"
         fi
-        inst_name_array[${#inst_name_array[@]}]="$bk_host_innerip-nginx-$port_str"
+        inst_name_array[${#inst_name_array[@]}]="$bk_host_innerip-nginx"
         log_path=$(grep -i 'error_log' "$nginx_conf" | awk '{print $2}' | sed 's/;$//')
         # =============can extend key=================
-        json_template='{ "bk_inst_name": "%s-nginx-%s", "bk_obj_id": "nginx", "ip_addr": "%s", "listen_port": "%s", "nginx_path": "%s", "version": "%s", "log_path": "%s", "config_path": "%s"}'
-        json_string=$(printf "$json_template" "$bk_host_innerip" "$port_str" "$bk_host_innerip" "$port_str" "$exe_path" "$nginx_version" "$log_path" "$nginx_conf")
+        json_template='{ "bk_inst_name": "%s-nginx", "bk_obj_id": "nginx", "ip_addr": "%s", "listen_port": "%s", "nginx_path": "%s", "version": "%s", "log_path": "%s", "config_path": "%s"}'
+        json_string=$(printf "$json_template" "$bk_host_innerip" "$bk_host_innerip" "$port_str" "$exe_path" "$nginx_version" "$log_path" "$nginx_conf")
         echo "$json_string"
     done
 }
