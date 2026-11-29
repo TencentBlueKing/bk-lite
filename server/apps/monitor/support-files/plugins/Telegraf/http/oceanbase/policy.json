@@ -1,0 +1,462 @@
+{
+  "object": "OceanBase OCP",
+  "plugin": "OceanBase OCP",
+  "templates": [
+    {
+      "name": "服务器NTP不同步",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 服务器NTP不同步",
+      "description": "Excel 粉色推荐告警 os_kernel_ntp_delay。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_os_kernel_ntp_delay_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "critical", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "agent服务不可用",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} agent服务不可用",
+      "description": "Excel 粉色推荐告警 obagent_dead。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_obagent_dead_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "critical", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "OceanBase服务器无法连接",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 服务器无法连接",
+      "description": "Excel 粉色推荐告警 ob_cannot_connected。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_cannot_connected_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "critical", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "OceanBase服务器停止服务",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 服务器停止服务",
+      "description": "Excel 粉色推荐告警 ob_server_stopped。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_server_stopped_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "critical", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "OceanBase服务器连接数百分比超限",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 服务器连接数百分比超限",
+      "description": "Excel 粉色推荐告警 ob_host_connection_percent_over_threshold。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_host_connection_percent_over_threshold_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "已分配给租户的CPU占比超限",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 已分配给租户的CPU占比超限",
+      "description": "Excel 粉色推荐告警 ob_cpu_assigned_percent_over_threshold。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_cpu_assigned_percent_over_threshold_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "warning", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "已分配给租户的内存占比超限",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 已分配给租户的内存占比超限",
+      "description": "Excel 粉色推荐告警 ob_mem_assigned_percent_over_threshold。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_mem_assigned_percent_over_threshold_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "warning", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "集群存在不工作OBServer",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 集群存在不工作OBServer",
+      "description": "Excel 粉色推荐告警 ob_cluster_exists_inactive_server。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_cluster_exists_inactive_server_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "集群合并超时",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 集群合并超时",
+      "description": "Excel 粉色推荐告警 ob_cluster_merge_timeout。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_cluster_merge_timeout_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "集群合并出错",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 集群合并出错",
+      "description": "Excel 粉色推荐告警 ob_cluster_merge_error。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_cluster_merge_error_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "集群长时间未冻结",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 集群长时间未冻结",
+      "description": "Excel 粉色推荐告警 ob_cluster_no_frozen。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_cluster_no_frozen_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "集群长时间未合并",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 集群长时间未合并",
+      "description": "Excel 粉色推荐告警 ob_cluster_no_merge。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_cluster_no_merge_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "集群节点无法与仲裁通信",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 存在无法与仲裁通信的节点",
+      "description": "Excel 粉色推荐告警 ob_server_cannot_connect_arbitration。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_server_cannot_connect_arbitration_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "备集群同步状态异常",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 备集群同步状态异常",
+      "description": "Excel 粉色推荐告警 standby_cluster_sync_status_error。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_standby_cluster_sync_status_error_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "warning", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "租户合并出错",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 租户合并出错",
+      "description": "Excel 粉色推荐告警 ob_tenant_compaction_error。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_tenant_compaction_error_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "租户长时间未冻结",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 租户长时间未冻结",
+      "description": "Excel 粉色推荐告警 ob_tenant_no_frozen。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_tenant_no_frozen_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "租户长时间未合并",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 租户长时间未合并",
+      "description": "Excel 粉色推荐告警 ob_tenant_no_compaction。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_tenant_no_compaction_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "租户日志流已降级",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 租户存在已降级日志流",
+      "description": "Excel 粉色推荐告警 ob_tenant_log_stream_degraded。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_tenant_log_stream_degraded_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "租户分区无主",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 租户分区无主",
+      "description": "Excel 粉色推荐告警 ob_tenant_partition_leader_absent。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_tenant_partition_leader_absent_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "租户分区缺副本",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 租户分区缺副本",
+      "description": "Excel 粉色推荐告警 ob_tenant_partition_replica_absent。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_tenant_partition_replica_absent_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "租户日志流缺副本",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 租户日志流缺副本",
+      "description": "Excel 粉色推荐告警 ob_tenant_log_stream_replica_absent。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_tenant_log_stream_replica_absent_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "租户日志流无主",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 租户日志流无主",
+      "description": "Excel 粉色推荐告警 ob_tenant_log_stream_leader_absent。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_tenant_log_stream_leader_absent_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "租户无法连接",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 租户无法连接",
+      "description": "Excel 粉色推荐告警 tenant_all_unit_server_not_connectable。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_tenant_all_unit_server_not_connectable_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "warning", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "服务器磁盘只读",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 服务器磁盘只读",
+      "description": "Excel 粉色推荐告警 ob_host_disk_readonly。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_host_disk_readonly_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "OBServer存在坏盘",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} OBServer存在坏盘",
+      "description": "Excel 粉色推荐告警 ob_host_invalid_disk_exists。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ob_host_invalid_disk_exists_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "OceanBase服务器IO Hang",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} 服务器IO Hang",
+      "description": "Excel 粉色推荐告警 os_kernel_io_hang。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_os_kernel_io_hang_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "OceanBase server进程不存在",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} server进程不存在",
+      "description": "Excel 粉色推荐告警 os_observer_not_exist。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_os_observer_not_exist_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "OceanBase server Core Dump",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} server Core Dump",
+      "description": "Excel 粉色推荐告警 os_observer_core_dump。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_os_observer_core_dump_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "OBProxy进程停止",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} OBProxy进程停止",
+      "description": "Excel 粉色推荐告警 obproxy_process_stop。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_obproxy_process_stop_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "OBProxy进程不存在",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} OBProxy进程不存在",
+      "description": "Excel 粉色推荐告警 obproxy_process_dead。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_obproxy_process_dead_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "critical", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "OBProxy无法连接",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} OBProxy无法连接",
+      "description": "Excel 粉色推荐告警 obproxy_cannot_connected。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_obproxy_cannot_connected_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "critical", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "OBProxy Core Dump",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} OBProxy Core Dump",
+      "description": "Excel 粉色推荐告警 obproxy_core_dump。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_obproxy_core_dump_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "error", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "SSL证书过期",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase ${instance_id} SSL证书过期",
+      "description": "Excel 粉色推荐告警 ssl_certificate_is_expired。取 OCP 当前活动告警条数，大于 0 表示官方规则已触发。",
+      "metric_name": "oceanbase_alarm_ssl_certificate_is_expired_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [{"level": "critical", "value": 0, "method": ">"}],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "主机 CPU 使用率过高",
+      "object": "OceanBase Host",
+      "alert_name": "OceanBase 主机 ${instance_id} CPU 使用率过高",
+      "description": "Excel Realtime 指标 cpu_percent，压缩包现场有值。默认 80/90/95%。",
+      "metric_name": "cpu_percent_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {"level": "warning", "value": 80, "method": ">="},
+        {"level": "error", "value": 90, "method": ">="},
+        {"level": "critical", "value": 95, "method": ">="}
+      ],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "主机内存使用率过高",
+      "object": "OceanBase Host",
+      "alert_name": "OceanBase 主机 ${instance_id} 内存使用率过高",
+      "description": "Excel Realtime 指标 memory_percent，压缩包现场有值。默认 80/90/95%。",
+      "metric_name": "memory_percent_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {"level": "warning", "value": 80, "method": ">="},
+        {"level": "error", "value": 90, "method": ">="},
+        {"level": "critical", "value": 95, "method": ">="}
+      ],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "主机磁盘使用率过高",
+      "object": "OceanBase Host",
+      "alert_name": "OceanBase 主机 ${instance_id} 磁盘使用率过高",
+      "description": "Excel Realtime 指标 host_disk_used_percent，压缩包现场有值。默认 80/90/95%。",
+      "metric_name": "host_disk_used_percent_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {"level": "warning", "value": 80, "method": ">="},
+        {"level": "error", "value": 90, "method": ">="},
+        {"level": "critical", "value": 95, "method": ">="}
+      ],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "租户 CPU 使用率过高",
+      "object": "OceanBase Tenant",
+      "alert_name": "OceanBase 租户 ${instance_id} CPU 使用率过高",
+      "description": "Excel Realtime 指标 ob_tenant_cpu_percent，压缩包现场有值。默认 80/90/95%。",
+      "metric_name": "ob_tenant_cpu_percent_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {"level": "warning", "value": 80, "method": ">="},
+        {"level": "error", "value": 90, "method": ">="},
+        {"level": "critical", "value": 95, "method": ">="}
+      ],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "租户内存使用率过高",
+      "object": "OceanBase Tenant",
+      "alert_name": "OceanBase 租户 ${instance_id} 内存使用率过高",
+      "description": "压缩包有值的 ob_memory_percent。默认 80/90/95%。",
+      "metric_name": "ob_memory_percent_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {"level": "warning", "value": 80, "method": ">="},
+        {"level": "error", "value": 90, "method": ">="},
+        {"level": "critical", "value": 95, "method": ">="}
+      ],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "租户数据盘使用率过高",
+      "object": "OceanBase Tenant",
+      "alert_name": "OceanBase 租户 ${instance_id} 数据盘使用率过高",
+      "description": "压缩包有值的 ob_tenant_disk_used_percentage。默认 80/90/95%。",
+      "metric_name": "ob_tenant_disk_used_percentage_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {"level": "warning", "value": 80, "method": ">="},
+        {"level": "error", "value": 90, "method": ">="},
+        {"level": "critical", "value": 95, "method": ">="}
+      ],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "租户日志盘使用率过高",
+      "object": "OceanBase Tenant",
+      "alert_name": "OceanBase 租户 ${instance_id} 日志盘使用率过高",
+      "description": "压缩包有值的 ob_tenant_log_disk_used_percentage。默认 80/90/95%。",
+      "metric_name": "ob_tenant_log_disk_used_percentage_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {"level": "warning", "value": 80, "method": ">="},
+        {"level": "error", "value": 90, "method": ">="},
+        {"level": "critical", "value": 95, "method": ">="}
+      ],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "集群 CPU 使用率过高",
+      "object": "OceanBase Cluster",
+      "alert_name": "OceanBase 集群 ${instance_id} CPU 使用率过高",
+      "description": "压缩包有值的集群 cpu_percent。默认 80/90/95%。",
+      "metric_name": "cpu_percent_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {"level": "warning", "value": 80, "method": ">="},
+        {"level": "error", "value": 90, "method": ">="},
+        {"level": "critical", "value": 95, "method": ">="}
+      ],
+      "group_algorithm": "max"
+    },
+    {
+      "name": "OCP JVM 堆使用率过高",
+      "object": "OceanBase OCP",
+      "alert_name": "OceanBase OCP ${instance_id} JVM 堆使用率过高",
+      "description": "压缩包有值的 ocp_jvm_heap_memory_used_percent。默认 80/90/95%。",
+      "metric_name": "ocp_jvm_heap_memory_used_percent_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {"level": "warning", "value": 80, "method": ">="},
+        {"level": "error", "value": 90, "method": ">="},
+        {"level": "critical", "value": 95, "method": ">="}
+      ],
+      "group_algorithm": "max"
+    }
+  ]
+}

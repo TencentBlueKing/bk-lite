@@ -325,6 +325,58 @@ async def oceanstor_metrics(request):
     )
 
 
+@monitor_router.get("/oceanbase/metrics")
+async def oceanbase_metrics(request):
+    def build_params(req):
+        from urllib.parse import urlparse
+
+        base_url = (req.headers.get("base_url") or "").strip()
+        device_host = (req.headers.get("device_host") or "").strip()
+        http_host = (req.headers.get("host") or "").strip()
+        host = base_url or device_host or http_host
+        instance_id = req.headers.get("instance_id", "")
+        parsed = urlparse(host if "://" in host else f"https://{host}")
+        if parsed.scheme == "http":
+            preflight_kind = "tcp"
+            preflight_port = parsed.port or 80
+        else:
+            preflight_kind = "https"
+            preflight_port = parsed.port or 443
+        logger.info("Request: Host=%s, instance_id=%s", host, instance_id)
+        minutes = req.args.get("minutes", 5)
+        return {
+            "monitor_type": "oceanbase",
+            "username": req.headers.get("username"),
+            "password": req.headers.get("password"),
+            "host": host,
+            "base_url": base_url or host,
+            "preflight_kind": preflight_kind,
+            "preflight_kind_explicit": True,
+            "port": preflight_port,
+            "instance_id": instance_id,
+            "minutes": int(minutes),
+            "timeout": _header_timeout(req, 300),
+            "verify_tls": req.headers.get("verify_tls", ""),
+            "tags": _standard_tags(
+                req,
+                defaults={
+                    "instance_type": "oceanbase_ocp",
+                    "collect_type": "http",
+                    "config_type": "oceanbase",
+                },
+            ),
+        }
+
+    return await _run_monitor_handler(
+        request,
+        monitor_type="oceanbase",
+        build_params=build_params,
+        accept_labels=lambda params: {"host": params.get("host")},
+        error_labels=lambda: {"host": request.headers.get("base_url") or request.headers.get("host")},
+        log_name="OceanBase",
+    )
+
+
 @monitor_router.get("/windows/wmi/metrics")
 async def windows_wmi_metrics(request):
     logger.info("event=wmi_request_received monitor_type=windows_wmi")

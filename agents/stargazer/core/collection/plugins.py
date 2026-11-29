@@ -453,6 +453,10 @@ def _load_monitor_collector(monitor_type: str):
         from tasks.collectors.oceanstor_collector import OceanStorCollector
 
         return OceanStorCollector
+    if monitor_type == "oceanbase":
+        from tasks.collectors.oceanbase_collector import OceanBaseCollector
+
+        return OceanBaseCollector
     if monitor_type == "windows_wmi":
         from tasks.collectors.host_wmi_collector import WindowsWmiCollector
 
