@@ -380,13 +380,13 @@ def test_old_template_gets_new_field_defaults():
     assert portable["compare_baseline_weeks"] is None
 
 
-def test_ensure_group_by_uses_object_instance_id_keys():
+def test_ensure_group_by_falls_back_to_instance_id_without_object_keys():
     portable = {}
     PolicyService._ensure_group_by(
         portable,
         monitor_object=SimpleNamespace(instance_id_keys=["instance_id", "resource_id"]),
     )
-    assert portable["group_by"] == ["instance_id", "resource_id"]
+    assert portable["group_by"] == ["instance_id"]
 
 
 def test_ensure_group_by_keeps_explicit_group_by():

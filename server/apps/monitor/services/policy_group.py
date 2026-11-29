@@ -29,7 +29,7 @@ from apps.monitor.models import (
 from apps.monitor.services.policy import PolicyService
 from apps.monitor.tasks.utils.policy_methods import period_to_seconds, source_has_dispatch_targets
 from apps.monitor.tasks.utils.policy_multi import query_metric_items
-from apps.monitor.utils.dimension import normalize_instance_identity
+from apps.monitor.utils.dimension import normalize_instance_identity, parse_instance_id
 
 _POLICY_CLONE_FIELDS = (
     "alert_name",
@@ -592,23 +592,62 @@ class PolicyGroupService:
     @staticmethod
     def sync_coverage(group):
         member_ids = list(group.memberships.filter(state=PolicyGroupMembership.STATE_MEMBER).values_list("monitor_instance_id", flat=True))
+        monitor_object = group.monitor_object
         for rule in group.rules.select_related("policy", "plugin"):
             previously_covered = bool((rule.policy.source or {}).get("values"))
-            if member_ids:
-                covered = list(
-                    CollectConfig.objects.filter(
-                        monitor_instance_id__in=member_ids,
-                        monitor_plugin_id=rule.plugin_id,
-                    )
-                    .order_by("monitor_instance_id")
-                    .values_list("monitor_instance_id", flat=True)
-                    .distinct()
-                )
-            else:
-                covered = []
+            covered = PolicyGroupService._covered_member_ids(member_ids, rule.plugin_id, monitor_object)
             rule.policy.source = {"type": "instance", "values": covered}
             rule.policy.save(update_fields=["source", "updated_at"])
             PolicyGroupService._apply_scan_dispatch(rule.policy, previously_covered=previously_covered)
+
+    @staticmethod
+    def _covered_member_ids(member_ids, plugin_id, monitor_object):
+        """组成员 ∩ 采集配置。子对象采集挂在父实例上，用父实例的 CollectConfig 判定。"""
+        if not member_ids:
+            return []
+        collected = list(
+            CollectConfig.objects.filter(
+                monitor_instance_id__in=member_ids,
+                monitor_plugin_id=plugin_id,
+            )
+            .order_by("monitor_instance_id")
+            .values_list("monitor_instance_id", flat=True)
+            .distinct()
+        )
+        if getattr(monitor_object, "level", None) != "derivative" or not getattr(monitor_object, "parent_id", None):
+            return collected
+        collected_set = set(collected)
+        remaining = [member_id for member_id in member_ids if member_id not in collected_set]
+        parent_by_member = {}
+        parent_ids = set()
+        for member_id in remaining:
+            parent_id = PolicyGroupService._parent_instance_id(member_id, monitor_object)
+            parent_by_member[member_id] = parent_id
+            if parent_id:
+                parent_ids.add(parent_id)
+        if not parent_ids:
+            return collected
+        parent_collected = set(
+            CollectConfig.objects.filter(
+                monitor_instance_id__in=parent_ids,
+                monitor_plugin_id=plugin_id,
+            ).values_list("monitor_instance_id", flat=True)
+        )
+        inherited = [member_id for member_id in remaining if parent_by_member.get(member_id) in parent_collected]
+        return sorted(set(collected) | set(inherited))
+
+    @staticmethod
+    def _parent_instance_id(child_instance_id, monitor_object):
+        parent = getattr(monitor_object, "parent", None)
+        if not getattr(monitor_object, "parent_id", None) or parent is None:
+            return None
+        parent_key_count = len(parent.instance_id_keys or [])
+        if not parent_key_count:
+            return None
+        instance_values = parse_instance_id(child_instance_id)
+        if len(instance_values) < parent_key_count:
+            return None
+        return str(tuple(instance_values[:parent_key_count]))
 
     @staticmethod
     def _create_rules(group, templates, operator):
