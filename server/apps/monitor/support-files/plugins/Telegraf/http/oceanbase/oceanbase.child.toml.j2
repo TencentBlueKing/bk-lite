@@ -15,3 +15,4 @@
         collect_type = "http"
         config_type = "oceanbase"
         timeout = "{{ iv }}"
+        verify_tls = "{{ verify_tls | default(true) | lower }}"

@@ -176,13 +176,18 @@ def test_plugin_pack_matches_recommended_and_priority_set():
     tenant_ls = policy_by_name["租户日志流已降级"]
     assert tenant_ls["object"] == "OceanBase Tenant"
     assert tenant_ls["group_by"] == ["instance_id", "resource_id"]
+    assert tenant_ls["alert_name"] == "OceanBase 租户 ${resource_name} 租户日志流已降级"
     tenant_replica = policy_by_name["租户日志流缺副本"]
     assert tenant_replica["group_by"] == ["instance_id", "resource_id"]
     for item in policy["templates"]:
         if item["object"] == "OceanBase OCP":
             assert item.get("group_by") in (None, ["instance_id"])
+            assert "${instance_id}" in item["alert_name"]
+            assert "${resource_name}" not in item["alert_name"]
         else:
             assert item.get("group_by") == ["instance_id", "resource_id"], item["name"]
+            assert "${resource_name}" in item["alert_name"], item["name"]
+            assert "${instance_id}" not in item["alert_name"], item["name"]
     proxy_down = policy_by_name["OBProxy无法连接"]
     assert proxy_down["object"] == "OceanBase Proxy"
     host_ntp = next(

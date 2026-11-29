@@ -356,7 +356,7 @@ async def oceanbase_metrics(request):
             "instance_id": instance_id,
             "minutes": int(minutes),
             "timeout": _header_timeout(req, 300),
-            "verify_tls": req.headers.get("verify_tls", ""),
+            "verify_tls": _parse_verify_tls(req.headers.get("verify_tls")),
             "tags": _standard_tags(
                 req,
                 defaults={

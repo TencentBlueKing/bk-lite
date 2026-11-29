@@ -270,7 +270,7 @@ class OcpMonitorClient:
         password: str,
         *,
         timeout: int = DEFAULT_TIMEOUT,
-        verify_tls: bool = False,
+        verify_tls: bool = True,
         window_minutes: int = DEFAULT_WINDOW_MINUTES,
     ):
         self.base_url = _normalize_base_url(base_url)
@@ -485,7 +485,7 @@ def collect_ocp_metrics(
     password: str,
     instance_id: str,
     timeout: int = DEFAULT_TIMEOUT,
-    verify_tls: bool = False,
+    verify_tls: bool = True,
     window_minutes: int = DEFAULT_WINDOW_MINUTES,
     catalog: dict[str, set[str]] | None = None,
 ) -> dict[tuple[str, str], dict[str, Any]]:

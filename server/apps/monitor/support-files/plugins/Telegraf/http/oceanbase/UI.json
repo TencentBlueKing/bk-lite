@@ -62,6 +62,20 @@
       "description_en": "Corresponding login password"
     },
     {
+      "name": "verify_tls",
+      "label": "校验证书",
+      "type": "switch",
+      "required": false,
+      "default_value": true,
+      "description": "校验 OCP HTTPS 证书。仅在受信任管理网络使用自签名证书时关闭。",
+      "widget_props": {},
+      "transform_on_edit": {
+        "origin_path": "child.content.config.http_headers.verify_tls"
+      },
+      "label_en": "Verify TLS",
+      "description_en": "Verify the OCP HTTPS certificate. Disable only for self-signed certificates on a trusted management network."
+    },
+    {
       "name": "interval",
       "label": "采集周期",
       "type": "inputNumber",

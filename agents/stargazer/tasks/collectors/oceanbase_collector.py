@@ -10,6 +10,14 @@ from tasks.collectors.base_collector import BaseCollector
 from utils.convert import convert_to_prometheus
 
 
+def _verify_tls(raw) -> bool:
+    if raw in (None, ""):
+        return True
+    if isinstance(raw, bool):
+        return raw
+    return str(raw).strip().lower() not in {"0", "false", "no", "off"}
+
+
 class OceanBaseCollector(BaseCollector):
     """OCP HTTP 监控采集器，Telegraf 刮 Stargazer /api/monitor/oceanbase/metrics。"""
 
@@ -17,8 +25,7 @@ class OceanBaseCollector(BaseCollector):
         host = self.params.get("base_url") or self.params.get("host") or ""
         timeout = int(self.params.get("timeout") or 60)
         minutes = int(self.params.get("minutes") or 5)
-        verify_raw = str(self.params.get("verify_tls") or "").strip().lower()
-        verify_tls = verify_raw in {"1", "true", "yes"}
+        verify_tls = _verify_tls(self.params.get("verify_tls"))
         return OcpMonitorClient(
             host,
             self.params.get("username") or "",
@@ -57,8 +64,7 @@ class OceanBaseCollector(BaseCollector):
         task_id = self.params.get("collection_task_id") or self.params.get("task_id") or ""
         timeout = int(self.params.get("timeout") or 60)
         minutes = int(self.params.get("minutes") or 5)
-        verify_raw = str(self.params.get("verify_tls") or "").strip().lower()
-        verify_tls = verify_raw in {"1", "true", "yes"}
+        verify_tls = _verify_tls(self.params.get("verify_tls"))
 
         try:
             metric_dict = collect_ocp_metrics(
