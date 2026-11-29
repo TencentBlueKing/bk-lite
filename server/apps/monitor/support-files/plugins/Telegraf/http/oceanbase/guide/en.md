@@ -21,5 +21,5 @@ Stargazer scrapes OceanBase Cloud Platform (OCP) APIs for a compressed official 
 
 - One monitor instance is one OCP endpoint. Clusters, tenants and hosts are derivative objects.
 - Time series use the latest sample in the query window. Units follow the OCP catalog. Binlog, Log Service, OBKV and Agent pipeline keys are not collected.
-- The 33 Excel-priority alarms are counted from `/api/v2/alarm/alarms/actived` by `alarmType`; inactive types report 0.
+- Of the 33 Excel-priority alarms, NTP is the host timeseries `ntp_offset_milliseconds >= 50ms`. The other 32 are active OCP events attached to the Excel Scope object (Host / Cluster / Tenant / Proxy / OCP); inactive types report 0. Numeric thresholds stay on the OCP side.
 - This plugin is separate from the SQL Exporter "OceanBase" plugin. Collection goes through Stargazer HTTP.

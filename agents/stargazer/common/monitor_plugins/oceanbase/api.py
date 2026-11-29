@@ -17,7 +17,17 @@ from urllib.parse import urlparse
 
 import httpx
 
-from .dimensions import CATALOG_SCOPES, DIMENSIONS, METRIC_BATCH, RECOMMENDED_ALARM_TYPES, RESOURCE_TYPE, alarm_metric_key, filter_priority_catalog
+from .dimensions import (
+    CATALOG_SCOPES,
+    DIMENSIONS,
+    METRIC_BATCH,
+    OBJECT_RESOURCE_TYPE,
+    RECOMMENDED_ALARM_OBJECT,
+    RELAY_ALARM_TYPES,
+    RESOURCE_TYPE,
+    alarm_metric_key,
+    filter_priority_catalog,
+)
 
 METRIC_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_:]*\Z")
 DEFAULT_TIMEOUT = 60
@@ -126,6 +136,130 @@ def gauge_name(metric_key: str) -> str:
     if metric_key.endswith("_gauge"):
         return metric_key[: -len("_gauge")]
     return metric_key
+
+
+def _alarm_labels(alarm: dict) -> dict[str, Any]:
+    labels = alarm.get("labels") if isinstance(alarm.get("labels"), dict) else {}
+    target_labels = alarm.get("targetLabels") if isinstance(alarm.get("targetLabels"), dict) else {}
+    merged = dict(target_labels)
+    merged.update(labels)
+    return merged
+
+
+def _alarm_field(alarm: dict, *keys: str) -> str:
+    labels = _alarm_labels(alarm)
+    for key in keys:
+        value = labels.get(key)
+        if value not in (None, ""):
+            return str(value).strip()
+    return ""
+
+
+def _include_targets(alarm: dict) -> list[dict]:
+    target = alarm.get("alarmTarget") if isinstance(alarm.get("alarmTarget"), dict) else {}
+    blocks = target.get("includeTargets") or []
+    return [block for block in blocks if isinstance(block, dict)]
+
+
+def _alarm_host_ip(alarm: dict) -> str:
+    ip = _alarm_field(alarm, "svr_ip", "host")
+    if ip:
+        return ip
+    for block in _include_targets(alarm):
+        for host in block.get("hosts") or []:
+            if not isinstance(host, dict):
+                continue
+            value = host.get("hostIp") or host.get("ip")
+            if value not in (None, ""):
+                return str(value).strip()
+    return ""
+
+
+def _alarm_cluster_name(alarm: dict) -> str:
+    name = _alarm_field(alarm, "ob_cluster_name", "obregion", "ob_cluster")
+    if name:
+        return name
+    for block in _include_targets(alarm):
+        cluster = block.get("cluster") if isinstance(block.get("cluster"), dict) else {}
+        value = cluster.get("name")
+        if value not in (None, ""):
+            return str(value).strip()
+    return ""
+
+
+def _alarm_tenant_name(alarm: dict) -> str:
+    name = _alarm_field(alarm, "tenant_name", "ob_tenant")
+    if name:
+        return name
+    for block in _include_targets(alarm):
+        for tenant in block.get("tenants") or []:
+            if not isinstance(tenant, dict):
+                continue
+            value = tenant.get("name")
+            if value not in (None, ""):
+                return str(value).strip()
+    return ""
+
+
+def _alarm_proxy_cluster(alarm: dict) -> str:
+    name = _alarm_field(alarm, "obproxy_cluster")
+    if name:
+        return name
+    for block in _include_targets(alarm):
+        cluster = block.get("obproxyCluster") if isinstance(block.get("obproxyCluster"), dict) else {}
+        value = cluster.get("name")
+        if value not in (None, ""):
+            return str(value).strip()
+    return ""
+
+
+def alarm_resource(alarm: dict, object_name: str, ocp_instance_id: str) -> tuple[str, str]:
+    resource_type = OBJECT_RESOURCE_TYPE[object_name]
+    if object_name == "OceanBase Host":
+        return _alarm_host_ip(alarm) or "unknown-host", resource_type
+    if object_name == "OceanBase Cluster":
+        return _alarm_cluster_name(alarm) or "unknown-cluster", resource_type
+    if object_name == "OceanBase Tenant":
+        rid = ":".join(part for part in (_alarm_cluster_name(alarm), _alarm_tenant_name(alarm)) if part)
+        return rid or "unknown-tenant", resource_type
+    if object_name == "OceanBase Proxy":
+        rid = ":".join(part for part in (_alarm_proxy_cluster(alarm), _alarm_host_ip(alarm)) if part)
+        return rid or "unknown-proxy", resource_type
+    return ocp_instance_id, resource_type
+
+
+def apply_recommended_alarms(
+    metric_dict: dict[tuple[str, str], dict[str, Any]],
+    alarms: list[dict],
+    *,
+    instance_id: str,
+) -> None:
+    counts: dict[tuple[str, str, str], float] = defaultdict(float)
+    for alarm in alarms:
+        labels = _alarm_labels(alarm)
+        alarm_type = alarm.get("alarmType") or labels.get("alarm_type")
+        if alarm_type not in RELAY_ALARM_TYPES:
+            continue
+        object_name = RECOMMENDED_ALARM_OBJECT[alarm_type]
+        rid, resource_type = alarm_resource(alarm, object_name, instance_id)
+        counts[(rid, resource_type, alarm_metric_key(alarm_type))] += 1.0
+
+    for (rid, resource_type, key), count in counts.items():
+        metric_dict.setdefault((rid, resource_type), {})[key] = [(None, count)]
+
+    types_by_object: dict[str, list[str]] = defaultdict(list)
+    for alarm_type in RELAY_ALARM_TYPES:
+        types_by_object[RECOMMENDED_ALARM_OBJECT[alarm_type]].append(alarm_type)
+
+    for object_name, alarm_types in types_by_object.items():
+        resource_type = OBJECT_RESOURCE_TYPE[object_name]
+        rids = {rid for (rid, rtype) in metric_dict if rtype == resource_type}
+        if object_name == "OceanBase OCP":
+            rids.add(instance_id)
+        for rid in rids:
+            bucket = metric_dict.setdefault((rid, resource_type), {})
+            for alarm_type in alarm_types:
+                bucket.setdefault(alarm_metric_key(alarm_type), [(None, 0.0)])
 
 
 class OcpMonitorClient:
@@ -277,19 +411,23 @@ class OcpMonitorClient:
         keys_by_dimension = filter_priority_catalog(catalog if catalog is not None else self.catalog())
 
         ocp_key = (instance_id, "oceanbase_ocp")
-        alarm_counts = {alarm_type: 0.0 for alarm_type in RECOMMENDED_ALARM_TYPES}
-        for alarm in alarms:
-            labels = alarm.get("labels") if isinstance(alarm.get("labels"), dict) else {}
-            alarm_type = alarm.get("alarmType") or labels.get("alarm_type")
-            if alarm_type in alarm_counts:
-                alarm_counts[alarm_type] += 1.0
         metric_dict[ocp_key] = {
             "oceanbase_cluster_count": [(None, float(len(clusters)))],
             "oceanbase_tenant_count": [(None, float(sum(len(cluster.get("tenants") or []) for cluster in clusters)))],
             "oceanbase_observer_count": [(None, float(sum(int(cluster.get("serverCount") or 0) for cluster in clusters)))],
             "oceanbase_active_alarm_count": [(None, float(len(alarms)))],
-            **{alarm_metric_key(alarm_type): [(None, count)] for alarm_type, count in alarm_counts.items()},
         }
+        for cluster in clusters:
+            cluster_name = str(cluster.get("name") or "").strip()
+            if not cluster_name:
+                continue
+            metric_dict.setdefault((cluster_name, "oceanbase_cluster"), {})
+            for tenant in cluster.get("tenants") or []:
+                if not isinstance(tenant, dict):
+                    continue
+                tenant_name = str(tenant.get("name") or "").strip()
+                if tenant_name:
+                    metric_dict.setdefault((f"{cluster_name}:{tenant_name}", "oceanbase_tenant"), {})
 
         jobs: list[tuple[str, list[str]]] = []
         for dimension, keys in sorted(keys_by_dimension.items()):
@@ -336,6 +474,7 @@ class OcpMonitorClient:
                         current[dims] = sample
                     else:
                         bucket[name] = sample
+        apply_recommended_alarms(metric_dict, alarms, instance_id=instance_id)
         return metric_dict
 
 

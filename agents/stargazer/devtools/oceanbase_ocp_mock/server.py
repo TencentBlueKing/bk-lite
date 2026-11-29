@@ -74,13 +74,44 @@ VALUES.update(
 )
 
 # Excel-recommended types that the HKAA zip actually saw as events.
+# Targets match series_for() identities so collector fan-out is testable.
 ACTIVE_ALARMS = (
-    "ob_cluster_exists_inactive_server",
-    "ob_server_cannot_connect_arbitration",
-    "ob_tenant_log_stream_degraded",
-    "ob_tenant_log_stream_replica_absent",
-    "ob_host_invalid_disk_exists",
-    "obproxy_cannot_connected",
+    {
+        "alarmType": "ob_cluster_exists_inactive_server",
+        "alarmTarget": {"scope": "Cluster", "includeTargets": [{"cluster": {"name": "ob-cluster-1"}}]},
+        "labels": {"ob_cluster_name": "ob-cluster-1"},
+    },
+    {
+        "alarmType": "ob_server_cannot_connect_arbitration",
+        "alarmTarget": {"scope": "Cluster", "includeTargets": [{"cluster": {"name": "ob-cluster-1"}}]},
+        "labels": {"ob_cluster_name": "ob-cluster-1"},
+    },
+    {
+        "alarmType": "ob_tenant_log_stream_degraded",
+        "alarmTarget": {
+            "scope": "Tenant",
+            "includeTargets": [{"cluster": {"name": "ob-cluster-1"}, "tenants": [{"name": "biz"}]}],
+        },
+        "labels": {"ob_cluster_name": "ob-cluster-1", "tenant_name": "biz"},
+    },
+    {
+        "alarmType": "ob_tenant_log_stream_replica_absent",
+        "alarmTarget": {
+            "scope": "Tenant",
+            "includeTargets": [{"cluster": {"name": "ob-cluster-1"}, "tenants": [{"name": "biz"}]}],
+        },
+        "labels": {"ob_cluster_name": "ob-cluster-1", "tenant_name": "biz"},
+    },
+    {
+        "alarmType": "ob_host_invalid_disk_exists",
+        "alarmTarget": {"scope": "Host", "includeTargets": [{"hosts": [{"hostIp": "10.0.0.11"}]}]},
+        "labels": {"svr_ip": "10.0.0.11", "ob_cluster_name": "ob-cluster-1"},
+    },
+    {
+        "alarmType": "obproxy_cannot_connected",
+        "alarmTarget": {"scope": "Host", "includeTargets": [{"hosts": [{"hostIp": "10.0.0.12"}]}]},
+        "labels": {"obproxy_cluster": "obproxy-1", "svr_ip": "10.0.0.12"},
+    },
 )
 
 
@@ -227,10 +258,7 @@ class OceanBaseOcpMockServer:
                     self._json(_ocp_ok(_page([CLUSTER], page, size)))
                     return
                 if path == "/api/v2/alarm/alarms/actived":
-                    alarms = [
-                        {"id": index, "alarmType": alarm_type, "status": "ACTIVE", "level": 2}
-                        for index, alarm_type in enumerate(ACTIVE_ALARMS, start=1)
-                    ]
+                    alarms = [{"id": index, "status": "ACTIVE", "level": 2, **payload} for index, payload in enumerate(ACTIVE_ALARMS, start=1)]
                     self._json(_ocp_ok(_page(alarms, page, size)))
                     return
                 if path == "/api/v2/monitor/metricGroups":

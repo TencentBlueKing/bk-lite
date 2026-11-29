@@ -125,420 +125,17 @@
           "description": "Active Alarm Count reported by this OCP endpoint."
         },
         {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_os_kernel_ntp_delay_gauge",
-          "query": "oceanbase_alarm_os_kernel_ntp_delay_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "服务器NTP不同步",
+          "metric_group": "ocp_jvm_memory_used_percent",
+          "name": "ocp_jvm_heap_memory_used_percent_gauge",
+          "query": "ocp_jvm_heap_memory_used_percent_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
+          "display_name": "JVM 内存使用率 / jvm_heap_memory_used_percent",
           "data_type": "Number",
-          "unit": "counts",
+          "unit": "percent",
           "dimensions": [],
           "instance_id_keys": [
             "instance_id"
           ],
-          "description": "Excel recommended alarm os_kernel_ntp_delay: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_obagent_dead_gauge",
-          "query": "oceanbase_alarm_obagent_dead_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "agent服务不可用",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm obagent_dead: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_cannot_connected_gauge",
-          "query": "oceanbase_alarm_ob_cannot_connected_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase服务器无法连接",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_cannot_connected: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_server_stopped_gauge",
-          "query": "oceanbase_alarm_ob_server_stopped_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase服务器停止服务",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_server_stopped: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_host_connection_percent_over_threshold_gauge",
-          "query": "oceanbase_alarm_ob_host_connection_percent_over_threshold_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase服务器连接数百分比超限",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_host_connection_percent_over_threshold: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_cpu_assigned_percent_over_threshold_gauge",
-          "query": "oceanbase_alarm_ob_cpu_assigned_percent_over_threshold_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase已经分配给租户的CPU占比超限",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_cpu_assigned_percent_over_threshold: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_mem_assigned_percent_over_threshold_gauge",
-          "query": "oceanbase_alarm_ob_mem_assigned_percent_over_threshold_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase已经分配给租户的内存占比超限",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_mem_assigned_percent_over_threshold: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_cluster_exists_inactive_server_gauge",
-          "query": "oceanbase_alarm_ob_cluster_exists_inactive_server_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase集群存在不工作 OBServer",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_cluster_exists_inactive_server: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_cluster_merge_timeout_gauge",
-          "query": "oceanbase_alarm_ob_cluster_merge_timeout_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase集群合并超时",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_cluster_merge_timeout: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_cluster_merge_error_gauge",
-          "query": "oceanbase_alarm_ob_cluster_merge_error_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase集群合并出错",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_cluster_merge_error: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_cluster_no_frozen_gauge",
-          "query": "oceanbase_alarm_ob_cluster_no_frozen_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase集群长时间未冻结",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_cluster_no_frozen: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_cluster_no_merge_gauge",
-          "query": "oceanbase_alarm_ob_cluster_no_merge_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase集群长时间未合并",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_cluster_no_merge: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_server_cannot_connect_arbitration_gauge",
-          "query": "oceanbase_alarm_ob_server_cannot_connect_arbitration_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase集群存在无法与仲裁服务通信的节点",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_server_cannot_connect_arbitration: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_standby_cluster_sync_status_error_gauge",
-          "query": "oceanbase_alarm_standby_cluster_sync_status_error_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "备集群同步状态异常",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm standby_cluster_sync_status_error: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_tenant_compaction_error_gauge",
-          "query": "oceanbase_alarm_ob_tenant_compaction_error_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase租户合并出错",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_tenant_compaction_error: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_tenant_no_frozen_gauge",
-          "query": "oceanbase_alarm_ob_tenant_no_frozen_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase租户长时间未冻结",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_tenant_no_frozen: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_tenant_no_compaction_gauge",
-          "query": "oceanbase_alarm_ob_tenant_no_compaction_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase租户长时间未合并",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_tenant_no_compaction: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_tenant_log_stream_degraded_gauge",
-          "query": "oceanbase_alarm_ob_tenant_log_stream_degraded_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase租户存在已降级的日志流",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_tenant_log_stream_degraded: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_tenant_partition_leader_absent_gauge",
-          "query": "oceanbase_alarm_ob_tenant_partition_leader_absent_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase 租户分区无主",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_tenant_partition_leader_absent: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_tenant_partition_replica_absent_gauge",
-          "query": "oceanbase_alarm_ob_tenant_partition_replica_absent_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase 租户分区缺副本",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_tenant_partition_replica_absent: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_tenant_log_stream_replica_absent_gauge",
-          "query": "oceanbase_alarm_ob_tenant_log_stream_replica_absent_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase 租户日志流缺副本",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_tenant_log_stream_replica_absent: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_tenant_log_stream_leader_absent_gauge",
-          "query": "oceanbase_alarm_ob_tenant_log_stream_leader_absent_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase 租户日志流无主",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_tenant_log_stream_leader_absent: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_tenant_all_unit_server_not_connectable_gauge",
-          "query": "oceanbase_alarm_tenant_all_unit_server_not_connectable_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase租户无法连接",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm tenant_all_unit_server_not_connectable: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_host_disk_readonly_gauge",
-          "query": "oceanbase_alarm_ob_host_disk_readonly_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase服务器磁盘只读",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_host_disk_readonly: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_ob_host_invalid_disk_exists_gauge",
-          "query": "oceanbase_alarm_ob_host_invalid_disk_exists_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OBServer存在坏盘",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm ob_host_invalid_disk_exists: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_os_kernel_io_hang_gauge",
-          "query": "oceanbase_alarm_os_kernel_io_hang_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase server 服务器 IO Hang",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm os_kernel_io_hang: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_os_observer_not_exist_gauge",
-          "query": "oceanbase_alarm_os_observer_not_exist_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase server 进程不存在",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm os_observer_not_exist: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_os_observer_core_dump_gauge",
-          "query": "oceanbase_alarm_os_observer_core_dump_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OceanBase server Core Dump",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm os_observer_core_dump: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_obproxy_process_stop_gauge",
-          "query": "oceanbase_alarm_obproxy_process_stop_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OBProxy 进程停止",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm obproxy_process_stop: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_obproxy_process_dead_gauge",
-          "query": "oceanbase_alarm_obproxy_process_dead_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OBProxy进程不存在",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm obproxy_process_dead: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_obproxy_cannot_connected_gauge",
-          "query": "oceanbase_alarm_obproxy_cannot_connected_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OBProxy无法连接",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm obproxy_cannot_connected: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "Recommended Alarm",
-          "name": "oceanbase_alarm_obproxy_core_dump_gauge",
-          "query": "oceanbase_alarm_obproxy_core_dump_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "OBProxy server Core Dump",
-          "data_type": "Number",
-          "unit": "counts",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "Excel recommended alarm obproxy_core_dump: active OCP event count. 0 means clear."
+          "description": "OCP metric ocp_jvm_heap_memory_used_percent (OCP). Unit: %."
         },
         {
           "metric_group": "Recommended Alarm",
@@ -551,20 +148,7 @@
           "instance_id_keys": [
             "instance_id"
           ],
-          "description": "Excel recommended alarm ssl_certificate_is_expired: active OCP event count. 0 means clear."
-        },
-        {
-          "metric_group": "ocp_jvm_memory_used_percent",
-          "name": "ocp_jvm_heap_memory_used_percent_gauge",
-          "query": "ocp_jvm_heap_memory_used_percent_gauge{resource_type=\"oceanbase_ocp\", __$labels__}",
-          "display_name": "JVM 内存使用率 / jvm_heap_memory_used_percent",
-          "data_type": "Number",
-          "unit": "percent",
-          "dimensions": [],
-          "instance_id_keys": [
-            "instance_id"
-          ],
-          "description": "OCP metric ocp_jvm_heap_memory_used_percent (OCP). Unit: %."
+          "description": "Excel recommended alarm ssl_certificate_is_expired on OceanBase OCP: active OCP event count for this instance. 0 means clear."
         }
       ]
     },
@@ -770,6 +354,104 @@
             "resource_id"
           ],
           "description": "OCP metric tps (CLUSTER). Unit: times/s."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_cluster_exists_inactive_server_gauge",
+          "query": "oceanbase_alarm_ob_cluster_exists_inactive_server_gauge{resource_type=\"oceanbase_cluster\", __$labels__}",
+          "display_name": "OceanBase集群存在不工作 OBServer",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_cluster_exists_inactive_server on OceanBase Cluster: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_cluster_merge_timeout_gauge",
+          "query": "oceanbase_alarm_ob_cluster_merge_timeout_gauge{resource_type=\"oceanbase_cluster\", __$labels__}",
+          "display_name": "OceanBase集群合并超时",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_cluster_merge_timeout on OceanBase Cluster: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_cluster_merge_error_gauge",
+          "query": "oceanbase_alarm_ob_cluster_merge_error_gauge{resource_type=\"oceanbase_cluster\", __$labels__}",
+          "display_name": "OceanBase集群合并出错",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_cluster_merge_error on OceanBase Cluster: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_cluster_no_frozen_gauge",
+          "query": "oceanbase_alarm_ob_cluster_no_frozen_gauge{resource_type=\"oceanbase_cluster\", __$labels__}",
+          "display_name": "OceanBase集群长时间未冻结",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_cluster_no_frozen on OceanBase Cluster. Active OCP event count for this instance. Unit in OCP: seconds since last freeze; OCP alarm_threshold. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_cluster_no_merge_gauge",
+          "query": "oceanbase_alarm_ob_cluster_no_merge_gauge{resource_type=\"oceanbase_cluster\", __$labels__}",
+          "display_name": "OceanBase集群长时间未合并",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_cluster_no_merge on OceanBase Cluster. Active OCP event count for this instance. Unit in OCP: seconds since last merge; OCP alarm_threshold. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_server_cannot_connect_arbitration_gauge",
+          "query": "oceanbase_alarm_ob_server_cannot_connect_arbitration_gauge{resource_type=\"oceanbase_cluster\", __$labels__}",
+          "display_name": "OceanBase集群存在无法与仲裁服务通信的节点",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_server_cannot_connect_arbitration on OceanBase Cluster: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_standby_cluster_sync_status_error_gauge",
+          "query": "oceanbase_alarm_standby_cluster_sync_status_error_gauge{resource_type=\"oceanbase_cluster\", __$labels__}",
+          "display_name": "备集群同步状态异常",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm standby_cluster_sync_status_error on OceanBase Cluster: active OCP event count for this instance. 0 means clear."
         }
       ]
     },
@@ -1031,6 +713,132 @@
             "resource_id"
           ],
           "description": "OCP metric tps (TENANT). Unit: times/s."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_tenant_compaction_error_gauge",
+          "query": "oceanbase_alarm_ob_tenant_compaction_error_gauge{resource_type=\"oceanbase_tenant\", __$labels__}",
+          "display_name": "OceanBase租户合并出错",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_tenant_compaction_error on OceanBase Tenant: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_tenant_no_frozen_gauge",
+          "query": "oceanbase_alarm_ob_tenant_no_frozen_gauge{resource_type=\"oceanbase_tenant\", __$labels__}",
+          "display_name": "OceanBase租户长时间未冻结",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_tenant_no_frozen on OceanBase Tenant. Active OCP event count for this instance. Unit in OCP: seconds since last freeze; OCP alarm_threshold. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_tenant_no_compaction_gauge",
+          "query": "oceanbase_alarm_ob_tenant_no_compaction_gauge{resource_type=\"oceanbase_tenant\", __$labels__}",
+          "display_name": "OceanBase租户长时间未合并",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_tenant_no_compaction on OceanBase Tenant. Active OCP event count for this instance. Unit in OCP: seconds since last merge; OCP alarm_threshold. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_tenant_log_stream_degraded_gauge",
+          "query": "oceanbase_alarm_ob_tenant_log_stream_degraded_gauge{resource_type=\"oceanbase_tenant\", __$labels__}",
+          "display_name": "OceanBase租户存在已降级的日志流",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_tenant_log_stream_degraded on OceanBase Tenant: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_tenant_partition_leader_absent_gauge",
+          "query": "oceanbase_alarm_ob_tenant_partition_leader_absent_gauge{resource_type=\"oceanbase_tenant\", __$labels__}",
+          "display_name": "OceanBase 租户分区无主",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_tenant_partition_leader_absent on OceanBase Tenant: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_tenant_partition_replica_absent_gauge",
+          "query": "oceanbase_alarm_ob_tenant_partition_replica_absent_gauge{resource_type=\"oceanbase_tenant\", __$labels__}",
+          "display_name": "OceanBase 租户分区缺副本",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_tenant_partition_replica_absent on OceanBase Tenant: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_tenant_log_stream_replica_absent_gauge",
+          "query": "oceanbase_alarm_ob_tenant_log_stream_replica_absent_gauge{resource_type=\"oceanbase_tenant\", __$labels__}",
+          "display_name": "OceanBase 租户日志流缺副本",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_tenant_log_stream_replica_absent on OceanBase Tenant: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_tenant_log_stream_leader_absent_gauge",
+          "query": "oceanbase_alarm_ob_tenant_log_stream_leader_absent_gauge{resource_type=\"oceanbase_tenant\", __$labels__}",
+          "display_name": "OceanBase 租户日志流无主",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_tenant_log_stream_leader_absent on OceanBase Tenant: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_tenant_all_unit_server_not_connectable_gauge",
+          "query": "oceanbase_alarm_tenant_all_unit_server_not_connectable_gauge{resource_type=\"oceanbase_tenant\", __$labels__}",
+          "display_name": "OceanBase租户无法连接",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm tenant_all_unit_server_not_connectable on OceanBase Tenant: active OCP event count for this instance. 0 means clear."
         }
       ]
     },
@@ -1357,6 +1165,160 @@
             "resource_id"
           ],
           "description": "OCP metric tcp_retrans_percent (HOST). Unit: %."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_obagent_dead_gauge",
+          "query": "oceanbase_alarm_obagent_dead_gauge{resource_type=\"oceanbase_host\", __$labels__}",
+          "display_name": "agent服务不可用",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm obagent_dead on OceanBase Host: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_cannot_connected_gauge",
+          "query": "oceanbase_alarm_ob_cannot_connected_gauge{resource_type=\"oceanbase_host\", __$labels__}",
+          "display_name": "OceanBase服务器无法连接",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_cannot_connected on OceanBase Host: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_server_stopped_gauge",
+          "query": "oceanbase_alarm_ob_server_stopped_gauge{resource_type=\"oceanbase_host\", __$labels__}",
+          "display_name": "OceanBase服务器停止服务",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_server_stopped on OceanBase Host: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_host_connection_percent_over_threshold_gauge",
+          "query": "oceanbase_alarm_ob_host_connection_percent_over_threshold_gauge{resource_type=\"oceanbase_host\", __$labels__}",
+          "display_name": "OceanBase服务器连接数百分比超限",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_host_connection_percent_over_threshold on OceanBase Host. Active OCP event count for this instance. Unit in OCP: percent; OCP alarm_threshold. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_cpu_assigned_percent_over_threshold_gauge",
+          "query": "oceanbase_alarm_ob_cpu_assigned_percent_over_threshold_gauge{resource_type=\"oceanbase_host\", __$labels__}",
+          "display_name": "OceanBase已经分配给租户的CPU占比超限",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_cpu_assigned_percent_over_threshold on OceanBase Host. Active OCP event count for this instance. Unit in OCP: percent; OCP alarm_threshold. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_mem_assigned_percent_over_threshold_gauge",
+          "query": "oceanbase_alarm_ob_mem_assigned_percent_over_threshold_gauge{resource_type=\"oceanbase_host\", __$labels__}",
+          "display_name": "OceanBase已经分配给租户的内存占比超限",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_mem_assigned_percent_over_threshold on OceanBase Host. Active OCP event count for this instance. Unit in OCP: percent; OCP alarm_threshold. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_host_disk_readonly_gauge",
+          "query": "oceanbase_alarm_ob_host_disk_readonly_gauge{resource_type=\"oceanbase_host\", __$labels__}",
+          "display_name": "OceanBase服务器磁盘只读",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_host_disk_readonly on OceanBase Host: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_ob_host_invalid_disk_exists_gauge",
+          "query": "oceanbase_alarm_ob_host_invalid_disk_exists_gauge{resource_type=\"oceanbase_host\", __$labels__}",
+          "display_name": "OBServer存在坏盘",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm ob_host_invalid_disk_exists on OceanBase Host: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_os_kernel_io_hang_gauge",
+          "query": "oceanbase_alarm_os_kernel_io_hang_gauge{resource_type=\"oceanbase_host\", __$labels__}",
+          "display_name": "OceanBase server 服务器 IO Hang",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm os_kernel_io_hang on OceanBase Host. Active OCP event count for this instance. Unit in OCP: compound io util% AND io qusize; OCP thresholds. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_os_observer_not_exist_gauge",
+          "query": "oceanbase_alarm_os_observer_not_exist_gauge{resource_type=\"oceanbase_host\", __$labels__}",
+          "display_name": "OceanBase server 进程不存在",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm os_observer_not_exist on OceanBase Host: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_os_observer_core_dump_gauge",
+          "query": "oceanbase_alarm_os_observer_core_dump_gauge{resource_type=\"oceanbase_host\", __$labels__}",
+          "display_name": "OceanBase server Core Dump",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm os_observer_core_dump on OceanBase Host: active OCP event count for this instance. 0 means clear."
         }
       ]
     },
@@ -1725,6 +1687,62 @@
             "resource_id"
           ],
           "description": "OCP metric transaction_total (ODP). Unit: none."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_obproxy_process_stop_gauge",
+          "query": "oceanbase_alarm_obproxy_process_stop_gauge{resource_type=\"oceanbase_proxy\", __$labels__}",
+          "display_name": "OBProxy 进程停止",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm obproxy_process_stop on OceanBase Proxy: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_obproxy_process_dead_gauge",
+          "query": "oceanbase_alarm_obproxy_process_dead_gauge{resource_type=\"oceanbase_proxy\", __$labels__}",
+          "display_name": "OBProxy进程不存在",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm obproxy_process_dead on OceanBase Proxy: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_obproxy_cannot_connected_gauge",
+          "query": "oceanbase_alarm_obproxy_cannot_connected_gauge{resource_type=\"oceanbase_proxy\", __$labels__}",
+          "display_name": "OBProxy无法连接",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm obproxy_cannot_connected on OceanBase Proxy: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_obproxy_core_dump_gauge",
+          "query": "oceanbase_alarm_obproxy_core_dump_gauge{resource_type=\"oceanbase_proxy\", __$labels__}",
+          "display_name": "OBProxy server Core Dump",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "Excel recommended alarm obproxy_core_dump on OceanBase Proxy: active OCP event count for this instance. 0 means clear."
         }
       ]
     }

@@ -103,6 +103,34 @@ RECOMMENDED_ALARMS: tuple[tuple[str, str, str, str, str], ...] = (
 )
 
 RECOMMENDED_ALARM_TYPES: tuple[str, ...] = tuple(item[0] for item in RECOMMENDED_ALARMS)
+RECOMMENDED_ALARM_OBJECT: dict[str, str] = {item[0]: item[3] for item in RECOMMENDED_ALARMS}
+RECOMMENDED_ALARM_LEVEL: dict[str, str] = {item[0]: item[4] for item in RECOMMENDED_ALARMS}
+
+# Covered by Host ntp_offset_milliseconds >= 50ms, not an OCP-count proxy.
+TIMESERIES_ALARM_TYPES: frozenset[str] = frozenset({"os_kernel_ntp_delay"})
+RELAY_ALARM_TYPES: tuple[str, ...] = tuple(item for item in RECOMMENDED_ALARM_TYPES if item not in TIMESERIES_ALARM_TYPES)
+
+OBJECT_RESOURCE_TYPE: dict[str, str] = {
+    "OceanBase OCP": "oceanbase_ocp",
+    "OceanBase Cluster": "oceanbase_cluster",
+    "OceanBase Tenant": "oceanbase_tenant",
+    "OceanBase Observer": "oceanbase_observer",
+    "OceanBase Host": "oceanbase_host",
+    "OceanBase Unit": "oceanbase_unit",
+    "OceanBase Proxy": "oceanbase_proxy",
+}
+
+ALERT_NAME_BY_OBJECT: dict[str, str] = {
+    "OceanBase Host": "OceanBase 主机 ${instance_id} {name}",
+    "OceanBase Cluster": "OceanBase 集群 ${instance_id} {name}",
+    "OceanBase Tenant": "OceanBase 租户 ${instance_id} {name}",
+    "OceanBase Proxy": "OceanBase Proxy ${instance_id} {name}",
+    "OceanBase OCP": "OceanBase ${instance_id} {name}",
+}
+
+
+def alert_name_for(object_name: str, name: str) -> str:
+    return ALERT_NAME_BY_OBJECT[object_name].replace("{name}", name)
 
 
 def alarm_metric_key(alarm_type: str) -> str:
