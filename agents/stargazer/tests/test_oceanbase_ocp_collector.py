@@ -175,6 +175,14 @@ def test_plugin_pack_matches_recommended_and_priority_set():
     assert dead["metric_name"] == "oceanbase_alarm_obagent_dead_gauge"
     tenant_ls = policy_by_name["租户日志流已降级"]
     assert tenant_ls["object"] == "OceanBase Tenant"
+    assert tenant_ls["group_by"] == ["instance_id", "resource_id"]
+    tenant_replica = policy_by_name["租户日志流缺副本"]
+    assert tenant_replica["group_by"] == ["instance_id", "resource_id"]
+    for item in policy["templates"]:
+        if item["object"] == "OceanBase OCP":
+            assert item.get("group_by") in (None, ["instance_id"])
+        else:
+            assert item.get("group_by") == ["instance_id", "resource_id"], item["name"]
     proxy_down = policy_by_name["OBProxy无法连接"]
     assert proxy_down["object"] == "OceanBase Proxy"
     host_ntp = next(

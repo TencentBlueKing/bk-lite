@@ -690,7 +690,14 @@ class PolicyService:
                     if cleaned:
                         portable["group_by"] = cleaned
                         return
-        fallback = ["instance_id", *PolicyService._metric_dimension_names(portable, monitor_object, plugin)]
+        object_keys = []
+        if monitor_object is not None:
+            object_keys = PolicyService._dimension_names(getattr(monitor_object, "instance_id_keys", None) or [])
+        fallback = [
+            "instance_id",
+            *object_keys,
+            *PolicyService._metric_dimension_names(portable, monitor_object, plugin),
+        ]
         cleaned = []
         seen = set()
         for item in fallback:

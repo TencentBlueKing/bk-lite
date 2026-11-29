@@ -16,7 +16,11 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "agent服务不可用",
@@ -32,7 +36,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "OceanBase服务器无法连接",
@@ -48,7 +56,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "OceanBase服务器停止服务",
@@ -64,7 +76,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "OceanBase服务器连接数百分比超限",
@@ -80,7 +96,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "已分配给租户的CPU占比超限",
@@ -96,7 +116,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "已分配给租户的内存占比超限",
@@ -112,7 +136,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "集群存在不工作OBServer",
@@ -128,7 +156,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "集群合并超时",
@@ -144,7 +176,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "集群合并出错",
@@ -160,7 +196,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "集群长时间未冻结",
@@ -176,7 +216,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "集群长时间未合并",
@@ -192,7 +236,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "集群节点无法与仲裁通信",
@@ -208,7 +256,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "备集群同步状态异常",
@@ -224,7 +276,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "租户合并出错",
@@ -240,7 +296,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "租户长时间未冻结",
@@ -256,7 +316,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "租户长时间未合并",
@@ -272,7 +336,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "租户日志流已降级",
@@ -288,7 +356,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "租户分区无主",
@@ -304,7 +376,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "租户分区缺副本",
@@ -320,7 +396,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "租户日志流缺副本",
@@ -336,7 +416,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "租户日志流无主",
@@ -352,7 +436,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "租户无法连接",
@@ -368,7 +456,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "服务器磁盘只读",
@@ -384,7 +476,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "OBServer存在坏盘",
@@ -400,7 +496,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "OceanBase服务器IO Hang",
@@ -416,7 +516,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "OceanBase server进程不存在",
@@ -432,7 +536,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "OceanBase server Core Dump",
@@ -448,7 +556,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "OBProxy进程停止",
@@ -464,7 +576,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "OBProxy进程不存在",
@@ -480,7 +596,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "OBProxy无法连接",
@@ -496,7 +616,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "OBProxy Core Dump",
@@ -512,7 +636,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "SSL证书过期",
@@ -554,7 +682,11 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "主机内存使用率过高",
@@ -580,7 +712,11 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "主机磁盘使用率过高",
@@ -606,7 +742,11 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "租户 CPU 使用率过高",
@@ -632,7 +772,11 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "租户内存使用率过高",
@@ -658,7 +802,11 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "租户数据盘使用率过高",
@@ -684,7 +832,11 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "租户日志盘使用率过高",
@@ -710,7 +862,11 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "集群 CPU 使用率过高",
@@ -736,7 +892,11 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "OCP JVM 堆使用率过高",
