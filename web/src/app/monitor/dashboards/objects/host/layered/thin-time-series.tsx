@@ -133,6 +133,11 @@ interface ThinTimeSeriesProps {
    * 不改常规趋势「从 0 起」。
    */
   padValueAxis?: boolean;
+  /**
+   * 采样不超过它、且线会贴在 0 上时，轴顶至少抬到这个值，零线离开底边。
+   * 已经高于它的序列保持原来的从 0 起，不把流量轴改成对称留白。
+   */
+  axisFloor?: number;
   /** 图区高度。等待构成用它和右侧 Top 5 行对齐。 */
   plotHeight?: number;
   /**
@@ -481,16 +486,142 @@ export const readableAxisBounds = (
     ({ min, max, interval } = snapBounds(anchorLo, anchorHi, interval, floorZero));
     guard += 1;
   }
+  // 数据本身不超过 100 时，命中率轴顶不再被 nice 抬过 100。超过 100 的用量（如进程 CPU）保持原轴。
+  if (unit === 'percent' && max > 100 && values.every((value) => value <= 100 + 1e-9)) {
+    return { min: 0, max: 100, interval: 50 };
+  }
+  if (unit === 'percent' && min < 0 && values.every((value) => value >= -1e-9)) min = 0;
+  return { min, max, interval };
+};
+
+/** formatPlainTick 在这个量级上能分开的最小步长。小于它时，相邻刻度会收成同一个字。 */
+const plainTickQuantum = (peak: number) => {
+  const abs = Math.abs(peak);
+  if (!(abs > 0)) return 1;
+  if (abs >= 100) return 1;
+  if (abs >= 1) return 0.1;
+  const digits = Math.min(4, Math.max(1, Math.ceil(-Math.log10(abs))));
+  return 10 ** -digits;
+};
+
+/** 与 ECharts 一致：刻度从 ceil(min / interval) 起，不把没对齐的轴下限当成一格。 */
+export const axisTickValues = (bounds: AxisBounds): number[] => {
+  const { min, max, interval } = bounds;
+  if (!(interval > 0) || !(max >= min)) return [];
+  const values: number[] = [];
+  let tick = tidyAxis(Math.ceil((min - interval * 1e-9) / interval) * interval);
+  const limit = max + interval * 1e-6;
+  let guard = 0;
+  while (tick <= limit && guard < 12) {
+    if (tick >= min - interval * 1e-6) {
+      values.push(tidyAxis(Math.abs(tick) < 1e-8 ? 0 : tick));
+    }
+    tick = tidyAxis(tick + interval);
+    guard += 1;
+  }
+  return values;
+};
+
+/** 轴上实际会画出来的短数字。负数刻度默认不计入。 */
+export const plainTickLabels = (bounds: AxisBounds, hideNegative = true) => (
+  axisTickValues(bounds)
+    .filter((value) => !hideNegative || value >= -1e-9)
+    .map((value) => formatPlainTick(value))
+);
+
+/**
+ * 全 0 的非负轴。0 是第一格刻度，下面留出不到一格的空白，零线离开底边。
+ * 空白不落在刻度上，所以不会写出 -1。
+ */
+export const flatDomainBounds = (headroom: number, unit: MetricUnit = 'none'): AxisBounds => {
+  const integer = INTEGER_COUNT_UNITS.has(unit);
+  const positive = Math.max(Math.abs(headroom), integer ? 1 : 0, Number.EPSILON);
+  let interval = integer
+    ? Math.max(1, Math.ceil(positive - 1e-9))
+    : niceStep(positive, 2);
+  if (integer) interval = Math.max(1, Math.round(interval));
+  let max = tidyAxis(Math.ceil((positive - 1e-12) / interval) * interval);
+  if (!(max > 0)) max = interval;
+  if (max / interval > 1 + 1e-6 && positive <= interval + 1e-9) interval = max;
+  const min = tidyAxis(-interval * 0.8);
+  return { min, max, interval };
+};
+
+/** 第一格如果会落在负数上，把下限收到不到一格的空白里，刻度仍从 0 起。 */
+const withoutNegativeTicks = (bounds: AxisBounds): AxisBounds => {
+  const { max, interval } = bounds;
+  if (!(interval > 0)) return bounds;
+  const first = tidyAxis(Math.ceil((bounds.min - interval * 1e-9) / interval) * interval);
+  if (first >= -1e-9) return bounds;
+  return { min: tidyAxis(-interval * 0.8), max, interval };
+};
+
+const distinctPlainBounds = (
+  bounds: AxisBounds,
+  anchorLo: number,
+  anchorHi: number,
+  floorZero: boolean
+): AxisBounds => {
+  let current = bounds;
+  const peak = Math.max(Math.abs(anchorLo), Math.abs(anchorHi), Math.abs(bounds.max));
+  const quantum = plainTickQuantum(peak);
+  if (quantum > 0 && current.interval < quantum - 1e-12) {
+    let interval = niceStep(quantum, 2);
+    if (interval < quantum) interval = tidyAxis(quantum);
+    current = snapBounds(anchorLo, anchorHi, interval, floorZero);
+  }
+  let guard = 0;
+  while (guard < 6 && labelsRepeat(plainTickLabels(current))) {
+    current = snapBounds(anchorLo, anchorHi, bumpStep(current.interval), floorZero);
+    guard += 1;
+  }
+  return current;
+};
+
+/**
+ * 计数轴只出整数。近 0 用 flatDomainBounds 把零线抬进图区；
+ * 离 0 很近的小计数补上 0 刻度；离 0 远的计数保持原来的基线，不拉成从 0 起的平线。
+ */
+export const nonNegativeCountBounds = (values: number[]): AxisBounds | null => {
+  const finite = values.filter((value) => Number.isFinite(value));
+  if (!finite.length) return null;
+  const peak = finite.reduce((max, value) => Math.max(max, value), 0);
+  if (!(peak >= 1)) return flatDomainBounds(1, 'counts');
+  const drawn = readableAxisBounds(finite, 'counts', false);
+  if (!drawn) return flatDomainBounds(Math.max(1, peak), 'counts');
+  let { min, max, interval } = drawn;
+  interval = Math.max(1, Math.round(interval));
+  min = tidyAxis(Math.floor(min / interval) * interval);
+  max = tidyAxis(Math.ceil(Math.max(peak, max) / interval) * interval);
+  if (min > 0 && min <= interval + 1e-9) min = 0;
+  if (min < 0) min = 0;
+  if (!(max > min)) max = tidyAxis(min + interval);
+  if (max < peak) max = tidyAxis(Math.ceil((peak - min) / interval) * interval + min);
   return { min, max, interval };
 };
 
 /**
  * 重点关注折线的轴域。按数据留边，不把全 0 / 近 0 钉在 0–1 的底边上。
- * 常规趋势仍走 readableAxisBounds，速率轴继续从 0 起。
+ * 非负指标不标负数刻度；小量程步长避开文案撞车。
+ * 有幅度、本来从 0 起的常规趋势仍走 readableAxisBounds。
  */
-export const focusPaddedAxisBounds = (values: number[]): AxisBounds | null => {
+export const focusPaddedAxisBounds = (
+  values: number[],
+  unit: MetricUnit = 'none'
+): AxisBounds | null => {
   const finite = values.filter((value) => Number.isFinite(value));
   if (!finite.length) return null;
+  if (unit === 'percent') {
+    const peak = finite.reduce((max, value) => Math.max(max, value), 0);
+    if (finite.every((value) => value <= 100 + 1e-9) && peak >= 90) {
+      return { min: 0, max: 100, interval: 50 };
+    }
+  }
+  if (INTEGER_COUNT_UNITS.has(unit)) return nonNegativeCountBounds(finite);
+  const nonNegative = finite.every((value) => value >= -1e-9);
+  if (nonNegative && finite.every((value) => Math.abs(value) <= 1e-12)) {
+    return flatDomainBounds(1, unit);
+  }
   let lo = Math.min(...finite);
   let hi = Math.max(...finite);
   const dataMin = lo;
@@ -505,18 +636,79 @@ export const focusPaddedAxisBounds = (values: number[]): AxisBounds | null => {
     lo -= pad;
     hi += pad;
   }
+  const floorZero = nonNegative && dataMin > 1e-9;
   let interval = niceStep(Math.max(hi - lo, Number.EPSILON), 4);
+  const quantum = plainTickQuantum(Math.max(Math.abs(lo), Math.abs(hi), Math.abs(dataMax)));
+  if (quantum > 0 && interval < quantum) {
+    interval = niceStep(quantum, 2);
+    if (interval < quantum) interval = tidyAxis(quantum);
+  }
   let min = tidyAxis(Math.floor(lo / interval) * interval);
   let max = tidyAxis(Math.ceil(hi / interval) * interval);
+  if (floorZero && min < 0) min = 0;
   if (!(max > min)) max = tidyAxis(min + interval);
   if (min >= dataMin) min = tidyAxis(min - interval);
+  if (floorZero && min < 0) min = 0;
   if (max <= dataMax) max = tidyAxis(max + interval);
-  if (dataMin === 0 && dataMax === 0 && !(min < 0 && max > 0)) {
-    min = -1;
-    max = 1;
-    interval = 1;
+  let bounds = distinctPlainBounds(
+    { min, max, interval },
+    Math.min(lo, min),
+    Math.max(hi, max),
+    floorZero
+  );
+  if (nonNegative) bounds = withoutNegativeTicks(bounds);
+  if (nonNegative && dataMin <= 1e-12 && bounds.min >= -1e-12) {
+    bounds = withoutNegativeTicks({ ...bounds, min: tidyAxis(-bounds.interval * 0.8) });
   }
-  return { min, max, interval };
+  return bounds;
+};
+
+/**
+ * 一张折线实际用的纵轴。
+ * 重点关注、以及显式给出 axisFloor 的全 0 / 近 0 图，走同一套留白。
+ * 峰值已经高于 floor、或序列有真实幅度时，保持从 0 起的原轴。
+ */
+export const layoutValueAxis = ({
+  samples,
+  unit = 'none',
+  padValueAxis = false,
+  numericAxis = false,
+  pinAxisZero = false,
+  axisFloor,
+  markZeroCount = false,
+  useSparse = true
+}: {
+  samples: number[];
+  unit?: MetricUnit;
+  padValueAxis?: boolean;
+  numericAxis?: boolean;
+  pinAxisZero?: boolean;
+  axisFloor?: number;
+  markZeroCount?: boolean;
+  useSparse?: boolean;
+}): AxisBounds | null => {
+  if (padValueAxis) return focusPaddedAxisBounds(samples, unit);
+  if (numericAxis && unit === 'percent') {
+    const peak = samples.reduce((max, value) => Math.max(max, value), 0);
+    if (samples.every((value) => value <= 100 + 1e-9) && peak >= 90) {
+      return { min: 0, max: 100, interval: 50 };
+    }
+  }
+  if (numericAxis && INTEGER_COUNT_UNITS.has(unit) && !markZeroCount) {
+    return nonNegativeCountBounds(samples);
+  }
+  const sparse = useSparse ? readableAxisBounds(samples, unit, pinAxisZero) : null;
+  if (samples.length && samples.every((value) => value >= -1e-9)
+    && unit !== 'percent' && unit !== 'percentunit' && !markZeroCount) {
+    const peak = samples.reduce((max, value) => Math.max(max, value), 0);
+    const floorAsked = typeof axisFloor === 'number' && axisFloor > 0;
+    const withinFloor = !floorAsked || peak <= axisFloor + 1e-9;
+    if ((numericAxis || floorAsked) && withinFloor && sparse && seriesSitsOnAxisFloor(samples, sparse.min, sparse.max)) {
+      const headroom = floorAsked ? Math.max(axisFloor, 1e-6) : Math.max(sparse.max, 1);
+      return flatDomainBounds(headroom, unit);
+    }
+  }
+  return sparse;
 };
 
 
@@ -560,6 +752,7 @@ export default function ThinTimeSeries({
   formatReading,
   axisNumbersOnly = false,
   padValueAxis = false,
+  axisFloor,
   plotHeight,
   floorStrokeLiftPx,
   stackId,
@@ -649,10 +842,16 @@ export default function ThinTimeSeries({
     const flatAxis = hideFlatAxisLabels && keys.length === 1 && isFlatSeries(plotted, keys[0]);
     const rateAxis = isRateUnit(unit);
     const useSparse = !padValueAxis && !flatAxis && (!focusAxis || rateAxis);
-    const layoutOf = (samples: number[], axisUnit: MetricUnit) => {
-      if (padValueAxis) return focusPaddedAxisBounds(samples);
-      return useSparse ? readableAxisBounds(samples, axisUnit, pinAxisZero) : null;
-    };
+    const layoutOf = (samples: number[], axisUnit: MetricUnit) => layoutValueAxis({
+      samples,
+      unit: axisUnit,
+      padValueAxis,
+      numericAxis,
+      pinAxisZero,
+      axisFloor,
+      markZeroCount,
+      useSparse
+    });
     const labeledAxis = !flatAxis && !focusAxis;
     const resolvedBounds = resolveValueBounds
       ? resolveValueBounds(keys.flatMap((key) => seriesAxisValues(plotted, key)))
@@ -687,12 +886,15 @@ export default function ThinTimeSeries({
           fontSize: 10,
           margin: focusAxis?.labelMargin ?? 8,
           hideOverlap: true,
-          showMinLabel: true,
+          showMinLabel: !(bounds && bounds.min < -1e-8 && samples.every((value) => value >= -1e-9)),
           showMaxLabel: true,
           overflow: 'none' as const,
           color,
           show: !flatAxis,
           formatter: (value: number) => {
+            if (bounds && bounds.min < -1e-8 && samples.every((sample) => sample >= -1e-9) && Number(value) < -1e-8) {
+              return '';
+            }
             if (axisNumbersOnly) return formatPlainTick(Number(value));
             if (formatReading) return sanitizeTickLabel(formatReading(Number(value)));
             if (focusAxis) return sanitizeTickLabel(focusAxis.formatTick(Number(value)));
@@ -805,12 +1007,13 @@ export default function ThinTimeSeries({
         const samples = seriesAxisValues(plotted, key);
         const extent = splitAxes ? extentOf(samples, unitAt(index)) : sharedExtent;
         const liftPx = floorStrokeLiftPx && floorStrokeLiftPx > 0 ? floorStrokeLiftPx : 0;
+        const domainLifted = Boolean(extent && extent.min < -1e-6);
         const flatZero = samples.length > 0 && samples.every((value) => value === 0);
         const chartAllZero = keys.every((item) => {
           const itemSamples = seriesAxisValues(plotted, item);
           return itemSamples.length > 0 && itemSamples.every((value) => value === 0);
         });
-        if (liftPx > 0 && flatZero && (!stackId || chartAllZero)) {
+        if (liftPx > 0 && flatZero && !domainLifted && (!stackId || chartAllZero)) {
           return flatZeroStrokeSeries({
             name: legends[index]?.title || legends[index]?.label || key,
             color,
@@ -885,7 +1088,7 @@ export default function ThinTimeSeries({
         };
       })
     };
-  }, [areaOpacity, axisColor, axisNumbersOnly, chartWindow, floorStrokeLiftPx, formatReading, hideFlatAxisLabels, keepLegend, keepSeriesColor, keys, legendKey, markZeroCount, mutedColor, numericAxis, padValueAxis, panelColor, pinAxisZero, plotted, resolveValueBounds, seriesColors, splitAxes, stackId, suspend, textColor, unit, valueBounds?.min, valueBounds?.max]);
+  }, [areaOpacity, axisColor, axisFloor, axisNumbersOnly, chartWindow, floorStrokeLiftPx, formatReading, hideFlatAxisLabels, keepLegend, keepSeriesColor, keys, legendKey, markZeroCount, mutedColor, numericAxis, padValueAxis, panelColor, pinAxisZero, plotted, resolveValueBounds, seriesColors, splitAxes, stackId, suspend, textColor, unit, valueBounds?.min, valueBounds?.max]);
   const { containerRef } = useECharts(option);
   const drawnSeriesCount = keys.filter((key) => plotted.some((point) => {
     const value = point[key];
