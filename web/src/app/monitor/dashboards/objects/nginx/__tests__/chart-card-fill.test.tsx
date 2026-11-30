@@ -83,8 +83,8 @@ describe('nginx chart cards fill declared spans', () => {
     );
     expectSpanCardsFill(view, 4);
     expect(view.container.querySelector('[data-nginx-pie="连接构成"]')?.closest('[data-nginx-width="1/4"]')).toBeTruthy();
-    expect(view.container.querySelector('[data-nginx-chart="连接占比趋势"]')?.closest('[data-nginx-width="3/4"]')).toBeTruthy();
-    expect(view.container.querySelector('[data-nginx-chart="连接数"]')?.closest('[data-nginx-width="1/2"]')).toBeTruthy();
+    expect(view.container.querySelector('[data-nginx-chart="读取、写入与等待"]')?.closest('[data-nginx-width="3/4"]')).toBeTruthy();
+    expect(view.container.querySelector('[data-nginx-chart="连接接受与处理速率"]')?.closest('[data-nginx-width="1/2"]')).toBeTruthy();
     expect(view.container.querySelector('[data-nginx-chart="丢弃连接速率"]')?.closest('[data-nginx-width="1/2"]')).toBeTruthy();
   });
 
@@ -92,11 +92,12 @@ describe('nginx chart cards fill declared spans', () => {
     const view = render(
       <SitesPane model={model} phases={readyPhases()} emptyText="暂无数据" onRetry={() => undefined} onRetryFailed={() => undefined} />
     );
-    expectSpanCardsFill(view, 6);
+    expectSpanCardsFill(view, 7);
     expect(view.container.querySelector('[data-nginx-chart="状态码分布"]')?.closest('[data-nginx-width="3/4"]')).toBeTruthy();
     expect(view.container.querySelector('[data-nginx-pie="状态码构成"]')?.closest('[data-nginx-width="1/4"]')).toBeTruthy();
-    expect(view.container.querySelector('[data-nginx-chart="入站与出站流量"]')?.closest('[data-nginx-width="1/2"]')).toBeTruthy();
-    expect(view.container.querySelector('[data-nginx-chart="平均处理时间趋势"]')?.closest('[data-nginx-width="1/2"]')).toBeTruthy();
+    expect(view.container.querySelector('[data-nginx-chart="请求速率"]')?.closest('[data-nginx-width="1/3"]')).toBeTruthy();
+    expect(view.container.querySelector('[data-nginx-chart="入站与出站流量"]')?.closest('[data-nginx-width="1/3"]')).toBeTruthy();
+    expect(view.container.querySelector('[data-nginx-chart="平均处理时间趋势"]')?.closest('[data-nginx-width="1/3"]')).toBeTruthy();
     expect(view.container.querySelector('[data-nginx-chart="站点请求速率"]')?.closest('[data-nginx-width="1/2"]')).toBeTruthy();
     expect(view.container.querySelector('[data-nginx-rank="站点请求排行"]')?.closest('[data-nginx-width="1/2"]')).toBeTruthy();
   });

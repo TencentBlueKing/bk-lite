@@ -33,6 +33,7 @@ export function NginxCompositionCard({
   noun,
   headline,
   idleText,
+  shareOnly = false,
   phase,
   emptyText,
   emptyDetail,
@@ -45,6 +46,7 @@ export function NginxCompositionCard({
   noun: string;
   headline?: string;
   idleText?: string;
+  shareOnly?: boolean;
   phase: NginxQueryPhase;
   emptyText: string;
   emptyDetail?: string;
@@ -113,7 +115,9 @@ export function NginxCompositionCard({
                     <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: slice.part.color }} />
                     <span className="truncate">{slice.part.label}</span>
                   </span>
-                  <span className="shrink-0 tabular-nums">{formatCount(slice.value, noun)} · {formatDecimal(share)}%</span>
+                  <span className="shrink-0 tabular-nums" data-nginx-pie-legend="">
+                    {shareOnly ? `${formatDecimal(share)}%` : `${formatCount(slice.value, noun)} · ${formatDecimal(share)}%`}
+                  </span>
                 </li>
               );
             })}

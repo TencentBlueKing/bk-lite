@@ -147,12 +147,28 @@ describe('nginx spec v2.1 layout', () => {
     expect(requestTitle?.textContent).toContain('次/秒');
     expect(requestTitle?.querySelector('[data-nginx-unit]')).toBeTruthy();
     expect(requestTitle?.className).not.toContain('justify-between');
-    const requestChart = view.container.querySelector('[data-nginx-chart="请求速率"]');
+    expect(view.container.querySelector('#nginx-trends')).toBeNull();
+    expect(view.container.querySelector('[data-nginx-chart="请求速率"]')).toBeNull();
+    expect(view.container.querySelector('[data-nginx-chart="连接接受与处理速率"]')).toBeNull();
+
+    const sites = render(
+      <SitesPane model={vtsModel()} phases={readyPhases()} emptyText="暂无数据" onRetry={() => undefined} onRetryFailed={() => undefined} />
+    );
+    const requestChart = sites.container.querySelector('[data-nginx-chart="请求速率"]');
+    expect(requestChart?.closest('[data-nginx-width="1/3"]')).toBeTruthy();
     expect(requestChart?.querySelector('[data-nginx-unit]')?.textContent).toBe('(次/秒)');
     expect(requestChart?.querySelector('[data-nginx-legend-reading]')?.textContent).toContain('4');
     expect(requestChart?.querySelector('[data-nginx-side-list]')).toBeNull();
-    const acceptChart = view.container.querySelector('[data-nginx-chart="连接接受与处理速率"]');
+
+    const connections = render(
+      <ConnectionsPane model={vtsModel()} phases={readyPhases()} emptyText="暂无数据" onRetry={() => undefined} onRetryFailed={() => undefined} />
+    );
+    const acceptChart = connections.container.querySelector('[data-nginx-chart="连接接受与处理速率"]');
+    expect(acceptChart?.closest('[data-nginx-width="1/2"]')).toBeTruthy();
+    expect(acceptChart?.querySelector('[data-nginx-unit]')?.textContent).toBe('(次/秒)');
+    expect(acceptChart?.textContent).not.toContain('连接/秒');
     expect(acceptChart?.querySelectorAll('[data-nginx-legend-reading]')).toHaveLength(2);
+    expect(connections.container.querySelector('[data-nginx-chart="丢弃连接速率"] [data-nginx-unit]')?.textContent).toBe('(次/秒)');
   });
 
   it('shows 4xx, 5xx, and upstream 5xx as counts', () => {
@@ -211,19 +227,21 @@ describe('nginx spec v2.1 layout', () => {
     expect(view.container.querySelector('[data-nginx-tile="繁忙连接"]')).toBeNull();
     expect(view.container.querySelector('[data-nginx-tile="读取连接"]')).toBeNull();
     expect(view.container.querySelector('[data-nginx-tile="繁忙连接占比"]')).toBeNull();
-    expect(view.container.textContent).toContain('连接构成与占比');
+    expect(view.container.textContent).toContain('连接构成');
     expect(view.container.textContent).toContain('连接趋势');
     const pie = view.container.querySelector('[data-nginx-pie="连接构成"]');
     expect(pie?.getAttribute('data-nginx-chart-kind')).toBe('pie');
     expect(pie?.getAttribute('data-nginx-pie-layout')).toBe('stack');
     expect(pie?.closest('[data-nginx-width="1/4"]')).toBeTruthy();
-    expect(view.container.querySelector('[data-nginx-chart="连接占比趋势"]')?.closest('[data-nginx-width="3/4"]')).toBeTruthy();
+    expect(pie?.textContent).not.toContain('个');
+    expect(view.container.querySelector('[data-nginx-chart="读取、写入与等待"]')?.closest('[data-nginx-width="3/4"]')).toBeTruthy();
     expect(pie?.querySelector('[data-nginx-pie-shape]')).toBeTruthy();
     expect(view.container.querySelector('[data-nginx-share-bar]')).toBeNull();
-    expect(view.container.querySelector('[data-nginx-chart="连接数"][data-nginx-count-axis]')).toBeTruthy();
-    expect(view.container.querySelector('[data-nginx-chart="连接数"] [data-nginx-legend-reading]')).toBeNull();
-    expect(view.container.querySelector('[data-nginx-chart="连接数"] [data-nginx-side-list]')).toBeNull();
-    expect(view.container.querySelectorAll('[data-nginx-chart="连接占比趋势"] [data-nginx-legend-reading]')).toHaveLength(2);
+    expect(view.container.querySelector('[data-nginx-chart="连接数"]')).toBeNull();
+    expect(view.container.querySelector('[data-nginx-chart="连接占比趋势"]')).toBeNull();
+    expect(view.container.querySelector('[data-nginx-chart="读取、写入与等待"][data-nginx-count-axis]')).toBeTruthy();
+    expect(view.container.querySelector('[data-nginx-chart="读取、写入与等待"] [data-nginx-side-list]')).toBeNull();
+    expect(view.container.querySelectorAll('[data-nginx-chart="读取、写入与等待"] [data-nginx-legend-reading]')).toHaveLength(3);
     expect(view.container.querySelector('[data-nginx-chart="丢弃连接速率"] [data-nginx-legend-reading]')).toBeTruthy();
     expect(view.container.querySelector('[data-nginx-chart="丢弃连接速率"]')?.hasAttribute('data-nginx-count-axis')).toBe(false);
   });

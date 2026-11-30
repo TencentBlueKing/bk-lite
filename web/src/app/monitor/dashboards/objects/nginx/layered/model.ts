@@ -1,4 +1,5 @@
 import { CHART_COLORS } from '@/app/monitor/constants';
+import { nginxCollectionIntervalSeconds } from '../rate-window';
 import { NGINX_LINE } from './series-color';
 import type { ChartData } from '@/app/monitor/types';
 import {
@@ -433,7 +434,7 @@ const emptyModel = (kind: CollectionKind, label: string): NginxDashboardModel =>
   zoneTime: [],
   zoneTimeUnit: 'ms',
   byteScaleDiv: 1,
-  byteSuffix: '字节/秒',
+  byteSuffix: 'Bytes/s',
   zoneRows: [],
   zoneSummary: null,
   upstreamRequest: [],
@@ -448,16 +449,53 @@ const emptyModel = (kind: CollectionKind, label: string): NginxDashboardModel =>
   board: EMPTY_BOARD
 });
 
+const nearestPoint = (
+  points: readonly Point[],
+  time: number,
+  tolerance: number
+) => {
+  let best: Point | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  points.forEach((point) => {
+    const distance = Math.abs(point.time - time);
+    if (distance <= tolerance && distance < bestDistance) {
+      best = point;
+      bestDistance = distance;
+    }
+  });
+  return best;
+};
+
+/** 同一航班的趋势步长。时间戳差在半步以内才配成一对，差一整步的点保持断开。 */
+const alignStepSeconds = (
+  explicit: number | undefined,
+  intervalSeconds: number | undefined,
+  groups: ReadonlyArray<readonly Point[]>
+) => {
+  if (explicit != null && Number.isFinite(explicit) && explicit > 0) return explicit;
+  const deltas: number[] = [];
+  groups.forEach((points) => {
+    for (let index = 1; index < points.length; index += 1) {
+      const delta = points[index].time - points[index - 1].time;
+      if (delta >= 5) deltas.push(delta);
+    }
+  });
+  if (!deltas.length) return nginxCollectionIntervalSeconds(intervalSeconds);
+  deltas.sort((left, right) => left - right);
+  return deltas[Math.floor((deltas.length - 1) / 2)];
+};
+
 const alignBinary = (
   left: readonly Point[],
   right: readonly Point[],
+  stepSeconds: number,
   combine: (leftValue: number, rightValue: number) => number | null
 ) => {
-  const rightByTime = new Map(right.map((point) => [point.time, point.value]));
+  const tolerance = stepSeconds > 0 ? stepSeconds / 2 : 0;
   return left.flatMap((point) => {
-    const other = rightByTime.get(point.time);
+    const other = nearestPoint(right, point.time, tolerance);
     if (other == null) return [];
-    const value = combine(point.value, other);
+    const value = combine(point.value, other.value);
     if (value == null || !Number.isFinite(value)) return [];
     return [{ time: point.time, value }];
   });
@@ -556,15 +594,40 @@ const sortNullLast = (left: number | null, right: number | null) => {
   return (right as number) - (left as number);
 };
 
+export interface NginxVtsCache {
+  sites: boolean | null;
+  upstream: boolean | null;
+}
+
+export const EMPTY_NGINX_VTS_CACHE: NginxVtsCache = { sites: null, upstream: null };
+
+/** 探测成功才改写缓存。失败保留上一份，避免刷新时把已确认的签闪掉。 */
+export const rememberNginxVtsProbe = (
+  cache: NginxVtsCache,
+  key: string,
+  samples: readonly unknown[] | null,
+  failed: boolean
+): NginxVtsCache => {
+  if (failed || (key !== 'serverCap' && key !== 'upstreamCap')) return cache;
+  const present = (samples?.length ?? 0) > 0;
+  const field = key === 'serverCap' ? 'sites' : 'upstream';
+  if (cache[field] === present) return cache;
+  return { ...cache, [field]: present };
+};
+
 const vtsProbeEnabled = (
   samples: readonly InstantSample[] | undefined,
   phase: NginxQueryPhase | undefined,
-  override: boolean | undefined
+  override: boolean | undefined,
+  cached: boolean | null | undefined
 ) => {
   if (override != null) return override;
   if ((samples?.length ?? 0) > 0) return true;
-  // 探测还没成功回来时，失败不能当成「没有 VTS」。成功且样本为空才是 stub。
-  return samples == null && phase === 'error';
+  // 已经写出的空样本才是没有 VTS。样本还没回来时走缓存；没有缓存先出四个签。
+  if (samples != null) return false;
+  if (cached != null) return cached;
+  if (phase === 'ready') return false;
+  return true;
 };
 
 export const buildNginxDashboard = ({
@@ -574,7 +637,9 @@ export const buildNginxDashboard = ({
   data,
   sitesEnabled,
   upstreamEnabled,
-  capabilityPhases
+  capabilityPhases,
+  stepSeconds,
+  vtsCache
 }: {
   onboarded: boolean;
   nowSeconds: number;
@@ -583,6 +648,8 @@ export const buildNginxDashboard = ({
   sitesEnabled?: boolean;
   upstreamEnabled?: boolean;
   capabilityPhases?: Readonly<Record<string, NginxQueryPhase>>;
+  stepSeconds?: number;
+  vtsCache?: NginxVtsCache;
 }): NginxDashboardModel => {
   const limit = freshLimitSeconds(intervalSeconds);
   if (!onboarded) return emptyModel('not_onboarded', NOT_ONBOARDED);
@@ -634,14 +701,23 @@ export const buildNginxDashboard = ({
   const totalPoints = pointsOf(data.range.requestsTotal?.[0]);
   const totalNow = freshValue(latestPoint(totalPoints), requestStale);
 
-  const droppedPoints = alignBinary(acceptPoints, handledPoints, (accepts, handled) => Math.max(accepts - handled, 0));
-  const busyPoints = alignBinary(readingPoints, writingPoints, (reading, writing) => reading + writing)
+  const alignStep = alignStepSeconds(stepSeconds, intervalSeconds, [
+    acceptPoints,
+    handledPoints,
+    readingPoints,
+    writingPoints,
+    waitingPoints,
+    activePoints
+  ]);
+  const alignTolerance = alignStep > 0 ? alignStep / 2 : 0;
+  const droppedPoints = alignBinary(acceptPoints, handledPoints, alignStep, (accepts, handled) => Math.max(accepts - handled, 0));
+  const busyPoints = alignBinary(readingPoints, writingPoints, alignStep, (reading, writing) => reading + writing)
     .flatMap((sum) => {
-      const active = activePoints.find((point) => point.time === sum.time);
+      const active = nearestPoint(activePoints, sum.time, alignTolerance);
       if (!active || active.value === 0) return [];
       return [{ time: sum.time, value: (sum.value / active.value) * 100 }];
     });
-  const waitingRatioPoints = alignBinary(waitingPoints, activePoints, (waiting, active) => (
+  const waitingRatioPoints = alignBinary(waitingPoints, activePoints, alignStep, (waiting, active) => (
     active === 0 ? null : (waiting / active) * 100
   ));
 
@@ -658,8 +734,18 @@ export const buildNginxDashboard = ({
     value == null ? EMPTY_READING : formatCount(value as number, String(unit))
   ));
 
-  const sites = vtsProbeEnabled(data.instant.serverCap, capabilityPhases?.serverCap, sitesEnabled);
-  const upstream = vtsProbeEnabled(data.instant.upstreamCap, capabilityPhases?.upstreamCap, upstreamEnabled);
+  const sites = vtsProbeEnabled(
+    data.instant.serverCap,
+    capabilityPhases?.serverCap,
+    sitesEnabled,
+    vtsCache?.sites
+  );
+  const upstream = vtsProbeEnabled(
+    data.instant.upstreamCap,
+    capabilityPhases?.upstreamCap,
+    upstreamEnabled,
+    vtsCache?.upstream
+  );
   const showFilter = (data.instant.filterCap?.length ?? 0) > 0;
 
   const zoneFresh = (metric: string, zone: string) => !namedFresh(
@@ -1262,10 +1348,10 @@ export const buildNginxDashboard = ({
       tone: kind === 'success' ? 'var(--color-success)' : undefined
     },
     request: requestNow == null ? EMPTY_READING : formatPerSecond(requestNow, '次'),
-    accepts: acceptNow == null ? EMPTY_READING : formatPerSecond(acceptNow, '连接'),
-    handledRate: handledNow == null ? EMPTY_READING : formatPerSecond(handledNow, '连接'),
+    accepts: acceptNow == null ? EMPTY_READING : formatPerSecond(acceptNow, '次'),
+    handledRate: handledNow == null ? EMPTY_READING : formatPerSecond(handledNow, '次'),
     active: activeNow == null ? EMPTY_READING : formatCount(activeNow, '个'),
-    dropped: droppedNow == null ? EMPTY_READING : formatPerSecond(droppedNow, '连接'),
+    dropped: droppedNow == null ? EMPTY_READING : formatPerSecond(droppedNow, '次'),
     handled: formatPercent(handledShare),
     busy: formatPercent(busyNow),
     waiting: formatPercent(waitingShare),
@@ -1294,7 +1380,7 @@ export const buildNginxDashboard = ({
       requestTab: sites ? 'sites' : null,
       connectionValue: busyNow == null ? EMPTY_READING : formatPercent(busyNow),
       connectionDetail: waitingShare == null ? '等待占比暂无数据' : `等待占比 ${formatPercent(waitingShare)}`,
-      dropValue: droppedNow == null ? EMPTY_READING : formatPerSecond(droppedNow, '连接'),
+      dropValue: droppedNow == null ? EMPTY_READING : formatPerSecond(droppedNow, '次'),
       dropDetail: handledShare == null ? '完成率暂无数据' : `完成率 ${formatPercent(handledShare)}`,
       fourthTitle,
       fourthValue,

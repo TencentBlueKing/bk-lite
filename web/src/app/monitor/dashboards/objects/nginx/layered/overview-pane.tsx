@@ -14,8 +14,19 @@ import { NGINX_LINE } from './series-color';
 
 export type NginxTabKey = 'overview' | 'connections' | 'sites' | 'upstream';
 
+export const nginxProTabs = (
+  flags: { sites: boolean; upstream: boolean }
+): Array<{ key: NginxTabKey; label: string }> => {
+  const tabs: Array<{ key: NginxTabKey; label: string }> = [
+    { key: 'overview', label: '概览' },
+    { key: 'connections', label: '连接' }
+  ];
+  if (flags.sites) tabs.push({ key: 'sites', label: '请求与站点' });
+  if (flags.upstream) tabs.push({ key: 'upstream', label: '上游' });
+  return tabs;
+};
+
 const rateText = (value: number) => formatPerSecond(value, '次');
-const connText = (value: number) => formatPerSecond(value, '连接');
 const countText = (value: number) => formatCount(value, '次');
 
 const lineOf = (
@@ -103,6 +114,9 @@ export default function OverviewPane({
     ? board.activeSub
     : board.focusThirdSub;
   const alertFigure = alertCount == null ? '--' : String(alertCount);
+  const requestTrend = model.tabs.sites
+    ? { tab: 'sites' as const, anchor: 'nginx-request-trend' }
+    : { tab: 'overview' as const, anchor: 'nginx-request-trend' };
   const thirdJumps = board.focusThirdTab === 'connections'
     ? [{ label: '查看连接', onOpen: () => onOpen('connections', 'nginx-conn-mix') }]
     : [
@@ -221,17 +235,17 @@ export default function OverviewPane({
               emptyText={emptyText}
               emptyDetail={board.requestSub}
               onRetry={() => onRetry(NGINX_CARD_QUERIES.request)}
-              jumps={[{ label: '查看趋势', onOpen: () => onOpen('overview', 'nginx-request-trend') }]}
-              onOpen={() => onOpen('overview', 'nginx-request-trend')}
+              jumps={[{ label: '查看趋势', onOpen: () => onOpen(requestTrend.tab, requestTrend.anchor) }]}
+              onOpen={() => onOpen(requestTrend.tab, requestTrend.anchor)}
             />
           <NginxFocusTile
               label="丢弃连接速率"
               hint={NGINX_HINTS.connectionLoss}
-              unit="连接/秒"
+              unit="次/秒"
               figure={board.droppedFigure}
               sub={dropFocusSub}
               series={dropSeries}
-              formatReading={connText}
+              formatReading={rateText}
               tone={board.droppedFigure !== '暂无数据' && Number(board.droppedFigure) > 0 ? 'var(--color-fail)' : undefined}
               phase={acceptPhase}
               emptyText={emptyText}
@@ -259,46 +273,32 @@ export default function OverviewPane({
             />
         </div>
       </ProSection>
-      <ProSection id="nginx-trends" title="趋势">
-        <div className="grid grid-cols-1 gap-4 min-[1100px]:grid-cols-2">
-          <div data-nginx-width="1/2">
-            <NginxChartCard
-              anchor="nginx-request-trend"
-              title="请求速率"
-              hint={NGINX_HINTS.request}
-              unit="次/秒"
-              items={[{
-                id: 'requests',
-                label: '请求速率',
-                color: NGINX_LINE.request,
-                points: model.requestPoints,
-                reading: ''
-              }]}
-              floor={1}
-              formatReading={rateText}
-              phase={requestPhase}
-              emptyText={emptyText}
-              onRetry={() => onRetry(NGINX_CARD_QUERIES.request)}
-            />
+      {model.tabs.sites ? null : (
+        <ProSection id="nginx-trends" title="趋势">
+          <div className="grid grid-cols-1 gap-4">
+            <div className="w-full min-w-0" data-nginx-width="1/1">
+              <NginxChartCard
+                anchor="nginx-request-trend"
+                title="请求速率"
+                hint={NGINX_HINTS.request}
+                unit="次/秒"
+                items={[{
+                  id: 'requests',
+                  label: '请求速率',
+                  color: NGINX_LINE.request,
+                  points: model.requestPoints,
+                  reading: ''
+                }]}
+                floor={1}
+                formatReading={rateText}
+                phase={requestPhase}
+                emptyText={emptyText}
+                onRetry={() => onRetry(NGINX_CARD_QUERIES.request)}
+              />
+            </div>
           </div>
-          <div data-nginx-width="1/2">
-            <NginxChartCard
-              title="连接接受与处理速率"
-              hint={NGINX_HINTS.acceptHandled}
-              unit="连接/秒"
-              items={[
-                { id: 'accepts', label: '接受速率', color: NGINX_LINE.accept, points: model.acceptPoints, reading: '' },
-                { id: 'handled', label: '处理速率', color: NGINX_LINE.handled, points: model.handledPoints, reading: '' }
-              ]}
-              floor={1}
-              formatReading={connText}
-              phase={acceptPhase}
-              emptyText={emptyText}
-              onRetry={() => onRetry(NGINX_CARD_QUERIES.accept)}
-            />
-          </div>
-        </div>
-      </ProSection>
+        </ProSection>
+      )}
     </div>
   );
 }

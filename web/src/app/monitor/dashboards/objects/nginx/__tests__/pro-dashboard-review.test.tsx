@@ -137,7 +137,7 @@ describe('vts probe failure', () => {
       onboarded: true,
       nowSeconds: now,
       data: { range: {}, instant: {} },
-      capabilityPhases: { serverCap: 'error' }
+      capabilityPhases: { serverCap: 'error', upstreamCap: 'ready' }
     });
     const phases: Record<string, NginxQueryPhase> = Object.fromEntries(
       focusCardQueries(model.board.focusThirdTab).map((key) => [key, 'ready' as const])
@@ -301,7 +301,7 @@ describe('site table processing time', () => {
 
     cleanup();
     const small = timeCells(200, 400);
-    expect(small.detail).toContain('200 ms');
-    expect(small.total).toContain('400 ms');
+    expect(small.detail).toContain('200 毫秒');
+    expect(small.total).toContain('400 毫秒');
   });
 });
