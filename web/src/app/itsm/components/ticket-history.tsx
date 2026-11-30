@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Button, Input, Popconfirm, Radio, Tag, Timeline } from 'antd';
+import { Alert, Button, Input, Popconfirm, Radio, Tag, Timeline } from 'antd';
 import { ItsmModal } from './interaction-surfaces';
 import { LoadingOutlined, UserOutlined } from '@ant-design/icons';
 import { NODE_PALETTE, runningNodeLabel } from '../constants/node-catalog';
@@ -24,10 +24,13 @@ function ExecutionReview({ item, onClose, onSubmit }: {
   const [outcome, setOutcome] = useState<AutoExecutionReview['outcome']>();
   const [note, setNote] = useState('');
   const [rawValue, setRawValue] = useState('');
+  const failedRows = item.job_template ? (item.job_records || []).filter(record => ['failed', 'timeout', 'cancelled'].includes(record.status || '')) : [];
+  const [row, setRow] = useState<number | undefined>(failedRows[0]?.row);
   const needsResult = outcome === 'executed' && !!item.result_field;
   const submit = async () => {
-    if (!item.execution_id || !item.review_token || !outcome || !note.trim()) return;
+    if (!item.execution_id || !item.review_token || !outcome || !note.trim() || (item.job_template && !row)) return;
     const review: AutoExecutionReview = { review_token: item.review_token, outcome, note: note.trim() };
+    if (item.job_template) review.row = row;
     if (needsResult) {
       try { review.result_value = JSON.parse(rawValue); }
       catch { throw new Error('返回值须为有效 JSON，文本请使用双引号。'); }
@@ -36,13 +39,17 @@ function ExecutionReview({ item, onClose, onSubmit }: {
     onClose();
   };
   return <ItsmModal open title={`核对「${item.name}」`} onCancel={onClose} onOk={submit} okText="确认核对"
-    formValue={{ outcome, note, rawValue }} okButtonProps={{ disabled: !outcome || !note.trim() || (needsResult && !rawValue.trim()) }}>
+    formValue={{ outcome, note, rawValue, row }} okButtonProps={{ disabled: !outcome || !note.trim() || (item.job_template && !row) || (needsResult && !rawValue.trim()) }}>
     <div className="flex flex-col gap-3">
-      <div>请根据下游系统记录核对作业 {item.job_id} 的执行结果。</div>
+      <div>{item.job_template ? '请核对选中项的作业记录。已成功的项不会重新执行。' : `请根据下游系统记录核对作业 ${item.job_id} 的执行结果。`}</div>
+      {item.job_template && <Radio.Group aria-label="待核对作业项" value={row} onChange={event => setRow(event.target.value)}>
+        <div className="flex flex-col gap-2">{failedRows.map(record => <Radio key={record.row} value={record.row}>第 {record.row} 项 · 作业 #{record.job_id}</Radio>)}</div>
+      </Radio.Group>}
       <Radio.Group value={outcome} onChange={event => setOutcome(event.target.value)}>
-        <Radio value="executed">已执行成功，仅推进流程</Radio>
-        <Radio value="not_executed">确认未执行，重新执行动作</Radio>
+        <Radio value="executed">{item.job_template ? '已执行成功，仅继续此项' : '已执行成功，仅推进流程'}</Radio>
+        <Radio value="not_executed">{item.job_template ? '确认未执行，仅重新执行此项' : '确认未执行，重新执行动作'}</Radio>
       </Radio.Group>
+      {item.job_template && outcome === 'not_executed' && <Alert type="warning" showIcon message="请先核对目标系统和原作业记录，确认该项没有产生外部效果。" />}
       <label>核对依据<Input.TextArea aria-label="核对依据" placeholder="例如下游流水号、日志时间及核对结果" maxLength={2000} value={note} onChange={e => setNote(e.target.value)} /></label>
       {needsResult && <label>返回值（回填到 {item.result_field}）<Input.TextArea aria-label="已核实的返回值" placeholder='输入返回值的 JSON，例如 "REQ-42" 或 42' value={rawValue} onChange={e => setRawValue(e.target.value)} /></label>}
     </div>
