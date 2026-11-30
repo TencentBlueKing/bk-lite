@@ -140,7 +140,7 @@ describe('nginx spec v2.1 layout', () => {
     expect(view.container.querySelector('[data-nginx-events]')).toBeTruthy();
     expect(view.container.querySelectorAll('[data-nginx-tile] [data-nginx-spark]')).toHaveLength(0);
     expect(view.container.querySelectorAll('[data-nginx-focus][data-nginx-focus-layout="split"]')).toHaveLength(3);
-    expect(view.container.querySelector('[data-nginx-focus="是否在丢连接"]')?.textContent).not.toContain('完成率');
+    expect(view.container.querySelector('[data-nginx-focus="丢弃连接速率"]')?.textContent).not.toContain('完成率');
     expect(view.container.querySelectorAll('[data-nginx-focus] [data-nginx-spark]')).toHaveLength(3);
     expect(view.container.querySelector('[data-nginx-tile="丢弃连接"]')?.textContent).toContain('2');
     const requestTitle = view.container.querySelector('[data-nginx-tile="请求速率"] [data-nginx-title]');
@@ -263,6 +263,14 @@ describe('nginx spec v2.1 layout', () => {
     expect(NGINX_HINTS.busy.body).toBe('正在读取或写入的连接数，即读取连接加写入连接。');
     expect(NGINX_HINTS.siteUpstream.body).toBe('5xx 次数：所选时间范围内的服务端错误响应次数。\n已下线成员：被标记为下线的上游服务器数量。');
     expect(NGINX_HINTS.request.body).not.toContain('(每秒)');
+    expect(NGINX_HINTS.requestJump).toEqual({
+      lead: '请求速率变化',
+      body: '当前请求速率，与所选时间范围内平均水平相比的升降幅度。'
+    });
+    expect(NGINX_HINTS.connectionLoss).toEqual({
+      lead: '丢弃连接速率',
+      body: '已接受、但未能进入处理就被关闭的连接，按每秒计。正常为 0。\n连接处理完成率：处理完成的连接 ÷ 接受的连接 × 100%。'
+    });
   });
 });
 

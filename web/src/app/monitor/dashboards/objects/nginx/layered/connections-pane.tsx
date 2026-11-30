@@ -87,7 +87,6 @@ export default function ConnectionsPane({
               unit="个"
               items={model.connSeries}
               floor={1}
-              kind="step"
               countAxis
               formatReading={(value) => formatCount(value, '个')}
               phase={gaugePhase}
