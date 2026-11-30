@@ -73,13 +73,14 @@ export default function SitesPane({
   const [filterDesc, setFilterDesc] = useState(true);
   const [zone, setZone] = useState<string | null>(null);
   const board = model.board;
+  const requestPhase = phaseOf(NGINX_CARD_QUERIES.request, phases);
   const statusPhase = phaseOf(NGINX_CARD_QUERIES.sitesStatus, phases);
   const trafficPhase = phaseOf(NGINX_CARD_QUERIES.sitesTraffic, phases);
   const timePhase = phaseOf(NGINX_CARD_QUERIES.sitesTime, phases);
   const rankPhase = phaseOf(NGINX_CARD_QUERIES.sitesRank, phases);
   const tablePhase = phaseOf(NGINX_CARD_QUERIES.sitesTable, phases);
   const filterPhase = phaseOf(NGINX_CARD_QUERIES.filterTable, phases);
-  const cardPhases = [statusPhase, statusPhase, trafficPhase, timePhase, rankPhase, rankPhase, tablePhase];
+  const cardPhases = [statusPhase, statusPhase, requestPhase, trafficPhase, timePhase, rankPhase, rankPhase, tablePhase];
   if (model.showFilter) cardPhases.push(filterPhase);
   const failures = cardPhases.filter((item) => item === 'error').length;
   const rows = useMemo(() => [...model.zoneRows].sort((left, right) => {
@@ -250,7 +251,27 @@ export default function SitesPane({
       </ProSection>
       <ProSection id="nginx-traffic-section" title="流量与处理">
         <div className="grid grid-cols-1 gap-4 min-[1100px]:grid-cols-12">
-          <div className={NGINX_SPAN.half} data-nginx-width="1/2">
+          <div className={NGINX_SPAN.third} data-nginx-width="1/3">
+            <NginxChartCard
+              anchor="nginx-request-trend"
+              title="请求速率"
+              hint={NGINX_HINTS.request}
+              unit="次/秒"
+              items={model.requestPoints.length ? [{
+                id: 'requests',
+                label: '请求速率',
+                color: NGINX_LINE.request,
+                points: model.requestPoints,
+                reading: ''
+              }] : []}
+              floor={1}
+              formatReading={(value) => formatPerSecond(value, '次')}
+              phase={requestPhase}
+              emptyText={emptyText}
+              onRetry={() => onRetry(NGINX_CARD_QUERIES.request)}
+            />
+          </div>
+          <div className={NGINX_SPAN.third} data-nginx-width="1/3">
             <NginxChartCard
               title="入站与出站流量"
               hint={NGINX_HINTS.bytes}
@@ -263,7 +284,7 @@ export default function SitesPane({
               onRetry={() => onRetry(NGINX_CARD_QUERIES.sitesTraffic)}
             />
           </div>
-          <div className={NGINX_SPAN.half} data-nginx-width="1/2">
+          <div className={NGINX_SPAN.third} data-nginx-width="1/3">
             <NginxChartCard
               title="平均处理时间趋势"
               hint={NGINX_HINTS.avgTime}

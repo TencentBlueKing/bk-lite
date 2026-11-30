@@ -131,13 +131,15 @@ describe('nginx v2.3 connection lines and focus jumps', () => {
     const connections = render(
       <ConnectionsPane model={model} phases={readyPhases()} emptyText="暂无数据" onRetry={() => undefined} onRetryFailed={() => undefined} />
     );
-    ['连接占比趋势', '连接数', '丢弃连接速率'].forEach((title) => {
+    ['读取、写入与等待', '连接接受与处理速率', '丢弃连接速率'].forEach((title) => {
       const card = connections.container.querySelector(`[data-nginx-chart="${title}"]`);
       expect(card?.getAttribute('data-nginx-line-skin')).toBe('shared');
       expect(card?.getAttribute('data-nginx-line-area')).toBe(String(NGINX_LINE_AREA));
       expect(card?.querySelector('[data-nginx-plot]')).toBeNull();
     });
-    expect(connections.container.querySelector('[data-nginx-chart="连接数"] [data-nginx-legend-reading]')).toBeNull();
+    expect(connections.container.querySelectorAll('[data-nginx-chart="读取、写入与等待"] [data-nginx-legend-reading]')).toHaveLength(3);
+    expect(connections.container.querySelector('[data-nginx-chart="连接占比趋势"]')).toBeNull();
+    expect(connections.container.querySelector('[data-nginx-chart="连接数"]')).toBeNull();
     cleanup();
 
     const sites = render(
@@ -204,11 +206,14 @@ describe('nginx v2.3 connection lines and focus jumps', () => {
         onRetryAlerts={() => undefined}
       />
     );
+    expect(vts.container.querySelector('#nginx-trends')).toBeNull();
     expect(vts.container.querySelector('[data-nginx-focus="站点与上游异常"]')).toBeTruthy();
     expect(jumpLabels(vts.container, '站点与上游异常')).toEqual(['查看站点', '查看上游']);
+    vts.container.querySelector<HTMLButtonElement>('[data-nginx-jump="查看趋势"]')?.click();
     vts.container.querySelector<HTMLButtonElement>('[data-nginx-jump="查看站点"]')?.click();
     vts.container.querySelector<HTMLButtonElement>('[data-nginx-jump="查看上游"]')?.click();
     expect(vtsOpened).toEqual([
+      ['sites', 'nginx-request-trend'],
       ['sites', 'nginx-status-section'],
       ['upstream', 'nginx-upstream-members-section']
     ]);

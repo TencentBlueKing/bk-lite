@@ -32,7 +32,7 @@ export const formatDurationValue = (ms: number, unit: DurationUnit) => {
 export const formatDuration = (ms: number, unit: DurationUnit) => {
   const value = formatDurationValue(ms, unit);
   if (value === EMPTY_READING) return value;
-  const suffix = unit === 'ms' ? 'ms' : unit === 's' ? '秒' : '分钟';
+  const suffix = durationUnitLabel(unit);
   return `${value} ${suffix}`;
 };
 
@@ -60,11 +60,12 @@ export const formatPercent = (ratio: number | null) => {
   return `${(ratio * 100).toFixed(1)}%`;
 };
 
+/** 与主机 / MySQL / Redis 的 byteps 刻度同一套，不另造「字节/秒」。 */
 const BYTE_SCALES = [
-  { div: 1, suffix: '字节/秒' },
-  { div: 1024, suffix: 'KiB/秒' },
-  { div: 1024 ** 2, suffix: 'MiB/秒' },
-  { div: 1024 ** 3, suffix: 'GiB/秒' }
+  { div: 1, suffix: 'Bytes/s' },
+  { div: 1024, suffix: 'KiB/s' },
+  { div: 1024 ** 2, suffix: 'MiB/s' },
+  { div: 1024 ** 3, suffix: 'GiB/s' }
 ] as const;
 
 export const byteScale = (peak: number) => {
@@ -90,7 +91,7 @@ export const formatBytes = (value: number) => {
   const scaled = value / scale.div;
   const abs = Math.abs(scaled);
   const digits = abs >= 100 || scaled === 0 ? 0 : abs >= 10 ? 1 : 2;
-  return `${trimNumber(scaled, digits)} ${scale.suffix.replace('/秒', '')}`;
+  return `${trimNumber(scaled, digits)} ${scale.suffix.replace(/\/s$/, '')}`;
 };
 
 /** 上游耗时只在毫秒和秒之间换算。 */

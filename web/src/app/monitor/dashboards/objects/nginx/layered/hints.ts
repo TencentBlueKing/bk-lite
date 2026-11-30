@@ -62,7 +62,11 @@ export const NGINX_HINTS = {
   },
   composition: {
     lead: '连接构成',
-    body: '当前活跃连接中读取、写入、等待三类各有多少、各占多少。'
+    body: '当前活跃连接中读取、写入、等待三类各占多少。'
+  },
+  stateCounts: {
+    lead: '读取、写入与等待',
+    body: '正在读取请求、正在返回响应、空闲等待的连接数随时间的变化。'
   },
   ratioTrend: {
     lead: '连接占比趋势',

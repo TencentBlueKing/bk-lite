@@ -6,8 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import useMonitorApi from '@/app/monitor/api';
 import useViewApi from '@/app/monitor/api/view';
 import type { TimeValuesProps } from '@/app/monitor/types';
-import { buildSearchParams } from '../../../shared/utils';
-import { nginxCollectionIntervalSeconds } from '../rate-window';
+import { freezeNginxFlightWindow, nginxQueryParamsForFlight, type NginxFlightWindow } from './flight-window';
 import { selectProChartWindow } from '../../../shared/utils/pro-chart-window';
 import { type NginxQueryPhase } from './query-phase';
 import {
@@ -27,8 +26,15 @@ import { ProTimeWindowProvider } from '../../host/layered/pro-time-window';
 import layered from '../../host/layered/layered.module.scss';
 import { NGINX_PRO_QUERIES } from '../queries';
 import ConnectionsPane from './connections-pane';
-import { buildNginxDashboard, type NginxQueryResult } from './model';
-import OverviewPane, { type NginxTabKey } from './overview-pane';
+import {
+  buildNginxDashboard,
+  EMPTY_NGINX_VTS_CACHE,
+  rememberNginxVtsProbe,
+  readInstantSamples,
+  type NginxQueryResult,
+  type NginxVtsCache
+} from './model';
+import OverviewPane, { nginxProTabs, type NginxTabKey } from './overview-pane';
 import SitesPane from './sites-pane';
 import UpstreamPane from './upstream-pane';
 
@@ -79,8 +85,11 @@ export default function NginxProLayout({
   const [alertRefreshKey, setAlertRefreshKey] = useState(0);
   const [focusAlertId, setFocusAlertId] = useState('');
   const [seenInstance, setSeenInstance] = useState(instanceId);
+  const [vtsCache, setVtsCache] = useState<NginxVtsCache>(EMPTY_NGINX_VTS_CACHE);
+  const [flightStep, setFlightStep] = useState<number | undefined>(undefined);
   const flightRef = useRef(0);
   const settledFlightRef = useRef(0);
+  const flightWindowRef = useRef<NginxFlightWindow | null>(null);
   const armedRef = useRef(new Set<string>());
   const keyGenRef = useRef<Record<string, number>>({});
   const abortRef = useRef<AbortController | null>(null);
@@ -88,12 +97,15 @@ export default function NginxProLayout({
     setSeenInstance(instanceId);
     setBundle(EMPTY_RESULT);
     setPhases({});
+    setVtsCache(EMPTY_NGINX_VTS_CACHE);
+    setFlightStep(undefined);
     setAlertCount(null);
     setAlertEvents([]);
     setFocusAlertId('');
     setTab('overview');
     flightRef.current = 0;
     settledFlightRef.current = 0;
+    flightWindowRef.current = null;
     armedRef.current = new Set();
     keyGenRef.current = {};
     abortRef.current?.abort();
@@ -122,12 +134,20 @@ export default function NginxProLayout({
       flightRef.current += 1;
       settledFlightRef.current = 0;
       armedRef.current = new Set();
+      flightWindowRef.current = freezeNginxFlightWindow(timeValuesRef.current, intervalSeconds);
+      setFlightStep(flightWindowRef.current.stepSeconds);
       setBundle(EMPTY_RESULT);
     } else if (!abortRef.current) {
       abortRef.current = new AbortController();
     }
-    const ticket = flightRef.current;
+    if (!flightWindowRef.current) {
+      flightWindowRef.current = freezeNginxFlightWindow(timeValuesRef.current, intervalSeconds);
+      setFlightStep(flightWindowRef.current.stepSeconds);
+    }
+    const flightWindow = flightWindowRef.current;
     const controller = abortRef.current;
+    if (!flightWindow || !controller) return undefined;
+    const ticket = flightRef.current;
     const signal = controller.signal;
     const generations = new Map<string, number>();
     specs.forEach((spec) => {
@@ -144,21 +164,8 @@ export default function NginxProLayout({
       return next;
     });
     const context = { monitorObjectId, instanceId };
-    const currentTime = timeValuesRef.current;
-    const interval = nginxCollectionIntervalSeconds(intervalSeconds);
     void runNginxQueriesProgressively(specs, signal, (spec) => {
-      const params = buildSearchParams(
-        spec.query,
-        'none',
-        [],
-        [],
-        currentTime,
-        undefined,
-        false,
-        interval,
-        context,
-        interval
-      );
+      const params = nginxQueryParamsForFlight(spec.query, flightWindow, context, intervalSeconds);
       return spec.instant ? getInstanceInstantQuery(params) : getInstanceQuery(params);
     }, (spec, result, failed) => {
       if (!shouldApplyNginxQuery({
@@ -168,6 +175,12 @@ export default function NginxProLayout({
         scheduledGeneration: generations.get(spec.key) ?? -1,
         aborted: signal.aborted
       })) return;
+      setVtsCache((cache) => rememberNginxVtsProbe(
+        cache,
+        spec.key,
+        failed ? null : readInstantSamples(result),
+        failed
+      ));
       setBundle((current) => writeNginxQueryResult(current, spec, result, failed));
       setPhases((current) => {
         const next = { ...current, [spec.key]: nginxQueryOutcomePhase(failed, result) };
@@ -199,8 +212,10 @@ export default function NginxProLayout({
     nowSeconds,
     intervalSeconds,
     data: bundle,
-    capabilityPhases: phases
-  }), [bundle, instanceId, instanceLoading, intervalSeconds, nowSeconds, phases]);
+    capabilityPhases: phases,
+    stepSeconds: flightStep,
+    vtsCache
+  }), [bundle, flightStep, instanceId, instanceLoading, intervalSeconds, nowSeconds, phases, vtsCache]);
 
   useEffect(() => {
     if (tab === 'sites' && !model.tabs.sites) setTab('overview');
@@ -261,12 +276,7 @@ export default function NginxProLayout({
   };
 
   const emptyText = model.collection.kind === 'not_onboarded' ? '尚未接入采集' : '暂无数据';
-  const tabs: Array<{ key: NginxTabKey; label: string }> = [
-    { key: 'overview', label: '概览' },
-    { key: 'connections', label: '连接' }
-  ];
-  if (model.tabs.sites) tabs.push({ key: 'sites', label: '请求与站点' });
-  if (model.tabs.upstream) tabs.push({ key: 'upstream', label: '上游' });
+  const tabs = nginxProTabs(model.tabs);
   const activeTab = tabs.some((item) => item.key === tab) ? tab : 'overview';
   useEffect(() => {
     if (instanceLoading || !instanceId || !monitorObjectId) return;
