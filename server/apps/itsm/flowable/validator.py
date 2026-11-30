@@ -1,4 +1,5 @@
 from apps.itsm.flowable.design_schema import PHASE1_TYPES, DesignDocument
+from apps.itsm.services.auto_action_policy import supports_action
 from apps.itsm.services.ticket.actions import configured_action_display, validate_opinion_settings
 
 
@@ -27,12 +28,12 @@ def validate_design(payload: dict) -> list[str]:
             config = node.auto or {}
             kind = config.get("kind")
             if (
-                kind not in {"table", "http", "integration"}
+                not supports_action(node.type, kind)
                 or (kind == "table" and not config.get("table_key"))
                 or (kind == "http" and not config.get("url"))
             ):
                 errors.append(f"节点 {node.name or node.id} 需要配置执行动作")
-        if node.type == "auto" and (node.auto or {}).get("kind") not in {"table", "http", "integration", "job", "workflow", "cmdb", "job_template"}:
+        if node.type == "auto" and not supports_action("auto", (node.auto or {}).get("kind")):
             errors.append(f"节点 {node.name or node.id} 的执行动作已停用，请选择现有动作")
         if node.type in {"auto", "manual_trigger", "rule_trigger"} and (node.auto or {}).get("kind") == "integration":
             if not (node.auto or {}).get("integration_id") or not isinstance((node.auto or {}).get("inputs", {}), dict):
