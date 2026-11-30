@@ -17,7 +17,7 @@ APPENDIX_B = {
             "field_perm": {"priority": "editable", "*": "readonly"},
         },
         {"id": "gw_1", "type": "exclusive"},
-        {"id": "auto_1", "type": "auto", "name": "初始化主机", "auto": {"kind": "job"}},
+        {"id": "auto_1", "type": "auto", "name": "记录申请", "auto": {"kind": "table", "table_key": "requests"}},
         {"id": "handle_1", "type": "handle", "name": "运维处理", "assignee": {"source": "handler_group", "value": 3}, "fallback": "admin"},
         {"id": "end", "type": "end"},
     ],
