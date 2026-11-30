@@ -13,6 +13,7 @@ import {
   formatDecimal,
   formatPercent,
   formatPerSecond,
+  formatRateChange,
   NOT_ONBOARDED,
   pickDurationUnit,
   pickUpstreamDurationUnit,
@@ -1221,9 +1222,7 @@ export const buildNginxDashboard = ({
   const requestMean = requestPoints.length
     ? requestPoints.reduce((sum, point) => sum + point.value, 0) / requestPoints.length
     : null;
-  const focusRequestSub = requestNow != null && requestMean != null && requestMean !== 0
-    ? `${requestNow - requestMean >= 0 ? '升' : '降'} ${formatPercent(Math.abs(requestNow - requestMean) / requestMean)}`
-    : '';
+  const focusRequestSub = formatRateChange(requestNow, requestMean);
   const shownMembers = upstreamGroups.flatMap((group) => group.members);
   const upDown = shownMembers.filter((member) => member.down === 1).length;
   const upTotal = sampleValue(data.instant.upWindowRequests, () => true);

@@ -1,7 +1,7 @@
 'use client';
 
 import classic from '../../host/index.module.scss';
-import { formatCount, formatDecimal } from './format';
+import { formatCount, formatDecimal, stripCountUnit } from './format';
 import type { NginxHintCopy } from './hints';
 import { NginxCardTitle } from './nginx-card';
 import type { NginxQueryPhase } from './query-phase';
@@ -116,7 +116,9 @@ export function NginxCompositionCard({
                     <span className="truncate">{slice.part.label}</span>
                   </span>
                   <span className="shrink-0 tabular-nums" data-nginx-pie-legend="">
-                    {shareOnly ? `${formatDecimal(share)}%` : `${formatCount(slice.value, noun)} · ${formatDecimal(share)}%`}
+                    {shareOnly
+                      ? `${formatDecimal(share)}%`
+                      : `${stripCountUnit(formatCount(slice.value, noun))} · ${formatDecimal(share)}%`}
                   </span>
                 </li>
               );
