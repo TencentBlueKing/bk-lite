@@ -201,7 +201,7 @@ export const MSSQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       display_name: '页面生命周期',
       description: '数据页在缓冲池中平均停留时间。',
       unit: 's',
-      query: 'sqlserver_performance_value{counter="Page life expectancy", __$labels__}',
+      query: 'sqlserver_performance_value{counter="Page life expectancy", object=~".*Buffer Manager", __$labels__}',
       color: MSSQL_PALETTE.cyan
     },
     {
