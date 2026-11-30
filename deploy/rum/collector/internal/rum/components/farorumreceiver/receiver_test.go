@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	faro "github.com/grafana/faro/pkg/go"
 	"github.com/bk-lite/rum-collector/internal/rum/ingress"
 	"github.com/bk-lite/rum-collector/internal/rumprivacy"
+	faro "github.com/grafana/faro/pkg/go"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/consumer/consumertest"
@@ -578,7 +578,13 @@ func TestCollectHashesFreeTextAndURLPathInsteadOfPersistingPII(t *testing.T) {
 	}
 	require.Contains(t, snapshot, "https://shop.example.test/users/:id")
 	require.Contains(t, snapshot, "message:")
-	require.Contains(t, snapshot, "label:")
+	require.NotContains(t, snapshot, "label:")
+	records := logsSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords()
+	require.Equal(t, 2, records.Len())
+	for index := 0; index < records.Len(); index++ {
+		require.Equal(t, "/users/:id", mustStringAttribute(t, records.At(index).Attributes(), "rum.view.name"))
+		require.Equal(t, "/users/:id", mustStringAttribute(t, records.At(index).Attributes(), "rum.context.route"))
+	}
 }
 
 func TestSanitizeValuesDropsNonFiniteAndSensitiveMeasurements(t *testing.T) {
@@ -729,6 +735,104 @@ func TestCollectPromotesExactFaroViewAndNavigationFieldsForClickHouse(t *testing
 		"https://shop.example.test/checkout/:id",
 		mustStringAttribute(t, navigationAttrs, "rum.context.toUrl"),
 	)
+}
+
+func TestResolveRouteKeepsPathsAndASCIINames(t *testing.T) {
+	page := "http://console.example.test/system/dept?x=1#frag"
+	require.Equal(t, "/system/dept", resolveRoute(sanitizeRoute("部门管理"), page))
+	require.Equal(t, "/orders/:id", resolveRoute(sanitizeRoute("部门管理"), "http://console.example.test/orders/42?x=1"))
+	require.Equal(t, "", resolveRoute(sanitizeRoute("部门管理"), ""))
+	require.Equal(t, "", resolveRoute("", ""))
+	require.Equal(t, "checkout", resolveRoute(sanitizeRoute("checkout"), page))
+	require.Equal(t, "/customers/:id", resolveRoute(sanitizeRoute("/customers/42"), page))
+	require.Equal(t, "/orders/:id/items/:id", resolveRoute(
+		sanitizeRoute("/orders/550e8400-e29b-41d4-a716-446655440000/items/42"),
+		page,
+	))
+	require.NotContains(t, resolveRoute(sanitizeRoute("部门管理"), page), "label:")
+	require.NotContains(t, resolveRoute(sanitizeRoute("部门管理"), page), "x=1")
+}
+
+func TestCollectUsesPagePathWhenViewNameIsFreeText(t *testing.T) {
+	r, logsSink, _ := newTestReceiver(t)
+	body := []byte(`{
+		"meta":{
+			"app":{"name":"storefront"},
+			"view":{"name":"部门管理"},
+			"page":{"url":"http://console.example.test/system/dept?x=1"}
+		},
+		"events":[{"name":"view_changed","attributes":{"toView":"部门管理"}}]
+	}`)
+
+	response := performCollect(r, body, validHeaders())
+	require.Equal(t, http.StatusAccepted, response.Code)
+	attrs := logsSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	require.Equal(t, "/system/dept", mustStringAttribute(t, attrs, "rum.view.name"))
+	require.Equal(t, "/system/dept", mustStringAttribute(t, attrs, "rum.context.route"))
+	require.Equal(t, "/system/dept", mustStringAttribute(t, attrs, "rum.context.toView"))
+	encoded, err := (&plog.JSONMarshaler{}).MarshalLogs(logsSink.AllLogs()[0])
+	require.NoError(t, err)
+	snapshot := string(encoded)
+	require.NotContains(t, snapshot, "部门管理")
+	require.NotContains(t, snapshot, "label:")
+	require.NotContains(t, snapshot, "x=1")
+}
+
+func TestCollectOmitsRouteWhenViewAndPageAreMissing(t *testing.T) {
+	r, logsSink, _ := newTestReceiver(t)
+	body := []byte(`{
+		"meta":{"app":{"name":"storefront"},"view":{"name":"部门管理"}},
+		"events":[{"name":"view_changed","attributes":{"toView":"部门管理"}}]
+	}`)
+
+	response := performCollect(r, body, validHeaders())
+	require.Equal(t, http.StatusAccepted, response.Code)
+	attrs := logsSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	_, hasView := attrs.Get("rum.view.name")
+	_, hasRoute := attrs.Get("rum.context.route")
+	_, hasToView := attrs.Get("rum.context.toView")
+	require.False(t, hasView)
+	require.False(t, hasRoute)
+	require.False(t, hasToView)
+	encoded, err := (&plog.JSONMarshaler{}).MarshalLogs(logsSink.AllLogs()[0])
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "label:")
+	require.NotContains(t, string(encoded), "部门管理")
+}
+
+func TestCollectOmitsRouteWhenViewAndPageAreAbsent(t *testing.T) {
+	r, logsSink, _ := newTestReceiver(t)
+	body := []byte(`{"meta":{"app":{"name":"storefront"}},"events":[{"name":"view_changed"}]}`)
+
+	response := performCollect(r, body, validHeaders())
+	require.Equal(t, http.StatusAccepted, response.Code)
+	attrs := logsSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	_, hasView := attrs.Get("rum.view.name")
+	_, hasRoute := attrs.Get("rum.context.route")
+	require.False(t, hasView)
+	require.False(t, hasRoute)
+	encoded, err := (&plog.JSONMarshaler{}).MarshalLogs(logsSink.AllLogs()[0])
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "label:")
+}
+
+func TestCollectKeepsASCIIViewNameWithoutPageFallback(t *testing.T) {
+	r, logsSink, _ := newTestReceiver(t)
+	body := []byte(`{
+		"meta":{
+			"app":{"name":"storefront"},
+			"view":{"name":"checkout"},
+			"page":{"url":"http://console.example.test/system/dept?x=1"}
+		},
+		"events":[{"name":"view_changed","attributes":{"toView":"checkout"}}]
+	}`)
+
+	response := performCollect(r, body, validHeaders())
+	require.Equal(t, http.StatusAccepted, response.Code)
+	attrs := logsSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	require.Equal(t, "checkout", mustStringAttribute(t, attrs, "rum.view.name"))
+	require.Equal(t, "checkout", mustStringAttribute(t, attrs, "rum.context.route"))
+	require.Equal(t, "checkout", mustStringAttribute(t, attrs, "rum.context.toView"))
 }
 
 func TestCollectKeepsStaticPageRouteReadable(t *testing.T) {
