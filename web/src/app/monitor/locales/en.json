@@ -54,6 +54,7 @@
       "new": "New",
       "basicInformation": "Basic Information",
       "state": "Status",
+      "createdRangeTag": "Time range: {start} to {end}",
       "effective": "Effective",
       "minTitle": "Represents the minimum value among all dimension data within the selected time range.\n The min function is used to select the minimum value from multiple time series at the same moment, suitable for determining the lowest value or troughs in monitoring.",
       "monitoringTarget": "Monitoring target",

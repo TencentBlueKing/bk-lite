@@ -1,6 +1,7 @@
 'use client';
 import './register-alert-pilot';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   Button,
   Select,
@@ -17,6 +18,7 @@ import Icon from '@/components/icon';
 import { getRecentTimeRange } from '@/app/monitor/utils/common';
 import { readAlertCreatedRange } from '@/app/monitor/utils/alertCreatedRange';
 import { buildMonitorAlertListParams } from './alertListParams';
+import { AlertCreatedRangeTag, formatAlertCreatedStamp, stripAlertCreatedRange } from './createdRangeTag';
 import {
   ColumnItem,
   ModalRef,
@@ -104,8 +106,11 @@ const Alert: React.FC = () => {
     pageSize: 20
   });
   const [frequence, setFrequence] = useState<number>(0);
+  const router = useRouter();
+  const pathname = usePathname();
   const { syncObjectId, searchParams } = useMonitorObjectQuery();
-  const createdFromUrl = readAlertCreatedRange(searchParams);
+  const [dismissedCreatedRange, setDismissedCreatedRange] = useState(false);
+  const createdFromUrl = dismissedCreatedRange ? null : readAlertCreatedRange(searchParams);
   const [timeValues, setTimeValues] = useState<TimeValuesProps>(() => (
     createdFromUrl
       ? { timeRange: [createdFromUrl.startMs, createdFromUrl.endMs], originValue: null }
@@ -290,7 +295,8 @@ const Alert: React.FC = () => {
     searchText,
     pagination.current,
     pagination.pageSize,
-    instanceIdFilter
+    instanceIdFilter,
+    dismissedCreatedRange
   ]);
 
   useEffect(() => {
@@ -302,13 +308,14 @@ const Alert: React.FC = () => {
     objectId,
     pagination.current,
     pagination.pageSize,
-    instanceIdFilter
+    instanceIdFilter,
+    dismissedCreatedRange
   ]);
 
   useEffect(() => {
     if (isLoading || !objectId) return;
     getChartData('refresh');
-  }, [isLoading, timeValues, objectId, instanceIdFilter]);
+  }, [isLoading, timeValues, objectId, instanceIdFilter, dismissedCreatedRange]);
 
   useEffect(() => {
     if (isLoading) return;
@@ -587,6 +594,16 @@ const Alert: React.FC = () => {
     getChartData('refresh', { filtersConfig });
   };
 
+  const clearCreatedRange = () => {
+    setDismissedCreatedRange(true);
+    timeDefaultValue.selectValue = 10080;
+    timeDefaultValue.rangePickerVaule = null;
+    setTimeValues({ timeRange: [], originValue: 10080 });
+    const next = stripAlertCreatedRange(searchParams);
+    const query = next.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  };
+
   const handleSearch = (text: string) => {
     setSearchText(text);
     getAssetInsts('refresh', { text: text || 'clear' });
@@ -657,7 +674,7 @@ const Alert: React.FC = () => {
                     ))}
                   </Select>
                 </li>
-                <li>
+                <li className="mr-[8px]">
                   <span className="mr-[8px] text-[12px] text-[var(--color-text-3)]">
                     {t('monitor.events.state')}
                   </span>
@@ -673,6 +690,18 @@ const Alert: React.FC = () => {
                     options={activeStateList}
                   ></Select>
                 </li>
+                {createdFromUrl ? (
+                  <li className="flex items-center">
+                    <AlertCreatedRangeTag
+                      window={createdFromUrl}
+                      text={t('monitor.events.createdRangeTag', '时间范围：{start} 至 {end}', {
+                        start: formatAlertCreatedStamp(createdFromUrl.startMs),
+                        end: formatAlertCreatedStamp(createdFromUrl.endMs)
+                      })}
+                      onClear={clearCreatedRange}
+                    />
+                  </li>
+                ) : null}
               </ul>
               <TimeSelector
                 defaultValue={timeDefaultValue}
