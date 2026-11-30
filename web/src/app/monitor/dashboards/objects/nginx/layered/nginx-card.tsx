@@ -29,7 +29,7 @@ export const nginxCountUnit = (unit?: string) => {
 
 export const nginxFaceUnit = (unit?: string) => (nginxCountUnit(unit) ? undefined : unit);
 
-/** 个数和次数改写进问号，词表仍是「次」或「个」。 */
+/** 个数和次数改写进问号，词表仍是「次」或「个」。速率单位不走这里。 */
 export const annotateCountUnit = (
   hint: NginxHintCopy | readonly NginxHintCopy[] | undefined,
   unit?: string
@@ -43,6 +43,13 @@ export const annotateCountUnit = (
     return { ...line, body: `${line.body}\n${note}` };
   });
   return Array.isArray(hint) ? lines : lines[0];
+};
+
+/** 健康概览「请求速率」：标题和大数不写单位，问号末尾追加「单位：次/秒。」。 */
+export const annotateRequestRateUnit = (hint: NginxHintCopy): NginxHintCopy => {
+  const note = '单位：次/秒。';
+  if (hint.body.includes(note)) return hint;
+  return { ...hint, body: `${hint.body}\n${note}` };
 };
 
 /** 各签折线共用的面积透明度。公共件缺省不填，这里显式打开，约 0.08–0.14。 */
