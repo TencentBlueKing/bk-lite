@@ -16,11 +16,7 @@ from apps.itsm.models import TicketTask, VipUser
 from apps.itsm.models.extend import (
     AiSetting,
     Announcement,
-    BizObject,
-    BizRecord,
     ChangeWindow,
-    ChatMessage,
-    ChatSession,
     DecisionTable,
     DutyShift,
     EmailRule,
@@ -64,8 +60,6 @@ KINDS = {
     "reports": (ReportCard, ["kind"]),
     "vips": (VipUser, ["username", "is_enabled"]),
     "ai": (AiSetting, ["name", "kind", "prompt"]),
-    "chats": (ChatSession, ["visitor", "agent", "status"]),
-    "biz_objects": (BizObject, ["name", "key", "status", "schema"]),
     "emails": (EmailRule, ["name", "mailbox", "service_id", "is_enabled"]),
     "search_fields": (SearchField, ["key", "label"]),
     "preferences": (UserPreference, ["notify_events"]),
@@ -89,8 +83,6 @@ RESOURCE_MENUS = {
     "reports": "ticket_center_setting",
     "vips": "setting",
     "ai": "ai",
-    "chats": "chat",
-    "biz_objects": "biz_object",
     "emails": "setting",
     "search_fields": "ticket_center_setting",
     "preferences": "ticket_center_setting",
@@ -441,42 +433,6 @@ def cmdb_search(request):
         logger.warning("CMDB 查询失败 error_type=%s", type(exc).__name__)
         return WebUtils.response_error(type(exc).__name__)
     return WebUtils.response_success({"items": data})
-
-
-def _body(request):
-    if not request.body:
-        return {}
-    return json.loads(request.body.decode("utf-8"))
-
-
-@csrf_exempt
-@api_errors
-@HasPermission("chat-Add")
-def chat_messages(request, session_id):
-    session = ChatSession.objects.filter(domain=domain_of(request)).get(id=session_id)
-    if request.method == "GET":
-        items = [{"id": item.id, "sender": item.sender, "content": item.content} for item in session.messages.order_by("id")]
-        return WebUtils.response_success({"items": items})
-    payload = _body(request)
-    item = ChatMessage.objects.create(
-        session=session,
-        sender=_user(request),
-        content=payload.get("content") or "",
-        created_by=_user(request),
-        updated_by=_user(request),
-    )
-    return WebUtils.response_success({"id": item.id})
-
-
-@csrf_exempt
-@api_errors
-@HasPermission("biz_object-Add")
-def biz_records(request, object_id):
-    obj = BizObject.objects.filter(domain=domain_of(request)).get(id=object_id)
-    if request.method == "GET":
-        return WebUtils.response_success({"items": [{"id": item.id, "data": item.data} for item in obj.records.all()]})
-    item = BizRecord.objects.create(obj=obj, data=_body(request).get("data") or {}, created_by=_user(request), updated_by=_user(request))
-    return WebUtils.response_success({"id": item.id})
 
 
 def visible_order(queryset):

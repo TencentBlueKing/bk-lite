@@ -266,43 +266,6 @@ class AiSetting(ItsmModel):
         db_table = "itsm_ai_setting"
 
 
-class ChatSession(ItsmModel):
-    visitor = models.CharField(max_length=64)
-    agent = models.CharField(max_length=64, default="")
-    status = models.CharField(max_length=16, default="open")
-
-    class Meta:
-        db_table = "itsm_chat_session"
-
-
-class ChatMessage(ItsmModel):
-    session = models.ForeignKey(ChatSession, on_delete=models.CASCADE, related_name="messages")
-    sender = models.CharField(max_length=64)
-    content = models.TextField()
-
-    class Meta:
-        db_table = "itsm_chat_message"
-
-
-class BizObject(ItsmModel):
-    name = models.CharField(max_length=128)
-    key = models.CharField(max_length=64)
-    status = models.CharField(max_length=16, default="draft")
-    schema = models.JSONField(default=dict)
-
-    class Meta:
-        db_table = "itsm_biz_object"
-        unique_together = (("domain", "key"),)
-
-
-class BizRecord(ItsmModel):
-    obj = models.ForeignKey(BizObject, on_delete=models.CASCADE, related_name="records")
-    data = models.JSONField(default=dict)
-
-    class Meta:
-        db_table = "itsm_biz_record"
-
-
 class EmailRule(ItsmModel):
     name = models.CharField(max_length=128)
     mailbox = models.CharField(max_length=200, default="")
