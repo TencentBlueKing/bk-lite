@@ -201,6 +201,8 @@ export interface TicketJobRecord {
   row: number;
   job_id: number;
   status?: string;
+  previous_job_ids?: number[];
+  verified_success?: boolean;
 }
 
 export interface TicketProgressNode {
@@ -246,12 +248,14 @@ export interface AutoExecutionReview {
   review_token: string;
   outcome: 'executed' | 'not_executed';
   note: string;
+  row?: number;
   result_value?: unknown;
 }
 
 export interface TicketHistoryItem {
   job_progress?: TicketJobProgress;
   job_records?: TicketJobRecord[];
+  job_template?: boolean;
   executing?: boolean;
   id: string;
   node_id: string;

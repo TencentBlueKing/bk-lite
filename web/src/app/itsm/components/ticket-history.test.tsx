@@ -61,6 +61,27 @@ it('核对动作必须选择下游结果、说明依据，成功后才推进', a
   }));
 });
 
+it('作业模板核对指定失败项，不影响已成功项', async () => {
+  const reconcile = vi.fn().mockResolvedValue(undefined);
+  const item: TicketHistoryItem = {
+    id: 'auto-10', node_id: 'job', name: '逐项检查', action: 'auto', operator: '系统', state: 'failed',
+    action_label: '自动节点失败', message: '第 1 项失败', started_at: '', finished_at: '', execution_id: 10,
+    review_token: 'row-token', job_template: true,
+    job_progress: { mode: 'each', total: 2, batch_size: 2 },
+    job_records: [{ row: 1, job_id: 41, status: 'failed' }, { row: 2, job_id: 42, status: 'success' }],
+  };
+  render(<TicketHistory nodes={[]} items={[item]} reconcile={reconcile} />);
+  fireEvent.click(screen.getByText('核对执行结果'));
+  expect(screen.getByText('第 1 项 · 作业 #41')).toBeTruthy();
+  expect(screen.queryByText('第 2 项 · 作业 #42')).toBeNull();
+  fireEvent.click(screen.getByLabelText('确认未执行，仅重新执行此项'));
+  fireEvent.change(screen.getByLabelText('核对依据'), { target: { value: '目标系统确认未执行' } });
+  fireEvent.click(screen.getByRole('button', { name: '确认核对' }));
+  await waitFor(() => expect(reconcile).toHaveBeenCalledWith(10, {
+    review_token: 'row-token', outcome: 'not_executed', row: 1, note: '目标系统确认未执行',
+  }));
+});
+
 it('逐行打开对应的作业平台执行记录', () => {
   render(<TicketHistory nodes={[]} items={[{
     id: 'auto-1', node_id: 'job', name: '只读检查', operator: '系统', state: 'done',
@@ -75,11 +96,24 @@ it('失败后保留该项记录，尚未执行的项无作业链接', () => {
   const item: TicketHistoryItem = {
     id: 'auto-1', node_id: 'job', name: '清点资源', operator: '系统', state: 'failed',
     action: 'auto', action_label: '自动节点失败', started_at: '', finished_at: '', message: '检查失败',
-    job_progress: { mode: 'each', total: 3, batch_size: 1 }, job_records: [{ row: 1, job_id: 8, status: 'timeout' }],
+    job_progress: { mode: 'each', total: 3, batch_size: 1 }, job_records: [{ row: 1, job_id: 8, status: 'timeout', previous_job_ids: [7] }],
   };
   render(<TicketHistory items={[item]} nodes={[]} />);
   fireEvent.click(screen.getByText('已完成 1/3 项 · 第 1/3 批 · 作业记录'));
   expect(screen.getByText('超时')).toBeTruthy();
   expect(screen.getAllByText('未派发')).toHaveLength(2);
-  expect(screen.getAllByRole('link')).toHaveLength(1);
+  expect(screen.getByRole('link', { name: '历史作业 #7' }).getAttribute('href')).toBe('/job/execution/job-record?id=7');
+  expect(screen.getAllByRole('link')).toHaveLength(2);
+});
+
+it('人工核对成功与作业平台原状态区分展示', () => {
+  const item: TicketHistoryItem = {
+    id: 'auto-verified', node_id: 'job', name: '逐项检查', operator: '系统', state: 'done',
+    action: 'auto', action_label: '自动处理', started_at: '', finished_at: '', message: '',
+    job_progress: { mode: 'each', total: 1, batch_size: 1 },
+    job_records: [{ row: 1, job_id: 41, status: 'success', verified_success: true }],
+  };
+  render(<TicketHistory items={[item]} nodes={[]} />);
+  fireEvent.click(screen.getByText('已完成 1/1 项 · 作业记录'));
+  expect(screen.getByText('人工核对成功')).toBeTruthy();
 });
