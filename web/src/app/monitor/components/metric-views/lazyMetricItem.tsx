@@ -8,7 +8,7 @@ import React, {
   useMemo
 } from 'react';
 import { Spin, Tooltip } from 'antd';
-import { BellOutlined, SearchOutlined } from '@ant-design/icons';
+import { BellOutlined, SearchOutlined, StarFilled, StarOutlined } from '@ant-design/icons';
 import LineChart from '@/app/monitor/components/charts/lineChart';
 import { TableDataItem, MetricItem, ChartData } from '@/app/monitor/types';
 import { useTranslation } from '@/utils/i18n';
@@ -30,6 +30,10 @@ interface LazyMetricItemProps {
   onVisibilityChange: (metricId: number, isVisible: boolean) => void;
   isInViewport: boolean;
   xAxisDomain?: [number, number];
+  starred?: boolean;
+  onToggleStar?: (item: MetricItem) => void;
+  queryFailed?: boolean;
+  onRetry?: () => void;
 }
 
 const LazyMetricItem: React.FC<LazyMetricItemProps> = ({
@@ -44,7 +48,11 @@ const LazyMetricItem: React.FC<LazyMetricItemProps> = ({
   isCancelled,
   onVisibilityChange,
   isInViewport,
-  xAxisDomain
+  xAxisDomain,
+  starred = false,
+  onToggleStar,
+  queryFailed = false,
+  onRetry,
 }) => {
   const ref = useRef<HTMLDivElement>(null);
   const observerRef = useRef<IntersectionObserver | null>(null);
@@ -115,6 +123,22 @@ const LazyMetricItem: React.FC<LazyMetricItemProps> = ({
       <div className="flex justify-between items-start gap-[8px]">
         <div className="min-w-0 flex-1 text-[14px]">
           <div className="flex items-center min-w-0">
+            <button
+              type="button"
+              className={`shrink-0 mr-[4px] inline-flex items-center text-[14px] leading-none ${
+                starred ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-3)]'
+              }`}
+              aria-pressed={starred}
+              aria-label={starred
+                ? t('monitor.views.unfavorite', '取消关注')
+                : t('monitor.views.favorite', '关注')}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleStar?.(item);
+              }}
+            >
+              {starred ? <StarFilled /> : <StarOutlined />}
+            </button>
             <span
               className="font-[600] overflow-hidden text-ellipsis whitespace-nowrap"
               title={`${item.display_name || ''}${item.name ? ` (${item.name})` : ''}`}
@@ -179,6 +203,19 @@ const LazyMetricItem: React.FC<LazyMetricItemProps> = ({
           <div className="flex items-center justify-center h-full">
             <Spin />
           </div>
+        ) : queryFailed ? (
+          <div className="flex h-full flex-col items-center justify-center gap-[8px] text-[var(--color-text-3)]">
+            <span>{t('monitor.views.loadFailed', '加载失败')}</span>
+            {onRetry ? (
+              <button
+                type="button"
+                className="text-[var(--color-primary)]"
+                onClick={onRetry}
+              >
+                {t('common.retry', '重试')}
+              </button>
+            ) : null}
+          </div>
         ) : (
           <>
             <LineChart
@@ -199,4 +236,8 @@ const LazyMetricItem: React.FC<LazyMetricItemProps> = ({
   );
 };
 
-export default React.memo(LazyMetricItem, areLazyMetricItemPropsEqual);
+export default React.memo(LazyMetricItem, (prev, next) => (
+  areLazyMetricItemPropsEqual(prev, next)
+  && prev.starred === next.starred
+  && prev.queryFailed === next.queryFailed
+));

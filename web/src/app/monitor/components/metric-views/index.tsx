@@ -1,18 +1,20 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Pagination, Spin, Select, Segmented } from 'antd';
+import { Checkbox, Modal, Pagination, Spin, Select, Segmented, message } from 'antd';
 import TimeSelector from '@/components/time-selector';
 import Collapse from '@/components/collapse';
 import useApiClient from '@/utils/request';
 import useMonitorApi from '@/app/monitor/api';
+import useMonitorUserHabitApi from '@/app/monitor/api/userHabit';
 import {
   TableDataItem,
   TimeSelectorDefaultValue,
   TimeValuesProps,
   IntegrationItem,
   MetricItem,
-  IndexViewItem
+  IndexViewItem,
+  GapInterval,
 } from '@/app/monitor/types';
 import { ViewDetailProps } from '@/app/monitor/types/view';
 import { SearchParams } from '@/app/monitor/types/search';
@@ -28,6 +30,27 @@ import { attachGapIntervals, buildGapDetectionParams } from '@/app/monitor/utils
 
 import dayjs, { Dayjs } from 'dayjs';
 import LazyMetricItem from './lazyMetricItem';
+import {
+  favoriteHabitKey,
+  favoriteMonitorObjectId,
+  isFavoriteOverLimit,
+  metricFavoriteKey,
+  parseFavoriteHabit,
+  type FavoriteHabit,
+} from './metricFavorites';
+import {
+  applyFilteredPayloads,
+  countDirectoryMetrics,
+  countDirectoryOutcomes,
+  directoryEmptyKind,
+  selectDirectoryGroups,
+} from './directoryQuery';
+import { DirectoryRoundNotice } from './directoryStatus';
+import { toFilteredQueryResult, withFilteredMetricSlot } from './filteredMetricQuery';
+import {
+  useFavoriteKeyRoundSync,
+  useFilteredMetricRound,
+} from './useFilteredMetricRound';
 import {
   filterMetricGroupsByIds,
   useMetricSelectOptions,
@@ -129,6 +152,8 @@ const findPluginTabByCollectType = (
   return matched?.id != null ? String(matched.id) : undefined;
 };
 
+function ignoreDirectoryMetric(_metric: MetricItem) {}
+
 const MetricViews: React.FC<ViewDetailProps> = ({
   monitorObjectId,
   monitorObjectName,
@@ -156,6 +181,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
     getInstanceList,
     lookupInstance
   } = useMonitorApi();
+  const { getUserHabit, saveUserHabit } = useMonitorUserHabitApi();
   const { post } = useApiClient();
   const { t } = useTranslation();
   const timerRef = useRef<NodeJS.Timeout | null>(null);
@@ -188,6 +214,14 @@ const MetricViews: React.FC<ViewDetailProps> = ({
   const [processFilterLoading, setProcessFilterLoading] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
   const metricSelect = useMetricSelectOptions(originMetricData);
+  const [favoriteKeys, setFavoriteKeys] = useState<string[]>([]);
+  const [favoritesOn, setFavoritesOn] = useState(false);
+  const [favoritesReady, setFavoritesReady] = useState(false);
+  const [favoritesLoadFailed, setFavoritesLoadFailed] = useState(false);
+  const [hideEmpty, setHideEmpty] = useState(false);
+  const favoriteStateRef = useRef({ keys: [] as string[], favoritesOn: false });
+  const favoriteAckedRef = useRef({ keys: [] as string[], favoritesOn: false });
+  const favoriteSaveQueueRef = useRef(Promise.resolve());
 
   // 添加懒加载和请求管理相关状态
   const [loadedMetricIds, setLoadedMetricIds] = useState<Set<number>>(
@@ -197,6 +231,9 @@ const MetricViews: React.FC<ViewDetailProps> = ({
     new Set()
   );
   const [cancelledMetricIds, setCancelledMetricIds] = useState<Set<number>>(
+    new Set()
+  );
+  const [failedMetricIds, setFailedMetricIds] = useState<Set<number>>(
     new Set()
   );
   const [visibleMetricIds, setVisibleMetricIds] = useState<Set<number>>(
@@ -214,6 +251,10 @@ const MetricViews: React.FC<ViewDetailProps> = ({
   const refreshInFlightRef = useRef(false);
   const metricCatalogAbortRef = useRef<AbortController | null>(null);
   const requestGenerationRef = useRef(0);
+  const hideEmptyRef = useRef(false);
+  const invalidateFilteredRef = useRef<() => void>(() => undefined);
+  const filteredPageLoadingRef = useRef(false);
+  hideEmptyRef.current = hideEmpty;
   const visibleMetricIdsRef = useRef<Set<number>>(new Set());
   const metricDataRef = useRef<IndexViewItem[]>([]);
   const isMysqlView = String(monitorObjectName || '').toLowerCase() === 'mysql';
@@ -222,6 +263,142 @@ const MetricViews: React.FC<ViewDetailProps> = ({
   const activeTimeValues = externalTimeValues || timeValues;
   const activeTimeDefaultValue = externalTimeDefaultValue || timeDefaultValue;
   const activeFrequence = typeof externalFrequence === 'number' ? externalFrequence : frequence;
+  const favoritePluginId = isProcessMetricsView ? processPluginId : activeTab;
+  const favoriteObjectId = favoriteMonitorObjectId({
+    hostMonitorObjectId: String(monitorObjectId || ''),
+    processMonitorObjectId: processObjectId,
+    processTab: isProcessMetricsView,
+  });
+  const favoriteKeySet = new Set(favoriteKeys);
+
+  useEffect(() => {
+    setHideEmpty(false);
+  }, [instanceId]);
+
+  useEffect(() => {
+    if (!favoriteObjectId) {
+      setFavoriteKeys([]);
+      setFavoritesOn(false);
+      setFavoritesReady(false);
+      return;
+    }
+    let cancelled = false;
+    setFavoriteKeys([]);
+    setFavoritesOn(false);
+    setFavoritesReady(false);
+    setFavoritesLoadFailed(false);
+    favoriteStateRef.current = { keys: [], favoritesOn: false };
+    const habitKey = favoriteHabitKey(favoriteObjectId);
+    getUserHabit(habitKey)
+      .then((raw) => {
+        if (cancelled) {
+          return;
+        }
+        const parsed = parseFavoriteHabit(raw);
+        favoriteStateRef.current = { keys: parsed.keys, favoritesOn: parsed.favoritesOn };
+        favoriteAckedRef.current = { keys: parsed.keys.slice(), favoritesOn: parsed.favoritesOn };
+        setFavoriteKeys(parsed.keys);
+        setFavoritesOn(parsed.favoritesOn);
+        setFavoritesReady(true);
+      })
+      .catch(() => {
+        if (cancelled) {
+          return;
+        }
+        setFavoritesLoadFailed(true);
+        setFavoritesReady(true);
+        message.error(t('common.operationFailed', '操作失败'));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [favoriteObjectId, getUserHabit]);
+
+  const queueFavoriteSave = (snapshot: FavoriteHabit) => {
+    const habitKey = favoriteHabitKey(favoriteObjectId);
+    favoriteSaveQueueRef.current = favoriteSaveQueueRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        try {
+          await saveUserHabit(habitKey, {
+            version: snapshot.version,
+            keys: snapshot.keys,
+            favoritesOn: snapshot.favoritesOn,
+          } as unknown as Record<string, unknown>);
+          favoriteAckedRef.current = {
+            keys: snapshot.keys.slice(),
+            favoritesOn: snapshot.favoritesOn,
+          };
+        } catch {
+          const current = favoriteStateRef.current;
+          const same = current.favoritesOn === snapshot.favoritesOn
+            && current.keys.join('\0') === snapshot.keys.join('\0');
+          if (same) {
+            const acked = favoriteAckedRef.current;
+            favoriteStateRef.current = { keys: acked.keys.slice(), favoritesOn: acked.favoritesOn };
+            setFavoriteKeys(acked.keys.slice());
+            setFavoritesOn(acked.favoritesOn);
+          }
+          message.error(t('common.operationFailed', '操作失败'));
+        }
+      });
+  };
+
+  const applyFavoriteHabit = (next: FavoriteHabit) => {
+    if (isFavoriteOverLimit(next)) {
+      message.warning(t('monitor.views.favoriteLimit', '关注数量已达上限，请先取消部分关注'));
+      return false;
+    }
+    favoriteStateRef.current = { keys: next.keys.slice(), favoritesOn: next.favoritesOn };
+    setFavoriteKeys(next.keys);
+    setFavoritesOn(next.favoritesOn);
+    queueFavoriteSave(next);
+    return true;
+  };
+
+  const handleFavoritesSwitch = (on: boolean) => {
+    if (!favoritesReady || favoritesLoadFailed || !favoriteObjectId) {
+      return;
+    }
+    applyFavoriteHabit({
+      version: 1,
+      keys: favoriteStateRef.current.keys.slice(),
+      favoritesOn: on,
+    });
+  };
+
+  const handleToggleStar = (item: MetricItem) => {
+    if (!favoritesReady || favoritesLoadFailed || !favoritePluginId || !item.name) {
+      return;
+    }
+    if (favoritePluginId === '__host_process_metrics__') {
+      return;
+    }
+    const key = metricFavoriteKey(favoritePluginId, item.name);
+    const starred = favoriteStateRef.current.keys.includes(key);
+    const write = (remove: boolean) => {
+      const latest = favoriteStateRef.current;
+      const keys = remove
+        ? latest.keys.filter((itemKey) => itemKey !== key)
+        : latest.keys.includes(key) ? latest.keys.slice() : latest.keys.concat(key);
+      applyFavoriteHabit({
+        version: 1,
+        keys,
+        favoritesOn: latest.favoritesOn,
+      });
+    };
+    if (starred && favoritesOn) {
+      Modal.confirm({
+        title: t('monitor.views.unfavoriteConfirm', '取消关注这个指标？'),
+        content: t('monitor.views.unfavoriteConfirm', '取消关注这个指标？'),
+        okText: t('common.confirm', '确定'),
+        cancelText: t('common.cancel', '取消'),
+        onOk: () => write(true),
+      });
+      return;
+    }
+    write(!starred);
+  };
 
   visibleMetricIdsRef.current = visibleMetricIds;
   metricDataRef.current = metricData;
@@ -460,6 +637,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
     setMetricKeyword('');
     setProcessFilterNames([]);
     cancelAllRequests();
+    invalidateFilteredRef.current();
     setResetCounter((prev) => prev + 1);
     setNeedsRefreshOnExpand(true);
     setVisibleMetricIds(new Set());
@@ -532,6 +710,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
       setLoadedMetricIds(new Set());
       setLoadingMetricIds(new Set());
       setCancelledMetricIds(new Set());
+      setFailedMetricIds(new Set());
       setVisibleMetricIds(new Set());
     } catch {
       if (!abortController.signal.aborted) {
@@ -571,6 +750,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
     setLoadedMetricIds(new Set());
     setLoadingMetricIds(new Set());
     setCancelledMetricIds(new Set());
+    setFailedMetricIds(new Set());
     setVisibleMetricIds(new Set());
   };
 
@@ -606,11 +786,17 @@ const MetricViews: React.FC<ViewDetailProps> = ({
     metric: MetricItem,
     options?: { force?: boolean }
   ) => {
+    if (hideEmptyRef.current) {
+      return;
+    }
     if (
       !options?.force &&
       loadedMetricIds.has(metric.id) &&
       !cancelledMetricIds.has(metric.id)
     ) {
+      return;
+    }
+    if (!options?.force && failedMetricIds.has(metric.id)) {
       return;
     }
     if (!options?.force && loadingMetricIds.has(metric.id)) {
@@ -729,6 +915,14 @@ const MetricViews: React.FC<ViewDetailProps> = ({
           const newSet = new Set(prev).add(metric.id);
           return newSet;
         });
+        setFailedMetricIds((prev) => {
+          if (!prev.has(metric.id)) {
+            return prev;
+          }
+          const next = new Set(prev);
+          next.delete(metric.id);
+          return next;
+        });
         setCancelledMetricIds((prev) => {
           if (prev.has(metric.id)) {
             const newSet = new Set(prev);
@@ -746,6 +940,19 @@ const MetricViews: React.FC<ViewDetailProps> = ({
           const newSet = new Set(prev);
           newSet.add(metric.id);
           return newSet;
+        });
+      },
+      onFailed: () => {
+        if (generation !== requestGenerationRef.current) {
+          return;
+        }
+        setFailedMetricIds((prev) => {
+          if (prev.has(metric.id)) {
+            return prev;
+          }
+          const next = new Set(prev);
+          next.add(metric.id);
+          return next;
         });
       },
       onCurrentSettled: () => {
@@ -790,12 +997,27 @@ const MetricViews: React.FC<ViewDetailProps> = ({
   const handleSearch = (type: string) => {
     if (type === 'refresh') {
       cancelAllRequests();
+      invalidateFilteredRef.current();
       setResetCounter((prev) => prev + 1);
       setNeedsRefreshOnExpand(true);
       clearAllMetricData();
       return;
     }
     if (type === 'timer') {
+      if (hideEmptyRef.current) {
+        if (filteredPageLoadingRef.current) {
+          return;
+        }
+        if (
+          shouldSkipPeriodicRefresh(
+            refreshInFlightRef.current || activeRequestsRef.current.size > 0
+          )
+        ) {
+          return;
+        }
+        handleSearch('refresh');
+        return;
+      }
       if (
         shouldSkipPeriodicRefresh(
           refreshInFlightRef.current || activeRequestsRef.current.size > 0
@@ -870,8 +1092,10 @@ const MetricViews: React.FC<ViewDetailProps> = ({
     setMetricIds(nextIds);
 
     cancelAllRequests();
+    invalidateFilteredRef.current();
     setLoadedMetricIds(new Set());
     setLoadingMetricIds(new Set());
+    setFailedMetricIds(new Set());
     setVisibleMetricIds(new Set());
     setResetCounter((prev) => prev + 1);
     setNeedsRefreshOnExpand(true);
@@ -900,6 +1124,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
       setMetricPage(1);
       setMetricIds([]);
       cancelAllRequests();
+      invalidateFilteredRef.current();
       getInitData(activeTab, undefined, 1, value);
     }, 300);
   };
@@ -908,6 +1133,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
     setMetricPage(page);
     setMetricIds([]);
     cancelAllRequests();
+    invalidateFilteredRef.current();
     setResetCounter((prev) => prev + 1);
     getInitData(activeTab, undefined, page, metricKeyword);
   };
@@ -915,8 +1141,10 @@ const MetricViews: React.FC<ViewDetailProps> = ({
   const handleProcessFilterChange = (names: string[]) => {
     setProcessFilterNames(names);
     cancelAllRequests();
+    invalidateFilteredRef.current();
     setLoadedMetricIds(new Set());
     setLoadingMetricIds(new Set());
+    setFailedMetricIds(new Set());
     setVisibleMetricIds(new Set());
     setResetCounter((prev) => prev + 1);
     setNeedsRefreshOnExpand(true);
@@ -927,13 +1155,18 @@ const MetricViews: React.FC<ViewDetailProps> = ({
     if (expanded) {
       setExpandedIds((prev) => new Set(prev).add(groupId));
 
-      if (needsRefreshOnExpand) {
+      if (needsRefreshOnExpand && !hideEmptyRef.current) {
         const groupMetrics =
           metricData.find((group) => group.id === groupId)?.child || [];
         setLoadedMetricIds((prev) => {
           const newSet = new Set(prev);
           groupMetrics.forEach((metric) => newSet.delete(metric.id));
           return newSet;
+        });
+        setFailedMetricIds((prev) => {
+          const next = new Set(prev);
+          groupMetrics.forEach((metric) => next.delete(metric.id));
+          return next;
         });
 
         setMetricData((prevData) =>
@@ -962,6 +1195,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
   const onXRangeChange = (arr: [Dayjs, Dayjs]) => {
     // 取消所有正在进行的请求
     cancelAllRequests();
+    invalidateFilteredRef.current();
     setResetCounter((prev) => prev + 1);
     setNeedsRefreshOnExpand(true);
 
@@ -1031,6 +1265,141 @@ const MetricViews: React.FC<ViewDetailProps> = ({
     };
   });
 
+  const catalogBusy = loading || (isProcessMetricsView && !favoritePluginId);
+  const filteredRoundKey = [
+    activeTab,
+    favoritePluginId,
+    metricPage,
+    metricIds.join(','),
+    processFilterNames.join('\u0001'),
+    favoritesOn ? '1' : '0',
+    resetCounter,
+    activeTimeValues.timeRange.join(','),
+    activeTimeValues.originValue ?? '',
+    String(instanceId || ''),
+  ].join('|');
+  const filteredRound = useFilteredMetricRound({
+    enabled: hideEmpty,
+    favoritesOn,
+    favoriteKeys,
+    pluginId: favoritePluginId,
+    groups: metricData,
+    metricIds,
+    instanceReady: Boolean(String(instanceId || '').trim()),
+    catalogVersion: resetCounter,
+    favoritesReady,
+    catalogLoading: catalogBusy,
+    roundKey: filteredRoundKey,
+    query: async (metric, context) => {
+      const response = await withFilteredMetricSlot(context, (signal) => post(
+        '/monitor/api/metrics_instance/query_by_metric_range/',
+        getParams(metric),
+        { signal, suppressErrorNotification: true },
+      ));
+      const body = response as {
+        data?: {
+          result?: unknown;
+          unit?: string;
+          series_budget?: MetricItem['seriesBudget'];
+          gaps?: GapInterval[];
+        };
+      };
+      const viewData = attachGapIntervals(
+        renderChart(body?.data?.result || [], [{
+          instance_id_values: idValues,
+          instance_name: instanceName,
+          instance_id_keys: resolveQueryInstanceIdKeys(metric?.instance_id_keys || []),
+          dimensions: metric?.dimensions || [],
+          title: metric?.display_name || '--',
+        }]),
+        body?.data?.gaps || [],
+      );
+      return toFilteredQueryResult(viewData, body?.data?.unit || '', body?.data?.series_budget);
+    },
+    onPaint: (payloads) => {
+      setMetricData((prev) => applyFilteredPayloads(prev, payloads));
+      setOriginMetricData((prev) => applyFilteredPayloads(prev, payloads));
+      setLoadedMetricIds((prev) => {
+        const next = new Set(prev);
+        payloads.forEach((_payload, id) => next.add(id));
+        return next;
+      });
+    },
+  });
+  invalidateFilteredRef.current = filteredRound.invalidate;
+  filteredPageLoadingRef.current = filteredRound.pageLoading;
+  useFavoriteKeyRoundSync({
+    enabled: hideEmpty,
+    ready: favoritesReady,
+    paused: catalogBusy,
+    favoriteKeys,
+    onFavoriteKeysChanged: filteredRound.onFavoriteKeysChanged,
+  });
+  const directorySelection = selectDirectoryGroups({
+    groups: metricData,
+    metricIds,
+    favoritesOn: false,
+    favoriteKeys: favoriteKeySet,
+    pluginId: favoritePluginId,
+    hideEmpty: false,
+    painted: false,
+    outcomes: filteredRound.outcomes,
+  });
+  const directoryMatched = selectDirectoryGroups({
+    groups: metricData,
+    metricIds,
+    favoritesOn: favoritesReady && favoritesOn,
+    favoriteKeys: favoriteKeySet,
+    pluginId: favoritePluginId,
+    hideEmpty: false,
+    painted: false,
+    outcomes: filteredRound.outcomes,
+  });
+  const displayedMetricData = hideEmpty
+    ? selectDirectoryGroups({
+      groups: metricData,
+      metricIds,
+      favoritesOn: favoritesReady && favoritesOn,
+      favoriteKeys: favoriteKeySet,
+      pluginId: favoritePluginId,
+      hideEmpty: true,
+      painted: filteredRound.painted,
+      outcomes: filteredRound.outcomes,
+      keepIds: filteredRound.loadingIds,
+    })
+    : directoryMatched;
+  const outcomeCounts = countDirectoryOutcomes(filteredRound.outcomes);
+  const emptyKind = directoryEmptyKind({
+    favoritesReady,
+    loadFailed: false,
+    catalogLoading: catalogBusy,
+    favoritesOn: favoritesReady && favoritesOn,
+    favoriteCount: favoriteKeys.length,
+    metricIds,
+    pageCount: countDirectoryMetrics(metricData),
+    favoriteMatchCount: countDirectoryMetrics(directoryMatched),
+    selectionMatchCount: countDirectoryMetrics(directorySelection),
+    hideEmpty,
+    painted: filteredRound.painted,
+    pending: filteredRound.pageLoading,
+    dataCount: outcomeCounts.dataCount,
+    failedCount: outcomeCounts.failedCount,
+    targetCount: countDirectoryMetrics(directoryMatched),
+  });
+  const holdFilteredPage = hideEmpty && (
+    emptyKind === 'loading' || !filteredRound.painted || filteredRound.pageLoading
+  );
+  const showLoadingNotice = holdFilteredPage || !favoritesReady;
+  const showDirectoryCards = !showLoadingNotice && (
+    emptyKind === 'none' || (!hideEmpty && emptyKind === 'loading')
+  );
+  const showEmptyNotice = !showLoadingNotice && emptyKind !== 'none' && emptyKind !== 'loading';
+  const showHidden = hideEmpty
+    && filteredRound.painted
+    && !filteredRound.pageLoading
+    && filteredRound.hiddenCount > 0
+    && !showLoadingNotice;
+
   return (
     <div className="w-full h-full">
       <Segmented
@@ -1053,6 +1422,25 @@ const MetricViews: React.FC<ViewDetailProps> = ({
             onSearch={handleMetricKeywordChange}
             onChange={handleMetricIdChange}
           />
+          <Checkbox
+            checked={favoritesOn}
+            disabled={!favoritesReady || favoritesLoadFailed || !favoriteObjectId}
+            onChange={(event) => handleFavoritesSwitch(event.target.checked)}
+          >
+            {t('monitor.views.favoriteMetrics', '我关注的指标')}
+          </Checkbox>
+          <Checkbox
+            checked={hideEmpty}
+            onChange={(event) => {
+              const next = event.target.checked;
+              if (next) {
+                cancelAllRequests();
+              }
+              setHideEmpty(next);
+            }}
+          >
+            {t('monitor.views.filterEmpty', '过滤无数据')}
+          </Checkbox>
           {isProcessMetricsView ? (
             <Select
               className="min-w-[220px] max-w-[360px]"
@@ -1080,8 +1468,15 @@ const MetricViews: React.FC<ViewDetailProps> = ({
         ) : null}
       </div>
       <div className="groupList h-[calc(100vh-240px)] overflow-y-auto">
-        <Spin spinning={loading}>
-          {metricData.map((metricItem) => (
+        <Spin spinning={!hideEmpty && loading && favoritesReady}>
+          {showLoadingNotice || showEmptyNotice || showHidden ? (
+            <DirectoryRoundNotice
+              kind={showLoadingNotice ? 'loading' : emptyKind}
+              hiddenCount={filteredRound.hiddenCount}
+              showHidden={showHidden}
+            />
+          ) : null}
+          {showDirectoryCards ? displayedMetricData.map((metricItem) => (
             <Spin className="w-full" key={metricItem.id} spinning={false}>
               <Collapse
                 className="mb-[10px]"
@@ -1094,22 +1489,32 @@ const MetricViews: React.FC<ViewDetailProps> = ({
                     <LazyMetricItem
                       key={`${item.id}-${resetCounter}`}
                       item={item}
-                      isLoading={loadingMetricIds.has(item.id)}
-                      onVisible={handleMetricVisible}
+                      isLoading={hideEmpty
+                        ? filteredRound.loadingIds.has(item.id)
+                        : loadingMetricIds.has(item.id)}
+                      onVisible={hideEmpty ? ignoreDirectoryMetric : handleMetricVisible}
                       onSearchClick={linkToSearch}
                       onPolicyClick={linkToPolicy}
                       onXRangeChange={onXRangeChange}
                       resetKey={resetCounter}
-                      isLoaded={loadedMetricIds.has(item.id)}
-                      isCancelled={cancelledMetricIds.has(item.id)}
+                      isLoaded={hideEmpty
+                        ? filteredRound.outcomes.get(item.id) === 'data'
+                        : loadedMetricIds.has(item.id)}
+                      isCancelled={hideEmpty ? false : cancelledMetricIds.has(item.id)}
                       onVisibilityChange={handleVisibilityChange}
-                      isInViewport={visibleMetricIds.has(item.id)}
+                      isInViewport={hideEmpty ? true : visibleMetricIds.has(item.id)}
+                      queryFailed={hideEmpty
+                        && filteredRound.outcomes.get(item.id) === 'failed'
+                        && !filteredRound.loadingIds.has(item.id)}
+                      onRetry={hideEmpty ? () => filteredRound.retry(item) : undefined}
+                      starred={favoriteKeySet.has(metricFavoriteKey(favoritePluginId, item.name || ''))}
+                      onToggleStar={handleToggleStar}
                     />
                   ))}
                 </div>
               </Collapse>
             </Spin>
-          ))}
+          )) : null}
         </Spin>
       </div>
       {metricCount > 100 && (
