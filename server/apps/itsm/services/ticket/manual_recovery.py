@@ -6,6 +6,8 @@ from uuid import uuid4
 from django.db import transaction
 from django.utils import timezone
 
+from apps.core.logger import itsm_logger as logger
+from apps.core.logger import safe_log_value
 from apps.itsm.flowable.client import FlowableError, FlowableNotSent
 from apps.itsm.models import Ticket, TicketLog, TicketStatus
 from apps.itsm.models.ticket import ManualOperation
@@ -136,6 +138,33 @@ def _send_claimed(client, operation):
             op.status = "applied"
         op.save(update_fields=["status", "updated_at"])
         _finish_handover(op)
+        if error is not None:
+            args = (
+                op.ticket_id,
+                op.pk,
+                safe_log_value(op.process_id or "-"),
+                safe_log_value(op.task_ref or "-"),
+                op.action,
+                op.status,
+                type(error).__name__,
+                error.status,
+            )
+            transaction.on_commit(
+                lambda: logger.warning(
+                    "event=itsm_manual_operation_transition ticket_id=%s operation_id=%s process_id=%s task_id=%s "
+                    "action=%s from_state=sending to_state=%s failed_stage=engine_send error_type=%s status_code=%s",
+                    *args,
+                )
+            )
+        else:
+            args = (op.ticket_id, op.pk, safe_log_value(op.process_id or "-"), safe_log_value(op.task_ref or "-"), op.action)
+            transaction.on_commit(
+                lambda: logger.info(
+                    "event=itsm_manual_operation_transition ticket_id=%s operation_id=%s process_id=%s task_id=%s "
+                    "action=%s from_state=sending to_state=applied",
+                    *args,
+                )
+            )
     if error is not None:
         raise error
 
@@ -248,7 +277,18 @@ def reconcile_manual_operations(client, limit=100):
     for op in due:
         try:
             advance(TicketService(client), op)
-        except (FlowableError, ValueError):
+        except (FlowableError, ValueError) as exc:
+            logger.warning(
+                "event=itsm_manual_reconcile_failed ticket_id=%s operation_id=%s process_id=%s task_id=%s "
+                "action=%s failed_stage=manual_reconcile error_type=%s status_code=%s",
+                op.ticket_id,
+                op.pk,
+                safe_log_value(op.process_id or "-"),
+                safe_log_value(op.task_ref or "-"),
+                op.action,
+                type(exc).__name__,
+                exc.status if isinstance(exc, FlowableError) else "-",
+            )
             ManualOperation.objects.filter(pk=op.pk, status__in=PENDING).update(updated_at=timezone.now())
         else:
             applied += 1
