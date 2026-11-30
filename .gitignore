@@ -91,3 +91,4 @@ docs/superpowers/
 /server/installer-downloads/
 /server/:memory:
 *.local-before-pull
+/TECH_DEBT_AUDIT.md
