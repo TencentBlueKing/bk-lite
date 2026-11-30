@@ -1,6 +1,7 @@
 'use client';
 
 import { DeleteOutlined } from '@ant-design/icons';
+import { showItsmError, ItsmInputError } from '@/app/itsm/components/error-feedback';
 import { Alert, App, Button, Checkbox, Input, Tag } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
@@ -67,7 +68,7 @@ export default function SurveyTemplatesPage() {
   const save = async () => {
     if (!editor || readOnly) return;
     const payload = { name: editor.name.trim(), questions: editor.questions.map(question => ({ ...question, title: question.title.trim() })) };
-    if (!payload.name || payload.questions.some(question => !question.title)) throw new Error('请填写模板名称和题目');
+    if (!payload.name || payload.questions.some(question => !question.title)) throw new ItsmInputError('请填写模板名称和题目');
     if (editor.id === undefined) await api.createResource('surveys', payload);
     else await api.updateResource('surveys', editor.id, payload);
     setEditor(null);
@@ -90,7 +91,7 @@ export default function SurveyTemplatesPage() {
           { key: 'delete', label: '删除', kind: 'delete', hidden: !data.can_delete, danger: true,
             confirm: { title: '删除满意度模板', content: template.name }, onClick: () => {
               void api.deleteResource('surveys', template.id).then(load)
-                .catch(error => message.error(error instanceof Error ? error.message : '删除失败'));
+                .catch(error => showItsmError(error, '删除失败', message.error));
             } },
         ]} /> },
       ]} />

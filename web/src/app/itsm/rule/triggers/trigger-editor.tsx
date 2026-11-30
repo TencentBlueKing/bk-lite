@@ -4,6 +4,7 @@ import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, PlusOutlined } from
 import { Alert, Button, ConfigProvider, Input, Radio, Select } from 'antd';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ItsmDrawer } from '@/app/itsm/components/interaction-surfaces';
+import { ItsmInputError } from '@/app/itsm/components/error-feedback';
 import { useTranslation } from '@/utils/i18n';
 import { ConditionFields } from './condition-fields';
 import { conditionFieldCatalog, type ConditionFieldCatalog } from './trigger-condition-fields';
@@ -113,11 +114,11 @@ export function TriggerEditor({ item, getOptions, onCancel, onSave }: TriggerEdi
       try {
         return buildTriggerPayload(draft);
       } catch (error) {
-        throw new Error(t(error instanceof Error ? error.message : 'itsm.rule.triggerValidationFailed'));
+        throw new ItsmInputError(t(error instanceof Error ? error.message : 'itsm.rule.triggerValidationFailed'));
       }
     })();
     if (payload.config.actions.some(action => action.type === 'status' && !choices?.statuses.some(status => status.key === action.value))) {
-      throw new Error(t('itsm.rule.triggerStatusRequired'));
+      throw new ItsmInputError(t('itsm.rule.triggerStatusRequired'));
     }
     await onSave?.(payload);
   };

@@ -36,10 +36,11 @@ it('映射到所选子表单同行，切换表后清除旧参数', async () => {
   await choose('参数 vm_name', '容量');
   expect(JSON.parse(screen.getByRole('status').textContent!).params).toEqual({ vm_name: { source: 'item', key: 'capacity' } });
 }, 15000);
-it('读取作业目录失败时说明原因', async () => {
+it('读取作业目录失败时显示可重试的安全提示', async () => {
   listJobOptions.mockRejectedValue(new Error('当前组织无权访问作业目录'));
   render(<Editor />);
-  expect(await screen.findByText(/当前组织无权访问作业目录/)).toBeTruthy();
+  expect(await screen.findByText(/无法加载作业和执行目标/)).toBeTruthy();
+  expect(screen.queryByText(/当前组织无权访问作业目录/)).toBeNull();
 });
 
 it('读取旧草稿并切到单次执行，仅清理逐项配置', async () => {

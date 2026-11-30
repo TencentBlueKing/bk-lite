@@ -30,7 +30,7 @@ it('加载失败保留页面并可重试', async () => {
   render(<Page />);
   fireEvent.click(await screen.findByRole('button', { name: 'itsm.admin.data' }));
   cleanup();render(<Workspace tableId={1} />);
-  expect(await screen.findByText('读取失败')).toBeTruthy();
+  expect(await screen.findByText('加载数据失败，请重试')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
   expect(await screen.findByText('服务器一')).toBeTruthy();
 });

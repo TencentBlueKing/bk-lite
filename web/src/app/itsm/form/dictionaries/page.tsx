@@ -1,6 +1,7 @@
 'use client';
 
 import { ItsmListEntry } from '@/app/itsm/components/list-entry';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 
 import { ImportDialog } from '../../components/import-dialog';
 import { ExportOutlined } from '@ant-design/icons';
@@ -57,7 +58,7 @@ export default function DictionariesPage() {
   const [, setImporting] = useState(false);
   const [error, setError] = useState('');
   const sequence = useRef(0);
-  const showError = (error: unknown) => message.error(error instanceof Error ? error.message : '操作失败，请重试');
+  const showError = (error: unknown) => showItsmError(error, t('itsm.common.operationFailed'), message.error);
   const editEntry = (entry: EntryItem | null) => {
     setEntryBaseline(JSON.stringify([entry?.key || '',entry?.label || '',entry?.order || 0,entry?.is_enabled ?? true]));
     setEditingEntry(entry); setEntryKey(entry?.key || ''); setEntryLabel(entry?.label || '');
@@ -82,7 +83,7 @@ export default function DictionariesPage() {
     if (!api.ready) {
       return;
     }
-    void load().catch((error: unknown) => message.error(error instanceof Error ? error.message : t('itsm.ticket.loadFailed')));
+    void load().catch((error: unknown) => showItsmError(error, t('itsm.ticket.loadFailed'), message.error));
   }, [api.ready, load]);
 
   const openItems = async (item: DictionaryItem) => {

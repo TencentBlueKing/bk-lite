@@ -1,6 +1,7 @@
 'use client';
 
 import { ItsmDrawer as Drawer, usePageLeave } from '@/app/itsm/components/interaction-surfaces';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 import { Button, Empty, Tag, message } from 'antd';
 import { EditableDesignerName } from '../../../components/editable-designer-name';
 import { DesignerLoadStatus, useDesignerLoad } from '../../../components/designer-load';
@@ -52,7 +53,7 @@ function FormEditor({ formId }: { formId: number }) {
       message.success(t('itsm.design.draftSaved', undefined, { version: String(saved.version_no) }));
       await load();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('itsm.design.saveFailed'));
+      showItsmError(error, t('itsm.design.saveFailed'), message.error);
     } finally {
       setBusy(false);
     }
@@ -66,7 +67,7 @@ function FormEditor({ formId }: { formId: number }) {
       await load();
       setHistoryOpen(true);
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('itsm.design.publishFailed'));
+      showItsmError(error, t('itsm.design.publishFailed'), message.error);
     } finally {
       setBusy(false);
     }

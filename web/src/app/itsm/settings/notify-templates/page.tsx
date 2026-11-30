@@ -1,6 +1,7 @@
 'use client';
 
 import { ItsmListEntry } from '@/app/itsm/components/list-entry';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 
 import { ItsmRowActions, ItsmListToolbar, ItsmCreateButton } from '@/app/itsm/components/list-controls';
 
@@ -50,7 +51,7 @@ export default function NotifyTemplatesPage() {
     if (!api.ready) {
       return;
     }
-    void load().catch((error: unknown) => message.error(error instanceof Error ? error.message : t('itsm.ticket.loadFailed')));
+    void load().catch((error: unknown) => showItsmError(error, t('itsm.ticket.loadFailed'), message.error));
   }, [api.ready, load]);
 
   const start = (item?: TemplateItem) => {
@@ -74,7 +75,7 @@ export default function NotifyTemplatesPage() {
       message.success(editing ? t('itsm.portal.saved') : t('itsm.portal.created'));
       await load();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('itsm.ticket.loadFailed'));
+      showItsmError(error, t('itsm.ticket.loadFailed'), message.error);
     } finally {
       setSaving(false);
     }
@@ -85,7 +86,7 @@ export default function NotifyTemplatesPage() {
       await api.deleteNotifyTemplate(id);
       await load();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('itsm.ticket.loadFailed'));
+      showItsmError(error, t('itsm.ticket.loadFailed'), message.error);
     }
   };
 

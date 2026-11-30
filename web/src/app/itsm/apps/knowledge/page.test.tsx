@@ -80,7 +80,7 @@ it('附件上传失败时保留原草稿和附件，重试沿用已保存的文�
   });
   expect(await screen.findByText('步骤.md')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
-  expect(await screen.findByText(/存储暂不可用/)).toBeTruthy();
+  expect(await screen.findByText(/步骤.md.*附件操作失败/)).toBeTruthy();
   expect(screen.getByText('步骤.md')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
   await waitFor(() => expect(api.post.mock.calls.map(([path]) => path)).toEqual([

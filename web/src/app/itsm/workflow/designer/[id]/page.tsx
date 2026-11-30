@@ -1,6 +1,7 @@
 'use client';
 
 import { Alert, Button, Select, Tabs, message } from 'antd';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 import { EditableDesignerName } from '../../../components/editable-designer-name';
 import { DesignerLoadStatus, useDesignerLoad } from '../../../components/designer-load';
 import { ItsmBackButton } from '@/app/itsm/components/back-button';
@@ -64,14 +65,14 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
   const openTemplates = async () => {
     templateRequest.current++; setTemplateOpen(true); setTemplateSchema(undefined); setTemplateId(undefined); setTemplateLoading(true);
     try { const result = await api.listForms() as {items:{id:number;name:string}[]}; setTemplates(result.items || []); }
-    catch (error) { message.error(error instanceof Error ? error.message : '表单模板加载失败'); }
+    catch (error) { showItsmError(error, t('itsm.ticket.loadFailed'), message.error); }
     finally { setTemplateLoading(false); }
   };
   const selectTemplate = async (id:number) => {
     const request = ++templateRequest.current;
     setTemplateId(id); setTemplateSchema(undefined); setTemplateLoading(true);
     try { const result = await api.getForm(id) as {schema:FormSchema}; if (request === templateRequest.current) setTemplateSchema(result.schema); }
-    catch (error) { if (request === templateRequest.current) message.error(error instanceof Error ? error.message : '模板读取失败'); }
+    catch (error) { if (request === templateRequest.current) showItsmError(error, t('itsm.ticket.loadFailed'), message.error); }
     finally { if (request === templateRequest.current) setTemplateLoading(false); }
   };
 
@@ -123,7 +124,7 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
       message.success(locked ? t('itsm.design.lockedSave') : t('itsm.design.saved'));
       await load();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('itsm.design.saveFailed'));
+      showItsmError(error, t('itsm.design.saveFailed'), message.error);
     } finally {
       setBusy(false);
     }
@@ -136,7 +137,7 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
       message.success('已打开草稿');
       await load();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('itsm.design.copyFailed'));
+      showItsmError(error, t('itsm.design.copyFailed'), message.error);
     } finally {
       setBusy(false);
     }
@@ -157,7 +158,7 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
       message.success(t('itsm.design.published'));
       await load();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('itsm.design.publishFailed'));
+      showItsmError(error, t('itsm.design.publishFailed'), message.error);
     } finally {
       setBusy(false);
     }
