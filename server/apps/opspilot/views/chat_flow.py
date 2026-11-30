@@ -412,6 +412,14 @@ def get_skill_execute_result(bot_id, channel, chat_history, kwargs, request, sen
     return result
 
 
+def _parse_chat_flow_test_flag(value: object) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return {"true": True, "false": False}.get(value.strip().lower())
+    return None
+
+
 @api_exempt
 async def execute_chat_flow(request, bot_id, node_id):  # pragma: no cover
     """执行ChatFlow流程（支持流式响应）"""
@@ -425,7 +433,9 @@ async def execute_chat_flow(request, bot_id, node_id):  # pragma: no cover
         return JsonResponse({"result": False, "message": parse_error}, status=400)
     message = kwargs.get("message", "") or kwargs.get("user_message", "")
     session_id = kwargs.get("session_id", "")
-    is_test = kwargs.get("is_test", False)
+    is_test = _parse_chat_flow_test_flag(kwargs.get("is_test", False))
+    if is_test is None:
+        return JsonResponse({"result": False, "message": loader.get("error.invalid_is_test", "is_test must be true or false")}, status=400)
 
     # 验证token
     token = extract_api_token(request)
@@ -750,7 +760,7 @@ def execute_chat_flow_dingtalk(request, bot_id):  # pragma: no cover
         data = json.loads(request.body) if request.body else {}
         if data.get("action") == "start_stream":
             # 启动Stream客户端
-            success = start_dingtalk_stream_client(bot_id, bot_chat_flow, dingtalk_config)
+            success = start_dingtalk_stream_client(bot_id, dingtalk_config)
             if success:
                 return JsonResponse({"success": True, "message": "DingTalk Stream client started successfully", "mode": "stream"})
             else:
