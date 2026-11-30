@@ -75,7 +75,7 @@ monitor_object_metric:
       desc: 事务日志刷写速率。结合数据库写入延迟，可识别写密集负载和日志 I/O 压力。
     sqlserver_page_life_expectancy:
       name: 页生命周期期望
-      desc: 数据页在缓冲池中的平均停留时间，反映内存压力。值过低表明内存不足，可能导致频繁的物理IO，影响性能。
+      desc: 数据页在缓冲池里预计还能停留多久。停留时间持续偏短时，查询会更多从磁盘读取数据。
     sqlserver_buffer_cache_hit_ratio:
       name: 缓冲区缓存命中率
       desc: 从缓冲池中读取数据页的百分比，反映内存效率。高命中率表明大部分数据请求由内存满足，性能良好。低命中率可能表明需要更多内存。
