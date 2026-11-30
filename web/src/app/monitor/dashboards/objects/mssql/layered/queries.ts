@@ -90,7 +90,7 @@ export const MSSQL_PRO_METRICS: SimpleMetricConfig[] = [
     '数据库读取延迟',
     '数据库文件完成一次读取平均所需的时间。',
     'ms',
-    'avg by (instance_id) (avg_over_time(sqlserver_database_io_read_latency_ms{__$labels__}[__$window__]))',
+    'sum by (instance_id) (rate(sqlserver_database_io_read_latency_ms{__$labels__}[__$window__])) / (sum by (instance_id) (rate(sqlserver_database_io_reads{__$labels__}[__$window__])) > 0)',
     MSSQL_PRO_PALETTE.blue
   ),
   metric(
@@ -98,7 +98,7 @@ export const MSSQL_PRO_METRICS: SimpleMetricConfig[] = [
     '数据库写入延迟',
     '数据库文件完成一次写入平均所需的时间。',
     'ms',
-    'avg by (instance_id) (avg_over_time(sqlserver_database_io_write_latency_ms{__$labels__}[__$window__]))',
+    'sum by (instance_id) (rate(sqlserver_database_io_write_latency_ms{__$labels__}[__$window__])) / (sum by (instance_id) (rate(sqlserver_database_io_writes{__$labels__}[__$window__])) > 0)',
     MSSQL_PRO_PALETTE.orange
   ),
   metric(
