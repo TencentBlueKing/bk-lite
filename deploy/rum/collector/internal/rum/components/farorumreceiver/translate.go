@@ -13,9 +13,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	faro "github.com/grafana/faro/pkg/go"
 	"github.com/bk-lite/rum-collector/internal/rum/authority"
 	"github.com/bk-lite/rum-collector/internal/rumprivacy"
+	faro "github.com/grafana/faro/pkg/go"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -75,7 +75,7 @@ func translateOrdinary(payload faro.Payload, metadata ingestMetadata, cfg *Confi
 		record := records.AppendEmpty()
 		eventType := classifyEvent(event)
 		populateCommon(record, payload.Meta, metadata, event.Timestamp, event.Trace, "event", eventType, ordinal)
-		populateEvent(record, event, eventType, cfg)
+		populateEvent(record, event, eventType, cfg, payload.Meta.Page.URL)
 		ordinal++
 	}
 	for _, exception := range payload.Exceptions {
@@ -215,7 +215,7 @@ func populateCommon(
 	putString(attrs, "rum.release", sanitizeDeveloperLabel(release, 256), 256)
 	putString(attrs, "rum.session.id", safeStableID(meta.Session.ID), 128)
 	putString(attrs, "rum.view.id", safeStableID(meta.Page.ID), 128)
-	viewName := sanitizeRoute(meta.View.Name)
+	viewName := resolveRoute(sanitizeRoute(meta.View.Name), meta.Page.URL)
 	putString(attrs, "rum.view.name", viewName, 256)
 	putString(attrs, "rum.context.route", viewName, 2048)
 	putString(attrs, "rum.page.url", sanitizeURL(meta.Page.URL), 2048)
@@ -228,14 +228,17 @@ func populateCommon(
 	setRecordTrace(record, trace)
 }
 
-func populateEvent(record plog.LogRecord, event faro.Event, eventType string, cfg *Config) {
+func populateEvent(record plog.LogRecord, event faro.Event, eventType string, cfg *Config, pageURL string) {
 	attrs := record.Attributes()
 	putString(attrs, "rum.event.name", sanitizeDeveloperLabel(event.Name, 256), 256)
 	putString(attrs, "rum.event.domain", sanitizeDeveloperLabel(event.Domain, 128), 128)
 	context := sanitizeEventContext(event.Name, event.Attributes, cfg)
+	if eventType == "view" {
+		applyViewFallback(event.Name, context, pageURL)
+	}
 	putContextAttrs(attrs, context)
 	if eventType == "view" {
-		promoteViewAttributes(attrs, event.Name, context)
+		promoteViewAttributes(attrs, event.Name, context, pageURL)
 	}
 
 	body := map[string]any{
@@ -394,7 +397,7 @@ func promoteNetworkAttributes(attrs pcommon.Map, context map[string]string) {
 	}
 }
 
-func promoteViewAttributes(attrs pcommon.Map, eventName string, context map[string]string) {
+func promoteViewAttributes(attrs pcommon.Map, eventName string, context map[string]string, pageURL string) {
 	route := ""
 	if current, ok := attrs.Get("rum.context.route"); ok {
 		route = current.Str()
@@ -402,8 +405,14 @@ func promoteViewAttributes(attrs pcommon.Map, eventName string, context map[stri
 
 	switch eventName {
 	case faroEventViewChanged:
-		if context["toView"] != "" {
-			route = context["toView"]
+		if toView := context["toView"]; toView != "" {
+			route = resolveRoute(toView, pageURL)
+			if route == "" {
+				attrs.Remove("rum.view.name")
+				attrs.Remove("rum.context.route")
+			} else {
+				putString(attrs, "rum.view.name", route, 256)
+			}
 		}
 		putString(attrs, "rum.context.navigation_type", "view-change", 32)
 	case "faro.navigation":
@@ -657,6 +666,48 @@ func sanitizeURL(raw string) string {
 
 func sanitizeURLPath(path string) string {
 	return sanitizeTraceURL(path)
+}
+
+// resolveRoute keeps a readable sanitized view name. An empty name or a
+// privacy fingerprint falls back to the page URL path. With neither, the
+// route is omitted instead of storing label:.
+func resolveRoute(sanitized, pageURL string) string {
+	if sanitized != "" && !strings.HasPrefix(sanitized, "label:") {
+		return sanitized
+	}
+	return routePathFromPageURL(pageURL)
+}
+
+func routePathFromPageURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || (parsed.IsAbs() && parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return ""
+	}
+	path := parsed.EscapedPath()
+	if path == "" {
+		path = "/"
+	}
+	return sanitizeRoutePath(path)
+}
+
+func applyViewFallback(eventName string, context map[string]string, pageURL string) {
+	if eventName != faroEventViewChanged {
+		return
+	}
+	toView, ok := context["toView"]
+	if !ok || toView == "" {
+		return
+	}
+	resolved := resolveRoute(toView, pageURL)
+	if resolved == "" {
+		delete(context, "toView")
+		return
+	}
+	context["toView"] = resolved
 }
 
 func sanitizeRoute(raw string) string {

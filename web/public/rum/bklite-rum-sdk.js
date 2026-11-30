@@ -6138,28 +6138,43 @@
   }
   var utf8Encoder = new TextEncoder;
   function normalizeUnicodeScalars(value) {
-    const parts = [];
-    let start = 0;
+    let rewriteAt = -1;
     for (let index = 0;index < value.length; index += 1) {
       const unit = value.charCodeAt(index);
-      if (unit < 55296 || unit > 57343)
-        continue;
-      if (unit <= 56319) {
+      if (unit >= 55296 && unit <= 56319) {
         const next = value.charCodeAt(index + 1);
         if (next >= 56320 && next <= 57343) {
           index += 1;
           continue;
         }
+        rewriteAt = index;
+        break;
       }
-      if (index > start)
-        parts.push(value.slice(start, index));
-      parts.push("�");
-      start = index + 1;
+      if (unit >= 56320 && unit <= 57343) {
+        rewriteAt = index;
+        break;
+      }
     }
-    if (parts.length === 0)
+    if (rewriteAt < 0)
       return value;
-    if (start < value.length)
-      parts.push(value.slice(start));
+    const parts = [];
+    let cursor = 0;
+    for (let index = rewriteAt;index < value.length; index += 1) {
+      const unit = value.charCodeAt(index);
+      if (unit >= 55296 && unit <= 56319) {
+        const next = value.charCodeAt(index + 1);
+        if (next >= 56320 && next <= 57343) {
+          index += 1;
+          continue;
+        }
+        parts.push(value.slice(cursor, index), "�");
+        cursor = index + 1;
+      } else if (unit >= 56320 && unit <= 57343) {
+        parts.push(value.slice(cursor, index), "�");
+        cursor = index + 1;
+      }
+    }
+    parts.push(value.slice(cursor));
     return parts.join("");
   }
   function compareUtf8(left, right) {
@@ -7374,6 +7389,10 @@
   }
 
   // src/cdn.ts
+  function sessionTrackingRate(config) {
+    const rate = config.sessionTracking?.samplingRate;
+    return typeof rate === "number" && Number.isFinite(rate) ? rate : 1;
+  }
   var REPLAY_MASK_TEXT = ".faro-mask, [data-faro-mask], [contenteditable]";
   var REPLAY_BLOCK = "input[type='password'], [autocomplete='current-password'], [autocomplete='new-password'], [autocomplete='one-time-code'], form[action*='login' i], form[action*='signin' i], form[action*='checkout' i], form[action*='payment' i]";
   function initCoreRum(config) {
@@ -7402,7 +7421,7 @@
         environment: config.app.environment,
         release: config.app.release
       },
-      sessionTracking: { enabled: true, samplingRate: 1 },
+      sessionTracking: { enabled: true, samplingRate: sessionTrackingRate(config) },
       pageTracking: { generatePageId: () => crypto.randomUUID() },
       transports: [
         new CoreRumTransport({
@@ -7448,4 +7467,4 @@
   root.initCoreRum = initCoreRum;
 })();
 
-//# debugId=AE4A9394EA9F258364756E2164756E21
+//# debugId=69D8684A91CC300964756E2164756E21

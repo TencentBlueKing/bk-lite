@@ -55,6 +55,8 @@
 </script>
 ```
 
+用打包工具构建的站点也可以选 NPM 页签。片段第一行是安装命令，SDK 从控制台下载：`npm install https://<控制台>/rum/bklite-rum-sdk-<版本>.tgz …`，不在 npm 公开源上。控制台使用自签证书时，安装前把签发 CA 指给 npm：`NODE_EXTRA_CA_CERTS=<CA 证书路径> npm install …`。平台升级后按新片段更新安装地址，旧版本的 tgz 不保留。
+
 本仓库的 `web` 已经在根布局挂了 `RumBootstrap`，不要再贴一段脚本。在 `web/.env.local` 写这三项，然后重启 `pnpm dev`。缺任何一项时接入保持关闭。
 
 | 变量 | 值 |

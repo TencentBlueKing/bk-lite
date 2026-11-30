@@ -71,6 +71,7 @@ export default function ApplicationSetupPage() {
   const [collectUrl, setCollectUrl] = useState('');
   const [replayUrl, setReplayUrl] = useState('');
   const [sdkCdnUrl, setSdkCdnUrl] = useState('');
+  const [sdkPackageUrl, setSdkPackageUrl] = useState('');
 
   const load = useCallback(async () => {
     if (!name) return;
@@ -128,6 +129,7 @@ export default function ApplicationSetupPage() {
           setCollectUrl(endpoints.collectUrl);
           setReplayUrl(endpoints.replayUrl);
           setSdkCdnUrl(endpoints.sdkCdnUrl);
+          setSdkPackageUrl(endpoints.sdkPackageUrl);
         })
         .catch(() => {
           if (isCancelled()) return;
@@ -135,6 +137,7 @@ export default function ApplicationSetupPage() {
           setCollectUrl(endpoints.collectUrl);
           setReplayUrl(endpoints.replayUrl);
           setSdkCdnUrl(endpoints.sdkCdnUrl);
+          setSdkPackageUrl(endpoints.sdkPackageUrl);
         });
     },
     [getMeta],
@@ -152,6 +155,7 @@ export default function ApplicationSetupPage() {
       collectUrl,
       replayUrl,
       sdkCdnUrl: sdkCdnUrl || undefined,
+      sdkPackageUrl: sdkPackageUrl || undefined,
       replay: replayEnabled ? { enabled: true } : { enabled: false, samplingRate: 0 },
       sessionSamplingRate,
     })
@@ -170,7 +174,7 @@ export default function ApplicationSetupPage() {
     return () => {
       cancelled = true;
     };
-  }, [app, environment, release, sessionSamplingRate, replayEnabled, collectUrl, replayUrl, sdkCdnUrl, buildSnippets, t]);
+  }, [app, environment, release, sessionSamplingRate, replayEnabled, collectUrl, replayUrl, sdkCdnUrl, sdkPackageUrl, buildSnippets, t]);
 
   const saveOrigins = useCallback(async () => {
     if (!app) return;
@@ -577,9 +581,9 @@ export default function ApplicationSetupPage() {
                     generic: snippets.advanced.generic,
                   }}
                   labels={{
-                    npm: t('rum.detail.tabNpm', 'NPM（推荐）'),
+                    npm: t('rum.detail.tabNpm', 'NPM'),
                     react: t('rum.detail.tabReact', 'React'),
-                    cdn: t('rum.detail.tabCdn', 'CDN'),
+                    cdn: t('rum.detail.tabCdn', 'CDN（推荐）'),
                     generic: t('rum.detail.tabGeneric', '通用框架'),
                   }}
                 />
