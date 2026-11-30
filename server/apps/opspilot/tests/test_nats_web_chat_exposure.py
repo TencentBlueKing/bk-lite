@@ -59,6 +59,24 @@ def _patched_nats_engine(mocker):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_nats_trigger_after_bot_goes_offline_creates_no_execution_or_session(bot, _patched_nats_engine):
+    from apps.opspilot.models.bot_mgmt import BotWorkFlow, WorkFlowTaskResult
+    from apps.opspilot.nats_api import trigger_workflow_by_nats
+
+    node = {"id": "entry", "type": "nats", "data": {"config": {"expose_as_web_chat": True}}}
+    workflow = BotWorkFlow.objects.create(bot=bot, flow_json={"nodes": [node], "edges": []})
+    bot.online = False
+    bot.save(update_fields=["online"])
+
+    result = trigger_workflow_by_nats("CPU 告警", 1, ["alice"], bot.id, "entry")
+
+    assert result == {"result": False, "message": "Bot is offline"}
+    _patched_nats_engine.assert_not_called()
+    assert not WorkFlowTaskResult.objects.filter(bot_work_flow=workflow).exists()
+    assert not BotWebChatSession.objects.filter(bot_id=bot.id).exists()
+
+
+@pytest.mark.django_db(transaction=True)
 def test_nats_trigger_without_expose_creates_no_session(bot, _patched_nats_engine):
     """NATS 节点 expose 缺省/false：不创建 BotWebChatSession，无 entry_type=nats 历史。"""
     from apps.opspilot.models.bot_mgmt import BotWorkFlow

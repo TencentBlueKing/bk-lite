@@ -285,9 +285,11 @@ def trigger_workflow_by_nats(message, team, user_ids, bot_id, node_id):
     if error:
         return error
 
-    workflow = BotWorkFlow.objects.filter(bot_id=normalized_input["bot_id"]).order_by("-id").first()
+    workflow = BotWorkFlow.objects.select_related("bot").filter(bot_id=normalized_input["bot_id"]).order_by("-id").first()
     if not workflow:
         return {"result": False, "message": "Bot workflow not found"}
+    if not workflow.bot.online:
+        return {"result": False, "message": "Bot is offline"}
 
     expose_as_web_chat = bool(_read_nats_node_expose_flag(normalized_input["bot_id"], normalized_input["node_id"]) and normalized_input["user_ids"])
 
