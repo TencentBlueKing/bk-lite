@@ -1,6 +1,7 @@
 'use client';
 
 import { EditOutlined } from '@ant-design/icons';
+import { showItsmError } from './error-feedback';
 import { Input, message } from 'antd';
 import { useRef, useState } from 'react';
 
@@ -30,7 +31,7 @@ export function EditableDesignerName({ name, fallback, label, disabled, maxLengt
       await onSave(next);
       setEditName(null);
     } catch (error) {
-      message.error(error instanceof Error ? error.message : `${label}修改失败`);
+      showItsmError(error, `${label}修改失败`, message.error);
     } finally {
       setRenaming(false);
     }

@@ -1,6 +1,7 @@
 'use client';
 
 import { Alert, App, Button, Input } from 'antd';
+import { showItsmError, useItsmErrorText } from '@/app/itsm/components/error-feedback';
 import { useState } from 'react';
 import { useItsmApi } from '../api/useItsmApi';
 import { ticketActionLabel } from '../constants/node-catalog';
@@ -8,6 +9,7 @@ import type { TicketDetail } from '../types';
 import { ItsmModal } from './interaction-surfaces';
 
 export function TicketEngineRecovery({ ticket, refresh }: { ticket: TicketDetail; refresh: () => Promise<void> }) {
+  const t = useItsmErrorText();
   const api = useItsmApi();
   const { message } = App.useApp();
   const [busy, setBusy] = useState(false);
@@ -33,7 +35,7 @@ export function TicketEngineRecovery({ ticket, refresh }: { ticket: TicketDetail
       setOpen(false);
       await refresh();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '核对失败，请刷新后重试');
+      showItsmError(error, t('itsm.common.operationFailed', '操作失败，请重试'), message.error, true);
     } finally {
       setBusy(false);
     }

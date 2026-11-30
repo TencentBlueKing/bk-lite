@@ -1,6 +1,7 @@
 'use client';
 
 import { ItsmListEntry } from '@/app/itsm/components/list-entry';
+import { showItsmError, getItsmInlineError, ItsmInputError } from '../../components/error-feedback';
 
 import { ImportDialog } from '../../components/import-dialog';
 import { useRouter } from 'next/navigation';
@@ -44,7 +45,7 @@ export default function DataTablesWorkspace({ tableId }: { tableId?: number }) {
   const [rowPage, setRowPage] = useState({ current: 1, pageSize: 20, total: 0 });
   const rowsRequest=useRef(0);
   useEffect(()=>()=>{rowsRequest.current++;},[]);
-  const notify=(error:unknown)=>message.error(error instanceof Error?error.message:'操作失败');
+  const notify=(error:unknown)=>showItsmError(error, t('itsm.common.operationFailed'), message.error);
   const load=useCallback(async()=>{
     const data=await api.listDataTables() as {items:TableItem[];can_add:boolean;can_edit:boolean};
     setItems(data.items||[]);setPermissions({can_add:!!data.can_add,can_edit:!!data.can_edit});
@@ -58,13 +59,13 @@ export default function DataTablesWorkspace({ tableId }: { tableId?: number }) {
       if(seq!==rowsRequest.current)return;
       setRowPage({current:data.page, pageSize, total:data.total});
       setRows(data.items||[]);setFields(data.fields||[]);setCanEditRows(data.can_edit===true);
-    }catch(error){if(seq===rowsRequest.current)setRowsError(error instanceof Error?error.message:'加载数据失败，请重试');}
+    }catch(error){if(seq===rowsRequest.current)setRowsError(getItsmInlineError(error, '加载数据失败，请重试') || '');}
     finally{if(seq===rowsRequest.current)setRowsLoading(false);}
   };
   useEffect(()=>{
     if (!api.ready || !tableId) return;
     let live=true;
-    void api.getDataTable(tableId).then(value=>{if(live)void openRows(value as TableItem, 1, 20);}).catch(error=>{if(live)setRowsError(error instanceof Error?error.message:'加载失败');});
+    void api.getDataTable(tableId).then(value=>{if(live)void openRows(value as TableItem, 1, 20);}).catch(error=>{if(live)setRowsError(getItsmInlineError(error, t('itsm.ticket.loadFailed')) || '');});
     return ()=>{live=false;rowsRequest.current++;};
   },[api.ready,tableId,api.getDataTable]);
   const editFields=async(item:TableItem)=>{
@@ -74,13 +75,13 @@ export default function DataTablesWorkspace({ tableId }: { tableId?: number }) {
     if(!draft)return;setBusy(true);setFormError('');
     try{
       const payload={name:draft.name.trim(),key:draft.key.trim(),fields:draft.fields};
-      if(!payload.name||!payload.key)throw Error('请填写名称和标识');
+      if(!payload.name||!payload.key)throw new ItsmInputError('请填写名称和标识');
       const keys=new Set<string>();
-      for(const f of draft.fields){if(!f.label.trim()||!(/^[A-Za-z][A-Za-z0-9_]{0,63}$/).test(f.key)||keys.has(f.key))throw Error('请填写字段名称和有效且不重复的标识');keys.add(f.key);}
-      if(!draft.fields.length)throw Error('至少配置一个字段');
+      for(const f of draft.fields){if(!f.label.trim()||!(/^[A-Za-z][A-Za-z0-9_]{0,63}$/).test(f.key)||keys.has(f.key))throw new ItsmInputError('请填写字段名称和有效且不重复的标识');keys.add(f.key);}
+      if(!draft.fields.length)throw new ItsmInputError('至少配置一个字段');
       if(draft.id)await api.saveDataTable(draft.id,payload);else await api.createDataTable(payload);
       setDraft(undefined);await load();message.success('已保存数据表');
-    }catch(error){setFormError(error instanceof Error?error.message:'保存失败');}finally{setBusy(false);}
+    }catch(error){setFormError(getItsmInlineError(error, t('itsm.common.saveFailed')) || '');}finally{setBusy(false);}
   };
   const saveRow=async()=>{
     if(!active||!rowDraft)return;setBusy(true);setFormError('');
@@ -88,7 +89,7 @@ export default function DataTablesWorkspace({ tableId }: { tableId?: number }) {
       const data={...rowDraft.data};
       for(const f of fields){if(['object','array'].includes(f.type)&&typeof data[f.key]==='string')data[f.key]=data[f.key]===''?null:JSON.parse(data[f.key] as string);}
       await api.saveDataRow(active.id,data,rowDraft.id);setRowDraft(undefined);await openRows(active);message.success('已保存数据');
-    }catch(error){setFormError(error instanceof Error?error.message:'请检查数据格式');}finally{setBusy(false);}
+    }catch(error){setFormError(getItsmInlineError(error, '请检查数据格式') || '');}finally{setBusy(false);}
   };
   const download=async(id:number)=>{
     try{const data=await api.exportDataTable(id) as {filename:string;content_base64:string};const bytes=Uint8Array.from(atob(data.content_base64),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes]));const link=document.createElement('a');link.href=url;link.download=data.filename;link.click();URL.revokeObjectURL(url);}catch(error){notify(error);}
@@ -96,7 +97,7 @@ export default function DataTablesWorkspace({ tableId }: { tableId?: number }) {
   const upload=async(file:File)=>{
     setBusy(true);
     try{
-      if(!file.name.toLowerCase().endsWith('.xlsx')||file.size>20*1024*1024)throw Error('请选择20MB以内的 xlsx 文件');
+      if(!file.name.toLowerCase().endsWith('.xlsx')||file.size>20*1024*1024)throw new ItsmInputError('请选择20MB以内的 xlsx 文件');
       const content=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||'').split(',')[1]||'');reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file);});
       const created=await api.importDataTable(content,file.name) as TableItem;await load();router.push(`/itsm/form/tables/${created.id}`);message.success(`已导入：${created.name}`);return true;
     }catch(error){notify(error);return false;}finally{setBusy(false);}

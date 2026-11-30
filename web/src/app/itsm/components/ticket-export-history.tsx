@@ -9,6 +9,7 @@ import { useItsmApi } from '../api/useItsmApi';
 import type { TicketExportRecord } from '../types';
 import { ItsmDrawer } from './interaction-surfaces';
 import { ItsmListToolbar } from './list-controls';
+import { showItsmError } from './error-feedback';
 
 const STATUS = {
   pending: { label: '排队中', color: 'default' },
@@ -73,7 +74,7 @@ export function TicketExportHistory({ onClose }: { onClose: () => void }) {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (failure) {
       const fallback = item.status === 'failed' ? '无法重试，请重新筛选后导出。' : '无法下载，文件可能已过期或工单权限已变化。';
-      message.error(item.status === 'failed' && failure instanceof Error ? failure.message : fallback);
+      showItsmError(failure, fallback, message.error);
     } finally {
       actionLock.current = false;
       setBusy(null);

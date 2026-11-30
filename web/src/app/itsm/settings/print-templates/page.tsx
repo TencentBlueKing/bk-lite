@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { useItsmApi } from '../../api/useItsmApi';
 import { useTranslation } from '@/utils/i18n';
 import { PrintDocument, PrintDocumentSkeleton } from '../../components/print-document';
+import { getItsmInlineError } from '../../components/error-feedback';
 
 type PrintPreviewState =
   | { status: 'loading' }
@@ -25,7 +26,10 @@ export default function PrintPreviewPage() {
     void previewPrintTemplate().then(({ html }) => {
       if (current) setPreview({ status: 'ready', html });
     }).catch(error => {
-      if (current) setPreview({ status: 'error', message: error instanceof Error ? error.message : fallback });
+      if (current) {
+        const inlineError = getItsmInlineError(error, fallback);
+        if (inlineError) setPreview({ status: 'error', message: inlineError });
+      }
     });
     return () => { current = false; };
   }, [attempt, fallback, previewPrintTemplate, ready]);

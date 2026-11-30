@@ -41,7 +41,7 @@ it('样例加载失败后可以重试', async () => {
     .mockResolvedValueOnce({ html: '<h1>示例工单</h1>' });
   render(<PrintPreviewPage />);
 
-  expect((await screen.findByRole('alert')).textContent).toContain('打印样例暂时不可用');
+  expect((await screen.findByRole('alert')).textContent).toContain('无法加载打印样例');
   fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
   expect((await screen.findByTitle('打印样例预览')).getAttribute('srcdoc')).toContain('示例工单');
 });

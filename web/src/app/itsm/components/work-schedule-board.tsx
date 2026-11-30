@@ -1,6 +1,7 @@
 'use client';
 
 import { Alert, Button, Input, message, type TableColumnsType } from 'antd';
+import { showItsmError, ItsmInputError } from '@/app/itsm/components/error-feedback';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from '@/utils/i18n';
 import { useItsmApi } from '../api/useItsmApi';
@@ -84,7 +85,7 @@ export function WorkScheduleBoard<Row extends ScheduleRow, Draft extends { name:
   const save = async () => {
     if (!draft) return;
     const name = draft.name.trim();
-    if (!name) throw new Error('请输入名称');
+    if (!name) throw new ItsmInputError('请输入名称');
     const payload = toPayload({ ...draft, name });
     if (editingId === undefined) {
       await api.createResource(kind, payload);
@@ -102,7 +103,7 @@ export function WorkScheduleBoard<Row extends ScheduleRow, Draft extends { name:
       message.success('已删除');
       await load();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '删除失败');
+      showItsmError(error, t('itsm.common.operationFailed'), message.error);
     }
   };
 

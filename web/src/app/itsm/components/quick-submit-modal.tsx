@@ -1,6 +1,7 @@
 'use client';
 
 import { SearchOutlined } from '@ant-design/icons';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 import { Alert, App, Button, Empty, Input, Select, Tabs } from 'antd';
 import { useEffect, useState } from 'react';
 import { useTranslation } from '@/utils/i18n';
@@ -8,6 +9,7 @@ import { useItsmApi } from '../api/useItsmApi';
 import { matchesServiceSearch, SERVICE_GRID_CLASS, ServiceCards } from '../portal/workbench-widgets';
 import type { PortalData, PortalService } from '../types';
 import { ItsmModal } from './interaction-surfaces';
+import { getItsmInlineError } from './error-feedback';
 
 type ServiceData =
   | { status: 'loading' }
@@ -132,7 +134,10 @@ export function QuickSubmitModal({ onClose, onNavigate }: { onClose: () => void;
     void loadPortal().then(portal => {
       if (active) setData({ status: 'loaded', portal });
     }).catch((reason: unknown) => {
-      if (active) setData({ status: 'failed', message: reason instanceof Error ? reason.message : fallback });
+      if (active) {
+        const inlineError = getItsmInlineError(reason, fallback);
+        if (inlineError) setData({ status: 'failed', message: inlineError });
+      }
     });
     return () => { active = false; };
   }, [ready, loadPortal, attempt, fallback]);
@@ -150,7 +155,7 @@ export function QuickSubmitModal({ onClose, onNavigate }: { onClose: () => void;
         return { status: 'loaded', portal: { ...current.portal, favorites } };
       });
     } catch (reason) {
-      message.error(reason instanceof Error ? reason.message : t('itsm.quickSubmit.favoriteFailed'));
+      showItsmError(reason, t('itsm.quickSubmit.favoriteFailed'), message.error);
     } finally {
       setPending(undefined);
     }

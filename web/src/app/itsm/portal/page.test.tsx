@@ -48,7 +48,7 @@ it('编辑布局取消不会保存，发布提交新标题', async () => {
 it('加载失败显示重试，不保存空配置', async () => {
   api.portalLayout.mockRejectedValueOnce(new Error('配置读取失败'));
   render(<App><PortalPage /></App>);
-  await screen.findByText('配置读取失败');
+  await screen.findByText('加载失败');
   fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
   await screen.findByText('团队服务台');
   expect(api.savePortalLayout).not.toHaveBeenCalled();

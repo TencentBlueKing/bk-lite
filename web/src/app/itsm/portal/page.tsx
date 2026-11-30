@@ -1,7 +1,8 @@
 'use client';
 
 import { AppstoreOutlined, ArrowDownOutlined, ArrowUpOutlined, BellOutlined, CaretRightOutlined, CheckCircleOutlined, ClockCircleOutlined, DeleteOutlined, EditOutlined, FileTextOutlined, HolderOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, SettingOutlined, StarOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { Alert, App, Button, Empty, Input, Select, Tooltip } from 'antd';
+import { getItsmInlineError, showItsmError, useItsmErrorText } from '@/app/itsm/components/error-feedback';
+import { Alert, App, Button, Empty, Input, Select, Skeleton, Tooltip } from 'antd';
 import Link from 'next/link';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useItsmApi } from '../api/useItsmApi';
@@ -32,11 +33,12 @@ function PortalSkeleton() {
 }
 
 export default function PortalPage() {
+  const t = useItsmErrorText();
   const api = useItsmApi();
   const { settings } = useItsmRuntimeSettings();
   const { t } = useTranslation();
   const { message } = App.useApp();
-  const fail = (error: unknown) => message.error(error instanceof Error ? error.message : '操作失败，请重试');
+  const fail = (error: unknown) => showItsmError(error, t('itsm.common.operationFailed', '操作失败，请重试'), message.error);
   const [portal, setPortal] = useState<PortalData>();
   const [layout, setLayout] = useState<PortalLayout>();
   const [dashboard, setDashboard] = useState<PortalDashboard>();
@@ -54,7 +56,7 @@ export default function PortalPage() {
     try {
       const [p, l, d] = await Promise.all([api.portal(), api.portalLayout(), api.portalDashboard()]);
       setPortal(p as PortalData); setLayout(l as PortalLayout); setDashboard(d as PortalDashboard);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : '门户加载失败'); }
+    } catch (reason) { setError(getItsmInlineError(reason, t('itsm.ticket.loadFailed', '加载失败')) || ''); }
   }, [api.portal, api.portalLayout, api.portalDashboard]);
   useEffect(() => { if (api.ready) void load(); }, [api.ready, load]);
   const favorite = async (id: number) => {

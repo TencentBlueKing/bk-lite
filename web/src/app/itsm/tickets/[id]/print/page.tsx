@@ -8,6 +8,7 @@ import { useItsmApi } from '../../../api/useItsmApi';
 import { ItsmBackButton } from '../../../components/back-button';
 import { useTranslation } from '@/utils/i18n';
 import { PrintDocument, PrintDocumentSkeleton } from '../../../components/print-document';
+import { getItsmInlineError } from '../../../components/error-feedback';
 
 type TicketPrintState =
   | { status: 'loading' }
@@ -33,7 +34,10 @@ export default function Page() {
     void getTicketPrint(id).then(({ html }) => {
       if (current) setPreview({ status: 'ready', html });
     }).catch(error => {
-      if (current) setPreview({ status: 'error', message: error instanceof Error ? error.message : fallback });
+      if (current) {
+        const inlineError = getItsmInlineError(error, fallback);
+        if (inlineError) setPreview({ status: 'error', message: inlineError });
+      }
     });
     return () => { current = false; };
   }, [attempt, fallback, getTicketPrint, id, ready]);

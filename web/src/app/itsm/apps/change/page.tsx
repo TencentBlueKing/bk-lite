@@ -2,6 +2,7 @@
 
 import { Input } from 'antd';
 import dayjs from 'dayjs';
+import { ItsmInputError } from '@/app/itsm/components/error-feedback';
 import { FieldRow } from '../../components/field-row';
 import { WorkScheduleBoard } from '../../components/work-schedule-board';
 
@@ -29,8 +30,8 @@ export default function Page() {
     toPayload={draft => {
       const start = dayjs(draft.startAt);
       const end = dayjs(draft.endAt);
-      if (!start.isValid() || !end.isValid()) throw new Error('请选择开始和结束时间');
-      if (!end.isAfter(start)) throw new Error('结束时间须晚于开始时间');
+      if (!start.isValid() || !end.isValid()) throw new ItsmInputError('请选择开始和结束时间');
+      if (!end.isAfter(start)) throw new ItsmInputError('结束时间须晚于开始时间');
       return { name: draft.name, start_at: start.toISOString(), end_at: end.toISOString() };
     }}
     searchValues={row => [timestamp(row.start_at), timestamp(row.end_at)]}

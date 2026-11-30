@@ -1,6 +1,7 @@
 'use client';
 
 import { ItsmListEntry } from '@/app/itsm/components/list-entry';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 
 import { PlusOutlined } from '@ant-design/icons';
 
@@ -99,7 +100,7 @@ export default function ServiceManagePage() {
     if (!api.ready) {
       return;
     }
-    void load().catch((error: unknown) => message.error(error instanceof Error ? error.message : t('itsm.ticket.loadFailed')));
+    void load().catch((error: unknown) => showItsmError(error, t('itsm.ticket.loadFailed'), message.error));
   }, [api.ready, load]);
 
   const startCatalog = (item?: CatalogItem) => {
@@ -189,7 +190,7 @@ export default function ServiceManagePage() {
             </button>
             <ItsmRowActions items={[
               {key:'edit',label:t('itsm.common.edit'),kind:'edit',onClick:()=>startCatalog(item)},
-              {key:'delete',label:t('itsm.common.delete'),kind:'delete',danger:true,confirm:{title:t('itsm.portal.deleteCatalog')},onClick:()=>api.deleteCatalog(item.id).then(load).catch((error:unknown)=>message.error(error instanceof Error ? error.message : t('itsm.portal.deleteFailed')))},
+              {key:'delete',label:t('itsm.common.delete'),kind:'delete',danger:true,confirm:{title:t('itsm.portal.deleteCatalog')},onClick:()=>api.deleteCatalog(item.id).then(load).catch((error:unknown)=>showItsmError(error, t('itsm.portal.deleteFailed'), message.error))},
             ]} />
           </div>
         ))}
@@ -225,7 +226,7 @@ export default function ServiceManagePage() {
                       return;
                     }
                     void api.createService({ id: item.id, is_enabled: checked }).then(load)
-                      .catch(error => message.error(error instanceof Error ? error.message : t('itsm.ticket.loadFailed')));
+                      .catch(error => showItsmError(error, t('itsm.ticket.loadFailed'), message.error));
                   }} />
                 ),
               },

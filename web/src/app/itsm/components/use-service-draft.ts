@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { showItsmError, getItsmInlineError, ItsmInputError } from './error-feedback';
 import { App } from 'antd';
 import { v4 as uuidv4 } from 'uuid';
 import type { FormInstance } from 'antd';
@@ -29,7 +30,7 @@ export function useServiceDraft(serviceId: number | undefined, form: FormInstanc
     try {
       const portal = await api.portal(serviceId) as PortalData;
       const chosen = portal.services.find(item => item.id === serviceId);
-      if (!chosen?.version_id || portal.can_apply === false) throw new Error('服务已停用或你没有申请权限');
+      if (!chosen?.version_id || portal.can_apply === false) throw new ItsmInputError('服务已停用或你没有申请权限');
       const [preview, saved] = await Promise.all([
         api.ticketForm(chosen.version_id, serviceId) as Promise<Preview>,
         api.loadDrafts() as Promise<{ items?: Record<string, Record<string, unknown> | string> }>,
@@ -38,7 +39,7 @@ export function useServiceDraft(serviceId: number | undefined, form: FormInstanc
       const values = typeof draft === 'string' ? { title: draft } : draft || {};
       setService(chosen); setFieldPerm(preview.field_perm);
       setTicket({ id: 0, sn: '', status: 'new', title: chosen.name, creator: preview.creator, workflow_name: preview.workflow_name, form_data: values, fields: preview.schema.fields, form_rules: preview.schema.rules, tasks: [], nodes: preview.nodes.map(node => ({ ...node, name: node.name === node.id ? NODE_PALETTE.find(item => item.type === node.type)?.label || node.name : node.name })), edges: preview.edges, logs: [] });
-    } catch (reason) { setError(reason instanceof Error ? reason.message : '加载服务失败'); }
+    } catch (reason) { setError(getItsmInlineError(reason, '加载服务失败') || ''); }
   }, [api.portal, api.ticketForm, api.loadDrafts, serviceId]);
   useEffect(() => { if (api.ready && serviceId) void load(); }, [api.ready, serviceId, load]);
   const detailUrl = (id: number) => `/itsm/tickets/${id}${fromTicketCenter ? '?from=tickets' : ''}`;
@@ -67,7 +68,7 @@ export function useServiceDraft(serviceId: number | undefined, form: FormInstanc
       if (reason && typeof reason === 'object' && 'errorFields' in reason) {
         const invalid = (reason as { errorFields: { errors?: string[]; name?: string[] }[] }).errorFields[0];
         if (invalid?.errors?.[0]) message.warning(invalid.errors[0]);
-      } else message.error(reason instanceof Error ? reason.message : '保存失败');
+      } else showItsmError(reason, '保存失败', message.error);
     } finally { lock.current = false; setBusy(false); }
   };
   return { ticket, fieldPerm, error, busy, load, save };
