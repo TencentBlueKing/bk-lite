@@ -376,6 +376,8 @@ export interface ScheduledTask {
   scheduled_time: string;
   is_enabled: boolean;
   last_run_at: string | null;
+  last_execution_at?: string | null;
+  last_execution_status?: JobRecordStatus | null;
   next_run_at: string | null;
   run_count: number;
   target_count: number;
@@ -516,9 +518,12 @@ export interface JobRecordParams {
   job_type?: JobType;
   source?: JobRecordSource;
   status?: JobRecordStatus;
+  scheduled_task?: number;
   created_by?: string;
   started_at_after?: string;
   started_at_before?: string;
+  created_at_after?: string;
+  created_at_before?: string;
 }
 
 // Execution target types

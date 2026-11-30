@@ -11,11 +11,12 @@ import {
 } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
+import ExecutionStatusBadge from '@/components/execution-status-badge';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import { describeCron } from '@/app/job/utils/scheduleDescription';
 import useJobApi from '@/app/job/api';
-import { ScheduledTask } from '@/app/job/types';
+import { JobRecordStatus, ScheduledTask } from '@/app/job/types';
 import { ColumnItem } from '@/types';
 import SearchActionBar from '@/components/search-action-bar';
 import TopSection from '@/components/top-section';
@@ -128,6 +129,27 @@ const CronTaskPage = () => {
     router.push(`/job/execution/cron-task/edit?id=${record.id}`);
   };
 
+  const handleViewRecords = (record: ScheduledTask) => {
+    const params = new URLSearchParams({
+      scheduled_task: String(record.id),
+      task_name: record.name,
+    });
+    router.push(`/job/execution/job-record?${params.toString()}`);
+  };
+
+  const getExecutionStatusLabel = (status: JobRecordStatus | string) => {
+    const labels: Record<string, string> = {
+      pending: t('job.statusPending'),
+      running: t('job.statusRunning'),
+      success: t('job.statusSuccess'),
+      failed: t('job.statusFailed'),
+      timeout: t('job.statusTimeout'),
+      cancelled: t('job.statusCanceled'),
+      cancelling: t('job.statusCancelling'),
+    };
+    return labels[status] || status;
+  };
+
   const handleCreate = () => {
     router.push('/job/execution/cron-task/create');
   };
@@ -195,6 +217,28 @@ const CronTaskPage = () => {
       ),
     },
     {
+      title: t('job.lastExecution'),
+      dataIndex: 'last_execution_at',
+      key: 'last_execution_at',
+      width: 260,
+      render: (_: string | null, record: ScheduledTask) => {
+        if (!record.last_execution_at) {
+          return <span>{t('job.noLastExecution')}</span>;
+        }
+        return (
+          <div className="flex items-center gap-2">
+            <span>{formatTime(record.last_execution_at)}</span>
+            {record.last_execution_status ? (
+              <ExecutionStatusBadge
+                status={record.last_execution_status}
+                label={getExecutionStatusLabel(record.last_execution_status)}
+              />
+            ) : null}
+          </div>
+        );
+      },
+    },
+    {
       title: t('job.nextRunTime'),
       dataIndex: 'next_run_at',
       key: 'next_run_at',
@@ -208,7 +252,7 @@ const CronTaskPage = () => {
       title: t('job.operation'),
       dataIndex: 'action',
       key: 'action',
-      width: 200,
+      width: 280,
       fixed: 'right',
       render: (_: unknown, record: ScheduledTask) => (
         <div className="flex items-center gap-3">
@@ -220,6 +264,12 @@ const CronTaskPage = () => {
               {t('job.editRule')}
             </a>
           </Permission>
+          <a
+            className="text-[var(--color-primary)] cursor-pointer"
+            onClick={() => handleViewRecords(record)}
+          >
+            {t('job.executionRecords')}
+          </a>
           {record.is_enabled && (
             <Permission requiredPermissions={['Edit']}>
               <a
