@@ -14,7 +14,10 @@
       "copy": "Copy",
       "back": "Back",
       "more": "More",
-      "loading": "Loading..."
+      "loading": "Loading...",
+      "operationFailed": "Action failed. Try again",
+      "saveFailed": "Save failed",
+      "refreshFailed": "Refresh failed"
     },
     "ticket": {
       "backToPortal": "Back to service portal",
@@ -42,6 +45,8 @@
       "ticketTitle": "Ticket title",
       "needTitle": "Choose a published workflow and enter a title",
       "loadFailed": "Failed to load",
+      "unavailable": "The ticket does not exist or you do not have access",
+      "retryFailed": "Retry request failed",
       "createFailed": "Failed to create",
       "overdue": "Overdue",
       "statusNew": "New",
@@ -653,7 +658,11 @@
       "changeStatus": "Change status",
       "collabFailed": "Failed to load collaboration"
     },
+    "integration": {
+      "jobCatalogLoadFailed": "Could not load the job catalog"
+    },
     "design": {
+      "jobOptionsLoadFailed": "Could not load jobs and execution targets",
       "flowFallback": "Workflow",
       "defaultFlow": "Request approval",
       "formSuffix": "{name} form",

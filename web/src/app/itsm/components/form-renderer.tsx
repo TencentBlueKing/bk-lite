@@ -1,6 +1,7 @@
 'use client';
 
 import { Button, Divider, Empty, Form, Input, InputNumber, Select, Tabs, Upload, message } from 'antd';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 import type { FormInstance } from 'antd';
 import { FULL_ROW_TYPES } from '../constants/field-catalog';
 import type { FormFieldSchema, FormSchema } from '../types';
@@ -28,7 +29,7 @@ function AttachmentField({ disabled, value, onChange, field, context }: { field:
           onChange?.([...(value || []), signed.object_name]);
           options.onSuccess?.({});
         } catch (error) {
-          message.error(error instanceof Error ? error.message : '上传失败');
+          showItsmError(error, '上传失败', message.error);
           options.onError?.(error as Error);
         }
       }}

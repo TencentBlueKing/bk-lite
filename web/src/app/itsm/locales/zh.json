@@ -14,7 +14,10 @@
       "copy": "复制",
       "back": "返回",
       "more": "更多",
-      "loading": "正在加载..."
+      "loading": "正在加载...",
+      "operationFailed": "操作失败，请重试",
+      "saveFailed": "保存失败",
+      "refreshFailed": "刷新失败"
     },
     "ticket": {
       "backToPortal": "返回服务门户",
@@ -42,6 +45,8 @@
       "ticketTitle": "工单标题",
       "needTitle": "请选择已发布流程并填写标题",
       "loadFailed": "加载失败",
+      "unavailable": "工单不存在或当前账号没有访问权限",
+      "retryFailed": "请求重试失败",
       "createFailed": "创建失败",
       "overdue": "超时",
       "statusNew": "新",
@@ -653,7 +658,11 @@
       "changeStatus": "变更状态",
       "collabFailed": "协作信息加载失败"
     },
+    "integration": {
+      "jobCatalogLoadFailed": "读取作业目录失败"
+    },
     "design": {
+      "jobOptionsLoadFailed": "无法加载作业和执行目标",
       "flowFallback": "流程",
       "defaultFlow": "提单审批处理",
       "formSuffix": "{name}表单",

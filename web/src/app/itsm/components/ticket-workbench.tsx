@@ -1,6 +1,7 @@
 'use client';
 
 import { ItsmListEntry } from '@/app/itsm/components/list-entry';
+import { getItsmInlineError, showItsmError } from './error-feedback';
 import { ItsmModal as Modal } from '@/app/itsm/components/interaction-surfaces';
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -41,7 +42,6 @@ interface BatchOptions {
   reason: string;
   required_opinion_actions?: string[];
 }
-const errorText = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试';
 
 export function TicketWorkbench({ initialTab = 'all', restoreView = false }: { initialTab?: string; restoreView?: boolean }) {
   const api = useItsmApi();
@@ -117,7 +117,7 @@ export function TicketWorkbench({ initialTab = 'all', restoreView = false }: { i
     try {
       const value = await api.centerSettings() as Settings;
       setColumns(value.columns); setViews(value.views); setSettingsReady(true); setSettingsError('');
-    } catch (error) { setSettingsError(errorText(error)); }
+    } catch (error) { setSettingsError(getItsmInlineError(error, t('itsm.common.operationFailed')) || ''); }
   }, [api.centerSettings]);
   useEffect(() => { if (api.ready) void loadSettings(); }, [api.ready, loadSettings]);
   useEffect(() => {
@@ -130,7 +130,7 @@ export function TicketWorkbench({ initialTab = 'all', restoreView = false }: { i
       setItems(result.items); setTotal(result.count); setCanExport(result.can_export === true);
       setCanApply(result.can_apply === true);
       if (!result.can_apply) setQuickSubmitOpen(false);
-    }).catch((error: unknown) => { if (active) { setLoadError(errorText(error)); setItems([]); setTotal(0); } }).finally(() => { if (active) setLoading(false); });
+    }).catch((error: unknown) => { if (active) { setLoadError(getItsmInlineError(error, t('itsm.common.operationFailed')) || ''); setItems([]); setTotal(0); } }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [api.ready, api.listTickets, settingsReady, viewReady, query, columns, page, pageSize, refresh]);
 
@@ -154,7 +154,7 @@ export function TicketWorkbench({ initialTab = 'all', restoreView = false }: { i
       setBatchAvailability({ selection: selected, options });
       setAction(current => options.actions.includes(current) ? current : options.actions[0] || '');
     }).catch((error: unknown) => {
-      if (active) setBatchAvailability({ selection: selected, options: { actions: [], reason: errorText(error) } });
+      if (active) setBatchAvailability({ selection: selected, options: { actions: [], reason: getItsmInlineError(error, t('itsm.common.operationFailed')) || '' } });
     });
     return () => { active = false; };
   }, [selected, api.batchOptions]);
@@ -178,20 +178,20 @@ export function TicketWorkbench({ initialTab = 'all', restoreView = false }: { i
     try {
       const result = await api.saveTicketColumns(value) as { columns: string[] };
       setColumns(result.columns); setColumnOpen(false); setSelected([]);
-    } catch (error) { message.error(errorText(error)); } finally { setSaving(false); }
+    } catch (error) { showItsmError(error, t('itsm.common.operationFailed'), message.error); } finally { setSaving(false); }
   };
   const saveGroup = async () => {
     setSaving(true);
     try {
       const saved = await api.saveTicketGroup(groupName.trim(), { ...groupFilters }) as SavedView;
       setViews(current => [...current, saved]); setTab(`view:${saved.id}`); apply({ ...EMPTY, ...saved.filters }); setGroupOpen(false); setGroupName('');
-    } catch (error) { message.error(errorText(error)); } finally { setSaving(false); }
+    } catch (error) { showItsmError(error, t('itsm.common.operationFailed'), message.error); } finally { setSaving(false); }
   };
   const deleteGroup = async (id: number) => {
     try {
       await api.deleteTicketGroup(id); setViews(current => current.filter(view => view.id !== id));
       if (tab === `view:${id}`) { setTab('all'); apply(EMPTY); }
-    } catch (error) { message.error(errorText(error)); }
+    } catch (error) { showItsmError(error, t('itsm.common.operationFailed'), message.error); }
   };
   const runBatch = async () => {
     if (batchLock.current || !canConfirmBatch) return;
@@ -199,7 +199,7 @@ export function TicketWorkbench({ initialTab = 'all', restoreView = false }: { i
     try {
       const result = await api.batchTickets(selected.map(Number), action, opinion.trim()) as { items: BatchResult[] };
       setResults(result.items); setSelected([]); setRefresh(value => value + 1);
-    } catch (error) { message.error(errorText(error)); } finally { batchLock.current = false; setBatchBusy(false); }
+    } catch (error) { showItsmError(error, t('itsm.common.operationFailed'), message.error); } finally { batchLock.current = false; setBatchBusy(false); }
   };
 
   const sortable = new Set(['sn', 'title', 'status', 'creator', 'created_at', 'updated_at']);

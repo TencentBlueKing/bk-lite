@@ -1,6 +1,7 @@
 'use client';
 
 import { ItsmListEntry } from '@/app/itsm/components/list-entry';
+import { showItsmError, ItsmInputError } from '@/app/itsm/components/error-feedback';
 
 import { ItsmRowActions, ItsmListToolbar, ItsmCreateButton } from '@/app/itsm/components/list-controls';
 
@@ -80,7 +81,7 @@ export default function Page() {
     if (!api.ready) {
       return;
     }
-    void load().catch((error: unknown) => message.error(error instanceof Error ? error.message : t('itsm.ticket.loadFailed')));
+    void load().catch((error: unknown) => showItsmError(error, t('itsm.ticket.loadFailed'), message.error));
   }, [api.ready, load]);
 
   const start = (item?: ScheduleItem) => {
@@ -103,7 +104,7 @@ export default function Page() {
     void api.listTicketWorkflows().then((response) => {
       if (active) setWorkflows((response as { items: WorkflowItem[] }).items);
     }).catch((error: unknown) => {
-      if (active) message.error(error instanceof Error ? error.message : '读取可提单流程失败');
+      if (active) showItsmError(error, t('itsm.ticket.loadFailed'), message.error);
     });
     return () => { active = false; };
   }, [open, task, api.listTicketWorkflows]);
@@ -119,7 +120,7 @@ export default function Page() {
         values = JSON.parse(formData);
         if (!values || Array.isArray(values) || typeof values !== 'object') throw new Error();
       } catch {
-        throw new Error('表单参数需填写为 JSON 对象');
+        throw new ItsmInputError('表单参数需填写为 JSON 对象');
       }
     }
     const body = {
@@ -161,7 +162,7 @@ export default function Page() {
               key: 'is_enabled',
               render: (value: boolean, item: ScheduleItem) => (
                 <Switch aria-label={`启用${item.name}`} checked={value} disabled={!permissions.can_edit} onChange={(checked) => {
-                  void api.updateResource('schedules', item.id, { is_enabled: checked }).then(load).catch((error: Error) => message.error(error.message));
+                  void api.updateResource('schedules', item.id, { is_enabled: checked }).then(load).catch((error: unknown) => showItsmError(error, t('itsm.common.saveFailed'), message.error));
                 }} />
               ),
             },

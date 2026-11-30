@@ -63,11 +63,11 @@ export function useItsmApi() {
     post(`/itsm/api/integrations/${id}/deliveries/${delivery}/reconcile/`, { attempts, received }), [post]);
 
   const searchTicketTags = useCallback((q: string) => get('/itsm/api/tickets/filter_tags/', { params: { q } }), [get]);
-  const centerSettings = useCallback(() => get('/itsm/api/tickets/center_settings/'), [get]);
+  const centerSettings = useCallback(() => get('/itsm/api/tickets/center_settings/', { suppressErrorNotification: true }), [get]);
   const saveTicketColumns = useCallback((columns: string[] | null) => put('/itsm/api/tickets/center_settings/', { columns }), [put]);
   const saveTicketGroup = useCallback((name: string, filters: TicketCenterFilters) => post('/itsm/api/tickets/center_settings/', { name, filters }), [post]);
   const deleteTicketGroup = useCallback((id: number) => del('/itsm/api/tickets/center_settings/', { data: { id } }), [del]);
-  const batchOptions = useCallback((ids: number[]) => post('/itsm/api/tickets/batch_options/', { ids }), [post]);
+  const batchOptions = useCallback((ids: number[]) => post('/itsm/api/tickets/batch_options/', { ids }, { suppressErrorNotification: true }), [post]);
   const batchTickets = useCallback((ids: number[], action: string, opinion: string) => post('/itsm/api/tickets/batch_operate/', { ids, action, opinion }), [post]);
 
   const listForms = useCallback(async () => {
@@ -94,7 +94,7 @@ export function useItsmApi() {
     (id: number, schema: unknown) => post(`/itsm/api/forms/${id}/publish/`, { schema }),
     [post],
   );
-  const listWorkflows = useCallback(() => readListPages(page => get('/itsm/api/workflows', { params: { page, page_size: 100 } })), [get]);
+  const listWorkflows = useCallback((suppressErrorNotification = false) => readListPages(page => get('/itsm/api/workflows', { params: { page, page_size: 100 }, ...(suppressErrorNotification && { suppressErrorNotification: true }) })), [get]);
   const createWorkflow = useCallback(
     (body: { name: string; key: string; form_id?: number }) => post('/itsm/api/workflows/', body),
     [post],
@@ -117,7 +117,7 @@ export function useItsmApi() {
     const { form_filters, ...filters } = query || {};
     const params = Object.fromEntries(Object.entries(filters).filter(([, value]) => value));
     if (form_filters?.length) params.form_filters = JSON.stringify(form_filters);
-    return get('/itsm/api/tickets/', Object.keys(params).length ? { params } : undefined);
+    return get('/itsm/api/tickets/', { params, suppressErrorNotification: true });
   }, [get]);
   const ticketFilterWorkflows = useCallback((q: string) => get('/itsm/api/tickets/filter_fields/', { params: { q } }), [get]);
   const ticketFilterFields = useCallback((workflowId: string) => get('/itsm/api/tickets/filter_fields/', { params: { workflow_id: workflowId } }), [get]);
@@ -185,7 +185,7 @@ export function useItsmApi() {
     [post],
   );
   const portal = useCallback((serviceId?: number) => get<PortalData>(`/itsm/api/services/portal/?${serviceId ? `service_id=${serviceId}` : 'summary=1'}`), [get]);
-  const portalAll = useCallback(() => get<PortalData>('/itsm/api/services/portal/'), [get]);
+  const portalAll = useCallback(() => get<PortalData>('/itsm/api/services/portal/', { suppressErrorNotification: true }), [get]);
   const directoryPage = useCallback((query: Record<string, string>) => get<{items: PortalData['services']; total: number; page: number}>(`/itsm/api/services/portal/?directory=1&${new URLSearchParams(query)}`), [get]);
   const portalLayout = useCallback(() => get('/itsm/api/services/layout/'), [get]);
   const savePortalLayout = useCallback((value: PortalLayout) => put('/itsm/api/services/layout/', value), [put]);
@@ -237,7 +237,7 @@ export function useItsmApi() {
   const saveDataRow = useCallback((id: number, data: Record<string, unknown>, rowId?: number) => rowId ? put(`/itsm/api/data_tables/${id}/rows/${rowId}/`, { data }) : post(`/itsm/api/data_tables/${id}/rows/`, { data }), [post, put]);
   const deleteDataRows = useCallback((id: number, ids: number[]) => post(`/itsm/api/data_tables/${id}/rows/delete/`, { ids }), [post]);
   const listDataRows = useCallback((id: number, page = 1, pageSize = 20) => get(`/itsm/api/data_tables/${id}/rows/?page=${page}&page_size=${pageSize}`), [get]);
-  const listWorkflowVersions = useCallback((id: number) => get(`/itsm/api/workflows/${id}/versions/`), [get]);
+  const listWorkflowVersions = useCallback((id: number) => get(`/itsm/api/workflows/${id}/versions/`, { suppressErrorNotification: true }), [get]);
   const enableWorkflowVersion = useCallback((workflowId: number, versionId: number) => post(`/itsm/api/workflows/${workflowId}/versions/${versionId}/enable/`, {}), [post]);
   const listComments = useCallback((id: number) => get(`/itsm/api/tickets/${id}/comments/`), [get]);
   const addComment = useCallback((id: number, content: string, parent_id?: number, attachment_ids?: number[]) => post(`/itsm/api/tickets/${id}/comments/`, { content, parent_id, attachment_ids }), [post]);
@@ -248,13 +248,13 @@ export function useItsmApi() {
   );
   const downloadAttachment = useCallback((id: number, fileId: number) => get(`/itsm/api/tickets/${id}/attachments/${fileId}/`), [get]);
   const deleteAttachment = useCallback((id: number, fileId: number) => del(`/itsm/api/tickets/${id}/attachments/${fileId}/`), [del]);
-  const listFollowers = useCallback((id: number) => get(`/itsm/api/tickets/${id}/followers/`), [get]);
+  const listFollowers = useCallback((id: number) => get(`/itsm/api/tickets/${id}/followers/`, { suppressErrorNotification: true }), [get]);
   const toggleFollow = useCallback((id: number, following: boolean) => post(`/itsm/api/tickets/${id}/followers/`, { following }), [post]);
-  const listTags = useCallback((id: number) => get(`/itsm/api/tickets/${id}/tags/`), [get]);
+  const listTags = useCallback((id: number) => get(`/itsm/api/tickets/${id}/tags/`, { suppressErrorNotification: true }), [get]);
   const addTag = useCallback((id: number, name: string, color?: string) => post(`/itsm/api/tickets/${id}/tags/`, { name, color }), [post]);
   const removeTag = useCallback((id: number, tagId: number) => del(`/itsm/api/tickets/${id}/tags/`, { data: { id: tagId } }), [del]);
   const removeRelation = useCallback((id: number, relationId: number) => del(`/itsm/api/tickets/${id}/relations/`, { data: { id: relationId } }), [del]);
-  const listRelations = useCallback((id: number) => get(`/itsm/api/tickets/${id}/relations/`), [get]);
+  const listRelations = useCallback((id: number) => get(`/itsm/api/tickets/${id}/relations/`, { suppressErrorNotification: true }), [get]);
   const addRelation = useCallback(
     (id: number, relatedId: number) => post(`/itsm/api/tickets/${id}/relations/`, { related_id: relatedId }),
     [post],

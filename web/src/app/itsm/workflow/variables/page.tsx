@@ -1,6 +1,7 @@
 'use client';
 
 import ItsmListTable from '../../components/itsm-list-table';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 import { ItsmListToolbar } from '../../components/list-controls';
 import { Button, Input, Select, message } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
@@ -41,7 +42,7 @@ export default function WorkflowVariablesPage() {
     if (!api.ready) {
       return;
     }
-    void load().catch((error: unknown) => message.error(error instanceof Error ? error.message : '加载失败'));
+    void load().catch((error: unknown) => showItsmError(error, '加载失败', message.error));
   }, [api.ready, load]);
 
   return (
@@ -67,7 +68,7 @@ export default function WorkflowVariablesPage() {
             void api.testVariable({ workflow_id: workflowId, key: keyName.trim(), form_data: formData }).then((data) => {
               const payload = data as { value?: unknown; source?: string };
               setResult(`${payload.source || ''} = ${String(payload.value ?? '')}`);
-            }).catch((error: unknown) => message.error(error instanceof Error ? error.message : '测试失败'));
+            }).catch((error: unknown) => showItsmError(error, '测试失败', message.error));
           }}
         >
           测试

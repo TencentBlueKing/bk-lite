@@ -1,6 +1,7 @@
 'use client';
 
 import { Alert, App, Form, Button, Empty, Tag } from 'antd';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 import { EditableDesignerName } from './editable-designer-name';
 import { ItsmBackButton } from './back-button';
 import { TICKET_LIST_RETURN } from './ticket-list-view';
@@ -23,6 +24,7 @@ import { useTranslation } from '@/utils/i18n';
 import { useServiceDraft } from './use-service-draft';
 import { TicketFormTemplates } from './ticket-form-templates';
 import type { AutoExecutionReview, TicketDetail, TicketTaskItem } from '../types';
+import { getItsmInlineError } from './error-feedback';
 
 const STATUS_LABEL: Record<string, { id: string; color: string }> = {
   new: { id: 'itsm.ticket.statusNew', color: 'processing' },
@@ -73,12 +75,14 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
       if (request !== sequence.current || background) return;
       const status = (cause as { status?: number })?.status;
       const unavailable = status === 403 || status === 404;
+      const inlineError = getItsmInlineError(cause, t(unavailable ? 'itsm.ticket.unavailable' : 'itsm.ticket.loadFailed'));
+      if (!inlineError) return;
       setTicket(null);
-      setLoadError(unavailable ? '工单不存在或当前账号没有访问权限' : cause instanceof Error ? cause.message : '加载工单失败');
+      setLoadError(inlineError);
     } finally {
       if (request === sequence.current) setLoading(false);
     }
-  }, [api.getTicket, ticketId]);
+  }, [api.getTicket, ticketId, t]);
 
   const formData = ticket?.form_data;
   useEffect(() => {
@@ -120,7 +124,7 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
       return true;
     } catch (error) {
       if (error && typeof error === 'object' && 'errorFields' in error) return false;
-      message.error(error instanceof Error ? error.message : t('itsm.ticket.operateFailed'));
+      showItsmError(error, t('itsm.ticket.operateFailed'), message.error);
       if ([409, 502, 503, 504].includes((error as { status?: number })?.status ?? 0)) {
         selectedTaskId.current = undefined;
         await load(undefined, true);
@@ -144,7 +148,7 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
       message.success('已请求重试');
       await load();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '请求重试失败');
+      showItsmError(error, t('itsm.ticket.retryFailed'), message.error);
     } finally {
       setBusy(false);
     }
@@ -191,7 +195,7 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
             ) : <h1 title={ticket.title} className="!m-0 truncate !text-sm !font-semibold text-[var(--color-text-1)]">{ticket.title}</h1>}
             {!serviceId && <TicketHeaderSocial ticketId={ticketId} sn={ticket.sn} />}
           </div>
-          <div className="flex flex-wrap items-center gap-2">{serviceId ? <><TicketFormTemplates serviceId={serviceId} form={form} fields={ticket.fields} disabled={busy} /><Button disabled={busy} onClick={() => void draft.save(false)}>保存草稿</Button><Button type="primary" loading={busy} onClick={() => void draft.save(true)}>提交申请</Button></> : <><Button type="text" icon={<ReloadOutlined />} disabled={busy} onClick={() => { void load().catch((error: unknown) => message.error(error instanceof Error ? error.message : '刷新失败')); }}>刷新</Button><Button type="text" icon={<PrinterOutlined />} onClick={() => router.push(`/itsm/tickets/${ticketId}/print${fromTicketCenter ? "?from=tickets" : ""}`)}>{t("itsm.print.action")}</Button><TicketActions ticket={ticket} busy={busy || Boolean(ticket.engine_pending || ticket.manual_recovery || ticket.start_recovery)} operate={operate} onTaskChange={taskId => void load(taskId)} /></>}</div>
+          <div className="flex flex-wrap items-center gap-2">{serviceId ? <><TicketFormTemplates serviceId={serviceId} form={form} fields={ticket.fields} disabled={busy} /><Button disabled={busy} onClick={() => void draft.save(false)}>保存草稿</Button><Button type="primary" loading={busy} onClick={() => void draft.save(true)}>提交申请</Button></> : <><Button type="text" icon={<ReloadOutlined />} disabled={busy} onClick={() => { void load().catch((error: unknown) => showItsmError(error, t('itsm.common.refreshFailed'), message.error)); }}>刷新</Button><Button type="text" icon={<PrinterOutlined />} onClick={() => router.push(`/itsm/tickets/${ticketId}/print${fromTicketCenter ? "?from=tickets" : ""}`)}>{t("itsm.print.action")}</Button><TicketActions ticket={ticket} busy={busy || Boolean(ticket.engine_pending || ticket.manual_recovery || ticket.start_recovery)} operate={operate} onTaskChange={taskId => void load(taskId)} /></>}</div>
         </div>
         <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-xs text-[var(--color-text-3)]">
           <span>提单人：<span className="text-[var(--color-text-1)]">{ticket.creator}</span></span>

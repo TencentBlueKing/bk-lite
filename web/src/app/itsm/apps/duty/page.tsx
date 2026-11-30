@@ -4,6 +4,7 @@ import { Input, Segmented } from 'antd';
 import dayjs from 'dayjs';
 import { useContext, useState } from 'react';
 import { UserInfoContext } from '@/context/userInfo';
+import { ItsmInputError } from '@/app/itsm/components/error-feedback';
 import { FieldRow } from '../../components/field-row';
 import { ItsmListTabs } from '../../components/list-controls';
 import { UserSelector } from '../../components/user-selector';
@@ -38,8 +39,8 @@ export default function Page() {
   }}
     toDraft={(row?: DutyShift) => ({ name: row?.name ?? '', day: row?.day ?? '', members: memberNames(row?.members) })}
     toPayload={draft => {
-      if (!draft.day) throw new Error('请选择值班日期');
-      if (!draft.members.length) throw new Error('请至少选择一名值班人员');
+      if (!draft.day) throw new ItsmInputError('请选择值班日期');
+      if (!draft.members.length) throw new ItsmInputError('请至少选择一名值班人员');
       return draft;
     }}
     searchValues={row => [row.day ?? '', ...memberNames(row.members)]}

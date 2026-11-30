@@ -109,7 +109,7 @@ it('保存组合条件和调整后的动作顺序', async () => {
   }));
 });
 
-it('阻止无效配置保存并在抽屉显示后端拒绝原因', async () => {
+it('阻止无效配置保存并在抽屉显示安全错误', async () => {
   const onSave = vi.fn().mockRejectedValue(new Error('该服务已删除'));
   openEditor(onSave);
   fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
@@ -119,7 +119,8 @@ it('阻止无效配置保存并在抽屉显示后端拒绝原因', async () => {
   fireEvent.change(screen.getByLabelText('名称'), { target: { value: '工单规则' } });
   fireEvent.change(screen.getByLabelText('标签名称 1'), { target: { value: '测试标签' } });
   fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
-  expect(await screen.findByText('该服务已删除')).toBeTruthy();
+  expect(await screen.findByText('处理失败')).toBeTruthy();
+  expect(screen.queryByText('该服务已删除')).toBeNull();
   expect(screen.getByRole('dialog', { name: '新建触发器' })).toBeTruthy();
 });
 
