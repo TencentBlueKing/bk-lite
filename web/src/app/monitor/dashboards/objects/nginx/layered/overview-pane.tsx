@@ -108,7 +108,7 @@ export default function OverviewPane({
   const thirdFormat = board.focusThirdTab === 'connections'
     ? (value: number) => formatCount(value, '个')
     : countText;
-  const requestFocusSub = board.requestFigure === '暂无数据' ? board.requestSub : board.focusRequestSub;
+  const requestFocusSub = board.requestFigure === '暂无数据' ? board.requestSub : '';
   const dropFocusSub = board.droppedFigure === '暂无数据' ? board.droppedCountSub : '';
   const thirdSub = board.focusThirdFigure === '暂无数据' && !board.focusThirdSub
     ? board.activeSub
@@ -223,8 +223,8 @@ export default function OverviewPane({
       </ProSection>
       <ProSection id="nginx-focus" title="重点关注">
         <div className={`${proChromeClass.shortcutGrid} ${host.shortcutGrid3}`} data-nginx-focus-row="">
-          <NginxFocusTile
-              label="请求速率变化"
+            <NginxFocusTile
+              label="请求速率"
               hint={NGINX_HINTS.requestJump}
               unit="次/秒"
               figure={board.requestFigure}

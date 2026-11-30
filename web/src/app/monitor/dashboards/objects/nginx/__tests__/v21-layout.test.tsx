@@ -149,26 +149,28 @@ describe('nginx spec v2.1 layout', () => {
     expect(requestTitle?.className).not.toContain('justify-between');
     expect(view.container.querySelector('#nginx-trends')).toBeNull();
     expect(view.container.querySelector('[data-nginx-chart="请求速率"]')).toBeNull();
-    expect(view.container.querySelector('[data-nginx-chart="连接接受与处理速率"]')).toBeNull();
+    expect(view.container.querySelector('[data-nginx-chart="连接接受与处理"]')).toBeNull();
 
     const sites = render(
       <SitesPane model={vtsModel()} phases={readyPhases()} emptyText="暂无数据" onRetry={() => undefined} onRetryFailed={() => undefined} />
     );
     const requestChart = sites.container.querySelector('[data-nginx-chart="请求速率"]');
     expect(requestChart?.closest('[data-nginx-width="1/3"]')).toBeTruthy();
-    expect(requestChart?.querySelector('[data-nginx-unit]')?.textContent).toBe('(次/秒)');
-    expect(requestChart?.querySelector('[data-nginx-legend-reading]')?.textContent).toContain('4');
+    expect(requestChart?.querySelector('[data-nginx-unit]')).toBeNull();
+    expect(requestChart?.querySelector('[data-nginx-legend-reading]')?.textContent).toContain('次/秒');
     expect(requestChart?.querySelector('[data-nginx-side-list]')).toBeNull();
 
     const connections = render(
       <ConnectionsPane model={vtsModel()} phases={readyPhases()} emptyText="暂无数据" onRetry={() => undefined} onRetryFailed={() => undefined} />
     );
-    const acceptChart = connections.container.querySelector('[data-nginx-chart="连接接受与处理速率"]');
+    const acceptChart = connections.container.querySelector('[data-nginx-chart="连接接受与处理"]');
     expect(acceptChart?.closest('[data-nginx-width="1/2"]')).toBeTruthy();
-    expect(acceptChart?.querySelector('[data-nginx-unit]')?.textContent).toBe('(次/秒)');
+    expect(acceptChart?.querySelector('[data-nginx-unit]')).toBeNull();
     expect(acceptChart?.textContent).not.toContain('连接/秒');
+    expect(acceptChart?.querySelector('[data-nginx-legend-reading]')?.textContent).toContain('次/秒');
     expect(acceptChart?.querySelectorAll('[data-nginx-legend-reading]')).toHaveLength(2);
-    expect(connections.container.querySelector('[data-nginx-chart="丢弃连接速率"] [data-nginx-unit]')?.textContent).toBe('(次/秒)');
+    expect(connections.container.querySelector('[data-nginx-chart="丢弃连接速率"] [data-nginx-unit]')).toBeNull();
+    expect(connections.container.querySelector('[data-nginx-chart="丢弃连接速率"] [data-nginx-legend-reading]')?.textContent).toContain('次/秒');
   });
 
   it('shows 4xx, 5xx, and upstream 5xx as counts', () => {
@@ -197,8 +199,10 @@ describe('nginx spec v2.1 layout', () => {
     expect(sites.container.textContent).toContain('状态码');
     expect(sites.container.textContent).toContain('流量与处理');
     expect(sites.container.textContent).toContain('站点明细');
-    const exportName = sites.container.querySelector('[data-pro-table="站点"] [data-pro-table-export]')?.getAttribute('data-export-name');
-    expect(exportName).toBe('nginx-请求与站点-站点.csv');
+    const siteTable = sites.container.querySelector('[data-nginx-table="站点"]');
+    expect(siteTable?.textContent).toContain('导出 CSV');
+    expect(siteTable?.querySelector('input')?.getAttribute('placeholder')).toBe('搜索站点');
+    expect(siteTable?.getAttribute('data-export-slug')).toBe('请求与站点-站点');
 
     const quiet = buildNginxDashboard({
       onboarded: true,
@@ -263,11 +267,16 @@ describe('nginx spec v2.1 layout', () => {
     expect(view.container.querySelector('[data-nginx-chart="上游状态码分布"]')?.closest('[data-nginx-width="3/4"]')).toBeTruthy();
     expect(view.container.querySelector('[data-nginx-pie="上游状态码构成"]')?.closest('[data-nginx-width="1/4"]')).toBeTruthy();
     expect(view.container.querySelector('[data-nginx-pie="上游状态码构成"] [data-nginx-pie-shape]')).toBeTruthy();
-    const cells = [...view.container.querySelectorAll('[data-pro-table="上游"] td')].map((cell) => cell.textContent);
+    const upstreamTable = view.container.querySelector('[data-nginx-table="上游"]');
+    const cells = [...(upstreamTable?.querySelectorAll('td') ?? [])].map((cell) => cell.textContent);
     expect(cells).toContain('10.0.0.8:80');
     expect(cells).not.toContain('---');
     expect(cells).not.toContain('地址未上报');
-    expect(view.container.querySelector('[data-pro-table="上游"] [data-pro-table-export]')?.getAttribute('data-export-name')).toBe('nginx-上游-上游.csv');
+    expect(cells.join('')).not.toMatch(/次\/秒|毫秒/);
+    expect(upstreamTable?.textContent).toContain('导出 CSV');
+    expect(upstreamTable?.querySelector('input')?.getAttribute('placeholder')).toBe('搜索上游');
+    expect(upstreamTable?.getAttribute('data-export-slug')).toBe('上游-上游');
+    expect(upstreamTable?.textContent).toContain('请求速率 (次/秒)');
   });
 
   it('keeps the question copy from the spec', () => {
@@ -282,8 +291,12 @@ describe('nginx spec v2.1 layout', () => {
     expect(NGINX_HINTS.siteUpstream.body).toBe('5xx 次数：所选时间范围内的服务端错误响应次数。\n已下线成员：被标记为下线的上游服务器数量。');
     expect(NGINX_HINTS.request.body).not.toContain('(每秒)');
     expect(NGINX_HINTS.requestJump).toEqual({
-      lead: '请求速率变化',
-      body: '当前请求速率，与所选时间范围内平均水平相比的升降幅度。'
+      lead: '请求速率',
+      body: '所选时间范围内的请求速率走势。'
+    });
+    expect(NGINX_HINTS.acceptHandled).toEqual({
+      lead: '连接接受与处理',
+      body: '新接受的连接与处理完成的连接。两条线重合，表示连接均已处理。'
     });
     expect(NGINX_HINTS.connectionLoss).toEqual({
       lead: '丢弃连接速率',

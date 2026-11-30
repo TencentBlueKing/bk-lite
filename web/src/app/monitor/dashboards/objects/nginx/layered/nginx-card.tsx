@@ -21,7 +21,7 @@ const CARD = `${classic.panel} flex h-full w-full min-w-0 flex-col overflow-hidd
 
 const COUNT_FACE_UNITS = new Set(['次', '个']);
 
-/** 「次」「个」不写在标题旁。速率、耗时、流量才留在卡面。 */
+/** 「次」「个」不写在标题旁。折线卡标题也不标单位，单位留在图内。 */
 export const nginxCountUnit = (unit?: string) => {
   const bare = (unit ?? '').trim();
   return COUNT_FACE_UNITS.has(bare) ? bare : '';
@@ -121,14 +121,17 @@ export function NginxCardTitle({
   label,
   hint,
   unit,
+  showUnit = true,
   className
 }: {
   label: string;
   hint?: NginxHintCopy | readonly NginxHintCopy[];
   unit?: string;
+  /** 折线卡关掉。个数和次数仍写进问号。 */
+  showUnit?: boolean;
   className?: string;
 }) {
-  const faceUnit = nginxFaceUnit(unit);
+  const faceUnit = showUnit ? nginxFaceUnit(unit) : undefined;
   const unitText = formatFocusUnitText(faceUnit);
   const hinted = annotateCountUnit(hint, unit);
   return (
@@ -295,7 +298,6 @@ export function NginxFocusTile({
     <div data-nginx-focus-title="">
       <FocusShortcutTitle
         label={label}
-        unit={nginxFaceUnit(unit)}
         hint={hinted ? <NginxHint copy={hinted} /> : undefined}
       />
     </div>
@@ -345,7 +347,7 @@ export function NginxFocusTile({
         bare
         numericAxis
         padValueAxis
-        axisNumbersOnly
+        axisNumbersOnly={countAxis}
         hideLegend
         className="flex h-full min-h-0 w-full flex-col"
         title=""
@@ -367,6 +369,7 @@ export function NginxFocusTile({
       data-nginx-focus-layout="split"
       data-nginx-focus-height="168"
       data-nginx-width="1/3"
+      data-nginx-axis-numbers={countAxis ? '' : undefined}
       onClick={phase === 'ready' && onOpen ? onOpen : undefined}
       role={phase === 'ready' && onOpen ? 'button' : undefined}
       tabIndex={phase === 'ready' && onOpen ? 0 : undefined}
@@ -458,6 +461,7 @@ export function NginxChartCard({
   const hasPoints = items.some((item) => item.points.length > 0);
   const chartStatus: NginxQueryPhase | 'empty' | 'ready' = phase !== 'ready' ? phase : hasPoints ? 'ready' : 'empty';
   const sharedLine = chartStatus === 'ready' && kind !== 'bar';
+  const numbersOnly = countAxis || percent || kind === 'bar';
   const showReadings = kind !== 'bar' && items.length > 0 && items.length <= 3;
   const legendItems = items.map((item) => {
     if (!showReadings) return { ...item, reading: '' };
@@ -471,6 +475,7 @@ export function NginxChartCard({
       style={{ height }}
       data-nginx-chart={title}
       data-nginx-count-axis={countAxis ? '' : undefined}
+      data-nginx-axis-numbers={numbersOnly ? '' : undefined}
       data-nginx-line-skin={sharedLine ? 'shared' : undefined}
       data-nginx-line-area={sharedLine ? String(NGINX_LINE_AREA) : undefined}
     >
@@ -479,6 +484,7 @@ export function NginxChartCard({
           label={title}
           hint={hint}
           unit={unit}
+          showUnit={false}
           className="text-[14px] font-semibold text-[var(--color-text-1)]"
         />
       </div>
@@ -488,7 +494,7 @@ export function NginxChartCard({
           <ThinTimeSeries
             bare
             hideLegend
-            axisNumbersOnly
+            axisNumbersOnly={numbersOnly}
             pinAxisZero={!percent}
             axisFloor={percent ? undefined : floor}
             floorStrokeLiftPx={8}

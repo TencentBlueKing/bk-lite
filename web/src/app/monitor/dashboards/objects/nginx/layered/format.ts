@@ -18,7 +18,7 @@ export const pickDurationUnit = (maxAbsMs: number): DurationUnit => {
   return 'min';
 };
 
-/** 大数本身。单位由标题旁的灰字承担，不拼在数字后面。 */
+/** 大数本身。单位由问号、图例或列头承担，不拼在数字后面。 */
 export const formatDurationValue = (ms: number, unit: DurationUnit) => {
   if (!Number.isFinite(ms)) return EMPTY_READING;
   if (unit === 'ms') {
@@ -60,19 +60,6 @@ export const formatPercent = (ratio: number | null) => {
   return `${(ratio * 100).toFixed(1)}%`;
 };
 
-/**
- * 相对均值的升降。变化为 0，或四舍五入后显示成 0.0%，整行不写。
- * 均值为 0 时也不写升降，调用方只留当前值。
- */
-export const formatRateChange = (current: number | null, mean: number | null) => {
-  if (current == null || mean == null || !Number.isFinite(current) || !Number.isFinite(mean) || mean === 0) {
-    return '';
-  }
-  const text = formatPercent(Math.abs(current - mean) / mean);
-  if (text === EMPTY_READING || text === '0.0%') return '';
-  return `${current - mean >= 0 ? '升' : '降'} ${text}`;
-};
-
 /** 图例、排行、饼图读数去掉单独的「次」「个」。「次/秒」和耗时、流量单位留着。 */
 export const stripCountUnit = (reading: string) => (
   reading
@@ -104,6 +91,28 @@ export const formatBytesPerSecond = (value: number, scale: { div: number; suffix
   const digits = abs >= 100 || scaled === 0 ? 0 : abs >= 10 ? 1 : 2;
   return `${trimNumber(scaled, digits)} ${scale.suffix}`;
 };
+
+/** 表单元格只留数字。空值是 --，不跟单位。 */
+export const formatTableNumber = (value: number | null | undefined, div = 1) => {
+  if (value == null || !Number.isFinite(value)) return '--';
+  const scaled = value / div;
+  const abs = Math.abs(scaled);
+  const digits = abs >= 100 || scaled === 0 ? 0 : abs >= 10 ? 1 : 2;
+  return trimNumber(scaled, digits);
+};
+
+export const columnPeak = (values: readonly (number | null | undefined)[]) => {
+  let peak = 0;
+  values.forEach((value) => {
+    if (value != null && Number.isFinite(value)) peak = Math.max(peak, Math.abs(value));
+  });
+  return peak;
+};
+
+/** 字节列按本列最大值锁定一个量纲，列头带单位，单元格只写数字。 */
+export const columnByteScale = (values: readonly (number | null | undefined)[]) => byteScale(columnPeak(values));
+
+export const byteAmountLabel = (suffix: string) => suffix.replace(/\/s$/, '');
 
 /** 窗口累计字节，单位随数值走，不带「每秒」。 */
 export const formatBytes = (value: number) => {

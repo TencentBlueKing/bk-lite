@@ -122,7 +122,8 @@ describe('nginx step alignment', () => {
     const dropped = view.container.querySelector('[data-nginx-chart="丢弃连接速率"]');
     expect(dropped?.getAttribute('data-nginx-line-skin')).toBe('shared');
     expect(dropped?.textContent).not.toContain('暂无数据');
-    expect(dropped?.querySelector('[data-nginx-unit]')?.textContent).toContain('次/秒');
+    expect(dropped?.querySelector('[data-nginx-unit]')).toBeNull();
+    expect(dropped?.hasAttribute('data-nginx-axis-numbers')).toBe(false);
     expect(dropped?.textContent).not.toContain('连接/秒');
     expect(dropped?.querySelector('[data-nginx-legend-reading]')?.textContent).toContain('0 次/秒');
   });
@@ -226,7 +227,7 @@ describe('nginx vts tabs while loading', () => {
     );
     expect(view.container.querySelector('#nginx-trends')).toBeTruthy();
     expect(view.container.querySelector('[data-nginx-chart="请求速率"]')?.closest('[data-nginx-width="1/1"]')).toBeTruthy();
-    expect(view.container.querySelector('[data-nginx-chart="连接接受与处理速率"]')).toBeNull();
+    expect(view.container.querySelector('[data-nginx-chart="连接接受与处理"]')).toBeNull();
     view.container.querySelector<HTMLButtonElement>('[data-nginx-jump="查看趋势"]')?.click();
     expect(opened).toEqual([['overview', 'nginx-request-trend']]);
   });

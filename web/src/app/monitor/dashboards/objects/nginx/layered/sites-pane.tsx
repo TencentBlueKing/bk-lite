@@ -2,16 +2,36 @@
 
 import { useMemo, useState, type ReactNode } from 'react';
 import { ProSection } from '../../host/layered/section-title';
-import { byteScale, durationUnitLabel, formatBytes, formatBytesPerSecond, formatCount, formatDuration, formatPerSecond, pickDurationUnit } from './format';
+import {
+  byteAmountLabel,
+  byteScale,
+  columnByteScale,
+  columnPeak,
+  durationUnitLabel,
+  formatBytesPerSecond,
+  formatCount,
+  formatDuration,
+  formatDurationValue,
+  formatPerSecond,
+  formatTableNumber,
+  pickDurationUnit
+} from './format';
 import { NGINX_HINTS } from './hints';
 import { NGINX_SPAN, NginxChartCard, NginxRankCard, NginxRetryBanner } from './nginx-card';
 import { NginxCompositionCard } from './nginx-composition';
 import { NginxHint } from './nginx-hint';
+import {
+  NginxMetricTable,
+  nginxTableColumn,
+  nginxTableRow,
+  readNginxColumnSort,
+  sortNginxRows,
+  type NginxColumnSort
+} from './nginx-metric-table';
 import { filterPlotted } from './selection';
 import type { FilterTableRow, NginxDashboardModel, ZoneTableRow } from './model';
 import { NGINX_CARD_QUERIES, phaseOf, type NginxQueryPhase } from './query-phase';
 import { NGINX_LINE } from './series-color';
-import { ProMetricTable, type ProMetricColumn, type ProMetricRow } from '../../../shared/widgets/pro-metric-table';
 
 const STATUS_COLORS: Record<string, string> = {
   '1xx': '#8c8c8c',
@@ -24,22 +44,19 @@ const STATUS_COLORS: Record<string, string> = {
 const STATUS_ORDER = ['1xx', '2xx', '3xx', '4xx', '5xx'] as const;
 const SITE_EMPTY_DETAIL = '窗口内没有请求';
 
-type ZoneSortKey = 'zone' | 'rate' | 'window' | '1xx' | '2xx' | '3xx' | '4xx' | '5xx' | 'in' | 'out' | 'time';
-type FilterSortKey = 'name' | 'key' | 'rate' | 'window' | '2xx' | '4xx' | '5xx' | 'in' | 'out' | 'time';
-
-const textOf = (value: number | null | undefined, text: string) => (value == null ? '--' : text);
-
-const zoneNumber = (row: ZoneTableRow, key: ZoneSortKey) => {
+const zoneNumber = (row: ZoneTableRow, key: string) => {
+  if (key === 'zone') return row.zone;
   if (key === 'rate') return row.requestRate;
   if (key === 'window') return row.windowRequests ?? null;
   if (key === 'in') return row.windowBytesIn ?? null;
   if (key === 'out') return row.windowBytesOut ?? null;
   if (key === 'time') return row.timeMs;
-  if (key === 'zone') return null;
   return row.windowCodes?.[key] ?? null;
 };
 
-const filterNumber = (row: FilterTableRow, key: FilterSortKey) => {
+const filterNumber = (row: FilterTableRow, key: string) => {
+  if (key === 'name') return row.filterName;
+  if (key === 'key') return row.filterKey;
   if (key === 'rate') return row.requestRate;
   if (key === 'window') return row.windowRequests ?? null;
   if (key === 'in') return row.windowBytesIn ?? null;
@@ -49,9 +66,34 @@ const filterNumber = (row: FilterTableRow, key: FilterSortKey) => {
   return null;
 };
 
-const byNumber = (left: number | null, right: number | null, desc: boolean) => {
-  const delta = (right ?? Number.NEGATIVE_INFINITY) - (left ?? Number.NEGATIVE_INFINITY);
-  return desc ? delta : -delta;
+const durationHeading = (label: string, values: readonly (number | null | undefined)[]) => {
+  const unit = pickDurationUnit(columnPeak(values));
+  return { unit, title: `${label} (${durationUnitLabel(unit)})` };
+};
+
+const byteHeading = (label: string, values: readonly (number | null | undefined)[]) => {
+  const scale = columnByteScale(values);
+  return { scale, title: `${label} (${byteAmountLabel(scale.suffix)})` };
+};
+
+const nameCell = (text: string, strong = false) => (
+  <span className={`block max-w-[240px] truncate ${strong ? 'font-semibold' : ''}`} title={text}>{text}</span>
+);
+
+const tableStatus = (phase: NginxQueryPhase, emptyText: string, onRetry: () => void, noMatch: boolean): ReactNode => {
+  if (phase === 'error') {
+    return (
+      <div className="flex flex-col items-center justify-center gap-2 text-[14px] text-[var(--color-text-3)]">
+        加载失败
+        <button type="button" className="text-[var(--color-primary)]" onClick={onRetry}>重试</button>
+      </div>
+    );
+  }
+  return (
+    <div className="text-[14px] text-[var(--color-text-3)]">
+      {noMatch ? '没有匹配的记录' : emptyText}
+    </div>
+  );
 };
 
 export default function SitesPane({
@@ -67,10 +109,10 @@ export default function SitesPane({
   onRetry: (keys: readonly string[]) => void;
   onRetryFailed: () => void;
 }) {
-  const [sortKey, setSortKey] = useState<ZoneSortKey>('rate');
-  const [sortDesc, setSortDesc] = useState(true);
-  const [filterSort, setFilterSort] = useState<FilterSortKey>('rate');
-  const [filterDesc, setFilterDesc] = useState(true);
+  const [zoneSort, setZoneSort] = useState<NginxColumnSort>({ key: 'rate', order: 'descend' });
+  const [filterSort, setFilterSort] = useState<NginxColumnSort>({ key: 'rate', order: 'descend' });
+  const [zoneQuery, setZoneQuery] = useState('');
+  const [filterQuery, setFilterQuery] = useState('');
   const [zone, setZone] = useState<string | null>(null);
   const board = model.board;
   const requestPhase = phaseOf(NGINX_CARD_QUERIES.request, phases);
@@ -83,123 +125,105 @@ export default function SitesPane({
   const cardPhases = [statusPhase, statusPhase, requestPhase, trafficPhase, timePhase, rankPhase, rankPhase, tablePhase];
   if (model.showFilter) cardPhases.push(filterPhase);
   const failures = cardPhases.filter((item) => item === 'error').length;
-  const rows = useMemo(() => [...model.zoneRows].sort((left, right) => {
-    if (sortKey === 'zone') {
-      const delta = left.zone.localeCompare(right.zone, 'zh');
-      return sortDesc ? -delta : delta;
-    }
-    return byNumber(zoneNumber(left, sortKey), zoneNumber(right, sortKey), sortDesc);
-  }), [model.zoneRows, sortDesc, sortKey]);
-  const filterRows = useMemo(() => [...model.filterRows].sort((left, right) => {
-    if (filterSort === 'name' || filterSort === 'key') {
-      const delta = (filterSort === 'name' ? left.filterName : left.filterKey).localeCompare(
-        filterSort === 'name' ? right.filterName : right.filterKey,
-        'zh'
-      );
-      return filterDesc ? -delta : delta;
-    }
-    return byNumber(filterNumber(left, filterSort), filterNumber(right, filterSort), filterDesc);
-  }), [filterDesc, filterSort, model.filterRows]);
-  const show1xx = [...rows, model.zoneSummary].some((row) => (row?.windowCodes?.['1xx'] ?? 0) > 0);
+  const zoneTerm = zoneQuery.trim().toLowerCase();
+  const filterTerm = filterQuery.trim().toLowerCase();
+  const rows = useMemo(() => sortNginxRows(
+    model.zoneRows.filter((row) => !zoneTerm || row.zone.toLowerCase().includes(zoneTerm)),
+    zoneSort,
+    (row) => zoneNumber(row, zoneSort.key)
+  ), [model.zoneRows, zoneSort, zoneTerm]);
+  const filterRows = useMemo(() => sortNginxRows(
+    model.filterRows.filter((row) => !filterTerm || `${row.filterName} ${row.filterKey}`.toLowerCase().includes(filterTerm)),
+    filterSort,
+    (row) => filterNumber(row, filterSort.key)
+  ), [filterSort, filterTerm, model.filterRows]);
+  const show1xx = [...model.zoneRows, model.zoneSummary].some((row) => (row?.windowCodes?.['1xx'] ?? 0) > 0);
   const trend = zone ? filterPlotted(model.zoneRequest, new Set([zone])) : board.siteTrend;
   const bytePeak = board.trafficSeries.reduce((peak, item) => Math.max(peak, ...item.points.map((point) => Math.abs(point.value))), 0);
   const scale = byteScale(bytePeak);
-  const chooseSort = (key: string) => {
-    const next = key as ZoneSortKey;
-    if (sortKey === next) setSortDesc((value) => !value);
-    else {
-      setSortKey(next);
-      setSortDesc(true);
-    }
-  };
-  const chooseFilterSort = (key: string) => {
-    const next = key as FilterSortKey;
-    if (filterSort === next) setFilterDesc((value) => !value);
-    else {
-      setFilterSort(next);
-      setFilterDesc(true);
-    }
-  };
-  const tableTimeUnit = pickDurationUnit([
-    ...model.zoneRows.map((row) => row.timeMs),
-    model.zoneSummary?.timeMs
-  ].reduce((peak, value) => (
-    value != null && Number.isFinite(value) ? Math.max(peak, Math.abs(value)) : peak
-  ), 0));
-  const zoneColumns: ProMetricColumn[] = [
-    { key: 'zone', label: '站点', align: 'left', minWidth: 160 },
-    { key: 'rate', label: '请求速率', align: 'right' },
-    { key: 'window', label: '窗口请求数', align: 'right' },
-    ...(show1xx ? [{ key: '1xx', label: '1xx', align: 'right' as const }] : []),
-    { key: '2xx', label: '2xx', align: 'right' },
-    { key: '3xx', label: '3xx', align: 'right' },
-    { key: '4xx', label: '4xx', align: 'right' },
-    { key: '5xx', label: '5xx', align: 'right' },
-    { key: 'in', label: '入站', align: 'right' },
-    { key: 'out', label: '出站', align: 'right' },
-    { key: 'time', label: '平均处理时间', align: 'right' }
-  ];
-  const zoneCsv = (row: ZoneTableRow, name: string) => zoneColumns.map((column) => {
-    if (column.key === 'zone') return name;
-    if (column.key === 'rate') return textOf(row.requestRate, formatPerSecond(row.requestRate ?? 0, '次'));
-    if (column.key === 'window') return textOf(row.windowRequests ?? null, formatCount(row.windowRequests ?? 0, '次'));
-    if (column.key === 'in') return textOf(row.windowBytesIn ?? null, formatBytes(row.windowBytesIn ?? 0));
-    if (column.key === 'out') return textOf(row.windowBytesOut ?? null, formatBytes(row.windowBytesOut ?? 0));
-    if (column.key === 'time') return textOf(row.timeMs, formatDuration(row.timeMs ?? 0, tableTimeUnit));
-    const code = row.windowCodes?.[column.key] ?? null;
-    return textOf(code, formatCount(code ?? 0, '次'));
+  const zoneSamples = zoneTerm ? rows : [...rows, ...(model.zoneSummary ? [model.zoneSummary] : [])];
+  const zoneTime = durationHeading('平均处理时间', zoneSamples.map((row) => row.timeMs));
+  const zoneIn = byteHeading('入站', zoneSamples.map((row) => row.windowBytesIn));
+  const zoneOut = byteHeading('出站', zoneSamples.map((row) => row.windowBytesOut));
+  const filterTime = durationHeading('平均处理时间', filterRows.map((row) => row.timeMs));
+  const filterIn = byteHeading('入站', filterRows.map((row) => row.windowBytesIn));
+  const filterOut = byteHeading('出站', filterRows.map((row) => row.windowBytesOut));
+  const zoneLabels = (row: ZoneTableRow, name: string) => ({
+    zone: name,
+    rate: formatTableNumber(row.requestRate),
+    window: formatTableNumber(row.windowRequests),
+    '1xx': formatTableNumber(row.windowCodes?.['1xx']),
+    '2xx': formatTableNumber(row.windowCodes?.['2xx']),
+    '3xx': formatTableNumber(row.windowCodes?.['3xx']),
+    '4xx': formatTableNumber(row.windowCodes?.['4xx']),
+    '5xx': formatTableNumber(row.windowCodes?.['5xx']),
+    in: formatTableNumber(row.windowBytesIn, zoneIn.scale.div),
+    out: formatTableNumber(row.windowBytesOut, zoneOut.scale.div),
+    time: row.timeMs == null ? '--' : formatDurationValue(row.timeMs, zoneTime.unit)
   });
-  const zoneCells = (row: ZoneTableRow, name: string): ReactNode[] => zoneCsv(row, name).map((value, index) => (
-    index === 0
-      ? <span key={name} className="block max-w-[240px] truncate" title={name}>{name}</span>
-      : value
-  ));
-  const zoneTableRows: ProMetricRow[] = rows.map((row) => ({
-    key: row.zone,
-    cells: zoneCells(row, row.zone),
-    csv: zoneCsv(row, row.zone)
+  const zoneColumns = [
+    nginxTableColumn({
+      key: 'zone',
+      title: '站点',
+      align: 'left',
+      sort: zoneSort,
+      minWidth: 160,
+      render: (row) => nameCell(row.labels.zone || '--', row.key === 'total')
+    }),
+    nginxTableColumn({ key: 'rate', title: '请求速率 (次/秒)', align: 'right', sort: zoneSort }),
+    nginxTableColumn({ key: 'window', title: '窗口请求数', align: 'right', sort: zoneSort }),
+    ...(show1xx ? [nginxTableColumn({ key: '1xx', title: '1xx', align: 'right' as const, sort: zoneSort })] : []),
+    nginxTableColumn({ key: '2xx', title: '2xx', align: 'right', sort: zoneSort }),
+    nginxTableColumn({ key: '3xx', title: '3xx', align: 'right', sort: zoneSort }),
+    nginxTableColumn({ key: '4xx', title: '4xx', align: 'right', sort: zoneSort }),
+    nginxTableColumn({ key: '5xx', title: '5xx', align: 'right', sort: zoneSort }),
+    nginxTableColumn({ key: 'in', title: zoneIn.title, align: 'right', sort: zoneSort }),
+    nginxTableColumn({ key: 'out', title: zoneOut.title, align: 'right', sort: zoneSort }),
+    nginxTableColumn({ key: 'time', title: zoneTime.title, align: 'right', sort: zoneSort })
+  ];
+  const zoneTableRows = rows.map((row) => nginxTableRow(row.zone, zoneLabels(row, row.zone), {
+    rate: row.requestRate,
+    window: row.windowRequests ?? null,
+    time: row.timeMs
   }));
-  const zoneFooter: ProMetricRow | null = model.zoneSummary ? {
-    key: 'total',
-    cells: zoneCells(model.zoneSummary, '全部站点'),
-    csv: zoneCsv(model.zoneSummary, '全部站点')
-  } : null;
-  const filterColumns: ProMetricColumn[] = [
-    { key: 'name', label: '过滤器', align: 'left', minWidth: 160 },
-    { key: 'key', label: '过滤键', align: 'left' },
-    { key: 'rate', label: '请求速率', align: 'right' },
-    { key: 'window', label: '窗口请求数', align: 'right' },
-    { key: '2xx', label: '2xx', align: 'right' },
-    { key: '4xx', label: '4xx', align: 'right' },
-    { key: '5xx', label: '5xx', align: 'right' },
-    { key: 'in', label: '入站', align: 'right' },
-    { key: 'out', label: '出站', align: 'right' },
-    { key: 'time', label: '平均处理时间', align: 'right' }
+  if (!zoneTerm && model.zoneSummary) {
+    zoneTableRows.push(nginxTableRow('total', zoneLabels(model.zoneSummary, '全部站点'), {
+      rate: model.zoneSummary.requestRate,
+      window: model.zoneSummary.windowRequests ?? null,
+      time: model.zoneSummary.timeMs
+    }));
+  }
+  const filterColumns = [
+    nginxTableColumn({
+      key: 'name',
+      title: '过滤器',
+      align: 'left',
+      sort: filterSort,
+      minWidth: 160,
+      render: (row) => nameCell(row.labels.name || '--')
+    }),
+    nginxTableColumn({ key: 'key', title: '过滤键', align: 'left', sort: filterSort, minWidth: 120 }),
+    nginxTableColumn({ key: 'rate', title: '请求速率 (次/秒)', align: 'right', sort: filterSort }),
+    nginxTableColumn({ key: 'window', title: '窗口请求数', align: 'right', sort: filterSort }),
+    nginxTableColumn({ key: '2xx', title: '2xx', align: 'right', sort: filterSort }),
+    nginxTableColumn({ key: '4xx', title: '4xx', align: 'right', sort: filterSort }),
+    nginxTableColumn({ key: '5xx', title: '5xx', align: 'right', sort: filterSort }),
+    nginxTableColumn({ key: 'in', title: filterIn.title, align: 'right', sort: filterSort }),
+    nginxTableColumn({ key: 'out', title: filterOut.title, align: 'right', sort: filterSort }),
+    nginxTableColumn({ key: 'time', title: filterTime.title, align: 'right', sort: filterSort })
   ];
-  const filterCsv = (row: FilterTableRow) => [
-    row.filterName,
-    row.filterKey || '--',
-    textOf(row.requestRate, formatPerSecond(row.requestRate ?? 0, '次')),
-    textOf(row.windowRequests ?? null, formatCount(row.windowRequests ?? 0, '次')),
-    textOf(row.windowCodes?.['2xx'] ?? null, formatCount(row.windowCodes?.['2xx'] ?? 0, '次')),
-    textOf(row.windowCodes?.['4xx'] ?? null, formatCount(row.windowCodes?.['4xx'] ?? 0, '次')),
-    textOf(row.windowCodes?.['5xx'] ?? null, formatCount(row.windowCodes?.['5xx'] ?? 0, '次')),
-    textOf(row.windowBytesIn ?? null, formatBytes(row.windowBytesIn ?? 0)),
-    textOf(row.windowBytesOut ?? null, formatBytes(row.windowBytesOut ?? 0)),
-    textOf(row.timeMs, formatDuration(row.timeMs ?? 0, model.zoneTimeUnit))
-  ];
-  const filterTableRows: ProMetricRow[] = filterRows.map((row) => {
-    const csv = filterCsv(row);
-    return {
-      key: `${row.filterName}|${row.filterKey}`,
-      csv,
-      cells: csv.map((value, index) => (
-        index === 0
-          ? <span key={value} className="block max-w-[220px] truncate" title={row.filterName}>{row.filterName}</span>
-          : value
-      ))
-    };
-  });
+  const filterTableRows = filterRows.map((row) => nginxTableRow(`${row.filterName}|${row.filterKey}`, {
+    name: row.filterName,
+    key: row.filterKey || '--',
+    rate: formatTableNumber(row.requestRate),
+    window: formatTableNumber(row.windowRequests),
+    '2xx': formatTableNumber(row.windowCodes?.['2xx']),
+    '4xx': formatTableNumber(row.windowCodes?.['4xx']),
+    '5xx': formatTableNumber(row.windowCodes?.['5xx']),
+    in: formatTableNumber(row.windowBytesIn, filterIn.scale.div),
+    out: formatTableNumber(row.windowBytesOut, filterOut.scale.div),
+    time: row.timeMs == null ? '--' : formatDurationValue(row.timeMs, filterTime.unit)
+  }));
   const statusBlocked = board.windowRequests === '暂无数据' || board.windowRequests === '0';
   const statusParts = STATUS_ORDER.map((code) => ({
     id: code,
@@ -207,11 +231,18 @@ export default function SitesPane({
     color: STATUS_COLORS[code],
     value: statusBlocked ? null : (board.statusParts.find((part) => part.code === code)?.count ?? 0)
   }));
-  const tableEmpty = tablePhase !== 'ready' ? (
-    <NginxChartCard title="" items={[]} floor={1} formatReading={() => ''} phase={tablePhase} emptyText={emptyText} onRetry={() => onRetry(NGINX_CARD_QUERIES.sitesTable)} height={300} />
-  ) : !rows.length && !model.zoneSummary ? (
-    <div className="flex flex-1 items-center justify-center text-[14px] text-[var(--color-text-3)]">{emptyText}</div>
-  ) : undefined;
+  const zoneEmpty = tableStatus(
+    tablePhase,
+    emptyText,
+    () => onRetry(NGINX_CARD_QUERIES.sitesTable),
+    tablePhase === 'ready' && model.zoneRows.length > 0 && rows.length === 0
+  );
+  const filterEmpty = tableStatus(
+    filterPhase,
+    emptyText,
+    () => onRetry(NGINX_CARD_QUERIES.filterTable),
+    filterPhase === 'ready' && model.filterRows.length > 0 && filterRows.length === 0
+  );
 
   return (
     <div className="flex flex-col gap-6" data-nginx-pane="sites">
@@ -337,41 +368,40 @@ export default function SitesPane({
           </div>
         </div>
       </ProSection>
-      <ProSection id="nginx-sites-table-section" title="站点明细">
+      <ProSection id="nginx-sites-table-section" title="站点明细" hint={<NginxHint copy={NGINX_HINTS.sites} />}>
         <div data-nginx-sites-table="">
-          <ProMetricTable
-          title="站点"
-          hint={<NginxHint copy={NGINX_HINTS.sites} />}
-          objectName="nginx"
-          tabName="请求与站点"
-          tableName="站点"
-          columns={zoneColumns}
-          rows={tablePhase === 'ready' ? zoneTableRows.map((row) => ({ ...row, key: row.key, cells: row.cells })) : []}
-          footer={tablePhase === 'ready' ? zoneFooter : null}
-          heightClass="h-[360px]"
-          onSort={chooseSort}
-          empty={tableEmpty}
-        />
+          <NginxMetricTable
+            name="站点"
+            searchPlaceholder="搜索站点"
+            query={zoneQuery}
+            onQuery={setZoneQuery}
+            columns={zoneColumns}
+            rows={tablePhase === 'ready' ? zoneTableRows : []}
+            loading={tablePhase === 'loading'}
+            empty={zoneEmpty}
+            exportSlug="请求与站点-站点"
+            onSort={(_pagination, _filters, sorter) => {
+              setZoneSort(readNginxColumnSort(sorter) ?? { key: 'rate', order: 'descend' });
+            }}
+          />
         </div>
       </ProSection>
       {model.showFilter ? (
-        <ProSection id="nginx-filter-section" title="过滤器">
+        <ProSection id="nginx-filter-section" title="过滤器" hint={<NginxHint copy={NGINX_HINTS.filter} />}>
           <div data-nginx-filter-table="">
-            <ProMetricTable
-              title="过滤器"
-              hint={<NginxHint copy={NGINX_HINTS.filter} />}
-              objectName="nginx"
-              tabName="请求与站点"
-              tableName="过滤器"
+            <NginxMetricTable
+              name="过滤器"
+              searchPlaceholder="搜索过滤器"
+              query={filterQuery}
+              onQuery={setFilterQuery}
               columns={filterColumns}
               rows={filterPhase === 'ready' ? filterTableRows : []}
-              heightClass="h-[280px]"
-              onSort={chooseFilterSort}
-              empty={filterPhase !== 'ready' ? (
-                <NginxChartCard title="" items={[]} floor={1} formatReading={() => ''} phase={filterPhase} emptyText={emptyText} onRetry={() => onRetry(NGINX_CARD_QUERIES.filterTable)} height={220} />
-              ) : filterTableRows.length ? undefined : (
-                <div className="flex flex-1 items-center justify-center text-[14px] text-[var(--color-text-3)]">{emptyText}</div>
-              )}
+              loading={filterPhase === 'loading'}
+              empty={filterEmpty}
+              exportSlug="请求与站点-过滤器"
+              onSort={(_pagination, _filters, sorter) => {
+                setFilterSort(readNginxColumnSort(sorter) ?? { key: 'rate', order: 'descend' });
+              }}
             />
           </div>
         </ProSection>

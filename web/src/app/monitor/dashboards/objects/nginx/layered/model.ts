@@ -13,7 +13,6 @@ import {
   formatDecimal,
   formatPercent,
   formatPerSecond,
-  formatRateChange,
   NOT_ONBOARDED,
   pickDurationUnit,
   pickUpstreamDurationUnit,
@@ -1219,10 +1218,6 @@ export const buildNginxDashboard = ({
     ...(siteRest.length ? [seriesItem('__other__', '其他', '#8c8c8c', mergePoints(siteRest), '')] : [])
   ];
   const siteRank = rankedZones.map((item) => ({ zone: item.zone, count: item.count }));
-  const requestMean = requestPoints.length
-    ? requestPoints.reduce((sum, point) => sum + point.value, 0) / requestPoints.length
-    : null;
-  const focusRequestSub = formatRateChange(requestNow, requestMean);
   const shownMembers = upstreamGroups.flatMap((group) => group.members);
   const upDown = shownMembers.filter((member) => member.down === 1).length;
   const upTotal = sampleValue(data.instant.upWindowRequests, () => true);
@@ -1291,7 +1286,7 @@ export const buildNginxDashboard = ({
     droppedCountSub: noteOf(rateStale, newerTime(acceptSource, handledSource), droppedPoints),
     droppedCountHot: (droppedCount ?? 0) > 0,
     handledFigure: formatPercent(handledShare),
-    focusRequestSub,
+    focusRequestSub: '',
     focusThirdTitle: focusThird.title,
     focusThirdFigure: focusThird.figure,
     focusThirdSub: focusThird.sub,

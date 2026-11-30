@@ -147,7 +147,7 @@ describe('overview cards fill their grid cells', () => {
     expect(view.container.textContent).toContain('重点关注');
     expect(view.container.querySelector('#nginx-trends')).toBeTruthy();
     expect(view.container.querySelector('[data-nginx-chart="请求速率"]')?.closest('[data-nginx-width="1/1"]')).toBeTruthy();
-    expect(view.container.querySelector('[data-nginx-chart="连接接受与处理速率"]')).toBeNull();
+    expect(view.container.querySelector('[data-nginx-chart="连接接受与处理"]')).toBeNull();
 
     const health = view.container.querySelector('[data-nginx-health-row="5"]');
     expect(health?.querySelectorAll('[data-nginx-width="1/5"]')).toHaveLength(5);
@@ -168,7 +168,7 @@ describe('overview cards fill their grid cells', () => {
       expect(card?.querySelector('[data-nginx-spark], [data-nginx-plot]')).toBeNull();
     });
 
-    ['请求速率变化', '丢弃连接速率', '连接结构'].forEach((label) => {
+    ['请求速率', '丢弃连接速率', '连接结构'].forEach((label) => {
       const card = view.container.querySelector(`[data-nginx-focus="${label}"]`);
       expectFill(card);
       expect(card?.className).toContain('h-[168px]');
@@ -186,12 +186,12 @@ describe('overview cards fill their grid cells', () => {
     });
     expect(view.container.querySelector('[data-nginx-focus="丢弃连接速率"]')?.textContent).not.toContain('完成率');
 
-    const jump = view.container.querySelector('[data-nginx-focus="请求速率变化"]');
-    expect(jump?.querySelector('[data-nginx-focus-title]')?.textContent).toContain('次/秒');
+    const jump = view.container.querySelector('[data-nginx-focus="请求速率"]');
+    expect(jump?.querySelector('[data-nginx-focus-title]')?.textContent).not.toMatch(/次\/秒|升|降/);
     expect(jump?.querySelector('[data-nginx-figure-row]')?.textContent).not.toContain('次/秒');
 
     const drop = view.container.querySelector('[data-nginx-focus="丢弃连接速率"]');
-    expect(drop?.querySelector('[data-nginx-focus-title]')?.textContent).toContain('次/秒');
+    expect(drop?.querySelector('[data-nginx-focus-title]')?.textContent).not.toMatch(/次\/秒|升|降/);
     expect(drop?.querySelector('[data-nginx-focus-title]')?.textContent).not.toContain('连接/秒');
     expect(drop?.querySelector('[data-nginx-figure-row]')?.textContent).not.toContain('次/秒');
     expect(jump?.querySelector('[data-nginx-jump="查看趋势"]')).toBeTruthy();

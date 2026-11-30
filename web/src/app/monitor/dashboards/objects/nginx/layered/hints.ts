@@ -21,8 +21,8 @@ export const NGINX_HINTS = {
     body: '此刻与客户端保持着的连接数，包括正在读、正在写和空闲等待的连接。'
   },
   requestJump: {
-    lead: '请求速率变化',
-    body: '当前请求速率，与所选时间范围内平均水平相比的升降幅度。'
+    lead: '请求速率',
+    body: '所选时间范围内的请求速率走势。'
   },
   connectionLoss: {
     lead: '丢弃连接速率',
@@ -37,8 +37,8 @@ export const NGINX_HINTS = {
     body: '正在读写的连接与空闲等待连接的数量对比。'
   },
   acceptHandled: {
-    lead: '连接接受与处理速率',
-    body: '每秒新接受的连接数，以及每秒处理完成的连接数。两条线重合说明连接都被正常处理。'
+    lead: '连接接受与处理',
+    body: '新接受的连接与处理完成的连接。两条线重合，表示连接均已处理。'
   },
   reading: {
     lead: '读取连接',
