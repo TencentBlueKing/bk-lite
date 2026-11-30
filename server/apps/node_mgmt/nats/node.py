@@ -368,10 +368,24 @@ class NatsService:
         return encrypted_config
 
     @staticmethod
+    def _password_layers(aes_obj, value) -> list:
+        """拆开密码密文。明文返回空列表；一层密文返回 [明文]；套了两层返回 [外层明文, 内层明文]。"""
+        if value in (None, ""):
+            return []
+        outer = aes_obj.try_decode(str(value))
+        if outer is None:
+            return []
+        inner = aes_obj.try_decode(outer)
+        if inner is None:
+            return [outer]
+        return [outer, inner]
+
+    @staticmethod
     def _merge_and_encrypt_env_config(old_env_config: dict, new_env_config: dict) -> dict:
         """
-        合并并智能加密环境变量配置
-        只对变化的密码字段进行加密，未变化的保持原值
+        合并并加密环境变量。
+        密码没改（原密文，或同一明文的另一份密文）保持原值。
+        已经套了两层的，收成一层。只有新明文才加密。
 
         :param old_env_config: 数据库中的原配置（已加密）
         :param new_env_config: 前端传来的新配置（可能包含明文或未修改的加密值）
@@ -385,20 +399,29 @@ class NatsService:
         aes_obj = AESCryptor()
 
         for key, value in new_env_config.items():
-            # 如果不是密码字段，直接使用新值
             if EnvVariableConstants.SENSITIVE_FIELD_KEYWORD not in key.lower() or not value:
                 merged_config[key] = value
                 continue
 
-            # 对于密码字段：
             old_value = old_env_config.get(key)
+            new_layers = NatsService._password_layers(aes_obj, value)
+            old_layers = NatsService._password_layers(aes_obj, old_value) if old_value else []
+            new_plain = new_layers[-1] if new_layers else None
+            old_plain = old_layers[-1] if old_layers else None
+            same_secret = new_plain is not None and old_plain is not None and new_plain == old_plain
 
-            # 如果值未变化（前端未编辑），保持原加密值
-            if old_value and value == old_value:
-                merged_config[key] = old_value
-            else:
-                # 值发生变化，说明是新的明文密码，需要加密
-                merged_config[key] = aes_obj.encode(str(value))
+            if old_value and (value == old_value or same_secret):
+                if len(old_layers) > 1:
+                    merged_config[key] = aes_obj.encode(old_plain)
+                else:
+                    merged_config[key] = old_value
+                continue
+
+            if not old_value and new_layers:
+                merged_config[key] = value if len(new_layers) == 1 else aes_obj.encode(new_plain)
+                continue
+
+            merged_config[key] = aes_obj.encode(str(value))
 
         return merged_config
 
