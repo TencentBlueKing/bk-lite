@@ -68,11 +68,13 @@ import {
   BULK_INSTALL_METHOD,
   BULK_SUCCESS_COUNT_OPTIONS,
   BulkExpireUnit,
-  bulkCommandIncludesNodeIp,
   bulkExpireDays,
   bulkExpirePreviewTime,
   clampBulkExpireCount,
+  copyBulkCommand,
   dedupeControllerPackages,
+  saveBlobAsFile,
+  installMethodForPlatform,
   installWaysForOs
 } from './bulkInstall';
 import { BulkInstallBatch } from '@/app/node-manager/types/controller';
@@ -96,8 +98,13 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
   const { t } = useTranslation();
   const { isLoading } = useApiClient();
   const { installController, getNodeList } = useNodeManagerApi();
-  const { manualInstallController, getControllerList, createBulkInstall } =
-    useControllerApi();
+  const {
+    manualInstallController,
+    getControllerList,
+    createBulkInstall,
+    copyBulkInstall,
+    downloadBulkBootstrap
+  } = useControllerApi();
   const { handleCopy } = useHandleCopy();
   const commonContext = useUserInfoContext();
   const operableGroupTree = useOperableGroupTree();
@@ -268,11 +275,16 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
   const isBulk = installMethod === BULK_INSTALL_METHOD;
   const installWayOptions = useMemo(
     () =>
-      installWaysForOs(installWays, os, {
-        label: t('node-manager.cloudregion.node.bulkInstall'),
-        value: BULK_INSTALL_METHOD
-      }),
-    [installWays, os, t]
+      installWaysForOs(
+        installWays,
+        os,
+        {
+          label: t('node-manager.cloudregion.node.bulkInstall'),
+          value: BULK_INSTALL_METHOD
+        },
+        cpuArchitecture
+      ),
+    [cpuArchitecture, installWays, os, t]
   );
 
   const availableOSOptions = useMemo(() => {
@@ -384,8 +396,13 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
       form.setFieldValue('sidecar_package', null);
     }
 
-    if (nextOs !== 'linux' && installMethod === BULK_INSTALL_METHOD) {
-      setInstallMethod('remoteInstall');
+    const nextMethod = installMethodForPlatform(
+      installMethod,
+      nextOs,
+      nextArchitecture
+    );
+    if (nextMethod !== installMethod) {
+      setInstallMethod(nextMethod);
     }
 
     if (nextOs !== os) {
@@ -891,9 +908,6 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
             onChange={(value) => {
               setOs(value);
               setBulkBatch(null);
-              if (value !== 'linux' && installMethod === BULK_INSTALL_METHOD) {
-                setInstallMethod('remoteInstall');
-              }
               setWinrmScheme('https');
               setWinrmCertValidation(DEFAULT_WINRM_CERTIFICATE_VALIDATION);
               setTableData([
@@ -925,6 +939,9 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
             onChange={(value) => {
               setCpuArchitecture(value);
               setBulkBatch(null);
+              setInstallMethod((current) =>
+                installMethodForPlatform(current, os, value)
+              );
               form.setFieldValue('cpu_architecture', value);
               form.setFieldValue('sidecar_package', null);
             }}
@@ -943,7 +960,11 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
           </Form.Item>
           <div className={fieldHintClass}>
             {isBulk
-              ? t('node-manager.cloudregion.node.bulkInstallDes')
+              ? t(
+                os === 'windows'
+                  ? 'node-manager.cloudregion.node.windowsBulkInstallDes'
+                  : 'node-manager.cloudregion.node.bulkInstallDes'
+              )
               : isRemote
                 ? t(
                   os === 'windows'
@@ -997,7 +1018,11 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
           </Form.Item>
           <div className={fieldHintClass}>
             {isBulk
-              ? t('node-manager.cloudregion.node.bulkSidecarVersionDes')
+              ? t(
+                os === 'windows'
+                  ? 'node-manager.cloudregion.node.windowsBulkSidecarVersionDes'
+                  : 'node-manager.cloudregion.node.bulkSidecarVersionDes'
+              )
               : t('node-manager.cloudregion.node.sidecarVersionDes', undefined, {
                 architecture: cpuArchitecture === 'arm64' ? 'ARM64' : cpuArchitecture
               })}
@@ -1119,6 +1144,32 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
             </Form.Item>
             {bulkBatch && (
               <div className="mb-[16px]">
+                {os === 'windows' && bulkBatch.download?.filename && (
+                  <div className="mb-[8px]">
+                    <Button
+                      type="link"
+                      htmlType="button"
+                      className="h-auto px-0 text-[14px] underline"
+                      onClick={() => {
+                        const filename = bulkBatch.download?.filename;
+                        if (!filename) {
+                          return;
+                        }
+                        void downloadBulkBootstrap(bulkBatch.batch_id)
+                          .then((blob) => {
+                            saveBlobAsFile(blob, filename);
+                          })
+                          .catch(() => {
+                            message.error(
+                              t('node-manager.cloudregion.node.downloadFailed')
+                            );
+                          });
+                      }}
+                    >
+                      {bulkBatch.download.filename}
+                    </Button>
+                  </div>
+                )}
                 <div className="mb-[8px] flex items-center justify-between gap-[8px]">
                   <span className="text-[14px]">
                     {t('node-manager.cloudregion.node.bulkCommand')}
@@ -1126,9 +1177,12 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
                   <Button
                     icon={<CopyOutlined />}
                     onClick={() => {
-                      if (bulkCommandIncludesNodeIp(bulkBatch.command)) {
-                        handleCopy({ value: bulkBatch.command });
-                      }
+                      void copyBulkCommand({
+                        requestCopy: () => copyBulkInstall(bulkBatch.batch_id),
+                        writeClipboard: (command) => {
+                          handleCopy({ value: command });
+                        }
+                      });
                     }}
                   >
                     {t('node-manager.cloudregion.node.bulkCopyCommand')}
@@ -1138,7 +1192,9 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
                   {bulkBatch.command}
                 </pre>
                 <div className={fieldHintClass}>
-                  {t('node-manager.cloudregion.node.bulkCommandHint')}
+                  {os === 'windows'
+                    ? t('node-manager.cloudregion.node.windowsBulkCommandHint')
+                    : t('node-manager.cloudregion.node.bulkCommandHint')}
                 </div>
                 <div className={`mt-1 ${fieldHintTextClass}`}>
                   {t('node-manager.cloudregion.node.bulkExpiresAt', '', {

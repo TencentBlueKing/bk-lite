@@ -1,6 +1,7 @@
 import useApiClient from '@/utils/request';
 import {
   BulkInstallBatch,
+  BulkInstallCopyResult,
   ControllerManualInstallStatusItem,
   CreateBulkInstallParams,
   InstallerManifest,
@@ -95,6 +96,24 @@ const useControllerApi = () => {
     );
   };
 
+  const copyBulkInstall = async (
+    batchId: number | string
+  ): Promise<BulkInstallCopyResult> => {
+    return await post(
+      `/node_mgmt/api/installer/controller/bulk_install/${batchId}/copy/`,
+      {}
+    );
+  };
+
+  const downloadBulkBootstrap = async (
+    batchId: number | string
+  ): Promise<Blob> => {
+    return await get(
+      `/node_mgmt/api/installer/controller/bulk_install/${batchId}/bootstrap/`,
+      { responseType: 'blob' }
+    );
+  };
+
   const getInstallerManifest = async (): Promise<InstallerManifest> => {
     return await get('/node_mgmt/api/installer/manifest/');
   };
@@ -117,6 +136,8 @@ const useControllerApi = () => {
     createBulkInstall,
     getBulkInstallProgress,
     revokeBulkInstall,
+    copyBulkInstall,
+    downloadBulkBootstrap,
     getInstallerManifest,
     getInstallerMetadata
   };

@@ -113,7 +113,7 @@ class ControllerTaskNode(models.Model):
 
 
 class ControllerBulkBatch(TimeInfo, MaintainerInfo):
-    """一条可分发到多台 Linux 主机的控制器安装命令。"""
+    """一条可分发到多台主机的控制器安装命令。"""
 
     token = models.CharField(max_length=64, unique=True, verbose_name="批次令牌")
     cloud_region = models.ForeignKey(CloudRegion, on_delete=models.CASCADE, verbose_name="云区域")
