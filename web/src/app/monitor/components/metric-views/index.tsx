@@ -1295,7 +1295,12 @@ const MetricViews: React.FC<ViewDetailProps> = ({
       const response = await withFilteredMetricSlot(context, (signal) => post(
         '/monitor/api/metrics_instance/query_by_metric_range/',
         getParams(metric),
-        { signal, suppressErrorNotification: true },
+        {
+          signal,
+          suppressErrorNotification: true,
+          // 外层已经占了全站槽，这里不再占第二次。
+          skipMetricRequestSlot: true,
+        },
       ));
       const body = response as {
         data?: {
@@ -1315,7 +1320,12 @@ const MetricViews: React.FC<ViewDetailProps> = ({
         }]),
         body?.data?.gaps || [],
       );
-      return toFilteredQueryResult(viewData, body?.data?.unit || '', body?.data?.series_budget);
+      return toFilteredQueryResult(
+        body?.data?.result,
+        viewData,
+        body?.data?.unit || '',
+        body?.data?.series_budget,
+      );
     },
     onPaint: (payloads) => {
       setMetricData((prev) => applyFilteredPayloads(prev, payloads));
@@ -1505,9 +1515,14 @@ const MetricViews: React.FC<ViewDetailProps> = ({
                       onVisibilityChange={handleVisibilityChange}
                       isInViewport={hideEmpty ? true : visibleMetricIds.has(item.id)}
                       queryFailed={hideEmpty
-                        && filteredRound.outcomes.get(item.id) === 'failed'
-                        && !filteredRound.loadingIds.has(item.id)}
-                      onRetry={hideEmpty ? () => filteredRound.retry(item) : undefined}
+                        ? filteredRound.outcomes.get(item.id) === 'failed'
+                          && !filteredRound.loadingIds.has(item.id)
+                        : failedMetricIds.has(item.id) && !loadingMetricIds.has(item.id)}
+                      onRetry={hideEmpty
+                        ? () => filteredRound.retry(item)
+                        : () => {
+                          void fetchSingleMetricData(item, { force: true });
+                        }}
                       starred={favoriteKeySet.has(metricFavoriteKey(favoritePluginId, item.name || ''))}
                       onToggleStar={handleToggleStar}
                     />
