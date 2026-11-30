@@ -87,7 +87,8 @@ export default function LayeredEntityTable({
   alertLevel,
   scrollY = 280,
   onChange,
-  rowMark
+  rowMark,
+  summaryRow
 }: {
   rows: EntityTableRow[];
   columns: LayeredColumn[];
@@ -112,6 +113,8 @@ export default function LayeredEntityTable({
   onChange?: TableProps<EntityTableRow>['onChange'];
   /** 追加到行上的类名。不传时仍只有选中 / 未选中两态。 */
   rowMark?: (row: EntityTableRow) => string;
+  /** 固定在表体可视区底部的合计行。不传时表格没有 summary。 */
+  summaryRow?: EntityTableRow;
 }) {
   const tableColumns: ColumnsType<EntityTableRow> = columns.map((column) => ({
     title: column.title,
@@ -211,6 +214,19 @@ export default function LayeredEntityTable({
         onRow={(row) => ({ onClick: () => onSelect(row.key) })}
         onChange={onChange}
         expandable={expandable}
+        summary={summaryRow && rows.length > 0 ? () => (
+          <Table.Summary fixed="bottom">
+            <Table.Summary.Row className={rowMark?.(summaryRow) || undefined}>
+              {columns.map((column, index) => (
+                <Table.Summary.Cell key={column.key} index={index} align={column.align}>
+                  {column.render
+                    ? column.render(summaryRow, index)
+                    : (summaryRow.labels[column.labelKey || column.key] || '--')}
+                </Table.Summary.Cell>
+              ))}
+            </Table.Summary.Row>
+          </Table.Summary>
+        ) : undefined}
       />
     </div>
   );

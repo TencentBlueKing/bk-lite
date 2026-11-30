@@ -38,8 +38,12 @@ const lineOf = (
 
 const sumPoints = (left: readonly Point[], right: readonly Point[]) => {
   const bucket = new Map<number, number>();
-  left.forEach((point) => bucket.set(point.time, (bucket.get(point.time) ?? 0) + point.value));
-  right.forEach((point) => bucket.set(point.time, (bucket.get(point.time) ?? 0) + point.value));
+  const add = (point: Point) => {
+    if (point.value == null) return;
+    bucket.set(point.time, (bucket.get(point.time) ?? 0) + point.value);
+  };
+  left.forEach(add);
+  right.forEach(add);
   return Array.from(bucket.entries()).map(([time, value]) => ({ time, value })).sort((a, b) => a.time - b.time);
 };
 

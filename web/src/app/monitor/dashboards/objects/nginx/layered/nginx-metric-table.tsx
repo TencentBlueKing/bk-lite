@@ -123,7 +123,8 @@ export function NginxMetricTable({
   empty,
   extra,
   exportSlug,
-  onSort
+  onSort,
+  summaryRow
 }: {
   name: string;
   searchPlaceholder: string;
@@ -136,6 +137,7 @@ export function NginxMetricTable({
   extra?: ReactNode;
   exportSlug: string;
   onSort: TableProps<EntityTableRow>['onChange'];
+  summaryRow?: EntityTableRow;
 }) {
   return (
     <div
@@ -153,6 +155,7 @@ export function NginxMetricTable({
         onSelect={() => undefined}
         onChange={onSort}
         emptyText={empty}
+        summaryRow={summaryRow}
         rowMark={(row) => (
           row.key === NGINX_SITE_TOTAL_KEY ? 'nginx-total-row' : row.key.startsWith('group:') ? 'nginx-group-row' : ''
         )}
@@ -176,7 +179,7 @@ export function NginxMetricTable({
                 host="nginx"
                 slug={exportSlug}
                 columns={columns}
-                rows={rows}
+                rows={summaryRow ? [...rows, summaryRow] : rows}
               />
             </div>
           </div>

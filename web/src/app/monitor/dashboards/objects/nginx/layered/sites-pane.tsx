@@ -33,6 +33,16 @@ import { filterPlotted } from './selection';
 import type { FilterTableRow, NginxDashboardModel, ZoneTableRow } from './model';
 import { NGINX_CARD_QUERIES, phaseOf, type NginxQueryPhase } from './query-phase';
 import { NGINX_LINE } from './series-color';
+import { getStoredLocale } from '@/utils/userPreferences';
+
+export const NGINX_NO_MATCHING_SITES = {
+  en: 'No matching sites',
+  'zh-Hans': '没有匹配的站点'
+} as const;
+
+export const nginxNoMatchingSites = (locale = getStoredLocale()) => (
+  locale === 'en' ? NGINX_NO_MATCHING_SITES.en : NGINX_NO_MATCHING_SITES['zh-Hans']
+);
 
 const STATUS_COLORS: Record<string, string> = {
   '1xx': '#8c8c8c',
@@ -76,7 +86,13 @@ const nameCell = (text: string, strong = false) => (
   <span className={`block max-w-[240px] truncate ${strong ? 'font-semibold' : ''}`} title={text}>{text}</span>
 );
 
-const tableStatus = (phase: NginxQueryPhase, emptyText: string, onRetry: () => void, noMatch: boolean): ReactNode => {
+const tableStatus = (
+  phase: NginxQueryPhase,
+  emptyText: string,
+  onRetry: () => void,
+  noMatch: boolean,
+  noMatchCopy = '没有匹配的记录'
+): ReactNode => {
   if (phase === 'error') {
     return (
       <div className="flex flex-col items-center justify-center gap-2 text-[14px] text-[var(--color-text-3)]">
@@ -87,7 +103,7 @@ const tableStatus = (phase: NginxQueryPhase, emptyText: string, onRetry: () => v
   }
   return (
     <div className="text-[14px] text-[var(--color-text-3)]">
-      {noMatch ? '没有匹配的记录' : emptyText}
+      {noMatch ? noMatchCopy : emptyText}
     </div>
   );
 };
@@ -135,7 +151,7 @@ export default function SitesPane({
   ), [filterSort, filterTerm, model.filterRows]);
   const show1xx = [...model.zoneRows, model.zoneSummary].some((row) => (row?.windowCodes?.['1xx'] ?? 0) > 0);
   const trend = zone ? filterPlotted(model.zoneRequest, new Set([zone])) : board.siteTrend;
-  const bytePeak = board.trafficSeries.reduce((peak, item) => Math.max(peak, ...item.points.map((point) => Math.abs(point.value))), 0);
+  const bytePeak = board.trafficSeries.reduce((peak, item) => Math.max(peak, ...item.points.map((point) => Math.abs(point.value ?? 0))), 0);
   const scale = byteScale(bytePeak);
   const zoneShown = [...rows, ...(model.zoneSummary ? [model.zoneSummary] : [])];
   const zoneScaleRows = [...model.zoneRows, ...(model.zoneSummary ? [model.zoneSummary] : [])];
@@ -183,13 +199,14 @@ export default function SitesPane({
     window: row.windowRequests ?? null,
     time: row.timeMs
   }));
-  if (model.zoneSummary) {
-    zoneTableRows.push(nginxTableRow(NGINX_SITE_TOTAL_KEY, zoneLabels(model.zoneSummary, '全部站点'), {
+  const zoneUnmatched = zoneTerm.length > 0 && zoneTableRows.length === 0;
+  const zoneSummaryRow = model.zoneSummary && !zoneUnmatched
+    ? nginxTableRow(NGINX_SITE_TOTAL_KEY, zoneLabels(model.zoneSummary, '全部站点'), {
       rate: model.zoneSummary.requestRate,
       window: model.zoneSummary.windowRequests ?? null,
       time: model.zoneSummary.timeMs
-    }));
-  }
+    })
+    : undefined;
   const filterColumns = [
     nginxTableColumn({
       key: 'name',
@@ -232,7 +249,8 @@ export default function SitesPane({
     tablePhase,
     emptyText,
     () => onRetry(NGINX_CARD_QUERIES.sitesTable),
-    tablePhase === 'ready' && model.zoneRows.length > 0 && rows.length === 0
+    tablePhase === 'ready' && model.zoneRows.length > 0 && rows.length === 0,
+    nginxNoMatchingSites()
   );
   const filterEmpty = tableStatus(
     filterPhase,
@@ -380,6 +398,7 @@ export default function SitesPane({
             onQuery={setZoneQuery}
             columns={zoneColumns}
             rows={tablePhase === 'ready' ? zoneTableRows : []}
+            summaryRow={tablePhase === 'ready' ? zoneSummaryRow : undefined}
             loading={tablePhase === 'loading'}
             empty={zoneEmpty}
             exportSlug="请求与站点-站点"

@@ -283,7 +283,7 @@ describe('site table processing time', () => {
       model,
       head: table?.querySelector('thead')?.textContent ?? '',
       detail: detailRow?.textContent ?? '',
-      total: table?.querySelector('[data-row-key="total"]')?.textContent ?? ''
+      total: table?.querySelector('.ant-table-summary tr.nginx-total-row')?.textContent ?? ''
     };
   };
 

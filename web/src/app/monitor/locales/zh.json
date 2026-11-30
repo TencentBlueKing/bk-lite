@@ -1,5 +1,8 @@
 {
   "monitor": {
+    "nginx": {
+      "noMatchingSites": "没有匹配的站点"
+    },
     "events": {
       "duration": "持续时间",
       "conditionValidate": "条件不能为空",

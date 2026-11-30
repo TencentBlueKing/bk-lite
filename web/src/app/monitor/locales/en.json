@@ -1,5 +1,8 @@
 {
   "monitor": {
+    "nginx": {
+      "noMatchingSites": "No matching sites"
+    },
     "events": {
       "duration": "Duration",
       "conditionValidate": "The Condition cannot be empty",
