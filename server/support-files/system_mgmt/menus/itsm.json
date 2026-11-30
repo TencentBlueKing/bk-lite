@@ -177,26 +177,6 @@
           ]
         },
         {
-          "id": "biz_object",
-          "name": "Business Object",
-          "operation": [
-            "View",
-            "Add",
-            "Edit",
-            "Delete"
-          ]
-        },
-        {
-          "id": "chat",
-          "name": "Chat",
-          "operation": [
-            "View",
-            "Add",
-            "Edit",
-            "Delete"
-          ]
-        },
-        {
           "id": "ai",
           "name": "AI",
           "operation": [
@@ -296,14 +276,6 @@
         "handover-Add",
         "handover-Edit",
         "handover-Delete",
-        "biz_object-View",
-        "biz_object-Add",
-        "biz_object-Edit",
-        "biz_object-Delete",
-        "chat-View",
-        "chat-Add",
-        "chat-Edit",
-        "chat-Delete",
         "ai-View",
         "ai-Add",
         "ai-Edit",

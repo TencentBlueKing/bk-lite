@@ -24,17 +24,7 @@ from apps.itsm.views.api import (
     workflows,
 )
 from apps.itsm.views.attachments import presign_attachment
-from apps.itsm.views.extend import (
-    biz_records,
-    chat_messages,
-    cmdb_search,
-    execute_decision,
-    handover_candidates,
-    resource_item,
-    resources,
-    retry_handover,
-    schedule_runs,
-)
+from apps.itsm.views.extend import cmdb_search, execute_decision, handover_candidates, resource_item, resources, retry_handover, schedule_runs
 from apps.itsm.views.field_fetch import field_catalog, field_fetch, field_gateway
 from apps.itsm.views.health import health
 from apps.itsm.views.integrations import integration_catalog, integration_detail, integration_test, integrations, reconcile_delivery, retry_delivery
@@ -133,8 +123,6 @@ urlpatterns = [
     path("api/tickets/<int:ticket_id>/auto/", run_auto, name="itsm-ticket-auto"),
     path("api/decisions/<int:decision_id>/execute/", execute_decision, name="itsm-decision-execute"),
     path("api/cmdb/search/", cmdb_search, name="itsm-cmdb-search"),
-    path("api/chats/<int:session_id>/messages/", chat_messages, name="itsm-chat-messages"),
-    path("api/biz_objects/<int:object_id>/records/", biz_records, name="itsm-biz-records"),
     path("api/attachments/presign/", presign_attachment, name="itsm-attachment-presign"),
     path("api/forms/", forms, name="itsm-forms"),
     path("api/forms/<int:form_id>/name/", rename_form, name="itsm-form-name"),
