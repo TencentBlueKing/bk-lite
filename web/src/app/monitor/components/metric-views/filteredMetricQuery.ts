@@ -23,12 +23,17 @@ export async function withFilteredMetricSlot<T>(
   }
 }
 
+/**
+ * 有没有数只看查询体里的 values 点对，0 也算。
+ * 渲染后的图是 time/value1，不能拿来判断。
+ */
 export function toFilteredQueryResult(
+  queryResult: unknown,
   viewData: ChartData[],
   displayUnit?: string,
   seriesBudget?: MetricItem['seriesBudget'],
 ): FilteredQueryResult {
-  const hasPoints = seriesHasPoints(viewData);
+  const hasPoints = seriesHasPoints(queryResult);
   return {
     hasPoints,
     payload: hasPoints ? { viewData, displayUnit, seriesBudget } : undefined,
