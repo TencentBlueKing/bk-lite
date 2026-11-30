@@ -7,6 +7,7 @@ import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useDashboardText } from '../../../shared/utils/content-i18n';
 import { alertEventInsideWindow } from '../../../shared/utils/pro-chart-window';
 import { hostCategoryText } from './category-copy';
+import { alertFirstSeenClock } from './host-alert-list';
 import { useProTimeWindow } from './pro-time-window';
 import ProDashLoading from './pro-dash-loading';
 import styles from './layered.module.scss';
@@ -149,7 +150,8 @@ export default function EventsRail({
   onFocusAlert,
   loading = false,
   clipToWindow = true,
-  className
+  className,
+  firstSeenClock = false
 }: {
   events: HostAlertRailEvent[];
   onFocusAlert?: (alertId: string) => void;
@@ -158,6 +160,11 @@ export default function EventsRail({
   clipToWindow?: boolean;
   /** 调用方只加高度等外观。不传时主机盘轨道保持原样。 */
   className?: string;
+  /**
+   * 条上的时间与告警抽屉「首次」同一口径。
+   * 缺省仍只写 HH:mm，其它专业盘不改。
+   */
+  firstSeenClock?: boolean;
 }) {
   const proTime = useProTimeWindow();
   const chartWindow = proTime?.window ?? null;
@@ -182,10 +189,14 @@ export default function EventsRail({
       }
     };
     return {
-      short: (iso: string) => format(iso, 'HH:mm'),
+      short: (iso: string) => (
+        firstSeenClock
+          ? alertFirstSeenClock(iso, new Date(), format)
+          : format(iso, 'HH:mm')
+      ),
       full: (iso: string) => format(iso, 'YYYY-MM-DD HH:mm:ss')
     };
-  }, [convertToLocalizedTime]);
+  }, [convertToLocalizedTime, firstSeenClock]);
 
   useLayoutEffect(() => {
     const row = rowRef.current;
