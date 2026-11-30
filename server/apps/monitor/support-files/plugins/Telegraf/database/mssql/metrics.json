@@ -270,7 +270,7 @@
       "data_type": "Number",
       "unit": "s",
       "dimensions": [{"name": "object", "description": "性能对象(Buffer Manager/Buffer Node)"}, {"name": "instance", "description": "NUMA 节点"}],
-      "description": "Average time data pages stay in the buffer pool, reflecting memory pressure. Low values suggest insufficient memory, potentially causing frequent physical I/O and impacting performance.",
+      "description": "How long data pages are expected to stay in the buffer pool. When that time stays short, queries read more from disk.",
       "query": "sqlserver_performance_value{counter=\"Page life expectancy\", __$labels__}"
     },
     {

@@ -93,9 +93,8 @@ monitor_object_metric:
       desc: Rate of transaction-log flushes. Interpret it with database write latency to identify write-intensive workloads and log I/O pressure.
     sqlserver_page_life_expectancy:
       name: Page Life Expectancy
-      desc: Average time data pages stay in the buffer pool, reflecting memory pressure.
-        Low values suggest insufficient memory, potentially causing frequent physical
-        I/O and impacting performance.
+      desc: How long data pages are expected to stay in the buffer pool. When that
+        time stays short, queries read more from disk.
     sqlserver_buffer_cache_hit_ratio:
       name: Buffer Cache Hit Ratio
       desc: Percentage of data page reads satisfied from the buffer pool, reflecting
