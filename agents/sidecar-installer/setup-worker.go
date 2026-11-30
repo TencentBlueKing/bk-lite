@@ -277,6 +277,9 @@ var (
 	taskNodeID        = flag.Int64("task-node-id", 0, "Controller task node ID used for remote execution fencing")
 	executionAttempt  = flag.Int("attempt", 0, "Controller task attempt used for remote execution fencing")
 	executionDeadline = flag.Int64("deadline-unix", 0, "Non-extendable remote execution deadline")
+	bulkServer        = flag.String("server", "", "Node service address for bulk installation")
+	bulkToken         = flag.String("bulk-token", "", "Bulk installation batch token")
+	bulkNodeIP        = flag.String("node_ip", "", "IPv4 address of this host for bulk installation")
 )
 
 func main() {
@@ -290,6 +293,14 @@ func main() {
 		fatal("Invalid progress configuration: %v", err)
 	}
 	installerEventReporter = reporter
+
+	if strings.TrimSpace(*bulkToken) != "" {
+		if err := validateBulkModeSelection(*configURL, *configURLFile, *bulkToken); err != nil {
+			fatal("%s", err.Error())
+		}
+		runBulkInstall()
+		return
+	}
 
 	resolvedConfigURL, err := resolveConfigURL(*configURL, *configURLFile)
 	if err != nil {
@@ -602,6 +613,7 @@ func emitEventWithOptions(step, status, message string, progress *int, downloade
 		event.ClockSkewSeconds = options.ClockSkewSeconds
 		event.MaxClockSkewSeconds = options.MaxClockSkewSeconds
 	}
+	redactBulkEvent(&event)
 	if installerEventReporter.subject == "" {
 		// Keep the historical stdout seam replaceable by tests and embedders.
 		installerEventReporter.output = os.Stdout
@@ -615,7 +627,12 @@ func intPtr(v int) *int {
 }
 
 func fatal(format string, args ...interface{}) {
-	fmt.Fprintf(os.Stderr, "ERROR: "+format+"\n", args...)
+	emitBulkFailure("", 1)
+	message := fmt.Sprintf(format, args...)
+	if bulkStderrRedactor != nil {
+		message = bulkStderrRedactor(message)
+	}
+	fmt.Fprintf(os.Stderr, "ERROR: %s\n", message)
 	os.Exit(1)
 }
 
@@ -626,7 +643,19 @@ func fatalStep(step, format string, err error) {
 func fatalStepWithOptions(step, format string, err error, options *EventOptions) {
 	msg := fmt.Sprintf(format, err)
 	emitEventWithOptions(step, "failed", msg, nil, 0, 0, msg, options)
+	emitBulkFailure(step, exitCodeOf(err))
 	fatal("%s", msg)
+}
+
+func exitCodeOf(err error) int {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		code := exitErr.ExitCode()
+		if code >= 0 && code <= 255 {
+			return code
+		}
+	}
+	return 1
 }
 
 func intValuePtr(v int) *int {
