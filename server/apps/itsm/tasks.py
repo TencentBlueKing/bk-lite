@@ -94,10 +94,16 @@ def auto_tick():
     operations = reconcile_manual_operations(client)
     recovered = reconcile_stale_executions(client)
     done = 0
-    for topic, kind in (("itsm.auto", "auto"), ("itsm.notify", "notify")):
+    for topic in ("itsm.auto", "itsm.notify"):
         try:
             jobs = client.acquire_jobs(topic)
-        except FlowableError:
+        except FlowableError as exc:
+            logger.warning(
+                "event=itsm_auto_acquire_failed topic=%s failed_stage=acquire_jobs error_type=%s status_code=%s",
+                topic,
+                type(exc).__name__,
+                exc.status,
+            )
             continue
         for job in jobs:
             from apps.itsm.services.external_jobs import process_job
@@ -107,7 +113,18 @@ def auto_tick():
     from apps.itsm.services.external_jobs import reconcile_tickets
 
     reconciled = reconcile_tickets(client)
-    return {"acquired": done, "reconciled": reconciled, "starts": starts, "operations": operations, "stale_jobs": recovered}
+    result = {"acquired": done, "reconciled": reconciled, "starts": starts, "operations": operations, "stale_jobs": recovered}
+    if done or reconciled or starts or operations or recovered:
+        log = logger.info if done or starts or operations or recovered else logger.debug
+        log(
+            "event=itsm_auto_tick_summary acquired=%s reconciled=%s starts=%s operations=%s stale_jobs=%s",
+            done,
+            reconciled,
+            starts,
+            operations,
+            recovered,
+        )
+    return result
 
 
 @shared_task(ignore_result=True)
