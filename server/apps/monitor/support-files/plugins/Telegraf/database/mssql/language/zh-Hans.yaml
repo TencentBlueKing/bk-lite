@@ -18,10 +18,10 @@ monitor_object_metric:
       desc: SQL Server实例自上次启动以来的持续运行时间，用于监控实例稳定性。长时间运行后可能需要重启以释放内存和清理资源。
     sqlserver_database_io_read_latency_ms:
       name: 数据库读取延迟
-      desc: 数据库文件读取操作的平均延迟时间，反映存储子系统性能。高延迟可能表明存储瓶颈、网络问题或硬件性能不足。
+      desc: 数据库文件完成一次读取平均花费的时间，反映存储读性能。持续偏高通常表示存储读路径变慢。
     sqlserver_database_io_write_latency_ms:
       name: 数据库写入延迟
-      desc: 数据库文件写入操作的平均延迟时间，直接影响事务性能和应用程序响应时间。高延迟可能影响数据写入速度和系统吞吐量。
+      desc: 数据库文件完成一次写入平均花费的时间。持续偏高会拖慢事务，通常表示存储写路径压力升高。
     sqlserver_database_io_reads_rate:
       name: 数据库读取速率
       desc: 数据库文件读取操作的速率，反映数据读取负载强度和工作集访问模式。高读取速率可能表明查询频繁或缓存效率低。
@@ -113,8 +113,8 @@ monitor_object_metric:
       name: 等待时间速率
       desc: SQL Server中各种等待类型的累计等待时间的速率，是性能调优的关键指标，帮助识别系统瓶颈。
     sqlserver_waitstats_waiting_tasks_count:
-      name: 等待任务数
-      desc: 当前正在等待的SQL Server任务数量，反映系统的并发等待情况。高等待任务数可能表明系统存在资源争用。
+      name: 等待任务发生率
+      desc: 每秒新进入等待的任务次数，反映各类等待发生的频繁程度。持续偏高通常表示资源争用加重。
     sqlserver_volume_space_available_space_bytes:
       name: 卷可用空间
       desc: 存储卷的可用空间大小，监控磁盘空间使用情况。空间不足可能导致数据库操作失败或性能下降。

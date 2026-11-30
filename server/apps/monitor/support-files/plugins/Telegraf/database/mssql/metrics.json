@@ -61,8 +61,8 @@
       "data_type": "Number",
       "unit": "ms",
       "dimensions": [{"name": "database_name", "description": "数据库名"}, {"name": "logical_filename", "description": "逻辑文件名"}, {"name": "file_type", "description": "文件类型(ROWS/LOG)"}],
-      "description": "Average latency time for database file read operations, reflecting storage subsystem performance. High latency may indicate storage bottlenecks, network issues, or insufficient hardware performance.",
-      "query": "avg_over_time(sqlserver_database_io_read_latency_ms{__$labels__}[5m])"
+      "description": "Average time a database file spends on one read, reflecting storage read performance. A sustained high value usually means the storage read path is slow.",
+      "query": "rate(sqlserver_database_io_read_latency_ms{__$labels__}[5m]) / (rate(sqlserver_database_io_reads{__$labels__}[5m]) > 0)"
     },
     {
       "metric_group": "Performance",
@@ -72,8 +72,8 @@
       "data_type": "Number",
       "unit": "ms",
       "dimensions": [{"name": "database_name", "description": "数据库名"}, {"name": "logical_filename", "description": "逻辑文件名"}, {"name": "file_type", "description": "文件类型(ROWS/LOG)"}],
-      "description": "Average latency time for database file write operations, directly impacting transaction performance and application response times. High latency may affect data write speed and system throughput.",
-      "query": "avg_over_time(sqlserver_database_io_write_latency_ms{__$labels__}[5m])"
+      "description": "Average time a database file spends on one write. A sustained high value slows transactions and usually means the storage write path is under pressure.",
+      "query": "rate(sqlserver_database_io_write_latency_ms{__$labels__}[5m]) / (rate(sqlserver_database_io_writes{__$labels__}[5m]) > 0)"
     },
     {
       "metric_group": "Performance",
@@ -408,13 +408,13 @@
     {
       "metric_group": "Performance",
       "name": "sqlserver_waitstats_waiting_tasks_count",
-      "display_name": "Waiting Tasks Count",
+      "display_name": "Waiting Tasks Rate",
       "instance_id_keys": ["instance_id"],
       "data_type": "Number",
-      "unit": "counts",
+      "unit": "cps",
       "dimensions": [{"name": "wait_category", "description": "等待类别"}, {"name": "wait_type", "description": "等待类型"}],
-      "description": "Number of SQL Server tasks currently waiting, reflecting the system's concurrent wait situation. High waiting tasks count may indicate resource contention in the system.",
-      "query": "sqlserver_waitstats_waiting_tasks_count{__$labels__}"
+      "description": "How often SQL Server tasks enter a wait, per second. A sustained high rate usually means heavier resource contention.",
+      "query": "rate(sqlserver_waitstats_waiting_tasks_count{__$labels__}[5m])"
     },
     {
       "metric_group": "Storage",

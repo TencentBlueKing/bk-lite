@@ -8,7 +8,7 @@ const MSSQL_PALETTE = {
   indigo: '#6366F1',    // 运行时长、请求总耗时、惰性写入、用户连接
   amber: '#F59E0B',     // 资源等待、死锁、版本存储、重编译
   orange: '#F97316',    // 写延迟、内存授予等待、信号等待、锁等待
-  rose: '#EF4444',      // 阻塞进程、等待任务
+  rose: '#EF4444',      // 阻塞进程、等待任务发生率
   neutral: '#94A3B8'    // 系统空闲 CPU、总空间、目标内存
 } as const;
 
@@ -47,17 +47,17 @@ export const MSSQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     {
       name: 'sqlserver_database_io_read_latency_ms',
       display_name: '数据库读延迟',
-      description: '数据库文件读操作的平均延迟时间。',
+      description: '数据库文件完成一次读取平均花费的时间。',
       unit: 'ms',
-      query: 'avg without (database) (avg_over_time(sqlserver_database_io_read_latency_ms{__$labels__}[__$window__]))',
+      query: 'avg without (database) (rate(sqlserver_database_io_read_latency_ms{__$labels__}[__$window__]) / (rate(sqlserver_database_io_reads{__$labels__}[__$window__]) > 0))',
       color: MSSQL_PALETTE.blue
     },
     {
       name: 'sqlserver_database_io_write_latency_ms',
       display_name: '数据库写延迟',
-      description: '数据库文件写操作的平均延迟时间。',
+      description: '数据库文件完成一次写入平均花费的时间。',
       unit: 'ms',
-      query: 'avg without (database) (avg_over_time(sqlserver_database_io_write_latency_ms{__$labels__}[__$window__]))',
+      query: 'avg without (database) (rate(sqlserver_database_io_write_latency_ms{__$labels__}[__$window__]) / (rate(sqlserver_database_io_writes{__$labels__}[__$window__]) > 0))',
       color: MSSQL_PALETTE.orange
     },
     {
@@ -246,10 +246,10 @@ export const MSSQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     },
     {
       name: 'sqlserver_waitstats_waiting_tasks_count',
-      display_name: '等待任务数',
-      description: '当前等待的任务数量。',
-      unit: 'counts',
-      query: 'sqlserver_waitstats_waiting_tasks_count{__$labels__}',
+      display_name: '等待任务发生率',
+      description: '每秒新进入等待的任务次数。',
+      unit: 'cps',
+      query: 'rate(sqlserver_waitstats_waiting_tasks_count{__$labels__}[__$window__])',
       color: MSSQL_PALETTE.rose
     },
     {
@@ -305,7 +305,7 @@ export const MSSQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       display_name: '信号等待速率',
       description: '等待 CPU 调度器的时间速率（ms/s）。',
       unit: 'msps',
-      query: 'rate(sqlserver_waitstats_signal_wait_time_ms_rate{__$labels__}[__$window__])',
+      query: 'rate(sqlserver_waitstats_signal_wait_time_ms{__$labels__}[__$window__])',
       color: MSSQL_PALETTE.orange
     },
     {
@@ -568,11 +568,11 @@ export const MSSQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '调度器压力',
       subtitle: '工作线程与等待',
       showTrend: true,
-      guide: [{ label: '调度器压力', detail: '活跃工作线程、可运行任务和等待任务的当前分布。' }],
+      guide: [{ label: '调度器压力', detail: '活跃工作线程、可运行任务的当前个数，以及等待任务每秒发生的次数。' }],
       items: [
         { label: '活跃工作线程', metric: 'sqlserver_schedulers_active_workers_count', color: MSSQL_PALETTE.blue, unit: 'counts' },
         { label: '可运行任务', metric: 'sqlserver_schedulers_runnable_tasks_count', color: MSSQL_PALETTE.amber, unit: 'counts' },
-        { label: '等待任务', metric: 'sqlserver_waitstats_waiting_tasks_count', color: MSSQL_PALETTE.rose, unit: 'counts' }
+        { label: '等待任务发生率', metric: 'sqlserver_waitstats_waiting_tasks_count', color: MSSQL_PALETTE.rose, unit: 'cps' }
       ]
     },
   ],
