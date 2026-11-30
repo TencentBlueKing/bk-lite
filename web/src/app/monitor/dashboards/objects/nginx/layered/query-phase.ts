@@ -23,7 +23,7 @@ export const NGINX_CARD_QUERIES = {
   sitesTraffic: ['starBytes', 'serverFresh'],
   sitesTime: ['starTime', 'serverFresh'],
   sitesRank: ['zoneRequestRate', 'zoneWindowRequests', 'serverFresh'],
-  sitesTable: ['zoneRequestRate', 'zoneWindowRequests', 'zoneWindowStatus', 'zoneWindowBytes', 'zoneTime', 'starWindowRequests', 'starWindowStatus', 'starWindowBytes', 'starTime', 'serverFresh'],
+  sitesTable: ['zoneRequestRate', 'starRequestRate', 'zoneWindowRequests', 'zoneWindowStatus', 'zoneWindowBytes', 'zoneTime', 'starWindowRequests', 'starWindowStatus', 'starWindowBytes', 'starTime', 'serverFresh'],
   filterTable: ['filterRequestRate', 'filterWindowRequests', 'filterWindowStatus', 'filterWindowBytes', 'filterTime', 'filterFresh'],
   upstreamKpi: ['upRequestSum', 'upWindowRequests', 'upWindow5xx', 'upResponseTime', 'upFlags', 'upstreamFresh'],
   upstreamTrend: ['upRequestSum', 'upstreamFresh'],

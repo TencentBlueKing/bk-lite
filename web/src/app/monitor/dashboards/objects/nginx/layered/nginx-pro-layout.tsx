@@ -21,7 +21,7 @@ import {
 } from './query-schedule';
 import HostAlertDrawer from '../../host/layered/host-alert-drawer';
 import { hostAlertRailEvents, type HostAlertRailEvent } from '../../host/layered/events-rail';
-import { overviewHostAlertParams } from '../../host/layered/host-alert-list';
+import { NGINX_ALERT_DRAWER_COPY, nginxAlertWindow, nginxOverviewAlertParams } from './nginx-alert-query';
 import { ProTimeWindowProvider } from '../../host/layered/pro-time-window';
 import layered from '../../host/layered/layered.module.scss';
 import { NGINX_PRO_QUERIES } from '../queries';
@@ -226,6 +226,10 @@ export default function NginxProLayout({
     () => selectProChartWindow(timeValues, queryTimeRange),
     [queryTimeRange, timeValues]
   );
+  const alertWindow = useMemo(
+    () => nginxAlertWindow(timeValues, queryTimeRange),
+    [queryTimeRange, timeValues]
+  );
   const chartWindowKey = chartWindow ? `${chartWindow.startSec}|${chartWindow.endSec}` : '';
   const eventsScope = `${instanceId}|${chartWindow ? Math.round(chartWindow.endSec - chartWindow.startSec) : ''}`;
   useEffect(() => {
@@ -246,7 +250,7 @@ export default function NginxProLayout({
     }
     let active = true;
     setEventsPhase('loading');
-    getMonitorAlert(overviewHostAlertParams(instanceId))
+    getMonitorAlert(nginxOverviewAlertParams(instanceId, alertWindow))
       .then((data) => {
         if (!active) return;
         setAlertEvents(hostAlertRailEvents(data?.results));
@@ -264,7 +268,7 @@ export default function NginxProLayout({
     return () => {
       active = false;
     };
-  }, [alertRetry, chartWindowKey, getMonitorAlert, instanceId, instanceLoading]);
+  }, [alertRetry, alertWindow, chartWindowKey, getMonitorAlert, instanceId, instanceLoading]);
 
   const [anchor, setAnchor] = useState('');
   const selectTab = (next: NginxTabKey, nextAnchor?: string) => {
@@ -387,9 +391,11 @@ export default function NginxProLayout({
           onClose={() => setAlertDrawerOpen(false)}
           onCount={setAlertCount}
           title="告警数量"
-          footerHint="这里列出当前尚未恢复的告警。"
-          emptyCopy="当前无活跃告警"
-          emptyHint="这条 Nginx 没有尚未恢复的告警。"
+          timeRange={alertWindow}
+          allStatuses
+          footerHint={NGINX_ALERT_DRAWER_COPY.footerHint}
+          emptyCopy={NGINX_ALERT_DRAWER_COPY.emptyCopy}
+          emptyHint={NGINX_ALERT_DRAWER_COPY.emptyHint}
         />
       </div>
     </ProTimeWindowProvider>

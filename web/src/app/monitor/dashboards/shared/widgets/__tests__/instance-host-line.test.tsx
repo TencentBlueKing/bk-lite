@@ -107,6 +107,16 @@ describe('instance option lines', () => {
     expect(second?.getAttribute('title')).toContain('10.10.26.213');
   });
 
+  it('drops a bare IP instead of rendering it as the hostname line', () => {
+    const view = render(
+      <InstanceOptionLines label="bare" hostName="10.1.1.1" address="10.1.1.1" />
+    );
+    expect(view.container.querySelector('[data-instance-host]')).toBeNull();
+    expect(view.container.querySelector('[data-instance-option]')?.getAttribute('data-instance-lines')).toBe('1');
+    expect(view.container.querySelector('[data-instance-option]')?.childElementCount).toBe(1);
+    expect(view.container.textContent).not.toContain('10.1.1.1');
+  });
+
   it('omits the second line when there is no hostname', () => {
     const view = render(
       <InstanceOptionLines label="lonely" hostName="" address="192.0.2.9" />

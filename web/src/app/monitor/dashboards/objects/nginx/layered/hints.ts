@@ -10,7 +10,7 @@ export const NGINX_HINTS = {
   },
   alerts: {
     lead: '告警数量',
-    body: '当前仍未恢复的告警总数。'
+    body: '所选时间范围内产生的告警条数，包含已恢复的告警。'
   },
   request: {
     lead: '请求速率',

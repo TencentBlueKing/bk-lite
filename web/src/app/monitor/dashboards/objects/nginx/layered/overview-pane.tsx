@@ -280,6 +280,7 @@ export default function OverviewPane({
                 anchor="nginx-request-trend"
                 title="请求速率"
                 hint={NGINX_HINTS.request}
+                hideSingleLegend
                 unit="次/秒"
                 items={[{
                   id: 'requests',

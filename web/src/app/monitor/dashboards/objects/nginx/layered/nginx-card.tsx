@@ -390,18 +390,62 @@ export function NginxFocusTile({
   );
 }
 
+export interface NginxLegendOptions {
+  /** 固定维度且不超过 5 项时全部展开。默认仍只露前 4 项，其余收成 +N。 */
+  unfold?: boolean;
+  /** 运行时只有一条折线时隐藏整块图例。默认仍显示单线的名称和读数。 */
+  hideSingle?: boolean;
+}
+
+/** 图例收折。不传选项时与原先一致：折线 1–3 条带读数，超过 4 条收成 +N。 */
+export const nginxLegendLayout = (
+  count: number,
+  kind: 'line' | 'step' | 'bar',
+  options: NginxLegendOptions = {}
+) => {
+  const line = kind !== 'bar';
+  if (count <= 0 || (line && count === 1 && options.hideSingle)) {
+    return { hidden: true, showReadings: false, visible: 0, more: 0 };
+  }
+  const showReadings = line && count <= 3;
+  if (!showReadings && count <= 1) {
+    return { hidden: true, showReadings: false, visible: 0, more: 0 };
+  }
+  const visible = options.unfold ? count : Math.min(count, 4);
+  return { hidden: false, showReadings, visible, more: Math.max(0, count - visible) };
+};
+
+const STATUS_CODES = ['1xx', '2xx', '3xx', '4xx', '5xx'] as const;
+
+/** 状态码维度固定五项。有数据时把没出现的码补成空序列，图例才能五项都在。 */
+export const padFixedStatusSeries = (
+  items: readonly NginxSeriesItem[],
+  colors: Readonly<Record<string, string>>
+): NginxSeriesItem[] => {
+  if (!items.some((item) => item.points.length > 0)) return [...items];
+  return STATUS_CODES.map((code) => (
+    items.find((item) => item.id === code || item.label === code) ?? {
+      id: code,
+      label: code,
+      color: colors[code] || '#8c8c8c',
+      points: [],
+      reading: ''
+    }
+  ));
+};
+
 function LegendRow({
   items,
-  showReadings
+  layout
 }: {
   items: readonly NginxSeriesItem[];
-  showReadings: boolean;
+  layout: ReturnType<typeof nginxLegendLayout>;
 }) {
   const [open, setOpen] = useState(false);
-  if (!items.length) return null;
-  if (!showReadings && items.length <= 1) return null;
-  const visible = items.slice(0, 4);
-  const rest = items.slice(4);
+  if (layout.hidden) return null;
+  const visible = items.slice(0, layout.visible);
+  const rest = items.slice(layout.visible);
+  const showReadings = layout.showReadings;
   return (
     <div className="flex items-center justify-end gap-2 text-[12px]" data-nginx-legend="">
       {visible.map((item) => (
@@ -447,7 +491,9 @@ export function NginxChartCard({
   kind = 'line',
   percent = false,
   height = 280,
-  countAxis = false
+  countAxis = false,
+  unfoldLegend = false,
+  hideSingleLegend = false
 }: {
   anchor?: string;
   title: string;
@@ -464,14 +510,21 @@ export function NginxChartCard({
   percent?: boolean;
   height?: number;
   countAxis?: boolean;
+  /** 固定维度。不传时超过 4 项仍收成 +N。 */
+  unfoldLegend?: boolean;
+  /** 单条折线不画图例。不传时单线仍显示名称和读数。 */
+  hideSingleLegend?: boolean;
 }) {
   const hasPoints = items.some((item) => item.points.length > 0);
   const chartStatus: NginxQueryPhase | 'empty' | 'ready' = phase !== 'ready' ? phase : hasPoints ? 'ready' : 'empty';
   const sharedLine = chartStatus === 'ready' && kind !== 'bar';
   const numbersOnly = countAxis || percent || kind === 'bar';
-  const showReadings = kind !== 'bar' && items.length > 0 && items.length <= 3;
+  const legendLayout = nginxLegendLayout(items.length, kind, {
+    unfold: unfoldLegend,
+    hideSingle: hideSingleLegend
+  });
   const legendItems = items.map((item) => {
-    if (!showReadings) return { ...item, reading: '' };
+    if (!legendLayout.showReadings) return { ...item, reading: '' };
     const value = lastFinite(item);
     return { ...item, reading: value == null ? '' : stripCountUnit(formatReading(value)) };
   });
@@ -495,7 +548,7 @@ export function NginxChartCard({
           className="text-[14px] font-semibold text-[var(--color-text-1)]"
         />
       </div>
-      <LegendRow items={legendItems} showReadings={showReadings} />
+      <LegendRow items={legendItems} layout={legendLayout} />
       <div className="min-h-0 flex-1">
         {sharedLine ? (
           <ThinTimeSeries

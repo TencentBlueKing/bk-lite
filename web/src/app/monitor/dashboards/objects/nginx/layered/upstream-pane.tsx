@@ -4,19 +4,19 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Switch } from 'antd';
 import { ProSection } from '../../host/layered/section-title';
 import {
-  byteAmountLabel,
-  columnByteScale,
   columnPeak,
   durationUnitLabel,
   formatCount,
   formatDuration,
   formatDurationValue,
   formatPerSecond,
+  formatTableCount,
   formatTableNumber,
-  pickDurationUnit
+  pickDurationUnit,
+  tableByteHeading
 } from './format';
 import { NGINX_HINTS } from './hints';
-import { NGINX_SPAN, NginxChartCard, NginxRetryBanner } from './nginx-card';
+import { NGINX_SPAN, NginxChartCard, NginxRetryBanner, padFixedStatusSeries } from './nginx-card';
 import { NginxCompositionCard } from './nginx-composition';
 import { NginxHint } from './nginx-hint';
 import {
@@ -27,6 +27,7 @@ import {
   sortNginxRows,
   type NginxColumnSort
 } from './nginx-metric-table';
+import type { EntityTableRow } from '../../host/entity-series';
 import type { NginxDashboardModel, NginxSeriesItem, UpstreamGroupRow, UpstreamMemberRow } from './model';
 import { NGINX_CARD_QUERIES, phaseOf, type NginxQueryPhase } from './query-phase';
 
@@ -98,14 +99,6 @@ export default function UpstreamPane({
     if (key === 'failTimeout') return member.failTimeout;
     return null;
   };
-  const groupMetric = (group: UpstreamGroupRow, key: string): number | string | null => {
-    if (key === 'address' || key === 'status') return group.upstream;
-    if (key === 'rate') return group.requestRate;
-    if (key === 'window') return group.windowRequests ?? null;
-    if (key === '4xx') return group.windowCodes?.['4xx'] ?? null;
-    if (key === '5xx') return group.windowCodes?.['5xx'] ?? null;
-    return null;
-  };
   const term = query.trim().toLowerCase();
   const groups = useMemo(() => {
     const visible = model.upstreamGroups
@@ -121,17 +114,17 @@ export default function UpstreamPane({
         return { ...group, members };
       })
       .filter((group): group is UpstreamGroupRow => group != null);
-    return sortNginxRows(visible, sort, (group) => groupMetric(group, sort.key))
-      .map((group) => ({
-        ...group,
-        members: sortNginxRows(group.members, sort, (member) => memberMetric(member, sort.key))
-      }));
+    return visible.map((group) => ({
+      ...group,
+      members: sortNginxRows(group.members, sort, (member) => memberMetric(member, sort.key))
+    }));
   }, [downOnly, model.upstreamGroups, sort, term]);
   const members = groups.flatMap((group) => group.members);
+  const scaleMembers = model.upstreamGroups.flatMap((group) => group.members);
   const requestTime = pickDurationUnit(columnPeak(members.map((member) => member.requestMs)));
   const responseTime = pickDurationUnit(columnPeak(members.map((member) => member.responseMs)));
-  const inbound = columnByteScale(members.map((member) => member.windowBytesIn));
-  const outbound = columnByteScale(members.map((member) => member.windowBytesOut));
+  const inbound = tableByteHeading('入站', scaleMembers.map((member) => member.windowBytesIn));
+  const outbound = tableByteHeading('出站', scaleMembers.map((member) => member.windowBytesOut));
   const durationText = (value: number | null, unit: ReturnType<typeof pickDurationUnit>) => (
     value == null ? '--' : formatDurationValue(value, unit)
   );
@@ -140,25 +133,26 @@ export default function UpstreamPane({
     address: member.addressLabel || member.address,
     weight: formatTableNumber(member.weight),
     rate: formatTableNumber(member.requestRate),
-    window: formatTableNumber(member.windowRequests),
-    '4xx': formatTableNumber(member.windowCodes?.['4xx']),
-    '5xx': formatTableNumber(member.windowCodes?.['5xx']),
-    in: formatTableNumber(member.windowBytesIn, inbound.div),
-    out: formatTableNumber(member.windowBytesOut, outbound.div),
+    window: formatTableCount(member.windowRequests),
+    '4xx': formatTableCount(member.windowCodes?.['4xx']),
+    '5xx': formatTableCount(member.windowCodes?.['5xx']),
+    in: formatTableNumber(member.windowBytesIn, inbound.scale.div),
+    out: formatTableNumber(member.windowBytesOut, outbound.scale.div),
     request: durationText(member.requestMs, requestTime),
     response: durationText(member.responseMs, responseTime),
-    maxFails: formatTableNumber(member.maxFails),
+    maxFails: formatTableCount(member.maxFails),
     failTimeout: formatTableNumber(member.failTimeout)
   });
   const tableRows = groups.flatMap((group) => {
     const head = nginxTableRow(`group:${group.upstream}`, {
       status: '',
       address: group.upstream,
+      members: String(group.members.length),
       weight: '',
       rate: formatTableNumber(group.requestRate),
-      window: formatTableNumber(group.windowRequests),
-      '4xx': formatTableNumber(group.windowCodes?.['4xx']),
-      '5xx': formatTableNumber(group.windowCodes?.['5xx']),
+      window: formatTableCount(group.windowRequests),
+      '4xx': formatTableCount(group.windowCodes?.['4xx']),
+      '5xx': formatTableCount(group.windowCodes?.['5xx']),
       in: '',
       out: '',
       request: '',
@@ -172,13 +166,25 @@ export default function UpstreamPane({
     });
     return [head, ...body];
   });
-  const columns = [
+  const groupHead = (row: EntityTableRow) => (
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1 py-1" data-nginx-group-head="">
+      <span className="font-semibold text-[var(--color-text-1)]">{row.labels.address}</span>
+      <span className="text-[var(--color-text-3)]">{`${row.labels.members || '0'} 个成员`}</span>
+      <span className="ml-auto inline-flex flex-wrap gap-x-4 tabular-nums text-[var(--color-text-2)]">
+        <span>请求速率 <span className="font-semibold text-[var(--color-text-1)]">{row.labels.rate || '--'}</span></span>
+        <span>窗口请求数 <span className="font-semibold text-[var(--color-text-1)]">{row.labels.window || '--'}</span></span>
+        <span>4xx <span className="font-semibold text-[var(--color-text-1)]">{row.labels['4xx'] || '--'}</span></span>
+        <span>5xx <span className="font-semibold text-[var(--color-text-1)]">{row.labels['5xx'] || '--'}</span></span>
+      </span>
+    </div>
+  );
+  const columnDefs = [
     nginxTableColumn({
       key: 'status',
       title: '状态',
       align: 'left',
       sort,
-      render: (row) => (row.labels.status ? stateTag(row.labels.status) : '')
+      render: (row) => (row.key.startsWith('group:') ? groupHead(row) : row.labels.status ? stateTag(row.labels.status) : '')
     }),
     nginxTableColumn({
       key: 'address',
@@ -187,10 +193,7 @@ export default function UpstreamPane({
       sort,
       minWidth: 160,
       render: (row) => (
-        <span
-          className={`block max-w-[220px] truncate ${row.key.startsWith('group:') ? 'font-semibold' : ''}`}
-          title={row.labels.address}
-        >
+        <span className="block max-w-[220px] truncate" title={row.labels.address}>
           {row.labels.address}
         </span>
       )
@@ -200,13 +203,19 @@ export default function UpstreamPane({
     nginxTableColumn({ key: 'window', title: '窗口请求数', align: 'right', sort }),
     nginxTableColumn({ key: '4xx', title: '4xx', align: 'right', sort }),
     nginxTableColumn({ key: '5xx', title: '5xx', align: 'right', sort }),
-    nginxTableColumn({ key: 'in', title: `入站 (${byteAmountLabel(inbound.suffix)})`, align: 'right', sort }),
-    nginxTableColumn({ key: 'out', title: `出站 (${byteAmountLabel(outbound.suffix)})`, align: 'right', sort }),
+    nginxTableColumn({ key: 'in', title: inbound.title, align: 'right', sort }),
+    nginxTableColumn({ key: 'out', title: outbound.title, align: 'right', sort }),
     nginxTableColumn({ key: 'request', title: `请求处理时间 (${durationUnitLabel(requestTime)})`, align: 'right', sort }),
     nginxTableColumn({ key: 'response', title: `响应时间 (${durationUnitLabel(responseTime)})`, align: 'right', sort }),
     nginxTableColumn({ key: 'maxFails', title: '最大失败次数', align: 'right', sort }),
     nginxTableColumn({ key: 'failTimeout', title: '失败暂停时长 (秒)', align: 'right', sort })
   ];
+  const columns = columnDefs.map((column, index) => ({
+    ...column,
+    onCell: (row: EntityTableRow) => (
+      row.key.startsWith('group:') ? { colSpan: index === 0 ? columnDefs.length : 0 } : {}
+    )
+  }));
   const tableEmpty: ReactNode = tablePhase === 'error' ? (
     <div className="flex flex-col items-center justify-center gap-2 text-[14px] text-[var(--color-text-3)]">
       加载失败
@@ -234,6 +243,7 @@ export default function UpstreamPane({
             <NginxChartCard
               title="上游请求速率"
               hint={NGINX_HINTS.upRate}
+              hideSingleLegend
               unit="次/秒"
               items={board.upstreamGroupTrend}
               floor={1}
@@ -247,6 +257,7 @@ export default function UpstreamPane({
             <NginxChartCard
               title="响应时间"
               hint={NGINX_HINTS.upResponse}
+              hideSingleLegend
               unit={durationUnitLabel(model.upstreamTimeUnit)}
               items={topSeries(model.upstreamResponseTime)}
               floor={10}
@@ -260,6 +271,7 @@ export default function UpstreamPane({
             <NginxChartCard
               title="请求处理时间"
               hint={NGINX_HINTS.upRequestTime}
+              hideSingleLegend
               unit={durationUnitLabel(model.upstreamTimeUnit)}
               items={topSeries(model.upstreamRequestTime)}
               floor={10}
@@ -278,7 +290,8 @@ export default function UpstreamPane({
               title="上游状态码分布"
               hint={NGINX_HINTS.upStatus}
               unit="次"
-              items={statusBlocked ? [] : board.upstreamStatusSteps}
+              unfoldLegend
+              items={statusBlocked ? [] : padFixedStatusSeries(board.upstreamStatusSteps, STATUS_COLORS)}
               floor={1}
               kind="bar"
               countAxis

@@ -1,3 +1,4 @@
+import './install-match-media';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -125,7 +126,7 @@ describe('nginx step alignment', () => {
     expect(dropped?.querySelector('[data-nginx-unit]')).toBeNull();
     expect(dropped?.hasAttribute('data-nginx-axis-numbers')).toBe(false);
     expect(dropped?.textContent).not.toContain('连接/秒');
-    expect(dropped?.querySelector('[data-nginx-legend-reading]')?.textContent).toContain('0 次/秒');
+    expect(dropped?.querySelector('[data-nginx-legend]')).toBeNull();
   });
 
   it('stays empty only when both source series have no points', () => {

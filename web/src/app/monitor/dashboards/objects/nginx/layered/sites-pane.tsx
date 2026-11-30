@@ -3,9 +3,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { ProSection } from '../../host/layered/section-title';
 import {
-  byteAmountLabel,
   byteScale,
-  columnByteScale,
   columnPeak,
   durationUnitLabel,
   formatBytesPerSecond,
@@ -13,11 +11,13 @@ import {
   formatDuration,
   formatDurationValue,
   formatPerSecond,
+  formatTableCount,
   formatTableNumber,
-  pickDurationUnit
+  pickDurationUnit,
+  tableByteHeading
 } from './format';
 import { NGINX_HINTS } from './hints';
-import { NGINX_SPAN, NginxChartCard, NginxRankCard, NginxRetryBanner } from './nginx-card';
+import { NGINX_SPAN, NginxChartCard, NginxRankCard, NginxRetryBanner, padFixedStatusSeries } from './nginx-card';
 import { NginxCompositionCard } from './nginx-composition';
 import { NginxHint } from './nginx-hint';
 import {
@@ -69,11 +69,6 @@ const filterNumber = (row: FilterTableRow, key: string) => {
 const durationHeading = (label: string, values: readonly (number | null | undefined)[]) => {
   const unit = pickDurationUnit(columnPeak(values));
   return { unit, title: `${label} (${durationUnitLabel(unit)})` };
-};
-
-const byteHeading = (label: string, values: readonly (number | null | undefined)[]) => {
-  const scale = columnByteScale(values);
-  return { scale, title: `${label} (${byteAmountLabel(scale.suffix)})` };
 };
 
 const nameCell = (text: string, strong = false) => (
@@ -141,22 +136,23 @@ export default function SitesPane({
   const trend = zone ? filterPlotted(model.zoneRequest, new Set([zone])) : board.siteTrend;
   const bytePeak = board.trafficSeries.reduce((peak, item) => Math.max(peak, ...item.points.map((point) => Math.abs(point.value))), 0);
   const scale = byteScale(bytePeak);
-  const zoneSamples = zoneTerm ? rows : [...rows, ...(model.zoneSummary ? [model.zoneSummary] : [])];
-  const zoneTime = durationHeading('平均处理时间', zoneSamples.map((row) => row.timeMs));
-  const zoneIn = byteHeading('入站', zoneSamples.map((row) => row.windowBytesIn));
-  const zoneOut = byteHeading('出站', zoneSamples.map((row) => row.windowBytesOut));
+  const zoneShown = [...rows, ...(model.zoneSummary ? [model.zoneSummary] : [])];
+  const zoneScaleRows = [...model.zoneRows, ...(model.zoneSummary ? [model.zoneSummary] : [])];
+  const zoneTime = durationHeading('平均处理时间', zoneShown.map((row) => row.timeMs));
+  const zoneIn = tableByteHeading('入站', zoneScaleRows.map((row) => row.windowBytesIn));
+  const zoneOut = tableByteHeading('出站', zoneScaleRows.map((row) => row.windowBytesOut));
   const filterTime = durationHeading('平均处理时间', filterRows.map((row) => row.timeMs));
-  const filterIn = byteHeading('入站', filterRows.map((row) => row.windowBytesIn));
-  const filterOut = byteHeading('出站', filterRows.map((row) => row.windowBytesOut));
+  const filterIn = tableByteHeading('入站', model.filterRows.map((row) => row.windowBytesIn));
+  const filterOut = tableByteHeading('出站', model.filterRows.map((row) => row.windowBytesOut));
   const zoneLabels = (row: ZoneTableRow, name: string) => ({
     zone: name,
     rate: formatTableNumber(row.requestRate),
-    window: formatTableNumber(row.windowRequests),
-    '1xx': formatTableNumber(row.windowCodes?.['1xx']),
-    '2xx': formatTableNumber(row.windowCodes?.['2xx']),
-    '3xx': formatTableNumber(row.windowCodes?.['3xx']),
-    '4xx': formatTableNumber(row.windowCodes?.['4xx']),
-    '5xx': formatTableNumber(row.windowCodes?.['5xx']),
+    window: formatTableCount(row.windowRequests),
+    '1xx': formatTableCount(row.windowCodes?.['1xx']),
+    '2xx': formatTableCount(row.windowCodes?.['2xx']),
+    '3xx': formatTableCount(row.windowCodes?.['3xx']),
+    '4xx': formatTableCount(row.windowCodes?.['4xx']),
+    '5xx': formatTableCount(row.windowCodes?.['5xx']),
     in: formatTableNumber(row.windowBytesIn, zoneIn.scale.div),
     out: formatTableNumber(row.windowBytesOut, zoneOut.scale.div),
     time: row.timeMs == null ? '--' : formatDurationValue(row.timeMs, zoneTime.unit)
@@ -186,7 +182,7 @@ export default function SitesPane({
     window: row.windowRequests ?? null,
     time: row.timeMs
   }));
-  if (!zoneTerm && model.zoneSummary) {
+  if (model.zoneSummary) {
     zoneTableRows.push(nginxTableRow('total', zoneLabels(model.zoneSummary, '全部站点'), {
       rate: model.zoneSummary.requestRate,
       window: model.zoneSummary.windowRequests ?? null,
@@ -216,10 +212,10 @@ export default function SitesPane({
     name: row.filterName,
     key: row.filterKey || '--',
     rate: formatTableNumber(row.requestRate),
-    window: formatTableNumber(row.windowRequests),
-    '2xx': formatTableNumber(row.windowCodes?.['2xx']),
-    '4xx': formatTableNumber(row.windowCodes?.['4xx']),
-    '5xx': formatTableNumber(row.windowCodes?.['5xx']),
+    window: formatTableCount(row.windowRequests),
+    '2xx': formatTableCount(row.windowCodes?.['2xx']),
+    '4xx': formatTableCount(row.windowCodes?.['4xx']),
+    '5xx': formatTableCount(row.windowCodes?.['5xx']),
     in: formatTableNumber(row.windowBytesIn, filterIn.scale.div),
     out: formatTableNumber(row.windowBytesOut, filterOut.scale.div),
     time: row.timeMs == null ? '--' : formatDurationValue(row.timeMs, filterTime.unit)
@@ -255,7 +251,8 @@ export default function SitesPane({
               title="状态码分布"
               hint={NGINX_HINTS.statusDist}
               unit="次"
-              items={statusBlocked ? [] : board.statusSteps}
+              unfoldLegend
+              items={statusBlocked ? [] : padFixedStatusSeries(board.statusSteps, STATUS_COLORS)}
               floor={1}
               kind="bar"
               countAxis
@@ -287,6 +284,7 @@ export default function SitesPane({
               anchor="nginx-request-trend"
               title="请求速率"
               hint={NGINX_HINTS.request}
+              hideSingleLegend
               unit="次/秒"
               items={model.requestPoints.length ? [{
                 id: 'requests',
@@ -306,6 +304,8 @@ export default function SitesPane({
             <NginxChartCard
               title="入站与出站流量"
               hint={NGINX_HINTS.bytes}
+              hideSingleLegend
+              unfoldLegend
               unit={scale.suffix}
               items={board.trafficSeries}
               floor={1}
@@ -319,6 +319,7 @@ export default function SitesPane({
             <NginxChartCard
               title="平均处理时间趋势"
               hint={NGINX_HINTS.avgTime}
+              hideSingleLegend
               unit={durationUnitLabel(model.requestTimeUnit)}
               items={model.requestTimePoints.length ? [{
                 id: 'star',
@@ -342,6 +343,7 @@ export default function SitesPane({
             <NginxChartCard
               title="站点请求速率"
               hint={NGINX_HINTS.siteRate}
+              hideSingleLegend
               unit="次/秒"
               items={trend}
               floor={1}

@@ -1,3 +1,4 @@
+import './install-match-media';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -228,7 +229,7 @@ describe('nginx card face units', () => {
     });
     expect(sites.container.querySelector('[data-nginx-chart="请求速率"] [data-nginx-hint-body]')?.getAttribute('data-nginx-hint-body')).not.toContain('单位：次/秒。');
     expect(sites.container.querySelector('[data-nginx-chart="请求速率"] [data-nginx-unit]')).toBeNull();
-    expect(sites.container.querySelector('[data-nginx-chart="请求速率"] [data-nginx-legend-reading]')?.textContent).toContain('次/秒');
+    expect(sites.container.querySelector('[data-nginx-chart="请求速率"] [data-nginx-legend]')).toBeNull();
     expect(sites.container.querySelector('[data-nginx-chart="入站与出站流量"] [data-nginx-unit]')).toBeNull();
     expect(sites.container.querySelector('[data-nginx-chart="平均处理时间趋势"] [data-nginx-unit]')).toBeNull();
     expect(sites.container.textContent).not.toContain('连接/秒');
