@@ -1,0 +1,2266 @@
+OceanBase OCP:
+  name: OceanBase OCP
+  desc: Collect official OceanBase Cloud Platform (OCP) metrics through Stargazer for clusters, tenants, hosts, observers,
+    units and OBProxy.
+monitor_object:
+  OceanBase OCP: OceanBase OCP
+  OceanBase Cluster: OceanBase Cluster
+  OceanBase Tenant: OceanBase Tenant
+  OceanBase Observer: OceanBase Observer
+  OceanBase Host: OceanBase Host
+  OceanBase Unit: OceanBase Unit
+  OceanBase Proxy: OceanBase Proxy
+monitor_object_type:
+  Database: Database
+monitor_object_metric_group:
+  OceanBase OCP:
+    Quantity: Quantity
+    monagent_pipeline_execute_count: monagent_pipeline_execute_count
+    monagent_pipeline_execute_duration: monagent_pipeline_execute_duration
+    monagent_pipeline_plugin_execute_count: monagent_pipeline_plugin_execute_count
+    monagent_pipeline_plugin_execute_duration: monagent_pipeline_plugin_execute_duration
+    monagent_pipeline_input_metrics_total: monagent_pipeline_input_metrics_total
+    monagent_pipeline_processor_metrics_total: monagent_pipeline_processor_metrics_total
+    monagent_pipeline_output_metrics_total: monagent_pipeline_output_metrics_total
+    monagent_pipeline_exportor_metrics_total: monagent_pipeline_exportor_metrics_total
+    monagent_pipeline_trigger_exportor_transmits_data: monagent_pipeline_trigger_exportor_transmits_data
+    monagent_pipeline_exportor_req_fail_count: monagent_pipeline_exportor_req_fail_count
+    monagent_pipeline_table_input_collect_duration: monagent_pipeline_table_input_collect_duration
+    monagent_pipeline_table_input_collect_timeout_count: monagent_pipeline_table_input_collect_timeout_count
+    ocp_system_cpu_usage: ocp_system_cpu_usage
+    ocp_disk_percent: ocp_disk_percent
+    ocp_system_load_average: ocp_system_load_average
+    ocp_system_cpu_count: ocp_system_cpu_count
+    ocp_jvm_gc_total: ocp_jvm_gc_total
+    ocp_jvm_gc_time: ocp_jvm_gc_time
+    ocp_jvm_memory_used_bytes: ocp_jvm_memory_used_bytes
+    ocp_jvm_memory_used_percent: ocp_jvm_memory_used_percent
+    ocp_process_start_time: ocp_process_start_time
+    ocp_process_uptime: ocp_process_uptime
+    ocp_jvm_memory_distribute: ocp_jvm_memory_distribute
+    ocp_http_server_request_seconds_success_count: ocp_http_server_request_seconds_success_count
+    ocp_http_server_request_seconds_fail_count: ocp_http_server_request_seconds_fail_count
+    ocp_http_server_request_seconds_success_time: ocp_http_server_request_seconds_success_time
+    ocp_http_server_request_seconds_fail_time: ocp_http_server_request_seconds_fail_time
+    ocp_executor_active_threads: ocp_executor_active_threads
+    ocp_executor_pool_core_threads: ocp_executor_pool_core_threads
+    ocp_executor_pool_max_threads: ocp_executor_pool_max_threads
+    ocp_executor_queued_tasks: ocp_executor_queued_tasks
+    ocp_executor_queue_remaining_tasks: ocp_executor_queue_remaining_tasks
+    ocp_executor_used_percent: ocp_executor_used_percent
+    ocp_executor_completed_tasks_total_redio: ocp_executor_completed_tasks_total_redio
+    ocp_fork_join_pool_parallelism: ocp_fork_join_pool_parallelism
+    ocp_fork_join_pool_size: ocp_fork_join_pool_size
+    ocp_fork_join_pool_active: ocp_fork_join_pool_active
+    ocp_fork_join_pool_running: ocp_fork_join_pool_running
+    ocp_fork_join_pool_queued: ocp_fork_join_pool_queued
+    ocp_fork_join_pool_queued_submissions: ocp_fork_join_pool_queued_submissions
+    ocp_fork_join_pool_steals: ocp_fork_join_pool_steals
+    ocp_hikaricp_connections_active: ocp_hikaricp_connections_active
+    ocp_hikaricp_connections_max: ocp_hikaricp_connections_max
+    ocp_hikaricp_connections: ocp_hikaricp_connections
+    ocp_hikaricp_connections_idle: ocp_hikaricp_connections_idle
+    ocp_hikaricp_connections_min: ocp_hikaricp_connections_min
+    ocp_hikaricp_connections_pending: ocp_hikaricp_connections_pending
+    ocp_hikaricp_connections_timeout_total: ocp_hikaricp_connections_timeout_total
+    ocp_hikaricp_connections_creation_seconds_count: ocp_hikaricp_connections_creation_seconds_count
+    ocp_hikaricp_connections_creation_seconds_max: ocp_hikaricp_connections_creation_seconds_max
+    ocp_hikaricp_connections_usage_seconds_count: ocp_hikaricp_connections_usage_seconds_count
+    ocp_hikaricp_connections_usage_seconds_avg: ocp_hikaricp_connections_usage_seconds_avg
+    ocp_hikaricp_connections_usage_seconds_max: ocp_hikaricp_connections_usage_seconds_max
+    ocp_hikaricp_connections_acquire_seconds_count: ocp_hikaricp_connections_acquire_seconds_count
+    ocp_hikaricp_connections_acquire_seconds_avg: ocp_hikaricp_connections_acquire_seconds_avg
+    ocp_hikaricp_connections_acquire_seconds_max: ocp_hikaricp_connections_acquire_seconds_max
+    ocp_jdbc_connections_active: ocp_jdbc_connections_active
+    ocp_jdbc_connections_idle: ocp_jdbc_connections_idle
+    ocp_jdbc_connections_max: ocp_jdbc_connections_max
+    ocp_jdbc_connections_min: ocp_jdbc_connections_min
+    ocp_monitor_collect_request_errors_total: ocp_monitor_collect_request_errors_total
+    ocp_monitor_collect_scheduled_duration_ms_count: ocp_monitor_collect_scheduled_duration_ms_count
+    ocp_monitor_collect_scheduled_duration_ms: ocp_monitor_collect_scheduled_duration_ms
+    ocp_monitor_collect_metric_bytes_total: ocp_monitor_collect_metric_bytes_total
+    ocp_monitor_parse_metric_lines_total: ocp_monitor_parse_metric_lines_total
+    ocp_monitor_metric_parse_duration_ms: ocp_monitor_metric_parse_duration_ms
+    ocp_monitor_store_metric_lines_total: ocp_monitor_store_metric_lines_total
+    ocp_monitor_metric_store_duration_ms: ocp_monitor_metric_store_duration_ms
+    ocp_monitor_collect_requestP95_duration_ms: ocp_monitor_collect_requestP95_duration_ms
+    ocp_monitor_collect_requestP99_duration_ms: ocp_monitor_collect_requestP99_duration_ms
+    ocp_monitor_metric_archive_duration_ms_count: ocp_monitor_metric_archive_duration_ms_count
+    ocp_monitor_metric_archive_duration_ms: ocp_monitor_metric_archive_duration_ms
+    ocp_monitor_rollup_second_to_minute_total: ocp_monitor_rollup_second_to_minute_total
+    ocp_monitor_value_node_cache_process_redio: ocp_monitor_value_node_cache_process_redio
+    ocp_monitor_value_node_queue_process_redio: ocp_monitor_value_node_queue_process_redio
+    ocp_monitor_write_queue_depth: ocp_monitor_write_queue_depth
+    ocp_monitor_promql_evalP95_duration_ms: ocp_monitor_promql_evalP95_duration_ms
+    ocp_monitor_promql_evalP99_duration_ms: ocp_monitor_promql_evalP99_duration_ms
+  OceanBase Cluster:
+    QPS: QPS
+    QPS_RT: QPS_RT
+    TPS: TPS
+    transaction_rt: transaction_rt
+    session: session
+    queue_time: queue_time
+    trans_log: trans_log
+    trans_log_size: trans_log_size
+    trans_log_rt: trans_log_rt
+    iops: iops
+    io_rt: io_rt
+    io_throughput: io_throughput
+    trans_count_by_type: trans_count_by_type
+    load: load
+    cpu_percent: cpu_percent
+    memory: memory
+    memory_usage: memory_usage
+    IOPS: IOPS
+    io_time: io_time
+    network_throughput: network_throughput
+    process_memory: process_memory
+    process_cpu_percent: process_cpu_percent
+    process_fd: process_fd
+    process_thread_count: process_thread_count
+    tenant500_memroy: tenant500_memroy
+    ob_log_error: ob_log_error
+    cpu_assigned_percentage: cpu_assigned_percentage
+    memory_assigned_percentage: memory_assigned_percentage
+    disk_used_percentage: disk_used_percentage
+    binlog_delay: binlog_delay
+    binlog_rps: binlog_rps
+    cpu: cpu
+    memory_used: memory_used
+    memory_ratio: memory_ratio
+    disk_used: disk_used
+    disk_ratio: disk_ratio
+    fd_count: fd_count
+    network_bytes: network_bytes
+  OceanBase Tenant:
+    sql_count: sql_count
+    sql_rt: sql_rt
+    sql_plan: sql_plan
+    sql_plan_time: sql_plan_time
+    session: session
+    wait_event: wait_event
+    wait_event_rt: wait_event_rt
+    request_queue_count: request_queue_count
+    request_queue_time: request_queue_time
+    request_queue_size: request_queue_size
+    CPU usage rate: CPU usage rate
+    Thread usage rate: Thread usage rate
+    memory usage percent: memory usage percent
+    MEMStore usage percent: MEMStore usage percent
+    Rpc package rt: Rpc package rt
+    Rpc package throughput: Rpc package throughput
+    cursors: cursors
+    clog_sync_delay: clog_sync_delay
+    px_worker_usage: px_worker_usage
+    rpc_deliver_succ_ratio: rpc_deliver_succ_ratio
+    gts_request_count: gts_request_count
+    rpc_packet_net_delay: rpc_packet_net_delay
+    rpc_deliver_fail_count: rpc_deliver_fail_count
+    transaction_count: transaction_count
+    transaction_rt: transaction_rt
+    transaction_rt_details: transaction_rt_details
+    transaction_rollback_ratio: transaction_rollback_ratio
+    transaction_log_count: transaction_log_count
+    transaction_log_amount: transaction_log_amount
+    transaction_log_rt: transaction_log_rt
+    lock_wait_count: lock_wait_count
+    lock_wait_time: lock_wait_time
+    trans_count_by_type: trans_count_by_type
+    tx_data: tx_data
+    xa_trans_count: xa_trans_count
+    xa_trans_statement_count: xa_trans_statement_count
+    xa_trans_statement_rt: xa_trans_statement_rt
+    memstore_lock_succ_ratio: memstore_lock_succ_ratio
+    memstore: memstore
+    iops: iops
+    io_time: io_time
+    io_throughput: io_throughput
+    cache_size: cache_size
+    cache_hit_ratio: cache_hit_ratio
+    cache_req_total: cache_req_total
+    vector_mem: vector_mem
+    vector_mem_used_percent: vector_mem_used_percent
+    log_disk: log_disk
+    data_disk: data_disk
+    转储相关: 转储相关
+    ss_macro_hit: ss_macro_hit
+    ss_macro_cache_size: ss_macro_cache_size
+    shared_data: shared_data
+    ss_local_cache_prewarm: ss_local_cache_prewarm
+    objects: objects
+    sql_row: sql_row
+    table_count: table_count
+    cpu_percent: cpu_percent
+    memory_percent: memory_percent
+    disk_usage: disk_usage
+    logservice_receive_bytes_total: logservice_receive_bytes_total
+    logservice_pwrite_bytes_total: logservice_pwrite_bytes_total
+    logservice_receiveP95_duration_ms: logservice_receiveP95_duration_ms
+    logservice_receiveP99_duration_ms: logservice_receiveP99_duration_ms
+    logservice_pwriteP95_duration_ms: logservice_pwriteP95_duration_ms
+    logservice_pwriteP99_duration_ms: logservice_pwriteP99_duration_ms
+    logservice_pread_bytes_total: logservice_pread_bytes_total
+    logservice_pread_P95_duration_ms: logservice_pread_P95_duration_ms
+    logservice_pread_P99_duration_ms: logservice_pread_P99_duration_ms
+    logservice_fetch_entries_total: logservice_fetch_entries_total
+    logservice_fetch_bytes_total: logservice_fetch_bytes_total
+    logservice_fetch_P95_duration_ms: logservice_fetch_P95_duration_ms
+    logservice_fetch_P99_duration_ms: logservice_fetch_P99_duration_ms
+    logservice_rpc_request_success_count: logservice_rpc_request_success_count
+    logservice_rpc_request_error_count: logservice_rpc_request_error_count
+    logservice_rpc_requestP99_duration_ms: logservice_rpc_requestP99_duration_ms
+    logservice_rpc_inflight_requests: logservice_rpc_inflight_requests
+    logservice_http_server_request_P99_duration_ms: logservice_http_server_request_P99_duration_ms
+    logservice_storage_gc_reclaimed_blocks_total: logservice_storage_gc_reclaimed_blocks_total
+    logservice_storage_gc_reclaimed_bytes_total: logservice_storage_gc_reclaimed_bytes_total
+    logservice_upload_to_ss_count: logservice_upload_to_ss_count
+    logservice_upload_to_ss_duration_P95_ms: logservice_upload_to_ss_duration_P95_ms
+    logservice_upload_to_ss_duration_P99_ms: logservice_upload_to_ss_duration_P99_ms
+    logservice_upload_to_ss_bytes_total: logservice_upload_to_ss_bytes_total
+    logservice_upload_failure_total: logservice_upload_failure_total
+    logservice_nonblocking_thread_pool_worker_count: logservice_nonblocking_thread_pool_worker_count
+    logservice_nonblocking_thread_pool_queue_depth: logservice_nonblocking_thread_pool_queue_depth
+    logservice_nonblocking_thread_pool_active_task_count: logservice_nonblocking_thread_pool_active_task_count
+    logservice_process_cpu: logservice_process_cpu
+    logservice_memory: logservice_memory
+  OceanBase Observer:
+    QPS: QPS
+    QPS_RT: QPS_RT
+    TPS: TPS
+    transaction_rt: transaction_rt
+    session: session
+    queue_time: queue_time
+    trans_log: trans_log
+    trans_log_size: trans_log_size
+    trans_log_rt: trans_log_rt
+    iops: iops
+    io_throughput: io_throughput
+    trans_count_by_type: trans_count_by_type
+    process_memory: process_memory
+    process_cpu_percent: process_cpu_percent
+    process_fd: process_fd
+    process_thread_count: process_thread_count
+    tenant500_memroy: tenant500_memroy
+    ob_log_error: ob_log_error
+  OceanBase Host:
+    load: load
+    cpu_percent: cpu_percent
+    memory: memory
+    memory_usage: memory_usage
+    IOPS: IOPS
+    io_time: io_time
+    io_throughput: io_throughput
+    network_throughput: network_throughput
+    io_util: io_util
+    io_qusize: io_qusize
+    tcp_retrans: tcp_retrans
+    network_package: network_package
+    ntp_offset: ntp_offset
+    inode_usage: inode_usage
+    disk: disk
+    process_rss_memory: process_rss_memory
+    process_cpu_percent: process_cpu_percent
+    process_fd_count: process_fd_count
+    process_thread_count: process_thread_count
+    process_goroutine_count: process_goroutine_count
+    process_goroutine_gc_duration: process_goroutine_gc_duration
+    process_goroutine_gc_count: process_goroutine_gc_count
+  OceanBase Unit:
+    sql_count: sql_count
+    sql_rt: sql_rt
+    sql_plan: sql_plan
+    sql_plan_time: sql_plan_time
+    session: session
+    wait_event: wait_event
+    wait_event_rt: wait_event_rt
+    request_queue_count: request_queue_count
+    request_queue_time: request_queue_time
+    request_queue_size: request_queue_size
+    CPU usage rate: CPU usage rate
+    Thread usage rate: Thread usage rate
+    memory usage percent: memory usage percent
+    MEMStore usage percent: MEMStore usage percent
+    Rpc package rt: Rpc package rt
+    Rpc package throughput: Rpc package throughput
+    cursors: cursors
+    clog_sync_delay: clog_sync_delay
+    rpc_deliver_succ_ratio: rpc_deliver_succ_ratio
+    gts_request_count: gts_request_count
+    rpc_packet_net_delay: rpc_packet_net_delay
+    rpc_deliver_fail_count: rpc_deliver_fail_count
+    transaction_count: transaction_count
+    transaction_rt: transaction_rt
+    transaction_rt_details: transaction_rt_details
+    transaction_rollback_ratio: transaction_rollback_ratio
+    transaction_log_count: transaction_log_count
+    transaction_log_amount: transaction_log_amount
+    transaction_log_write_rt: transaction_log_write_rt
+    transaction_log_sync_rt: transaction_log_sync_rt
+    lock_wait_count: lock_wait_count
+    lock_wait_time: lock_wait_time
+    trans_count_by_type: trans_count_by_type
+    memstore: memstore
+    iops: iops
+    io_time: io_time
+    io_throughput: io_throughput
+    cache_size: cache_size
+    cache_hit_ratio: cache_hit_ratio
+    cache_req_total: cache_req_total
+    vector_mem: vector_mem
+    primary_object: primary_object
+    replicas_object: replicas_object
+    log_stream_object: log_stream_object
+    sql_row: sql_row
+  OceanBase Proxy:
+    connection_client: connection_client
+    request: request
+    sql_response_time: sql_response_time
+    transaction: transaction
+    connection_server: connection_server
+    route_table: route_table
+    net_request_bytes: net_request_bytes
+    obproxy_memory: obproxy_memory
+    obproxy_cpu_usage: obproxy_cpu_usage
+    obproxy_fd: obproxy_fd
+    obproxy_thread: obproxy_thread
+    obproxy_log_error: obproxy_log_error
+    rpc_session: rpc_session
+    rpc_request: rpc_request
+    rpc_cost: rpc_cost
+monitor_object_metric:
+  OceanBase OCP:
+    oceanbase_cluster_count_gauge:
+      name: Cluster Count
+      desc: Cluster Count reported by this OCP endpoint.
+    oceanbase_tenant_count_gauge:
+      name: Tenant Count
+      desc: Tenant Count reported by this OCP endpoint.
+    oceanbase_observer_count_gauge:
+      name: Observer Count
+      desc: Observer Count reported by this OCP endpoint.
+    oceanbase_active_alarm_count_gauge:
+      name: Active Alarm Count
+      desc: Active Alarm Count reported by this OCP endpoint.
+    monagent_pipeline_execute_count_gauge:
+      name: 监控流水线执行次数
+      desc: 'OCP metric monagent_pipeline_execute_count (AGENT). Unit: none.'
+    monagent_pipeline_execute_duration_gauge:
+      name: 监控流水线执行耗时
+      desc: 'OCP metric monagent_pipeline_execute_duration (AGENT). Unit: ms.'
+    monagent_pipeline_plugin_execute_count_gauge:
+      name: 监控流水线插件执行次数
+      desc: 'OCP metric monagent_pipeline_plugin_execute_count (AGENT). Unit: none.'
+    monagent_pipeline_plugin_execute_duration_gauge:
+      name: 监控流水线执插件行耗时
+      desc: 'OCP metric monagent_pipeline_plugin_execute_duration (AGENT). Unit: ms.'
+    monagent_pipeline_input_metrics_total_gauge:
+      name: 流水线输入插件吞吐量
+      desc: 'OCP metric monagent_pipeline_input_metrics_total (AGENT). Unit: none.'
+    monagent_pipeline_processor_metrics_total_gauge:
+      name: 流水线加工插件吞吐量
+      desc: 'OCP metric monagent_pipeline_processor_metrics_total (AGENT). Unit: none.'
+    monagent_pipeline_output_metrics_total_gauge:
+      name: 流水线输出插件吞吐量
+      desc: 'OCP metric monagent_pipeline_output_metrics_total (AGENT). Unit: none.'
+    monagent_pipeline_exportor_metrics_total_gauge:
+      name: 流水线导出插件吞吐量
+      desc: 'OCP metric monagent_pipeline_exportor_metrics_total (AGENT). Unit: none.'
+    monagent_pipeline_trigger_exportor_transmits_data_gauge:
+      name: 流水线触发型导出插件吞吐数据变化
+      desc: 'OCP metric monagent_pipeline_trigger_exportor_transmits_data (AGENT). Unit: byte.'
+    monagent_pipeline_exportor_req_fail_count_gauge:
+      name: 流水线导出http请求失败次数
+      desc: 'OCP metric monagent_pipeline_exportor_req_fail_count (AGENT). Unit: none.'
+    monagent_pipeline_table_input_collect_duration_gauge:
+      name: 流水线TableInput插件采集耗时
+      desc: 'OCP metric monagent_pipeline_table_input_collect_duration (AGENT). Unit: ms.'
+    monagent_pipeline_table_input_collect_timeout_count_gauge:
+      name: 流水线TableInput插件采集超时次数
+      desc: 'OCP metric monagent_pipeline_table_input_collect_timeout_count (AGENT). Unit: none.'
+    ocp_system_cpu_usage_gauge:
+      name: CPU使用率 / system_cpu_usage
+      desc: 'OCP metric ocp_system_cpu_usage (OCP). Unit: %.'
+    ocp_disk_percent_gauge:
+      name: 磁盘使用率 / disk_percent
+      desc: 'OCP metric ocp_disk_percent (OCP). Unit: %.'
+    ocp_system_load_average_gauge:
+      name: 系统负载(1m) / system_load_average
+      desc: 'OCP metric ocp_system_load_average (OCP). Unit: none.'
+    ocp_system_cpu_count_gauge:
+      name: 可用处理器个数 / system_cpu_count
+      desc: 'OCP metric ocp_system_cpu_count (OCP). Unit: none.'
+    ocp_jvm_gc_total_gauge:
+      name: JVM GC次数 / gc_total
+      desc: 'OCP metric ocp_jvm_gc_total (OCP). Unit: none.'
+    ocp_jvm_gc_time_gauge:
+      name: JVM GC耗时 / gc_time
+      desc: 'OCP metric ocp_jvm_gc_time (OCP). Unit: μs.'
+    ocp_jvm_heap_memory_used_bytes_gauge:
+      name: JVM 内存使用大小 / jvm_heap_memory_used_bytes
+      desc: 'OCP metric ocp_jvm_heap_memory_used_bytes (OCP). Unit: byte.'
+    ocp_jvm_nonheap_memory_used_bytes_gauge:
+      name: JVM 内存使用大小 / jvm_nonheap_memory_used_bytes
+      desc: 'OCP metric ocp_jvm_nonheap_memory_used_bytes (OCP). Unit: byte.'
+    ocp_jvm_heap_memory_used_percent_gauge:
+      name: JVM 内存使用率 / jvm_heap_memory_used_percent
+      desc: 'OCP metric ocp_jvm_heap_memory_used_percent (OCP). Unit: %.'
+    ocp_jvm_nonheap_memory_used_percent_gauge:
+      name: JVM 内存使用率 / jvm_nonheap_memory_used_percent
+      desc: 'OCP metric ocp_jvm_nonheap_memory_used_percent (OCP). Unit: %.'
+    ocp_process_start_time_seconds_gauge:
+      name: JVM 启动时间 / process_start_time_seconds
+      desc: 'OCP metric ocp_process_start_time_seconds (OCP). Unit: s.'
+    ocp_process_uptime_seconds_gauge:
+      name: JVM 运行时间 / process_uptime_seconds
+      desc: 'OCP metric ocp_process_uptime_seconds (OCP). Unit: s.'
+    ocp_jvm_memory_used_bytes_gauge:
+      name: JVM 内存分布 / used
+      desc: 'OCP metric ocp_jvm_memory_used_bytes (OCP). Unit: byte.'
+    ocp_jvm_memory_committed_bytes_gauge:
+      name: JVM 内存分布 / committed
+      desc: 'OCP metric ocp_jvm_memory_committed_bytes (OCP). Unit: byte.'
+    ocp_jvm_memory_max_bytes_gauge:
+      name: JVM 内存分布 / max
+      desc: 'OCP metric ocp_jvm_memory_max_bytes (OCP). Unit: byte.'
+    ocp_http_server_request_seconds_success_count_gauge:
+      name: 平均每秒http请求执行成功次数 / success_count
+      desc: 'OCP metric ocp_http_server_request_seconds_success_count (OCP). Unit: none.'
+    ocp_http_server_request_seconds_fail_count_gauge:
+      name: 平均每秒http请求执行失败次数 / fail_count
+      desc: 'OCP metric ocp_http_server_request_seconds_fail_count (OCP). Unit: none.'
+    ocp_http_server_request_seconds_success_time_gauge:
+      name: 平均每次http请求执行成功耗时 / success_time
+      desc: 'OCP metric ocp_http_server_request_seconds_success_time (OCP). Unit: s.'
+    ocp_http_server_request_seconds_fail_time_gauge:
+      name: 平均每次http请求执行失败耗时 / fail_time
+      desc: 'OCP metric ocp_http_server_request_seconds_fail_time (OCP). Unit: s.'
+    ocp_executor_active_threads_gauge:
+      name: 活跃线程数
+      desc: 'OCP metric ocp_executor_active_threads (OCP). Unit: none.'
+    ocp_executor_pool_core_threads_gauge:
+      name: 核心线程数
+      desc: 'OCP metric ocp_executor_pool_core_threads (OCP). Unit: none.'
+    ocp_executor_pool_max_threads_gauge:
+      name: 最大线程数
+      desc: 'OCP metric ocp_executor_pool_max_threads (OCP). Unit: none.'
+    ocp_executor_queued_tasks_gauge:
+      name: 排队任务数
+      desc: 'OCP metric ocp_executor_queued_tasks (OCP). Unit: none.'
+    ocp_executor_queue_remaining_tasks_gauge:
+      name: 队列余量
+      desc: 'OCP metric ocp_executor_queue_remaining_tasks (OCP). Unit: none.'
+    ocp_executor_used_percent_gauge:
+      name: 线程池使用率
+      desc: 'OCP metric ocp_executor_used_percent (OCP). Unit: %.'
+    ocp_executor_completed_tasks_total_redio_gauge:
+      name: 平均每秒完成任务数
+      desc: 'OCP metric ocp_executor_completed_tasks_total_redio (OCP). Unit: none.'
+    ocp_fork_join_pool_parallelism_gauge:
+      name: 并行执行任务线程数
+      desc: 'OCP metric ocp_fork_join_pool_parallelism (OCP). Unit: none.'
+    ocp_fork_join_pool_size_gauge:
+      name: 并行线程池大小
+      desc: 'OCP metric ocp_fork_join_pool_size (OCP). Unit: none.'
+    ocp_fork_join_pool_active_gauge:
+      name: 并行线程池-活跃线程数
+      desc: 'OCP metric ocp_fork_join_pool_active (OCP). Unit: none.'
+    ocp_fork_join_pool_running_gauge:
+      name: 并行线程池-运行线程数
+      desc: 'OCP metric ocp_fork_join_pool_running (OCP). Unit: none.'
+    ocp_fork_join_pool_queued_gauge:
+      name: 并行线程池-队列任务数
+      desc: 'OCP metric ocp_fork_join_pool_queued (OCP). Unit: none.'
+    ocp_fork_join_pool_queued_submissions_gauge:
+      name: 并行线程池-提交未执行任务数
+      desc: 'OCP metric ocp_fork_join_pool_queued_submissions (OCP). Unit: none.'
+    ocp_fork_join_pool_steals_gauge:
+      name: 并行线程池 - 工作窃取增速
+      desc: 'OCP metric ocp_fork_join_pool_steals (OCP). Unit: none.'
+    ocp_hikaricp_connections_active_gauge:
+      name: 活跃连接数
+      desc: 'OCP metric ocp_hikaricp_connections_active (OCP). Unit: none.'
+    ocp_hikaricp_connections_max_gauge:
+      name: 最大连接数
+      desc: 'OCP metric ocp_hikaricp_connections_max (OCP). Unit: none.'
+    ocp_hikaricp_connections_gauge:
+      name: 总连接数
+      desc: 'OCP metric ocp_hikaricp_connections (OCP). Unit: none.'
+    ocp_hikaricp_connections_idle_gauge:
+      name: 空闲连接数
+      desc: 'OCP metric ocp_hikaricp_connections_idle (OCP). Unit: none.'
+    ocp_hikaricp_connections_min_gauge:
+      name: 最小空闲连接数
+      desc: 'OCP metric ocp_hikaricp_connections_min (OCP). Unit: none.'
+    ocp_hikaricp_connections_pending_gauge:
+      name: 等待分配连接线程数
+      desc: 'OCP metric ocp_hikaricp_connections_pending (OCP). Unit: none.'
+    ocp_hikaricp_connections_timeout_total_gauge:
+      name: 平均每秒连接超时次数
+      desc: 'OCP metric ocp_hikaricp_connections_timeout_total (OCP). Unit: none.'
+    ocp_hikaricp_connections_creation_seconds_count_gauge:
+      name: 平均每秒新建物理连接次数
+      desc: 'OCP metric ocp_hikaricp_connections_creation_seconds_count (OCP). Unit: none.'
+    ocp_hikaricp_connections_creation_seconds_max_gauge:
+      name: 新建连接耗时(最大值)
+      desc: 'OCP metric ocp_hikaricp_connections_creation_seconds_max (OCP). Unit: ms.'
+    ocp_hikaricp_connections_usage_seconds_count_gauge:
+      name: 平均每秒连接使用次数
+      desc: 'OCP metric ocp_hikaricp_connections_usage_seconds_count (OCP). Unit: none.'
+    ocp_hikaricp_connections_usage_seconds_avg_gauge:
+      name: 连接占用耗时(平均)
+      desc: 'OCP metric ocp_hikaricp_connections_usage_seconds_avg (OCP). Unit: ms.'
+    ocp_hikaricp_connections_usage_seconds_max_gauge:
+      name: 连接占用耗时(最大值)
+      desc: 'OCP metric ocp_hikaricp_connections_usage_seconds_max (OCP). Unit: ms.'
+    ocp_hikaricp_connections_acquire_seconds_count_gauge:
+      name: 平均每秒获取连接次数
+      desc: 'OCP metric ocp_hikaricp_connections_acquire_seconds_count (OCP). Unit: none.'
+    ocp_hikaricp_connections_acquire_seconds_avg_gauge:
+      name: 连接获取耗时(平均)
+      desc: 'OCP metric ocp_hikaricp_connections_acquire_seconds_avg (OCP). Unit: ms.'
+    ocp_hikaricp_connections_acquire_seconds_max_gauge:
+      name: 连接获取耗时(最大值)
+      desc: 'OCP metric ocp_hikaricp_connections_acquire_seconds_max (OCP). Unit: ms.'
+    ocp_jdbc_connections_active_gauge:
+      name: JDBC活跃连接数
+      desc: 'OCP metric ocp_jdbc_connections_active (OCP). Unit: none.'
+    ocp_jdbc_connections_idle_gauge:
+      name: JDBC空闲连接数
+      desc: 'OCP metric ocp_jdbc_connections_idle (OCP). Unit: none.'
+    ocp_jdbc_connections_max_gauge:
+      name: JDBC最大连接数
+      desc: 'OCP metric ocp_jdbc_connections_max (OCP). Unit: none.'
+    ocp_jdbc_connections_min_gauge:
+      name: JDBC最小空闲连接数
+      desc: 'OCP metric ocp_jdbc_connections_min (OCP). Unit: none.'
+    ocp_monitor_collect_request_errors_total_gauge:
+      name: 平均每秒采集异常次数
+      desc: 'OCP metric ocp_monitor_collect_request_errors_total (OCP). Unit: none.'
+    ocp_monitor_collect_scheduled_duration_ms_count_gauge:
+      name: 平均每秒采集任务执行数
+      desc: 'OCP metric ocp_monitor_collect_scheduled_duration_ms_count (OCP). Unit: none.'
+    ocp_monitor_collect_scheduled_duration_ms_gauge:
+      name: 平均每次采集任务执行时间
+      desc: 'OCP metric ocp_monitor_collect_scheduled_duration_ms (OCP). Unit: ms.'
+    ocp_monitor_collect_metric_bytes_total_gauge:
+      name: 平均每秒Metrics采集数据量
+      desc: 'OCP metric ocp_monitor_collect_metric_bytes_total (OCP). Unit: byte.'
+    ocp_monitor_parse_metric_lines_total_gauge:
+      name: 平均每秒解析metrics条目数
+      desc: 'OCP metric ocp_monitor_parse_metric_lines_total (OCP). Unit: none.'
+    ocp_monitor_metric_parse_duration_ms_gauge:
+      name: 平均每次解析metrics执行耗时
+      desc: 'OCP metric ocp_monitor_metric_parse_duration_ms (OCP). Unit: ms.'
+    ocp_monitor_store_metric_lines_total_gauge:
+      name: 平均每秒存储metrics条目数
+      desc: 'OCP metric ocp_monitor_store_metric_lines_total (OCP). Unit: none.'
+    ocp_monitor_metric_store_duration_ms_gauge:
+      name: 平均每次存储metrics执行耗时
+      desc: 'OCP metric ocp_monitor_metric_store_duration_ms (OCP). Unit: ms.'
+    ocp_monitor_collect_requestP95_duration_ms_gauge:
+      name: HTTP采集端到端耗时分位(P95) / ocp_monitor_collect_request_p95_duration_ms
+      desc: 'OCP metric ocp_monitor_collect_requestP95_duration_ms (OCP). Unit: ms.'
+    ocp_monitor_collect_requestP99_duration_ms_gauge:
+      name: HTTP采集端到端耗时分位(P99) / ocp_monitor_collect_request_p99_duration_ms
+      desc: 'OCP metric ocp_monitor_collect_requestP99_duration_ms (OCP). Unit: ms.'
+    ocp_monitor_metric_archive_duration_ms_count_gauge:
+      name: 平均每秒归档任务执行次数
+      desc: 'OCP metric ocp_monitor_metric_archive_duration_ms_count (OCP). Unit: none.'
+    ocp_monitor_metric_archive_duration_ms_gauge:
+      name: 平均每次归档任务执行时间
+      desc: 'OCP metric ocp_monitor_metric_archive_duration_ms (OCP). Unit: ms.'
+    ocp_monitor_rollup_second_to_minute_total_gauge:
+      name: 平均每秒数据存储转换
+      desc: 'OCP metric ocp_monitor_rollup_second_to_minute_total (OCP). Unit: none.'
+    ocp_monitor_value_node_cache_process_redio_gauge:
+      name: 平均每秒ValueNode缓存处理速度
+      desc: 'OCP metric ocp_monitor_value_node_cache_process_redio (OCP). Unit: none.'
+    ocp_monitor_value_node_queue_process_redio_gauge:
+      name: 平均每秒ValueNode入库队列处理速度
+      desc: 'OCP metric ocp_monitor_value_node_queue_process_redio (OCP). Unit: none.'
+    ocp_monitor_write_queue_depth_gauge:
+      name: 指标写入队列当前深度
+      desc: 'OCP metric ocp_monitor_write_queue_depth (OCP). Unit: none.'
+    ocp_monitor_promql_evalP95_duration_ms_gauge:
+      name: PromQL AST 求值耗时分位(P95) / ocp_monitor_promql_eval_p95_duration_ms
+      desc: 'OCP metric ocp_monitor_promql_evalP95_duration_ms (OCP). Unit: ms.'
+    ocp_monitor_promql_evalP99_duration_ms_gauge:
+      name: PromQL AST 求值耗时分位(P99) / ocp_monitor_promql_eval_p99_duration_ms
+      desc: 'OCP metric ocp_monitor_promql_evalP99_duration_ms (OCP). Unit: ms.'
+  OceanBase Cluster:
+    sql_all_count_gauge:
+      name: QPS / all
+      desc: 'OCP metric sql_all_count (CLUSTER). Unit: times/s.'
+    sql_select_count_gauge:
+      name: QPS / select
+      desc: 'OCP metric sql_select_count (CLUSTER). Unit: times/s.'
+    sql_insert_count_gauge:
+      name: QPS / insert
+      desc: 'OCP metric sql_insert_count (CLUSTER). Unit: times/s.'
+    sql_update_count_gauge:
+      name: QPS / update
+      desc: 'OCP metric sql_update_count (CLUSTER). Unit: times/s.'
+    sql_replace_count_gauge:
+      name: QPS / replace
+      desc: 'OCP metric sql_replace_count (CLUSTER). Unit: times/s.'
+    sql_delete_count_gauge:
+      name: QPS / delete
+      desc: 'OCP metric sql_delete_count (CLUSTER). Unit: times/s.'
+    sql_commit_count_gauge:
+      name: QPS / commit
+      desc: 'OCP metric sql_commit_count (CLUSTER). Unit: times/s.'
+    sql_rollback_count_gauge:
+      name: QPS / rollback
+      desc: 'OCP metric sql_rollback_count (CLUSTER). Unit: times/s.'
+    sql_other_count_gauge:
+      name: QPS / other
+      desc: 'OCP metric sql_other_count (CLUSTER). Unit: times/s.'
+    sql_all_rt_gauge:
+      name: SQL 响应时间 / all
+      desc: 'OCP metric sql_all_rt (CLUSTER). Unit: μs.'
+    sql_select_rt_gauge:
+      name: SQL 响应时间 / select
+      desc: 'OCP metric sql_select_rt (CLUSTER). Unit: μs.'
+    sql_insert_rt_gauge:
+      name: SQL 响应时间 / insert
+      desc: 'OCP metric sql_insert_rt (CLUSTER). Unit: μs.'
+    sql_update_rt_gauge:
+      name: SQL 响应时间 / update
+      desc: 'OCP metric sql_update_rt (CLUSTER). Unit: μs.'
+    sql_replace_rt_gauge:
+      name: SQL 响应时间 / replace
+      desc: 'OCP metric sql_replace_rt (CLUSTER). Unit: μs.'
+    sql_delete_rt_gauge:
+      name: SQL 响应时间 / delete
+      desc: 'OCP metric sql_delete_rt (CLUSTER). Unit: μs.'
+    sql_commit_rt_gauge:
+      name: SQL 响应时间 / commit
+      desc: 'OCP metric sql_commit_rt (CLUSTER). Unit: μs.'
+    sql_rollback_rt_gauge:
+      name: SQL 响应时间 / rollback
+      desc: 'OCP metric sql_rollback_rt (CLUSTER). Unit: μs.'
+    sql_other_rt_gauge:
+      name: SQL 响应时间 / other
+      desc: 'OCP metric sql_other_rt (CLUSTER). Unit: μs.'
+    tps_gauge:
+      name: TPS / all
+      desc: 'OCP metric tps (CLUSTER). Unit: times/s.'
+    transaction_commit_count_gauge:
+      name: TPS / trans_commit_count
+      desc: 'OCP metric transaction_commit_count (CLUSTER). Unit: times/s.'
+    transaction_rollback_count_gauge:
+      name: TPS / trans_rollback_count
+      desc: 'OCP metric transaction_rollback_count (CLUSTER). Unit: times/s.'
+    transaction_timeout_count_gauge:
+      name: TPS / trans_timeout_count
+      desc: 'OCP metric transaction_timeout_count (CLUSTER). Unit: times/s.'
+    tps_rt_gauge:
+      name: 事务响应时间 / all
+      desc: 'OCP metric tps_rt (CLUSTER). Unit: μs.'
+    transaction_commit_rt_gauge:
+      name: 事务响应时间 / trans_commit_rt
+      desc: 'OCP metric transaction_commit_rt (CLUSTER). Unit: μs.'
+    transaction_rollback_rt_gauge:
+      name: 事务响应时间 / trans_rollback_rt
+      desc: 'OCP metric transaction_rollback_rt (CLUSTER). Unit: μs.'
+    active_session_gauge:
+      name: 会话数
+      desc: 'OCP metric active_session (CLUSTER). Unit: none.'
+    all_session_gauge:
+      name: 会话数
+      desc: 'OCP metric all_session (CLUSTER). Unit: none.'
+    request_queue_time_gauge:
+      name: 请求等待队列耗时 / queue_time
+      desc: 'OCP metric request_queue_time (CLUSTER). Unit: μs.'
+    trans_commit_log_count_gauge:
+      name: 事务日志数 / log_count
+      desc: 'OCP metric trans_commit_log_count (CLUSTER). Unit: times/s.'
+    clog_trans_log_total_size_gauge:
+      name: 事务日志量 / log_size
+      desc: 'OCP metric clog_trans_log_total_size (CLUSTER). Unit: byte.'
+    trans_commit_log_sync_rt_gauge:
+      name: 事务日志耗时 / sync_time
+      desc: 'OCP metric trans_commit_log_sync_rt (CLUSTER). Unit: μs.'
+    clog_io_write_rt_gauge:
+      name: 事务日志耗时 / clog_write
+      desc: 'OCP metric clog_io_write_rt (CLUSTER). Unit: μs.'
+    io_read_count_gauge:
+      name: 物理 IO 次数 / ssstore_read
+      desc: 'OCP metric io_read_count (CLUSTER). Unit: times/s.'
+    io_write_count_gauge:
+      name: 物理 IO 次数 / ssstore_write
+      desc: 'OCP metric io_write_count (CLUSTER). Unit: times/s.'
+    clog_io_read_count_gauge:
+      name: 物理 IO 次数 / clog_read
+      desc: 'OCP metric clog_io_read_count (CLUSTER). Unit: times/s.'
+    clog_io_write_count_gauge:
+      name: 物理 IO 次数 / clog_write
+      desc: 'OCP metric clog_io_write_count (CLUSTER). Unit: times/s.'
+    ob_resource_group_read_real_io_stat_gauge:
+      name: 物理 IO 次数 / group_read_iops
+      desc: 'OCP metric ob_resource_group_read_real_io_stat (CLUSTER). Unit: times/s.'
+    ob_resource_group_write_real_io_stat_gauge:
+      name: 物理 IO 次数 / group_write_iops
+      desc: 'OCP metric ob_resource_group_write_real_io_stat (CLUSTER). Unit: times/s.'
+    io_read_rt_gauge:
+      name: 物理 IO 耗时 / ssstore_read
+      desc: 'OCP metric io_read_rt (CLUSTER). Unit: μs.'
+    io_write_rt_gauge:
+      name: 物理 IO 耗时 / ssstore_write
+      desc: 'OCP metric io_write_rt (CLUSTER). Unit: μs.'
+    clog_io_read_rt_gauge:
+      name: 物理 IO 耗时 / clog_read
+      desc: 'OCP metric clog_io_read_rt (CLUSTER). Unit: μs.'
+    io_read_size_gauge:
+      name: 物理 IO 吞吐量 / ssstore_read
+      desc: 'OCP metric io_read_size (CLUSTER). Unit: byte.'
+    io_write_size_gauge:
+      name: 物理 IO 吞吐量 / ssstore_write
+      desc: 'OCP metric io_write_size (CLUSTER). Unit: byte.'
+    clog_io_read_size_gauge:
+      name: 物理 IO 吞吐量 / clog_read
+      desc: 'OCP metric clog_io_read_size (CLUSTER). Unit: byte.'
+    clog_io_write_size_gauge:
+      name: 物理 IO 吞吐量 / clog_write
+      desc: 'OCP metric clog_io_write_size (CLUSTER). Unit: byte.'
+    transaction_single_partition_count_gauge:
+      name: 事务数量 / trans_single_partition_count
+      desc: 'OCP metric transaction_single_partition_count (CLUSTER). Unit: times/s.'
+    transaction_multi_partition_count_gauge:
+      name: 事务数量 / trans_multi_partition_count
+      desc: 'OCP metric transaction_multi_partition_count (CLUSTER). Unit: times/s.'
+    load1_gauge:
+      name: Linux 系统负载
+      desc: 'OCP metric load1 (CLUSTER). Unit: none.'
+    load5_gauge:
+      name: Linux 系统负载
+      desc: 'OCP metric load5 (CLUSTER). Unit: none.'
+    load15_gauge:
+      name: Linux 系统负载
+      desc: 'OCP metric load15 (CLUSTER). Unit: none.'
+    load1_per_cpu_gauge:
+      name: Linux 系统负载
+      desc: 'OCP metric load1_per_cpu (CLUSTER). Unit: none.'
+    cpu_percent_gauge:
+      name: CPU 使用率
+      desc: 'OCP metric cpu_percent (CLUSTER). Unit: %.'
+    memory_used_gauge:
+      name: 内存 / used
+      desc: 'OCP metric memory_used (CLUSTER). Unit: byte.'
+    memory_buffers_gauge:
+      name: 内存 / buffers
+      desc: 'OCP metric memory_buffers (CLUSTER). Unit: byte.'
+    memory_free_gauge:
+      name: 内存 / free
+      desc: 'OCP metric memory_free (CLUSTER). Unit: byte.'
+    memory_cached_gauge:
+      name: 内存 / cached
+      desc: 'OCP metric memory_cached (CLUSTER). Unit: byte.'
+    memory_percent_gauge:
+      name: 内存使用率
+      desc: 'OCP metric memory_percent (CLUSTER). Unit: %.'
+    io_read_gauge:
+      name: IOPS / read
+      desc: 'OCP metric io_read (CLUSTER). Unit: times/s.'
+    io_write_gauge:
+      name: IOPS / write
+      desc: 'OCP metric io_write (CLUSTER). Unit: times/s.'
+    io_read_time_gauge:
+      name: IO 耗时 / read
+      desc: 'OCP metric io_read_time (CLUSTER). Unit: μs.'
+    io_write_time_gauge:
+      name: IO 耗时 / write
+      desc: 'OCP metric io_write_time (CLUSTER). Unit: μs.'
+    io_read_byte_gauge:
+      name: IO 吞吐量 / read
+      desc: 'OCP metric io_read_byte (CLUSTER). Unit: byte.'
+    io_write_byte_gauge:
+      name: IO 吞吐量 / write
+      desc: 'OCP metric io_write_byte (CLUSTER). Unit: byte.'
+    net_recv_gauge:
+      name: 网络吞吐率 / receive
+      desc: 'OCP metric net_recv (CLUSTER). Unit: byte.'
+    net_send_gauge:
+      name: 网络吞吐率 / send
+      desc: 'OCP metric net_send (CLUSTER). Unit: byte.'
+    observer_rss_memory_gauge:
+      name: 进程内存 / observer_rss
+      desc: 'OCP metric observer_rss_memory (CLUSTER). Unit: byte.'
+    observer_process_cpu_percent_gauge:
+      name: 进程CPU使用率 / observer_cpu_usage
+      desc: 'OCP metric observer_process_cpu_percent (CLUSTER). Unit: %.'
+    observer_fd_count_gauge:
+      name: 进程文件句柄 / observer_fd
+      desc: 'OCP metric observer_fd_count (CLUSTER). Unit: none.'
+    observer_fd_usage_gauge:
+      name: 进程文件句柄
+      desc: 'OCP metric observer_fd_usage (CLUSTER). Unit: %.'
+    observer_thread_count_gauge:
+      name: 进程线程数 / observer_threads
+      desc: 'OCP metric observer_thread_count (CLUSTER). Unit: none.'
+    tenant500_mem_hold_gauge:
+      name: 租户500内存占用 / tenant500_memory
+      desc: 'OCP metric tenant500_mem_hold (CLUSTER). Unit: GiB.'
+    tenant500_mem_hold_percent_gauge:
+      name: 租户500内存占用 / tenant500_memory_percent
+      desc: 'OCP metric tenant500_mem_hold_percent (CLUSTER). Unit: %.'
+    observer_log_error_count_gauge:
+      name: 错误日志 / observer
+      desc: 'OCP metric observer_log_error_count (CLUSTER). Unit: none.'
+    election_log_error_count_gauge:
+      name: 错误日志 / election
+      desc: 'OCP metric election_log_error_count (CLUSTER). Unit: none.'
+    rootservice_log_error_count_gauge:
+      name: 错误日志 / rootservice
+      desc: 'OCP metric rootservice_log_error_count (CLUSTER). Unit: none.'
+    ob_cpu_assigned_percentage_gauge:
+      name: CPU 分配率
+      desc: 'OCP metric ob_cpu_assigned_percentage (OVERVIEW_CLUSTER). Unit: %.'
+    ob_memory_assigned_percentage_gauge:
+      name: 内存分配率
+      desc: 'OCP metric ob_memory_assigned_percentage (OVERVIEW_CLUSTER). Unit: %.'
+    ob_disk_used_percentage_gauge:
+      name: 磁盘使用率
+      desc: 'OCP metric ob_disk_used_percentage (OVERVIEW_CLUSTER). Unit: %.'
+    binlog_conversion_delay_gauge:
+      name: Binlog 转换延迟 / conversion_delay
+      desc: 'OCP metric binlog_conversion_delay (BINLOG). Unit: ms.'
+    binlog_instance_convert_storage_rps_gauge:
+      name: Binlog 转换 RPS / conversion_rps
+      desc: 'OCP metric binlog_instance_convert_storage_rps (BINLOG). Unit: none.'
+    binlog_instance_cpu_used_ratio_gauge:
+      name: CPU / cpu_used_ratio
+      desc: 'OCP metric binlog_instance_cpu_used_ratio (BINLOG). Unit: %.'
+    binlog_instance_mem_used_size_mb_gauge:
+      name: 内存占用 / memory_used
+      desc: 'OCP metric binlog_instance_mem_used_size_mb (BINLOG). Unit: MB.'
+    binlog_instance_mem_used_ratio_gauge:
+      name: 内存占用比 / memory_percent
+      desc: 'OCP metric binlog_instance_mem_used_ratio (BINLOG). Unit: %.'
+    binlog_instance_disk_total_size_mb_gauge:
+      name: 磁盘用量 / disk
+      desc: 'OCP metric binlog_instance_disk_total_size_mb (BINLOG). Unit: MB.'
+    binlog_instance_convert_iops_gauge:
+      name: 磁盘写入速率 / disk
+      desc: 'OCP metric binlog_instance_convert_iops (BINLOG). Unit: byte.'
+    binlog_service_disk_usage_gauge:
+      name: 磁盘占用比 / disk_ratio
+      desc: 'OCP metric binlog_service_disk_usage (BINLOG). Unit: %.'
+    binlog_instance_fd_count_gauge:
+      name: 文件 FD 数 / file_fd
+      desc: 'OCP metric binlog_instance_fd_count (BINLOG). Unit: none.'
+    binlog_instance_network_rx_bytes_gauge:
+      name: 网卡读写流量 / net_in
+      desc: 'OCP metric binlog_instance_network_rx_bytes (BINLOG). Unit: byte.'
+    binlog_instance_network_wx_bytes_gauge:
+      name: 网卡读写流量 / net_out
+      desc: 'OCP metric binlog_instance_network_wx_bytes (BINLOG). Unit: byte.'
+  OceanBase Tenant:
+    sql_all_count_gauge:
+      name: QPS / all
+      desc: 'OCP metric sql_all_count (TENANT). Unit: times/s.'
+    sql_select_count_gauge:
+      name: QPS / select
+      desc: 'OCP metric sql_select_count (TENANT). Unit: times/s.'
+    sql_insert_count_gauge:
+      name: QPS / insert
+      desc: 'OCP metric sql_insert_count (TENANT). Unit: times/s.'
+    sql_update_count_gauge:
+      name: QPS / update
+      desc: 'OCP metric sql_update_count (TENANT). Unit: times/s.'
+    sql_replace_count_gauge:
+      name: QPS / replace
+      desc: 'OCP metric sql_replace_count (TENANT). Unit: times/s.'
+    sql_delete_count_gauge:
+      name: QPS / delete
+      desc: 'OCP metric sql_delete_count (TENANT). Unit: times/s.'
+    sql_commit_count_gauge:
+      name: QPS / commit
+      desc: 'OCP metric sql_commit_count (TENANT). Unit: times/s.'
+    sql_rollback_count_gauge:
+      name: QPS / rollback
+      desc: 'OCP metric sql_rollback_count (TENANT). Unit: times/s.'
+    sql_other_count_gauge:
+      name: QPS / other
+      desc: 'OCP metric sql_other_count (TENANT). Unit: times/s.'
+    sql_all_rt_gauge:
+      name: 响应时间 / all
+      desc: 'OCP metric sql_all_rt (TENANT). Unit: μs.'
+    sql_select_rt_gauge:
+      name: 响应时间 / select
+      desc: 'OCP metric sql_select_rt (TENANT). Unit: μs.'
+    sql_insert_rt_gauge:
+      name: 响应时间 / insert
+      desc: 'OCP metric sql_insert_rt (TENANT). Unit: μs.'
+    sql_update_rt_gauge:
+      name: 响应时间 / update
+      desc: 'OCP metric sql_update_rt (TENANT). Unit: μs.'
+    sql_replace_rt_gauge:
+      name: 响应时间 / replace
+      desc: 'OCP metric sql_replace_rt (TENANT). Unit: μs.'
+    sql_delete_rt_gauge:
+      name: 响应时间 / delete
+      desc: 'OCP metric sql_delete_rt (TENANT). Unit: μs.'
+    sql_commit_rt_gauge:
+      name: 响应时间 / commit
+      desc: 'OCP metric sql_commit_rt (TENANT). Unit: μs.'
+    sql_rollback_rt_gauge:
+      name: 响应时间 / rollback
+      desc: 'OCP metric sql_rollback_rt (TENANT). Unit: μs.'
+    sql_other_rt_gauge:
+      name: 响应时间 / other
+      desc: 'OCP metric sql_other_rt (TENANT). Unit: μs.'
+    sql_all_rt_tp99_gauge:
+      name: 响应时间 / 99_all
+      desc: 'OCP metric sql_all_rt_tp99 (TENANT). Unit: μs.'
+    sql_all_rt_tp95_gauge:
+      name: 响应时间 / 95_all
+      desc: 'OCP metric sql_all_rt_tp95 (TENANT). Unit: μs.'
+    sql_local_count_gauge:
+      name: SQL 执行计划类别
+      desc: 'OCP metric sql_local_count (TENANT). Unit: times/s.'
+    sql_remote_count_gauge:
+      name: SQL 执行计划类别
+      desc: 'OCP metric sql_remote_count (TENANT). Unit: times/s.'
+    sql_distributed_count_gauge:
+      name: SQL 执行计划类别
+      desc: 'OCP metric sql_distributed_count (TENANT). Unit: times/s.'
+    sql_local_time_gauge:
+      name: SQL 执行时间 / local
+      desc: 'OCP metric sql_local_time (TENANT). Unit: μs.'
+    sql_remote_time_gauge:
+      name: SQL 执行时间 / remote
+      desc: 'OCP metric sql_remote_time (TENANT). Unit: μs.'
+    sql_distributed_time_gauge:
+      name: SQL 执行时间 / distributed
+      desc: 'OCP metric sql_distributed_time (TENANT). Unit: μs.'
+    active_session_gauge:
+      name: 会话数
+      desc: 'OCP metric active_session (TENANT). Unit: none.'
+    all_session_gauge:
+      name: 会话数
+      desc: 'OCP metric all_session (TENANT). Unit: none.'
+    wait_event_count_gauge:
+      name: 等待事件 / all
+      desc: 'OCP metric wait_event_count (TENANT). Unit: times/s.'
+    system_event_application_total_waits_gauge:
+      name: 等待事件 / application_wait
+      desc: 'OCP metric system_event_application_total_waits (TENANT). Unit: times/s.'
+    system_event_configuration_total_waits_gauge:
+      name: 等待事件 / configuration_lock_wait
+      desc: 'OCP metric system_event_configuration_total_waits (TENANT). Unit: times/s.'
+    system_event_administrative_total_waits_gauge:
+      name: 等待事件 / administrative_wait
+      desc: 'OCP metric system_event_administrative_total_waits (TENANT). Unit: times/s.'
+    system_event_concurrency_total_waits_gauge:
+      name: 等待事件 / concurrency_wait
+      desc: 'OCP metric system_event_concurrency_total_waits (TENANT). Unit: times/s.'
+    system_event_commit_total_waits_gauge:
+      name: 等待事件 / commit_wait
+      desc: 'OCP metric system_event_commit_total_waits (TENANT). Unit: times/s.'
+    system_event_network_total_waits_gauge:
+      name: 等待事件 / network_wait
+      desc: 'OCP metric system_event_network_total_waits (TENANT). Unit: times/s.'
+    system_event_user_io_total_waits_gauge:
+      name: 等待事件 / user_io_wait
+      desc: 'OCP metric system_event_user_io_total_waits (TENANT). Unit: times/s.'
+    system_event_system_io_total_waits_gauge:
+      name: 等待事件 / system_io_wait
+      desc: 'OCP metric system_event_system_io_total_waits (TENANT). Unit: times/s.'
+    system_event_cluster_total_waits_gauge:
+      name: 等待事件 / cluster_wait
+      desc: 'OCP metric system_event_cluster_total_waits (TENANT). Unit: times/s.'
+    system_event_other_total_waits_gauge:
+      name: 等待事件 / other_wait
+      desc: 'OCP metric system_event_other_total_waits (TENANT). Unit: times/s.'
+    wait_event_rt_gauge:
+      name: 等待事件耗时 / all
+      desc: 'OCP metric wait_event_rt (TENANT). Unit: μs.'
+    system_event_application_time_waited_gauge:
+      name: 等待事件耗时 / application_wait
+      desc: 'OCP metric system_event_application_time_waited (TENANT). Unit: μs.'
+    system_event_configuration_time_waited_gauge:
+      name: 等待事件耗时 / configuration_wait
+      desc: 'OCP metric system_event_configuration_time_waited (TENANT). Unit: μs.'
+    system_event_administrative_time_waited_gauge:
+      name: 等待事件耗时 / administrative_wait
+      desc: 'OCP metric system_event_administrative_time_waited (TENANT). Unit: μs.'
+    system_event_concurrency_time_waited_gauge:
+      name: 等待事件耗时 / concurrency_wait
+      desc: 'OCP metric system_event_concurrency_time_waited (TENANT). Unit: μs.'
+    system_event_commit_time_waited_gauge:
+      name: 等待事件耗时 / commit_wait
+      desc: 'OCP metric system_event_commit_time_waited (TENANT). Unit: μs.'
+    system_event_network_time_waited_gauge:
+      name: 等待事件耗时 / network_wait
+      desc: 'OCP metric system_event_network_time_waited (TENANT). Unit: μs.'
+    system_event_user_io_time_waited_gauge:
+      name: 等待事件耗时 / user_io_wait
+      desc: 'OCP metric system_event_user_io_time_waited (TENANT). Unit: μs.'
+    system_event_system_io_time_waited_gauge:
+      name: 等待事件耗时 / system_io_wait
+      desc: 'OCP metric system_event_system_io_time_waited (TENANT). Unit: μs.'
+    system_event_cluster_time_waited_gauge:
+      name: 等待事件耗时 / cluster_wait
+      desc: 'OCP metric system_event_cluster_time_waited (TENANT). Unit: μs.'
+    system_event_other_time_waited_gauge:
+      name: 等待事件耗时 / other_wait
+      desc: 'OCP metric system_event_other_time_waited (TENANT). Unit: μs.'
+    request_enqueue_count_gauge:
+      name: 请求等待队列
+      desc: 'OCP metric request_enqueue_count (TENANT). Unit: times/s.'
+    request_dequeue_count_gauge:
+      name: 请求等待队列
+      desc: 'OCP metric request_dequeue_count (TENANT). Unit: times/s.'
+    request_queue_time_gauge:
+      name: 请求等待队列耗时 / queue_time
+      desc: 'OCP metric request_queue_time (TENANT). Unit: μs.'
+    ob_tenant_request_queue_size_gauge:
+      name: 请求等待队列大小 / request_queue
+      desc: 'OCP metric ob_tenant_request_queue_size (TENANT). Unit: none.'
+    ob_tenant_request_queue_large_size_gauge:
+      name: 请求等待队列大小 / large_request_queue
+      desc: 'OCP metric ob_tenant_request_queue_large_size (TENANT). Unit: none.'
+    ob_tenant_cpu_percent_gauge:
+      name: 租户 CPU 消耗 / tenant_cpu_percent
+      desc: 'OCP metric ob_tenant_cpu_percent (TENANT). Unit: %.'
+    ob_tenant_thread_percent_gauge:
+      name: 租户线程使用率 / tenant_thread_percent
+      desc: 'OCP metric ob_tenant_thread_percent (TENANT). Unit: %.'
+    ob_memory_percent_gauge:
+      name: 内存使用率 / memory_usage
+      desc: 'OCP metric ob_memory_percent (TENANT). Unit: %.'
+    memstore_percent_gauge:
+      name: MEMStore使用百分比
+      desc: 'OCP metric memstore_percent (TENANT). Unit: %.'
+    active_memstore_percent_gauge:
+      name: MEMStore使用百分比
+      desc: 'OCP metric active_memstore_percent (TENANT). Unit: %.'
+    rpc_packet_in_rt_gauge:
+      name: RPC 包耗时 / in
+      desc: 'OCP metric rpc_packet_in_rt (TENANT). Unit: μs.'
+    rpc_packet_out_rt_gauge:
+      name: RPC 包耗时 / out
+      desc: 'OCP metric rpc_packet_out_rt (TENANT). Unit: μs.'
+    rpc_packet_in_gauge:
+      name: RPC 包吞吐量 / in
+      desc: 'OCP metric rpc_packet_in (TENANT). Unit: byte.'
+    rpc_packet_out_gauge:
+      name: RPC 包吞吐量 / out
+      desc: 'OCP metric rpc_packet_out (TENANT). Unit: byte.'
+    opened_cursors_count_gauge:
+      name: 打开的游标数 / open_cursors
+      desc: 'OCP metric opened_cursors_count (TENANT). Unit: none.'
+    max_ob_tenant_log_sync_delay_gauge:
+      name: clog 同步延迟
+      desc: 'OCP metric max_ob_tenant_log_sync_delay (TENANT). Unit: μs.'
+    px_worker_usage_gauge:
+      name: 并行执行工作线程使用率
+      desc: 'OCP metric px_worker_usage (TENANT). Unit: %.'
+    rpc_deliver_succ_ratio_gauge:
+      name: RPC 请求成功率
+      desc: 'OCP metric rpc_deliver_succ_ratio (TENANT). Unit: %.'
+    gts_request_count_gauge:
+      name: GTS 请求数
+      desc: 'OCP metric gts_request_count (TENANT). Unit: none.'
+    rpc_packet_net_delay_gauge:
+      name: RPC 网络延迟
+      desc: 'OCP metric rpc_packet_net_delay (TENANT). Unit: μs.'
+    delta_rpc_packet_deliver_fail_count_gauge:
+      name: RPC 交付失败 / rpc_deliver_fail_count
+      desc: 'OCP metric delta_rpc_packet_deliver_fail_count (TENANT). Unit: none.'
+    tps_gauge:
+      name: TPS / all
+      desc: 'OCP metric tps (TENANT). Unit: times/s.'
+    transaction_commit_count_gauge:
+      name: TPS / trans_commit_count
+      desc: 'OCP metric transaction_commit_count (TENANT). Unit: times/s.'
+    transaction_rollback_count_gauge:
+      name: TPS / trans_rollback_count
+      desc: 'OCP metric transaction_rollback_count (TENANT). Unit: times/s.'
+    transaction_timeout_count_gauge:
+      name: TPS / trans_timeout_count
+      desc: 'OCP metric transaction_timeout_count (TENANT). Unit: times/s.'
+    trans_sp_total_used_time_gauge:
+      name: 事务响应时间 / local
+      desc: 'OCP metric trans_sp_total_used_time (TENANT). Unit: μs.'
+    trans_distributed_total_used_time_gauge:
+      name: 事务响应时间 / distributed
+      desc: 'OCP metric trans_distributed_total_used_time (TENANT). Unit: μs.'
+    tps_rt_gauge:
+      name: 事务响应时间明细 / all
+      desc: 'OCP metric tps_rt (TENANT). Unit: μs.'
+    transaction_commit_rt_gauge:
+      name: 事务响应时间明细 / trans_commit_rt
+      desc: 'OCP metric transaction_commit_rt (TENANT). Unit: μs.'
+    transaction_rollback_rt_gauge:
+      name: 事务响应时间明细 / trans_rollback_rt
+      desc: 'OCP metric transaction_rollback_rt (TENANT). Unit: μs.'
+    transaction_rollback_ratio_gauge:
+      name: 事务回滚比例
+      desc: 'OCP metric transaction_rollback_ratio (TENANT). Unit: %.'
+    trans_commit_log_count_gauge:
+      name: 事务日志数 / log_count
+      desc: 'OCP metric trans_commit_log_count (TENANT). Unit: times/s.'
+    clog_trans_log_total_size_gauge:
+      name: 事务日志量 / log_size
+      desc: 'OCP metric clog_trans_log_total_size (TENANT). Unit: byte.'
+    trans_commit_log_sync_rt_gauge:
+      name: 事务日志耗时 / sync_time
+      desc: 'OCP metric trans_commit_log_sync_rt (TENANT). Unit: μs.'
+    clog_io_write_rt_gauge:
+      name: 事务日志耗时 / clog_write
+      desc: 'OCP metric clog_io_write_rt (TENANT). Unit: μs.'
+    memstore_write_lock_succ_count_gauge:
+      name: 事务锁等待次数 / success
+      desc: 'OCP metric memstore_write_lock_succ_count (TENANT). Unit: times/s.'
+    memstore_write_lock_fail_count_gauge:
+      name: 事务锁等待次数 / fail
+      desc: 'OCP metric memstore_write_lock_fail_count (TENANT). Unit: times/s.'
+    memstore_write_lock_wait_time_gauge:
+      name: 事务锁平均等待时间 / wait_time
+      desc: 'OCP metric memstore_write_lock_wait_time (TENANT). Unit: μs.'
+    transaction_single_partition_count_gauge:
+      name: 事务数量 / trans_single_partition_count
+      desc: 'OCP metric transaction_single_partition_count (TENANT). Unit: times/s.'
+    transaction_multi_partition_count_gauge:
+      name: 事务数量 / trans_multi_partition_count
+      desc: 'OCP metric transaction_multi_partition_count (TENANT). Unit: times/s.'
+    tx_data_hit_mini_cache_count_gauge:
+      name: 事务表读请求命中数 / mini_cache_hit_count
+      desc: 'OCP metric tx_data_hit_mini_cache_count (TENANT). Unit: times/s.'
+    tx_data_hit_kv_cache_count_gauge:
+      name: 事务表读请求命中数 / kv_cache_hit_count
+      desc: 'OCP metric tx_data_hit_kv_cache_count (TENANT). Unit: times/s.'
+    tx_data_read_tx_ctx_count_gauge:
+      name: 事务表读请求命中数 / tx_ctx_hit_count
+      desc: 'OCP metric tx_data_read_tx_ctx_count (TENANT). Unit: times/s.'
+    tx_data_read_tx_data_memtable_count_gauge:
+      name: 事务表读请求命中数 / tx_data_memtable_hit_count
+      desc: 'OCP metric tx_data_read_tx_data_memtable_count (TENANT). Unit: times/s.'
+    tx_data_read_tx_data_sstable_count_gauge:
+      name: 事务表读请求命中数 / tx_data_sstable_hit_count
+      desc: 'OCP metric tx_data_read_tx_data_sstable_count (TENANT). Unit: times/s.'
+    xa_trans_start_count_gauge:
+      name: XA 事务数
+      desc: 'OCP metric xa_trans_start_count (TENANT). Unit: none.'
+    xa_read_only_trans_total_count_gauge:
+      name: XA 事务数
+      desc: 'OCP metric xa_read_only_trans_total_count (TENANT). Unit: none.'
+    xa_one_phase_commit_total_count_gauge:
+      name: XA 事务数
+      desc: 'OCP metric xa_one_phase_commit_total_count (TENANT). Unit: none.'
+    xa_start_total_count_gauge:
+      name: XA 语句数
+      desc: 'OCP metric xa_start_total_count (TENANT). Unit: none.'
+    xa_end_total_count_gauge:
+      name: XA 语句数
+      desc: 'OCP metric xa_end_total_count (TENANT). Unit: none.'
+    xa_prepare_total_count_gauge:
+      name: XA 语句数
+      desc: 'OCP metric xa_prepare_total_count (TENANT). Unit: none.'
+    xa_commit_total_count_gauge:
+      name: XA 语句数
+      desc: 'OCP metric xa_commit_total_count (TENANT). Unit: none.'
+    xa_rollback_total_count_gauge:
+      name: XA 语句数
+      desc: 'OCP metric xa_rollback_total_count (TENANT). Unit: none.'
+    xa_start_total_rt_gauge:
+      name: XA 语句耗时
+      desc: 'OCP metric xa_start_total_rt (TENANT). Unit: μs.'
+    xa_end_total_rt_gauge:
+      name: XA 语句耗时
+      desc: 'OCP metric xa_end_total_rt (TENANT). Unit: μs.'
+    xa_prepare_total_rt_gauge:
+      name: XA 语句耗时
+      desc: 'OCP metric xa_prepare_total_rt (TENANT). Unit: μs.'
+    xa_commit_total_rt_gauge:
+      name: XA 语句耗时
+      desc: 'OCP metric xa_commit_total_rt (TENANT). Unit: μs.'
+    xa_rollback_total_rt_gauge:
+      name: XA 语句耗时
+      desc: 'OCP metric xa_rollback_total_rt (TENANT). Unit: μs.'
+    memstore_read_lock_succ_ratio_gauge:
+      name: Memstore 锁申请成功率
+      desc: 'OCP metric memstore_read_lock_succ_ratio (TENANT). Unit: %.'
+    memstore_write_lock_succ_ratio_gauge:
+      name: Memstore 锁申请成功率
+      desc: 'OCP metric memstore_write_lock_succ_ratio (TENANT). Unit: %.'
+    total_memstore_used_gauge:
+      name: MEMStore / total
+      desc: 'OCP metric total_memstore_used (TENANT). Unit: byte.'
+    active_memstore_used_gauge:
+      name: MEMStore / active
+      desc: 'OCP metric active_memstore_used (TENANT). Unit: byte.'
+    major_freeze_trigger_gauge:
+      name: MEMStore / trigger
+      desc: 'OCP metric major_freeze_trigger (TENANT). Unit: byte.'
+    memstore_limit_gauge:
+      name: MEMStore / limit
+      desc: 'OCP metric memstore_limit (TENANT). Unit: byte.'
+    io_read_count_gauge:
+      name: 物理 IO 次数 / ssstore_read
+      desc: 'OCP metric io_read_count (TENANT). Unit: times/s.'
+    io_write_count_gauge:
+      name: 物理 IO 次数 / ssstore_write
+      desc: 'OCP metric io_write_count (TENANT). Unit: times/s.'
+    clog_io_read_count_gauge:
+      name: 物理 IO 次数 / clog_read
+      desc: 'OCP metric clog_io_read_count (TENANT). Unit: times/s.'
+    clog_io_write_count_gauge:
+      name: 物理 IO 次数 / clog_write
+      desc: 'OCP metric clog_io_write_count (TENANT). Unit: times/s.'
+    io_read_rt_gauge:
+      name: 物理 IO 耗时 / ssstore_read
+      desc: 'OCP metric io_read_rt (TENANT). Unit: μs.'
+    io_write_rt_gauge:
+      name: 物理 IO 耗时 / ssstore_write
+      desc: 'OCP metric io_write_rt (TENANT). Unit: μs.'
+    clog_io_read_rt_gauge:
+      name: 物理 IO 耗时 / clog_read
+      desc: 'OCP metric clog_io_read_rt (TENANT). Unit: μs.'
+    io_read_size_gauge:
+      name: 物理 IO 吞吐量 / ssstore_read
+      desc: 'OCP metric io_read_size (TENANT). Unit: byte.'
+    io_write_size_gauge:
+      name: 物理 IO 吞吐量 / ssstore_write
+      desc: 'OCP metric io_write_size (TENANT). Unit: byte.'
+    clog_io_read_size_gauge:
+      name: 物理 IO 吞吐量 / clog_read
+      desc: 'OCP metric clog_io_read_size (TENANT). Unit: byte.'
+    clog_io_write_size_gauge:
+      name: 物理 IO 吞吐量 / clog_write
+      desc: 'OCP metric clog_io_write_size (TENANT). Unit: byte.'
+    block_cache_size_gauge:
+      name: 缓存大小 / block_cache
+      desc: 'OCP metric block_cache_size (TENANT). Unit: byte.'
+    row_cache_size_gauge:
+      name: 缓存大小 / row_cache
+      desc: 'OCP metric row_cache_size (TENANT). Unit: byte.'
+    plan_cache_size_gauge:
+      name: 缓存大小 / plan_cache
+      desc: 'OCP metric plan_cache_size (TENANT). Unit: byte.'
+    clog_cache_size_gauge:
+      name: 缓存大小 / clog_cache
+      desc: 'OCP metric clog_cache_size (TENANT). Unit: byte.'
+    bloom_filter_cache_size_gauge:
+      name: 缓存大小 / bloom_filter_cache
+      desc: 'OCP metric bloom_filter_cache_size (TENANT). Unit: byte.'
+    location_cache_size_gauge:
+      name: 缓存大小 / location_cache
+      desc: 'OCP metric location_cache_size (TENANT). Unit: byte.'
+    block_cache_hit_ratio_gauge:
+      name: 缓存命中率 / block_cache
+      desc: 'OCP metric block_cache_hit_ratio (TENANT). Unit: %.'
+    row_cache_hit_ratio_gauge:
+      name: 缓存命中率 / row_cache
+      desc: 'OCP metric row_cache_hit_ratio (TENANT). Unit: %.'
+    plan_cache_hit_ratio_gauge:
+      name: 缓存命中率 / plan_cache
+      desc: 'OCP metric plan_cache_hit_ratio (TENANT). Unit: %.'
+    clog_cache_hit_ratio_gauge:
+      name: 缓存命中率 / clog_cache
+      desc: 'OCP metric clog_cache_hit_ratio (TENANT). Unit: %.'
+    bloom_filter_cache_hit_ratio_gauge:
+      name: 缓存命中率 / bloom_filter_cache
+      desc: 'OCP metric bloom_filter_cache_hit_ratio (TENANT). Unit: %.'
+    location_cache_hit_ratio_gauge:
+      name: 缓存命中率 / location_cache
+      desc: 'OCP metric location_cache_hit_ratio (TENANT). Unit: %.'
+    fuse_row_cache_hit_ratio_gauge:
+      name: 缓存命中率 / fuse_row_cache
+      desc: 'OCP metric fuse_row_cache_hit_ratio (TENANT). Unit: %.'
+    schema_cache_hit_ratio_gauge:
+      name: 缓存命中率 / schema_cache
+      desc: 'OCP metric schema_cache_hit_ratio (TENANT). Unit: %.'
+    tmp_page_cache_hit_ratio_gauge:
+      name: 缓存命中率 / tmp_page_cache
+      desc: 'OCP metric tmp_page_cache_hit_ratio (TENANT). Unit: %.'
+    block_cache_req_total_gauge:
+      name: 缓存请求次数 / block_cache
+      desc: 'OCP metric block_cache_req_total (TENANT). Unit: none.'
+    row_cache_req_total_gauge:
+      name: 缓存请求次数 / row_cache
+      desc: 'OCP metric row_cache_req_total (TENANT). Unit: none.'
+    clog_cache_req_total_gauge:
+      name: 缓存请求次数 / clog_cache
+      desc: 'OCP metric clog_cache_req_total (TENANT). Unit: none.'
+    bloom_filter_cache_req_total_gauge:
+      name: 缓存请求次数 / bloom_filter_cache
+      desc: 'OCP metric bloom_filter_cache_req_total (TENANT). Unit: none.'
+    location_cache_req_total_gauge:
+      name: 缓存请求次数 / location_cache
+      desc: 'OCP metric location_cache_req_total (TENANT). Unit: none.'
+    ob_tenant_vector_mem_hold_gauge:
+      name: 向量索引数据大小 / mem_hold_size
+      desc: 'OCP metric ob_tenant_vector_mem_hold (TENANT). Unit: byte.'
+    ob_tenant_vector_mem_used_gauge:
+      name: 向量索引数据大小 / mem_used_size
+      desc: 'OCP metric ob_tenant_vector_mem_used (TENANT). Unit: byte.'
+    ob_tenant_vector_mem_limit_gauge:
+      name: 向量索引数据大小 / mem_limit_size
+      desc: 'OCP metric ob_tenant_vector_mem_limit (TENANT). Unit: byte.'
+    ob_tenant_vector_mem_used_percent_gauge:
+      name: 向量索引数据实际使用百分比 / mem_used_percent
+      desc: 'OCP metric ob_tenant_vector_mem_used_percent (TENANT). Unit: %.'
+    ob_tenant_log_disk_size_gauge:
+      name: 日志盘 / log_disk_size
+      desc: 'OCP metric ob_tenant_log_disk_size (TENANT). Unit: byte.'
+    ob_tenant_log_disk_used_gauge:
+      name: 日志盘 / log_disk_used
+      desc: 'OCP metric ob_tenant_log_disk_used (TENANT). Unit: byte.'
+    ob_tenant_log_disk_used_percentage_gauge:
+      name: 日志盘 / log_disk_used_percentage
+      desc: 'OCP metric ob_tenant_log_disk_used_percentage (TENANT). Unit: %.'
+    ob_tenant_data_size_gauge:
+      name: 数据盘 / data_disk_size
+      desc: 'OCP metric ob_tenant_data_size (TENANT). Unit: byte.'
+    ob_tenant_disk_used_gauge:
+      name: 数据盘 / data_disk_used
+      desc: 'OCP metric ob_tenant_disk_used (TENANT). Unit: byte.'
+    ob_tenant_data_index_size_gauge:
+      name: 数据盘 / data_index_size
+      desc: 'OCP metric ob_tenant_data_index_size (TENANT). Unit: byte.'
+    ob_tenant_disk_used_percentage_gauge:
+      name: 数据盘 / data_disk_used_percentage
+      desc: 'OCP metric ob_tenant_disk_used_percentage (TENANT). Unit: %.'
+    ob_tenant_data_index_size_ss_gauge:
+      name: 数据盘 / data_index_size_ss
+      desc: 'OCP metric ob_tenant_data_index_size_ss (TENANT). Unit: byte.'
+    ob_tenant_need_compact_count_gauge:
+      name: 转储分区 / need_compact_count
+      desc: 'OCP metric ob_tenant_need_compact_count (TENANT). Unit: none.'
+    ob_tenant_compact_timeout_count_gauge:
+      name: 转储分区 / compact_timeout_count
+      desc: 'OCP metric ob_tenant_compact_timeout_count (TENANT). Unit: none.'
+    ob_tenant_mini_merge_tablet_count_gauge:
+      name: 转储分区 / mini_merge_tablet_count
+      desc: 'OCP metric ob_tenant_mini_merge_tablet_count (TENANT). Unit: none.'
+    ob_ss_macro_cache_hit_ratio_gauge:
+      name: SS宏块命中率 / ob_ss_macro_cache
+      desc: 'OCP metric ob_ss_macro_cache_hit_ratio (TENANT). Unit: %.'
+    ob_ss_macro_cache_meta_hit_ratio_gauge:
+      name: SS宏块命中率 / meta_macro
+      desc: 'OCP metric ob_ss_macro_cache_meta_hit_ratio (TENANT). Unit: %.'
+    ob_ss_macro_cache_tmp_file_hit_ratio_gauge:
+      name: SS宏块命中率 / tmp_file_macro
+      desc: 'OCP metric ob_ss_macro_cache_tmp_file_hit_ratio (TENANT). Unit: %.'
+    ob_ss_macro_cache_auto_hit_ratio_gauge:
+      name: SS宏块命中率 / auto_macro
+      desc: 'OCP metric ob_ss_macro_cache_auto_hit_ratio (TENANT). Unit: %.'
+    ob_ss_macro_cache_hot_macro_hit_ratio_gauge:
+      name: SS宏块命中率 / hot_macro
+      desc: 'OCP metric ob_ss_macro_cache_hot_macro_hit_ratio (TENANT). Unit: %.'
+    ob_ss_private_macro_hit_ratio_gauge:
+      name: SS宏块命中率 / private_macro
+      desc: 'OCP metric ob_ss_private_macro_hit_ratio (TENANT). Unit: %.'
+    ob_ss_share_macro_hit_ratio_gauge:
+      name: SS宏块命中率 / share_macro
+      desc: 'OCP metric ob_ss_share_macro_hit_ratio (TENANT). Unit: %.'
+    ob_ss_external_table_disk_cache_hit_ratio_gauge:
+      name: SS宏块命中率 / external_table_macro
+      desc: 'OCP metric ob_ss_external_table_disk_cache_hit_ratio (TENANT). Unit: %.'
+    ob_ss_macro_cache_alloc_disk_size_gauge:
+      name: SS宏块缓存大小 / alloc_disk_size
+      desc: 'OCP metric ob_ss_macro_cache_alloc_disk_size (TENANT). Unit: byte.'
+    ob_ss_macro_cache_write_cache_size_gauge:
+      name: SS宏块缓存大小 / write_cache_size
+      desc: 'OCP metric ob_ss_macro_cache_write_cache_size (TENANT). Unit: byte.'
+    ob_ss_macro_cache_meta_used_size_gauge:
+      name: SS宏块缓存大小 / meta_used_size
+      desc: 'OCP metric ob_ss_macro_cache_meta_used_size (TENANT). Unit: byte.'
+    ob_ss_macro_cache_tmp_file_used_size_gauge:
+      name: SS宏块缓存大小 / tmp_file_used_size
+      desc: 'OCP metric ob_ss_macro_cache_tmp_file_used_size (TENANT). Unit: byte.'
+    ob_ss_macro_cache_macro_used_size_gauge:
+      name: SS宏块缓存大小 / macro_used_size
+      desc: 'OCP metric ob_ss_macro_cache_macro_used_size (TENANT). Unit: byte.'
+    ob_ss_macro_cache_hot_macro_used_size_gauge:
+      name: SS宏块缓存大小 / hot_macro_used_size
+      desc: 'OCP metric ob_ss_macro_cache_hot_macro_used_size (TENANT). Unit: byte.'
+    ob_ss_mem_macro_cache_used_mem_size_gauge:
+      name: SS宏块缓存大小 / mem_macro_cache_used_mem_size
+      desc: 'OCP metric ob_ss_mem_macro_cache_used_mem_size (TENANT). Unit: byte.'
+    ob_shared_data_size_gauge:
+      name: 共享数据 / shared_data_size
+      desc: 'OCP metric ob_shared_data_size (TENANT). Unit: byte.'
+    ob_shared_clog_size_gauge:
+      name: 共享数据 / shared_clog_size
+      desc: 'OCP metric ob_shared_clog_size (TENANT). Unit: byte.'
+    ob_ss_local_cache_major_compaction_prewarm_count_gauge:
+      name: 本地缓存预热 / major_compaction_prewarm
+      desc: 'OCP metric ob_ss_local_cache_major_compaction_prewarm_count (TENANT). Unit: none.'
+    ob_ss_local_cache_minor_compaction_prewarm_count_gauge:
+      name: 本地缓存预热 / minor_compaction_prewarm
+      desc: 'OCP metric ob_ss_local_cache_minor_compaction_prewarm_count (TENANT). Unit: none.'
+    ob_ss_local_cache_scp_prewarm_count_gauge:
+      name: 本地缓存预热 / scp_prewarm
+      desc: 'OCP metric ob_ss_local_cache_scp_prewarm_count (TENANT). Unit: none.'
+    primary_leaders_cnt_gauge:
+      name: 对象数量 / primary_leaders
+      desc: 'OCP metric primary_leaders_cnt (TENANT). Unit: none.'
+    partition_replicas_cnt_gauge:
+      name: 对象数量 / partition_replicas
+      desc: 'OCP metric partition_replicas_cnt (TENANT). Unit: none.'
+    log_stream_leaders_cnt_gauge:
+      name: 对象数量 / log_stream_leaders
+      desc: 'OCP metric log_stream_leaders_cnt (TENANT). Unit: none.'
+    obkv_table_sql_all_count_gauge:
+      name: QPS / all
+      desc: 'OCP metric obkv_table_sql_all_count (TENANT). Unit: times/s.'
+    obkv_table_sql_select_count_gauge:
+      name: QPS / select
+      desc: 'OCP metric obkv_table_sql_select_count (TENANT). Unit: times/s.'
+    obkv_table_sql_insert_count_gauge:
+      name: QPS / insert
+      desc: 'OCP metric obkv_table_sql_insert_count (TENANT). Unit: times/s.'
+    obkv_table_sql_update_count_gauge:
+      name: QPS / update
+      desc: 'OCP metric obkv_table_sql_update_count (TENANT). Unit: times/s.'
+    obkv_table_sql_replace_count_gauge:
+      name: QPS / replace
+      desc: 'OCP metric obkv_table_sql_replace_count (TENANT). Unit: times/s.'
+    obkv_table_sql_delete_count_gauge:
+      name: QPS / delete
+      desc: 'OCP metric obkv_table_sql_delete_count (TENANT). Unit: times/s.'
+    obkv_table_sql_query_mutate_count_gauge:
+      name: QPS / query_and_mutate
+      desc: 'OCP metric obkv_table_sql_query_mutate_count (TENANT). Unit: times/s.'
+    obkv_table_sql_other_count_gauge:
+      name: QPS / other
+      desc: 'OCP metric obkv_table_sql_other_count (TENANT). Unit: times/s.'
+    obkv_table_sql_all_rt_gauge:
+      name: 响应时间 / all
+      desc: 'OCP metric obkv_table_sql_all_rt (TENANT). Unit: μs.'
+    obkv_table_sql_select_rt_gauge:
+      name: 响应时间 / select
+      desc: 'OCP metric obkv_table_sql_select_rt (TENANT). Unit: μs.'
+    obkv_table_sql_insert_rt_gauge:
+      name: 响应时间 / insert
+      desc: 'OCP metric obkv_table_sql_insert_rt (TENANT). Unit: μs.'
+    obkv_table_sql_update_rt_gauge:
+      name: 响应时间 / update
+      desc: 'OCP metric obkv_table_sql_update_rt (TENANT). Unit: μs.'
+    obkv_table_sql_replace_rt_gauge:
+      name: 响应时间 / replace
+      desc: 'OCP metric obkv_table_sql_replace_rt (TENANT). Unit: μs.'
+    obkv_table_sql_delete_rt_gauge:
+      name: 响应时间 / delete
+      desc: 'OCP metric obkv_table_sql_delete_rt (TENANT). Unit: μs.'
+    obkv_table_sql_query_mutate_rt_gauge:
+      name: 响应时间 / query_and_mutate
+      desc: 'OCP metric obkv_table_sql_query_mutate_rt (TENANT). Unit: μs.'
+    obkv_table_sql_other_rt_gauge:
+      name: 响应时间 / other
+      desc: 'OCP metric obkv_table_sql_other_rt (TENANT). Unit: μs.'
+    obkv_table_sql_all_rt_tp99_gauge:
+      name: 响应时间 / 99_all
+      desc: 'OCP metric obkv_table_sql_all_rt_tp99 (TENANT). Unit: μs.'
+    obkv_table_sql_all_rt_tp95_gauge:
+      name: 响应时间 / 95_all
+      desc: 'OCP metric obkv_table_sql_all_rt_tp95 (TENANT). Unit: μs.'
+    obkv_table_sql_all_rt_tp90_gauge:
+      name: 响应时间 / 90_all
+      desc: 'OCP metric obkv_table_sql_all_rt_tp90 (TENANT). Unit: μs.'
+    obkv_table_sql_all_row_gauge:
+      name: 平均操作行数 / all
+      desc: 'OCP metric obkv_table_sql_all_row (TENANT). Unit: times/s.'
+    obkv_table_sql_select_row_gauge:
+      name: 平均操作行数 / select
+      desc: 'OCP metric obkv_table_sql_select_row (TENANT). Unit: times/s.'
+    obkv_table_sql_insert_row_gauge:
+      name: 平均操作行数 / insert
+      desc: 'OCP metric obkv_table_sql_insert_row (TENANT). Unit: times/s.'
+    obkv_table_sql_update_row_gauge:
+      name: 平均操作行数 / update
+      desc: 'OCP metric obkv_table_sql_update_row (TENANT). Unit: times/s.'
+    obkv_table_sql_replace_row_gauge:
+      name: 平均操作行数 / replace
+      desc: 'OCP metric obkv_table_sql_replace_row (TENANT). Unit: times/s.'
+    obkv_table_sql_delete_row_gauge:
+      name: 平均操作行数 / delete
+      desc: 'OCP metric obkv_table_sql_delete_row (TENANT). Unit: times/s.'
+    obkv_table_sql_query_mutate_row_gauge:
+      name: 平均操作行数 / query_and_mutate
+      desc: 'OCP metric obkv_table_sql_query_mutate_row (TENANT). Unit: times/s.'
+    obkv_table_sql_other_row_gauge:
+      name: 平均操作行数 / other
+      desc: 'OCP metric obkv_table_sql_other_row (TENANT). Unit: times/s.'
+    obkv_hbase_sql_all_count_gauge:
+      name: QPS / all
+      desc: 'OCP metric obkv_hbase_sql_all_count (TENANT). Unit: times/s.'
+    obkv_hbase_sql_put_count_gauge:
+      name: QPS / put
+      desc: 'OCP metric obkv_hbase_sql_put_count (TENANT). Unit: times/s.'
+    obkv_hbase_sql_delete_count_gauge:
+      name: QPS / delete
+      desc: 'OCP metric obkv_hbase_sql_delete_count (TENANT). Unit: times/s.'
+    obkv_hbase_sql_append_count_gauge:
+      name: QPS / append
+      desc: 'OCP metric obkv_hbase_sql_append_count (TENANT). Unit: times/s.'
+    obkv_hbase_sql_increment_count_gauge:
+      name: QPS / increment
+      desc: 'OCP metric obkv_hbase_sql_increment_count (TENANT). Unit: times/s.'
+    obkv_hbase_sql_checkAndPut_count_gauge:
+      name: QPS / check_and_put
+      desc: 'OCP metric obkv_hbase_sql_checkAndPut_count (TENANT). Unit: times/s.'
+    obkv_hbase_sql_checkAndDelete_count_gauge:
+      name: QPS / check_and_delete
+      desc: 'OCP metric obkv_hbase_sql_checkAndDelete_count (TENANT). Unit: times/s.'
+    obkv_hbase_sql_hybrid_batch_count_gauge:
+      name: QPS / hybrid_batch
+      desc: 'OCP metric obkv_hbase_sql_hybrid_batch_count (TENANT). Unit: times/s.'
+    obkv_hbase_sql_scan_count_gauge:
+      name: QPS / scan
+      desc: 'OCP metric obkv_hbase_sql_scan_count (TENANT). Unit: times/s.'
+    obkv_hbase_sql_all_rt_gauge:
+      name: 响应时间 / all
+      desc: 'OCP metric obkv_hbase_sql_all_rt (TENANT). Unit: μs.'
+    obkv_hbase_sql_put_rt_gauge:
+      name: 响应时间 / put
+      desc: 'OCP metric obkv_hbase_sql_put_rt (TENANT). Unit: μs.'
+    obkv_hbase_sql_delete_rt_gauge:
+      name: 响应时间 / delete
+      desc: 'OCP metric obkv_hbase_sql_delete_rt (TENANT). Unit: μs.'
+    obkv_hbase_sql_append_rt_gauge:
+      name: 响应时间 / append
+      desc: 'OCP metric obkv_hbase_sql_append_rt (TENANT). Unit: μs.'
+    obkv_hbase_sql_increment_rt_gauge:
+      name: 响应时间 / increment
+      desc: 'OCP metric obkv_hbase_sql_increment_rt (TENANT). Unit: μs.'
+    obkv_hbase_sql_checkAndPut_rt_gauge:
+      name: 响应时间 / check_and_put
+      desc: 'OCP metric obkv_hbase_sql_checkAndPut_rt (TENANT). Unit: μs.'
+    obkv_hbase_sql_checkAndDelete_rt_gauge:
+      name: 响应时间 / check_and_delete
+      desc: 'OCP metric obkv_hbase_sql_checkAndDelete_rt (TENANT). Unit: μs.'
+    obkv_hbase_sql_hybrid_batch_rt_gauge:
+      name: 响应时间 / hybrid_batch
+      desc: 'OCP metric obkv_hbase_sql_hybrid_batch_rt (TENANT). Unit: μs.'
+    obkv_hbase_sql_scan_rt_gauge:
+      name: 响应时间 / scan
+      desc: 'OCP metric obkv_hbase_sql_scan_rt (TENANT). Unit: μs.'
+    obkv_hbase_sql_all_rt_tp99_gauge:
+      name: 响应时间 / 99_all
+      desc: 'OCP metric obkv_hbase_sql_all_rt_tp99 (TENANT). Unit: μs.'
+    obkv_hbase_sql_all_rt_tp95_gauge:
+      name: 响应时间 / 95_all
+      desc: 'OCP metric obkv_hbase_sql_all_rt_tp95 (TENANT). Unit: μs.'
+    obkv_hbase_sql_all_rt_tp90_gauge:
+      name: 响应时间 / 90_all
+      desc: 'OCP metric obkv_hbase_sql_all_rt_tp90 (TENANT). Unit: μs.'
+    obkv_hbase_sql_all_row_gauge:
+      name: 平均操作行数 / all
+      desc: 'OCP metric obkv_hbase_sql_all_row (TENANT). Unit: times/s.'
+    obkv_hbase_sql_put_row_gauge:
+      name: 平均操作行数 / put
+      desc: 'OCP metric obkv_hbase_sql_put_row (TENANT). Unit: times/s.'
+    obkv_hbase_sql_delete_row_gauge:
+      name: 平均操作行数 / delete
+      desc: 'OCP metric obkv_hbase_sql_delete_row (TENANT). Unit: times/s.'
+    obkv_hbase_sql_append_row_gauge:
+      name: 平均操作行数 / append
+      desc: 'OCP metric obkv_hbase_sql_append_row (TENANT). Unit: times/s.'
+    obkv_hbase_sql_increment_row_gauge:
+      name: 平均操作行数 / increment
+      desc: 'OCP metric obkv_hbase_sql_increment_row (TENANT). Unit: times/s.'
+    obkv_hbase_sql_checkAndPut_row_gauge:
+      name: 平均操作行数 / check_and_put
+      desc: 'OCP metric obkv_hbase_sql_checkAndPut_row (TENANT). Unit: times/s.'
+    obkv_hbase_sql_checkAndDelete_row_gauge:
+      name: 平均操作行数 / check_and_delete
+      desc: 'OCP metric obkv_hbase_sql_checkAndDelete_row (TENANT). Unit: times/s.'
+    obkv_hbase_sql_hybrid_batch_row_gauge:
+      name: 平均操作行数 / hybrid_batch
+      desc: 'OCP metric obkv_hbase_sql_hybrid_batch_row (TENANT). Unit: times/s.'
+    obkv_hbase_sql_scan_row_gauge:
+      name: 平均操作行数 / scan
+      desc: 'OCP metric obkv_hbase_sql_scan_row (TENANT). Unit: times/s.'
+    obkv_redis_sql_all_count_gauge:
+      name: QPS / all
+      desc: 'OCP metric obkv_redis_sql_all_count (TENANT). Unit: times/s.'
+    obkv_redis_sql_set_count_gauge:
+      name: QPS / set
+      desc: 'OCP metric obkv_redis_sql_set_count (TENANT). Unit: times/s.'
+    obkv_redis_sql_get_count_gauge:
+      name: QPS / get
+      desc: 'OCP metric obkv_redis_sql_get_count (TENANT). Unit: times/s.'
+    obkv_redis_sql_hset_count_gauge:
+      name: QPS / hset
+      desc: 'OCP metric obkv_redis_sql_hset_count (TENANT). Unit: times/s.'
+    obkv_redis_sql_hget_count_gauge:
+      name: QPS / hget
+      desc: 'OCP metric obkv_redis_sql_hget_count (TENANT). Unit: times/s.'
+    obkv_redis_sql_lpush_count_gauge:
+      name: QPS / lpush
+      desc: 'OCP metric obkv_redis_sql_lpush_count (TENANT). Unit: times/s.'
+    obkv_redis_sql_lpop_count_gauge:
+      name: QPS / lpop
+      desc: 'OCP metric obkv_redis_sql_lpop_count (TENANT). Unit: times/s.'
+    obkv_redis_sql_sadd_count_gauge:
+      name: QPS / sadd
+      desc: 'OCP metric obkv_redis_sql_sadd_count (TENANT). Unit: times/s.'
+    obkv_redis_sql_zadd_count_gauge:
+      name: QPS / zadd
+      desc: 'OCP metric obkv_redis_sql_zadd_count (TENANT). Unit: times/s.'
+    obkv_redis_sql_all_rt_gauge:
+      name: 响应时间 / all
+      desc: 'OCP metric obkv_redis_sql_all_rt (TENANT). Unit: μs.'
+    obkv_redis_sql_set_rt_gauge:
+      name: 响应时间 / set
+      desc: 'OCP metric obkv_redis_sql_set_rt (TENANT). Unit: μs.'
+    obkv_redis_sql_get_rt_gauge:
+      name: 响应时间 / get
+      desc: 'OCP metric obkv_redis_sql_get_rt (TENANT). Unit: μs.'
+    obkv_redis_sql_hset_rt_gauge:
+      name: 响应时间 / hset
+      desc: 'OCP metric obkv_redis_sql_hset_rt (TENANT). Unit: μs.'
+    obkv_redis_sql_hget_rt_gauge:
+      name: 响应时间 / hget
+      desc: 'OCP metric obkv_redis_sql_hget_rt (TENANT). Unit: μs.'
+    obkv_redis_sql_lpush_rt_gauge:
+      name: 响应时间 / lpush
+      desc: 'OCP metric obkv_redis_sql_lpush_rt (TENANT). Unit: μs.'
+    obkv_redis_sql_lpop_rt_gauge:
+      name: 响应时间 / lpop
+      desc: 'OCP metric obkv_redis_sql_lpop_rt (TENANT). Unit: μs.'
+    obkv_redis_sql_sadd_rt_gauge:
+      name: 响应时间 / sadd
+      desc: 'OCP metric obkv_redis_sql_sadd_rt (TENANT). Unit: μs.'
+    obkv_redis_sql_zadd_rt_gauge:
+      name: 响应时间 / zadd
+      desc: 'OCP metric obkv_redis_sql_zadd_rt (TENANT). Unit: μs.'
+    obkv_redis_sql_all_rt_tp99_gauge:
+      name: 响应时间 / 99_all
+      desc: 'OCP metric obkv_redis_sql_all_rt_tp99 (TENANT). Unit: μs.'
+    obkv_redis_sql_all_rt_tp95_gauge:
+      name: 响应时间 / 95_all
+      desc: 'OCP metric obkv_redis_sql_all_rt_tp95 (TENANT). Unit: μs.'
+    obkv_redis_sql_all_rt_tp90_gauge:
+      name: 响应时间 / 90_all
+      desc: 'OCP metric obkv_redis_sql_all_rt_tp90 (TENANT). Unit: μs.'
+    table_count_gauge:
+      name: 容量_表数量
+      desc: 'OCP metric table_count (TENANT). Unit: none.'
+    ob_tenant_cpu_used_percentage_gauge:
+      name: CPU 使用率
+      desc: 'OCP metric ob_tenant_cpu_used_percentage (OVERVIEW_TENANT). Unit: %.'
+    ob_tenant_memory_used_percentage_gauge:
+      name: 内存使用率
+      desc: 'OCP metric ob_tenant_memory_used_percentage (OVERVIEW_TENANT). Unit: %.'
+    ob_tenant_disk_usage_gauge:
+      name: 数据量
+      desc: 'OCP metric ob_tenant_disk_usage (OVERVIEW_TENANT). Unit: byte.'
+    logservice_receive_bytes_total_gauge:
+      name: 接收日志量
+      desc: 'OCP metric logservice_receive_bytes_total (LOG_SERVICE). Unit: byte.'
+    logservice_pwrite_bytes_total_gauge:
+      name: 磁盘写入量
+      desc: 'OCP metric logservice_pwrite_bytes_total (LOG_SERVICE). Unit: byte.'
+    logservice_receiveP95_duration_ms_gauge:
+      name: 单次receive_log 端到端耗时分位数(P95) / logservice_receive_p95_duration_ms
+      desc: 'OCP metric logservice_receiveP95_duration_ms (LOG_SERVICE). Unit: ms.'
+    logservice_receiveP99_duration_ms_gauge:
+      name: 单次receive_log 端到端耗时分位数(P99) / logservice_receive_p99_duration_ms
+      desc: 'OCP metric logservice_receiveP99_duration_ms (LOG_SERVICE). Unit: ms.'
+    logservice_pwriteP95_duration_ms_gauge:
+      name: 磁盘 pwrite（DIO+O_SYNC）耗时耗时分位数(P95) / logservice_pwrite_p95_duration_ms
+      desc: 'OCP metric logservice_pwriteP95_duration_ms (LOG_SERVICE). Unit: ms.'
+    logservice_pwriteP99_duration_ms_gauge:
+      name: 磁盘 pwrite（DIO+O_SYNC）耗时耗时分位数(P99) / logservice_pwrite_p99_duration_ms
+      desc: 'OCP metric logservice_pwriteP99_duration_ms (LOG_SERVICE). Unit: ms.'
+    logservice_pread_bytes_total_gauge:
+      name: 磁盘读取量
+      desc: 'OCP metric logservice_pread_bytes_total (LOG_SERVICE). Unit: byte.'
+    logservice_pread_P95_duration_ms_gauge:
+      name: 随机读耗时分位数(P95) / logservice_pread_p95_duration_ms
+      desc: 'OCP metric logservice_pread_P95_duration_ms (LOG_SERVICE). Unit: ms.'
+    logservice_pread_P99_duration_ms_gauge:
+      name: 随机读耗时分位数(P99) / logservice_pread_p99_duration_ms
+      desc: 'OCP metric logservice_pread_P99_duration_ms (LOG_SERVICE). Unit: ms.'
+    logservice_fetch_entries_total_gauge:
+      name: FetchLog拉取的日志条目数
+      desc: 'OCP metric logservice_fetch_entries_total (LOG_SERVICE). Unit: none.'
+    logservice_fetch_bytes_total_gauge:
+      name: FetchLog日志量
+      desc: 'OCP metric logservice_fetch_bytes_total (LOG_SERVICE). Unit: byte.'
+    logservice_fetch_P95_duration_ms_gauge:
+      name: FetchLog拉取耗时分位数(P95) / logservice_fetch_p95_duration_ms
+      desc: 'OCP metric logservice_fetch_P95_duration_ms (LOG_SERVICE). Unit: ms.'
+    logservice_fetch_P99_duration_ms_gauge:
+      name: FetchLog拉取耗时分位数(P99) / logservice_fetch_p99_duration_ms
+      desc: 'OCP metric logservice_fetch_P99_duration_ms (LOG_SERVICE). Unit: ms.'
+    logservice_rpc_request_success_count_gauge:
+      name: 平均每秒RPC请求成功次数
+      desc: 'OCP metric logservice_rpc_request_success_count (LOG_SERVICE). Unit: times/s.'
+    logservice_rpc_request_error_count_gauge:
+      name: 平均每秒RPC请求异常次数
+      desc: 'OCP metric logservice_rpc_request_error_count (LOG_SERVICE). Unit: times/s.'
+    logservice_rpc_requestP99_duration_ms_gauge:
+      name: rpc处理耗时分位数(P99) / logservice_rpc_request_p99_duration_ms
+      desc: 'OCP metric logservice_rpc_requestP99_duration_ms (LOG_SERVICE). Unit: ms.'
+    logservice_rpc_inflight_requests_gauge:
+      name: 正在处理的RPC请求数
+      desc: 'OCP metric logservice_rpc_inflight_requests (LOG_SERVICE). Unit: none.'
+    logservice_http_server_request_P99_duration_ms_gauge:
+      name: http请求耗时分位数(P99) / logservice_http_server_request_p99_duration_ms
+      desc: 'OCP metric logservice_http_server_request_P99_duration_ms (LOG_SERVICE). Unit: ms.'
+    logservice_storage_gc_reclaimed_blocks_total_gauge:
+      name: GC 回收的块数量
+      desc: 'OCP metric logservice_storage_gc_reclaimed_blocks_total (LOG_SERVICE). Unit: times/s.'
+    logservice_storage_gc_reclaimed_bytes_total_gauge:
+      name: GC 回收的字节数
+      desc: 'OCP metric logservice_storage_gc_reclaimed_bytes_total (LOG_SERVICE). Unit: byte.'
+    logservice_upload_to_ss_count_gauge:
+      name: 平均每秒日志块上传到对象存储的次数
+      desc: 'OCP metric logservice_upload_to_ss_count (LOG_SERVICE). Unit: times/s.'
+    logservice_upload_to_ss_duration_P95_ms_gauge:
+      name: 日志块上传到对象存储的耗时分位数(P95) / logservice_upload_to_ss_duration_p95_ms
+      desc: 'OCP metric logservice_upload_to_ss_duration_P95_ms (LOG_SERVICE). Unit: ms.'
+    logservice_upload_to_ss_duration_P99_ms_gauge:
+      name: 日志块上传到对象存储的耗时分位数(P99) / logservice_upload_to_ss_duration_p99_ms
+      desc: 'OCP metric logservice_upload_to_ss_duration_P99_ms (LOG_SERVICE). Unit: ms.'
+    logservice_upload_to_ss_bytes_total_gauge:
+      name: 上传对象存储总字节数
+      desc: 'OCP metric logservice_upload_to_ss_bytes_total (LOG_SERVICE). Unit: byte.'
+    logservice_upload_failure_total_gauge:
+      name: 上传对象存储失败次数
+      desc: 'OCP metric logservice_upload_failure_total (LOG_SERVICE). Unit: times/s.'
+    logservice_nonblocking_thread_pool_worker_count_gauge:
+      name: 非阻塞线程池工作线程数
+      desc: 'OCP metric logservice_nonblocking_thread_pool_worker_count (LOG_SERVICE). Unit: none.'
+    logservice_nonblocking_thread_pool_queue_depth_gauge:
+      name: 非阻塞线程池队列排队长度
+      desc: 'OCP metric logservice_nonblocking_thread_pool_queue_depth (LOG_SERVICE). Unit: none.'
+    logservice_nonblocking_thread_pool_active_task_count_gauge:
+      name: 非阻塞线程池正在运行但未结束的task数量
+      desc: 'OCP metric logservice_nonblocking_thread_pool_active_task_count (LOG_SERVICE). Unit: none.'
+    logservice_process_cpu_percent_gauge:
+      name: 日志服务CPU使用率
+      desc: 'OCP metric logservice_process_cpu_percent (LOG_SERVICE). Unit: %.'
+    logservice_rss_memory_gauge:
+      name: 日志服务内存
+      desc: 'OCP metric logservice_rss_memory (LOG_SERVICE). Unit: byte.'
+  OceanBase Observer:
+    sql_all_count_gauge:
+      name: QPS / all
+      desc: 'OCP metric sql_all_count (OBSERVER). Unit: times/s.'
+    sql_all_rt_gauge:
+      name: SQL 响应时间 / all
+      desc: 'OCP metric sql_all_rt (OBSERVER). Unit: μs.'
+    tps_gauge:
+      name: TPS / all
+      desc: 'OCP metric tps (OBSERVER). Unit: times/s.'
+    tps_rt_gauge:
+      name: 事务响应时间 / all
+      desc: 'OCP metric tps_rt (OBSERVER). Unit: μs.'
+    active_session_gauge:
+      name: 会话数
+      desc: 'OCP metric active_session (OBSERVER). Unit: none.'
+    request_queue_time_gauge:
+      name: 请求等待队列耗时 / queue_time
+      desc: 'OCP metric request_queue_time (OBSERVER). Unit: μs.'
+    trans_commit_log_count_gauge:
+      name: 事务日志数 / log_count
+      desc: 'OCP metric trans_commit_log_count (OBSERVER). Unit: times/s.'
+    clog_trans_log_total_size_gauge:
+      name: 事务日志量 / log_size
+      desc: 'OCP metric clog_trans_log_total_size (OBSERVER). Unit: byte.'
+    clog_io_write_rt_gauge:
+      name: 事务日志耗时 / clog_write
+      desc: 'OCP metric clog_io_write_rt (OBSERVER). Unit: μs.'
+    clog_io_write_count_gauge:
+      name: 物理 IO 次数 / clog_write
+      desc: 'OCP metric clog_io_write_count (OBSERVER). Unit: times/s.'
+    clog_io_write_size_gauge:
+      name: 物理 IO 吞吐量 / clog_write
+      desc: 'OCP metric clog_io_write_size (OBSERVER). Unit: byte.'
+    transaction_multi_partition_count_gauge:
+      name: 事务数量 / trans_multi_partition_count
+      desc: 'OCP metric transaction_multi_partition_count (OBSERVER). Unit: times/s.'
+    observer_rss_memory_gauge:
+      name: 进程内存 / observer_rss
+      desc: 'OCP metric observer_rss_memory (OBSERVER). Unit: byte.'
+    observer_process_cpu_percent_gauge:
+      name: 进程CPU使用率 / observer_cpu_usage
+      desc: 'OCP metric observer_process_cpu_percent (OBSERVER). Unit: %.'
+    observer_fd_usage_gauge:
+      name: 进程文件句柄
+      desc: 'OCP metric observer_fd_usage (OBSERVER). Unit: %.'
+    observer_thread_count_gauge:
+      name: 进程线程数 / observer_threads
+      desc: 'OCP metric observer_thread_count (OBSERVER). Unit: none.'
+    tenant500_mem_hold_percent_gauge:
+      name: 租户500内存占用 / tenant500_memory_percent
+      desc: 'OCP metric tenant500_mem_hold_percent (OBSERVER). Unit: %.'
+    ob_log_error_count_gauge:
+      name: 错误日志 / observer
+      desc: 'OCP metric ob_log_error_count (OBSERVER). Unit: none.'
+  OceanBase Host:
+    load1_per_cpu_gauge:
+      name: Linux 系统负载
+      desc: 'OCP metric load1_per_cpu (HOST). Unit: none.'
+    cpu_percent_gauge:
+      name: CPU 使用率
+      desc: 'OCP metric cpu_percent (HOST). Unit: %.'
+    memory_free_gauge:
+      name: 内存 / free
+      desc: 'OCP metric memory_free (HOST). Unit: byte.'
+    memory_percent_gauge:
+      name: 内存使用率
+      desc: 'OCP metric memory_percent (HOST). Unit: %.'
+    io_read_and_write_gauge:
+      name: IOPS / read_and_write
+      desc: 'OCP metric io_read_and_write (HOST). Unit: times/s.'
+    io_read_and_write_avg_time_gauge:
+      name: IO 耗时 / read_and_write
+      desc: 'OCP metric io_read_and_write_avg_time (HOST). Unit: μs.'
+    io_read_and_write_byte_gauge:
+      name: IO 吞吐量 / read_and_write
+      desc: 'OCP metric io_read_and_write_byte (HOST). Unit: byte.'
+    net_receive_and_send_gauge:
+      name: 网络吞吐率 / receive_and_send
+      desc: 'OCP metric net_receive_and_send (HOST). Unit: byte.'
+    load1_gauge:
+      name: Linux 系统负载
+      desc: 'OCP metric load1 (HOST). Unit: none.'
+    load5_gauge:
+      name: Linux 系统负载
+      desc: 'OCP metric load5 (HOST). Unit: none.'
+    load15_gauge:
+      name: Linux 系统负载
+      desc: 'OCP metric load15 (HOST). Unit: none.'
+    cpu_system_gauge:
+      name: CPU 使用率 / system
+      desc: 'OCP metric cpu_system (HOST). Unit: %.'
+    cpu_user_gauge:
+      name: CPU 使用率 / user
+      desc: 'OCP metric cpu_user (HOST). Unit: %.'
+    cpu_iowait_gauge:
+      name: CPU 使用率 / iowait
+      desc: 'OCP metric cpu_iowait (HOST). Unit: %.'
+    io_util_gauge:
+      name: IO 使用率
+      desc: 'OCP metric io_util (HOST). Unit: %.'
+    io_qusize_gauge:
+      name: IO 队列长度
+      desc: 'OCP metric io_qusize (HOST). Unit: none.'
+    io_read_gauge:
+      name: IOPS / read
+      desc: 'OCP metric io_read (HOST). Unit: none.'
+    io_write_gauge:
+      name: IOPS / write
+      desc: 'OCP metric io_write (HOST). Unit: none.'
+    io_read_time_gauge:
+      name: IO 耗时 / read
+      desc: 'OCP metric io_read_time (HOST). Unit: μs.'
+    io_write_time_gauge:
+      name: IO 耗时 / write
+      desc: 'OCP metric io_write_time (HOST). Unit: μs.'
+    io_read_byte_gauge:
+      name: IO 吞吐量 / read
+      desc: 'OCP metric io_read_byte (HOST). Unit: byte.'
+    io_write_byte_gauge:
+      name: IO 吞吐量 / write
+      desc: 'OCP metric io_write_byte (HOST). Unit: byte.'
+    net_recv_gauge:
+      name: 网络吞吐率 / receive
+      desc: 'OCP metric net_recv (HOST). Unit: byte.'
+    net_send_gauge:
+      name: 网络吞吐率 / send
+      desc: 'OCP metric net_send (HOST). Unit: byte.'
+    tcp_retrans_percent_gauge:
+      name: TCP 重传率
+      desc: 'OCP metric tcp_retrans_percent (HOST). Unit: %.'
+    net_receive_drop_count_gauge:
+      name: 网络收发包
+      desc: 'OCP metric net_receive_drop_count (HOST). Unit: none.'
+    net_traffic_err_count_gauge:
+      name: 网络收发包
+      desc: 'OCP metric net_traffic_err_count (HOST). Unit: none.'
+    ntp_offset_milliseconds_gauge:
+      name: NTP 时钟偏移 / ntp_offset
+      desc: 'OCP metric ntp_offset_milliseconds (HOST). Unit: ms.'
+    file_inode_usage_gauge:
+      name: Inode 使用率
+      desc: 'OCP metric file_inode_usage (HOST). Unit: %.'
+    memory_used_gauge:
+      name: 内存 / used
+      desc: 'OCP metric memory_used (HOST). Unit: byte.'
+    memory_buffers_gauge:
+      name: 内存 / buffers
+      desc: 'OCP metric memory_buffers (HOST). Unit: byte.'
+    memory_cached_gauge:
+      name: 内存 / cached
+      desc: 'OCP metric memory_cached (HOST). Unit: byte.'
+    host_disk_used_percent_gauge:
+      name: 磁盘
+      desc: 'OCP metric host_disk_used_percent (HOST). Unit: %.'
+    observer_rss_memory_gauge:
+      name: 进程常驻内存 / observer
+      desc: 'OCP metric observer_rss_memory (HOST). Unit: byte.'
+    obproxy_rss_memory_gauge:
+      name: 进程常驻内存 / obproxy
+      desc: 'OCP metric obproxy_rss_memory (HOST). Unit: byte.'
+    monagent_resident_memory_gauge:
+      name: 进程常驻内存 / monagent
+      desc: 'OCP metric monagent_resident_memory (HOST). Unit: byte.'
+    mgragent_resident_memory_gauge:
+      name: 进程常驻内存 / mgragent
+      desc: 'OCP metric mgragent_resident_memory (HOST). Unit: byte.'
+    observer_process_cpu_percent_gauge:
+      name: 进程CPU使用率 / observer
+      desc: 'OCP metric observer_process_cpu_percent (HOST). Unit: %.'
+    obproxy_process_cpu_percent_gauge:
+      name: 进程CPU使用率 / obproxy
+      desc: 'OCP metric obproxy_process_cpu_percent (HOST). Unit: %.'
+    monagent_process_cpu_percent_gauge:
+      name: 进程CPU使用率 / monagent
+      desc: 'OCP metric monagent_process_cpu_percent (HOST). Unit: %.'
+    mgragent_process_cpu_percent_gauge:
+      name: 进程CPU使用率 / mgragent
+      desc: 'OCP metric mgragent_process_cpu_percent (HOST). Unit: %.'
+    observer_fd_count_gauge:
+      name: 进程文件句柄数 / observer
+      desc: 'OCP metric observer_fd_count (HOST). Unit: none.'
+    obproxy_fd_count_gauge:
+      name: 进程文件句柄数 / obproxy
+      desc: 'OCP metric obproxy_fd_count (HOST). Unit: none.'
+    monagent_open_fd_count_gauge:
+      name: 进程文件句柄数 / monagent
+      desc: 'OCP metric monagent_open_fd_count (HOST). Unit: none.'
+    mgragent_open_fd_count_gauge:
+      name: 进程文件句柄数 / mgragent
+      desc: 'OCP metric mgragent_open_fd_count (HOST). Unit: none.'
+    observer_thread_count_gauge:
+      name: 进程线程数 / observer
+      desc: 'OCP metric observer_thread_count (HOST). Unit: none.'
+    obproxy_thread_count_gauge:
+      name: 进程线程数 / obproxy
+      desc: 'OCP metric obproxy_thread_count (HOST). Unit: none.'
+    monagent_thread_count_gauge:
+      name: 进程线程数 / monagent
+      desc: 'OCP metric monagent_thread_count (HOST). Unit: none.'
+    mgragent_thread_count_gauge:
+      name: 进程线程数 / mgragent
+      desc: 'OCP metric mgragent_thread_count (HOST). Unit: none.'
+    monagent_goroutine_count_gauge:
+      name: OCP-Agent进程协程数 / monagent
+      desc: 'OCP metric monagent_goroutine_count (HOST). Unit: none.'
+    mgragent_goroutine_count_gauge:
+      name: OCP-Agent进程协程数 / mgragent
+      desc: 'OCP metric mgragent_goroutine_count (HOST). Unit: none.'
+    monagent_go_gc_duration_seconds_sum_gauge:
+      name: OCP-Agent进程GC耗时 / monagent
+      desc: 'OCP metric monagent_go_gc_duration_seconds_sum (HOST). Unit: ms.'
+    mgragent_go_gc_duration_seconds_sum_gauge:
+      name: OCP-Agent进程GC耗时 / mgragent
+      desc: 'OCP metric mgragent_go_gc_duration_seconds_sum (HOST). Unit: ms.'
+    monagent_go_gc_count_gauge:
+      name: OCP-Agent进程GC次数 / monagent
+      desc: 'OCP metric monagent_go_gc_count (HOST). Unit: none.'
+    mgragent_go_gc_count_gauge:
+      name: OCP-Agent进程GC次数 / mgragent
+      desc: 'OCP metric mgragent_go_gc_count (HOST). Unit: none.'
+  OceanBase Unit:
+    sql_all_count_gauge:
+      name: QPS / all
+      desc: 'OCP metric sql_all_count (UNIT). Unit: times/s.'
+    sql_all_rt_gauge:
+      name: 响应时间 / all
+      desc: 'OCP metric sql_all_rt (UNIT). Unit: μs.'
+    sql_distributed_count_gauge:
+      name: SQL 执行计划类别
+      desc: 'OCP metric sql_distributed_count (UNIT). Unit: times/s.'
+    sql_distributed_time_gauge:
+      name: SQL 执行时间 / distributed
+      desc: 'OCP metric sql_distributed_time (UNIT). Unit: μs.'
+    active_session_gauge:
+      name: 会话数
+      desc: 'OCP metric active_session (UNIT). Unit: none.'
+    wait_event_count_gauge:
+      name: 等待事件 / all
+      desc: 'OCP metric wait_event_count (UNIT). Unit: times/s.'
+    wait_event_rt_gauge:
+      name: 等待事件耗时 / all
+      desc: 'OCP metric wait_event_rt (UNIT). Unit: μs.'
+    request_enqueue_count_gauge:
+      name: 请求等待队列
+      desc: 'OCP metric request_enqueue_count (UNIT). Unit: times/s.'
+    request_queue_time_gauge:
+      name: 请求等待队列耗时 / queue_time
+      desc: 'OCP metric request_queue_time (UNIT). Unit: μs.'
+    ob_tenant_request_queue_size_gauge:
+      name: 请求等待队列大小 / request_queue
+      desc: 'OCP metric ob_tenant_request_queue_size (UNIT). Unit: none.'
+    ob_tenant_cpu_percent_gauge:
+      name: 租户 CPU 消耗 / tenant_cpu_percent
+      desc: 'OCP metric ob_tenant_cpu_percent (UNIT). Unit: %.'
+    ob_tenant_thread_percent_gauge:
+      name: 租户线程使用率 / tenant_thread_percent
+      desc: 'OCP metric ob_tenant_thread_percent (UNIT). Unit: %.'
+    ob_memory_percent_gauge:
+      name: 内存使用率 / memory_usage
+      desc: 'OCP metric ob_memory_percent (UNIT). Unit: %.'
+    memstore_percent_gauge:
+      name: MEMStore使用百分比
+      desc: 'OCP metric memstore_percent (UNIT). Unit: %.'
+    rpc_packet_out_rt_gauge:
+      name: RPC 包耗时 / out
+      desc: 'OCP metric rpc_packet_out_rt (UNIT). Unit: μs.'
+    rpc_packet_out_gauge:
+      name: RPC 包吞吐量 / out
+      desc: 'OCP metric rpc_packet_out (UNIT). Unit: byte.'
+    opened_cursors_count_gauge:
+      name: 打开的游标数 / open_cursors
+      desc: 'OCP metric opened_cursors_count (UNIT). Unit: none.'
+    max_ob_tenant_log_sync_delay_gauge:
+      name: clog 同步延迟
+      desc: 'OCP metric max_ob_tenant_log_sync_delay (UNIT). Unit: μs.'
+    rpc_deliver_succ_ratio_gauge:
+      name: RPC 请求成功率
+      desc: 'OCP metric rpc_deliver_succ_ratio (UNIT). Unit: %.'
+    gts_request_count_gauge:
+      name: GTS 请求数
+      desc: 'OCP metric gts_request_count (UNIT). Unit: none.'
+    rpc_packet_net_delay_gauge:
+      name: RPC 网络延迟
+      desc: 'OCP metric rpc_packet_net_delay (UNIT). Unit: μs.'
+    delta_rpc_packet_deliver_fail_count_gauge:
+      name: RPC 交付失败 / rpc_deliver_fail_count
+      desc: 'OCP metric delta_rpc_packet_deliver_fail_count (UNIT). Unit: none.'
+    tps_gauge:
+      name: TPS / all
+      desc: 'OCP metric tps (UNIT). Unit: times/s.'
+    trans_sp_total_used_time_gauge:
+      name: 事务响应时间 / local
+      desc: 'OCP metric trans_sp_total_used_time (UNIT). Unit: μs.'
+    tps_rt_gauge:
+      name: 事务响应时间明细 / all
+      desc: 'OCP metric tps_rt (UNIT). Unit: μs.'
+    transaction_rollback_ratio_gauge:
+      name: 事务回滚比例
+      desc: 'OCP metric transaction_rollback_ratio (UNIT). Unit: %.'
+    trans_commit_log_count_gauge:
+      name: 事务日志数 / log_count
+      desc: 'OCP metric trans_commit_log_count (UNIT). Unit: times/s.'
+    clog_trans_log_total_size_gauge:
+      name: 事务日志量 / log_size
+      desc: 'OCP metric clog_trans_log_total_size (UNIT). Unit: byte.'
+    clog_io_write_rt_gauge:
+      name: 事务日志写耗时 / clog_write
+      desc: 'OCP metric clog_io_write_rt (UNIT). Unit: μs.'
+    trans_commit_log_sync_rt_gauge:
+      name: 事务日志网络同步耗时 / sync_time
+      desc: 'OCP metric trans_commit_log_sync_rt (UNIT). Unit: μs.'
+    memstore_write_lock_fail_count_gauge:
+      name: 事务锁等待次数 / fail
+      desc: 'OCP metric memstore_write_lock_fail_count (UNIT). Unit: times/s.'
+    memstore_write_lock_wait_time_gauge:
+      name: 事务锁平均等待时间 / wait_time
+      desc: 'OCP metric memstore_write_lock_wait_time (UNIT). Unit: μs.'
+    transaction_multi_partition_count_gauge:
+      name: 事务数量 / trans_multi_partition_count
+      desc: 'OCP metric transaction_multi_partition_count (UNIT). Unit: times/s.'
+    total_memstore_used_gauge:
+      name: MEMStore / total
+      desc: 'OCP metric total_memstore_used (UNIT). Unit: byte.'
+    clog_io_read_and_write_count_gauge:
+      name: 物理 IO 次数 / clog_read_and_write
+      desc: 'OCP metric clog_io_read_and_write_count (UNIT). Unit: times/s.'
+    clog_io_read_and_write_avg_rt_gauge:
+      name: 物理 IO 耗时 / clog_read_and_write
+      desc: 'OCP metric clog_io_read_and_write_avg_rt (UNIT). Unit: μs.'
+    clog_io_read_and_write_size_gauge:
+      name: 物理 IO 吞吐量 / clog_read_and_write
+      desc: 'OCP metric clog_io_read_and_write_size (UNIT). Unit: byte.'
+    block_cache_size_gauge:
+      name: 缓存大小 / block_cache
+      desc: 'OCP metric block_cache_size (UNIT). Unit: byte.'
+    block_cache_hit_ratio_gauge:
+      name: 缓存命中率 / block_cache
+      desc: 'OCP metric block_cache_hit_ratio (UNIT). Unit: %.'
+    block_cache_req_total_gauge:
+      name: 缓存请求次数 / block_cache
+      desc: 'OCP metric block_cache_req_total (UNIT). Unit: none.'
+    ob_tenant_vector_mem_used_gauge:
+      name: 向量索引数据大小 / mem_used_size
+      desc: 'OCP metric ob_tenant_vector_mem_used (UNIT). Unit: byte.'
+    primary_leaders_cnt_gauge:
+      name: 主分区对象数量 / primary_leaders
+      desc: 'OCP metric primary_leaders_cnt (UNIT). Unit: none.'
+    partition_replicas_cnt_gauge:
+      name: 副本对象数量 / partition_replicas
+      desc: 'OCP metric partition_replicas_cnt (UNIT). Unit: none.'
+    log_stream_leaders_cnt_gauge:
+      name: 日志流对象数量 / log_stream_leaders
+      desc: 'OCP metric log_stream_leaders_cnt (UNIT). Unit: none.'
+    obkv_table_sql_all_count_gauge:
+      name: QPS / all
+      desc: 'OCP metric obkv_table_sql_all_count (UNIT). Unit: times/s.'
+    obkv_table_sql_all_rt_gauge:
+      name: 响应时间 / all
+      desc: 'OCP metric obkv_table_sql_all_rt (UNIT). Unit: μs.'
+    obkv_table_sql_all_row_gauge:
+      name: 平均操作行数 / all
+      desc: 'OCP metric obkv_table_sql_all_row (UNIT). Unit: times/s.'
+    obkv_hbase_sql_all_count_gauge:
+      name: QPS / all
+      desc: 'OCP metric obkv_hbase_sql_all_count (UNIT). Unit: times/s.'
+    obkv_hbase_sql_all_rt_gauge:
+      name: 响应时间 / all
+      desc: 'OCP metric obkv_hbase_sql_all_rt (UNIT). Unit: μs.'
+    obkv_hbase_sql_all_row_gauge:
+      name: 平均操作行数 / all
+      desc: 'OCP metric obkv_hbase_sql_all_row (UNIT). Unit: times/s.'
+    obkv_redis_sql_all_count_gauge:
+      name: QPS / all
+      desc: 'OCP metric obkv_redis_sql_all_count (UNIT). Unit: times/s.'
+    obkv_redis_sql_all_rt_gauge:
+      name: 响应时间 / all
+      desc: 'OCP metric obkv_redis_sql_all_rt (UNIT). Unit: μs.'
+    clog_io_write_count_gauge:
+      name: 物理 IO 次数 / clog_write
+      desc: 'OCP metric clog_io_write_count (UNIT). Unit: times/s.'
+    clog_io_write_size_gauge:
+      name: 物理 IO 吞吐量 / clog_write
+      desc: 'OCP metric clog_io_write_size (UNIT). Unit: byte.'
+    rpc_packet_avg_rt_gauge:
+      name: RPC 包耗时 / avg
+      desc: 'OCP metric rpc_packet_avg_rt (UNIT). Unit: μs.'
+  OceanBase Proxy:
+    current_session_client_gauge:
+      name: 客户端连接数 / client
+      desc: 'OCP metric current_session_client (OVERVIEW_ODP). Unit: none.'
+    request_total_gauge:
+      name: QPS / total
+      desc: 'OCP metric request_total (OVERVIEW_ODP). Unit: none.'
+    request_cost_gauge:
+      name: SQL 响应时间 / total
+      desc: 'OCP metric request_cost (OVERVIEW_ODP). Unit: μs.'
+    transaction_total_gauge:
+      name: TPS / total
+      desc: 'OCP metric transaction_total (ODP). Unit: none.'
+    client_connection_used_percent_gauge:
+      name: 客户端连接 / client_connections_usage
+      desc: 'OCP metric client_connection_used_percent (ODP). Unit: %.'
+    current_session_server_gauge:
+      name: 服务端连接 / server
+      desc: 'OCP metric current_session_server (ODP). Unit: none.'
+    server_connection_used_percent_gauge:
+      name: 服务端连接 / server_connection_usage
+      desc: 'OCP metric server_connection_used_percent (ODP). Unit: %.'
+    entry_total_table_gauge:
+      name: 路由表 / table
+      desc: 'OCP metric entry_total_table (ODP). Unit: none.'
+    request_byte_gauge:
+      name: 字节数 / total
+      desc: 'OCP metric request_byte (ODP). Unit: byte.'
+    request_total_commit_gauge:
+      name: QPS / commit
+      desc: 'OCP metric request_total_commit (ODP). Unit: none.'
+    request_total_delete_gauge:
+      name: QPS / delete
+      desc: 'OCP metric request_total_delete (ODP). Unit: none.'
+    request_total_insert_gauge:
+      name: QPS / insert
+      desc: 'OCP metric request_total_insert (ODP). Unit: none.'
+    request_total_large_gauge:
+      name: QPS / large
+      desc: 'OCP metric request_total_large (ODP). Unit: none.'
+    request_total_select_gauge:
+      name: QPS / select
+      desc: 'OCP metric request_total_select (ODP). Unit: none.'
+    request_total_sequence_gauge:
+      name: QPS / sequence
+      desc: 'OCP metric request_total_sequence (ODP). Unit: none.'
+    request_total_slow_gauge:
+      name: QPS / slow
+      desc: 'OCP metric request_total_slow (ODP). Unit: none.'
+    request_total_update_gauge:
+      name: QPS / update
+      desc: 'OCP metric request_total_update (ODP). Unit: none.'
+    request_total_others_gauge:
+      name: QPS / others
+      desc: 'OCP metric request_total_others (ODP). Unit: none.'
+    request_cost_commit_gauge:
+      name: SQL 响应时间 / commit
+      desc: 'OCP metric request_cost_commit (ODP). Unit: μs.'
+    request_cost_delete_gauge:
+      name: SQL 响应时间 / delete
+      desc: 'OCP metric request_cost_delete (ODP). Unit: μs.'
+    request_cost_insert_gauge:
+      name: SQL 响应时间 / insert
+      desc: 'OCP metric request_cost_insert (ODP). Unit: μs.'
+    request_cost_prepare_send_request_time_gauge:
+      name: SQL 响应时间 / prepare_send_request
+      desc: 'OCP metric request_cost_prepare_send_request_time (ODP). Unit: μs.'
+    request_cost_server_process_request_time_gauge:
+      name: SQL 响应时间 / server_process_request
+      desc: 'OCP metric request_cost_server_process_request_time (ODP). Unit: μs.'
+    request_cost_select_gauge:
+      name: SQL 响应时间 / select
+      desc: 'OCP metric request_cost_select (ODP). Unit: μs.'
+    request_cost_sequence_gauge:
+      name: SQL 响应时间 / sequence
+      desc: 'OCP metric request_cost_sequence (ODP). Unit: μs.'
+    request_cost_update_gauge:
+      name: SQL 响应时间 / update
+      desc: 'OCP metric request_cost_update (ODP). Unit: μs.'
+    request_cost_others_gauge:
+      name: SQL 响应时间 / others
+      desc: 'OCP metric request_cost_others (ODP). Unit: μs.'
+    obproxy_rss_memory_gauge:
+      name: OBProxy 内存 / obproxy_rss
+      desc: 'OCP metric obproxy_rss_memory (ODP). Unit: byte.'
+    obproxy_rss_mem_used_percent_gauge:
+      name: OBProxy 内存 / obproxy_rss_usage
+      desc: 'OCP metric obproxy_rss_mem_used_percent (ODP). Unit: %.'
+    obproxy_process_cpu_percent_gauge:
+      name: OBProxy CPU 使用率 / obproxy_cpu_usage
+      desc: 'OCP metric obproxy_process_cpu_percent (ODP). Unit: %.'
+    obproxy_fd_count_gauge:
+      name: OBProxy 文件句柄数 / obproxy_fd
+      desc: 'OCP metric obproxy_fd_count (ODP). Unit: none.'
+    obproxy_thread_count_gauge:
+      name: OBProxy 线程数 / obproxy_threads
+      desc: 'OCP metric obproxy_thread_count (ODP). Unit: none.'
+    obproxy_log_error_count_gauge:
+      name: 错误日志 / obproxy
+      desc: 'OCP metric obproxy_log_error_count (ODP). Unit: none.'
+    entry_total_hit_gauge:
+      name: 路由表 / hit
+      desc: 'OCP metric entry_total_hit (ODP). Unit: none.'
+    entry_total_partition_gauge:
+      name: 路由表 / partition
+      desc: 'OCP metric entry_total_partition (ODP). Unit: none.'
+    entry_total_route_gauge:
+      name: 路由表 / route
+      desc: 'OCP metric entry_total_route (ODP). Unit: none.'
+    entry_total_success_gauge:
+      name: 路由表 / success
+      desc: 'OCP metric entry_total_success (ODP). Unit: none.'
+    request_byte_client_request_gauge:
+      name: 字节数 / client_request
+      desc: 'OCP metric request_byte_client_request (ODP). Unit: byte.'
+    request_byte_client_response_gauge:
+      name: 字节数 / client_response
+      desc: 'OCP metric request_byte_client_response (ODP). Unit: byte.'
+    request_byte_server_request_gauge:
+      name: 字节数 / server_request
+      desc: 'OCP metric request_byte_server_request (ODP). Unit: byte.'
+    request_byte_server_response_gauge:
+      name: 字节数 / server_response
+      desc: 'OCP metric request_byte_server_response (ODP). Unit: byte.'
+    odp_current_rpc_session_client_gauge:
+      name: RPC 会话数 / rpc_session_client
+      desc: 'OCP metric odp_current_rpc_session_client (ODP). Unit: none.'
+    odp_current_rpc_session_server_gauge:
+      name: RPC 会话数 / rpc_session_server
+      desc: 'OCP metric odp_current_rpc_session_server (ODP). Unit: none.'
+    odp_rpc_request_count_gauge:
+      name: RPC 请求数 / rpc_request_count
+      desc: 'OCP metric odp_rpc_request_count (ODP). Unit: none.'
+    odp_rpc_request_rt_gauge:
+      name: RPC 请求耗时 / rpc_cost
+      desc: 'OCP metric odp_rpc_request_rt (ODP). Unit: μs.'

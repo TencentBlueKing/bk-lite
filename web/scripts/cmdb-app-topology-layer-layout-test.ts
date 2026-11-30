@@ -10,6 +10,7 @@ import {
   packLayeredNodes,
   resolveBandIndex,
 } from '../src/app/cmdb/(pages)/assetData/detail/relationships/applicationResourceOverview/layerLayout';
+import { peerLaneExtra } from '../src/app/cmdb/utils/applicationTopologyPeerLane';
 
 assert.equal(columnsForLaneWidth(200), 1);
 assert.equal(columnsForLaneWidth(576), 2);
@@ -65,5 +66,36 @@ const hostRows = new Set(ecomHosts.map((node) => node.y)).size;
 assert.equal(ecomHosts.length, 30);
 assert.ok(hostRows >= 5, `expected wrapped host rows, got ${hostRows}`);
 assert.ok(maxX < 1600, `expected packed width under 1600px, got ${maxX}`);
+
+const plainServices = packLayeredNodes({
+  layers: {
+    root: [],
+    service: [],
+    host: [],
+    appService: [{ id: 'kafka' }, { id: 'mon' }, { id: 'mongo' }],
+    infrastructure: [],
+  },
+  laneWidth: 1400,
+});
+const peerServices = packLayeredNodes({
+  layers: {
+    root: [],
+    service: [],
+    host: [],
+    appService: [{ id: 'kafka' }, { id: 'mon' }, { id: 'mongo' }],
+    infrastructure: [],
+  },
+  laneWidth: 1400,
+  peerLaneCounts: { appService: [2] },
+});
+const plainBand = plainServices.bands.find((band) => band.key === 'appService');
+const peerBand = peerServices.bands.find((band) => band.key === 'appService');
+assert.ok(plainBand && peerBand);
+assert.ok(peerBand.bottom - peerBand.top > plainBand.bottom - plainBand.top);
+peerServices.positions
+  .filter((node) => node.layer === 'appService')
+  .forEach((node) => {
+    assert.ok(peerBand.bottom - (node.y + LAYOUT_NODE.height / 2) >= peerLaneExtra(2));
+  });
 
 console.log('cmdb-app-topology-layer-layout test passed');

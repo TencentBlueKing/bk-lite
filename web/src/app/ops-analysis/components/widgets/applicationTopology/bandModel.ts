@@ -4,6 +4,12 @@ import {
   resolveRootNode,
   type LayerKey,
 } from '@/app/cmdb/utils/applicationResourceLayer';
+import {
+  countSameRowPeerLanes,
+  peerLaneExtra,
+  peerLaneIndexByPair,
+  peerLanePoints,
+} from '@/app/cmdb/utils/applicationTopologyPeerLane';
 import { ALERT_LEVEL_COLORS } from '@/constants/observabilityChart';
 import type {
   ApplicationResourceNode,
@@ -265,29 +271,44 @@ export function buildApplicationTopologyEdges(input: {
     groups.set(key, group);
   });
 
+  const laneIndex = peerLaneIndexByPair(Array.from(groups.values()).flatMap((group) => {
+    const sourceCenter = nodeCenter(group.source, input.nodeWidth, input.nodeHeight);
+    const targetCenter = nodeCenter(group.target, input.nodeWidth, input.nodeHeight);
+    if (sourceCenter.y !== targetCenter.y) return [];
+    return [{
+      id: `${group.source.id}__${group.target.id}`,
+      y: sourceCenter.y,
+      leftX: sourceCenter.x,
+      rightX: targetCenter.x,
+    }];
+  }));
+
   return Array.from(groups.values()).map((group) => {
     const sourceCenter = nodeCenter(group.source, input.nodeWidth, input.nodeHeight);
     const targetCenter = nodeCenter(group.target, input.nodeWidth, input.nodeHeight);
-    const vertical = sourceCenter.y !== targetCenter.y;
+    const sameRow = sourceCenter.y === targetCenter.y;
+    const vertical = !sameRow;
     const farApart = Math.abs(targetCenter.y - sourceCenter.y) > input.rowStride * 2;
     const crossesLayer = Math.abs(layerIndex(group.target.layer) - layerIndex(group.source.layer)) > 1
       || farApart;
-    const points = crossesLayer
-      ? crossLayerPoints({
-        source: sourceCenter,
-        target: targetCenter,
-        nodes: input.nodes,
-        nodeWidth: input.nodeWidth,
+    const points = sameRow
+      ? peerLanePoints({
+        sourceCenter,
+        targetCenter,
         nodeHeight: input.nodeHeight,
+        laneIndex: laneIndex.get(`${group.source.id}__${group.target.id}`) ?? 0,
       })
-      : vertical
-        ? [
+      : crossesLayer
+        ? crossLayerPoints({
+          source: sourceCenter,
+          target: targetCenter,
+          nodes: input.nodes,
+          nodeWidth: input.nodeWidth,
+          nodeHeight: input.nodeHeight,
+        })
+        : [
           { x: sourceCenter.x, y: sourceCenter.y + input.nodeHeight / 2 },
           { x: targetCenter.x, y: targetCenter.y - input.nodeHeight / 2 },
-        ]
-        : [
-          { x: sourceCenter.x + input.nodeWidth / 2, y: sourceCenter.y },
-          { x: targetCenter.x - input.nodeWidth / 2, y: targetCenter.y },
         ];
     const forwardArrow = vertical ? '↓' : '→';
     const reverseArrow = vertical ? '↑' : '←';
@@ -370,7 +391,18 @@ export function buildApplicationTopologyLayout(input: {
     const centered = key === 'root' && members.length <= 1;
     const layerColumns = centered ? 1 : columns;
     const rows = Math.max(1, Math.ceil(members.length / layerColumns));
-    const height = bandPadY * 2 + rows * nodeHeight + Math.max(0, rows - 1) * gapY;
+    const laneCounts = countSameRowPeerLanes(
+      members.map((node) => node.id),
+      layerColumns,
+      input.links,
+    );
+    const rowTops: number[] = [];
+    let contentHeight = 0;
+    for (let row = 0; row < rows; row += 1) {
+      rowTops[row] = contentHeight;
+      contentHeight += nodeHeight + peerLaneExtra(laneCounts[row] ?? 0) + (row < rows - 1 ? gapY : 0);
+    }
+    const height = bandPadY * 2 + contentHeight;
     const top = yCursor;
     members.forEach((node, index) => {
       const row = Math.floor(index / layerColumns);
@@ -391,7 +423,7 @@ export function buildApplicationTopologyLayout(input: {
         badge: formatAlertBadge(alertCount),
         category: node.category || '',
         x: rowLeft + col * (nodeWidth + gapX),
-        y: top + bandPadY + row * (nodeHeight + gapY),
+        y: top + bandPadY + rowTops[row],
       });
     });
     bands.push({
