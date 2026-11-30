@@ -1,6 +1,7 @@
 'use client';
 
 import { App, Button, Empty, Input, List, Modal, Popconfirm, Space, Tag } from 'antd';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 import type { FormInstance } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { useItsmApi } from '../api/useItsmApi';
@@ -49,7 +50,7 @@ export function TicketFormTemplates({ serviceId, form, fields, disabled }: {
       setName('');
       setOpen(null);
     } catch (cause) {
-      message.error(cause instanceof Error ? cause.message : '保存模板失败');
+      showItsmError(cause, '保存模板失败', message.error);
     } finally { setBusy(false); }
   };
 
@@ -66,7 +67,7 @@ export function TicketFormTemplates({ serviceId, form, fields, disabled }: {
       setItems(current => current.filter(value => value.id !== item.id));
       message.success('模板已删除');
     } catch (cause) {
-      message.error(cause instanceof Error ? cause.message : '删除模板失败');
+      showItsmError(cause, '删除模板失败', message.error);
     }
   };
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { Button, Input, Select, Switch, message } from 'antd';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 import { useEffect, useState } from 'react';
 import { useItsmApi } from '../api/useItsmApi';
 import { FieldRow } from '../components/field-row';
@@ -24,7 +25,7 @@ export default function SettingsPage() {
       setForm({ ...defaultBasicSettings, ...data });
       setCanEdit(can_edit);
     }).catch(error => {
-      if (current) message.error(error instanceof Error ? error.message : t('itsm.ticket.loadFailed'));
+      if (current) showItsmError(error, t('itsm.ticket.loadFailed'), message.error);
     });
     return () => { current = false; };
   }, [api.ready, api.getBasicSettings, t]);
@@ -38,7 +39,7 @@ export default function SettingsPage() {
       updateSettings(saved);
       message.success(t('itsm.admin.saved'));
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '保存失败');
+      showItsmError(error, t('itsm.common.saveFailed'), message.error);
     } finally {
       setSaving(false);
     }

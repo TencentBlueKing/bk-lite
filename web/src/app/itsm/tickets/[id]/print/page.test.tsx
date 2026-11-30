@@ -37,7 +37,7 @@ it('真实工单打印加载失败后可重试', async () => {
     .mockResolvedValueOnce({ html: '<h1>真实工单</h1>' });
   render(<TicketPrintPage />);
 
-  expect((await screen.findByRole('alert')).textContent).toContain('无法获取此工单');
+  expect((await screen.findByRole('alert')).textContent).toContain('无法加载打印内容');
   fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
   expect((await screen.findByTitle('工单打印预览')).getAttribute('srcdoc')).toContain('真实工单');
 });

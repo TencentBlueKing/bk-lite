@@ -1,6 +1,7 @@
 'use client';
 
 import { ItsmListEntry } from '@/app/itsm/components/list-entry';
+import { showItsmError, ItsmInputError } from '@/app/itsm/components/error-feedback';
 
 import { ItsmListToolbar, ItsmListTabs, ItsmCreateButton, ItsmRowActions } from '@/app/itsm/components/list-controls';
 
@@ -14,10 +15,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import CustomTable from '@/app/itsm/components/itsm-list-table';
 import { useItsmApi } from '../api/useItsmApi';
 import type { WorkflowListItem } from '../types';
+import { getItsmInlineError } from '../components/error-feedback';
 
 interface Version { id: number; version_no: number; is_current: boolean; is_published: boolean; ticket_count: number }
 interface ListResult { items?: WorkflowListItem[]; can_add?: boolean; can_edit?: boolean; can_publish?: boolean }
-const report = (error: unknown) => message.error(error instanceof Error ? error.message : '操作失败，请重试');
+const report = (error: unknown) => showItsmError(error, '操作失败，请重试', message.error);
 
 export default function WorkflowListPage() {
   const api = useItsmApi();
@@ -25,6 +27,7 @@ export default function WorkflowListPage() {
   const { t } = useTranslation();
   const requestId = useRef(0);
   const [data, setData] = useState<ListResult>({});
+  const [loadError, setLoadError] = useState('');
   const [keyword, setKeyword] = useState('');
   const [status, setStatus] = useState('all');
   const [versions, setVersions] = useState<Version[]>([]);
@@ -33,15 +36,19 @@ export default function WorkflowListPage() {
   const [versionError, setVersionError] = useState('');
   const [busy, setBusy] = useState(false);
   const [switching, setSwitching] = useState<number>();
-  const load = useCallback(async () => setData(await api.listWorkflows() as ListResult), [api.listWorkflows]);
-  useEffect(() => { if (api.ready) void load().catch(report); }, [api.ready, load]);
+  const load = useCallback(async () => {
+    setLoadError('');
+    try { setData(await api.listWorkflows(true) as ListResult); }
+    catch (error) { setLoadError(getItsmInlineError(error, t('itsm.ticket.loadFailed')) || ''); }
+  }, [api.listWorkflows, t]);
+  useEffect(() => { if (api.ready) void load(); }, [api.ready, load]);
   const loadVersions = async (record: WorkflowListItem) => {
     const token = ++requestId.current;
     setSelected(record); setVersions([]); setVersionError(''); setVersionLoading(true);
     try {
       const result = await api.listWorkflowVersions(record.id) as {items?: Version[]};
       if (token === requestId.current) setVersions(result.items || []);
-    } catch (error) { if (token === requestId.current) setVersionError(error instanceof Error ? error.message : '版本加载失败'); }
+    } catch (error) { if (token === requestId.current) setVersionError(getItsmInlineError(error, t('itsm.ticket.loadFailed')) || ''); }
     finally { if (token === requestId.current) setVersionLoading(false); }
   };
   const create = async () => {
@@ -60,9 +67,9 @@ export default function WorkflowListPage() {
   const importFile = async (file: File) => {
     setBusy(true);
     try {
-      if (file.size > 5 * 1024 * 1024) throw new Error('流程文件不能超过 5MB');
+      if (file.size > 5 * 1024 * 1024) throw new ItsmInputError('流程文件不能超过 5MB');
       const parsed: unknown = JSON.parse(await file.text());
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('请选择有效的流程 JSON 文件');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new ItsmInputError('请选择有效的流程 JSON 文件');
       const bundle = parsed as Record<string, unknown>;
       await api.importWorkflow(bundle.design ? bundle : {design:bundle});
       await load(); message.success('导入成功'); return true;
@@ -82,6 +89,7 @@ export default function WorkflowListPage() {
     catch(error) { report(error); } finally { setSwitching(undefined); }
   };
   return <div className="flex min-h-0 flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+    {loadError && <Alert type="error" showIcon className="mb-3" message={loadError} action={<Button onClick={() => void load()}>{t('itsm.common.retry')}</Button>} />}
     <ItsmListToolbar leading={<ItsmListTabs activeKey={status} onChange={setStatus} items={[
       {key:'all',label:'全部'}, {key:'published',label:'已发布'}, {key:'unpublished',label:'未发布'},
     ]} />} search={{value: keyword, onChange: setKeyword, label: '搜索流程', placeholder: '搜索名称或标识'}} actions={<>

@@ -80,7 +80,8 @@ it('保存筛选分组后切回仍使用相同条件', async () => {
 it('配置加载失败可重试且不覆盖个人配置', async () => {
   api.centerSettings.mockRejectedValueOnce(new Error('读取配置失败'));
   render(<TicketWorkbench />);
-  await screen.findByText('读取配置失败');
+  await screen.findByText('操作失败，请重试');
+  expect(screen.queryByText('读取配置失败')).toBeNull();
   expect(api.listTickets).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
   await screen.findByRole('button', { name: '测试工单' });
@@ -290,7 +291,8 @@ it('快速提单的服务加载失败后可以重试，并遵循当前提单权�
   render(<TicketWorkbench />);
   fireEvent.click(await screen.findByRole('button', { name: '快速提单' }));
   const drawer = within(await screen.findByRole('dialog'));
-  await drawer.findByText('服务暂时不可用');
+  await drawer.findByText('服务加载失败');
+  expect(drawer.queryByText('服务暂时不可用')).toBeNull();
   fireEvent.click(drawer.getByRole('button', { name: /重\s*试/ }));
   await drawer.findByText('你没有提单权限');
   expect(drawer.queryByRole('link', { name: '电脑申请' })).toBeNull();

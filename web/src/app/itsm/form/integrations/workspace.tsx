@@ -1,6 +1,7 @@
 'use client';
 
 import { ItsmListEntry } from '@/app/itsm/components/list-entry';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 
 import { ItsmRowActions, ItsmListToolbar, ItsmListTabs, ItsmCreateButton } from '@/app/itsm/components/list-controls';
 
@@ -29,7 +30,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
   const [pageError,setPageError]=useState('');
   const api = useItsmApi();
   const [message, contextHolder] = antdMessage.useMessage();
-  const notifyError = useCallback((error: unknown) => { void message.error(error instanceof Error ? error.message : '操作失败'); }, [message]);
+  const notifyError = useCallback((error: unknown) => { void showItsmError(error, '操作失败', message.error); }, [message]);
   const [items, setItems] = useState<IntegrationItem[]>([]);
   const [catalog, setCatalog] = useState<OpenAPIDocsCatalog>();
   const [kind, setKind] = useState<IntegrationTab>('api');

@@ -1,6 +1,7 @@
 'use client';
 
 import { ItsmRowActions, ItsmListToolbar, ItsmCreateButton } from '@/app/itsm/components/list-controls';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 
 import { message } from 'antd';
 import { ItsmModal as OperateModal } from '@/app/itsm/components/interaction-surfaces';
@@ -34,7 +35,7 @@ export default function Page() {
     if (!api.ready) {
       return;
     }
-    void load().catch((error: unknown) => message.error(error instanceof Error ? error.message : t('itsm.ticket.loadFailed')));
+    void load().catch((error: unknown) => showItsmError(error, t('itsm.ticket.loadFailed'), message.error));
   }, [api.ready, load]);
 
   return (
@@ -58,7 +59,7 @@ export default function Page() {
       <OperateModal formValue={username} title="新建" open={open} onCancel={() => setOpen(false)} confirmLoading={saving} onOk={async () => {
         if (!username[0]) { message.warning('请选择用户'); return; }
         setSaving(true);
-        try { await api.createResource('vips',{username:username[0]}); setOpen(false);setUsername([]);await load(); } catch(error) { message.error(error instanceof Error ? error.message : '保存失败'); } finally { setSaving(false); }
+        try { await api.createResource('vips',{username:username[0]}); setOpen(false);setUsername([]);await load(); } catch(error) { showItsmError(error, t('itsm.common.saveFailed'), message.error); } finally { setSaving(false); }
       }}><div className="flex flex-col gap-4"><FieldRow label={t('itsm.admin.username')}><UserSelector multiple={false} value={username} onChange={setUsername} /></FieldRow></div></OperateModal>
     </div>
   );
