@@ -3,7 +3,7 @@
 import pytest
 
 from apps.cmdb.constants.constants import COLLECT_OBJ_TREE
-from apps.cmdb.language.service import apply_collect_tree_translations, overlay_collect_digest_message
+from apps.cmdb.language.service import apply_collect_tree_translations, overlay_collect_digest_message, present_collect_digest
 from apps.core.utils.loader import LanguageLoader
 
 pytestmark = pytest.mark.unit
@@ -110,3 +110,22 @@ def test_overlay_collect_digest_message_overlays_system_copy():
     assert "No valid data found" in result["message"]
     assert digest["message"].startswith("未发现")
     assert overlay_collect_digest_message({"message": "用户自定义失败"}, "en")["message"] == "用户自定义失败"
+
+
+def test_overlay_collect_digest_hides_source_traceback():
+    digest = {
+        "message": '采集任务执行失败（task_id=8）：连接超时 @ File "collector.py", line 12, in run',
+        "traceback": 'File "collector.py", line 12, in run\nTimeoutError: 连接超时',
+        "decision": "collection_exception",
+    }
+
+    presented = present_collect_digest(digest)
+    overlaid = overlay_collect_digest_message(digest, "zh-Hans")
+
+    assert presented["message"] == "采集任务执行失败（task_id=8）：连接超时"
+    assert "traceback" not in presented
+    assert presented["decision"] == "collection_exception"
+    assert overlaid["message"] == presented["message"]
+    assert "traceback" not in overlaid
+    assert "collector.py" not in str(overlaid)
+    assert digest["traceback"].startswith("File ")

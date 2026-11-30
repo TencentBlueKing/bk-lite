@@ -265,23 +265,6 @@ def _build_safe_error_message(err: Exception) -> str:
     return err.__class__.__name__
 
 
-def _build_traceback_excerpt(traceback_text: str, max_lines: int = 16) -> str:
-    if not traceback_text:
-        return ""
-    lines = [line.rstrip() for line in str(traceback_text).splitlines() if line.strip()]
-    if not lines:
-        return ""
-    return "\n".join(lines[-max_lines:])
-
-
-def _build_traceback_location(traceback_text: str) -> str:
-    if not traceback_text:
-        return ""
-    lines = [line.strip() for line in str(traceback_text).splitlines() if line.strip()]
-    file_lines = [line for line in lines if line.startswith('File "')]
-    return file_lines[-1] if file_lines else ""
-
-
 def _claim_collect_task_execution(instance_id, start_time, execution_id=None):
     """以数据库 CAS 领取一次采集执行。
 
@@ -590,8 +573,6 @@ def sync_collect_task(  # noqa: C901
     from apps.cmdb.services.collect_service import CollectModelService
 
     exec_error_message = ""
-    exec_traceback_excerpt = ""
-    exec_traceback_location = ""
     task_exec_status = CollectRunStatusType.SUCCESS
     failed_stage = "-"
     result_persisted = False
@@ -628,9 +609,6 @@ def sync_collect_task(  # noqa: C901
         failed_stage = "-"
 
     except Exception as err:
-        import traceback
-
-        traceback_text = traceback.format_exc()
         logger.exception(
             "event=collect_task_stage_failed task_id=%s execution_id=%s " "failed_stage=%s error_type=%s",
             instance_id,
@@ -639,10 +617,6 @@ def sync_collect_task(  # noqa: C901
             type(err).__name__,
         )
         exec_error_message = "采集任务执行失败（task_id={}）：{}".format(instance_id, _build_safe_error_message(err))
-        exec_traceback_excerpt = _build_traceback_excerpt(traceback_text)
-        exec_traceback_location = _build_traceback_location(traceback_text)
-        if exec_traceback_location:
-            exec_error_message = f"{exec_error_message} @ {exec_traceback_location}"
         result = {}
         format_data = {}
         instance.exec_status = CollectRunStatusType.ERROR
@@ -686,8 +660,6 @@ def sync_collect_task(  # noqa: C901
         # 如果任务执行失败，添加错误信息提示
         if task_exec_status == CollectRunStatusType.ERROR:
             collect_digest["message"] = exec_error_message
-            if exec_traceback_excerpt:
-                collect_digest["traceback"] = exec_traceback_excerpt
         elif len(raw_data) == 0 and not pc_summary and not (collect_digest.get("raw_host", 0) or collect_digest.get("raw_process", 0)):
             collect_digest["message"] = _EMPTY_RAW_MESSAGE
             instance.exec_status = CollectRunStatusType.ERROR

@@ -16,6 +16,7 @@ from django.utils import timezone
 from django.utils.timezone import localtime, now
 
 from apps.cmdb.constants.constants import CollectRunStatusType
+from apps.cmdb.language.service import present_collect_digest
 from apps.cmdb.models import NodeMgmtSyncConfig, NodeMgmtSyncRegionSnapshot, NodeMgmtSyncRegionState, NodeMgmtSyncRun, NodeMgmtSyncSnapshotRow
 from apps.cmdb.models.collect_model import CollectModels
 from apps.cmdb.services.host_sync_identity import (
@@ -228,7 +229,7 @@ class NodeMgmtSyncService:
                 message[success_key] = max(message[key] - message[error_key], 0)
 
         if summary.get("message"):
-            message["message"] = str(summary.get("message") or "")
+            message["message"] = str(present_collect_digest(summary).get("message") or "")
         if summary.get("last_time"):
             message["last_time"] = str(summary.get("last_time") or "")
         for key in ("raw_total", "raw_host", "raw_process", "raw_dropped", "raw_retained"):
@@ -2170,9 +2171,10 @@ class NodeMgmtSyncService:
             if task_digest.get("last_time"):
                 collect_times.append(task_digest["last_time"])
             if task_digest.get("message"):
-                message["message"] = task_digest["message"]
-                if collect_task.exec_status != CollectRunStatusType.SUCCESS:
-                    error_messages.append(str(task_digest["message"]))
+                presented_message = str(present_collect_digest(task_digest).get("message") or "")
+                message["message"] = presented_message
+                if collect_task.exec_status != CollectRunStatusType.SUCCESS and presented_message:
+                    error_messages.append(presented_message)
 
         latest_collect_time = cls._latest_collect_time(collect_times)
         if latest_collect_time:
