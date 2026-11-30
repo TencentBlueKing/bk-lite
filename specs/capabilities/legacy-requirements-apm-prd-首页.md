@@ -1,5 +1,7 @@
 # APM · 首页
 
+> Migrated from `spec/requirements/APM/PRD/首页.md` as legacy capability evidence.
+
 > **文档状态：产品设计稿，APM 尚未正式部署。** 本文描述目标交互，不是生产现状或部署
 > 依据；其中数据面、存储、查询和上线事实以 `specs/changes/apm-nats-vt-pipeline/spec.md`、
 > ADR 0006 和 `deploy/apm/ACCEPTANCE.md` 为准。调用链明细只存 VictoriaTraces；入口 RED

@@ -1,3 +1,7 @@
+# APM · 功能清单
+
+> Migrated from `spec/requirements/APM/APM功能清单.md` as legacy capability evidence.
+
 | 功能模块 | 功能项 | 功能说明 |
 | --- | --- | --- |
 | 集成 | 契约状态 | 本清单是产品能力盘点，不是实现验收入口；集成能力以 `specs/changes/apm-nats-vt-pipeline/spec.md`、ADR 0006/0008 和当前代码为准。旧接入源、Bearer Token 与 APM Gateway 方案已撤销。 |
