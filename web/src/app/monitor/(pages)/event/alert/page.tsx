@@ -16,6 +16,7 @@ import { useTranslation } from '@/utils/i18n';
 import Icon from '@/components/icon';
 import { getRecentTimeRange } from '@/app/monitor/utils/common';
 import { readAlertCreatedRange } from '@/app/monitor/utils/alertCreatedRange';
+import { buildMonitorAlertListParams } from './alertListParams';
 import {
   ColumnItem,
   ModalRef,
@@ -381,25 +382,20 @@ const Alert: React.FC = () => {
     timerRef.current = null;
   };
 
-  const getParams = (tab: string, filtersMap: FiltersConfig, mine = myAlert) => {
-    const recentTimeRange = getRecentTimeRange(timeValues);
-    const isActive = tab === 'activeAlarms';
-    const params = {
-      status_in: isActive
-        ? 'new'
-        : filtersMap.state.join(',') || 'recovered,closed',
-      level_in: filtersMap.level.join(','),
-      monitor_object_id: objectId === 'all' ? '' : objectId,
-      content: searchText || '',
+  const getParams = (tab: string, filtersMap: FiltersConfig, mine = myAlert) => (
+    buildMonitorAlertListParams({
+      tab,
+      filters: filtersMap,
+      mine: mine ?? myAlert,
+      recentTimeRange: getRecentTimeRange(timeValues),
+      objectId,
+      searchText,
       page: pagination.current,
-      page_size: pagination.pageSize,
-      created_at_after: isActive && !createdFromUrl ? '' : dayjs(recentTimeRange[0]).toISOString(),
-      created_at_before: isActive && !createdFromUrl ? '' : dayjs(recentTimeRange[1]).toISOString(),
-      ...(mine ? { my_alert: 1 } : {}),
-      ...(instanceIdFilter ? { monitor_instance_id: instanceIdFilter } : {})
-    };
-    return params;
-  };
+      pageSize: pagination.pageSize,
+      instanceId: instanceIdFilter,
+      createdFromUrl: Boolean(createdFromUrl)
+    })
+  );
 
   const showObjName = (row: TableDataItem) => {
     return (

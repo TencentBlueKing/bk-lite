@@ -21,6 +21,7 @@ import { NGINX_SPAN, NginxChartCard, NginxRankCard, NginxRetryBanner, padFixedSt
 import { NginxCompositionCard } from './nginx-composition';
 import { NginxHint } from './nginx-hint';
 import {
+  NGINX_SITE_TOTAL_KEY,
   NginxMetricTable,
   nginxTableColumn,
   nginxTableRow,
@@ -164,7 +165,7 @@ export default function SitesPane({
       align: 'left',
       sort: zoneSort,
       minWidth: 160,
-      render: (row) => nameCell(row.labels.zone || '--', row.key === 'total')
+      render: (row) => nameCell(row.labels.zone || '--', row.key === NGINX_SITE_TOTAL_KEY)
     }),
     nginxTableColumn({ key: 'rate', title: '请求速率 (次/秒)', align: 'right', sort: zoneSort }),
     nginxTableColumn({ key: 'window', title: '窗口请求数', align: 'right', sort: zoneSort }),
@@ -183,7 +184,7 @@ export default function SitesPane({
     time: row.timeMs
   }));
   if (model.zoneSummary) {
-    zoneTableRows.push(nginxTableRow('total', zoneLabels(model.zoneSummary, '全部站点'), {
+    zoneTableRows.push(nginxTableRow(NGINX_SITE_TOTAL_KEY, zoneLabels(model.zoneSummary, '全部站点'), {
       rate: model.zoneSummary.requestRate,
       window: model.zoneSummary.windowRequests ?? null,
       time: model.zoneSummary.timeMs

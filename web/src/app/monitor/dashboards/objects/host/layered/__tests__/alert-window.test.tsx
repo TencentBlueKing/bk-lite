@@ -104,7 +104,7 @@ describe('host alert query window', () => {
   it('labels recovery only on the all-status path', () => {
     expect(hostAlertRecoveryLabel('new')).toBe('未恢复');
     expect(hostAlertRecoveryLabel('recovered')).toBe('已恢复');
-    expect(hostAlertRecoveryLabel('closed')).toBe('已恢复');
+    expect(hostAlertRecoveryLabel('closed')).toBe('已关闭');
     expect(hostAlertRecoveryLabel('other')).toBe('已恢复');
   });
 
@@ -113,7 +113,8 @@ describe('host alert query window', () => {
       count: 2,
       results: [
         { id: 1, level: 'warning', content: 'still open', status: 'new', created_at: '2026-11-30T08:01:00Z' },
-        { id: 2, level: 'warning', content: 'gone', status: 'recovered', created_at: '2026-11-30T08:02:00Z' }
+        { id: 2, level: 'warning', content: 'gone', status: 'recovered', created_at: '2026-11-30T08:02:00Z' },
+        { id: 4, level: 'warning', content: 'shut', status: 'closed', created_at: '2026-11-30T08:03:00Z' }
       ]
     });
     render(
@@ -132,6 +133,7 @@ describe('host alert query window', () => {
       expect(document.querySelector('[data-host-alert-status="未恢复"]')).toBeTruthy();
     });
     expect(document.querySelector('[data-host-alert-status="已恢复"]')).toBeTruthy();
+    expect(document.querySelector('[data-host-alert-status="已关闭"]')).toBeTruthy();
     expect(document.body.textContent).not.toContain('自动恢复');
     const href = document.querySelector('a')?.getAttribute('href') || '';
     expect(href).toContain('created_at_after=');

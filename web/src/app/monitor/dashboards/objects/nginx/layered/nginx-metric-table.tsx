@@ -69,7 +69,10 @@ export const nginxTableRow = (
   values: Record<string, number | null> = {}
 ): EntityTableRow => ({ key, labels, values, series: {} });
 
-const emphasized = (key: string) => key === 'total' || key.startsWith('group:');
+/** 合计行 key 避开真实站点名，例如名为 total 的 zone。 */
+export const NGINX_SITE_TOTAL_KEY = '__total__';
+
+const emphasized = (key: string) => key === NGINX_SITE_TOTAL_KEY || key.startsWith('group:');
 
 export const nginxTableColumn = ({
   key,
@@ -151,7 +154,7 @@ export function NginxMetricTable({
         onChange={onSort}
         emptyText={empty}
         rowMark={(row) => (
-          row.key === 'total' ? 'nginx-total-row' : row.key.startsWith('group:') ? 'nginx-group-row' : ''
+          row.key === NGINX_SITE_TOTAL_KEY ? 'nginx-total-row' : row.key.startsWith('group:') ? 'nginx-group-row' : ''
         )}
         toolbar={(
           <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
