@@ -2,21 +2,53 @@
 
 import React from 'react';
 import { Select } from 'antd';
+import {
+  describeInstanceHostLine,
+  hostHoverTitle
+} from '../linked-host';
+import { useLinkedHostCatalog } from '../use-linked-host';
 
 export interface InstanceSelectorOption {
   label: string;
   value: string;
   searchTokens?: string[];
+  nodeId?: string;
   ip?: string;
   port?: string;
+  /** 已经解析好的所属主机名。没有则按节点或 IP 到主机目录里找。 */
+  hostName?: string;
 }
 
-const instanceEndpoint = (ip?: string, port?: string) => {
-  const host = String(ip ?? '').trim();
-  const service = String(port ?? '').trim();
-  if (host && service) return `${host}:${service}`;
-  return host || service;
-};
+export function InstanceOptionLines({
+  label,
+  hostName,
+  address
+}: {
+  label: React.ReactNode;
+  hostName: string;
+  address: string;
+}) {
+  const title = hostHoverTitle(hostName, address);
+  return (
+    <span
+      className="block whitespace-normal break-words py-0.5"
+      title={title}
+      data-instance-option=""
+      data-instance-address={address || undefined}
+    >
+      <span className="block text-[13px] text-[var(--color-text-1)]">{label}</span>
+      {hostName ? (
+        <span
+          className="block text-[12px] leading-4 text-[var(--color-text-3)]"
+          data-instance-host=""
+          title={title}
+        >
+          {hostName}
+        </span>
+      ) : null}
+    </span>
+  );
+}
 
 export interface InstanceSelectorStyles {
   readonly inlineInstanceSelector?: string;
@@ -27,14 +59,14 @@ export interface InstanceSelectorStyles {
 
 export interface InstanceSelectorProps {
   value?: string;
-  options: readonly { label: string; value: string; searchTokens?: string[] }[];
+  options: readonly InstanceSelectorOption[];
   onChange: (value: string) => void;
   loading?: boolean;
   placeholder?: string;
   title?: string;
   label?: string;
   popupWidth?: number;
-  /** 实例选择：最小 320、最大 480，下拉不跟框宽，选项换行并带地址行。 */
+  /** 实例选择：最小 320、最大 480，下拉不跟框宽，选项换行，第二行是所属主机名。 */
   wide?: boolean;
   styles: InstanceSelectorStyles;
 }
@@ -51,8 +83,13 @@ export function InstanceSelector({
   wide = false,
   styles
 }: InstanceSelectorProps) {
+  const hosts = useLinkedHostCatalog(wide);
   const selected = options.find((item) => item.value === value);
   const selectedLabel = selected?.label || title || '';
+  const byValue = new Map(options.map((item) => [item.value, item]));
+  const lineOf = (item: InstanceSelectorOption | undefined) => (
+    describeInstanceHostLine(item || {}, hosts ?? [])
+  );
   return (
     <div className={styles.instanceSelectorField}>
       {label ? <span className={styles.instanceSelectorLabel}>{label}</span> : null}
@@ -71,21 +108,26 @@ export function InstanceSelector({
         popupMatchSelectWidth={wide ? false : popupWidth}
         styles={wide ? { popup: { root: { minWidth: 320 } } } : undefined}
         optionRender={wide ? (option) => {
-          const data = option.data as InstanceSelectorOption;
-          const endpoint = instanceEndpoint(data.ip, data.port);
+          const data = byValue.get(String(option.value ?? '')) || (option.data as InstanceSelectorOption);
+          const line = lineOf(data);
           return (
-            <span className="block whitespace-normal break-words py-0.5">
-              <span className="block text-[13px] text-[var(--color-text-1)]">{option.label}</span>
-              {endpoint ? (
-                <span className="block text-[12px] leading-4 text-[var(--color-text-3)]">{endpoint}</span>
-              ) : null}
-            </span>
+            <InstanceOptionLines
+              label={option.label}
+              hostName={line.hostName}
+              address={line.address}
+            />
           );
         } : undefined}
         filterOption={(input, option) => {
           const searchText = input.trim().toLowerCase();
           if (!searchText) return true;
-          const tokens = (option as { searchTokens?: string[] } | undefined)?.searchTokens || [];
+          const data = byValue.get(String(option?.value ?? ''));
+          const line = wide ? lineOf(data) : { hostName: '', address: '' };
+          const tokens = [
+            ...(data?.searchTokens || []),
+            line.hostName,
+            line.address
+          ];
           return tokens.some((token) => token.toLowerCase().includes(searchText));
         }}
         variant="borderless"

@@ -10,6 +10,7 @@ import host from '../../host/layered/layered.module.scss';
 import classic from '../../host/index.module.scss';
 import ProDashLoading from '../../host/layered/pro-dash-loading';
 import ThinTimeSeries from '../../host/layered/thin-time-series';
+import { stripCountUnit } from './format';
 import { chartRows, type NginxSeriesItem } from './model';
 import { NginxHint } from './nginx-hint';
 import type { NginxHintCopy } from './hints';
@@ -17,6 +18,32 @@ import { NginxPlot } from './nginx-plot';
 import type { NginxQueryPhase } from './query-phase';
 
 const CARD = `${classic.panel} flex h-full w-full min-w-0 flex-col overflow-hidden`;
+
+const COUNT_FACE_UNITS = new Set(['次', '个']);
+
+/** 「次」「个」不写在标题旁。速率、耗时、流量才留在卡面。 */
+export const nginxCountUnit = (unit?: string) => {
+  const bare = (unit ?? '').trim();
+  return COUNT_FACE_UNITS.has(bare) ? bare : '';
+};
+
+export const nginxFaceUnit = (unit?: string) => (nginxCountUnit(unit) ? undefined : unit);
+
+/** 个数和次数改写进问号，词表仍是「次」或「个」。 */
+export const annotateCountUnit = (
+  hint: NginxHintCopy | readonly NginxHintCopy[] | undefined,
+  unit?: string
+): NginxHintCopy | readonly NginxHintCopy[] | undefined => {
+  const count = nginxCountUnit(unit);
+  if (!count) return hint;
+  const note = `单位：${count}。`;
+  if (!hint) return { lead: '单位', body: note };
+  const lines = (Array.isArray(hint) ? [...hint] : [hint]).map((line, index, all) => {
+    if (index !== all.length - 1 || line.body.includes(note)) return line;
+    return { ...line, body: `${line.body}\n${note}` };
+  });
+  return Array.isArray(hint) ? lines : lines[0];
+};
 
 /** 各签折线共用的面积透明度。公共件缺省不填，这里显式打开，约 0.08–0.14。 */
 export const NGINX_LINE_AREA = 0.12;
@@ -101,11 +128,13 @@ export function NginxCardTitle({
   unit?: string;
   className?: string;
 }) {
-  const unitText = formatFocusUnitText(unit);
+  const faceUnit = nginxFaceUnit(unit);
+  const unitText = formatFocusUnitText(faceUnit);
+  const hinted = annotateCountUnit(hint, unit);
   return (
     <div className={`inline-flex min-w-0 items-center gap-1 ${className ?? ''}`} data-nginx-title="">
       <span className="truncate">{label}</span>
-      {hint ? <NginxHint copy={hint} /> : null}
+      {hinted ? <NginxHint copy={hinted} /> : null}
       {unitText ? (
         <span className="shrink-0 font-normal text-[var(--color-text-3)]" data-nginx-unit="">{unitText}</span>
       ) : null}
@@ -261,12 +290,13 @@ export function NginxFocusTile({
   const hasLine = series.some((item) => item.points.length > 0);
   const quietFigure = figure === '暂无数据' || figure === '--';
   const metricUnit: MetricUnit = countAxis ? 'counts' : 'cps';
+  const hinted = annotateCountUnit(hint, unit);
   const title = (
     <div data-nginx-focus-title="">
       <FocusShortcutTitle
         label={label}
-        unit={unit}
-        hint={hint ? <NginxHint copy={hint} /> : undefined}
+        unit={nginxFaceUnit(unit)}
+        hint={hinted ? <NginxHint copy={hinted} /> : undefined}
       />
     </div>
   );
@@ -432,7 +462,7 @@ export function NginxChartCard({
   const legendItems = items.map((item) => {
     if (!showReadings) return { ...item, reading: '' };
     const value = lastFinite(item);
-    return { ...item, reading: value == null ? '' : formatReading(value) };
+    return { ...item, reading: value == null ? '' : stripCountUnit(formatReading(value)) };
   });
   return (
     <section
@@ -541,7 +571,7 @@ export function NginxRankCard({
                   <span className="relative h-2 min-w-0 flex-1 rounded-full bg-[var(--color-fill-2)]">
                     <span className="absolute inset-y-0 left-0 rounded-full bg-[var(--color-primary)]" style={{ width: `${width}%` }} />
                   </span>
-                  <span className="w-16 shrink-0 text-right tabular-nums">{row.value == null ? '--' : formatValue(row.value)}</span>
+                  <span className="w-16 shrink-0 text-right tabular-nums">{row.value == null ? '--' : stripCountUnit(formatValue(row.value))}</span>
                 </button>
               </li>
             );

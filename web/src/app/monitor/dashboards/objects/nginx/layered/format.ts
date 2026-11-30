@@ -60,6 +60,27 @@ export const formatPercent = (ratio: number | null) => {
   return `${(ratio * 100).toFixed(1)}%`;
 };
 
+/**
+ * 相对均值的升降。变化为 0，或四舍五入后显示成 0.0%，整行不写。
+ * 均值为 0 时也不写升降，调用方只留当前值。
+ */
+export const formatRateChange = (current: number | null, mean: number | null) => {
+  if (current == null || mean == null || !Number.isFinite(current) || !Number.isFinite(mean) || mean === 0) {
+    return '';
+  }
+  const text = formatPercent(Math.abs(current - mean) / mean);
+  if (text === EMPTY_READING || text === '0.0%') return '';
+  return `${current - mean >= 0 ? '升' : '降'} ${text}`;
+};
+
+/** 图例、排行、饼图读数去掉单独的「次」「个」。「次/秒」和耗时、流量单位留着。 */
+export const stripCountUnit = (reading: string) => (
+  reading
+    .replace(/(\d(?:\.\d+)?)(?:\s*)(次|个)(?=$|[\s·,，。])/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+);
+
 /** 与主机 / MySQL / Redis 的 byteps 刻度同一套，不另造「字节/秒」。 */
 const BYTE_SCALES = [
   { div: 1, suffix: 'Bytes/s' },

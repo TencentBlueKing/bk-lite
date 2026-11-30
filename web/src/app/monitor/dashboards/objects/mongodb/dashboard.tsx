@@ -633,6 +633,7 @@ export default function MongoDashboardPage() {
         host={linkedHost.host}
         hostHref={linkedHost.href}
         hostPending={instanceLoading || linkedHost.pending}
+        address={currentInstanceOption?.ip || ''}
       />
     ]
     : [
