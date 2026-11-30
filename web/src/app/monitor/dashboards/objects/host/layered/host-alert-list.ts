@@ -54,10 +54,12 @@ export const overviewHostAlertParams = (
   activeHostAlertParams(instanceId, 1, HOST_OVERVIEW_ALERT_PAGE_SIZE, options)
 );
 
-/** new 未恢复；recovered、closed 以及其他状态都算已恢复。 */
-export const hostAlertRecoveryLabel = (status: string) => (
-  status === 'new' ? '未恢复' : '已恢复'
-);
+/** new 未恢复；closed 已关闭；recovered 以及其他状态算已恢复。只给 Nginx 全状态路径用。 */
+export const hostAlertRecoveryLabel = (status: string) => {
+  if (status === 'new') return '未恢复';
+  if (status === 'closed') return '已关闭';
+  return '已恢复';
+};
 
 export const buildHostAlertCenterHref = (
   objectId: string,

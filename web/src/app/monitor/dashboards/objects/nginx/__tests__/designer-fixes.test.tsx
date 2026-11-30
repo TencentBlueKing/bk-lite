@@ -83,7 +83,7 @@ const captureCsv = () => {
   return blobs;
 };
 
-const model = () => buildNginxDashboard({
+const model = (extraZone?: string) => buildNginxDashboard({
   onboarded: true,
   nowSeconds: now,
   intervalSeconds: 60,
@@ -99,7 +99,8 @@ const model = () => buildNginxDashboard({
       ],
       zoneRequestRate: [
         series('nginx_vts_server_requests', { zone: 'www', code: 'total' }, 2.37),
-        series('nginx_vts_server_requests', { zone: 'api', code: 'total' }, 1)
+        series('nginx_vts_server_requests', { zone: 'api', code: 'total' }, 1),
+        ...(extraZone ? [series('nginx_vts_server_requests', { zone: extraZone, code: 'total' }, 0.5)] : [])
       ],
       starRequestRate: [series('nginx_vts_server_requests', { zone: '*', code: 'total' }, 9)],
       zoneTime: [series('nginx_vts_server_request_time', { zone: 'www' }, 2.37)],
@@ -204,6 +205,7 @@ describe('nginx site total and upstream group', () => {
     expect(table.getAttribute('data-nginx-header')).toBe('nowrap');
     const bodyRows = bodyRowsOf(table);
     const total = bodyRows[bodyRows.length - 1];
+    expect(total.getAttribute('data-row-key')).toBe('__total__');
     expect(total.className).toContain('nginx-total-row');
     expect(total.textContent).toContain('全部站点');
     expect(total.textContent).toContain('9');
@@ -219,6 +221,7 @@ describe('nginx site total and upstream group', () => {
     const filtered = bodyRowsOf(table);
     expect(filtered).toHaveLength(1);
     expect(filtered[0].textContent).toContain('全部站点');
+    expect(filtered[0].getAttribute('data-row-key')).toBe('__total__');
 
     const blobs = captureCsv();
     fireEvent.click(sites.getByText('导出 CSV'));
@@ -226,6 +229,23 @@ describe('nginx site total and upstream group', () => {
     expect(csv.split('\n')[0]).toContain('入站 (KB)');
     expect(csv).toContain('1.5');
     expect(csv).not.toMatch(/KiB|Bytes|1\.5 KB/);
+    sites.unmount();
+  });
+
+  it('keeps a site named total distinct from the summary row', () => {
+    const sites = render(
+      <SitesPane model={model('total')} phases={readyPhases()} emptyText="暂无数据" onRetry={() => undefined} onRetryFailed={() => undefined} />
+    );
+    const table = sites.container.querySelector('[data-nginx-table="站点"]') as HTMLElement;
+    const summary = table.querySelector('[data-row-key="__total__"]');
+    const named = table.querySelector('[data-row-key="total"]');
+    expect(summary).toBeTruthy();
+    expect(named).toBeTruthy();
+    expect(summary).not.toBe(named);
+    expect(summary?.className).toContain('nginx-total-row');
+    expect(summary?.textContent).toContain('全部站点');
+    expect(named?.className).not.toContain('nginx-total-row');
+    expect(named?.textContent).toContain('total');
     sites.unmount();
   });
 
