@@ -56,7 +56,7 @@
 
 | Key 名称 | 含义 |
 | :--- | :--- |
-| inst_name | 实例展示名（`{ip}-nginx-{port}`） |
+| inst_name | 实例展示名（`{ip}-nginx`） |
 | ip_addr | 主机 IP |
 | port | 监听端口 |
 | version | Nginx 版本（`nginx -v`） |
