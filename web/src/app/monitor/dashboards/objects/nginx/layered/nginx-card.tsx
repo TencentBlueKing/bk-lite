@@ -274,6 +274,7 @@ export function NginxFocusTile({
   formatReading,
   tone,
   countAxis = false,
+  baselineEvenAxis = false,
   phase = 'ready',
   emptyText = '暂无数据',
   emptyDetail,
@@ -290,6 +291,8 @@ export function NginxFocusTile({
   formatReading?: (value: number) => string;
   tone?: string;
   countAxis?: boolean;
+  /** 纵轴从 0 起且刻度均匀。缺省仍走重点关注的留白轴。 */
+  baselineEvenAxis?: boolean;
   phase?: NginxQueryPhase;
   emptyText?: string;
   emptyDetail?: string;
@@ -353,7 +356,8 @@ export function NginxFocusTile({
       <ThinTimeSeries
         bare
         numericAxis
-        padValueAxis
+        padValueAxis={!baselineEvenAxis}
+        baselineEvenAxis={baselineEvenAxis}
         axisNumbersOnly={countAxis}
         hideLegend
         className="flex h-full min-h-0 w-full flex-col"

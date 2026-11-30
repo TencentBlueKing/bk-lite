@@ -220,6 +220,7 @@ export default function OverviewPane({
               events={alertEvents}
               loading={alertPhase === 'loading'}
               onFocusAlert={onFocusAlert}
+              firstSeenClock
             />
           )}
         </div>
@@ -249,6 +250,7 @@ export default function OverviewPane({
               sub={dropFocusSub}
               series={dropSeries}
               formatReading={rateText}
+              baselineEvenAxis
               tone={board.droppedFigure !== '暂无数据' && Number(board.droppedFigure) > 0 ? 'var(--color-fail)' : undefined}
               phase={acceptPhase}
               emptyText={emptyText}
@@ -266,6 +268,7 @@ export default function OverviewPane({
               series={thirdSeries}
               formatReading={thirdFormat}
               countAxis
+              baselineEvenAxis={board.focusThirdTab !== 'connections'}
               tone={board.focusThirdTab !== 'connections' && board.focusThirdFigure !== '暂无数据' && Number(board.focusThirdFigure) > 0 ? 'var(--color-fail)' : undefined}
               phase={thirdPhase}
               emptyText={emptyText}

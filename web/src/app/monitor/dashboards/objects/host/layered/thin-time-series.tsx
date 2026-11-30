@@ -151,6 +151,11 @@ interface ThinTimeSeriesProps {
    */
   stackId?: string;
   /**
+   * 纵轴从 0 起，刻度间隔均匀；全 0 固定顶到 1，线贴在 0 上，不上移。
+   * 缺省关闭，其它图仍走原来的留白或贴轴上移。
+   */
+  baselineEvenAxis?: boolean;
+  /**
    * 卡面状态。不传时沿用原来的加载和空态。
    * error 只显示加载失败和重试，不把失败画成 0 或暂无数据。
    */
@@ -664,6 +669,25 @@ export const focusPaddedAxisBounds = (
 };
 
 /**
+ * 从 0 起、间隔均匀的纵轴。全 0 固定 0–1，线落在 0 这条基线上。
+ * 只给显式打开 baselineEvenAxis 的卡，重点关注的留白轴保持原样。
+ */
+export const baselineEvenAxisBounds = (
+  values: readonly number[],
+  integer = false
+): AxisBounds => {
+  const finite = values.filter((value) => Number.isFinite(value));
+  const peak = finite.reduce((max, value) => Math.max(max, value), 0);
+  if (!(peak > 1e-12)) return { min: 0, max: 1, interval: 1 };
+  let interval = niceStep(Math.max(peak, Number.EPSILON), 4);
+  if (integer) interval = Math.max(1, Math.round(interval));
+  let max = tidyAxis(Math.ceil((peak - 1e-12) / interval) * interval);
+  if (!(max > 0)) max = interval;
+  if (max + 1e-12 < peak) max = tidyAxis(max + interval);
+  return { min: 0, max, interval };
+};
+
+/**
  * 一张折线实际用的纵轴。
  * 重点关注、以及显式给出 axisFloor 的全 0 / 近 0 图，走同一套留白。
  * 峰值已经高于 floor、或序列有真实幅度时，保持从 0 起的原轴。
@@ -756,6 +780,7 @@ export default function ThinTimeSeries({
   plotHeight,
   floorStrokeLiftPx,
   stackId,
+  baselineEvenAxis = false,
   status
 }: ThinTimeSeriesProps) {
   const proTime = useProTimeWindow();
@@ -842,16 +867,20 @@ export default function ThinTimeSeries({
     const flatAxis = hideFlatAxisLabels && keys.length === 1 && isFlatSeries(plotted, keys[0]);
     const rateAxis = isRateUnit(unit);
     const useSparse = !padValueAxis && !flatAxis && (!focusAxis || rateAxis);
-    const layoutOf = (samples: number[], axisUnit: MetricUnit) => layoutValueAxis({
-      samples,
-      unit: axisUnit,
-      padValueAxis,
-      numericAxis,
-      pinAxisZero,
-      axisFloor,
-      markZeroCount,
-      useSparse
-    });
+    const layoutOf = (samples: number[], axisUnit: MetricUnit) => (
+      baselineEvenAxis
+        ? baselineEvenAxisBounds(samples, INTEGER_COUNT_UNITS.has(axisUnit))
+        : layoutValueAxis({
+          samples,
+          unit: axisUnit,
+          padValueAxis,
+          numericAxis,
+          pinAxisZero,
+          axisFloor,
+          markZeroCount,
+          useSparse
+        })
+    );
     const labeledAxis = !flatAxis && !focusAxis;
     const resolvedBounds = resolveValueBounds
       ? resolveValueBounds(keys.flatMap((key) => seriesAxisValues(plotted, key)))
@@ -1028,7 +1057,7 @@ export default function ThinTimeSeries({
         // 贴底描边改成轴线色，彩色影子抬进图区。数值仍是采样本身，不造非零点。
         // 全 0 的这条线不走贴底：留在 0，靠序列色和采样点认出来。对照序列没点时也不要把主序列藏掉。
         const zeroCountLine = markedZeroSeries(markZeroCount, samples);
-        const sitsOnFloor = !zeroCountLine && Boolean(
+        const sitsOnFloor = !baselineEvenAxis && !zeroCountLine && Boolean(
           axisColor
           && extent
           && seriesSitsOnAxisFloor(samples, extent.min, extent.max)
@@ -1088,7 +1117,7 @@ export default function ThinTimeSeries({
         };
       })
     };
-  }, [areaOpacity, axisColor, axisFloor, axisNumbersOnly, chartWindow, floorStrokeLiftPx, formatReading, hideFlatAxisLabels, keepLegend, keepSeriesColor, keys, legendKey, markZeroCount, mutedColor, numericAxis, padValueAxis, panelColor, pinAxisZero, plotted, resolveValueBounds, seriesColors, splitAxes, stackId, suspend, textColor, unit, valueBounds?.min, valueBounds?.max]);
+  }, [areaOpacity, axisColor, axisFloor, axisNumbersOnly, baselineEvenAxis, chartWindow, floorStrokeLiftPx, formatReading, hideFlatAxisLabels, keepLegend, keepSeriesColor, keys, legendKey, markZeroCount, mutedColor, numericAxis, padValueAxis, panelColor, pinAxisZero, plotted, resolveValueBounds, seriesColors, splitAxes, stackId, suspend, textColor, unit, valueBounds?.min, valueBounds?.max]);
   const { containerRef } = useECharts(option);
   const drawnSeriesCount = keys.filter((key) => plotted.some((point) => {
     const value = point[key];
