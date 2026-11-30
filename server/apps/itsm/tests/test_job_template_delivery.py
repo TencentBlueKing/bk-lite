@@ -1,3 +1,4 @@
+import logging
 import shlex
 from unittest.mock import Mock, patch
 
@@ -140,6 +141,27 @@ def test_terminal_failure_keeps_original_jobs_and_blocks_ack(flow):
     assert "第 1 项" in execution.detail["reason"]
     assert execution.detail["job_template"]["rows"][0]["job_id"] == jobs[0].pk
     client.complete_external_job.assert_not_called()
+
+
+def test_job_delivery_logs_progress_and_failure_without_parameters(flow, caplog):
+    ticket, _, _, client, job = flow
+    with (
+        caplog.at_level(logging.INFO, logger="itsm"),
+        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
+        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise"),
+    ):
+        assert not process_job(client, job)
+        jobs = list(JobExecution.objects.order_by("pk"))
+        assert not process_job(client, job)
+        JobExecution.objects.filter(pk=jobs[0].pk).update(status="failed")
+        JobExecution.objects.filter(pk=jobs[1].pk).update(status="success")
+        assert not process_job(client, job)
+    execution = ticket.auto_executions.get()
+    messages = [record.getMessage() for record in caplog.records]
+    progress = [message for message in messages if "event=itsm_job_template_transition" in message]
+    assert len([message for message in progress if "to_state=awaiting_job" in message]) == 1
+    assert any(f"ticket_id={ticket.pk} execution_id={execution.pk}" in message and "to_state=failed row_count=2" in message for message in progress)
+    assert all("生产网段" not in message and "4 cpu" not in message for message in messages)
 
 
 def test_portal_submission_stamps_the_selected_authorized_team(flow):
