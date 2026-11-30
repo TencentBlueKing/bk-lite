@@ -95,6 +95,16 @@ class MiddlewareCollectMetrics(CollectBase):
             return fallback
         return self.inst_name or ""
 
+    def get_host_process_inst_name(self, data):
+        """一台机上的进程型中间件用 IP+模型名，不把监听口写进实例名。"""
+        ip_candidate = self.get_ip_addr(data)
+        if ip_candidate:
+            return f"{ip_candidate}-{self.model_id}"
+        fallback = self._extract_instance_identifier(data)
+        if fallback:
+            return f"{fallback}-{self.model_id}" if self.model_id else fallback
+        return self.model_id or self.inst_name or ""
+
     def get_ip_addr(self, data):
         ip_addr = self.pick_value(data, ("ip_addr", "host", "bk_host_innerip"))
         if ip_addr:

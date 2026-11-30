@@ -131,6 +131,7 @@ error:
   file_import_failed: 文件导入失败。
   bot_quota_exceeded: 机器人数量超过配额限制。
   bot_node_id_required: Bot ID 和 Node ID 为必填项。
+  invalid_is_test: is_test 必须为 true 或 false
   update_failed: 更新失败
   bot_not_online: 没有在线的机器人
   knowledge_graph_training: 知识图谱正在训练，无法删除

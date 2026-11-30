@@ -1,5 +1,7 @@
 # APM · 探索
 
+> Migrated from `spec/requirements/APM/PRD/探索.md` as legacy capability evidence.
+
 > **文档状态：产品设计稿，APM 尚未正式部署。** 本文描述目标交互，不是生产现状或部署
 > 依据；数据面、查询和首次上线事实以 `specs/changes/apm-nats-vt-pipeline/spec.md`、ADR 0006
 > 和 `deploy/apm/ACCEPTANCE.md` 为准。APM Trace 与派生 RED 只使用 VictoriaTraces。
@@ -9,7 +11,7 @@
 > - 2026-07-28 — Issue 追踪与 Trace / 端点对齐 monitor/datadog:
 >   - §3.3.3 — Issue 列表顶部工具栏简化为"时间 Radio(`15m`/`1h`/`4h`/`1d`/`7d`)+ 服务 Select + 环境 Select";**移除**状态 chips(待分诊 / 已分诊 / 已解决 / 已排除)与 tag chips(全部 / 新增 / 回归 / 激增 / 未认领 / 仅生产);新增"概览 KPI 条"(异常 Issue / 出现次数 / 受影响 trace / 受影响服务);卡片主体改为"服务名 + 版本 tag + 端点 tag + 类型 + 消息 + 三列数据(受影响 Trace / 出现次数 / 最近出现)+ 折叠区(完整堆栈 / 版本分布 / 端点分布)"。
 >   - §3.3.4 — **整个 Issue 详情页移除**;Issue 维度信息(影响面 / 异常栈 / 版本分布 / 端点分布)通过 Issue 卡片本身 + 样本 Trace 下钻呈现,典型样本 Trace(最近 / 最旧 / 最慢 / 生产)走 TracesSearch 预填检索条件拉取。**两层结构**(Issue 卡片 + Trace 详情)替代三层结构(列表 + 详情 + Trace),避免信息割裂。
->   - §3.3.5 — Issue 状态机(待分诊 / 已分诊 / 已解决 / 已排除)+ 回归识别 + 激增标记作为**后端能力保留**,但第一版 UI 暂不暴露状态切换入口与激增 / 回归标记;**不设**已忽略 / 静音 / 降噪(原 §3.3.5 降噪与静音移除,与 APM功能清单.md 同步)。
+>   - §3.3.5 — Issue 状态机(待分诊 / 已分诊 / 已解决 / 已排除)+ 回归识别 + 激增标记作为**后端能力保留**,但第一版 UI 暂不暴露状态切换入口与激增 / 回归标记;**不设**已忽略 / 静音 / 降噪(原 §3.3.5 降噪与静音移除,与 `legacy-requirements-apm-功能清单.md` 同步)。
 >   - §6 验收标准 — 同步移除"按状态 / 认领 / 标签筛选 + 快捷分面"相关条目,补充"不设独立 Issue 详情页"。
 
 ## 1. 背景与目标
@@ -345,7 +347,7 @@ Trace 详情页的视觉与交互严格对齐 datadog Trace 详情页,不允许�
   - 客户端 4xx 默认**不**计入业务错误(因为 4xx 通常是客户端问题,非服务端业务错误)。
   - 业务侧可通过 Span 标签 `error.type=business` 自定义标记"这是业务错误",被标记的 4xx/任何 Span 也会聚类为 Issue。
   - 业务侧可通过 Span 标签 `error.type=client` 显式排除某 Span 不计入业务错误。
-- **SLO good 口径**(在"服务"菜单的 SLO 二级配置)独立于业务错误判定,详见服务.md 3.3.4。
+- **SLO good 口径**(在"服务"菜单的 SLO 二级配置)独立于业务错误判定,详见 `legacy-requirements-apm-prd-服务.md` §3.4.4。
 
 #### 3.3.2 Issue 自动聚类
 

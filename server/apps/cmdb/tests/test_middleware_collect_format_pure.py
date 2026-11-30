@@ -73,6 +73,10 @@ def test_get_inst_name_ip_and_port(runner):
     assert runner.get_inst_name({"ip_addr": "10.0.0.1", "port": "80"}) == "10.0.0.1-nginx-80"
 
 
+def test_get_host_process_inst_name_omits_port(runner):
+    assert runner.get_host_process_inst_name({"ip_addr": "10.0.0.1", "port": "80", "listen_port": "80,443"}) == "10.0.0.1-nginx"
+
+
 def test_get_inst_name_ip_only(runner):
     assert runner.get_inst_name({"ip_addr": "10.0.0.1"}) == "10.0.0.1"
 
@@ -259,7 +263,7 @@ def test_format_metrics_nginx_mapping(runner):
     assert item["bin_path"] == "/usr/sbin/nginx"  # pick_value(bin_path, nginx_path)
     assert item["conf_path"] == "/etc/nginx/nginx.conf"  # pick_value(conf_path, config_path)
     assert item["version"] == "1.20"
-    assert item["inst_name"] == "10.0.0.1-nginx-8080"  # get_inst_name
+    assert item["inst_name"] == "10.0.0.1-nginx"  # get_host_process_inst_name
 
 
 # ---------------------------------------------------------------------------
@@ -350,9 +354,7 @@ def test_docker_format_metrics_networks_and_mounts_json_string_and_object():
 def test_postgresql_single_arg_inst_name_lambda_still_formats():
     task = type("PgTask", (), {"model_id": "postgresql"})()
     plugin = PostgreSQLCollectionPlugin("pg", "cmdb_5", 5, collect_inst=task)
-    plugin.collection_metrics_dict["postgresql_info_gauge"] = [
-        {"ip_addr": "10.0.0.8", "port": "5432", "version": "14"}
-    ]
+    plugin.collection_metrics_dict["postgresql_info_gauge"] = [{"ip_addr": "10.0.0.8", "port": "5432", "version": "14"}]
     plugin.format_metrics()
     item = plugin.result["postgresql"][0]
     assert item["inst_name"] == "10.0.0.8-pg-5432"

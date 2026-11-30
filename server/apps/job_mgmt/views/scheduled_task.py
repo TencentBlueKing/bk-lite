@@ -1,6 +1,7 @@
 """定时任务视图"""
 
 from django.db import DatabaseError, transaction
+from django.db.models import OuterRef, Subquery
 from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -44,6 +45,16 @@ class ScheduledTaskViewSet(AuthViewSet):
     search_fields = ["name", "description"]
     ORGANIZATION_FIELD = "team"
     permission_key = "job"
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if getattr(self, "action", None) != "list":
+            return queryset
+        latest_execution = JobExecution.objects.filter(scheduled_task_id=OuterRef("pk")).order_by("-created_at", "-id")
+        return queryset.annotate(
+            last_execution_status=Subquery(latest_execution.values("status")[:1]),
+            last_execution_at=Subquery(latest_execution.values("created_at")[:1]),
+        )
 
     @staticmethod
     def _validate_resource_boundary(attrs, *, instance=None, lock_resources=False):

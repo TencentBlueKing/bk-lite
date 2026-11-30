@@ -28,6 +28,8 @@ class ScheduledTaskListSerializer(serializers.ModelSerializer):
     job_type_display = serializers.SerializerMethodField()
     schedule_type_display = serializers.CharField(source="get_schedule_type_display", read_only=True)
     target_count = serializers.SerializerMethodField()
+    last_execution_status = serializers.SerializerMethodField()
+    last_execution_at = serializers.SerializerMethodField()
 
     class Meta:
         model = ScheduledTask
@@ -44,6 +46,8 @@ class ScheduledTaskListSerializer(serializers.ModelSerializer):
             "is_enabled",
             "concurrency_policy",
             "last_run_at",
+            "last_execution_at",
+            "last_execution_status",
             "run_count",
             "target_count",
             "created_by",
@@ -57,6 +61,12 @@ class ScheduledTaskListSerializer(serializers.ModelSerializer):
 
     def get_job_type_display(self, obj):
         return choice_message(self, "job_type", obj.job_type, obj.get_job_type_display())
+
+    def get_last_execution_status(self, obj):
+        return getattr(obj, "last_execution_status", None)
+
+    def get_last_execution_at(self, obj):
+        return getattr(obj, "last_execution_at", None)
 
 
 class ScheduledTaskDetailSerializer(serializers.ModelSerializer):

@@ -36,6 +36,14 @@ import {
   type ApplicationTopologyTone,
 } from './bandModel';
 import ApplicationTopologyDetailPanel from './detailPanel';
+import { relationArrowMarker } from './relationArrow';
+import {
+  measuredRelationLabelBox,
+  paintedRelationLabel,
+  relationLabelBox,
+  relationLabelBoxesEqual,
+  type RelationLabelBox,
+} from './relationLabelBox';
 import {
   APPLICATION_TOPOLOGY_LABEL_GAP,
   APPLICATION_TOPOLOGY_LEGEND_FONT,
@@ -235,6 +243,8 @@ const ApplicationTopologyGraphView = ({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   const [hover, setHover] = useState<ApplicationTopologyHover>(null);
+  const labelNodes = useRef(new Map<string, SVGTextElement>());
+  const [measuredLabels, setMeasuredLabels] = useState<Record<string, RelationLabelBox>>({});
   const {
     active: dataLinkActive,
     link: dataLink,
@@ -309,6 +319,28 @@ const ApplicationTopologyGraphView = ({
   );
   const activeEdges = layout.edges.filter((edge) => hoverFocus.edgeIds.has(edge.id));
   const muteRest = hover !== null;
+
+  useLayoutEffect(() => {
+    const next: Record<string, RelationLabelBox> = {};
+    labelNodes.current.forEach((node, id) => {
+      if (!node.isConnected) return;
+      let box: DOMRect;
+      try {
+        box = node.getBBox();
+      } catch {
+        return;
+      }
+      if (box.width <= 0 || box.height <= 0) return;
+      const round = (value: number) => Math.round(value);
+      next[id] = measuredRelationLabelBox({
+        x: round(box.x),
+        y: round(box.y),
+        width: round(box.width),
+        height: round(box.height),
+      });
+    });
+    setMeasuredLabels((current) => (relationLabelBoxesEqual(current, next) ? current : next));
+  });
 
   const fitView = useCallback(() => {
     let rail = applicationTopologyLabelRailWidth(1);
@@ -596,7 +628,13 @@ const ApplicationTopologyGraphView = ({
               markerId={markerId}
               color={nodePalette.edgeStroke}
             />
-            <LineGapMask markerId={markerId} edges={layout.edges} width={layout.width} height={layout.height} />
+            <LineGapMask
+              markerId={markerId}
+              edges={layout.edges}
+              width={layout.width}
+              height={layout.height}
+              measured={measuredLabels}
+            />
             {layout.edges.map((edge) => {
               const active = hoverFocus.edgeIds.has(edge.id);
               const path = edgePath(edge);
@@ -642,6 +680,10 @@ const ApplicationTopologyGraphView = ({
                   mid={mid}
                   active={false}
                   muted={muteRest}
+                  textRef={(node) => {
+                    if (node) labelNodes.current.set(edge.id, node);
+                    else labelNodes.current.delete(edge.id);
+                  }}
                 />
               );
             })}
@@ -815,61 +857,36 @@ const roundedPolyline = (
   return `${path} L${last.x} ${last.y}`;
 };
 
-const EdgeMarkers = ({ markerId, color }: { markerId: string; color: string }) => (
-  <defs>
-    <marker
-      id={`${markerId}-end`}
-      markerWidth="6"
-      markerHeight="6"
-      refX="5"
-      refY="3"
-      orient="auto"
-    >
-      <path d="M0,0 L6,3 L0,6 Z" fill={color} />
-    </marker>
-    <marker
-      id={`${markerId}-start`}
-      markerWidth="6"
-      markerHeight="6"
-      refX="1"
-      refY="3"
-      orient="auto-start-reverse"
-    >
-      <path d="M0,0 L6,3 L0,6 Z" fill={color} />
-    </marker>
-  </defs>
-);
+const EdgeMarkers = ({ markerId, color }: { markerId: string; color: string }) => {
+  const end = relationArrowMarker('end');
+  const start = relationArrowMarker('start');
+  return (
+    <defs>
+      <marker id={`${markerId}-end`} {...end}>
+        <path d="M0,0 L6,3 L0,6 Z" fill={color} />
+      </marker>
+      <marker id={`${markerId}-start`} {...start}>
+        <path d="M0,0 L6,3 L0,6 Z" fill={color} />
+      </marker>
+    </defs>
+  );
+};
 
 const RELATION_LABEL_FONT = 14;
 const RELATION_LABEL_HOVER_FONT = 16;
-
-const relationLabelGap = (
-  label: string,
-  mid: { x: number; y: number },
-  fontSize: number,
-) => {
-  const lines = label.split('\n');
-  const longest = lines.reduce((max, line) => Math.max(max, line.length), 0);
-  const width = Math.min(240, Math.max(24, longest * fontSize * 0.62 + 10));
-  const height = lines.length * (fontSize + 3) + 2;
-  return {
-    x: mid.x - width / 2,
-    y: mid.y - height / 2,
-    width,
-    height,
-  };
-};
 
 const LineGapMask = ({
   markerId,
   edges,
   width,
   height,
+  measured,
 }: {
   markerId: string;
   edges: ApplicationTopologyEdge[];
   width: number;
   height: number;
+  measured: Record<string, RelationLabelBox>;
 }) => (
   <mask
     id={`${markerId}-line-gap`}
@@ -883,7 +900,7 @@ const LineGapMask = ({
     {edges.map((edge) => {
       const mid = edge.label ? polylineMidpoint(edge.points) : null;
       if (!edge.label || !mid) return null;
-      const gap = relationLabelGap(edge.label, mid, RELATION_LABEL_FONT);
+      const gap = measured[edge.id] ?? relationLabelBox(edge.label, mid, RELATION_LABEL_FONT);
       return <rect key={edge.id} {...gap} fill="#000" />;
     })}
   </mask>
@@ -894,16 +911,20 @@ const EdgeLabel = ({
   mid,
   active,
   muted = false,
+  textRef,
 }: {
   edge: ApplicationTopologyEdge;
   mid: { x: number; y: number };
   active: boolean;
   muted?: boolean;
+  textRef?: (node: SVGTextElement | null) => void;
 }) => {
   if (!edge.label) return null;
+  const painted = paintedRelationLabel(edge.label);
   if (!active) {
     return (
       <text
+        ref={textRef}
         x={mid.x}
         y={mid.y}
         textAnchor="middle"
@@ -912,19 +933,18 @@ const EdgeLabel = ({
         fill="var(--color-text-2)"
         fillOpacity={muted ? HOVER_MUTE_OPACITY : 1}
       >
-        {edge.label}
+        {painted}
       </text>
     );
   }
-  const width = Math.min(220, Math.max(56, edge.label.length * 9.2 + 22));
-  const height = 26;
+  const plate = relationLabelBox(edge.label, mid, RELATION_LABEL_HOVER_FONT);
   return (
     <g>
       <rect
-        x={mid.x - width / 2}
-        y={mid.y - height / 2}
-        width={width}
-        height={height}
+        x={plate.x}
+        y={plate.y}
+        width={plate.width}
+        height={plate.height}
         rx={5}
         fill="color-mix(in srgb, var(--color-primary) 78%, white)"
       />
@@ -937,7 +957,7 @@ const EdgeLabel = ({
         fontWeight={700}
         fill="var(--color-primary-foreground)"
       >
-        {edge.label}
+        {painted}
       </text>
     </g>
   );
