@@ -7,7 +7,7 @@ import { buildNginxDashboard, type RangeSeries } from '../layered/model';
 import ConnectionsPane from '../layered/connections-pane';
 import OverviewPane from '../layered/overview-pane';
 import SitesPane from '../layered/sites-pane';
-import { annotateCountUnit } from '../layered/nginx-card';
+import { annotateCountUnit, annotateRequestRateUnit } from '../layered/nginx-card';
 import { NGINX_CARD_QUERIES, type NginxQueryPhase } from '../layered/query-phase';
 
 vi.mock('../layered/nginx-plot', () => ({
@@ -133,6 +133,8 @@ describe('nginx card face units', () => {
     const active = annotateCountUnit(NGINX_HINTS.active, '个');
     expect(Array.isArray(active) ? '' : active?.body).toContain('单位：个。');
     expect(annotateCountUnit(NGINX_HINTS.request, '次/秒')).toEqual(NGINX_HINTS.request);
+    expect(annotateRequestRateUnit(NGINX_HINTS.request).body).toContain('单位：次/秒。');
+    expect(annotateRequestRateUnit(NGINX_HINTS.request).body.startsWith(NGINX_HINTS.request.body)).toBe(true);
 
     const flat = modelWithRates([
       { time: now - 60, value: 0.13 },
@@ -157,7 +159,11 @@ describe('nginx card face units', () => {
       />
     );
 
-    expect(overview.container.querySelector('[data-nginx-tile="请求速率"] [data-nginx-unit]')?.textContent).toBe('(次/秒)');
+    const requestTile = overview.container.querySelector('[data-nginx-tile="请求速率"]');
+    expect(requestTile?.querySelector('[data-nginx-unit]')?.textContent ?? '').toBe('');
+    expect(requestTile?.querySelector('[data-nginx-hint-body]')?.getAttribute('data-nginx-hint-body')).toContain('单位：次/秒。');
+    expect(requestTile?.querySelector('[data-nginx-figure]')?.textContent).toBe('0.13');
+    expect(requestTile?.querySelector('[data-nginx-figure-row]')?.textContent).not.toContain('次/秒');
     expect(overview.container.querySelector('[data-nginx-tile="活跃连接"] [data-nginx-unit]')).toBeNull();
     expect(overview.container.querySelector('[data-nginx-tile="等待连接"] [data-nginx-unit]')).toBeNull();
     expect(overview.container.querySelector('[data-nginx-tile="丢弃连接"] [data-nginx-unit]')).toBeNull();
@@ -167,6 +173,7 @@ describe('nginx card face units', () => {
     });
 
     const requestFocus = overview.container.querySelector('[data-nginx-focus="请求速率"]');
+    expect(requestFocus?.querySelector('[data-nginx-hint-body]')?.getAttribute('data-nginx-hint-body')).not.toContain('单位：次/秒。');
     expect(requestFocus?.querySelector('[data-nginx-focus-title]')?.textContent).toContain('请求速率');
     expect(requestFocus?.querySelector('[data-nginx-unit]')).toBeNull();
     expect(requestFocus?.textContent).not.toMatch(/升|降/);
@@ -219,6 +226,7 @@ describe('nginx card face units', () => {
     pieLegend.forEach((reading) => {
       expect(reading).not.toMatch(/次|个/);
     });
+    expect(sites.container.querySelector('[data-nginx-chart="请求速率"] [data-nginx-hint-body]')?.getAttribute('data-nginx-hint-body')).not.toContain('单位：次/秒。');
     expect(sites.container.querySelector('[data-nginx-chart="请求速率"] [data-nginx-unit]')).toBeNull();
     expect(sites.container.querySelector('[data-nginx-chart="请求速率"] [data-nginx-legend-reading]')?.textContent).toContain('次/秒');
     expect(sites.container.querySelector('[data-nginx-chart="入站与出站流量"] [data-nginx-unit]')).toBeNull();

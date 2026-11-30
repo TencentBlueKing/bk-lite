@@ -144,8 +144,8 @@ describe('nginx spec v2.1 layout', () => {
     expect(view.container.querySelectorAll('[data-nginx-focus] [data-nginx-spark]')).toHaveLength(3);
     expect(view.container.querySelector('[data-nginx-tile="丢弃连接"]')?.textContent).toContain('2');
     const requestTitle = view.container.querySelector('[data-nginx-tile="请求速率"] [data-nginx-title]');
-    expect(requestTitle?.textContent).toContain('次/秒');
-    expect(requestTitle?.querySelector('[data-nginx-unit]')).toBeTruthy();
+    expect(requestTitle?.textContent).not.toContain('次/秒');
+    expect(requestTitle?.querySelector('[data-nginx-unit]')).toBeNull();
     expect(requestTitle?.className).not.toContain('justify-between');
     expect(view.container.querySelector('#nginx-trends')).toBeNull();
     expect(view.container.querySelector('[data-nginx-chart="请求速率"]')).toBeNull();

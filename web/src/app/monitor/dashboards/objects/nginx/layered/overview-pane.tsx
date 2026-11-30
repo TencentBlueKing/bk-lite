@@ -6,7 +6,7 @@ import host from '../../host/layered/layered.module.scss';
 import { ProSection } from '../../host/layered/section-title';
 import { formatCount, formatPerSecond } from './format';
 import { NGINX_HINTS } from './hints';
-import { NginxChartCard, NginxFocusTile, NginxRetryBanner, NginxTile } from './nginx-card';
+import { NginxChartCard, NginxFocusTile, NginxRetryBanner, NginxTile, annotateRequestRateUnit } from './nginx-card';
 import { NginxHint } from './nginx-hint';
 import type { NginxDashboardModel, NginxSeriesItem, Point } from './model';
 import { NGINX_CARD_QUERIES, focusCardQueries, phaseOf, type NginxQueryPhase } from './query-phase';
@@ -144,8 +144,7 @@ export default function OverviewPane({
           <div className="min-w-0" data-nginx-width="1/5">
             <NginxTile
               label="请求速率"
-              hint={NGINX_HINTS.request}
-              unit="次/秒"
+              hint={annotateRequestRateUnit(NGINX_HINTS.request)}
               figure={board.requestFigure}
               sub={board.requestSub}
               phase={requestPhase}
