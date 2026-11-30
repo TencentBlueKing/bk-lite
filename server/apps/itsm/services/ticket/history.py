@@ -37,6 +37,8 @@ def job_execution_progress(delivery):
         {
             "row": record["row"],
             "job_id": record["job_id"],
+            **({"previous_job_ids": record["attempts"][:-1]} if record.get("attempts") else {}),
+            **({"verified_success": True} if record.get("confirmed_success") else {}),
             **({"status": record["status"]} if record.get("status") in JOB_STATUSES else {}),
         }
         for record in delivery.get("rows", [])
@@ -105,6 +107,7 @@ def ticket_history(ticket, tasks, design):
                 "finished_at": execution.updated_at.isoformat() if execution.status == "done" or failed else "",
                 "message": execution.detail.get("reason") or ("执行结果未确认，请先核对外部系统" if failed else ""),
                 "execution_id": execution.id,
+                **({"job_template": True} if "job_template" in execution.detail else {}),
                 **job_execution_progress(execution.detail.get("job_template") or {}),
             }
         )

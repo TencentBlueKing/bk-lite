@@ -88,11 +88,15 @@ def review_available(ticket, execution):
         return False
     if execution.status == "unknown":
         return True
-    return (
-        execution.status == "failed"
-        and not execution.detail.get("retryable")
-        and _external_effect(_job_node(ticket, execution.detail.get("node_id", "")))
-    )
+    node = _job_node(ticket, execution.detail.get("node_id", ""))
+    if (node.get("auto") or {}).get("kind") == "job_template":
+        rows = (execution.detail.get("job_template") or {}).get("rows") or []
+        return (
+            execution.status == "failed"
+            and not execution.detail.get("retryable")
+            and any(row.get("status") in {"failed", "timeout", "cancelled"} and not row.get("confirmed_success") for row in rows)
+        )
+    return execution.status == "failed" and not execution.detail.get("retryable") and _external_effect(node)
 
 
 def result_field(ticket, execution):
@@ -110,7 +114,13 @@ def reconcile_execution(ticket, execution_id, operator, payload):
     outcome = payload.get("outcome")
     if outcome not in ("executed", "not_executed"):
         raise ValueError("请指定核对结果")
-    if outcome == "executed":
+    node = _job_node(ticket, execution.detail.get("node_id", ""))
+    if (node.get("auto") or {}).get("kind") == "job_template":
+        from apps.itsm.services.job_template_delivery import review_failed_row
+
+        review_failed_row(ticket, execution, node["auto"], payload.get("row"), outcome)
+        execution.status = "queued"
+    elif outcome == "executed":
         field = result_field(ticket, execution)
         if field:
             if "result_value" not in payload:
@@ -123,17 +133,23 @@ def reconcile_execution(ticket, execution_id, operator, payload):
     execution.detail = {key: value for key, value in execution.detail.items() if key not in {"reason", "retryable"}}
     execution.detail["retry_requested"] = True
     execution.save(update_fields=["status", "detail", "updated_at"])
+    is_job_template = (node.get("auto") or {}).get("kind") == "job_template"
+    if is_job_template:
+        message = f"第 {payload['row']} 项作业已人工核对成功，等待继续处理" if outcome == "executed" else f"第 {payload['row']} 项作业确认未执行，已重新提交"
+    else:
+        message = "已核实外部动作成功，等待推进流程" if outcome == "executed" else "已核实外部动作未执行，等待重新执行"
     TicketLog.objects.create(
         ticket=ticket,
         domain=ticket.domain,
         operator=operator,
         action="auto_reconcile",
-        message="已核实外部动作成功，等待推进流程" if outcome == "executed" else "已核实外部动作未执行，等待重新执行",
+        message=message,
         detail={
             "node_id": execution.detail["node_id"],
             "execution_id": execution.pk,
             "job_id": execution.detail["job_id"],
             "outcome": outcome,
+            **({"row": payload["row"]} if is_job_template else {}),
             "opinion": opinion,
         },
         created_by=operator,
