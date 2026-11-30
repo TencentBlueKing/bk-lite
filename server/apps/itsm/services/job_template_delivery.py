@@ -7,6 +7,8 @@ from rest_framework.exceptions import ValidationError
 
 from apps.base.models import User
 from apps.core.backends import APISecretAuthBackend
+from apps.core.logger import itsm_logger as logger
+from apps.core.logger import safe_log_value
 from apps.itsm.models import AutoExecution, Ticket
 from apps.itsm.services.notify.recipients import active_users
 from apps.job_mgmt.constants import ExecutionStatus
@@ -216,6 +218,8 @@ def process_template(ticket, execution, config):
         return
     progress = active.detail.get("job_template", {})
     rows = progress.get("rows", [])
+    previous_row_count = len(rows)
+    error_type = "-"
     try:
         if ticket.process_instance_id != active.detail["process_id"] or (
             ticket.status_id and ticket.status.key in {"finished", "cancelled", "terminated"}
@@ -232,8 +236,10 @@ def process_template(ticket, execution, config):
                 status = "awaiting_job"
     except (PermissionError, ValueError, ExecutionAuthorizationError) as exc:
         status, reason = "failed", str(exc)
-    except ValidationError:
+        error_type = type(exc).__name__
+    except ValidationError as exc:
         status, reason = "failed", "作业参数未通过模板的必填或选项校验"
+        error_type = type(exc).__name__
     active.detail = {
         **active.detail,
         "job_template": progress or {"rows": []},
@@ -243,3 +249,27 @@ def process_template(ticket, execution, config):
     active.status = status
     active.save(update_fields=["status", "detail", "updated_at"])
     execution.status, execution.detail = status, active.detail
+    row_count = len(progress.get("rows", []))
+    if status != "awaiting_job" or row_count != previous_row_count:
+        log = logger.warning if status == "failed" else logger.info
+        batch_size = progress.get("batch_size")
+        batch_index = (row_count - 1) // batch_size + 1 if row_count and type(batch_size) is int and batch_size > 0 else "-"
+        args = (
+            ticket.pk,
+            active.pk,
+            safe_log_value(active.detail.get("node_id", "-")),
+            safe_log_value(active.detail.get("process_id", "-")),
+            status,
+            row_count,
+            progress.get("total", "-"),
+            batch_index,
+            "dispatch_or_poll" if status == "failed" else "-",
+            error_type,
+        )
+        transaction.on_commit(
+            lambda: log(
+                "event=itsm_job_template_transition ticket_id=%s execution_id=%s node_id=%s process_id=%s "
+                "from_state=running to_state=%s row_count=%s total=%s batch_index=%s failed_stage=%s error_type=%s",
+                *args,
+            )
+        )
