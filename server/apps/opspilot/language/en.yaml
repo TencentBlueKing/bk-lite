@@ -133,6 +133,7 @@ error:
   file_import_failed: Failed to import file.
   bot_quota_exceeded: Bot count exceeds quota limit.
   bot_node_id_required: Bot ID and Node ID are required.
+  invalid_is_test: is_test must be true or false
   update_failed: update failed
   bot_not_online: No bot online
   knowledge_graph_training: Knowledge graph is training, cannot delete

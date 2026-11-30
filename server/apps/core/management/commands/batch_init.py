@@ -190,7 +190,8 @@ class Command(BaseCommand):
         user_model = django_apps.get_model("system_mgmt", "User")
         # create_user 历史上对任意域的同名用户均 no-op；这里保持同一存量判定，
         # 避免仅有外域 admin 的合法升级环境被新 Secret 门禁意外阻断。
-        return user_model.objects.select_for_update().filter(username="admin").exists()
+        # 不用 exists()：它带 LIMIT 1，达梦不支持 FOR UPDATE 与 LIMIT 同用。
+        return bool(user_model.objects.select_for_update().filter(username="admin").values_list("pk", flat=True))
 
     @staticmethod
     def _has_managed_admin_password() -> bool:
@@ -420,6 +421,16 @@ class Command(BaseCommand):
                 exc_info=safe_exception_info(error),
             )
             self.stdout.write(self.style.WARNING(f"预置时序发布初始化跳过（{type(error).__name__}），可运行 init_builtin_timeseries 重试"))
+        try:
+            call_command("init_builtin_log_clustering")
+        except Exception as error:  # noqa: BLE001 - 非关键可重建数据不得阻断启动
+            logger.warning(
+                "event=builtin_log_clustering_init_failed failed_stage=init_builtin_log_clustering error_type=%s error=%s",
+                type(error).__name__,
+                str(error),
+                exc_info=safe_exception_info(error),
+            )
+            self.stdout.write(self.style.WARNING(f"预置日志聚类发布初始化跳过（{type(error).__name__}），可运行 init_builtin_log_clustering 重试"))
 
     def _init_patch_mgmt(self):
         """补丁管理本地内置数据初始化。"""

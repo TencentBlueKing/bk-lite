@@ -39,7 +39,6 @@ error:
   no_permission_delete_group: 您没有权限删除此组。
   some_roles_not_exist: 角色不存在
   login_module_name_exists: 已存在同名且同类型的登录模块。
-  default_group_cannot_modify: 默认组无法修改。
   time_range_too_large: 时间跨度不能超过90天
   cannot_modify_builtin_menu_group: 内置菜单组不允许修改
   cannot_delete_menu_with_children: 无法删除包含子菜单的菜单
@@ -47,6 +46,7 @@ error:
   invalid_time_format: 时间格式无效,请使用ISO 8601格式
   domain_required_for_login_module: 创建登录模块需要提供域名。
   module_not_found: 未找到模块
+  data_object_api_unavailable: 该应用没有可用的数据对象接口
   cannot_delete_menu_group_with_menus: 无法删除包含菜单的菜单组
   delete_failed: 删除失败
   cannot_delete_builtin_menu_group: 内置菜单组不允许删除
@@ -183,6 +183,7 @@ error:
   synced_group_child_creation_forbidden: 同步组织下不能手动创建子组织
   cannot_create_under_archived_group: 不能在已归档组织下创建子组织
   synced_child_group_name_immutable: 同步子组织名称不能修改
+  group_name_exists: 同一层级已存在同名组织
   synced_groups_delete_forbidden: 同步组织不能直接删除
   synced_groups_archive_forbidden: 同步组织不能直接归档
   group_archive_users_need_active_org: 归档后部分用户将没有活动组织，请先为这些用户分配其他活动组织
