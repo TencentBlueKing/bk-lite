@@ -263,13 +263,6 @@
       "template": "rate(elasticsearch_http_total_opened{__$labels__}[__$window__])"
     },
     {
-      "id": "dashboard:v1:06e5913a",
-      "object_names": [
-        "MSSQL"
-      ],
-      "template": "rate(sqlserver_waitstats_signal_wait_time_ms_rate{__$labels__}[__$window__])"
-    },
-    {
       "id": "dashboard:v1:0732a3fa",
       "object_names": [
         "MongoDB"
@@ -1017,6 +1010,13 @@
       "template": "mongodb_wtcache_current_bytes{__$labels__}"
     },
     {
+      "id": "dashboard:v1:1e7eb5c4",
+      "object_names": [
+        "MSSQL"
+      ],
+      "template": "sum by (instance_id) (rate(sqlserver_database_io_read_latency_ms{__$labels__}[__$window__])) / (sum by (instance_id) (rate(sqlserver_database_io_reads{__$labels__}[__$window__])) > 0)"
+    },
+    {
       "id": "dashboard:v1:1e81601b",
       "object_names": [
         "SGLang"
@@ -1396,6 +1396,13 @@
         "Redis"
       ],
       "template": "rate(redis_keyspace_misses{__$labels__}[__$window__])"
+    },
+    {
+      "id": "dashboard:v1:2d80b4fd",
+      "object_names": [
+        "MSSQL"
+      ],
+      "template": "avg without (database) (rate(sqlserver_database_io_read_latency_ms{__$labels__}[__$window__]) / (rate(sqlserver_database_io_reads{__$labels__}[__$window__]) > 0))"
     },
     {
       "id": "dashboard:v1:2d90d7b9",
@@ -2004,13 +2011,6 @@
       "template": "avg by (instance_id) (haproxy_qtime{svname=\"BACKEND\",__$labels__})"
     },
     {
-      "id": "dashboard:v1:4097c55a",
-      "object_names": [
-        "MSSQL"
-      ],
-      "template": "topk(8, sum by (database_name) (sqlserver_database_io_write_latency_ms{__$labels__}))"
-    },
-    {
       "id": "dashboard:v1:40cf764b",
       "object_names": [
         "Postgres"
@@ -2535,6 +2535,13 @@
       "template": "max by (instance_id, event_name) (mysql_perf_schema_events_waits_total{__$labels__}) and on (instance_id, event_name) topk(20, max by (instance_id, event_name) (mysql_perf_schema_events_waits_seconds_total{__$labels__}))"
     },
     {
+      "id": "dashboard:v1:50bd386d",
+      "object_names": [
+        "MSSQL"
+      ],
+      "template": "avg without (database) (rate(sqlserver_database_io_write_latency_ms{__$labels__}[__$window__]) / (rate(sqlserver_database_io_writes{__$labels__}[__$window__]) > 0))"
+    },
+    {
       "id": "dashboard:v1:50d24874",
       "object_names": [
         "MSSQL"
@@ -2892,13 +2899,6 @@
       "template": "win_ad_ATQ_Estimated_Queue_Delay{instance_type=\"active_directory\", __$labels__}"
     },
     {
-      "id": "dashboard:v1:5d23636a",
-      "object_names": [
-        "MSSQL"
-      ],
-      "template": "avg by (instance_id) (avg_over_time(sqlserver_database_io_write_latency_ms{__$labels__}[__$window__]))"
-    },
-    {
       "id": "dashboard:v1:5d3088b5",
       "object_names": [
         "Tomcat"
@@ -3086,13 +3086,6 @@
         "Active Directory"
       ],
       "template": "win_ad_DS_Notify_Queue_Size{instance_type=\"active_directory\", __$labels__}"
-    },
-    {
-      "id": "dashboard:v1:6324fbe7",
-      "object_names": [
-        "MSSQL"
-      ],
-      "template": "avg by (instance_id) (avg_over_time(sqlserver_database_io_read_latency_ms{__$labels__}[__$window__]))"
     },
     {
       "id": "dashboard:v1:633b06f1",
@@ -3602,13 +3595,6 @@
       "template": "count by (instance_id) (cpu_usage_idle{cpu!=\"cpu-total\", instance_type=\"os\", __$labels__})"
     },
     {
-      "id": "dashboard:v1:78470004",
-      "object_names": [
-        "MSSQL"
-      ],
-      "template": "avg without (database) (avg_over_time(sqlserver_database_io_read_latency_ms{__$labels__}[__$window__]))"
-    },
-    {
       "id": "dashboard:v1:784c50b0",
       "object_names": [
         "Hardware Server"
@@ -3768,13 +3754,6 @@
         "Haproxy"
       ],
       "template": "sum by (instance_id) (haproxy_req_rate{svname=\"FRONTEND\",__$labels__})"
-    },
-    {
-      "id": "dashboard:v1:7d6fd449",
-      "object_names": [
-        "MSSQL"
-      ],
-      "template": "sqlserver_waitstats_waiting_tasks_count{__$labels__}"
     },
     {
       "id": "dashboard:v1:7d8dad5a",
@@ -4011,6 +3990,13 @@
       "template": "sum(rate(docker_container_net_tx_bytes{__$labels__}[__$window__])) by (instance_id)"
     },
     {
+      "id": "dashboard:v1:859fca8c",
+      "object_names": [
+        "MSSQL"
+      ],
+      "template": "rate(sqlserver_waitstats_waiting_tasks_count{__$labels__}[__$window__])"
+    },
+    {
       "id": "dashboard:v1:85f876de",
       "object_names": [
         "Apache"
@@ -4172,6 +4158,13 @@
         "Mysql"
       ],
       "template": "rate(mysql_queries{__$labels__}[__$window__])"
+    },
+    {
+      "id": "dashboard:v1:8ab7d7ad",
+      "object_names": [
+        "MSSQL"
+      ],
+      "template": "rate(sqlserver_waitstats_signal_wait_time_ms{__$labels__}[__$window__])"
     },
     {
       "id": "dashboard:v1:8abc1975",
@@ -5106,13 +5099,6 @@
       "template": "tomcat_connector_request_count{__$labels__}"
     },
     {
-      "id": "dashboard:v1:aba2982b",
-      "object_names": [
-        "MSSQL"
-      ],
-      "template": "avg without (database) (avg_over_time(sqlserver_database_io_write_latency_ms{__$labels__}[__$window__]))"
-    },
-    {
       "id": "dashboard:v1:ad73cb81",
       "object_names": [
         "Minio"
@@ -5183,13 +5169,6 @@
         "Switch"
       ],
       "template": "min((device_optical_rx_power{__$labels__} != -2147483648) / 100) by (instance_id) or min(device_optical_rx_power{__$labels__}) by (instance_id)"
-    },
-    {
-      "id": "dashboard:v1:b073d379",
-      "object_names": [
-        "MSSQL"
-      ],
-      "template": "topk(8, sum by (database_name) (sqlserver_database_io_read_latency_ms{__$labels__}))"
     },
     {
       "id": "dashboard:v1:b0f68307",
@@ -5663,6 +5642,13 @@
       "template": "tomcat_connector_max_time{__$labels__}"
     },
     {
+      "id": "dashboard:v1:c1a17eb3",
+      "object_names": [
+        "MSSQL"
+      ],
+      "template": "topk(8, sum by (database_name) (rate(sqlserver_database_io_write_latency_ms{__$labels__}[__$window__])) / (sum by (database_name) (rate(sqlserver_database_io_writes{__$labels__}[__$window__])) > 0))"
+    },
+    {
       "id": "dashboard:v1:c1a856cc",
       "object_names": [
         "MongoDB"
@@ -5747,6 +5733,13 @@
         "Switch"
       ],
       "template": "max(device_temperature_celsius{__$labels__} != 65535) by (instance_id) or max(device_temperature_celsius{__$labels__}) by (instance_id)"
+    },
+    {
+      "id": "dashboard:v1:c3e3fbcc",
+      "object_names": [
+        "MSSQL"
+      ],
+      "template": "sum by (instance_id) (rate(sqlserver_database_io_write_latency_ms{__$labels__}[__$window__])) / (sum by (instance_id) (rate(sqlserver_database_io_writes{__$labels__}[__$window__])) > 0)"
     },
     {
       "id": "dashboard:v1:c48e0e04",
@@ -7043,6 +7036,13 @@
         "IIS"
       ],
       "template": "sum(win_iis_app_pool_was_Total_Application_Pool_Recycles{instance_type=\"iis\", instance!=\"_Total\", __$labels__})"
+    },
+    {
+      "id": "dashboard:v1:f3874d93",
+      "object_names": [
+        "MSSQL"
+      ],
+      "template": "topk(8, sum by (database_name) (rate(sqlserver_database_io_read_latency_ms{__$labels__}[__$window__])) / (sum by (database_name) (rate(sqlserver_database_io_reads{__$labels__}[__$window__])) > 0))"
     },
     {
       "id": "dashboard:v1:f3b7fb69",
