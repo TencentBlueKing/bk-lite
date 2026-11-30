@@ -13,6 +13,8 @@ DEFAULT_PORTS = [22, 80, 443, 3389]
 CONCURRENCY = 50
 MAX_PORTS = 64
 PROBE_TIMEOUT_SECONDS = 5
+# 未设置 MAX_TARGETS_PER_RUN 时的网段展开上限。/16 约 65534 个主机地址。
+DEFAULT_MAX_SCAN_TARGETS = 100_000
 
 
 class IPDiscoveryScanner:
@@ -23,7 +25,7 @@ class IPDiscoveryScanner:
         if len(self.ports) > MAX_PORTS:
             raise ValueError(f"port count exceeds {MAX_PORTS}")
         self.subnets = self._normalize_json_list(kwargs.get("subnets") or [])
-        self.max_targets = int(os.getenv("MAX_TARGETS_PER_RUN", "10000"))
+        self.max_targets = int(os.getenv("MAX_TARGETS_PER_RUN", str(DEFAULT_MAX_SCAN_TARGETS)))
         if self.max_targets <= 0:
             raise ValueError("MAX_TARGETS_PER_RUN must be greater than zero")
         self.concurrency = CONCURRENCY

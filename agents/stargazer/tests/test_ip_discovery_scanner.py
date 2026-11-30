@@ -69,6 +69,22 @@ class TestScanner:
                 }
             )
 
+    def test_默认上限覆盖十六位子网且不截断(self, monkeypatch):
+        monkeypatch.delenv("MAX_TARGETS_PER_RUN", raising=False)
+
+        scanner = IPDiscoveryScanner(
+            {
+                "model_id": "ip",
+                "scan_method": "icmp",
+                "subnets": [{"subnet_uuid": SUBNET_UUID, "cidr": "10.0.0.0/16"}],
+            }
+        )
+
+        assert scanner.max_targets == 100_000
+        assert len(scanner.targets) == 65534
+        assert scanner.targets[0]["ip"] == "10.0.0.1"
+        assert scanner.targets[-1]["ip"] == "10.0.255.254"
+
     def test_tcp_任一端口通即判活(self):
         scanner = IPDiscoveryScanner(
             {
