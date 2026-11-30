@@ -86,7 +86,7 @@ export default function ConnectionsPane({
         <div className="grid grid-cols-1 gap-4 min-[1100px]:grid-cols-12">
           <div className={NGINX_SPAN.half} data-nginx-width="1/2">
             <NginxChartCard
-              title="连接接受与处理速率"
+              title="连接接受与处理"
               hint={NGINX_HINTS.acceptHandled}
               unit="次/秒"
               items={[

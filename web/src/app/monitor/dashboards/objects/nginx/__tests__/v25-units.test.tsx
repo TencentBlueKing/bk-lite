@@ -1,7 +1,7 @@
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { formatRateChange, stripCountUnit } from '../layered/format';
+import { stripCountUnit } from '../layered/format';
 import { NGINX_HINTS } from '../layered/hints';
 import { buildNginxDashboard, type RangeSeries } from '../layered/model';
 import ConnectionsPane from '../layered/connections-pane';
@@ -84,12 +84,7 @@ const faceText = (node: Element | null | undefined) => {
 };
 
 describe('nginx rate change copy', () => {
-  it('hides a zero or rounded-zero change and keeps a real rise or drop', () => {
-    expect(formatRateChange(1, 1)).toBe('');
-    expect(formatRateChange(100.04, 100.02)).toBe('');
-    expect(formatRateChange(0.13, 0)).toBe('');
-    expect(formatRateChange(1.2, 1)).toBe('升 20.0%');
-    expect(formatRateChange(0.8, 1)).toBe('降 20.0%');
+  it('does not write a rise or drop on the focus cards', () => {
     expect(stripCountUnit('3 个')).toBe('3');
     expect(stripCountUnit('5 次')).toBe('5');
     expect(stripCountUnit('0.3 次/秒')).toBe('0.3 次/秒');
@@ -106,8 +101,30 @@ describe('nginx rate change copy', () => {
       { time: now - 60, value: 1 },
       { time: now, value: 1.2 }
     ]);
-    expect(moved.board.focusRequestSub).toContain('升');
-    expect(moved.board.focusRequestSub).not.toContain('0.0%');
+    expect(moved.board.focusRequestSub).toBe('');
+    expect(moved.board.requestFigure).toBe('1.2');
+    const view = render(
+      <OverviewPane
+        model={moved}
+        phases={readyPhases()}
+        alertPhase="ready"
+        emptyText="暂无数据"
+        alertCount={0}
+        alertEvents={[]}
+        nodeId=""
+        ip=""
+        onOpenAlerts={() => undefined}
+        onFocusAlert={() => undefined}
+        onOpen={() => undefined}
+        onRetry={() => undefined}
+        onRetryFailed={() => undefined}
+        onRetryAlerts={() => undefined}
+      />
+    );
+    const focus = view.container.querySelector('[data-nginx-pane="overview"] [data-nginx-focus-row]');
+    expect(focus?.textContent).not.toMatch(/升|降/);
+    expect(focus?.querySelector('[data-nginx-focus="请求速率"] [data-nginx-sub]')).toBeNull();
+    expect(focus?.querySelector('[data-nginx-focus="丢弃连接速率"]')?.textContent).not.toContain('完成率');
   });
 });
 
@@ -149,11 +166,13 @@ describe('nginx card face units', () => {
       expect(faceText(overview.container.querySelector(`[data-nginx-tile="${label}"]`))).not.toMatch(/次|个/);
     });
 
-    const requestFocus = overview.container.querySelector('[data-nginx-focus="请求速率变化"]');
-    expect(requestFocus?.querySelector('[data-nginx-focus-title]')?.textContent).toContain('次/秒');
-    expect(requestFocus?.textContent).not.toMatch(/升 0\.0%|降 0\.0%/);
+    const requestFocus = overview.container.querySelector('[data-nginx-focus="请求速率"]');
+    expect(requestFocus?.querySelector('[data-nginx-focus-title]')?.textContent).toContain('请求速率');
+    expect(requestFocus?.querySelector('[data-nginx-unit]')).toBeNull();
+    expect(requestFocus?.textContent).not.toMatch(/升|降/);
     expect(requestFocus?.querySelector('[data-nginx-sub]')).toBeNull();
-    expect(overview.container.querySelector('[data-nginx-focus="丢弃连接速率"] [data-nginx-focus-title]')?.textContent).toContain('次/秒');
+    expect(requestFocus?.hasAttribute('data-nginx-axis-numbers')).toBe(false);
+    expect(overview.container.querySelector('[data-nginx-focus="丢弃连接速率"] [data-nginx-focus-title]')?.textContent).not.toContain('次/秒');
     expect(overview.container.querySelector('[data-nginx-focus="丢弃连接速率"]')?.textContent).not.toContain('完成率');
     const thirdTitle = overview.container.querySelector('[data-nginx-focus="站点与上游异常"] [data-nginx-focus-title]');
     expect(thirdTitle?.textContent).not.toMatch(/\(次\)|\(个\)/);
@@ -176,10 +195,12 @@ describe('nginx card face units', () => {
     });
     expect(connections.container.querySelector('[data-nginx-pie="连接构成"]')?.textContent).not.toMatch(/次|个/);
 
-    const accept = connections.container.querySelector('[data-nginx-chart="连接接受与处理速率"]');
-    expect(accept?.querySelector('[data-nginx-unit]')?.textContent).toBe('(次/秒)');
+    const accept = connections.container.querySelector('[data-nginx-chart="连接接受与处理"]');
+    expect(accept?.querySelector('[data-nginx-unit]')).toBeNull();
     expect(accept?.textContent).not.toContain('连接/秒');
     expect(accept?.querySelector('[data-nginx-legend-reading]')?.textContent).toContain('次/秒');
+    expect(accept?.hasAttribute('data-nginx-axis-numbers')).toBe(false);
+    expect(NGINX_HINTS.acceptHandled.body).toBe('新接受的连接与处理完成的连接。两条线重合，表示连接均已处理。');
     expect(connections.container.textContent).not.toContain('连接/秒');
 
     const sites = render(
@@ -198,8 +219,10 @@ describe('nginx card face units', () => {
     pieLegend.forEach((reading) => {
       expect(reading).not.toMatch(/次|个/);
     });
-    expect(sites.container.querySelector('[data-nginx-chart="请求速率"] [data-nginx-unit]')?.textContent).toBe('(次/秒)');
-    expect(sites.container.querySelector('[data-nginx-chart="入站与出站流量"] [data-nginx-unit]')).toBeTruthy();
+    expect(sites.container.querySelector('[data-nginx-chart="请求速率"] [data-nginx-unit]')).toBeNull();
+    expect(sites.container.querySelector('[data-nginx-chart="请求速率"] [data-nginx-legend-reading]')?.textContent).toContain('次/秒');
+    expect(sites.container.querySelector('[data-nginx-chart="入站与出站流量"] [data-nginx-unit]')).toBeNull();
+    expect(sites.container.querySelector('[data-nginx-chart="平均处理时间趋势"] [data-nginx-unit]')).toBeNull();
     expect(sites.container.textContent).not.toContain('连接/秒');
   });
 });

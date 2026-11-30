@@ -131,7 +131,7 @@ describe('nginx v2.3 connection lines and focus jumps', () => {
     const connections = render(
       <ConnectionsPane model={model} phases={readyPhases()} emptyText="暂无数据" onRetry={() => undefined} onRetryFailed={() => undefined} />
     );
-    ['读取、写入与等待', '连接接受与处理速率', '丢弃连接速率'].forEach((title) => {
+    ['读取、写入与等待', '连接接受与处理', '丢弃连接速率'].forEach((title) => {
       const card = connections.container.querySelector(`[data-nginx-chart="${title}"]`);
       expect(card?.getAttribute('data-nginx-line-skin')).toBe('shared');
       expect(card?.getAttribute('data-nginx-line-area')).toBe(String(NGINX_LINE_AREA));
@@ -170,7 +170,7 @@ describe('nginx v2.3 connection lines and focus jumps', () => {
         onRetryAlerts={() => undefined}
       />
     );
-    expect(jumpLabels(stub.container, '请求速率变化')).toEqual(['查看趋势']);
+    expect(jumpLabels(stub.container, '请求速率')).toEqual(['查看趋势']);
     expect(jumpLabels(stub.container, '丢弃连接速率')).toEqual(['查看连接']);
     expect(jumpLabels(stub.container, '连接结构')).toEqual(['查看连接']);
     expect(stub.container.textContent).not.toContain('请求是否骤变');

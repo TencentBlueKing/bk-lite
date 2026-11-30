@@ -3,14 +3,32 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Switch } from 'antd';
 import { ProSection } from '../../host/layered/section-title';
-import { durationUnitLabel, formatBytes, formatCount, formatDuration, formatPerSecond, formatPlain } from './format';
+import {
+  byteAmountLabel,
+  columnByteScale,
+  columnPeak,
+  durationUnitLabel,
+  formatCount,
+  formatDuration,
+  formatDurationValue,
+  formatPerSecond,
+  formatTableNumber,
+  pickDurationUnit
+} from './format';
 import { NGINX_HINTS } from './hints';
 import { NGINX_SPAN, NginxChartCard, NginxRetryBanner } from './nginx-card';
 import { NginxCompositionCard } from './nginx-composition';
 import { NginxHint } from './nginx-hint';
+import {
+  NginxMetricTable,
+  nginxTableColumn,
+  nginxTableRow,
+  readNginxColumnSort,
+  sortNginxRows,
+  type NginxColumnSort
+} from './nginx-metric-table';
 import type { NginxDashboardModel, NginxSeriesItem, UpstreamGroupRow, UpstreamMemberRow } from './model';
 import { NGINX_CARD_QUERIES, phaseOf, type NginxQueryPhase } from './query-phase';
-import { ProMetricTable, type ProMetricColumn, type ProMetricRow } from '../../../shared/widgets/pro-metric-table';
 
 const STATUS_COLORS: Record<string, string> = {
   '1xx': '#8c8c8c',
@@ -26,29 +44,20 @@ const topSeries = (items: readonly NginxSeriesItem[]) => [...items]
   .sort((left, right) => (right.points[right.points.length - 1]?.value ?? 0) - (left.points[left.points.length - 1]?.value ?? 0))
   .slice(0, 5);
 
-const textOf = (value: number | null | undefined, text: string) => (value == null ? '--' : text);
-
 const memberState = (member: UpstreamMemberRow) => {
   if (member.down === 1) return { label: '已下线', className: 'bg-[color-mix(in_srgb,var(--color-fail)_14%,transparent)] text-[var(--color-fail)]' };
   if (member.backup === 1) return { label: '备份', className: 'bg-[var(--color-fill-2)] text-[var(--color-text-3)]' };
   return { label: '在线', className: 'bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)] text-[var(--color-success)]' };
 };
 
-const columns: ProMetricColumn[] = [
-  { key: 'status', label: '状态', align: 'left' },
-  { key: 'address', label: '地址', align: 'left', minWidth: 160 },
-  { key: 'weight', label: '权重', align: 'right' },
-  { key: 'rate', label: '请求速率', align: 'right' },
-  { key: 'window', label: '窗口请求数', align: 'right' },
-  { key: '4xx', label: '4xx', align: 'right' },
-  { key: '5xx', label: '5xx', align: 'right' },
-  { key: 'in', label: '入站', align: 'right' },
-  { key: 'out', label: '出站', align: 'right' },
-  { key: 'request', label: '请求处理时间', align: 'right' },
-  { key: 'response', label: '响应时间', align: 'right' },
-  { key: 'maxFails', label: '最大失败次数', align: 'right' },
-  { key: 'failTimeout', label: '失败暂停时长', align: 'right' }
-];
+const stateTag = (label: string) => {
+  const className = label === '已下线'
+    ? 'bg-[color-mix(in_srgb,var(--color-fail)_14%,transparent)] text-[var(--color-fail)]'
+    : label === '备份'
+      ? 'bg-[var(--color-fill-2)] text-[var(--color-text-3)]'
+      : 'bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)] text-[var(--color-success)]';
+  return <span className={`inline-flex rounded-full px-2 py-0.5 text-[12px] ${className}`}>{label}</span>;
+};
 
 export default function UpstreamPane({
   model,
@@ -64,8 +73,8 @@ export default function UpstreamPane({
   onRetryFailed: () => void;
 }) {
   const [downOnly, setDownOnly] = useState(false);
-  const [sortKey, setSortKey] = useState<string | null>(null);
-  const [sortDesc, setSortDesc] = useState(true);
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<NginxColumnSort>({ key: 'rate', order: 'descend' });
   const board = model.board;
   const trendPhase = phaseOf(NGINX_CARD_QUERIES.upstreamTrend, phases);
   const statusPhase = phaseOf(NGINX_CARD_QUERIES.upstreamStatus, phases);
@@ -73,8 +82,9 @@ export default function UpstreamPane({
   const tablePhase = phaseOf(NGINX_CARD_QUERIES.upstreamTable, phases);
   const failures = [trendPhase, timePhase, timePhase, statusPhase, statusPhase, tablePhase]
     .filter((item) => item === 'error').length;
-  const timeText = (value: number | null) => textOf(value, formatDuration(value ?? 0, model.upstreamTimeUnit));
-  const memberMetric = (member: UpstreamMemberRow, key: string) => {
+  const memberMetric = (member: UpstreamMemberRow, key: string): number | string | null => {
+    if (key === 'status') return memberState(member).label;
+    if (key === 'address') return member.addressLabel || member.address;
     if (key === 'weight') return member.weight;
     if (key === 'rate') return member.requestRate;
     if (key === 'window') return member.windowRequests ?? null;
@@ -88,113 +98,125 @@ export default function UpstreamPane({
     if (key === 'failTimeout') return member.failTimeout;
     return null;
   };
-  const groupMetric = (group: UpstreamGroupRow, key: string) => {
+  const groupMetric = (group: UpstreamGroupRow, key: string): number | string | null => {
+    if (key === 'address' || key === 'status') return group.upstream;
     if (key === 'rate') return group.requestRate;
     if (key === 'window') return group.windowRequests ?? null;
     if (key === '4xx') return group.windowCodes?.['4xx'] ?? null;
     if (key === '5xx') return group.windowCodes?.['5xx'] ?? null;
     return null;
   };
+  const term = query.trim().toLowerCase();
   const groups = useMemo(() => {
     const visible = model.upstreamGroups
-      .map((group) => ({
-        ...group,
-        members: downOnly ? group.members.filter((member) => member.down === 1) : group.members
-      }))
-      .filter((group) => !downOnly || group.members.length > 0);
-    const compare = (left: number | null, right: number | null) => {
-      const delta = (right ?? Number.NEGATIVE_INFINITY) - (left ?? Number.NEGATIVE_INFINITY);
-      return sortDesc ? delta : -delta;
-    };
-    return [...visible]
-      .sort((left, right) => {
-        if (!sortKey || groupMetric(left, sortKey) == null && groupMetric(right, sortKey) == null) {
-          return left.upstream.localeCompare(right.upstream, 'zh');
-        }
-        return compare(groupMetric(left, sortKey), groupMetric(right, sortKey))
-          || left.upstream.localeCompare(right.upstream, 'zh');
+      .map((group) => {
+        const members = (downOnly ? group.members.filter((member) => member.down === 1) : group.members)
+          .filter((member) => {
+            if (!term) return true;
+            const address = (member.addressLabel || member.address).toLowerCase();
+            return group.upstream.toLowerCase().includes(term) || address.includes(term);
+          });
+        if (downOnly && members.length === 0) return null;
+        if (term && !group.upstream.toLowerCase().includes(term) && members.length === 0) return null;
+        return { ...group, members };
       })
+      .filter((group): group is UpstreamGroupRow => group != null);
+    return sortNginxRows(visible, sort, (group) => groupMetric(group, sort.key))
       .map((group) => ({
         ...group,
-        members: sortKey ? [...group.members].sort((left, right) => (
-          compare(memberMetric(left, sortKey), memberMetric(right, sortKey))
-        )) : group.members
+        members: sortNginxRows(group.members, sort, (member) => memberMetric(member, sort.key))
       }));
-  }, [downOnly, model.upstreamGroups, sortDesc, sortKey]);
-  const chooseSort = (key: string) => {
-    if (sortKey === key) setSortDesc((value) => !value);
-    else {
-      setSortKey(key);
-      setSortDesc(true);
-    }
-  };
-  const memberCsv = (member: UpstreamMemberRow) => {
-    const state = memberState(member);
-    const address = member.addressLabel || member.address;
-    return [
-      state.label,
-      address,
-      textOf(member.weight, formatPlain(member.weight ?? 0)),
-      textOf(member.requestRate, formatPerSecond(member.requestRate ?? 0, '次')),
-      textOf(member.windowRequests ?? null, formatCount(member.windowRequests ?? 0, '次')),
-      textOf(member.windowCodes?.['4xx'] ?? null, formatCount(member.windowCodes?.['4xx'] ?? 0, '次')),
-      textOf(member.windowCodes?.['5xx'] ?? null, formatCount(member.windowCodes?.['5xx'] ?? 0, '次')),
-      textOf(member.windowBytesIn ?? null, formatBytes(member.windowBytesIn ?? 0)),
-      textOf(member.windowBytesOut ?? null, formatBytes(member.windowBytesOut ?? 0)),
-      timeText(member.requestMs),
-      timeText(member.responseMs),
-      textOf(member.maxFails, formatPlain(member.maxFails ?? 0, '次')),
-      textOf(member.failTimeout, formatPlain(member.failTimeout ?? 0, '秒'))
-    ];
-  };
-  const groupCsv = (group: UpstreamGroupRow) => [
-    '',
-    `${group.upstream} ${group.members.length} 个成员`,
-    '',
-    textOf(group.requestRate, formatPerSecond(group.requestRate ?? 0, '次')),
-    textOf(group.windowRequests ?? null, formatCount(group.windowRequests ?? 0, '次')),
-    textOf(group.windowCodes?.['4xx'] ?? null, formatCount(group.windowCodes?.['4xx'] ?? 0, '次')),
-    textOf(group.windowCodes?.['5xx'] ?? null, formatCount(group.windowCodes?.['5xx'] ?? 0, '次')),
-    '',
-    '',
-    '',
-    '',
-    '',
-    ''
-  ];
-  const renderCells = (csv: readonly string[], addressTitle?: string): ReactNode[] => csv.map((value, index) => {
-    if (index === 0 && value) {
-      const className = value === '已下线'
-        ? 'bg-[color-mix(in_srgb,var(--color-fail)_14%,transparent)] text-[var(--color-fail)]'
-        : value === '备份'
-          ? 'bg-[var(--color-fill-2)] text-[var(--color-text-3)]'
-          : 'bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)] text-[var(--color-success)]';
-      return <span key={value} className={`inline-flex rounded-full px-2 py-0.5 text-[12px] ${className}`}>{value}</span>;
-    }
-    if (index === 1) {
-      return <span key={value} className="block max-w-[220px] truncate" title={addressTitle || value}>{value}</span>;
-    }
-    return value;
+  }, [downOnly, model.upstreamGroups, sort, term]);
+  const members = groups.flatMap((group) => group.members);
+  const requestTime = pickDurationUnit(columnPeak(members.map((member) => member.requestMs)));
+  const responseTime = pickDurationUnit(columnPeak(members.map((member) => member.responseMs)));
+  const inbound = columnByteScale(members.map((member) => member.windowBytesIn));
+  const outbound = columnByteScale(members.map((member) => member.windowBytesOut));
+  const durationText = (value: number | null, unit: ReturnType<typeof pickDurationUnit>) => (
+    value == null ? '--' : formatDurationValue(value, unit)
+  );
+  const memberLabels = (member: UpstreamMemberRow) => ({
+    status: memberState(member).label,
+    address: member.addressLabel || member.address,
+    weight: formatTableNumber(member.weight),
+    rate: formatTableNumber(member.requestRate),
+    window: formatTableNumber(member.windowRequests),
+    '4xx': formatTableNumber(member.windowCodes?.['4xx']),
+    '5xx': formatTableNumber(member.windowCodes?.['5xx']),
+    in: formatTableNumber(member.windowBytesIn, inbound.div),
+    out: formatTableNumber(member.windowBytesOut, outbound.div),
+    request: durationText(member.requestMs, requestTime),
+    response: durationText(member.responseMs, responseTime),
+    maxFails: formatTableNumber(member.maxFails),
+    failTimeout: formatTableNumber(member.failTimeout)
   });
-  const tableRows: ProMetricRow[] = groups.flatMap((group) => {
-    const summary = groupCsv(group);
-    const head: ProMetricRow = {
-      key: `group:${group.upstream}`,
-      variant: 'group',
-      csv: summary,
-      cells: renderCells(summary, group.upstream)
-    };
-    const members = group.members.map((member) => {
-      const csv = memberCsv(member);
-      const address = member.addressLabel || member.address;
-      return {
-        key: `${member.upstream}|${address}`,
-        csv,
-        cells: renderCells(csv, address)
-      };
+  const tableRows = groups.flatMap((group) => {
+    const head = nginxTableRow(`group:${group.upstream}`, {
+      status: '',
+      address: group.upstream,
+      weight: '',
+      rate: formatTableNumber(group.requestRate),
+      window: formatTableNumber(group.windowRequests),
+      '4xx': formatTableNumber(group.windowCodes?.['4xx']),
+      '5xx': formatTableNumber(group.windowCodes?.['5xx']),
+      in: '',
+      out: '',
+      request: '',
+      response: '',
+      maxFails: '',
+      failTimeout: ''
     });
-    return [head, ...members];
+    const body = group.members.map((member) => {
+      const address = member.addressLabel || member.address;
+      return nginxTableRow(`${member.upstream}|${address}`, memberLabels(member));
+    });
+    return [head, ...body];
   });
+  const columns = [
+    nginxTableColumn({
+      key: 'status',
+      title: '状态',
+      align: 'left',
+      sort,
+      render: (row) => (row.labels.status ? stateTag(row.labels.status) : '')
+    }),
+    nginxTableColumn({
+      key: 'address',
+      title: '地址',
+      align: 'left',
+      sort,
+      minWidth: 160,
+      render: (row) => (
+        <span
+          className={`block max-w-[220px] truncate ${row.key.startsWith('group:') ? 'font-semibold' : ''}`}
+          title={row.labels.address}
+        >
+          {row.labels.address}
+        </span>
+      )
+    }),
+    nginxTableColumn({ key: 'weight', title: '权重', align: 'right', sort }),
+    nginxTableColumn({ key: 'rate', title: '请求速率 (次/秒)', align: 'right', sort }),
+    nginxTableColumn({ key: 'window', title: '窗口请求数', align: 'right', sort }),
+    nginxTableColumn({ key: '4xx', title: '4xx', align: 'right', sort }),
+    nginxTableColumn({ key: '5xx', title: '5xx', align: 'right', sort }),
+    nginxTableColumn({ key: 'in', title: `入站 (${byteAmountLabel(inbound.suffix)})`, align: 'right', sort }),
+    nginxTableColumn({ key: 'out', title: `出站 (${byteAmountLabel(outbound.suffix)})`, align: 'right', sort }),
+    nginxTableColumn({ key: 'request', title: `请求处理时间 (${durationUnitLabel(requestTime)})`, align: 'right', sort }),
+    nginxTableColumn({ key: 'response', title: `响应时间 (${durationUnitLabel(responseTime)})`, align: 'right', sort }),
+    nginxTableColumn({ key: 'maxFails', title: '最大失败次数', align: 'right', sort }),
+    nginxTableColumn({ key: 'failTimeout', title: '失败暂停时长 (秒)', align: 'right', sort })
+  ];
+  const tableEmpty: ReactNode = tablePhase === 'error' ? (
+    <div className="flex flex-col items-center justify-center gap-2 text-[14px] text-[var(--color-text-3)]">
+      加载失败
+      <button type="button" className="text-[var(--color-primary)]" onClick={() => onRetry(NGINX_CARD_QUERIES.upstreamTable)}>重试</button>
+    </div>
+  ) : (
+    <div className="text-[14px] text-[var(--color-text-3)]">
+      {term && model.upstreamGroups.length ? '没有匹配的记录' : emptyText}
+    </div>
+  );
   const statusBlocked = board.up5xx === '暂无数据';
   const statusParts = STATUS_ORDER.map((code) => ({
     id: code,
@@ -281,30 +303,29 @@ export default function UpstreamPane({
           </div>
         </div>
       </ProSection>
-      <ProSection id="nginx-upstream-members-section" title="上游成员">
-      <ProMetricTable
-        id="nginx-upstream-table"
-        title="上游"
-        hint={<NginxHint copy={NGINX_HINTS.upstream} />}
-        extra={model.upstreamDownOnly ? (
-          <label className="inline-flex items-center gap-2 text-[13px] text-[var(--color-text-1)]">
-            仅看已下线
-            <Switch size="small" checked={downOnly} onChange={setDownOnly} />
-          </label>
-        ) : null}
-        objectName="nginx"
-        tabName="上游"
-        tableName="上游"
-        columns={columns}
-        rows={tablePhase === 'ready' ? tableRows : []}
-        heightClass="h-[360px]"
-        onSort={chooseSort}
-        empty={tablePhase !== 'ready' ? (
-          <NginxChartCard title="" items={[]} floor={1} formatReading={() => ''} phase={tablePhase} emptyText={emptyText} onRetry={() => onRetry(NGINX_CARD_QUERIES.upstreamTable)} height={300} />
-        ) : tableRows.length ? undefined : (
-          <div className="flex flex-1 items-center justify-center text-[14px] text-[var(--color-text-3)]">{emptyText}</div>
-        )}
-      />
+      <ProSection id="nginx-upstream-members-section" title="上游成员" hint={<NginxHint copy={NGINX_HINTS.upstream} />}>
+        <div id="nginx-upstream-table">
+          <NginxMetricTable
+            name="上游"
+            searchPlaceholder="搜索上游"
+            query={query}
+            onQuery={setQuery}
+            columns={columns}
+            rows={tablePhase === 'ready' ? tableRows : []}
+            loading={tablePhase === 'loading'}
+            empty={tableEmpty}
+            exportSlug="上游-上游"
+            extra={model.upstreamDownOnly ? (
+              <label className="inline-flex items-center gap-2 text-[13px] text-[var(--color-text-1)]">
+                仅看已下线
+                <Switch size="small" checked={downOnly} onChange={setDownOnly} />
+              </label>
+            ) : null}
+            onSort={(_pagination, _filters, sorter) => {
+              setSort(readNginxColumnSort(sorter) ?? { key: 'rate', order: 'descend' });
+            }}
+          />
+        </div>
       </ProSection>
     </div>
   );

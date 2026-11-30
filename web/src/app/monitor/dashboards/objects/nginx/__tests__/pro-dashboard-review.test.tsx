@@ -276,11 +276,13 @@ describe('site table processing time', () => {
         onRetryFailed={() => undefined}
       />
     );
-    const detailRow = view.container.querySelector('[data-row-key="www"]');
+    const table = view.container.querySelector('[data-nginx-table="站点"]');
+    const detailRow = table?.querySelector('[data-row-key="www"]');
     return {
       model,
+      head: table?.querySelector('thead')?.textContent ?? '',
       detail: detailRow?.textContent ?? '',
-      total: view.container.querySelector('[data-row-key="total"]')?.textContent ?? ''
+      total: table?.querySelector('[data-row-key="total"]')?.textContent ?? ''
     };
   };
 
@@ -288,20 +290,25 @@ describe('site table processing time', () => {
     const mixed = timeCells(200, 1500);
     expect(mixed.model.zoneTimeUnit).toBe('ms');
     expect(mixed.model.requestTimeUnit).toBe('s');
-    expect(mixed.detail).toContain('0.2 秒');
-    expect(mixed.detail).not.toContain('ms');
-    expect(mixed.total).toContain('1.5 秒');
-    expect(mixed.total).not.toContain('ms');
+    expect(mixed.head).toContain('平均处理时间 (秒)');
+    expect(mixed.detail).toContain('0.2');
+    expect(mixed.detail).not.toMatch(/秒|毫秒|ms/);
+    expect(mixed.total).toContain('1.5');
+    expect(mixed.total).not.toMatch(/秒|毫秒|ms/);
 
     cleanup();
     const flipped = timeCells(1500, 200);
-    expect(flipped.detail).toContain('1.5 秒');
-    expect(flipped.total).toContain('0.2 秒');
-    expect(flipped.total).not.toContain('ms');
+    expect(flipped.head).toContain('平均处理时间 (秒)');
+    expect(flipped.detail).toContain('1.5');
+    expect(flipped.total).toContain('0.2');
+    expect(flipped.total).not.toMatch(/秒|毫秒|ms/);
 
     cleanup();
     const small = timeCells(200, 400);
-    expect(small.detail).toContain('200 毫秒');
-    expect(small.total).toContain('400 毫秒');
+    expect(small.head).toContain('平均处理时间 (毫秒)');
+    expect(small.detail).toContain('200');
+    expect(small.detail).not.toContain('毫秒');
+    expect(small.total).toContain('400');
+    expect(small.total).not.toContain('毫秒');
   });
 });

@@ -84,7 +84,7 @@ describe('nginx chart cards fill declared spans', () => {
     expectSpanCardsFill(view, 4);
     expect(view.container.querySelector('[data-nginx-pie="连接构成"]')?.closest('[data-nginx-width="1/4"]')).toBeTruthy();
     expect(view.container.querySelector('[data-nginx-chart="读取、写入与等待"]')?.closest('[data-nginx-width="3/4"]')).toBeTruthy();
-    expect(view.container.querySelector('[data-nginx-chart="连接接受与处理速率"]')?.closest('[data-nginx-width="1/2"]')).toBeTruthy();
+    expect(view.container.querySelector('[data-nginx-chart="连接接受与处理"]')?.closest('[data-nginx-width="1/2"]')).toBeTruthy();
     expect(view.container.querySelector('[data-nginx-chart="丢弃连接速率"]')?.closest('[data-nginx-width="1/2"]')).toBeTruthy();
   });
 
