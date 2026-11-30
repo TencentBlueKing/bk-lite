@@ -3861,13 +3861,6 @@
       "template": "topk(5, sum by (pod) (prometheus_remote_write_container_memory_working_set_bytes{instance_type=\"k8s\",__$labels__}))"
     },
     {
-      "id": "dashboard:v1:80e28994",
-      "object_names": [
-        "MSSQL"
-      ],
-      "template": "sqlserver_performance_value{counter=\"Page life expectancy\", __$labels__}"
-    },
-    {
       "id": "dashboard:v1:80f550dc",
       "object_names": [
         "Redis"
@@ -5570,6 +5563,13 @@
         "IIS"
       ],
       "template": "sum(win_iis_w3wp_Active_Requests{instance_type=\"iis\", instance!=\"_Total\", __$labels__})"
+    },
+    {
+      "id": "dashboard:v1:bcd880bf",
+      "object_names": [
+        "MSSQL"
+      ],
+      "template": "sqlserver_performance_value{counter=\"Page life expectancy\", object=~\".*Buffer Manager\", __$labels__}"
     },
     {
       "id": "dashboard:v1:bd2bc914",

@@ -162,13 +162,6 @@
         "type": "min",
         "value": 10
       },
-      "filter": [
-        {
-          "name": "object",
-          "method": "=~",
-          "value": ".*Buffer Manager"
-        }
-      ],
       "threshold": [
         {
           "level": "critical",
