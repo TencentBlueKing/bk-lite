@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { IndexViewItem, MetricItem } from '@/app/monitor/types';
+import type { ChartData, IndexViewItem, MetricItem } from '@/app/monitor/types';
 import { elevateSiteMetricSlotLimitToHardCap } from '@/app/monitor/utils/metricRequestSlot';
 import {
   isDiscardedQueryError,
@@ -17,7 +17,7 @@ import {
 import { metricFavoriteKey } from './metricFavorites';
 
 export interface FilteredChartPayload {
-  viewData: MetricItem['viewData'];
+  viewData: ChartData[];
   displayUnit?: string;
   seriesBudget?: MetricItem['seriesBudget'];
 }

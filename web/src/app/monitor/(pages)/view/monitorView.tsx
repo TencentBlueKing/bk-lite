@@ -14,6 +14,7 @@ import {
   MetricItem,
   IndexViewItem,
   GapInterval,
+  ChartDataItem,
 } from '@/app/monitor/types';
 import { ViewModalProps } from '@/app/monitor/types/view';
 import { SearchParams } from '@/app/monitor/types/search';
@@ -1120,7 +1121,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
       ));
       const body = response as {
         data?: {
-          result?: unknown;
+          result?: ChartDataItem[];
           unit?: string;
           series_budget?: MetricItem['seriesBudget'];
           gaps?: GapInterval[];
