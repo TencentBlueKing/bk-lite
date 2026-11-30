@@ -248,6 +248,11 @@ export interface BulkInstallAttempt {
   attempt_count: number;
 }
 
+export interface BulkInstallDownload {
+  filename: string;
+  url: string;
+}
+
 export interface BulkInstallBatch {
   batch_id: number;
   status: string;
@@ -256,7 +261,13 @@ export interface BulkInstallBatch {
   failure_count: number;
   expires_at: string;
   command: string;
+  download?: BulkInstallDownload | null;
   items: BulkInstallAttempt[];
+}
+
+export interface BulkInstallCopyResult {
+  command: string;
+  download?: BulkInstallDownload | null;
 }
 
 export interface CreateBulkInstallParams {
