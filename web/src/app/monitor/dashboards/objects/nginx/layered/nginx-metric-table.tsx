@@ -7,23 +7,6 @@ import type { EntityTableRow } from '../../host/entity-series';
 import LayeredEntityTable, { type LayeredColumn } from '../../host/layered/entity-table';
 import TableCsvExportButton from '../../host/layered/table-csv-export';
 
-/** jsdom 没有 matchMedia。antd 表格挂载时会注册断点，缺了它整表抛错。浏览器里已有实现，这里不覆盖。 */
-if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
-  Object.defineProperty(window, 'matchMedia', {
-    writable: true,
-    value: (query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addListener: () => undefined,
-      removeListener: () => undefined,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-      dispatchEvent: () => false
-    })
-  });
-}
-
 const { Search } = Input;
 
 export interface NginxColumnSort {
@@ -48,6 +31,15 @@ export const readNginxColumnSort = (
 const asNumber = (value: number | string | null | undefined) => (
   typeof value === 'number' && Number.isFinite(value) ? value : null
 );
+
+/** 表头按字宽留出最小列宽，窄容器改横向滚动，不把表头裁成省略号。 */
+export const nginxHeaderMinWidth = (title: string) => {
+  let width = 48;
+  for (const char of title) {
+    width += char.charCodeAt(0) > 255 ? 14 : 8;
+  }
+  return width;
+};
 
 /** 缺数当最小，降序时沉底。相等保持原顺序。 */
 export const sortNginxRows = <T,>(
@@ -97,7 +89,7 @@ export const nginxTableColumn = ({
   key,
   title,
   align,
-  minWidth,
+  minWidth: Math.max(minWidth ?? 0, nginxHeaderMinWidth(title)),
   ellipsis: align === 'left',
   sortOrder: sort?.key === key ? sort.order : null,
   sorter: () => 0,
@@ -143,7 +135,12 @@ export function NginxMetricTable({
   onSort: TableProps<EntityTableRow>['onChange'];
 }) {
   return (
-    <div data-nginx-table={name} data-export-slug={exportSlug}>
+    <div
+      className="[&_.ant-table-thead_th]:!whitespace-nowrap [&_tr.nginx-total-row>td]:!border-t [&_tr.nginx-total-row>td]:!border-t-[var(--color-border)] [&_tr.nginx-total-row>td]:!bg-[var(--color-fill-2)] [&_tr.nginx-total-row>td]:!font-semibold [&_tr.nginx-group-row>td]:!bg-[var(--color-fill-1)]"
+      data-nginx-table={name}
+      data-nginx-header="nowrap"
+      data-export-slug={exportSlug}
+    >
       <LayeredEntityTable
         rows={rows}
         columns={columns}
@@ -153,6 +150,9 @@ export function NginxMetricTable({
         onSelect={() => undefined}
         onChange={onSort}
         emptyText={empty}
+        rowMark={(row) => (
+          row.key === 'total' ? 'nginx-total-row' : row.key.startsWith('group:') ? 'nginx-group-row' : ''
+        )}
         toolbar={(
           <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
             <Search

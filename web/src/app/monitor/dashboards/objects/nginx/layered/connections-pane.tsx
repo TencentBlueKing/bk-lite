@@ -66,6 +66,8 @@ export default function ConnectionsPane({
             <NginxChartCard
               title="读取、写入与等待"
               hint={NGINX_HINTS.stateCounts}
+              hideSingleLegend
+              unfoldLegend
               unit="个"
               items={[
                 { id: 'reading', label: '读取', color: NGINX_LINE.reading, points: pointsOf('reading'), reading: '' },
@@ -88,6 +90,8 @@ export default function ConnectionsPane({
             <NginxChartCard
               title="连接接受与处理"
               hint={NGINX_HINTS.acceptHandled}
+              hideSingleLegend
+              unfoldLegend
               unit="次/秒"
               items={[
                 { id: 'accepts', label: '接受速率', color: NGINX_LINE.accept, points: model.acceptPoints, reading: '' },
@@ -105,6 +109,7 @@ export default function ConnectionsPane({
               anchor="nginx-dropped"
               title="丢弃连接速率"
               hint={NGINX_HINTS.dropped}
+              hideSingleLegend
               unit="次/秒"
               items={[{ id: 'dropped', label: '丢弃连接速率', color: NGINX_LINE.dropped, points: model.droppedPoints, reading: '' }]}
               floor={1}

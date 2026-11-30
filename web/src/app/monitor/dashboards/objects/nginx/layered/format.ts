@@ -92,6 +92,12 @@ export const formatBytesPerSecond = (value: number, scale: { div: number; suffix
   return `${trimNumber(scaled, digits)} ${scale.suffix}`;
 };
 
+/** 表内计数取整。空值是 --。单元格和 CSV 都读这份文案。 */
+export const formatTableCount = (value: number | null | undefined) => {
+  if (value == null || !Number.isFinite(value)) return '--';
+  return formatCount(Math.round(value), '');
+};
+
 /** 表单元格只留数字。空值是 --，不跟单位。 */
 export const formatTableNumber = (value: number | null | undefined, div = 1) => {
   if (value == null || !Number.isFinite(value)) return '--';
@@ -113,6 +119,28 @@ export const columnPeak = (values: readonly (number | null | undefined)[]) => {
 export const columnByteScale = (values: readonly (number | null | undefined)[]) => byteScale(columnPeak(values));
 
 export const byteAmountLabel = (suffix: string) => suffix.replace(/\/s$/, '');
+
+/**
+ * 三张表的流量列共用这一档。按本列最大值选 B / KB / MB / GB，1024 进位。
+ * 全 0 或没有数时停在 B。图上的 Bytes/s、KiB/s 不走这里。
+ */
+const TABLE_BYTE_SCALES = [
+  { div: 1, label: 'B' },
+  { div: 1024, label: 'KB' },
+  { div: 1024 ** 2, label: 'MB' },
+  { div: 1024 ** 3, label: 'GB' }
+] as const;
+
+export const tableByteHeading = (label: string, values: readonly (number | null | undefined)[]) => {
+  const peak = columnPeak(values);
+  let picked: (typeof TABLE_BYTE_SCALES)[number] = TABLE_BYTE_SCALES[0];
+  if (peak > 0) {
+    TABLE_BYTE_SCALES.forEach((scale) => {
+      if (peak >= scale.div) picked = scale;
+    });
+  }
+  return { scale: picked, title: `${label} (${picked.label})` };
+};
 
 /** 窗口累计字节，单位随数值走，不带「每秒」。 */
 export const formatBytes = (value: number) => {

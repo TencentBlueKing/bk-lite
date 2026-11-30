@@ -15,6 +15,7 @@ import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
 import Icon from '@/components/icon';
 import { getRecentTimeRange } from '@/app/monitor/utils/common';
+import { readAlertCreatedRange } from '@/app/monitor/utils/alertCreatedRange';
 import {
   ColumnItem,
   ModalRef,
@@ -102,14 +103,21 @@ const Alert: React.FC = () => {
     pageSize: 20
   });
   const [frequence, setFrequence] = useState<number>(0);
-  const [timeValues, setTimeValues] = useState<TimeValuesProps>({
-    timeRange: [],
-    originValue: 10080
-  });
-  const timeDefaultValue = (useRef<TimeSelectorDefaultValue>({
-    selectValue: 10080,
-    rangePickerVaule: null
-  })?.current || {}) as any;
+  const { syncObjectId, searchParams } = useMonitorObjectQuery();
+  const createdFromUrl = readAlertCreatedRange(searchParams);
+  const [timeValues, setTimeValues] = useState<TimeValuesProps>(() => (
+    createdFromUrl
+      ? { timeRange: [createdFromUrl.startMs, createdFromUrl.endMs], originValue: null }
+      : { timeRange: [], originValue: 10080 }
+  ));
+  const timeDefaultValue = (useRef<TimeSelectorDefaultValue>(
+    createdFromUrl
+      ? {
+        selectValue: 0,
+        rangePickerVaule: [dayjs(createdFromUrl.startMs), dayjs(createdFromUrl.endMs)]
+      }
+      : { selectValue: 10080, rangePickerVaule: null }
+  )?.current || {}) as any;
   const alertAbortControllerRef = useRef<AbortController | null>(null);
   const alertRequestIdRef = useRef<number>(0);
   const chartAbortControllerRef = useRef<AbortController | null>(null);
@@ -140,7 +148,6 @@ const Alert: React.FC = () => {
   const [objectId, setObjectId] = useState<React.Key>('');
   const [defaultSelectObj, setDefaultSelectObj] = useState<React.Key>('');
   const [myAlert, setMyAlert] = useState(false);
-  const { syncObjectId, searchParams } = useMonitorObjectQuery();
   const instanceIdFilter = String(searchParams.get('instanceId') || '').trim();
 
   const columns: ColumnItem[] = [
@@ -386,8 +393,8 @@ const Alert: React.FC = () => {
       content: searchText || '',
       page: pagination.current,
       page_size: pagination.pageSize,
-      created_at_after: isActive ? '' : dayjs(recentTimeRange[0]).toISOString(),
-      created_at_before: isActive ? '' : dayjs(recentTimeRange[1]).toISOString(),
+      created_at_after: isActive && !createdFromUrl ? '' : dayjs(recentTimeRange[0]).toISOString(),
+      created_at_before: isActive && !createdFromUrl ? '' : dayjs(recentTimeRange[1]).toISOString(),
       ...(mine ? { my_alert: 1 } : {}),
       ...(instanceIdFilter ? { monitor_instance_id: instanceIdFilter } : {})
     };

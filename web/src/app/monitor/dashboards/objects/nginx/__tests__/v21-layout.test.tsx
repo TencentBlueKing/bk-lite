@@ -1,3 +1,4 @@
+import './install-match-media';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -157,7 +158,7 @@ describe('nginx spec v2.1 layout', () => {
     const requestChart = sites.container.querySelector('[data-nginx-chart="请求速率"]');
     expect(requestChart?.closest('[data-nginx-width="1/3"]')).toBeTruthy();
     expect(requestChart?.querySelector('[data-nginx-unit]')).toBeNull();
-    expect(requestChart?.querySelector('[data-nginx-legend-reading]')?.textContent).toContain('次/秒');
+    expect(requestChart?.querySelector('[data-nginx-legend]')).toBeNull();
     expect(requestChart?.querySelector('[data-nginx-side-list]')).toBeNull();
 
     const connections = render(
@@ -170,7 +171,7 @@ describe('nginx spec v2.1 layout', () => {
     expect(acceptChart?.querySelector('[data-nginx-legend-reading]')?.textContent).toContain('次/秒');
     expect(acceptChart?.querySelectorAll('[data-nginx-legend-reading]')).toHaveLength(2);
     expect(connections.container.querySelector('[data-nginx-chart="丢弃连接速率"] [data-nginx-unit]')).toBeNull();
-    expect(connections.container.querySelector('[data-nginx-chart="丢弃连接速率"] [data-nginx-legend-reading]')?.textContent).toContain('次/秒');
+    expect(connections.container.querySelector('[data-nginx-chart="丢弃连接速率"] [data-nginx-legend]')).toBeNull();
   });
 
   it('shows 4xx, 5xx, and upstream 5xx as counts', () => {
@@ -246,7 +247,7 @@ describe('nginx spec v2.1 layout', () => {
     expect(view.container.querySelector('[data-nginx-chart="读取、写入与等待"][data-nginx-count-axis]')).toBeTruthy();
     expect(view.container.querySelector('[data-nginx-chart="读取、写入与等待"] [data-nginx-side-list]')).toBeNull();
     expect(view.container.querySelectorAll('[data-nginx-chart="读取、写入与等待"] [data-nginx-legend-reading]')).toHaveLength(3);
-    expect(view.container.querySelector('[data-nginx-chart="丢弃连接速率"] [data-nginx-legend-reading]')).toBeTruthy();
+    expect(view.container.querySelector('[data-nginx-chart="丢弃连接速率"] [data-nginx-legend]')).toBeNull();
     expect(view.container.querySelector('[data-nginx-chart="丢弃连接速率"]')?.hasAttribute('data-nginx-count-axis')).toBe(false);
   });
 
