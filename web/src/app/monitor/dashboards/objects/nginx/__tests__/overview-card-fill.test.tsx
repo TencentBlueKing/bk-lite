@@ -166,7 +166,7 @@ describe('overview cards fill their grid cells', () => {
       expect(card?.querySelector('[data-nginx-spark], [data-nginx-plot]')).toBeNull();
     });
 
-    ['请求是否骤变', '是否在丢连接', '连接结构'].forEach((label) => {
+    ['请求速率变化', '丢弃连接速率', '连接结构'].forEach((label) => {
       const card = view.container.querySelector(`[data-nginx-focus="${label}"]`);
       expectFill(card);
       expect(card?.className).toContain('h-[168px]');
@@ -182,15 +182,20 @@ describe('overview cards fill their grid cells', () => {
       expect(card?.querySelector('[data-nginx-spark]')).toBeTruthy();
       expect(card?.querySelector('[data-nginx-share-bar]')).toBeNull();
     });
-    expect(view.container.querySelector('[data-nginx-focus="是否在丢连接"]')?.textContent).not.toContain('完成率');
+    expect(view.container.querySelector('[data-nginx-focus="丢弃连接速率"]')?.textContent).not.toContain('完成率');
 
-    const jump = view.container.querySelector('[data-nginx-focus="请求是否骤变"]');
+    const jump = view.container.querySelector('[data-nginx-focus="请求速率变化"]');
     expect(jump?.querySelector('[data-nginx-focus-title]')?.textContent).toContain('次/秒');
     expect(jump?.querySelector('[data-nginx-figure-row]')?.textContent).not.toContain('次/秒');
 
-    const drop = view.container.querySelector('[data-nginx-focus="是否在丢连接"]');
+    const drop = view.container.querySelector('[data-nginx-focus="丢弃连接速率"]');
     expect(drop?.querySelector('[data-nginx-focus-title]')?.textContent).toContain('连接/秒');
     expect(drop?.querySelector('[data-nginx-figure-row]')?.textContent).not.toContain('连接/秒');
+    expect(jump?.querySelector('[data-nginx-jump="查看趋势"]')).toBeTruthy();
+    expect(drop?.querySelector('[data-nginx-jump="查看连接"]')).toBeTruthy();
+    expect(view.container.querySelector('[data-nginx-focus="连接结构"] [data-nginx-jump="查看连接"]')).toBeTruthy();
+    expect(view.container.textContent).not.toContain('请求是否骤变');
+    expect(view.container.textContent).not.toContain('是否在丢连接');
   });
 
   it('keeps the request card filled in loading, error, and empty', () => {

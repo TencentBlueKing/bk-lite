@@ -103,6 +103,12 @@ export default function OverviewPane({
     ? board.activeSub
     : board.focusThirdSub;
   const alertFigure = alertCount == null ? '--' : String(alertCount);
+  const thirdJumps = board.focusThirdTab === 'connections'
+    ? [{ label: '查看连接', onOpen: () => onOpen('connections', 'nginx-conn-mix') }]
+    : [
+      { label: '查看站点', onOpen: () => onOpen('sites', 'nginx-status-section') },
+      { label: '查看上游', onOpen: () => onOpen('upstream', 'nginx-upstream-members-section') }
+    ];
   const failures = [
     requestPhase,
     activePhase,
@@ -204,7 +210,7 @@ export default function OverviewPane({
       <ProSection id="nginx-focus" title="重点关注">
         <div className={`${proChromeClass.shortcutGrid} ${host.shortcutGrid3}`} data-nginx-focus-row="">
           <NginxFocusTile
-              label="请求是否骤变"
+              label="请求速率变化"
               hint={NGINX_HINTS.requestJump}
               unit="次/秒"
               figure={board.requestFigure}
@@ -215,10 +221,11 @@ export default function OverviewPane({
               emptyText={emptyText}
               emptyDetail={board.requestSub}
               onRetry={() => onRetry(NGINX_CARD_QUERIES.request)}
+              jumps={[{ label: '查看趋势', onOpen: () => onOpen('overview', 'nginx-request-trend') }]}
               onOpen={() => onOpen('overview', 'nginx-request-trend')}
             />
           <NginxFocusTile
-              label="是否在丢连接"
+              label="丢弃连接速率"
               hint={NGINX_HINTS.connectionLoss}
               unit="连接/秒"
               figure={board.droppedFigure}
@@ -230,6 +237,7 @@ export default function OverviewPane({
               emptyText={emptyText}
               emptyDetail={board.droppedCountSub}
               onRetry={() => onRetry(NGINX_CARD_QUERIES.accept)}
+              jumps={[{ label: '查看连接', onOpen: () => onOpen('connections', 'nginx-dropped') }]}
               onOpen={() => onOpen('connections', 'nginx-dropped')}
             />
           <NginxFocusTile
@@ -246,6 +254,7 @@ export default function OverviewPane({
               emptyText={emptyText}
               emptyDetail={board.focusThirdTab === 'connections' ? board.activeSub : board.focusThirdSub}
               onRetry={() => onRetry(thirdKeys)}
+              jumps={thirdJumps}
               onOpen={() => onOpen(board.focusThirdTab, board.focusThirdAnchor)}
             />
         </div>

@@ -18,6 +18,14 @@ import type { NginxQueryPhase } from './query-phase';
 
 const CARD = `${classic.panel} flex h-full w-full min-w-0 flex-col overflow-hidden`;
 
+/** 各签折线共用的面积透明度。公共件缺省不填，这里显式打开，约 0.08–0.14。 */
+export const NGINX_LINE_AREA = 0.12;
+
+export interface NginxFocusJump {
+  label: string;
+  onOpen: () => void;
+}
+
 export const NGINX_SPAN = {
   quarter: 'flex w-full min-w-0 min-[1100px]:col-span-3',
   third: 'flex w-full min-w-0 min-[1100px]:col-span-4',
@@ -231,6 +239,7 @@ export function NginxFocusTile({
   emptyText = '暂无数据',
   emptyDetail,
   onRetry,
+  jumps = [],
   onOpen
 }: {
   label: string;
@@ -246,6 +255,7 @@ export function NginxFocusTile({
   emptyText?: string;
   emptyDetail?: string;
   onRetry?: () => void;
+  jumps?: readonly NginxFocusJump[];
   onOpen?: () => void;
 }) {
   const hasLine = series.some((item) => item.points.length > 0);
@@ -275,6 +285,24 @@ export function NginxFocusTile({
         </div>
       )}
       {sub ? <div className={proChromeClass.shortcutSub} data-nginx-sub="">{sub}</div> : null}
+      {jumps.length ? (
+        <div className="flex flex-wrap gap-1" data-nginx-jumps="">
+          {jumps.map((jump) => (
+            <button
+              key={jump.label}
+              type="button"
+              className={proChromeClass.jumpBtn}
+              data-nginx-jump={jump.label}
+              onClick={(event) => {
+                event.stopPropagation();
+                jump.onOpen();
+              }}
+            >
+              {jump.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </>
   ) : null;
   const plot = phase !== 'ready' ? (
@@ -399,6 +427,7 @@ export function NginxChartCard({
 }) {
   const hasPoints = items.some((item) => item.points.length > 0);
   const chartStatus: NginxQueryPhase | 'empty' | 'ready' = phase !== 'ready' ? phase : hasPoints ? 'ready' : 'empty';
+  const sharedLine = chartStatus === 'ready' && kind !== 'bar';
   const showReadings = kind !== 'bar' && items.length > 0 && items.length <= 3;
   const legendItems = items.map((item) => {
     if (!showReadings) return { ...item, reading: '' };
@@ -406,7 +435,15 @@ export function NginxChartCard({
     return { ...item, reading: value == null ? '' : formatReading(value) };
   });
   return (
-    <section id={anchor} className={CARD} style={{ height }} data-nginx-chart={title} data-nginx-count-axis={countAxis ? '' : undefined}>
+    <section
+      id={anchor}
+      className={CARD}
+      style={{ height }}
+      data-nginx-chart={title}
+      data-nginx-count-axis={countAxis ? '' : undefined}
+      data-nginx-line-skin={sharedLine ? 'shared' : undefined}
+      data-nginx-line-area={sharedLine ? String(NGINX_LINE_AREA) : undefined}
+    >
       <div className="flex items-center">
         <NginxCardTitle
           label={title}
@@ -417,7 +454,7 @@ export function NginxChartCard({
       </div>
       <LegendRow items={legendItems} showReadings={showReadings} />
       <div className="min-h-0 flex-1">
-        {chartStatus === 'ready' && kind === 'line' ? (
+        {sharedLine ? (
           <ThinTimeSeries
             bare
             hideLegend
@@ -426,6 +463,7 @@ export function NginxChartCard({
             axisFloor={percent ? undefined : floor}
             floorStrokeLiftPx={8}
             valueBounds={percent ? { min: 0, max: 100 } : undefined}
+            areaOpacity={NGINX_LINE_AREA}
             unit={countAxis ? 'counts' : percent ? 'percent' : 'none'}
             title=""
             data={chartRows(items)}
