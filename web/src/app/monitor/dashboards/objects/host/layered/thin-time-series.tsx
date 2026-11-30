@@ -669,7 +669,8 @@ export const focusPaddedAxisBounds = (
 };
 
 /**
- * 从 0 起、间隔均匀的纵轴。全 0 固定 0–1，线落在 0 这条基线上。
+ * 从 0 起、间隔均匀的纵轴。全 0 时上限固定为 1：速率刻度 0、0.5、1，计数刻度 0、1。
+ * 有采样时上限跟着峰值走，不锁在 1。计数步长至少为 1。
  * 只给显式打开 baselineEvenAxis 的卡，重点关注的留白轴保持原样。
  */
 export const baselineEvenAxisBounds = (
@@ -678,7 +679,11 @@ export const baselineEvenAxisBounds = (
 ): AxisBounds => {
   const finite = values.filter((value) => Number.isFinite(value));
   const peak = finite.reduce((max, value) => Math.max(max, value), 0);
-  if (!(peak > 1e-12)) return { min: 0, max: 1, interval: 1 };
+  if (!(peak > 1e-12)) {
+    return integer
+      ? { min: 0, max: 1, interval: 1 }
+      : { min: 0, max: 1, interval: 0.5 };
+  }
   let interval = niceStep(Math.max(peak, Number.EPSILON), 4);
   if (integer) interval = Math.max(1, Math.round(interval));
   let max = tidyAxis(Math.ceil((peak - 1e-12) / interval) * interval);
@@ -904,12 +909,18 @@ export default function ThinTimeSeries({
       const axisMin = lockedAxis?.min ?? bounds?.min ?? 0;
       const axisMax = lockedAxis?.max ?? bounds?.max ?? 0;
       const peak = Math.max(Math.abs(axisMin), Math.abs(axisMax));
+      const integerBaseline = baselineEvenAxis && INTEGER_COUNT_UNITS.has(axisUnit);
       return {
         type: 'value' as const,
         ...(lockedAxis
           ? lockedAxis
           : bounds
-            ? { min: bounds.min, max: bounds.max, interval: bounds.interval }
+            ? {
+              min: bounds.min,
+              max: bounds.max,
+              interval: bounds.interval,
+              ...(integerBaseline ? { minInterval: 1 } : {})
+            }
             : { splitNumber: 3 }),
         axisLabel: {
           fontSize: 10,
