@@ -6,10 +6,20 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import useMonitorApi from '@/app/monitor/api';
 import useViewApi from '@/app/monitor/api/view';
 import type { TimeValuesProps } from '@/app/monitor/types';
-import { buildSearchParams, runWithConcurrency } from '../../../shared/utils';
+import { buildSearchParams } from '../../../shared/utils';
 import { nginxCollectionIntervalSeconds } from '../rate-window';
 import { selectProChartWindow } from '../../../shared/utils/pro-chart-window';
 import { type NginxQueryPhase } from './query-phase';
+import {
+  nginxDeferredQueryKeys,
+  nginxQueryOutcomePhase,
+  nginxQuerySpecs,
+  nginxStartupQueryKeys,
+  nginxStartupSettled,
+  runNginxQueriesProgressively,
+  shouldApplyNginxQuery,
+  writeNginxQueryResult
+} from './query-schedule';
 import HostAlertDrawer from '../../host/layered/host-alert-drawer';
 import { hostAlertRailEvents, type HostAlertRailEvent } from '../../host/layered/events-rail';
 import { overviewHostAlertParams } from '../../host/layered/host-alert-list';
@@ -17,7 +27,7 @@ import { ProTimeWindowProvider } from '../../host/layered/pro-time-window';
 import layered from '../../host/layered/layered.module.scss';
 import { NGINX_PRO_QUERIES } from '../queries';
 import ConnectionsPane from './connections-pane';
-import { buildNginxDashboard, readInstantSamples, readRangeSeries, type NginxQueryResult } from './model';
+import { buildNginxDashboard, type NginxQueryResult } from './model';
 import OverviewPane, { type NginxTabKey } from './overview-pane';
 import SitesPane from './sites-pane';
 import UpstreamPane from './upstream-pane';
@@ -69,6 +79,11 @@ export default function NginxProLayout({
   const [alertRefreshKey, setAlertRefreshKey] = useState(0);
   const [focusAlertId, setFocusAlertId] = useState('');
   const [seenInstance, setSeenInstance] = useState(instanceId);
+  const flightRef = useRef(0);
+  const settledFlightRef = useRef(0);
+  const armedRef = useRef(new Set<string>());
+  const keyGenRef = useRef<Record<string, number>>({});
+  const abortRef = useRef<AbortController | null>(null);
   if (instanceId !== seenInstance) {
     setSeenInstance(instanceId);
     setBundle(EMPTY_RESULT);
@@ -77,6 +92,12 @@ export default function NginxProLayout({
     setAlertEvents([]);
     setFocusAlertId('');
     setTab('overview');
+    flightRef.current = 0;
+    settledFlightRef.current = 0;
+    armedRef.current = new Set();
+    keyGenRef.current = {};
+    abortRef.current?.abort();
+    abortRef.current = null;
   }
 
   const requested = searchParams.get(TAB_QUERY);
@@ -86,7 +107,6 @@ export default function NginxProLayout({
 
   const timeValuesRef = useRef(timeValues);
   timeValuesRef.current = timeValues;
-  const flightRef = useRef(0);
   const timeKey = `${timeValues.timeRange.join(',')}|${timeValues.originValue ?? ''}|${reloadKey}`;
   const loadQueries = useCallback((keys?: readonly string[]) => {
     if (instanceLoading) return undefined;
@@ -95,12 +115,27 @@ export default function NginxProLayout({
       setPhases(Object.fromEntries(NGINX_PRO_QUERIES.map((item) => [item.key, 'ready' as const])));
       return undefined;
     }
-    const specs = keys
-      ? NGINX_PRO_QUERIES.filter((item) => keys.includes(item.key))
-      : [...NGINX_PRO_QUERIES];
-    const ticket = keys ? flightRef.current : (flightRef.current + 1);
-    if (!keys) flightRef.current = ticket;
-    let cancelled = false;
+    const specs = nginxQuerySpecs(keys ?? nginxStartupQueryKeys());
+    if (!keys) {
+      abortRef.current?.abort();
+      abortRef.current = new AbortController();
+      flightRef.current += 1;
+      settledFlightRef.current = 0;
+      armedRef.current = new Set();
+      setBundle(EMPTY_RESULT);
+    } else if (!abortRef.current) {
+      abortRef.current = new AbortController();
+    }
+    const ticket = flightRef.current;
+    const controller = abortRef.current;
+    const signal = controller.signal;
+    const generations = new Map<string, number>();
+    specs.forEach((spec) => {
+      const generation = (keyGenRef.current[spec.key] ?? 0) + 1;
+      keyGenRef.current[spec.key] = generation;
+      generations.set(spec.key, generation);
+      armedRef.current.add(spec.key);
+    });
     setPhases((current) => {
       const next = keys ? { ...current } : {};
       specs.forEach((item) => {
@@ -111,7 +146,7 @@ export default function NginxProLayout({
     const context = { monitorObjectId, instanceId };
     const currentTime = timeValuesRef.current;
     const interval = nginxCollectionIntervalSeconds(intervalSeconds);
-    runWithConcurrency(specs, 4, async (spec) => {
+    void runNginxQueriesProgressively(specs, signal, (spec) => {
       const params = buildSearchParams(
         spec.query,
         'none',
@@ -124,37 +159,27 @@ export default function NginxProLayout({
         context,
         interval
       );
-      try {
-        const result = spec.instant ? await getInstanceInstantQuery(params) : await getInstanceQuery(params);
-        return { spec, result, failed: false };
-      } catch {
-        return { spec, result: null, failed: true };
-      }
-    }).then((rows) => {
-      if (cancelled || flightRef.current !== ticket) return;
-      setBundle((current) => {
-        const next: NginxQueryResult = keys
-          ? { range: { ...current.range }, instant: { ...current.instant } }
-          : { range: {}, instant: {} };
-        rows.forEach((row) => {
-          if (!row || row.failed) return;
-          if (row.spec.instant) next.instant[row.spec.key] = row.result ? readInstantSamples(row.result) : [];
-          else next.range[row.spec.key] = row.result ? readRangeSeries(row.result) : [];
-        });
-        return next;
-      });
+      return spec.instant ? getInstanceInstantQuery(params) : getInstanceQuery(params);
+    }, (spec, result, failed) => {
+      if (!shouldApplyNginxQuery({
+        flight: flightRef.current,
+        ticket,
+        generation: keyGenRef.current[spec.key] ?? 0,
+        scheduledGeneration: generations.get(spec.key) ?? -1,
+        aborted: signal.aborted
+      })) return;
+      setBundle((current) => writeNginxQueryResult(current, spec, result, failed));
       setPhases((current) => {
-        const next = { ...current };
-        rows.forEach((row) => {
-          if (!row) return;
-          next[row.spec.key] = row.failed || row.result == null ? 'error' : 'ready';
-        });
+        const next = { ...current, [spec.key]: nginxQueryOutcomePhase(failed, result) };
+        if (flightRef.current === ticket && nginxStartupSettled(next)) {
+          settledFlightRef.current = ticket;
+        }
         return next;
       });
       setNowSeconds(Date.now() / 1000);
     });
     return () => {
-      cancelled = true;
+      if (!keys) controller.abort();
     };
   }, [getInstanceInstantQuery, getInstanceQuery, instanceId, instanceLoading, intervalSeconds, monitorObjectId]);
   useEffect(() => {
@@ -243,6 +268,29 @@ export default function NginxProLayout({
   if (model.tabs.sites) tabs.push({ key: 'sites', label: '请求与站点' });
   if (model.tabs.upstream) tabs.push({ key: 'upstream', label: '上游' });
   const activeTab = tabs.some((item) => item.key === tab) ? tab : 'overview';
+  useEffect(() => {
+    if (instanceLoading || !instanceId || !monitorObjectId) return;
+    const missing = nginxDeferredQueryKeys({
+      flight: flightRef.current,
+      settledFlight: settledFlightRef.current,
+      phases,
+      tab: activeTab,
+      sites: model.tabs.sites,
+      upstream: model.tabs.upstream,
+      filter: model.showFilter
+    }).filter((key) => !armedRef.current.has(key));
+    if (missing.length) loadQueries(missing);
+  }, [
+    activeTab,
+    instanceId,
+    instanceLoading,
+    loadQueries,
+    model.showFilter,
+    model.tabs.sites,
+    model.tabs.upstream,
+    monitorObjectId,
+    phases
+  ]);
   useEffect(() => {
     if (!anchor) return undefined;
     const frame = window.requestAnimationFrame(() => {
