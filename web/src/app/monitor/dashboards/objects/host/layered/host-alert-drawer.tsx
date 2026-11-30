@@ -13,6 +13,7 @@ import {
   HOST_ALERT_PAGE_SIZE,
   activeHostAlertParams,
   buildHostAlertCenterHref,
+  alertFirstSeenClock,
   hostAlertRecoveryLabel,
   isCanceledRequest,
   mergeHostAlerts,
@@ -62,16 +63,6 @@ const tonePaint = (level: string) => {
     ink: `color-mix(in srgb, ${color} 72%, var(--color-text-1))`,
     wash: `color-mix(in srgb, ${color} 14%, var(--color-bg))`
   };
-};
-
-const clockOf = (
-  value: string | null | undefined,
-  format: (iso: string, pattern: string) => string
-) => {
-  if (!value || !Number.isFinite(Date.parse(value))) return '';
-  const formatted = format(value, 'HH:mm');
-  if (!formatted || formatted === 'Invalid Date') return '';
-  return formatted;
 };
 
 export default function HostAlertDrawer({
@@ -404,8 +395,9 @@ export default function HostAlertDrawer({
                 const levelLabel = row.level
                   ? (levelList.some((item) => item.value === row.level) ? levelName(row.level) : '提示')
                   : '—';
-                const firstClock = clockOf(
+                const firstClock = alertFirstSeenClock(
                   row.start_event_time || row.created_at,
+                  new Date(),
                   convertToLocalizedTime
                 );
                 const meta = firstClock ? `首次 ${firstClock}` : strategy;

@@ -10,6 +10,7 @@ import HostAlertDrawer from '../host-alert-drawer';
 import {
   activeHostAlertParams,
   buildHostAlertCenterHref,
+  alertFirstSeenClock,
   hostAlertRecoveryLabel,
   overviewHostAlertParams
 } from '../host-alert-list';
@@ -99,6 +100,26 @@ describe('host alert query window', () => {
     expect(mysql).not.toContain('timeRange=');
     expect(overviewHostAlertParams('redis-1').status_in).toBe('new');
     expect(activeHostAlertParams('mysql-1', 3, 50).status_in).toBe('new');
+  });
+
+  it('formats the first-seen clock by calendar distance', () => {
+    const now = new Date('2026-11-30T15:04:00.000Z');
+    const format = (iso: string, pattern: string) => {
+      const date = new Date(iso);
+      const pad = (value: number) => String(value).padStart(2, '0');
+      const token: Record<string, string> = {
+        YYYY: String(date.getUTCFullYear()),
+        MM: pad(date.getUTCMonth() + 1),
+        DD: pad(date.getUTCDate()),
+        HH: pad(date.getUTCHours()),
+        mm: pad(date.getUTCMinutes())
+      };
+      return pattern.replace(/YYYY|MM|DD|HH|mm/g, (part) => token[part]);
+    };
+    expect(alertFirstSeenClock('2026-11-30T08:05:00.000Z', now, format)).toBe('08:05');
+    expect(alertFirstSeenClock('2026-11-29T08:05:00.000Z', now, format)).toBe('11-29 08:05');
+    expect(alertFirstSeenClock('2025-12-31T23:10:00.000Z', now, format)).toBe('2025-12-31 23:10');
+    expect(alertFirstSeenClock('', now, format)).toBe('');
   });
 
   it('labels recovery only on the all-status path', () => {

@@ -6,8 +6,10 @@ import { formatTableCount, formatTableNumber, tableByteHeading } from '../layere
 import { nginxHeaderMinWidth } from '../layered/nginx-metric-table';
 import { nginxLegendLayout, NginxChartCard, padFixedStatusSeries } from '../layered/nginx-card';
 import { buildNginxDashboard, type NginxSeriesItem, type RangeSeries } from '../layered/model';
+import en from '@/app/monitor/locales/en.json';
+import zh from '@/app/monitor/locales/zh.json';
 import ConnectionsPane from '../layered/connections-pane';
-import SitesPane from '../layered/sites-pane';
+import SitesPane, { NGINX_NO_MATCHING_SITES } from '../layered/sites-pane';
 import UpstreamPane from '../layered/upstream-pane';
 import { NGINX_CARD_QUERIES, type NginxQueryPhase } from '../layered/query-phase';
 
@@ -204,9 +206,9 @@ describe('nginx site total and upstream group', () => {
     expect(headers.join(' ')).not.toMatch(/KiB|Bytes/);
     expect(table.getAttribute('data-nginx-header')).toBe('nowrap');
     const bodyRows = bodyRowsOf(table);
-    const total = bodyRows[bodyRows.length - 1];
-    expect(total.getAttribute('data-row-key')).toBe('__total__');
-    expect(total.className).toContain('nginx-total-row');
+    const total = table.querySelector('.ant-table-summary tr.nginx-total-row') as HTMLElement;
+    expect(bodyRows.some((row) => row.textContent?.includes('全部站点'))).toBe(false);
+    expect(total).toBeTruthy();
     expect(total.textContent).toContain('全部站点');
     expect(total.textContent).toContain('9');
     expect(within(total).getByText('9')).toBeTruthy();
@@ -217,18 +219,33 @@ describe('nginx site total and upstream group', () => {
     expect(www?.textContent).toContain('1.5');
     expect(www?.textContent).not.toContain('8.6');
 
-    fireEvent.change(table.querySelector('input') as HTMLInputElement, { target: { value: 'zzz' } });
-    const filtered = bodyRowsOf(table);
-    expect(filtered).toHaveLength(1);
-    expect(filtered[0].textContent).toContain('全部站点');
-    expect(filtered[0].getAttribute('data-row-key')).toBe('__total__');
-
     const blobs = captureCsv();
     fireEvent.click(sites.getByText('导出 CSV'));
     const csv = await blobs[0].text();
     expect(csv.split('\n')[0]).toContain('入站 (KB)');
+    expect(csv).toContain('全部站点');
     expect(csv).toContain('1.5');
     expect(csv).not.toMatch(/KiB|Bytes|1\.5 KB/);
+
+    window.localStorage.setItem('locale', 'zh-Hans');
+    fireEvent.change(table.querySelector('input') as HTMLInputElement, { target: { value: 'zzz' } });
+    expect(table.querySelector('.ant-table-summary')).toBeNull();
+    expect(table.textContent).toContain('没有匹配的站点');
+    expect(bodyRowsOf(table).some((row) => row.textContent?.includes('全部站点'))).toBe(false);
+    sites.unmount();
+  });
+
+  it('uses the english empty copy when the locale is en', () => {
+    expect(zh.monitor.nginx.noMatchingSites).toBe(NGINX_NO_MATCHING_SITES['zh-Hans']);
+    expect(en.monitor.nginx.noMatchingSites).toBe(NGINX_NO_MATCHING_SITES.en);
+    window.localStorage.setItem('locale', 'en');
+    const sites = render(
+      <SitesPane model={model()} phases={readyPhases()} emptyText="暂无数据" onRetry={() => undefined} onRetryFailed={() => undefined} />
+    );
+    const table = sites.container.querySelector('[data-nginx-table="站点"]') as HTMLElement;
+    fireEvent.change(table.querySelector('input') as HTMLInputElement, { target: { value: 'zzz' } });
+    expect(table.textContent).toContain('No matching sites');
+    expect(table.querySelector('.ant-table-summary')).toBeNull();
     sites.unmount();
   });
 
@@ -237,7 +254,7 @@ describe('nginx site total and upstream group', () => {
       <SitesPane model={model('total')} phases={readyPhases()} emptyText="暂无数据" onRetry={() => undefined} onRetryFailed={() => undefined} />
     );
     const table = sites.container.querySelector('[data-nginx-table="站点"]') as HTMLElement;
-    const summary = table.querySelector('[data-row-key="__total__"]');
+    const summary = table.querySelector('.ant-table-summary tr.nginx-total-row');
     const named = table.querySelector('[data-row-key="total"]');
     expect(summary).toBeTruthy();
     expect(named).toBeTruthy();

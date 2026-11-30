@@ -54,6 +54,29 @@ export const overviewHostAlertParams = (
   activeHostAlertParams(instanceId, 1, HOST_OVERVIEW_ALERT_PAGE_SIZE, options)
 );
 
+/**
+ * 告警抽屉「首次」时间。当天只写钟点，跨天补月日，跨年补年份。
+ * 各专业盘共用 HostAlertDrawer。
+ */
+export const alertFirstSeenClock = (
+  value: string | null | undefined,
+  now: Date,
+  format: (iso: string, pattern: string) => string
+) => {
+  if (!value || !Number.isFinite(Date.parse(value))) return '';
+  const day = format(value, 'YYYY-MM-DD');
+  const today = format(now.toISOString(), 'YYYY-MM-DD');
+  if (!day || day === 'Invalid Date' || !today || today === 'Invalid Date') return '';
+  const pattern = day.slice(0, 4) !== today.slice(0, 4)
+    ? 'YYYY-MM-DD HH:mm'
+    : day !== today
+      ? 'MM-DD HH:mm'
+      : 'HH:mm';
+  const formatted = format(value, pattern);
+  if (!formatted || formatted === 'Invalid Date') return '';
+  return formatted;
+};
+
 /** new 未恢复；closed 已关闭；recovered 以及其他状态算已恢复。只给 Nginx 全状态路径用。 */
 export const hostAlertRecoveryLabel = (status: string) => {
   if (status === 'new') return '未恢复';

@@ -33,7 +33,8 @@ import type { NginxQueryPhase } from './query-phase';
 
 export interface Point {
   time: number;
-  value: number;
+  /** null 是断点，折线在这里断开，不能当成 0。 */
+  value: number | null;
 }
 
 export interface RangeSeries {
@@ -73,8 +74,10 @@ export const readRangeSeries = (result: unknown): RangeSeries[] => {
     const points = rawPoints.flatMap((pair) => {
       if (!Array.isArray(pair) || pair.length < 2) return [];
       const time = Number(pair[0]);
-      const value = Number(pair[1]);
-      if (!Number.isFinite(time) || !Number.isFinite(value)) return [];
+      if (!Number.isFinite(time)) return [];
+      const raw = pair[1];
+      const numeric = typeof raw === 'number' ? raw : Number(raw);
+      const value = raw == null || raw === '' || !Number.isFinite(numeric) ? null : numeric;
       return [{ time, value }];
     }).sort((left, right) => left.time - right.time);
     if (!points.length) return [];
@@ -96,9 +99,26 @@ export const readInstantSamples = (result: unknown): InstantSample[] => {
   });
 };
 
-const latestPoint = (points: readonly Point[]) => (
-  points.length ? points[points.length - 1].value : null
-);
+/** 最后一个有限值。末尾的 null 不把 KPI 打成 0；整段都是 null 时返回 null。 */
+export const latestPoint = (points: readonly Point[]) => {
+  for (let index = points.length - 1; index >= 0; index -= 1) {
+    const value = points[index]?.value;
+    if (value != null && Number.isFinite(value)) return value;
+  }
+  return null;
+};
+
+const magnitude = (value: number | null) => (value == null ? 0 : Math.abs(value));
+
+export const rangeKpiText = (
+  points: readonly Point[],
+  format: (value: number) => string,
+  stale = false
+) => {
+  if (stale || !points.length) return EMPTY_READING;
+  const value = latestPoint(points);
+  return value == null ? '--' : format(value);
+};
 
 const byLabel = (series: readonly RangeSeries[], key: string, value: string) => (
   series.find((item) => labelOf(item.labels, key) === value)
@@ -493,8 +513,9 @@ const alignBinary = (
 ) => {
   const tolerance = stepSeconds > 0 ? stepSeconds / 2 : 0;
   return left.flatMap((point) => {
+    if (point.value == null) return [];
     const other = nearestPoint(right, point.time, tolerance);
-    if (other == null) return [];
+    if (other?.value == null) return [];
     const value = combine(point.value, other.value);
     if (value == null || !Number.isFinite(value)) return [];
     return [{ time: point.time, value }];
@@ -502,9 +523,10 @@ const alignBinary = (
 };
 
 const requestShape = (points: readonly Point[], stale: boolean) => {
-  if (stale || points.length < 2) return 'empty' as const;
-  const latest = points[points.length - 1].value;
-  const earlier = points.slice(0, -1);
+  const finite = points.filter((point): point is Point & { value: number } => point.value != null && Number.isFinite(point.value));
+  if (stale || finite.length < 2) return 'empty' as const;
+  const latest = finite[finite.length - 1].value;
+  const earlier = finite.slice(0, -1);
   const average = earlier.reduce((sum, point) => sum + point.value, 0) / earlier.length;
   if (average > 0 && latest >= average * 2 && latest - average >= 1) return 'up' as const;
   if (average >= 1 && latest <= average * 0.5) return 'down' as const;
@@ -569,13 +591,18 @@ const durationItems = (
 ));
 
 const sumByCode = (series: readonly RangeSeries[]) => {
-  const codes = new Map<string, Map<number, number>>();
+  const codes = new Map<string, Map<number, number | null>>();
   series.forEach((item) => {
     const code = labelOf(item.labels, 'code');
     if (!code || code === 'total') return;
-    const bucket = codes.get(code) ?? new Map<number, number>();
+    const bucket = codes.get(code) ?? new Map<number, number | null>();
     item.points.forEach((point) => {
-      bucket.set(point.time, (bucket.get(point.time) ?? 0) + point.value);
+      if (point.value == null) {
+        if (!bucket.has(point.time)) bucket.set(point.time, null);
+        return;
+      }
+      const current = bucket.get(point.time);
+      bucket.set(point.time, (current ?? 0) + point.value);
     });
     codes.set(code, bucket);
   });
@@ -714,7 +741,7 @@ export const buildNginxDashboard = ({
   const busyPoints = alignBinary(readingPoints, writingPoints, alignStep, (reading, writing) => reading + writing)
     .flatMap((sum) => {
       const active = nearestPoint(activePoints, sum.time, alignTolerance);
-      if (!active || active.value === 0) return [];
+      if (active?.value == null || active.value === 0) return [];
       return [{ time: sum.time, value: (sum.value / active.value) * 100 }];
     });
   const waitingRatioPoints = alignBinary(waitingPoints, activePoints, alignStep, (waiting, active) => (
@@ -783,7 +810,7 @@ export const buildNginxDashboard = ({
     });
 
   const bytePeak = (data.range.zoneBytes ?? []).reduce((peak, item) => (
-    Math.max(peak, ...item.points.map((point) => Math.abs(point.value)))
+    Math.max(peak, ...item.points.map((point) => magnitude(point.value)))
   ), 0);
   const scale = byteScale(bytePeak);
   const zoneBytes = (data.range.zoneBytes ?? [])
@@ -817,7 +844,7 @@ export const buildNginxDashboard = ({
       fresh: zoneFresh('nginx_vts_server_request_time', labelOf(item.labels, 'zone'))
     }))
     .sort((left, right) => left.label.localeCompare(right.label));
-  const zoneTimePeak = timeRows.reduce((peak, item) => Math.max(peak, ...item.points.map((point) => Math.abs(point.value))), 0);
+  const zoneTimePeak = timeRows.reduce((peak, item) => Math.max(peak, ...item.points.map((point) => magnitude(point.value))), 0);
   const zoneTimeUnit = pickDurationUnit(zoneTimePeak);
   const zoneTime = durationItems(timeRows, zoneTimeUnit);
 
@@ -825,7 +852,7 @@ export const buildNginxDashboard = ({
   const showRequestTime = starTime.some((item) => item.points.length > 0);
   const starTimePoints = starTime[0]?.points ?? [];
   const starTimeFresh = zoneFresh('nginx_vts_server_request_time', '*');
-  const requestTimeUnit = pickDurationUnit(Math.max(...starTimePoints.map((point) => Math.abs(point.value)), 0));
+  const requestTimeUnit = pickDurationUnit(Math.max(...starTimePoints.map((point) => magnitude(point.value)), 0));
 
   const codeValue = (series: readonly RangeSeries[], zone: string, code: string, metric: string) => {
     const found = series.find((item) => labelOf(item.labels, 'zone') === zone && labelOf(item.labels, 'code') === code);
@@ -1078,7 +1105,7 @@ export const buildNginxDashboard = ({
   const requestTimeRows = upstreamTimeRows('upRequestTime', 'nginx_vts_upstream_request_time');
   const responseTimeRows = upstreamTimeRows('upResponseTime', 'nginx_vts_upstream_response_time');
   const upstreamPeak = [...requestTimeRows, ...responseTimeRows].reduce((peak, item) => (
-    Math.max(peak, ...item.points.map((point) => Math.abs(point.value)))
+    Math.max(peak, ...item.points.map((point) => magnitude(point.value)))
   ), 0);
   const upstreamTimeUnit = pickUpstreamDurationUnit(upstreamPeak);
   const upstreamRequestTime = durationItems(requestTimeRows, upstreamTimeUnit);
@@ -1194,6 +1221,7 @@ export const buildNginxDashboard = ({
   const mergePoints = (rows: readonly { points: readonly Point[] }[]) => {
     const bucket = new Map<number, number>();
     rows.forEach((row) => row.points.forEach((point) => {
+      if (point.value == null) return;
       bucket.set(point.time, (bucket.get(point.time) ?? 0) + point.value);
     }));
     return Array.from(bucket.entries()).map(([time, value]) => ({ time, value })).sort((left, right) => left.time - right.time);
@@ -1271,13 +1299,13 @@ export const buildNginxDashboard = ({
   const handledSource = sourceTime(stubFresh, nowSeconds, (labels) => matchesMetric(labels, 'nginx_handled'));
   const board: NginxBoard = {
     collectionSub,
-    requestFigure: figureOf(requestNow),
+    requestFigure: rangeKpiText(requestPoints, formatDecimal, requestStale),
     requestSub: noteOf(requestStale, requestSource, requestPoints),
-    activeFigure: countFigure(activeNow),
+    activeFigure: rangeKpiText(activePoints, (value) => formatCount(value, ''), activeStale),
     activeSub: noteOf(activeStale, activeSource, activePoints),
     readingFigure: countFigure(readingNow),
     writingFigure: countFigure(writingNow),
-    waitingFigure: countFigure(waitingNow),
+    waitingFigure: rangeKpiText(waitingPoints, (value) => formatCount(value, ''), waitingStale),
     waitingSub: noteOf(waitingStale, waitingSource, waitingPoints),
     busyFigure: countFigure(busyCount),
     busyShare: busyNow == null ? null : busyNow * 100,
