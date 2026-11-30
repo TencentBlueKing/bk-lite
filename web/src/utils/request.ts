@@ -65,6 +65,10 @@ export interface RequestConfig extends AxiosRequestConfig {
   blobMeta?: boolean;
   /** Skip the site-wide monitor query slot (internal retry / non-query calls). */
   skipMetricRequestSlot?: boolean;
+  /** How long this call may keep a site slot. Default remains 60 seconds. */
+  metricSlotHoldTimeoutMs?: number;
+  /** Fires when that hold ends while the request is still out. Caller aborts. */
+  onMetricSlotHoldTimeout?: () => void;
 }
 
 const metricSlotReleases = new WeakMap<object, () => void>();
@@ -159,7 +163,13 @@ apiClient.interceptors.request.use(
       !requestConfig.skipMetricRequestSlot &&
       shouldLimitMonitorQueryUrl(config.url)
     ) {
-      const release = await acquireMetricRequestSlot({ signal: config.signal });
+      const release = await acquireMetricRequestSlot({
+        signal: config.signal,
+        holdTimeoutMs: requestConfig.metricSlotHoldTimeoutMs,
+        onHoldTimeout: () => {
+          requestConfig.onMetricSlotHoldTimeout?.();
+        },
+      });
       metricSlotReleases.set(config, release);
     }
     return prepareGmAxiosRequest(config);

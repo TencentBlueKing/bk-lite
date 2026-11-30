@@ -1,0 +1,135 @@
+/** 主机「进程」伪页签。关注键禁止用这串，调用方应传入真实插件 id。 */
+export const HOST_PROCESS_METRICS_TAB = '__host_process_metrics__';
+
+export const FAVORITE_KEY_SOFT_LIMIT = 200;
+export const FAVORITE_VALUE_BYTE_LIMIT = 16 * 1024;
+
+export interface FavoriteHabit {
+  version: 1;
+  keys: string[];
+  favoritesOn: boolean;
+}
+
+export function favoriteHabitKey(monitorObjectId: string): string {
+  return `metrics.favorites.${monitorObjectId}`;
+}
+
+/**
+ * 关注稳定键。pluginId 必须是真实插件 id。
+ * 进程页传入 processPluginId，不要传 `__host_process_metrics__`。
+ */
+export function metricFavoriteKey(pluginId: string, metricName: string): string {
+  return `${pluginId}:${metricName}`;
+}
+
+/** 主机普通页用 Host 的对象 id；进程页用 Process 的对象 id。 */
+export function favoriteMonitorObjectId(input: {
+  hostMonitorObjectId: string;
+  processMonitorObjectId?: string;
+  processTab: boolean;
+}): string {
+  if (input.processTab && input.processMonitorObjectId) {
+    return input.processMonitorObjectId;
+  }
+  return input.hostMonitorObjectId;
+}
+
+export function parseFavoriteHabit(raw: unknown): FavoriteHabit {
+  const value = unwrapHabitPayload(raw);
+  const record = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  const keys = Array.isArray(record.keys)
+    ? Array.from(new Set(record.keys.filter((item): item is string => typeof item === 'string')))
+    : [];
+  return {
+    version: 1,
+    keys,
+    favoritesOn: record.favoritesOn === true,
+  };
+}
+
+export function favoriteHabitBytes(value: FavoriteHabit): number {
+  return new TextEncoder().encode(JSON.stringify({
+    version: value.version,
+    keys: value.keys,
+    favoritesOn: value.favoritesOn,
+  })).length;
+}
+
+export function isFavoriteOverLimit(value: FavoriteHabit): boolean {
+  return value.keys.length > FAVORITE_KEY_SOFT_LIMIT
+    || favoriteHabitBytes(value) > FAVORITE_VALUE_BYTE_LIMIT;
+}
+
+export const FAVORITE_HABIT_EVENT = 'bk-lite-favorite-habit';
+
+export interface FavoriteHabitMessage {
+  monitorObjectId: string;
+  habit: FavoriteHabit;
+}
+
+let favoriteChannel: BroadcastChannel | null | undefined;
+
+function habitChannel(): BroadcastChannel | null {
+  if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') {
+    return null;
+  }
+  if (favoriteChannel === undefined) {
+    favoriteChannel = new BroadcastChannel('bk-lite-metric-favorites');
+  }
+  return favoriteChannel;
+}
+
+export function publishFavoriteHabit(monitorObjectId: string, habit: FavoriteHabit): void {
+  const detail: FavoriteHabitMessage = {
+    monitorObjectId,
+    habit: {
+      version: 1,
+      keys: habit.keys.slice(),
+      favoritesOn: habit.favoritesOn,
+    },
+  };
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(FAVORITE_HABIT_EVENT, { detail }));
+  }
+  habitChannel()?.postMessage(detail);
+}
+
+export function subscribeFavoriteHabit(
+  listener: (message: FavoriteHabitMessage) => void,
+): () => void {
+  if (typeof window === 'undefined') {
+    return () => undefined;
+  }
+  const onEvent = (event: Event) => {
+    const detail = (event as CustomEvent<FavoriteHabitMessage>).detail;
+    if (detail?.monitorObjectId) {
+      listener(detail);
+    }
+  };
+  window.addEventListener(FAVORITE_HABIT_EVENT, onEvent);
+  const channel = habitChannel();
+  const onMessage = (event: MessageEvent<FavoriteHabitMessage>) => {
+    if (event.data?.monitorObjectId) {
+      listener(event.data);
+    }
+  };
+  channel?.addEventListener('message', onMessage);
+  return () => {
+    window.removeEventListener(FAVORITE_HABIT_EVENT, onEvent);
+    channel?.removeEventListener('message', onMessage);
+  };
+}
+
+function unwrapHabitPayload(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object') {
+    return raw;
+  }
+  const record = raw as Record<string, unknown>;
+  if ('keys' in record || 'favoritesOn' in record || 'version' in record) {
+    return raw;
+  }
+  if ('data' in record) {
+    return unwrapHabitPayload(record.data);
+  }
+  return raw;
+}

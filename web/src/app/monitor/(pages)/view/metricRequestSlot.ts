@@ -93,7 +93,11 @@ export async function runMetricRangeQuery<T>({
     return outcome;
   } catch (error: unknown) {
     const name = errorName(error);
-    if (name === 'AbortError' || name === 'CancelledError') {
+    if (name === 'AbortError' || name === 'CanceledError' || name === 'CancelledError') {
+      outcome = 'aborted';
+      return outcome;
+    }
+    if (error && typeof error === 'object' && (error as { code?: unknown }).code === 'ERR_CANCELED') {
       outcome = 'aborted';
       return outcome;
     }
