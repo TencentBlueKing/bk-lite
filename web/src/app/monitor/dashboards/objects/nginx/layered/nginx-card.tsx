@@ -423,6 +423,7 @@ export function NginxChartCard({
             hideLegend
             axisNumbersOnly
             pinAxisZero={!percent}
+            axisFloor={percent ? undefined : floor}
             floorStrokeLiftPx={8}
             valueBounds={percent ? { min: 0, max: 100 } : undefined}
             unit={countAxis ? 'counts' : percent ? 'percent' : 'none'}
