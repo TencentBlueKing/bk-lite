@@ -1,4 +1,4 @@
-# ADR 0010: Redis is the RUM hot path, not the config authority
+# ADR 0015: Redis is the RUM hot path, not the config authority
 
 Status: accepted
 

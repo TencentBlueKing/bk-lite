@@ -96,3 +96,8 @@ docs/superpowers/
 /server/installer-downloads/
 /server/:memory:
 *.local-before-pull
+
+# 本地运行结果与编辑备份
+/outputs/
+*.orig
+*.bak

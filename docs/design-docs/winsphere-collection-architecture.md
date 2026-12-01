@@ -2,7 +2,7 @@
 
 > 范围：`server/apps/cmdb`、`server/apps/cmdb_enterprise`、`agents/stargazer` 与 CMDB Web 控制台。
 > 产品边界和验收规则以
-> [`specs/changes/cmdb-winsphere-collection/spec.md`](../specs/changes/cmdb-winsphere-collection/spec.md)
+> [`specs/changes/cmdb-winsphere-collection/spec.md`](../../specs/changes/cmdb-winsphere-collection/spec.md)
 > 为准；本文说明当前实现链路、模块接口、模型关系和故障处理。
 >
 > 文档状态：已实现，最近核对 2026-07-29。
