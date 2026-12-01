@@ -3,11 +3,10 @@ from django.db.models import Q
 from apps.core.constants import DEFAULT_PERMISSION
 from apps.core.logger import nats_logger as logger
 from apps.core.utils.permission_cache import get_cached_permission_rules, get_user_permission_version, set_cached_permission_rules
+from apps.core.utils.request_stages import note_auth, stage
 from apps.rpc.system_mgmt import SystemMgmt
 
-_PERMISSION_RPC_FAILED = (
-    "event=permission_rpc_failed username=%s domain=%s team=%s app=%s permission_key=%s failed_stage=%s error_type=%s"
-)
+_PERMISSION_RPC_FAILED = "event=permission_rpc_failed username=%s domain=%s team=%s app=%s permission_key=%s failed_stage=%s error_type=%s"
 
 
 def _log_permission_rpc_failure(exc, *, user, current_team, app_name, permission_key, failed_stage):
@@ -25,6 +24,11 @@ def _log_permission_rpc_failure(exc, *, user, current_team, app_name, permission
 
 def get_permission_rules(user, current_team, app_name, permission_key, include_children=False):
     """获取某app某类权限的某个对象的规则"""
+    with stage("auth"):
+        return _get_permission_rules(user, current_team, app_name, permission_key, include_children)
+
+
+def _get_permission_rules(user, current_team, app_name, permission_key, include_children=False):
     rpc_params = None
     for _attempt in range(2):
         permission_version = get_user_permission_version(user.username, user.domain)
@@ -38,7 +42,9 @@ def get_permission_rules(user, current_team, app_name, permission_key, include_c
             permission_version=permission_version,
         )
         if cached is not None:
+            note_auth(hit=True)
             return cached
+        note_auth(hit=False)
 
         try:
             if rpc_params is None:
@@ -98,6 +104,11 @@ def set_rules_module_params(app_name, permission_key):
 
 def get_permissions_rules(user, current_team, app_name, permission_key, include_children=False):
     """获取某app某类权限规则"""
+    with stage("auth"):
+        return _get_permissions_rules(user, current_team, app_name, permission_key, include_children)
+
+
+def _get_permissions_rules(user, current_team, app_name, permission_key, include_children=False):
     cache_app_name = app_name
     app_name_map = {
         "system_mgmt": "system-manager",
@@ -129,7 +140,9 @@ def get_permissions_rules(user, current_team, app_name, permission_key, include_
             logger.exception("Failed to read module permission cache")
             cached = None
         if cached is not None:
+            note_auth(hit=True)
             return cached
+        note_auth(hit=False)
 
         try:
             if client is None:
