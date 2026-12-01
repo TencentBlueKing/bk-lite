@@ -131,6 +131,26 @@ export interface TargetParams {
   source?: TargetSource;
 }
 
+export type BatchResource = 'target' | 'script' | 'playbook';
+
+export type OrganizationOperation = 'add' | 'remove';
+
+export interface OrganizationAdjustment {
+  ids: number[];
+  operation: OrganizationOperation;
+  organization: number;
+  preview_token?: string;
+  exclude_blocked?: boolean;
+}
+
+export interface OrganizationPreview {
+  changed: number;
+  unchanged: number;
+  blocked: { id: number; name: string }[];
+  preview_token: string;
+  groups: { before: number[]; after: number[]; count: number }[];
+}
+
 export interface TargetFormData {
   name: string;
   ip: string;
@@ -356,6 +376,8 @@ export interface ScheduledTask {
   scheduled_time: string;
   is_enabled: boolean;
   last_run_at: string | null;
+  last_execution_at?: string | null;
+  last_execution_status?: JobRecordStatus | null;
   next_run_at: string | null;
   run_count: number;
   target_count: number;
@@ -496,9 +518,12 @@ export interface JobRecordParams {
   job_type?: JobType;
   source?: JobRecordSource;
   status?: JobRecordStatus;
+  scheduled_task?: number;
   created_by?: string;
   started_at_after?: string;
   started_at_before?: string;
+  created_at_after?: string;
+  created_at_before?: string;
 }
 
 // Execution target types

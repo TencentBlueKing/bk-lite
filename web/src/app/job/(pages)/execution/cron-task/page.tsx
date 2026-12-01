@@ -1,19 +1,26 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Button,
+  Drawer,
+  Spin,
   Switch,
+  Table,
   message,
   Popconfirm,
   Tag,
+  Tooltip,
 } from 'antd';
+import CompactEmptyState from '@/components/compact-empty-state';
 import { PlusOutlined } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
+import ExecutionStatusBadge from '@/components/execution-status-badge';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
+import { describeCron } from '@/app/job/utils/scheduleDescription';
 import useJobApi from '@/app/job/api';
-import { ScheduledTask } from '@/app/job/types';
+import { JobRecord, JobRecordStatus, ScheduledTask } from '@/app/job/types';
 import { ColumnItem } from '@/types';
 import SearchActionBar from '@/components/search-action-bar';
 import TopSection from '@/components/top-section';
@@ -27,6 +34,7 @@ const CronTaskPage = () => {
   const { isLoading: isApiReady } = useApiClient();
   const {
     getScheduledTaskList,
+    getJobRecordList,
     patchScheduledTask,
     deleteScheduledTask,
     runScheduledTaskNow,
@@ -41,6 +49,14 @@ const CronTaskPage = () => {
     total: 0,
     pageSize: 20,
   });
+  const [recordsTask, setRecordsTask] = useState<ScheduledTask | null>(null);
+  const [records, setRecords] = useState<JobRecord[]>([]);
+  const [recordsLoading, setRecordsLoading] = useState(false);
+  const [recordsFailed, setRecordsFailed] = useState(false);
+  const [recordsPage, setRecordsPage] = useState(1);
+  const [recordsTotal, setRecordsTotal] = useState(0);
+  const recordsPageSize = 10;
+  const recordsRequestSeq = useRef(0);
 
   const fetchData = useCallback(
     async (fetchParams: { keyword?: string; current?: number; pageSize?: number } = {}) => {
@@ -126,6 +142,69 @@ const CronTaskPage = () => {
     router.push(`/job/execution/cron-task/edit?id=${record.id}`);
   };
 
+  const loadRecords = async (record: ScheduledTask, page: number) => {
+    const requestId = ++recordsRequestSeq.current;
+    setRecordsTask(record);
+    setRecordsLoading(true);
+    setRecordsFailed(false);
+    try {
+      const res = await getJobRecordList({
+        scheduled_task: record.id,
+        page,
+        page_size: recordsPageSize,
+      });
+      if (requestId !== recordsRequestSeq.current) return;
+      setRecords(res.items || res.results || []);
+      setRecordsTotal(res.count || 0);
+      setRecordsPage(page);
+    } catch {
+      if (requestId !== recordsRequestSeq.current) return;
+      setRecords([]);
+      setRecordsTotal(0);
+      setRecordsFailed(true);
+    } finally {
+      if (requestId === recordsRequestSeq.current) {
+        setRecordsLoading(false);
+      }
+    }
+  };
+
+  const handleViewRecords = (record: ScheduledTask) => {
+    setRecords([]);
+    setRecordsTotal(0);
+    setRecordsPage(1);
+    setRecordsFailed(false);
+    void loadRecords(record, 1);
+  };
+
+  const closeRecordsDrawer = () => {
+    recordsRequestSeq.current += 1;
+    setRecordsTask(null);
+    setRecordsLoading(false);
+    setRecordsFailed(false);
+  };
+
+  const openRecordDetail = (id: number) => {
+    window.open(
+      `/job/execution/job-record?id=${id}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
+  };
+
+  const getExecutionStatusLabel = (status: JobRecordStatus | string) => {
+    const labels: Record<string, string> = {
+      pending: t('job.statusPending'),
+      running: t('job.statusRunning'),
+      success: t('job.statusSuccess'),
+      failed: t('job.statusFailed'),
+      timeout: t('job.statusTimeout'),
+      cancelled: t('job.statusCanceled'),
+      cancelling: t('job.statusCancelling'),
+    };
+    return labels[status] || status;
+  };
+
   const handleCreate = () => {
     router.push('/job/execution/cron-task/create');
   };
@@ -134,6 +213,38 @@ const CronTaskPage = () => {
     if (!timeStr) return '-';
     return dayjs(timeStr).format('YYYY-MM-DD HH:mm:ss');
   };
+
+  const getTriggerLabel = (record: JobRecord) => {
+    const source = record.trigger_source || record.source;
+    if (source === 'scheduled') return t('job.triggerAutomatic');
+    return t('job.triggerManualNow');
+  };
+
+  const recordColumns: ColumnItem[] = [
+    {
+      title: t('job.executionTime'),
+      dataIndex: 'created_at',
+      key: 'created_at',
+      width: 190,
+      render: (text: string) => <span>{formatTime(text)}</span>,
+    },
+    {
+      title: t('job.triggerMethod'),
+      dataIndex: 'trigger_source',
+      key: 'trigger_source',
+      width: 160,
+      render: (_: unknown, record: JobRecord) => <span>{getTriggerLabel(record)}</span>,
+    },
+    {
+      title: t('job.executionStatus'),
+      dataIndex: 'status',
+      key: 'status',
+      width: 120,
+      render: (value: JobRecordStatus) => (
+        <ExecutionStatusBadge status={value} label={getExecutionStatusLabel(value)} />
+      ),
+    },
+  ];
 
   const columns: ColumnItem[] = [
     {
@@ -163,9 +274,16 @@ const CronTaskPage = () => {
       width: 220,
       render: (text: string, record: ScheduledTask) => {
         if (record.schedule_type === 'once') {
-          return <span>{record.scheduled_time ? dayjs(record.scheduled_time).format('YYYY-MM-DD HH:mm:ss') : '-'}</span>;
+          return record.scheduled_time
+            ? t('job.scheduleOnce', undefined, { time: formatTime(record.scheduled_time) })
+            : '-';
         }
-        return <span>{text || '-'}</span>;
+        if (!text?.trim()) return '-';
+        return (
+          <Tooltip title={text}>
+            <span>{describeCron(text, t)}</span>
+          </Tooltip>
+        );
       },
     },
     {
@@ -186,6 +304,28 @@ const CronTaskPage = () => {
       ),
     },
     {
+      title: t('job.lastExecution'),
+      dataIndex: 'last_execution_at',
+      key: 'last_execution_at',
+      width: 260,
+      render: (_: string | null, record: ScheduledTask) => {
+        if (!record.last_execution_at) {
+          return <span>{t('job.noLastExecution')}</span>;
+        }
+        return (
+          <div className="flex items-center gap-2">
+            <span>{formatTime(record.last_execution_at)}</span>
+            {record.last_execution_status ? (
+              <ExecutionStatusBadge
+                status={record.last_execution_status}
+                label={getExecutionStatusLabel(record.last_execution_status)}
+              />
+            ) : null}
+          </div>
+        );
+      },
+    },
+    {
       title: t('job.nextRunTime'),
       dataIndex: 'next_run_at',
       key: 'next_run_at',
@@ -199,7 +339,7 @@ const CronTaskPage = () => {
       title: t('job.operation'),
       dataIndex: 'action',
       key: 'action',
-      width: 200,
+      width: 280,
       fixed: 'right',
       render: (_: unknown, record: ScheduledTask) => (
         <div className="flex items-center gap-3">
@@ -211,6 +351,12 @@ const CronTaskPage = () => {
               {t('job.editRule')}
             </a>
           </Permission>
+          <a
+            className="text-[var(--color-primary)] cursor-pointer"
+            onClick={() => handleViewRecords(record)}
+          >
+            {t('job.executionRecords')}
+          </a>
           {record.is_enabled && (
             <Permission requiredPermissions={['Edit']}>
               <a
@@ -285,6 +431,47 @@ const CronTaskPage = () => {
           />
         </div>
       </div>
+
+      <Drawer
+        title={recordsTask?.name || t('job.executionRecords')}
+        placement="right"
+        width={720}
+        open={recordsTask !== null}
+        onClose={closeRecordsDrawer}
+        destroyOnHidden
+      >
+        {recordsLoading ? (
+          <div className="flex items-center justify-center py-16">
+            <Spin />
+          </div>
+        ) : recordsFailed ? (
+          <CompactEmptyState description={t('common.loadFailed')} />
+        ) : records.length === 0 ? (
+          <CompactEmptyState description={t('job.noLastExecution')} />
+        ) : (
+          <Table<JobRecord>
+            columns={recordColumns}
+            dataSource={records}
+            loading={recordsLoading}
+            rowKey="id"
+            size="middle"
+            scroll={{ y: 360 }}
+            pagination={{
+              current: recordsPage,
+              pageSize: recordsPageSize,
+              total: recordsTotal,
+              showSizeChanger: false,
+              onChange: (page) => {
+                if (recordsTask) void loadRecords(recordsTask, page);
+              },
+            }}
+            onRow={(record) => ({
+              onClick: () => openRecordDetail(record.id),
+              style: { cursor: 'pointer' },
+            })}
+          />
+        )}
+      </Drawer>
     </div>
   );
 };

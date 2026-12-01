@@ -44,6 +44,7 @@ export interface RumSnippetInput {
   collectUrl: string;
   replayUrl: string;
   sdkCdnUrl?: string;
+  sdkPackageUrl?: string;
   replay: { enabled: boolean; samplingRate?: number };
   sessionSamplingRate?: number;
 }

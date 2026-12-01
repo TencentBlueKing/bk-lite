@@ -53,6 +53,14 @@ def test_workflow_notification_audience_reaches_system_prompt_without_rewriting_
     assert formatted["extra_config"].get("reply_channel") == reply_channel
     assert formatted["extra_config"]["trigger_type"] == "interactive"
 
+    table = "| 对象 | 数量 |\n| --- | --- |\n| 数据库 | 4 |\n| 主机 | 7 |"
+    intro = "**当前有 11 条活跃告警。**\n\n"
+    code = "\n\n```text\n" + table + "\n```"
+    invoke.return_value = ({"success": True, "message": intro + table + code}, None, None)
+    output = execute_agent({"agent_id": skill.id, "message": message, "__bklite_context": context})
+    expected = "- 对象：数据库，数量：4\n- 对象：主机，数量：7" if reply_channel else table
+    assert output["message"] == intro + expected + code
+
     invoke.return_value = ({"success": True, "message": "PDF 报告已生成，是否将其保存为附件？\n1. 是\n2. 否"}, None, None)
     if reply_channel:
         with pytest.raises(ValueError, match="等待用户选择"):
@@ -108,6 +116,7 @@ def test_workflow_agent_queries_active_alerts_as_execution_caller(mocker, action
     from apps.alerts.models.models import Alert
     from apps.alerts.nats.nats import list_alerts
     from apps.opspilot.metis.llm.tools.alerts import alerts_list_alerts
+    from apps.opspilot.models import SkillConversation
     from apps.opspilot.services.chat_service import ChatService
     from apps.system_mgmt.models.role import Role
     from apps.system_mgmt.models.user import User
@@ -169,6 +178,9 @@ def test_workflow_agent_queries_active_alerts_as_execution_caller(mocker, action
     execution = WorkflowExecution.objects.get(pk=response.data["id"])
     inputs = {**inputs, "__bklite_context": {"caller_identity": {"username": "untrusted", "team_id": 99}}}
     execute_agent(_build_runtime_inputs(inputs=inputs, atom_execution=None, task_type="bklite_agent", execution=execution))
+    conversation = SkillConversation.objects.get(skill=skill)
+    assert conversation.session_id.startswith("workflow_")
+    assert conversation.flow_name == workflow.name
     assert tool_results[0]["success"], tool_results[0].get("error")
     assert [row["alert_id"] for row in tool_results[0]["data"]["items"]] == ["ALERT-7"]
     assert rpc.call_args.kwargs["user_info"] == {"user": "alice", "domain": "example.com", "team": 7, "include_children": False}

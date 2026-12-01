@@ -20,6 +20,17 @@ import type { Group } from '@/types/index';
 import { moduleRootPath } from '@/app/(core)/orgScopeRefresh';
 import UserInformation from './userInformation'
 import { clearUserTeamPreference } from '@/utils/userTeamPreference';
+import { containsAuthorizedGroup, hasModulePrivilege } from '@/app/system-manager/utils/moduleRoles';
+import { useOperableGroupTree } from '@/hooks/useOperableGroupTree';
+
+const firstAuthorizedGroup = (nodes: Group[]): Group | null => {
+  for (const node of nodes) {
+    if (node.hasAuth) return node;
+    const child = node.subGroups ? firstAuthorizedGroup(node.subGroups) : null;
+    if (child) return child;
+  }
+  return null;
+};
 
 // 将 Group 转换为 Tree DataNode
 const convertGroupsToTreeData = (groups: Group[], selectedGroupId: string | undefined): DataNode[] => {
@@ -39,6 +50,7 @@ const UserInfo: React.FC = () => {
   const pathname = usePathname();
   const router = useRouter();
   const {
+    groups,
     groupTree,
     selectedGroup,
     setSelectedGroup,
@@ -49,7 +61,9 @@ const UserInfo: React.FC = () => {
     setIncludeChildren,
     beginOrgSwitch,
   } = useUserInfoContext();
-  const unrestrictedOrgPicker = isSuperUser || roles.includes('auditor');
+  const modulePrivileged = hasModulePrivilege(roles, pathname);
+  const orgPickerTree = useOperableGroupTree();
+  const unrestrictedOrgPicker = isSuperUser || roles.includes('auditor') || modulePrivileged;
   const homepageMenu = useHomepageMenu(selectedGroup?.id);
 
   const [versionVisible, setVersionVisible] = useState<boolean>(false);
@@ -84,7 +98,7 @@ const UserInfo: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (groupTree.length > 0 && userExpandedKeys.length === 0) {
+    if (orgPickerTree.length > 0 && userExpandedKeys.length === 0) {
       const collectAllKeys = (groups: Group[]): string[] => {
         const keys: string[] = [];
         const collect = (grps: Group[]) => {
@@ -96,9 +110,9 @@ const UserInfo: React.FC = () => {
         collect(groups);
         return keys;
       };
-      setUserExpandedKeys(collectAllKeys(groupTree));
+      setUserExpandedKeys(collectAllKeys(orgPickerTree));
     }
-  }, [groupTree]);
+  }, [orgPickerTree]);
 
   // 组面板引用，用于检测点击外部关闭
   const groupPanelRef = useRef<HTMLDivElement>(null);
@@ -112,7 +126,7 @@ const UserInfo: React.FC = () => {
   const prevSearchValueRef = useRef<string>('');
   useEffect(() => {
     // 只在从无搜索变为有搜索时展开
-    if (searchValue && !prevSearchValueRef.current && groupTree.length > 0) {
+    if (searchValue && !prevSearchValueRef.current && orgPickerTree.length > 0) {
       const collectAllKeys = (groups: Group[]): string[] => {
         const keys: string[] = [];
         const collect = (grps: Group[]) => {
@@ -124,10 +138,10 @@ const UserInfo: React.FC = () => {
         collect(groups);
         return keys;
       };
-      setUserExpandedKeys(collectAllKeys(groupTree));
+      setUserExpandedKeys(collectAllKeys(orgPickerTree));
     }
     prevSearchValueRef.current = searchValue;
-  }, [searchValue]);
+  }, [searchValue, orgPickerTree]);
 
   const applyOrgScope = useCallback((nextScopeKey: string) => {
     const root = moduleRootPath(pathname || '');
@@ -136,6 +150,17 @@ const UserInfo: React.FC = () => {
       router.push(root);
     }
   }, [beginOrgSwitch, pathname, router]);
+
+  useEffect(() => {
+    if (modulePrivileged || !selectedGroup || groupTree.length === 0) return;
+    if (containsAuthorizedGroup(groupTree, String(selectedGroup.id))) return;
+    const fallback = firstAuthorizedGroup(groupTree)
+      || groups.find((group) => containsAuthorizedGroup(groupTree, String(group.id)))
+      || null;
+    if (!fallback || String(fallback.id) === String(selectedGroup.id)) return;
+    setSelectedGroup(fallback);
+    applyOrgScope(`${fallback.id}:${includeChildren ? '1' : '0'}`);
+  }, [applyOrgScope, groups, groupTree, includeChildren, modulePrivileged, selectedGroup, setSelectedGroup]);
 
   const handleIncludeChildrenChange = useCallback((checked: boolean) => {
     setIncludeChildren(checked);
@@ -234,14 +259,14 @@ const UserInfo: React.FC = () => {
       return null;
     };
 
-    const nextGroup = findGroup(groupTree, selectedKey);
+    const nextGroup = findGroup(orgPickerTree, selectedKey);
     if (!nextGroup) return;
 
     setSelectedGroup(nextGroup);
     setDropdownVisible(false);
     setGroupPanelVisible(false);
     applyOrgScope(`${nextGroup.id}:${includeChildren ? '1' : '0'}`);
-  }, [applyOrgScope, groupTree, includeChildren, setSelectedGroup]);
+  }, [applyOrgScope, includeChildren, orgPickerTree, setSelectedGroup]);
 
   // 组选择面板内容
   const groupPanelContent = useMemo(() => {
@@ -254,7 +279,7 @@ const UserInfo: React.FC = () => {
         }));
     };
 
-    const filteredGroupTree = filterGroups(groupTree);
+    const filteredGroupTree = filterGroups(orgPickerTree);
 
     // 搜索过滤逻辑（不分大小写）
     const searchFilterGroups = (groups: Group[], searchText: string): Group[] => {
@@ -314,7 +339,7 @@ const UserInfo: React.FC = () => {
         </div>
       </>
     );
-  }, [selectedGroup, groupTree, includeChildren, unrestrictedOrgPicker, session, searchValue, userExpandedKeys, handleChangeGroup, handleIncludeChildrenChange, t]);
+  }, [selectedGroup, orgPickerTree, includeChildren, unrestrictedOrgPicker, session, searchValue, userExpandedKeys, handleChangeGroup, handleIncludeChildrenChange, t]);
 
   const dropdownItems: MenuProps['items'] = useMemo(() => {
     const items: MenuProps['items'] = [

@@ -17,5 +17,5 @@ class NginxCollectionPlugin(BaseMiddlewareCollectionPlugin):
         "server_name": "server_name",
         "include": "include",
         "ssl_version": "ssl_version",
-        "inst_name": MiddlewareCollectMetrics.get_inst_name,
+        "inst_name": MiddlewareCollectMetrics.get_host_process_inst_name,
     }

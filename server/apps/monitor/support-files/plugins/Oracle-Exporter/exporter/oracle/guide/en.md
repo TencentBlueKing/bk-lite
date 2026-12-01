@@ -5,7 +5,7 @@ This capability runs Oracle-Exporter on the selected node, and Telegraf scrapes 
 ## Prerequisites
 
 - The collector node can reach the Oracle database host and actual listener port.
-- Prepare a dedicated monitoring account that can log in to the specified `service_name` and read the default-metric views plus the RAC, ASM, archive, and Data Guard queries. Grant the underlying `V_$` / `DBA_` objects. Do not grant `DBA` or `SELECT ANY DICTIONARY`.
+- Prepare a dedicated monitoring account that can log in to the specified `service_name` and read the default metrics. Grant the RAC, ASM, archive, and Data Guard views only when the matching switch is on. Grant the underlying `V_$` / `DBA_` objects. Do not grant `DBA` or `SELECT ANY DICTIONARY`.
 - The page requires an Oracle `service_name`, not a SID.
 - Reserve an unused exporter listen port on the collector node. It is separate from the Oracle database port.
 - The current page has no fields for a SID, TCPS, Wallet, or a custom connection string.
@@ -43,22 +43,28 @@ GRANT SELECT ON DBA_INDEXES TO <monitor_user>;
 GRANT SELECT ON DBA_OBJECTS TO <monitor_user>;
 GRANT SELECT ON DBA_USERS TO <monitor_user>;
 
--- the packaged collector always starts with --isRAC --isASM --isArchiveLog --isDataGuard
+-- Grant the following only when the matching switch is on. All four switches are off by default.
+-- On a single instance without ASM, RAC, or Data Guard, keep those switches off and do not grant those objects.
+-- If that single instance already uses archive logging, Collect Archive Logs can be turned on by itself. Grant the archive views first.
+-- Collect RAC
 GRANT SELECT ON GV_$INSTANCE TO <monitor_user>;
+-- Collect ASM
 GRANT SELECT ON V_$ASM_DISK_STAT TO <monitor_user>;
 GRANT SELECT ON V_$ASM_ALIAS TO <monitor_user>;
 GRANT SELECT ON V_$ASM_DISKGROUP TO <monitor_user>;
 GRANT SELECT ON V_$ASM_FILE TO <monitor_user>;
+-- Collect archive logs: V_$ARCHIVE_DEST, and V_$DATABASE to confirm archive mode. A single instance that already uses archive logging can receive these grants on its own.
+-- Collect Data Guard: V_$DATAGUARD_STATS. V_$DATABASE is also required when Data Guard is on.
 GRANT SELECT ON V_$DATAGUARD_STATS TO <monitor_user>;
 GRANT SELECT ON V_$DATABASE TO <monitor_user>;
 GRANT SELECT ON V_$ARCHIVE_DEST TO <monitor_user>;
 ```
 
-These objects match the exporter `default_metrics.toml`, `rac_metrics.toml`, `asm_metrics.toml`, `dg_metrics.toml`, and archive queries. Use a local user for a non-CDB or a single PDB. Use a `C##` common user only when monitoring multiple containers from the CDB root.
+The views for the default metrics are always required. ASM, RAC, archive, and Data Guard views are required only when the matching switch is on. Grant them before enabling a switch, and keep unused features off to avoid useless queries and extra overhead. On a single instance without ASM, RAC, or Data Guard, keep those switches off. If that single instance already uses archive logging, Collect Archive Logs can be turned on by itself. Use a local user for a non-CDB or a single PDB. Use a `C##` common user only when monitoring multiple containers from the CDB root.
 
 2. From the actual collector node, validate the database host, port, `service_name`, and monitoring account.
-3. Enter the username, password, service name, database host, and database port.
-4. Enter an unused exporter listen port and the interval (default `60` seconds).
+3. Enter the username, password, service name, database host, and database port. All four switches are off by default. On a single instance without ASM, RAC, or Data Guard, keep those switches off. If that single instance already uses archive logging, Collect Archive Logs can be turned on by itself. Grant the matching views before turning any switch on.
+4. The restart interval defaults to `24h`. Include a unit, such as `24h`, `12h`, or `30m`. Use `h`, `m`, or `s`. Do not enter a number alone. Leave it empty to disable automatic restart. Then enter an unused listen port and the interval (default `60` seconds).
 5. In the monitored objects table, select the node and enter the listen port, host, port, instance name, and optional group.
 6. Save the configuration and wait for at least one collection interval.
 
@@ -87,6 +93,11 @@ nc -vz db.example.com 1521
 | Host | Yes | Oracle database host. |
 | Port | Yes | Actual Oracle database listener port. |
 | Interval | Yes | Collection interval in seconds; default `60`. |
+| Collect ASM | No | Off by default. Keep it off when ASM is not in use. Grant the matching views before turning it on, to avoid useless queries and extra overhead. |
+| Collect RAC | No | Off by default. Keep it off on a single instance without RAC. Grant the matching views before turning it on, to avoid useless queries and extra overhead. |
+| Collect Archive Logs | No | Off by default. Keep it off when archive logging is not enabled. A single instance that already uses archive logging can turn this on by itself. Grant the matching views first. |
+| Collect Data Guard | No | Off by default. Keep it off when Data Guard is not deployed. Grant the matching views before turning it on, to avoid useless queries and extra overhead. |
+| Restart Interval | No | Default `24h`. Include a unit, such as `24h`, `12h`, or `30m`. Use `h`, `m`, or `s`. Do not enter a number alone. Leave it empty to disable automatic restart. |
 | Node | Yes | Collector node that runs Oracle-Exporter. |
 | Instance Name | Yes | Display name in the platform. |
 | Group | No | Optional instance group. |
@@ -120,5 +131,8 @@ Then confirm that these metrics are queryable in the platform:
 
 ### Only some metrics are present
 
-- A successful login does not prove access to every dynamic performance view. Use the actual query error in the exporter log to grant the minimum required read access.
+- A successful login does not prove access to every dynamic performance view. Use the actual query error in the collector log to grant the minimum required read access.
+- ASM, RAC, and Data Guard metrics appear only when the matching switch is on and the account can read the corresponding views. On a single instance without those components, keep the matching switches off.
+- Archive log metrics appear when Collect Archive Logs is on and the account can read the archive views. A single instance that already uses archive logging can turn that switch on by itself.
+- Keep an unused feature off to avoid useless queries and extra overhead.
 - Tablespace, session, and resource metrics depend on different views; verify both privileges and whether the target instance provides the data.

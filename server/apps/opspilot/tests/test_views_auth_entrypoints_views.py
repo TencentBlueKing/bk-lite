@@ -34,6 +34,7 @@ from django.db.models import Q
 from apps.opspilot import views
 from apps.opspilot.services import caller_identity
 from apps.opspilot.services.chat_completion_service import ChatCompletionService
+from apps.opspilot.views import chat_flow
 
 pytestmark = pytest.mark.django_db
 
@@ -585,21 +586,22 @@ class TestExecuteChatFlow:
         engine.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_chat_scopes_by_usage_team_no_ua_bypass(self, request_factory, mocker):
+    @pytest.mark.parametrize("flags", [{}, {"is_test": False}, {"is_test": "false"}, {"is_test": " FALSE "}])
+    async def test_chat_scopes_by_usage_team_no_ua_bypass(self, request_factory, mocker, flags):
         """正常对话(is_test=False)按【使用组织】过滤；伪造移动端 UA 不能绕过团队作用域。"""
         user = _flow_user(group_ids=(99,))
-        mocker.patch.object(views, "validate_openai_token", return_value=(True, user))
+        mocker.patch.object(chat_flow, "validate_openai_token", return_value=(True, user))
         # 解析不到 bot -> 走拒绝分支，不进异步下游。视图在 .first() 前会链式 .filter(online=True)，
         # 因此 queryset mock 需自返回，末端 .first() 返回 None。
         qs = mocker.MagicMock()
         qs.filter.return_value = qs
         qs.first.return_value = None
-        bot_filter = mocker.patch.object(views.Bot.objects, "filter", return_value=qs)
-        engine = mocker.patch.object(views, "create_chat_flow_engine")
+        bot_filter = mocker.patch.object(chat_flow.Bot.objects, "filter", return_value=qs)
+        engine = mocker.patch.object(chat_flow, "create_chat_flow_engine")
 
         request = _make_request(
             request_factory,
-            body={"message": "hi", "is_test": False},
+            body={"message": "hi", **flags},
             token="Bearer good",
             cookies={"current_team": "99"},
         )
@@ -610,24 +612,26 @@ class TestExecuteChatFlow:
         assert json.loads(resp.content)["result"] is False
         engine.assert_not_called()
         leaves = _q_leaf_map(bot_filter.call_args.args[0])
+        qs.filter.assert_called_once_with(online=True)
         assert leaves.get("usage_team__contains") == [99]  # 对话按使用组织
         assert "team__contains" not in leaves  # 管理组织已含于 usage_team(不变式)，不再单独过滤
         assert leaves.get("id") == 1
 
     @pytest.mark.asyncio
-    async def test_test_mode_scopes_by_management_team_only(self, request_factory, mocker):
+    @pytest.mark.parametrize("is_test", [True, "true", " TRUE "])
+    async def test_test_mode_scopes_by_management_team_only(self, request_factory, mocker, is_test):
         """测试(is_test=True)仅按【管理组织 team】过滤——使用组织即便经 API 也不能触发测试(T2)。"""
         user = _flow_user(group_ids=(99,))
-        mocker.patch.object(views, "validate_openai_token", return_value=(True, user))
+        mocker.patch.object(chat_flow, "validate_openai_token", return_value=(True, user))
         qs = mocker.MagicMock()
         qs.filter.return_value = qs
         qs.first.return_value = None
-        bot_filter = mocker.patch.object(views.Bot.objects, "filter", return_value=qs)
-        engine = mocker.patch.object(views, "create_chat_flow_engine")
+        bot_filter = mocker.patch.object(chat_flow.Bot.objects, "filter", return_value=qs)
+        engine = mocker.patch.object(chat_flow, "create_chat_flow_engine")
 
         request = _make_request(
             request_factory,
-            body={"message": "hi", "is_test": True},
+            body={"message": "hi", "is_test": is_test},
             token="Bearer good",
             cookies={"current_team": "99"},
         )
@@ -638,6 +642,18 @@ class TestExecuteChatFlow:
         leaves = _q_leaf_map(bot_filter.call_args.args[0])
         assert leaves.get("team__contains") == [99]  # 测试仅管理组织
         assert "usage_team__contains" not in leaves
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("invalid_flag", [None, 0, 1, "", "yes", [], {}])
+    async def test_rejects_invalid_test_mode(self, request_factory, mocker, invalid_flag):
+        mocker.patch.object(chat_flow, "validate_openai_token", return_value=(True, _flow_user()))
+        engine = mocker.patch.object(chat_flow, "create_chat_flow_engine")
+        request = _make_request(request_factory, body={"is_test": invalid_flag}, token="Bearer good", cookies={"current_team": "7"})
+        response = await views.execute_chat_flow(request, bot_id=1, node_id="n1")
+
+        assert response.status_code == 400
+        assert json.loads(response.content) == {"result": False, "message": "is_test must be true or false"}
+        engine.assert_not_called()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("node_type", ["web_chat", "mobile", "embedded_chat", "agui", "openai"])

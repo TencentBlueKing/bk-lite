@@ -36,13 +36,15 @@ export function MysqlInstanceBadges({
   pending,
   host,
   hostHref,
-  hostPending
+  hostPending,
+  address = ''
 }: {
   header: MysqlProHeader | null;
   pending: boolean;
   host: LinkedHostCandidate | null;
   hostHref: string;
   hostPending: boolean;
+  address?: string;
 }) {
   const { t } = useDashboardText();
   const unknown = mysqlCategoryText(t, 'versionUnknown');
@@ -101,6 +103,7 @@ export function MysqlInstanceBadges({
         host={host}
         href={hostHref}
         pending={hostPending}
+        address={address}
       />
     );
   }

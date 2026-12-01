@@ -22,6 +22,8 @@ import dingtalk_stream
 import pytest
 from django.http import JsonResponse
 
+from apps.opspilot.models import Bot, BotWorkFlow
+from apps.opspilot.models.bot_mgmt import WorkFlowTaskResult
 from apps.opspilot.services import dingtalk_chat_flow_utils as dingtalk_utils_module
 from apps.opspilot.services.dingtalk_chat_flow_utils import (
     DingTalkChatFlowUtils,
@@ -99,7 +101,7 @@ class TestStreamHandlers:
         assert msg == "OK"
 
     def test_callback_非文本与空文本ack(self):
-        handler = DingTalkStreamCallbackHandler(1, SimpleNamespace(), {"node_id": "n1"})
+        handler = DingTalkStreamCallbackHandler(1, "n1", "cid")
         status, msg = asyncio.run(handler.process(SimpleNamespace(data={"msgtype": "image"})))
         assert status == dingtalk_stream.AckMessage.STATUS_OK
         assert msg == "OK"
@@ -109,8 +111,8 @@ class TestStreamHandlers:
         assert msg == "OK"
 
     def test_callback_成功返回文本回复(self):
-        handler = DingTalkStreamCallbackHandler(2, SimpleNamespace(), {"node_id": "n-dt"})
-        with patch.object(handler.utils, "execute_chatflow_with_message", return_value="回复内容") as exec_cf:
+        handler = DingTalkStreamCallbackHandler(2, "n-dt", "cid")
+        with patch.object(handler, "_execute_online_workflow", return_value="回复内容") as exec_cf:
             status, body = asyncio.run(
                 handler.process(
                     SimpleNamespace(
@@ -122,17 +124,15 @@ class TestStreamHandlers:
                     )
                 )
             )
-        exec_cf.assert_called_once()
-        assert exec_cf.call_args.args[2] == "你好"
-        assert exec_cf.call_args.kwargs["is_third_party"] is True
+        exec_cf.assert_called_once_with("你好", "staff-1")
         assert status == dingtalk_stream.AckMessage.STATUS_OK
         assert body == {"msgtype": "text", "text": {"content": "回复内容"}}
 
     def test_callback_异常返回系统异常码(self):
-        handler = DingTalkStreamCallbackHandler(2, SimpleNamespace(), {"node_id": "n-dt"})
+        handler = DingTalkStreamCallbackHandler(2, "n-dt", "cid")
         with patch.object(
-            handler.utils,
-            "execute_chatflow_with_message",
+            handler,
+            "_execute_online_workflow",
             side_effect=RuntimeError("engine down"),
         ):
             status, msg = asyncio.run(
@@ -150,6 +150,35 @@ class TestStreamHandlers:
         assert msg == "engine down"
 
 
+@pytest.mark.django_db(transaction=True)
+def test_stream_下线时忽略消息_重新上线后执行当前流程():
+    bot = Bot.objects.create(name="钉钉工作台", online=True)
+    node = {"id": "entry", "type": "dingtalk", "data": {"label": "旧入口", "config": {"client_id": "cid"}}}
+    flow = BotWorkFlow.objects.create(bot=bot, flow_json={"nodes": [node], "edges": []})
+    handler = DingTalkStreamCallbackHandler(bot.id, "entry", "cid")
+    message = SimpleNamespace(data={"msgtype": "text", "text": {"content": "ping"}, "senderId": "u1"})
+    runs = WorkFlowTaskResult.objects.filter(bot_work_flow=flow)
+
+    Bot.objects.filter(pk=bot.id).update(online=False)
+    assert asyncio.run(handler.process(message)) == (dingtalk_stream.AckMessage.STATUS_OK, "OK")
+    assert not runs.exists()
+
+    node["data"]["label"] = "新入口"
+    flow.flow_json = {"nodes": [node], "edges": []}
+    flow.save(update_fields=["flow_json"])
+    Bot.objects.filter(pk=bot.id).update(online=True)
+    assert asyncio.run(handler.process(message)) == (dingtalk_stream.AckMessage.STATUS_OK, {"msgtype": "text", "text": {"content": "ping"}})
+    run = runs.get()
+    assert run.status == "success"
+    assert run.node_results.get(node_id="entry").node_name == "新入口"
+
+    node["data"]["config"]["client_id"] = "replacement-client"
+    flow.flow_json = {"nodes": [node], "edges": []}
+    flow.save(update_fields=["flow_json"])
+    assert asyncio.run(handler.process(message)) == (dingtalk_stream.AckMessage.STATUS_OK, "OK")
+    assert runs.count() == 1
+
+
 class TestStartStreamClient:
     @pytest.fixture(autouse=True)
     def _清理活动客户端(self):
@@ -164,11 +193,11 @@ class TestStartStreamClient:
                 registry.clear()
 
     def test_缺凭证返回False(self):
-        assert start_dingtalk_stream_client(1, None, {}) is False
-        assert start_dingtalk_stream_client(1, None, {"client_id": "a"}) is False
+        assert start_dingtalk_stream_client(1, {}) is False
+        assert start_dingtalk_stream_client(1, {"client_id": "a"}) is False
 
     def test_异常配置保持返回False(self):
-        assert start_dingtalk_stream_client(1, None, None) is False
+        assert start_dingtalk_stream_client(1, None) is False
 
     def test_启动成功注册处理器并开线程(self, mocker):
         credential = MagicMock()
@@ -188,7 +217,6 @@ class TestStartStreamClient:
         )
         ok = start_dingtalk_stream_client(
             7,
-            SimpleNamespace(),
             {"client_id": "cid", "client_secret": "sec", "node_id": "n1"},
         )
         assert ok is True
@@ -215,7 +243,7 @@ class TestStartStreamClient:
         )
 
         config = {"client_id": "cid", "client_secret": "sec", "node_id": "n1"}
-        results = [start_dingtalk_stream_client(70, SimpleNamespace(), config) for _ in range(25)]
+        results = [start_dingtalk_stream_client(70, config) for _ in range(25)]
 
         assert results == [True] * 25
         credential.assert_called_once_with("cid", "sec")
@@ -236,8 +264,8 @@ class TestStartStreamClient:
         caplog.set_level(logging.DEBUG, logger="opspilot")
 
         config = {"client_id": "cid", "client_secret": "sec", "node_id": "n1"}
-        assert start_dingtalk_stream_client(70, SimpleNamespace(), config) is True
-        assert start_dingtalk_stream_client(70, SimpleNamespace(), config) is True
+        assert start_dingtalk_stream_client(70, config) is True
+        assert start_dingtalk_stream_client(70, config) is True
 
         records = [record for record in caplog.records if "event=dingtalk_stream_start_reused" in record.getMessage()]
         assert len(records) == 1
@@ -259,8 +287,8 @@ class TestStartStreamClient:
         )
 
         config = {"client_id": "cid", "client_secret": "sec", "node_id": "n1"}
-        assert start_dingtalk_stream_client(70, SimpleNamespace(), config) is True
-        assert start_dingtalk_stream_client(71, SimpleNamespace(), config) is True
+        assert start_dingtalk_stream_client(70, config) is True
+        assert start_dingtalk_stream_client(71, config) is True
 
         assert client_cls.call_count == 2
         for stream_thread in stream_threads:
@@ -294,7 +322,6 @@ class TestStartStreamClient:
             results.append(
                 start_dingtalk_stream_client(
                     71,
-                    SimpleNamespace(),
                     {"client_id": "cid", "client_secret": "sec", "node_id": "n1"},
                 )
             )
@@ -338,9 +365,9 @@ class TestStartStreamClient:
         )
 
         config = {"client_id": "cid", "client_secret": "sec", "node_id": "n1"}
-        assert start_dingtalk_stream_client(72, SimpleNamespace(), config) is True
+        assert start_dingtalk_stream_client(72, config) is True
         threads[0].target()
-        assert start_dingtalk_stream_client(72, SimpleNamespace(), config) is True
+        assert start_dingtalk_stream_client(72, config) is True
 
         assert client_cls.call_count == 2
         assert len(threads) == 2
@@ -371,10 +398,10 @@ class TestStartStreamClient:
         )
         config = {"client_id": "cid", "client_secret": "sec", "node_id": "n1"}
 
-        assert start_dingtalk_stream_client(74, SimpleNamespace(), config) is True
+        assert start_dingtalk_stream_client(74, config) is True
         with dingtalk_utils_module._dingtalk_stream_clients_lock:
             dingtalk_utils_module._dingtalk_stream_clients.pop(74)
-        assert start_dingtalk_stream_client(74, SimpleNamespace(), config) is True
+        assert start_dingtalk_stream_client(74, config) is True
         threads[0].target()
 
         assert dingtalk_utils_module._dingtalk_stream_clients[74] is clients[1]
@@ -397,8 +424,8 @@ class TestStartStreamClient:
         )
 
         config = {"client_id": "cid", "client_secret": "sec", "node_id": "n1"}
-        assert start_dingtalk_stream_client(73, SimpleNamespace(), config) is False
-        assert start_dingtalk_stream_client(73, SimpleNamespace(), config) is True
+        assert start_dingtalk_stream_client(73, config) is False
+        assert start_dingtalk_stream_client(73, config) is True
 
         assert client_cls.call_count == 2
         running_thread.start.assert_called_once()
@@ -412,7 +439,7 @@ class TestStartStreamClient:
         )
         caplog.set_level(logging.ERROR, logger="opspilot")
 
-        assert start_dingtalk_stream_client(1, None, {"client_id": "a", "client_secret": "b"}) is False
+        assert start_dingtalk_stream_client(1, {"client_id": "a", "client_secret": "b"}) is False
 
         records = [record for record in caplog.records if "event=dingtalk_stream_start_failed" in record.getMessage()]
         assert len(records) == 1
@@ -453,9 +480,9 @@ class TestStartStreamClient:
             side_effect=lambda target=None, daemon=None: _ImmediateThread(target, daemon),
         )
         caplog.set_level(logging.ERROR, logger="opspilot")
-        config = {"client_id": "a", "client_secret": "b"}
-        assert start_dingtalk_stream_client(4, SimpleNamespace(), config) is True
-        assert start_dingtalk_stream_client(4, SimpleNamespace(), config) is True
+        config = {"client_id": "a", "client_secret": "b", "node_id": "n1"}
+        assert start_dingtalk_stream_client(4, config) is True
+        assert start_dingtalk_stream_client(4, config) is True
 
         assert client_cls.call_count == 2
         clients[0].start_forever.assert_called_once()

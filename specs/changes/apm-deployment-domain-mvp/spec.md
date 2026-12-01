@@ -82,8 +82,8 @@ Status: implemented
 
 ## 文档同步
 
-- `spec/requirements/APM/PRD/首页.md` §3.7：最多 5 条，不提供独立部署列表下钻；行点击进入服务详情。
-- `spec/requirements/APM/PRD/服务.md`：服务详情「部署」Tab 为推断部署记录表格。
+- `specs/capabilities/legacy-requirements-apm-prd-首页.md` §3.7：最多 5 条，不提供独立部署列表下钻；行点击进入服务详情。
+- `specs/capabilities/legacy-requirements-apm-prd-服务.md`：服务详情「部署」Tab 为推断部署记录表格。
 
 ## 非目标
 
