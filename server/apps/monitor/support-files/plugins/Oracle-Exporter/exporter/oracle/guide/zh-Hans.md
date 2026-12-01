@@ -5,7 +5,7 @@
 ## 前置要求
 
 - 采集节点能够访问 Oracle 数据库主机和实际监听端口。
-- 准备专用监控账号；账号需能登录指定 `service_name`，并读取 exporter 默认指标和已开启的 RAC、ASM、归档、Data Guard 查询。授权对象使用底层名 `V_$` / `DBA_`，不要授予 `DBA` 或 `SELECT ANY DICTIONARY`。
+- 准备专用监控账号；账号需能登录指定 `service_name`，并读取默认指标。RAC、ASM、归档和 Data Guard 相关视图仅在对应开关打开时才需要授权。授权对象使用底层名 `V_$` / `DBA_`，不要授予 `DBA` 或 `SELECT ANY DICTIONARY`。
 - 页面要求填写 Oracle `service_name`，不是 SID。
 - 在采集节点上准备一个未占用的 exporter 监听端口。该端口与 Oracle 数据库端口是两个独立字段。
 - 当前页面不提供 SID、TCPS、Wallet 或自定义连接串字段。
@@ -43,22 +43,26 @@ GRANT SELECT ON DBA_INDEXES TO <monitor_user>;
 GRANT SELECT ON DBA_OBJECTS TO <monitor_user>;
 GRANT SELECT ON DBA_USERS TO <monitor_user>;
 
--- 当前采集器固定启用 --isRAC --isASM --isArchiveLog --isDataGuard
+-- 以下授权仅在对应功能开关打开时需要。四个开关默认关闭。
+-- 单实例且未使用 ASM、RAC、归档或 Data Guard 时，不要打开开关，也不要授予这些对象。
+-- 采集 RAC
 GRANT SELECT ON GV_$INSTANCE TO <monitor_user>;
+-- 采集 ASM
 GRANT SELECT ON V_$ASM_DISK_STAT TO <monitor_user>;
 GRANT SELECT ON V_$ASM_ALIAS TO <monitor_user>;
 GRANT SELECT ON V_$ASM_DISKGROUP TO <monitor_user>;
 GRANT SELECT ON V_$ASM_FILE TO <monitor_user>;
+-- 采集 Data Guard 或归档日志
 GRANT SELECT ON V_$DATAGUARD_STATS TO <monitor_user>;
 GRANT SELECT ON V_$DATABASE TO <monitor_user>;
 GRANT SELECT ON V_$ARCHIVE_DEST TO <monitor_user>;
 ```
 
-这些对象与 exporter 的 `default_metrics.toml`、`rac_metrics.toml`、`asm_metrics.toml`、`dg_metrics.toml` 和归档查询一致。非 CDB 或单个 PDB 使用本地用户；只有从 CDB 根容器监控多个容器时才改用 `C##` 公共用户。
+默认指标对应的视图始终需要。RAC、ASM、归档和 Data Guard 的视图只在打开对应开关时需要。非 CDB 或单个 PDB 使用本地用户；只有从 CDB 根容器监控多个容器时才改用 `C##` 公共用户。
 
 2. 从实际采集节点验证数据库主机、端口、`service_name` 和监控账号。
-3. 填写用户名、密码、服务名称、数据库主机和端口。
-4. 填写未占用的 exporter 监听端口和采集间隔（默认 `60` 秒）。
+3. 填写用户名、密码、服务名称、数据库主机和端口。ASM、RAC、归档日志、Data Guard 四个开关默认关闭。单实例部署保持关闭，仅当对应组件存在时打开。
+4. 重启间隔默认 `24h`，清空表示关闭自动重启。再填写未占用的监听端口和采集间隔（默认 `60` 秒）。
 5. 在监控对象表格中选择节点，填写监听端口、主机、端口、实例名称和可选分组。
 6. 保存后等待至少一个采集周期。
 
@@ -87,6 +91,11 @@ nc -vz db.example.com 1521
 | 主机 | 是 | Oracle 数据库主机地址。 |
 | 端口 | 是 | Oracle 数据库实际监听端口。 |
 | 间隔 | 是 | 采集周期，单位秒，默认 `60`。 |
+| 采集 ASM | 否 | 默认关闭。仅在目标库使用 ASM 时开启。 |
+| 采集 RAC | 否 | 默认关闭。单实例部署保持关闭，仅在 RAC 集群时开启。 |
+| 采集归档日志 | 否 | 默认关闭。仅在数据库已开启归档日志时启用。 |
+| 采集 Data Guard | 否 | 默认关闭。仅在已配置 Data Guard 时开启。 |
+| 重启间隔 | 否 | 默认 `24h`。采集进程按该间隔自动重启，释放长期连接占用的游标。清空表示关闭自动重启。 |
 | 节点 | 是 | 运行 Oracle-Exporter 的采集节点。 |
 | 实例名称 | 是 | 平台内展示的实例名称。 |
 | 组 | 否 | 实例所属分组。 |
@@ -120,5 +129,6 @@ curl --fail --silent --show-error "http://127.0.0.1:9161/metrics"
 
 ### 只有部分指标
 
-- 登录成功不等于具备全部动态性能视图权限；按 exporter 日志中的实际查询错误补齐最小读取权限。
+- 登录成功不等于具备全部动态性能视图权限；按采集日志中的实际查询错误补齐最小读取权限。
+- ASM、RAC、归档日志和 Data Guard 指标只在对应开关打开且账号具备相应视图权限时出现。单实例请保持这些开关关闭。
 - 表空间、会话和资源指标依赖的视图不同，需分别核对权限与目标实例是否提供数据。
