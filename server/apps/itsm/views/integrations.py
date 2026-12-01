@@ -10,6 +10,7 @@ from apps.core.mixinx import EncryptMixin
 from apps.core.openapi.catalog import build_docs_catalog
 from apps.core.utils.web_utils import WebUtils
 from apps.itsm.models.integration import Integration
+from apps.itsm.services.integration_references import references
 from apps.itsm.services.integrations import execute, request_identity, validate_config
 from apps.itsm.views.access import api_errors, domain_of, has_permission, list_page
 
@@ -79,6 +80,8 @@ def integration_detail(request, item_id):
     require(request, {"GET": "data-View", "PUT": "data-Edit", "DELETE": "data-Delete"}[request.method])
     item = get_object_or_404(Integration, pk=item_id, domain=domain_of(request))
     if request.method == "DELETE":
+        if references(item):
+            return WebUtils.response_error("动作已有流程或表单引用，不能停用", status_code=400)
         # 保留发布流程的引用，使用停用代替物理删除。
         item.is_enabled = False
         item.save(update_fields=["is_enabled", "updated_at"])
@@ -88,6 +91,8 @@ def integration_detail(request, item_id):
         name = str(data.get("name", item.name)).strip()
         if not name or len(name) > 128 or ("is_enabled" in data and not isinstance(data["is_enabled"], bool)):
             raise ValueError("名称或启用状态无效")
+        if data.get("is_enabled", item.is_enabled) is False and item.is_enabled and references(item):
+            return WebUtils.response_error("动作已有流程或表单引用，不能停用", status_code=400)
         item.name = name
         if "config" in data:
             config = validate_config(item.kind, data["config"])
@@ -105,6 +110,18 @@ def integration_detail(request, item_id):
     result.update(_history(request.GET, item.runs, "run", ("created_by", "duration_ms")))
     result.update(_history(request.GET, item.deliveries, "delivery", ("attempts", "task_id", "event_key")))
     return WebUtils.response_success(result)
+
+
+@require_http_methods(["GET"])
+@api_errors
+def integration_references(request, item_id):
+    require(request, "data-View")
+    item = get_object_or_404(Integration, pk=item_id, domain=domain_of(request))
+    rows = references(item)
+    visible = [row for row in rows if has_permission(request, "workflow-View" if row["source"] == "workflow" else "form-View")]
+    for row in visible:
+        row["can_open"] = row["source"] == "form" or (has_permission(request, "workflow-Edit") and has_permission(request, "workflow-Draft"))
+    return WebUtils.response_success({"items": visible, "count": len(rows), "hidden_count": len(rows) - len(visible)})
 
 
 def _history(params, manager, kind, fields):

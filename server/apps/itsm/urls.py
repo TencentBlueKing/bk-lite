@@ -27,7 +27,15 @@ from apps.itsm.views.attachments import presign_attachment
 from apps.itsm.views.extend import cmdb_search, execute_decision, handover_candidates, resource_item, resources, retry_handover, schedule_runs
 from apps.itsm.views.field_fetch import field_catalog, field_fetch, field_gateway
 from apps.itsm.views.health import health
-from apps.itsm.views.integrations import integration_catalog, integration_detail, integration_test, integrations, reconcile_delivery, retry_delivery
+from apps.itsm.views.integrations import (
+    integration_catalog,
+    integration_detail,
+    integration_references,
+    integration_test,
+    integrations,
+    reconcile_delivery,
+    retry_delivery,
+)
 from apps.itsm.views.knowledge import delete_knowledge_attachment, download_knowledge_attachment, upload_knowledge_attachment
 from apps.itsm.views.m2 import (
     attachment_item,
@@ -85,6 +93,7 @@ urlpatterns = [
     path("api/integrations/job-catalog/", integration_job_catalog, name="itsm-integration-job-catalog"),
     path("api/integrations/catalog/", integration_catalog),
     path("api/integrations/<int:item_id>/", integration_detail),
+    path("api/integrations/<int:item_id>/references/", integration_references),
     path("api/integrations/<int:item_id>/test/", integration_test),
     path("api/integrations/<int:item_id>/deliveries/<int:delivery_id>/retry/", retry_delivery),
     path("api/integrations/<int:item_id>/deliveries/<int:delivery_id>/reconcile/", reconcile_delivery),

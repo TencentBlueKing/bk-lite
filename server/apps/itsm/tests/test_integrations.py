@@ -13,7 +13,7 @@ from apps.itsm.models.integration import Integration, IntegrationRun
 from apps.itsm.services.integrations import execute, resolve_inputs, validate_config
 from apps.itsm.tests.test_review_regressions import request
 from apps.itsm.tests.test_review_regressions import sample as sample_fixture
-from apps.itsm.views.integrations import integration_detail, integration_test, integrations
+from apps.itsm.views.integrations import integration_detail, integration_references, integration_test, integrations
 
 sample = sample_fixture
 
@@ -151,6 +151,46 @@ def test_edit_disable_and_history_are_domain_scoped():
     assert integration_detail(req("delete"), item.id).status_code == 200
     item.refresh_from_db()
     assert not item.is_enabled
+
+
+def test_referenced_action_is_visible_and_cannot_be_disabled():
+    from apps.itsm.models.form import FormModel, FormVersion
+    from apps.itsm.models.workflow import Workflow, WorkflowVersion
+
+    item = script_item()
+    form = FormModel.objects.create(name="申请表", key="request", domain=item.domain)
+    FormVersion.objects.create(
+        form=form,
+        version_no=1,
+        domain=item.domain,
+        is_published=True,
+        schema={"fields": [{"key": "rows", "label": "明细", "children": [{"key": "size", "label": "规格", "fetch": {"transform_id": item.id}}]}]},
+    )
+    workflow = Workflow.objects.create(name="申请流程", key="request", domain=item.domain)
+    workflow_version = WorkflowVersion.objects.create(
+        workflow=workflow,
+        version_no=1,
+        domain=item.domain,
+        is_published=True,
+        design={"nodes": [{"id": "auto_1", "name": "计算规格", "type": "auto", "auto": {"kind": "integration", "integration_id": item.id}}]},
+    )
+    workflow.current_version = workflow_version
+    workflow.save(update_fields=["current_version"])
+    form.current_version = form.versions.get(version_no=1)
+    form.save(update_fields=["current_version"])
+
+    refs = body(integration_references(req(permissions=["data-View", "workflow-View", "workflow-Edit", "workflow-Draft", "form-View"]), item.id))[
+        "items"
+    ]
+    assert {(row["source"], row["location"]) for row in refs} == {("workflow", "计算规格"), ("form", "明细 / 规格")}
+    assert all(row["can_open"] for row in refs)
+    assert integration_detail(req("put", {"is_enabled": False}), item.id).status_code == 400
+    assert integration_detail(req("delete"), item.id).status_code == 400
+    item.refresh_from_db()
+    assert item.is_enabled
+    assert integration_detail(req("put", {"name": "新动作"}), item.id).status_code == 200
+    assert body(integration_references(req(permissions=["data-View"]), item.id))["items"] == []
+    assert integration_references(req(domain="other"), item.id).status_code == 404
 
 
 def test_todo_token_is_encrypted_masked_and_preserved():
