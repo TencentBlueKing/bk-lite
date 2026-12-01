@@ -365,6 +365,8 @@ def rename_form(request, form_id):
 @HasPermission("workflow-Edit,workflow-Draft")
 @transaction.atomic
 def workflow_design(request, workflow_id):
+    from apps.itsm.services.workflow.stages import validate_stages
+
     workflows = Workflow.objects.filter(domain=domain_of(request))
     workflow = (workflows if request.method == "GET" else workflows.select_for_update()).get(id=workflow_id)
     if request.method == "GET":
@@ -374,6 +376,10 @@ def workflow_design(request, workflow_id):
             or workflow.versions.order_by("-version_no").first()
         )
         design = version.design if version and isinstance(version.design, dict) else {}
+        if "stages" not in (design.get("settings") or {}):
+            legacy_stages = list(workflow.stages.order_by("order", "id").values("key", "name", "node_ids"))
+            if legacy_stages:
+                design = {**design, "settings": {**(design.get("settings") or {}), "stages": legacy_stages}}
         if version and not version.is_published and "form_schema" not in design and not workflow.form_id and workflow.current_version:
             published_schema = workflow.current_version.design.get("form_schema")
             if published_schema is not None:
@@ -400,6 +406,11 @@ def workflow_design(request, workflow_id):
         workflow.form_id = payload["form_id"]
         workflow.save(update_fields=["form", "updated_at"])
         payload = {key: value for key, value in payload.items() if key != "form_id"}
+    if payload.get("nodes"):
+        try:
+            validate_stages(payload)
+        except ValueError as exc:
+            return WebUtils.response_error(str(exc))
     if draft is not None and payload.get("nodes"):
         draft.design = payload
         draft.updated_by = _user(request)
@@ -452,6 +463,8 @@ def duplicate_workflow_version(request, workflow_id, version_no):
 @HasPermission("workflow-Publish")
 @transaction.atomic
 def publish_workflow(request, workflow_id):
+    from apps.itsm.services.workflow.stages import validate_stages
+
     workflow = Workflow.objects.select_for_update().filter(domain=domain_of(request)).get(id=workflow_id)
     version = workflow.versions.order_by("-version_no").first()
     if version is None:
@@ -474,6 +487,7 @@ def publish_workflow(request, workflow_id):
     from apps.itsm.views.workflow_jobs import validate_job_bindings
 
     try:
+        validate_stages(version.design)
         validate_job_bindings(request, version.design)
         validate_subprocesses(version.design, workflow)
         validate_transfer_scopes(version.design, workflow.domain)
