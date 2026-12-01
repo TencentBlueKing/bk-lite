@@ -640,6 +640,18 @@ class TicketService:
             from apps.itsm.services.triggers import fire_triggers
 
             actor = operator or ticket.updated_by or ticket.creator
+            if natural_end:
+                end_node = _find_node(ticket.workflow_version.design if ticket.workflow_version_id else {}, node_type="end")
+                TicketLog.objects.create(
+                    ticket=ticket,
+                    domain=ticket.domain,
+                    action="end",
+                    operator="system",
+                    detail={"node_id": end_node.get("id") or "end"},
+                    message="流程结束",
+                    created_by=actor,
+                    updated_by=actor,
+                )
             record_survey_invitation(ticket, actor)
             if natural_end:
                 fire_triggers(ticket, "end", actor)
