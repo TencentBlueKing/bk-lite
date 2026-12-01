@@ -32,3 +32,7 @@
 - Python 遵循平台已有 transform(rows, params) → list[dict] 协议，复用 agents/ops-analysis-transform-runner。设置 TRANSFORM_RUNNER_URL / TRANSFORM_RUNNER_TOKEN；本地已启动 8099 服务，不向仓库写入令牌。
 - 待办对接为 ITSM 向外部系统推送，接收方按 task_id upsert，按 event_id 幂等；不开放绕过工单权限的外部审批回调。尚未配置具体客户的外部待办系统。
 - 集成停用后不继续执行；投递状态 running 表示结果可能未确认，不自动盲目重放。
+
+## 可复用动作目录
+
+「表单与数据」中的集成列表作为可复用动作目录，沿用现有 API、Python、作业平台和待办分类、在线调试及执行记录。动作详情可按需查看流程自动节点、流程表单快照及表单模型中字段取数/转换的引用位置；只展示当前账号有权查看的流程或表单，跳转入口仍受相应权限约束。当前草稿、当前发布版和仍有工单的历史流程版本均计入引用；被引用的动作不能停用或删除，避免现有工单和服务在运行时失去动作。[后端引用与停用测试](../../../server/apps/itsm/tests/test_integrations.py) · [目录交互测试](../../../web/src/app/itsm/form/integrations/page.test.tsx)
