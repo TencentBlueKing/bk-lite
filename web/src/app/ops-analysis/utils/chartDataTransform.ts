@@ -8,6 +8,7 @@ import {
 } from '@/app/ops-analysis/utils/interactionLink';
 import {
   hasExplicitLineBarMapping,
+  implicitNameValueSeriesMapping,
   lineBarValueFieldsParse,
   planLineBarMapping,
   seriesLabelForField,
@@ -362,6 +363,11 @@ export class ChartDataTransformer {
   ): LineBarChartData {
     if (hasExplicitLineBarMapping(mapping)) {
       return this.transformMappedLineBar(rawData, mapping);
+    }
+
+    const implicit = implicitNameValueSeriesMapping(rawData);
+    if (implicit) {
+      return this.transformMappedLineBar(rawData, implicit);
     }
 
     if (!rawData) {

@@ -52,6 +52,48 @@ export const hasExplicitLineBarMapping = (mapping?: LineBarFieldMappingInput) =>
     || trimLineBarField(mapping?.seriesField),
   );
 
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const isObjectKeyedSeries = (value: unknown): boolean => {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  const values = Object.values(value);
+  return values.length > 0 && values.every(Array.isArray);
+};
+
+/**
+ * 未映射长表：行上同时有 name/value/series，且 series 取值不止一个。
+ * 对象键多系列保持原来的 {图例: [{name,value}]} 路径。
+ */
+export const implicitNameValueSeriesMapping = (
+  rawData: unknown,
+): LineBarFieldMappingInput | undefined => {
+  if (isObjectKeyedSeries(rawData)) {
+    return undefined;
+  }
+  const rows = collectSampleRows(rawData).filter(isPlainRecord);
+  if (
+    !rows.length
+    || !rows.some((row) => 'name' in row)
+    || !rows.some((row) => 'value' in row)
+    || !rows.some((row) => 'series' in row)
+  ) {
+    return undefined;
+  }
+  const seriesValues = new Set(rows.map((row) => String(row.series ?? '')));
+  if (seriesValues.size < 2) {
+    return undefined;
+  }
+  return {
+    dimensionField: 'name',
+    valueField: 'value',
+    valueFields: ['value'],
+    seriesField: 'series',
+  };
+};
+
 /**
  * 单值、仪表盘没选展示字段时的回填。
  * 只有一个数值字段才回填。多个数值字段留给用户选。
@@ -176,9 +218,6 @@ export const buildLineBarValueFieldOptions = (
     numberKeys.has(option.value) || !schemaKeys.has(option.value)
   ));
 };
-
-const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 const columnLooksNumeric = (
   key: string,

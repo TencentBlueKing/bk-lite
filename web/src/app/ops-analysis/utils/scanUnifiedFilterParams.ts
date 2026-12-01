@@ -7,6 +7,7 @@ import type {
   ConditionFilterValue,
   InputControlConfig,
   ParamItem,
+  PromqlQueryRows,
 } from '@/app/ops-analysis/types/dataSource';
 import {
   isBindableDataSourceParamType,
@@ -216,7 +217,7 @@ export interface ScannableFilterDataSource {
     name: string;
     type?: string;
     alias_name?: string;
-    value?: FilterValue | string | number | boolean | Array<string | number> | [number, number] | ConditionFilterValue | { dataVariableId: string } | null;
+    value?: FilterValue | string | number | boolean | Array<string | number> | PromqlQueryRows | [number, number] | ConditionFilterValue | { dataVariableId: string } | null;
     filterType?: string;
     inputMode?: string;
     inputConfig?: InputControlConfig | {
