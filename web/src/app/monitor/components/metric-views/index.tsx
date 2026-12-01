@@ -1311,8 +1311,24 @@ const MetricViews: React.FC<ViewDetailProps> = ({
     && !filteredRound.pageLoading
     && filteredRound.hiddenCount > 0
     && !showLoadingNotice;
-  const directoryFilters = (
-    <>
+  const processFilter = isProcessMetricsView ? (
+    <Select
+      className="min-w-[220px] max-w-[360px] shrink-0"
+      mode="multiple"
+      allowClear
+      showSearch
+      optionFilterProp="label"
+      maxTagCount="responsive"
+      loading={processFilterLoading}
+      placeholder={t('monitor.views.filterProcessPlaceholder')}
+      value={processFilterNames}
+      options={processFilterOptions}
+      onChange={handleProcessFilterChange}
+      aria-label={t('monitor.views.filterProcess')}
+    />
+  ) : null;
+  const favoriteChecks = (
+    <div className="ml-auto shrink-0">
       <DirectoryFilterChecks
         favoritesOn={favoritesOn}
         favoritesDisabled={!queriesReady || favoritesLoadFailed || !favoriteObjectId}
@@ -1331,23 +1347,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
           setHideEmpty(next);
         }}
       />
-      {isProcessMetricsView ? (
-        <Select
-          className="min-w-[220px] max-w-[360px]"
-          mode="multiple"
-          allowClear
-          showSearch
-          optionFilterProp="label"
-          maxTagCount="responsive"
-          loading={processFilterLoading}
-          placeholder={t('monitor.views.filterProcessPlaceholder')}
-          value={processFilterNames}
-          options={processFilterOptions}
-          onChange={handleProcessFilterChange}
-          aria-label={t('monitor.views.filterProcess')}
-        />
-      ) : null}
-    </>
+    </div>
   );
 
   return (
@@ -1359,7 +1359,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
         onChange={onTabChange}
       />
       {hideTimeSelector ? (
-        <div className="mb-[16px] flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="mb-[16px] flex w-full flex-wrap items-center gap-x-3 gap-y-2">
           <Select
             className="min-w-[250px] max-w-[360px] shrink-0"
             mode="multiple"
@@ -1372,7 +1372,8 @@ const MetricViews: React.FC<ViewDetailProps> = ({
             onSearch={handleMetricKeywordChange}
             onChange={handleMetricIdChange}
           />
-          {directoryFilters}
+          {processFilter}
+          {favoriteChecks}
         </div>
       ) : (
         <div className="mb-[16px] flex flex-col gap-2">
@@ -1398,8 +1399,9 @@ const MetricViews: React.FC<ViewDetailProps> = ({
               />
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            {directoryFilters}
+          <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2">
+            {processFilter}
+            {favoriteChecks}
           </div>
         </div>
       )}

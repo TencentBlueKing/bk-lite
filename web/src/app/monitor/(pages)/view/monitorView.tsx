@@ -1162,28 +1162,10 @@ const MonitorView: React.FC<ViewModalProps> = ({
             />
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <DirectoryFilterChecks
-            favoritesOn={favoritesOn}
-            favoritesDisabled={!queriesReady || favoritesLoadFailed || !favoriteObjectId}
-            favoriteCount={effectiveFavoriteCount}
-            hideEmpty={hideEmpty}
-            onFavoritesChange={(on) => {
-              const selectedNames = metricNamesByIds(originMetricData, metricIds);
-              if (handleFavoritesSwitch(on, selectedNames)) {
-                handleMetricIdChange([]);
-              }
-            }}
-            onHideEmptyChange={(next) => {
-              if (next) {
-                cancelAllRequests();
-              }
-              setHideEmpty(next);
-            }}
-          />
+        <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2">
           {isProcessMetricsView ? (
             <Select
-              className="min-w-[220px] max-w-[360px]"
+              className="min-w-[220px] max-w-[360px] shrink-0"
               mode="multiple"
               allowClear
               showSearch
@@ -1197,6 +1179,26 @@ const MonitorView: React.FC<ViewModalProps> = ({
               aria-label={t('monitor.views.filterProcess')}
             />
           ) : null}
+          <div className="ml-auto shrink-0">
+            <DirectoryFilterChecks
+              favoritesOn={favoritesOn}
+              favoritesDisabled={!queriesReady || favoritesLoadFailed || !favoriteObjectId}
+              favoriteCount={effectiveFavoriteCount}
+              hideEmpty={hideEmpty}
+              onFavoritesChange={(on) => {
+                const selectedNames = metricNamesByIds(originMetricData, metricIds);
+                if (handleFavoritesSwitch(on, selectedNames)) {
+                  handleMetricIdChange([]);
+                }
+              }}
+              onHideEmptyChange={(next) => {
+                if (next) {
+                  cancelAllRequests();
+                }
+                setHideEmpty(next);
+              }}
+            />
+          </div>
         </div>
       </div>
       <Segmented
