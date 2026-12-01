@@ -15,7 +15,6 @@ import { FlowDesigner } from '../../../components/flow-designer';
 import { publishDesignedWorkflow } from '../../../components/publish-designed-workflow';
 import { FormDesigner } from '../../../components/form-designer';
 import { WorkflowPreview } from '../../../components/workflow-preview';
-import { WorkflowStageEditor, type WorkflowStageConfig } from '../../../components/workflow-stage-editor';
 import { FormRenderer } from '../../../components/form-renderer';
 import { DEMO_FLOW, type FlowDesign } from '../../../constants/demo-flow';
 import type { FormFieldSchema, FormSchema } from '../../../types';
@@ -99,10 +98,6 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
   const { ready, error, load } = useDesignerLoad(api.ready && Boolean(workflowId), read, apply);
 
   const updateDesign = useCallback((next: FlowDesign) => setDesign((current) => ({ ...current, ...next })), []);
-  const stages = Array.isArray(design.settings?.stages) ? design.settings.stages as WorkflowStageConfig[] : [];
-  const updateStages = (next: WorkflowStageConfig[]) => setDesign(current => ({
-    ...current, settings: { ...current.settings, stages: next },
-  }));
 
   const schema: FormSchema = { ...formBase, version: 1, fields };
 
@@ -252,11 +247,6 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
                     />
                   </div>
                 ),
-              },
-              {
-                key: 'stages',
-                label: t('itsm.design.stageConfig'),
-                children: <WorkflowStageEditor nodes={design.nodes} stages={stages} onChange={updateStages} disabled={locked} />,
               },
             ]}
           />

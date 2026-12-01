@@ -5,13 +5,11 @@ import Page from './page';
 import Workspace from './workspace';
 const router=vi.hoisted(()=>({push:vi.fn(),replace:vi.fn()}));
 vi.mock('next/navigation',()=>({useRouter:()=>router}));
-vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => ({ 'itsm.integration.references': '查看引用', 'itsm.integration.catalogTitle': '可复用动作目录' }[key] || key) }) }));
-vi.mock('@/components/more-actions-dropdown', () => ({ default: ({ items }: { items: { key: string; label: string; onClick: () => void }[] }) => <span>{items.map(action => <button key={action.key} onClick={action.onClick}>{action.label}</button>)}</span> }));
 import type { IntegrationItem } from './helpers';
-const api = vi.hoisted(() => ({ ready: true, listIntegrations: vi.fn(), integrationJobCatalog: vi.fn(), integrationCatalog: vi.fn(), getIntegration: vi.fn(), integrationReferences: vi.fn(), saveIntegration: vi.fn(), testIntegration: vi.fn(), retryDelivery: vi.fn(), reconcileDelivery: vi.fn() }));
+const api = vi.hoisted(() => ({ ready: true, listIntegrations: vi.fn(), integrationJobCatalog: vi.fn(), integrationCatalog: vi.fn(), getIntegration: vi.fn(), saveIntegration: vi.fn(), testIntegration: vi.fn(), retryDelivery: vi.fn(), reconcileDelivery: vi.fn() }));
 vi.mock('../../api/useItsmApi', () => ({ useItsmApi: () => api }));
 vi.mock('@/app/system-manager/(pages)/settings/openapi-docs/OpenApiDocsDetail', () => ({ default: () => <div>平台参数文档</div> }));
-vi.mock('../../components/itsm-list-table', () => ({ default: ({ dataSource, columns }: { dataSource: IntegrationItem[]; columns: { key: string; dataIndex?: keyof IntegrationItem; render?: (v: unknown, row: IntegrationItem) => React.ReactNode }[] }) => <div>{dataSource.map((row, index) => <div key={row.id ?? index}>{columns.map(column => <span key={column.key}>{column.render ? column.render(column.dataIndex ? row[column.dataIndex] : undefined, row) : String(row[column.dataIndex!] || '')}</span>)}</div>)}</div> }));
+vi.mock('../../components/itsm-list-table', () => ({ default: ({ dataSource, columns }: { dataSource: IntegrationItem[]; columns: { key: string; dataIndex?: keyof IntegrationItem; render?: (v: unknown, row: IntegrationItem) => React.ReactNode }[] }) => <div>{dataSource.map(row => <div key={row.id}>{columns.map(column => <span key={column.key}>{column.render ? column.render(column.dataIndex ? row[column.dataIndex] : undefined, row) : String(row[column.dataIndex!] || '')}</span>)}</div>)}</div> }));
 Object.defineProperty(window, 'matchMedia', { writable: true, value: () => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn() }) });
 const item: IntegrationItem = { id: 1, name: '查询工单', kind: 'api', is_enabled: true, config: { path: 'itsm/query', method: 'POST' }, updated_by: 'owner' };
 afterEach(cleanup);
@@ -20,17 +18,7 @@ beforeEach(() => {
   api.listIntegrations.mockResolvedValue({ items: [item], can_add: true, can_edit: true });
   api.integrationCatalog.mockResolvedValue({ services: [] });
   api.getIntegration.mockResolvedValue({ ...item, runs: [], deliveries: [] });
-  api.integrationReferences.mockResolvedValue({ items: [{source:'workflow',owner_id:7,owner_name:'资产申请',version_no:2,published:true,location:'审批后查询',binding:'autoNode',can_open:true}],count:1,hidden_count:0 });
   api.testIntegration.mockResolvedValue({ status: 'done', code: '', duration_ms: 1, output: { count: 2 } });
-});
-it('动作目录显示引用位置并可进入流程设计器', async () => {
-  render(<Page />); await screen.findByText('查询工单');
-  fireEvent.click(screen.getByRole('button', { name: '查看引用' }));
-  expect(router.push).toHaveBeenCalledWith('/itsm/form/integrations/1/references');
-  cleanup(); render(<Workspace integrationId="1" mode="references" />);
-  expect((await screen.findByRole('link', { name: '资产申请' })).getAttribute('href')).toBe('/itsm/workflow/designer/7');
-  expect(screen.getByText('审批后查询')).toBeTruthy();
-  expect(api.integrationReferences).toHaveBeenCalledWith(1);
 });
 it('按名称筛选并隔离不同类型', async () => {
   render(<Page />); await screen.findByText('查询工单');
