@@ -9,7 +9,7 @@ import { ItsmModal } from './interaction-surfaces';
 import { subformColumns } from './subform-columns';
 import { TableOptionCell } from './table-option-cell';
 import { Button, Form, Input, Tag, Tooltip } from 'antd';
-import { CopyOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { CopyOutlined, DeleteOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import type { FormChoice, FormFieldSchema } from '../types';
 
 export function isRequiredColumn(column: FormFieldSchema, permissions: Record<string, string>) {
@@ -202,7 +202,7 @@ export function TableField({ field, value = [], onChange, disabled = false, cont
           </td>;
         })}
         <td className="sticky right-0 z-10 w-px whitespace-nowrap bg-[var(--color-bg)]">
-          <Button disabled={false} aria-label={`查看第 ${index + 1} 行`} type="link" size="small" onClick={event => { viewTrigger.current = event.currentTarget; setViewKey(keys[index]); }}>查看</Button>
+          <Tooltip title={`查看第 ${index + 1} 行`}><Button disabled={false} aria-label={`查看第 ${index + 1} 行`} type="text" size="small" icon={<SearchOutlined />} onClick={event => { viewTrigger.current = event.currentTarget; setViewKey(keys[index]); }} /></Tooltip>
           {!disabled && <>
             <Tooltip title="在下方添加行"><Button aria-label="添加行" type="text" size="small" icon={<PlusOutlined />} disabled={rows.length >= maxRows} onClick={() => insert(index)} /></Tooltip>
             <Tooltip title="复制到下方"><Button aria-label="复制行" type="text" size="small" icon={<CopyOutlined />} disabled={rows.length >= maxRows} onClick={() => insert(index, true)} /></Tooltip>

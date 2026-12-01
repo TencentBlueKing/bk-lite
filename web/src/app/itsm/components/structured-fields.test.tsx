@@ -27,7 +27,10 @@ describe('结构化字段', () => {
       {key:'secret',label:'内部字段',type:'input'}
     ]};
     render(<TableField disabled field={field} fieldPerm={{secret:'hidden'}} value={[{cpu:4}, {cpu:0,note:'第一段\n第二段',pool:'prod',users:['admin','reviewer'],secret:'隐藏内容'}]} />);
-    fireEvent.click(screen.getByRole('button', {name:'查看第 2 行'}));
+    const viewButton = screen.getByRole('button', {name:'查看第 2 行'});
+    expect(viewButton.querySelector('.anticon-search')).not.toBeNull();
+    expect(viewButton.textContent).toBe('');
+    fireEvent.click(viewButton);
     const panel = within(await screen.findByRole('dialog'));
     expect(panel.getByText('0')).toBeTruthy();
     expect(panel.getByText('第一段 第二段')).toBeTruthy();
