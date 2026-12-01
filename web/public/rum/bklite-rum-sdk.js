@@ -7388,6 +7388,60 @@
     }
   }
 
+  // src/user-action.ts
+  var FARO_USER_ACTION_INSTRUMENTATION = "@grafana/faro-web-sdk:instrumentation-user-action";
+  var ACTION_ATTRIBUTE = "data-faro-user-action-name";
+  var ACTION_NAME_LIMIT = 128;
+  var EMAIL = /[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}/gi;
+  var SECRET = /(authorization|cookie|password|token|secret)\s*[:=]\s*[^\s,;]+/gi;
+  var JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b/g;
+  function withoutFaroUserAction(items) {
+    return items.filter((item) => item.name !== FARO_USER_ACTION_INSTRUMENTATION);
+  }
+  function clickActionName(target) {
+    const start = target instanceof Element ? target : null;
+    if (!start)
+      return "";
+    const named = start.closest(`[${ACTION_ATTRIBUTE}]`);
+    const fromAttribute = named?.getAttribute(ACTION_ATTRIBUTE)?.replace(/\s+/g, " ").trim() || "";
+    return redactActionName(fromAttribute || controlText(start));
+  }
+  function redactActionName(raw) {
+    const value = raw.replace(/\s+/g, " ").trim();
+    if (!value)
+      return "";
+    const redacted = value.replace(EMAIL, "[redacted]").replace(SECRET, "$1=[redacted]").replace(JWT, "[redacted]");
+    const chars = Array.from(redacted);
+    return chars.length > ACTION_NAME_LIMIT ? chars.slice(0, ACTION_NAME_LIMIT).join("") : redacted;
+  }
+  function installNamedClicks(faro2) {
+    const onEvent = (event) => {
+      if (event.type === "keydown") {
+        const key = event.key;
+        if (key !== "Enter" && key !== " ")
+          return;
+      }
+      const name = clickActionName(event.target);
+      if (!name)
+        return;
+      const started = faro2.api.startUserAction(name, {}, { triggerName: event.type });
+      started?.end?.();
+    };
+    window.addEventListener("pointerdown", onEvent, true);
+    window.addEventListener("keydown", onEvent, true);
+    return () => {
+      window.removeEventListener("pointerdown", onEvent, true);
+      window.removeEventListener("keydown", onEvent, true);
+    };
+  }
+  function controlText(start) {
+    const control = start.closest('button, a, [role="button"]');
+    if (!control)
+      return "";
+    const visible = control instanceof HTMLElement ? control.innerText : "";
+    return (visible || control.textContent || "").replace(/\s+/g, " ").trim();
+  }
+
   // src/cdn.ts
   function sessionTrackingRate(config) {
     const rate = config.sessionTracking?.samplingRate;
@@ -7399,7 +7453,7 @@
     const endpoint = config.endpoint.replace(/\/+$/, "");
     const replayEnabled = Boolean(config.replay);
     const samplingRate = replayEnabled ? config.replay && config.replay.samplingRate || 0.1 : 0;
-    const instrumentations = [...getWebInstrumentations()];
+    const instrumentations = withoutFaroUserAction(getWebInstrumentations());
     if (replayEnabled && window.__coreRumReplay) {
       const replay = window.__coreRumReplay;
       instrumentations.push(new replay.ReplayInstrumentation({
@@ -7433,6 +7487,7 @@
       ],
       instrumentations
     });
+    installNamedClicks(faro2);
     function syncViewFromLocation() {
       faro2.api.setView({ name: window.location.pathname || "/" });
     }
@@ -7467,4 +7522,4 @@
   root.initCoreRum = initCoreRum;
 })();
 
-//# debugId=69D8684A91CC300964756E2164756E21
+//# debugId=455297EDF4A32E8564756E2164756E21

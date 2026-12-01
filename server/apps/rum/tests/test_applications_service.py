@@ -180,6 +180,9 @@ def test_snippets_use_bklite_rum_sdk():
     assert "replaceState" in npm
     assert "popstate" in npm
     assert "setView({ name: logicalViewNameForPathname(location.pathname) })" in npm
+    assert "faro.api.setUser({ id: username })" in npm
+    assert "cookie or localStorage" in npm
+    assert "faro.api.setUser({ id: username })" in set_["cdn"]
     assert "return pathname || '/'" in npm
     for typescript_only in ("pathname: string", " as History", "History['pushState']", "): string"):
         assert typescript_only not in npm

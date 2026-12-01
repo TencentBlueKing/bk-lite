@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/collector/component"
@@ -23,7 +24,9 @@ import (
 // 1 observed ms, 2 idle ms, 3 max length ms, 4 candidate key, 5 traffic,
 // 6 state ttl ms, 7 route, 8 version, 9 user, 10 environment,
 // 11 erasure user, 12 erasure session, 13 tenant, 14 application,
-// 15 event delta, 16 view delta, 17 error delta, 18 ended-key prefix.
+// 15 event delta, 16 view delta, 17 error delta, 18 ended-key prefix,
+// 19 login, 20 view time ms (0 unless this event is a view), 21 user agent,
+// 22 client IP.
 // KEYS[2] is the activity index. Its score is last_seen until
 // first_seen+max-idle is earlier, so one range query also selects sessions
 // that have reached the 4 hour cap. The hash field "last" stays the real
@@ -43,7 +46,7 @@ local function index_score(first_ms, last_ms)
   return last_ms
 end
 
-local function write_snapshot(key, first_ms, last_ms, traffic_value, event_count, view_count, error_count, route_value, version_value, user_value, env_value, erasure_user_value, erasure_session_value, tenant_value, application_value)
+local function write_snapshot(key, first_ms, last_ms, traffic_value, event_count, view_count, error_count, route_value, version_value, user_value, env_value, erasure_user_value, erasure_session_value, tenant_value, application_value, login_value, ua_value, route_ms_value, ip_value)
   local snap = ARGV[18] .. key
   redis.call('HSET', snap,
     'key', key,
@@ -54,8 +57,12 @@ local function write_snapshot(key, first_ms, last_ms, traffic_value, event_count
     'views', tostring(view_count),
     'errors', tostring(error_count),
     'route', route_value or '',
+    'route_ms', route_ms_value or '',
     'version', version_value or '',
     'user', user_value or '',
+    'login', login_value or '',
+    'ua', ua_value or '',
+    'ip', ip_value or '',
     'env', env_value or '',
     'erasure_user', erasure_user_value or '',
     'erasure_session', erasure_session_value or '',
@@ -70,7 +77,8 @@ local values = redis.call('HMGET', KEYS[1],
   'events', 'views', 'errors',
   'route', 'version', 'user', 'env',
   'erasure_user', 'erasure_session',
-  'tenant', 'application')
+  'tenant', 'application',
+  'route_ms', 'login', 'ua', 'ip')
 local session_key = values[1]
 local first_seen = tonumber(values[2])
 local last_seen = tonumber(values[3])
@@ -86,6 +94,10 @@ local erasure_user = values[12]
 local erasure_session = values[13]
 local tenant = values[14]
 local application = values[15]
+local route_ms = values[16]
+local login = values[17]
+local ua = values[18]
+local ip = values[19]
 local observed = tonumber(ARGV[1])
 local rolled = 0
 local closed = ''
@@ -95,7 +107,7 @@ if not session_key or not first_seen or not last_seen
   or observed - first_seen >= tonumber(ARGV[3]) then
   if session_key and first_seen and last_seen then
     if redis.call('ZSCORE', KEYS[2], session_key) then
-      write_snapshot(session_key, first_seen, last_seen, traffic, events, views, errors, route, version, user, env, erasure_user, erasure_session, tenant, application)
+      write_snapshot(session_key, first_seen, last_seen, traffic, events, views, errors, route, version, user, env, erasure_user, erasure_session, tenant, application, login, ua, route_ms, ip)
     end
     closed = session_key
   end
@@ -107,8 +119,12 @@ if not session_key or not first_seen or not last_seen
   views = 0
   errors = 0
   route = ''
+  route_ms = ''
   version = ''
   user = ''
+  login = ''
+  ua = ''
+  ip = ''
   env = ''
   erasure_user = ''
   erasure_session = ''
@@ -124,9 +140,21 @@ else
   end
 end
 
-if blank(route) then route = ARGV[7] end
+local view_ms = tonumber(ARGV[20]) or 0
+if view_ms > 0 then
+  local kept = tonumber(route_ms) or 0
+  if kept == 0 and not blank(route) then
+    route_ms = tostring(view_ms)
+  elseif kept == 0 or view_ms < kept then
+    route = ARGV[7] or ''
+    route_ms = tostring(view_ms)
+  end
+end
 if blank(version) then version = ARGV[8] end
 if blank(user) then user = ARGV[9] end
+if blank(login) then login = ARGV[19] end
+if blank(ua) then ua = ARGV[21] end
+if blank(ip) then ip = ARGV[22] end
 if blank(env) then env = ARGV[10] end
 if blank(erasure_user) then erasure_user = ARGV[11] end
 if blank(erasure_session) then erasure_session = ARGV[12] end
@@ -145,15 +173,19 @@ redis.call('HSET', KEYS[1],
   'views', tostring(views),
   'errors', tostring(errors),
   'route', route or '',
+  'route_ms', route_ms or '',
   'version', version or '',
   'user', user or '',
+  'login', login or '',
+  'ua', ua or '',
+  'ip', ip or '',
   'env', env or '',
   'erasure_user', erasure_user or '',
   'erasure_session', erasure_session or '',
   'tenant', tenant or '',
   'application', application or '')
 redis.call('PEXPIRE', KEYS[1], ARGV[6])
-write_snapshot(session_key, first_seen, last_seen, traffic, events, views, errors, route, version, user, env, erasure_user, erasure_session, tenant, application)
+write_snapshot(session_key, first_seen, last_seen, traffic, events, views, errors, route, version, user, env, erasure_user, erasure_session, tenant, application, login, ua, route_ms, ip)
 return {session_key, traffic or '', rolled, closed, events, views, errors}
 `
 
@@ -198,10 +230,15 @@ func newRedisSessionStore(cfg *Config) (*redisSessionStore, error) {
 		}
 	}
 	options := &redis.Options{
-		Addr:     parsed.Host,
-		Username: username,
-		Password: password,
-		DB:       db,
+		Addr:         parsed.Host,
+		Username:     username,
+		Password:     password,
+		DB:           db,
+		DialTimeout:  8 * time.Second,
+		ReadTimeout:  8 * time.Second,
+		WriteTimeout: 8 * time.Second,
+		// One attempt. A late reply must not run the session script twice.
+		MaxRetries: -1,
 	}
 	if parsed.Scheme == "rediss" {
 		options.TLSConfig = tlsConfig()
@@ -222,6 +259,13 @@ func (store *redisSessionStore) start(ctx context.Context, _ component.Host) err
 
 func (store *redisSessionStore) shutdown(ctx context.Context) error {
 	return store.client.Close()
+}
+
+func viewTimeMillis(at time.Time) int64 {
+	if at.IsZero() {
+		return 0
+	}
+	return at.UnixMilli()
 }
 
 func (store *redisSessionStore) assign(ctx context.Context, input assignment) (assignedSession, error) {
@@ -247,6 +291,10 @@ func (store *redisSessionStore) assign(ctx context.Context, input assignment) (a
 		input.ViewDelta,
 		input.ErrorDelta,
 		rumstate.SessionEndedKeyPrefix,
+		input.UserLogin,
+		viewTimeMillis(input.ViewAt),
+		input.UserAgent,
+		input.ClientIP,
 	).Slice()
 	if err != nil {
 		return assignedSession{}, err

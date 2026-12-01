@@ -29,6 +29,7 @@ _TEXT_FIELDS = (
     "geoCountry",
     "geoCity",
     "userId",
+    "clientIp",
     "environment",
     "release",
     "sdkName",

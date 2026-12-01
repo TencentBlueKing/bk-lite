@@ -75,7 +75,14 @@ def empty_view_list(*, mode: str = "route", reason: str | None = None) -> dict:
     return _degrade(
         {
             "mode": mode or "route",
-            "summary": {"lcpP75": 0, "inpP75": 0, "clsP75": 0},
+            "summary": {
+                "lcpP75": None,
+                "inpP75": None,
+                "clsP75": None,
+                "lcpSamples": 0,
+                "inpSamples": 0,
+                "clsSamples": 0,
+            },
             "releases": [],
             "rows": [],
         },
