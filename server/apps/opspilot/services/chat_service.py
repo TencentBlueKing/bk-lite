@@ -51,6 +51,7 @@ from apps.opspilot.services.chat_request import ChatRequest
 from apps.opspilot.services.conversation_skill_package import AUTHORING_EXTRA_KEY, AUTHORING_PROMPT_SUFFIX
 from apps.opspilot.services.history_service import history_service
 from apps.opspilot.services.llm_context_budget import DEFAULT_CHAT_SCENE_OUTPUT_TOKENS, working_budget_for_model
+from apps.opspilot.services.skill_channel_tool_organization import TOOL_ACTOR_KEY, OrganizationChoiceRequired, accepted_tool_actor
 from apps.opspilot.services.skill_memory_service import append_skill_memory_block
 from apps.opspilot.services.wiki.active_generation_query_service import ActiveGenerationReadError
 from apps.opspilot.services.wiki.chat_material_service import (
@@ -461,6 +462,8 @@ class ChatService:
                 title_map,
             )
 
+        except OrganizationChoiceRequired:
+            raise
         except Exception as e:
             # 记录详细的异常信息以便排查问题
             logger.exception(f"invoke_chat 执行失败: skill_type={skill_type}, error={str(e)}")
@@ -544,7 +547,11 @@ class ChatService:
             return tool.get("name")
 
         def _runtime_tool_kwargs(tool):
-            return {item["key"]: item["value"] for item in tool.get("kwargs", []) if item.get("key") and item["key"] != CALLER_IDENTITY_CONFIG_KEY}
+            return {
+                item["key"]: item["value"]
+                for item in tool.get("kwargs", [])
+                if item.get("key") and item["key"] not in {CALLER_IDENTITY_CONFIG_KEY, TOOL_ACTOR_KEY}
+            }
 
         for tool in selected_tools:
             resolved_name = _resolved_tool_name(tool)
@@ -553,7 +560,7 @@ class ChatService:
                 tool["kwargs"] = []
             else:
                 for item in tool.get("kwargs", []):
-                    if item.get("key") == CALLER_IDENTITY_CONFIG_KEY:
+                    if item.get("key") in {CALLER_IDENTITY_CONFIG_KEY, TOOL_ACTOR_KEY}:
                         continue
                     if item.get("type") == "password":
                         EncryptMixin.decrypt_field("value", item)
@@ -874,6 +881,10 @@ class ChatService:
         runtime_extra = chat_kwargs.setdefault("extra_config", {})
         from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY
 
+        runtime_extra.pop(TOOL_ACTOR_KEY, None)
+        tool_actor = accepted_tool_actor(kwargs.get(TOOL_ACTOR_KEY))
+        if tool_actor is not None:
+            runtime_extra[TOOL_ACTOR_KEY] = tool_actor
         runtime_extra.pop(ATTACHMENT_GRANT_KEY, None)
         if kwargs.get(ATTACHMENT_GRANT_KEY):
             runtime_extra[ATTACHMENT_GRANT_KEY] = kwargs[ATTACHMENT_GRANT_KEY]

@@ -39,6 +39,13 @@ from apps.opspilot.services.job_output_text import model_visible_text
 from apps.opspilot.services.ppt_master_runtime import remove_conversation_workspace
 from apps.opspilot.services.skill_channel_aibot import append_short_connection_file_links
 from apps.opspilot.services.skill_channel_service import channel_allows_team, resolve_ops_pilot_guest_id
+from apps.opspilot.services.skill_channel_tool_organization import (
+    TOOL_ACTOR_KEY,
+    OrganizationChoiceRequired,
+    append_binding_notice,
+    begin_im_turn,
+    tool_actor_stamp,
+)
 from apps.opspilot.services.skill_memory_service import (
     annotate_pending_memory_rounds,
     inject_skill_memory_prompt,
@@ -1462,6 +1469,31 @@ def split_user_message_and_history(user_message, history: list[dict]) -> tuple:
     raise SkillChannelChatError("user_message 或对话历史中的用户消息必填", status=400)
 
 
+def history_before_last_user_message(conversation: SkillConversation, window: int) -> tuple[str, list[dict]]:
+    """被打断那一轮的用户原文，以及它之前的历史。当前这句不再写入一遍。"""
+    items = list(conversation.messages.all().order_by("created_at", "id"))
+    last_index = None
+    for index, message in enumerate(items):
+        if message.role == SkillConversationMessage.ROLE_USER and isinstance(message.content, str) and message.content.strip():
+            last_index = index
+    if last_index is None:
+        return "", []
+    try:
+        size = int(window)
+    except (TypeError, ValueError):
+        size = 10
+    prior = items[:last_index]
+    if size > 0:
+        prior = prior[-(size * 2) :]
+    else:
+        prior = []
+    raw = []
+    for message in prior:
+        content = visible_assistant_text(message.content) if message.role == SkillConversationMessage.ROLE_ASSISTANT else message.content
+        raw.append({"role": message.role, "content": content})
+    return items[last_index].content, normalize_client_chat_history(raw)
+
+
 def truncate_chat_history(history: list[dict], window_size: int) -> list[dict]:
     """只保留最近 window_size 条，超出的不进入后续对话服务。"""
     try:
@@ -1471,6 +1503,12 @@ def truncate_chat_history(history: list[dict], window_size: int) -> list[dict]:
     if window <= 0:
         return []
     return list(history[-window:])
+
+
+def _store_im_assistant(conversation: SkillConversation, content: str) -> str:
+    append_message(conversation, SkillConversationMessage.ROLE_ASSISTANT, content)
+    maybe_schedule_skill_memory_write(conversation)
+    return content
 
 
 def execute_skill_channel_im_sync(
@@ -1498,23 +1536,47 @@ def execute_skill_channel_im_sync(
 
     skill = channel.skill
     conversation = get_or_create_conversation(channel, external_user_id, session_id)
-    append_message(conversation, SkillConversationMessage.ROLE_USER, user_message)
+    decision = begin_im_turn(channel, actor, user_message)
+    if decision.action == "reply":
+        return _store_im_assistant(conversation, decision.reply)
+
+    prompt = user_message
+    history = None
+    target = conversation
+    if decision.action == "replay":
+        found = SkillConversation.objects.filter(pk=decision.replay_conversation_id).first()
+        if found is not None:
+            target = found
+        prompt, history = history_before_last_user_message(target, skill.conversation_window_size or 10)
+        if not str(prompt).strip():
+            return _store_im_assistant(conversation, decision.reply)
+    else:
+        append_message(conversation, SkillConversationMessage.ROLE_USER, user_message)
 
     request_user = actor or type("IMUser", (), {"username": external_user_id or "", "id": None, "locale": "en"})()
-    params = build_skill_chat_params(skill, user_message, request_user, wiki_sender_id=external_user_id or "")
+    params = build_skill_chat_params(skill, prompt, request_user, wiki_sender_id=external_user_id or "")
     execution_id = ""
     if getattr(channel, "channel_type", "") == "enterprise_wechat_aibot":
         params["reply_language"] = "match_user"
         execution_id = str(uuid.uuid4())
         params["execution_id"] = execution_id
-    inject_skill_memory_prompt(params, skill, external_user_id, user_message)
-    params["chat_history"] = _history_from_conversation(conversation, skill.conversation_window_size or 10)
-    params["skill_session_id"] = conversation.session_id
+    inject_skill_memory_prompt(params, skill, external_user_id, prompt)
+    if history is None:
+        history = _history_from_conversation(target, skill.conversation_window_size or 10)
+    params["chat_history"] = history
+    params["skill_session_id"] = target.session_id
+    if actor is not None:
+        stamp = tool_actor_stamp(channel.id, actor.id, target.id)
+        if stamp is not None:
+            params[TOOL_ACTOR_KEY] = stamp
     from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY, issue_attachment_grant
 
-    params[ATTACHMENT_GRANT_KEY] = issue_attachment_grant(owner_key=external_user_id, team_id="", conversation=conversation)
+    params[ATTACHMENT_GRANT_KEY] = issue_attachment_grant(owner_key=external_user_id, team_id="", conversation=target)
 
-    result = chat_service.chat(params)
+    try:
+        result = chat_service.chat(params)
+    except OrganizationChoiceRequired as exc:
+        return _store_im_assistant(target, exc.reply)
     content = ""
     if isinstance(result, dict):
         content = str(result.get("content") or result.get("message") or "").strip()
@@ -1524,9 +1586,9 @@ def execute_skill_channel_im_sync(
         content = "处理完成，但未产生可展示内容"
     if execution_id:
         content = append_short_connection_file_links(content, execution_id, channel.id, origin=download_origin)
-    append_message(conversation, SkillConversationMessage.ROLE_ASSISTANT, content)
-    maybe_schedule_skill_memory_write(conversation)
-    return content
+    if actor is not None:
+        content = append_binding_notice(content, channel, actor)
+    return _store_im_assistant(target, content)
 
 
 def stream_skill_channel_chat(

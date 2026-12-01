@@ -6,9 +6,18 @@ import asyncio
 import uuid
 
 from apps.core.logger import opspilot_logger as logger
+from apps.opspilot.models import SkillConversation
 from apps.opspilot.models.bot_mgmt import WorkflowAttachmentAsset
+from apps.opspilot.services import skill_channel_chat_service
 from apps.opspilot.services.skill_channel_aibot_long_connection import AnswerRequest, visible_answer_delta
 from apps.opspilot.services.skill_channel_aibot_long_connection_media import attachment_from_tool_result, generated_file_from_agui_event
+from apps.opspilot.services.skill_channel_tool_organization import (
+    TOOL_ACTOR_KEY,
+    OrganizationChoiceRequired,
+    append_binding_notice,
+    begin_im_turn,
+    tool_actor_stamp,
+)
 from apps.opspilot.services.workflow_attachment_service import resolve_signed_attachment_token
 
 ATTACHMENT_READ_FAILED_LOG_TEMPLATE = "event=wecom_aibot_long_connection_file_failed channel_id=%s failed_stage=read_attachment error_type=%s"
@@ -105,6 +114,77 @@ async def _aclose_stream(stream) -> None:
         logger.debug("event=wecom_aibot_long_connection_stream_close_ignored")
 
 
+def _resume_turn(channel, actor, request, conversation, skill):
+    """组织指令先于模型。返回空表示这一轮已经直接回复。"""
+    decision = begin_im_turn(channel, actor, request.user_message)
+    if decision.action == "reply":
+        request.publish(decision.reply)
+        request.finish()
+        return None
+    prompt = request.user_message
+    history = None
+    target = conversation
+    if decision.action == "replay":
+        found = SkillConversation.objects.filter(pk=decision.replay_conversation_id).first()
+        if found is not None:
+            target = found
+        prompt, history = skill_channel_chat_service.history_before_last_user_message(target, skill.conversation_window_size or 10)
+        if not str(prompt).strip():
+            request.publish(decision.reply)
+            request.finish()
+            return None
+    if history is None:
+        history = skill_channel_chat_service._history_from_conversation(target, skill.conversation_window_size or 10)
+    return prompt, history, target
+
+
+async def _consume_answer(request: AnswerRequest, stream) -> tuple[str | None, str]:
+    text = ""
+    failure = None
+
+    async def pump():
+        nonlocal text, failure
+        async for line in stream:
+            if request.cancelled:
+                return
+            piece = line.decode("utf-8") if isinstance(line, (bytes, bytearray)) else str(line)
+            for event in skill_channel_chat_service.parse_sse_json_payloads(piece):
+                generated_file = generated_file_from_agui_event(event)
+                if generated_file is not None:
+                    request.add_generated_file(*generated_file)
+                    continue
+                attachment = attachment_from_tool_result(event)
+                if attachment is not None:
+                    loaded = _read_generated_attachment(request.channel.id, *attachment)
+                    if loaded is not None:
+                        request.add_generated_file(*loaded)
+                    continue
+                visible = user_visible_failure(event)
+                if visible:
+                    failure = visible
+                    return
+                delta = visible_answer_delta(event)
+                if delta:
+                    text += delta
+                    request.publish(text)
+
+    worker = asyncio.create_task(pump())
+    try:
+        while not worker.done():
+            if request.cancelled:
+                worker.cancel()
+                break
+            await asyncio.sleep(_CANCEL_POLL_SECONDS)
+        try:
+            await worker
+        except asyncio.CancelledError:
+            if not request.cancelled:
+                raise
+    finally:
+        await _aclose_stream(stream)
+    return failure, text
+
+
 def _run(request: AnswerRequest) -> None:
     from apps.opspilot.models import SkillChannel
     from apps.opspilot.services.skill_channel_account_association import (
@@ -112,12 +192,6 @@ def _run(request: AnswerRequest) -> None:
         log_sender_denied,
         resolve_skill_channel_actor,
         sender_denied_text,
-    )
-    from apps.opspilot.services.skill_channel_chat_service import (
-        _history_from_conversation,
-        build_skill_chat_params,
-        get_or_create_conversation,
-        parse_sse_json_payloads,
     )
     from apps.opspilot.services.skill_memory_service import inject_skill_memory_prompt
     from apps.opspilot.utils.agui_chat import _generate_agui_stream
@@ -135,14 +209,22 @@ def _run(request: AnswerRequest) -> None:
         request.fail(sender_denied_text(exc.reason))
         return
     skill = channel.skill
-    conversation = get_or_create_conversation(channel, request.external_user_id, request.session_id or None)
+    conversation = skill_channel_chat_service.get_or_create_conversation(channel, request.external_user_id, request.session_id or None)
+    resumed = _resume_turn(channel, actor, request, conversation, skill)
+    if resumed is None:
+        return
+    prompt, history, target = resumed
     request_user = actor or type("IMUser", (), {"username": request.external_user_id or "", "id": None, "locale": "en"})()
-    params = build_skill_chat_params(skill, request.user_message, request_user, wiki_sender_id=str(sender_id or ""))
-    inject_skill_memory_prompt(params, skill, request.external_user_id, request.user_message)
+    params = skill_channel_chat_service.build_skill_chat_params(skill, prompt, request_user, wiki_sender_id=str(sender_id or ""))
+    inject_skill_memory_prompt(params, skill, request.external_user_id, prompt)
     params["reply_language"] = "match_user"
     params["execution_id"] = str(uuid.uuid4())
-    params["chat_history"] = _history_from_conversation(conversation, skill.conversation_window_size or 10)
-    params["skill_session_id"] = conversation.session_id
+    params["chat_history"] = history
+    params["skill_session_id"] = target.session_id
+    if actor is not None and getattr(target, "id", None):
+        stamp = tool_actor_stamp(channel.id, actor.id, target.id)
+        if stamp is not None:
+            params[TOOL_ACTOR_KEY] = stamp
     params["show_think"] = False
     final_stats = {
         "content": [],
@@ -159,63 +241,26 @@ def _run(request: AnswerRequest) -> None:
         final_stats,
         {},
         "",
-        request.user_message,
+        prompt,
         skill.id,
         None,
     )
 
-    async def consume():
-        text = ""
-        failure = None
-
-        async def pump():
-            nonlocal text, failure
-            async for line in stream:
-                if request.cancelled:
-                    return
-                piece = line.decode("utf-8") if isinstance(line, (bytes, bytearray)) else str(line)
-                for event in parse_sse_json_payloads(piece):
-                    generated_file = generated_file_from_agui_event(event)
-                    if generated_file is not None:
-                        request.add_generated_file(*generated_file)
-                        continue
-                    attachment = attachment_from_tool_result(event)
-                    if attachment is not None:
-                        loaded = _read_generated_attachment(request.channel.id, *attachment)
-                        if loaded is not None:
-                            request.add_generated_file(*loaded)
-                        continue
-                    visible = user_visible_failure(event)
-                    if visible:
-                        failure = visible
-                        return
-                    delta = visible_answer_delta(event)
-                    if delta:
-                        text += delta
-                        request.publish(text)
-
-        worker = asyncio.create_task(pump())
-        try:
-            while not worker.done():
-                if request.cancelled:
-                    worker.cancel()
-                    break
-                await asyncio.sleep(_CANCEL_POLL_SECONDS)
-            try:
-                await worker
-            except asyncio.CancelledError:
-                if not request.cancelled:
-                    raise
-        finally:
-            await _aclose_stream(stream)
-        return failure
-
-    failure = asyncio.run(consume())
+    try:
+        failure, text = asyncio.run(_consume_answer(request, stream))
+    except OrganizationChoiceRequired as exc:
+        request.publish(exc.reply)
+        request.finish()
+        return
     if request.cancelled:
         return
     if failure:
         request.fail(failure)
         return
+    if actor is not None:
+        noted = append_binding_notice(text, channel, actor)
+        if noted != text:
+            request.publish(noted)
     generated_files = _files_for_execution(params["execution_id"], request.channel.id)
     if generated_files:
         logger.info(FILE_READY_LOG_TEMPLATE, request.channel.id, len(generated_files))
