@@ -1,7 +1,8 @@
 {
   "monitor": {
     "nginx": {
-      "noMatchingSites": "没有匹配的站点"
+      "noMatchingSites": "没有匹配的站点",
+      "upstreamMembers": "{count} 个成员"
     },
     "events": {
       "duration": "持续时间",

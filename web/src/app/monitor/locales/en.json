@@ -1,7 +1,8 @@
 {
   "monitor": {
     "nginx": {
-      "noMatchingSites": "No matching sites"
+      "noMatchingSites": "No matching sites",
+      "upstreamMembers": "{count} members"
     },
     "events": {
       "duration": "Duration",

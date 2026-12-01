@@ -30,6 +30,30 @@ import {
 import type { EntityTableRow } from '../../host/entity-series';
 import type { NginxDashboardModel, NginxSeriesItem, UpstreamGroupRow, UpstreamMemberRow } from './model';
 import { NGINX_CARD_QUERIES, phaseOf, type NginxQueryPhase } from './query-phase';
+import { getStoredLocale } from '@/utils/userPreferences';
+
+/** 分组行浅灰与站点合计行同一套：`--color-fill-2`（浅色主题 #F4F5F8）。 */
+export const UPSTREAM_GROUP_LEAD_SPAN = 3;
+
+const SUMMED_GROUP_KEYS = new Set(['rate', 'window', '4xx', '5xx']);
+
+export const NGINX_UPSTREAM_MEMBERS = {
+  en: '{count} members',
+  'zh-Hans': '{count} 个成员'
+} as const;
+
+export const nginxUpstreamMemberCount = (count: number, locale = getStoredLocale()) => {
+  const template = locale === 'en' ? NGINX_UPSTREAM_MEMBERS.en : NGINX_UPSTREAM_MEMBERS['zh-Hans'];
+  return template.replace('{count}', String(count));
+};
+
+/** 分组行不参与排序。前 3 列合并，第 2、3 列 colSpan 0，后面的列保持原位。 */
+export const upstreamGroupCellSpan = (columnIndex: number, group: boolean) => {
+  if (!group) return {};
+  if (columnIndex === 0) return { colSpan: UPSTREAM_GROUP_LEAD_SPAN };
+  if (columnIndex < UPSTREAM_GROUP_LEAD_SPAN) return { colSpan: 0 };
+  return {};
+};
 
 const STATUS_COLORS: Record<string, string> = {
   '1xx': '#8c8c8c',
@@ -167,14 +191,10 @@ export default function UpstreamPane({
     return [head, ...body];
   });
   const groupHead = (row: EntityTableRow) => (
-    <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1 py-1" data-nginx-group-head="">
+    <div className="flex min-w-0 items-baseline gap-2" data-nginx-group-head="">
       <span className="font-semibold text-[var(--color-text-1)]">{row.labels.address}</span>
-      <span className="text-[var(--color-text-3)]">{`${row.labels.members || '0'} 个成员`}</span>
-      <span className="ml-auto inline-flex flex-wrap gap-x-4 tabular-nums text-[var(--color-text-2)]">
-        <span>请求速率 <span className="font-semibold text-[var(--color-text-1)]">{row.labels.rate || '--'}</span></span>
-        <span>窗口请求数 <span className="font-semibold text-[var(--color-text-1)]">{row.labels.window || '--'}</span></span>
-        <span>4xx <span className="font-semibold text-[var(--color-text-1)]">{row.labels['4xx'] || '--'}</span></span>
-        <span>5xx <span className="font-semibold text-[var(--color-text-1)]">{row.labels['5xx'] || '--'}</span></span>
+      <span className="text-[var(--color-text-3)]">
+        {nginxUpstreamMemberCount(Number(row.labels.members || '0'))}
       </span>
     </div>
   );
@@ -212,9 +232,17 @@ export default function UpstreamPane({
   ];
   const columns = columnDefs.map((column, index) => ({
     ...column,
-    onCell: (row: EntityTableRow) => (
-      row.key.startsWith('group:') ? { colSpan: index === 0 ? columnDefs.length : 0 } : {}
-    )
+    onCell: (row: EntityTableRow) => upstreamGroupCellSpan(index, row.key.startsWith('group:')),
+    ...(SUMMED_GROUP_KEYS.has(column.key) ? {
+      render: (row: EntityTableRow) => {
+        const text = row.labels[column.key] ?? '';
+        if (row.key.startsWith('group:')) {
+          if (!text) return '';
+          return <span className="font-semibold tabular-nums">{text}</span>;
+        }
+        return <span className="tabular-nums">{text || '--'}</span>;
+      }
+    } : {})
   }));
   const tableEmpty: ReactNode = tablePhase === 'error' ? (
     <div className="flex flex-col items-center justify-center gap-2 text-[14px] text-[var(--color-text-3)]">
