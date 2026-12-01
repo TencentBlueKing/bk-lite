@@ -44,6 +44,11 @@ function activeSlotLimit(): number {
   return SITE_METRIC_REQUEST_SLOT_LIMIT;
 }
 
+/** 当前真正生效的同时张数。排队判断要跟它走，不能写死默认上限。 */
+export function getActiveSiteMetricSlotLimit(): number {
+  return activeSlotLimit();
+}
+
 /** 过滤开着查这一页时，把全站同时张数临时用到现有上限 16，查完恢复。 */
 export function elevateSiteMetricSlotLimitToHardCap(): () => void {
   elevationCount += 1;
@@ -196,7 +201,7 @@ export async function waitForSiteMetricSlot(
   const sleep =
     options?.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  while (getSiteMetricInFlightCount() >= SITE_METRIC_REQUEST_SLOT_LIMIT) {
+  while (getSiteMetricInFlightCount() >= getActiveSiteMetricSlotLimit()) {
     if (options?.signal?.aborted || !isCurrentGeneration()) {
       return false;
     }
