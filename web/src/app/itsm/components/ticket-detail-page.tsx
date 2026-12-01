@@ -207,6 +207,13 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
         </div>
       </header>
 
+      {!serviceId && Boolean(ticket.stages?.length) && <ol aria-label={t('itsm.ticket.stages')} className="flex shrink-0 gap-2 overflow-x-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-3">
+        {ticket.stages?.map((stage, index) => <li key={stage.key} className={`flex min-w-36 items-center gap-2 rounded border px-3 py-2 text-sm ${stage.state === 'current' ? 'border-[var(--color-primary)] bg-[var(--color-primary-bg)] text-[var(--color-primary)]' : stage.state === 'done' ? 'border-green-300 bg-green-50 text-green-700' : 'border-[var(--color-border)] text-[var(--color-text-3)]'}`}>
+          <span className="font-medium">{index + 1}. {stage.name}</span>
+          <span className="ml-auto whitespace-nowrap text-xs">{t(stage.state === 'current' ? 'itsm.ticket.stageCurrent' : stage.state === 'done' ? 'itsm.ticket.stageDone' : 'itsm.ticket.stageWaiting')}</span>
+        </li>)}
+      </ol>}
+
       {!serviceId && (ticket.engine_pending || ticket.manual_recovery || ticket.start_recovery) && <TicketEngineRecovery
         key={ticket.start_recovery ? `${ticket.start_recovery.id}-${ticket.start_recovery.sent_at}` : ticket.manual_recovery?.token || 'operation'}
         ticket={ticket} refresh={() => { selectedTaskId.current = undefined; return load(); }} />}
