@@ -215,16 +215,35 @@ export function useFavoriteDirectory(input: {
     return true;
   };
 
-  const handleFavoritesSwitch = (on: boolean) => {
+  const handleFavoritesSwitch = (on: boolean, selectedNames: readonly string[] = []) => {
     if (!habitReady || favoritesLoadFailed || !input.favoriteObjectId || decisionIdentity !== catalogIdentity) {
-      return;
+      return false;
     }
+    if (on && effectiveFavoriteCount <= 0) {
+      message.info(tRef.current(
+        'monitor.views.favoriteNoneYet',
+        '暂无已关注的指标，请先去关注指标',
+      ));
+      return false;
+    }
+    const clearSelection = on && selectionIncludesUnfavorited({
+      pluginId: pluginIdRef.current,
+      favoriteKeys: new Set(favoriteStateRef.current.keys),
+      names: selectedNames,
+    });
     dismissedRef.current = !on;
     applyFavoriteHabit({
       version: 1,
       keys: favoriteStateRef.current.keys.slice(),
       favoritesOn: on,
     });
+    if (clearSelection) {
+      message.info(tRef.current(
+        'monitor.views.favoriteSelectionCleared',
+        '已清空未关注的指标筛选，切换为我关注的指标',
+      ));
+    }
+    return clearSelection;
   };
 
   const releaseFavoritesIfSelectionLeaves = (names: readonly string[]) => {
