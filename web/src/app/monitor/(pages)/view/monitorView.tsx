@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Modal, Pagination, Spin, Select, Segmented, message } from 'antd';
+import { Pagination, Spin, Select, Segmented } from 'antd';
 import TimeSelector from '@/components/time-selector';
 import Collapse from '@/components/collapse';
 import useApiClient from '@/utils/request';
@@ -26,14 +26,10 @@ import dayjs, { Dayjs } from 'dayjs';
 import { INIT_VIEW_MODAL_FORM } from '@/app/monitor/constants/view';
 import LazyMetricItem from '@/app/monitor/components/metric-views/lazyMetricItem';
 import {
-  favoriteHabitKey,
   favoriteMonitorObjectId,
-  isFavoriteOverLimit,
   metricFavoriteKey,
-  parseFavoriteHabit,
-  resolveFavoriteToggle,
-  type FavoriteHabit,
 } from '@/app/monitor/components/metric-views/metricFavorites';
+import { useCatalogGate, useFavoriteDirectory } from '@/app/monitor/components/metric-views/useFavoriteDirectory';
 import {
   applyFilteredPayloads,
   countDirectoryMetrics,
@@ -143,14 +139,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
   const [failedMetricIds, setFailedMetricIds] = useState<Set<number>>(
     new Set()
   );
-  const [favoriteKeys, setFavoriteKeys] = useState<string[]>([]);
-  const [favoritesOn, setFavoritesOn] = useState(false);
-  const [favoritesReady, setFavoritesReady] = useState(false);
-  const [favoritesLoadFailed, setFavoritesLoadFailed] = useState(false);
   const [hideEmpty, setHideEmpty] = useState(false);
-  const favoriteStateRef = useRef({ keys: [] as string[], favoritesOn: false });
-  const favoriteAckedRef = useRef({ keys: [] as string[], favoritesOn: false });
-  const favoriteSaveQueueRef = useRef(Promise.resolve());
   // 跟踪当前可视区域内的指标
   const [visibleMetricIds, setVisibleMetricIds] = useState<Set<number>>(
     new Set()
@@ -180,7 +169,30 @@ const MonitorView: React.FC<ViewModalProps> = ({
     processMonitorObjectId: processObjectId,
     processTab: isProcessMetricsView,
   });
-  const favoriteKeySet = new Set(favoriteKeys);
+  const viewInstanceId = String(form?.instance_id || '');
+  const catalogIdentity = `${favoriteObjectId}:${favoritePluginId}:${viewInstanceId}`;
+  const { catalogPending, settleCatalog } = useCatalogGate(catalogIdentity);
+  const catalogBusy = Boolean(viewInstanceId) && (catalogPending || loading);
+  const {
+    favoriteKeys,
+    favoriteKeySet,
+    favoritesOn,
+    favoritesLoadFailed,
+    queriesReady,
+    effectiveFavoriteCount,
+    handleFavoritesSwitch,
+    handleToggleStar,
+  } = useFavoriteDirectory({
+    favoriteObjectId,
+    pluginId: favoritePluginId,
+    groups: metricData,
+    catalogBusy,
+    entryKey: viewInstanceId,
+    getUserHabit,
+    saveUserHabit,
+  });
+  const favoriteQueriesReadyRef = useRef(false);
+  favoriteQueriesReadyRef.current = queriesReady;
   const hostLogicalId = String(form?.instance_id_values?.[0] || '').trim();
   const instanceOperatingSystem = String(
     (form as { operating_system?: string })?.operating_system || ''
@@ -198,136 +210,6 @@ const MonitorView: React.FC<ViewModalProps> = ({
   useEffect(() => {
     setHideEmpty(false);
   }, [form?.instance_id, monitorObject]);
-
-  useEffect(() => {
-    if (!favoriteObjectId) {
-      setFavoriteKeys([]);
-      setFavoritesOn(false);
-      setFavoritesReady(false);
-      return;
-    }
-    let cancelled = false;
-    setFavoriteKeys([]);
-    setFavoritesOn(false);
-    setFavoritesReady(false);
-    setFavoritesLoadFailed(false);
-    favoriteStateRef.current = { keys: [], favoritesOn: false };
-    const habitKey = favoriteHabitKey(favoriteObjectId);
-    getUserHabit(habitKey)
-      .then((raw) => {
-        if (cancelled) {
-          return;
-        }
-        const parsed = parseFavoriteHabit(raw);
-        favoriteStateRef.current = { keys: parsed.keys, favoritesOn: parsed.favoritesOn };
-        favoriteAckedRef.current = { keys: parsed.keys.slice(), favoritesOn: parsed.favoritesOn };
-        setFavoriteKeys(parsed.keys);
-        setFavoritesOn(parsed.favoritesOn);
-        setFavoritesReady(true);
-      })
-      .catch(() => {
-        if (cancelled) {
-          return;
-        }
-        setFavoritesLoadFailed(true);
-        setFavoritesReady(true);
-        message.error(t('common.operationFailed', '操作失败'));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [favoriteObjectId, getUserHabit]);
-
-  const queueFavoriteSave = (snapshot: FavoriteHabit) => {
-    const habitKey = favoriteHabitKey(favoriteObjectId);
-    favoriteSaveQueueRef.current = favoriteSaveQueueRef.current
-      .catch(() => undefined)
-      .then(async () => {
-        try {
-          await saveUserHabit(habitKey, {
-            version: snapshot.version,
-            keys: snapshot.keys,
-            favoritesOn: snapshot.favoritesOn,
-          } as unknown as Record<string, unknown>);
-          favoriteAckedRef.current = {
-            keys: snapshot.keys.slice(),
-            favoritesOn: snapshot.favoritesOn,
-          };
-        } catch {
-          const current = favoriteStateRef.current;
-          const same = current.favoritesOn === snapshot.favoritesOn
-            && current.keys.join('\0') === snapshot.keys.join('\0');
-          if (same) {
-            const acked = favoriteAckedRef.current;
-            favoriteStateRef.current = { keys: acked.keys.slice(), favoritesOn: acked.favoritesOn };
-            setFavoriteKeys(acked.keys.slice());
-            setFavoritesOn(acked.favoritesOn);
-          }
-          message.error(t('common.operationFailed', '操作失败'));
-        }
-      });
-  };
-
-  const applyFavoriteHabit = (next: FavoriteHabit) => {
-    if (isFavoriteOverLimit(next)) {
-      message.warning(t('monitor.views.favoriteLimit', '关注数量已达上限，请先取消部分关注'));
-      return false;
-    }
-    favoriteStateRef.current = { keys: next.keys.slice(), favoritesOn: next.favoritesOn };
-    setFavoriteKeys(next.keys);
-    setFavoritesOn(next.favoritesOn);
-    queueFavoriteSave(next);
-    return true;
-  };
-
-  const handleFavoritesSwitch = (on: boolean) => {
-    if (!favoritesReady || favoritesLoadFailed || !favoriteObjectId) {
-      return;
-    }
-    applyFavoriteHabit({
-      version: 1,
-      keys: favoriteStateRef.current.keys.slice(),
-      favoritesOn: on,
-    });
-  };
-
-  const handleToggleStar = (item: MetricItem) => {
-    const latest = favoriteStateRef.current;
-    const decision = resolveFavoriteToggle({
-      ready: favoritesReady,
-      loadFailed: favoritesLoadFailed,
-      pluginId: favoritePluginId,
-      metricName: String(item.name || ''),
-      keys: latest.keys,
-      favoritesOn: latest.favoritesOn,
-    });
-    if (decision.type === 'over-limit') {
-      message.warning(t('monitor.views.favoriteLimit', '关注数量已达上限，请先取消部分关注'));
-      return;
-    }
-    if (decision.type === 'ignore') {
-      return;
-    }
-    if (decision.type === 'confirm-remove') {
-      const key = decision.key;
-      Modal.confirm({
-        title: t('monitor.views.unfavoriteConfirm', '取消关注这个指标？'),
-        content: t('monitor.views.unfavoriteConfirm', '取消关注这个指标？'),
-        okText: t('common.confirm', '确定'),
-        cancelText: t('common.cancel', '取消'),
-        onOk: () => {
-          const current = favoriteStateRef.current;
-          applyFavoriteHabit({
-            version: 1,
-            keys: current.keys.filter((itemKey) => itemKey !== key),
-            favoritesOn: current.favoritesOn,
-          });
-        },
-      });
-      return;
-    }
-    applyFavoriteHabit(decision.habit);
-  };
 
   const snapshotActiveQueryWindow = () => {
     const nextQueryWindow = createMetricQueryWindow(timeValues);
@@ -392,6 +274,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
         setMetricData([]);
         setOriginMetricData([]);
         setLoading(false);
+        settleCatalog(`${favoriteObjectId}::${viewInstanceId}`);
         return;
       }
       setNeedsRefreshOnExpand(true);
@@ -503,8 +386,12 @@ const MonitorView: React.FC<ViewModalProps> = ({
       setMetricData([]);
       setOriginMetricData([]);
       setLoading(false);
+      settleCatalog(`${favoriteObjectId}:${favoritePluginId}:${viewInstanceId}`);
       return;
     }
+    const catalogIdentityAtRequest = `${
+      processTab ? String(processOid || '') : String(monitorObject || '')
+    }:${processTab ? String(processPid || '') : tab}:${viewInstanceId}`;
     const params = {
       monitor_object_id: String(processTab ? processOid : monitorObject),
       monitor_plugin_id: processTab ? processPid : tab,
@@ -555,6 +442,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
     } finally {
       if (metricCatalogAbortRef.current === abortController) {
         setLoading(false);
+        settleCatalog(catalogIdentityAtRequest);
       }
     }
   };
@@ -622,7 +510,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
     metric: MetricItem,
     options?: { force?: boolean }
   ) => {
-    if (hideEmptyRef.current) {
+    if (!favoriteQueriesReadyRef.current || hideEmptyRef.current) {
       return;
     }
     if (
@@ -1094,7 +982,6 @@ const MonitorView: React.FC<ViewModalProps> = ({
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
-  const catalogBusy = loading || (isProcessMetricsView && !favoritePluginId);
   const filteredRoundKey = buildFilteredRoundKey({
     activeTab,
     favoritePluginId,
@@ -1115,7 +1002,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
     metricIds,
     instanceReady: Boolean(String(form?.instance_id || '').trim()),
     catalogVersion: resetCounter,
-    favoritesReady,
+    favoritesReady: queriesReady,
     catalogLoading: catalogBusy,
     roundKey: filteredRoundKey,
     query: async (metric, context) => {
@@ -1172,7 +1059,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
   filteredPaintedRef.current = filteredRound.painted;
   useFavoriteKeyRoundSync({
     enabled: hideEmpty,
-    ready: favoritesReady,
+    ready: queriesReady,
     paused: catalogBusy,
     favoriteKeys,
     onFavoriteKeysChanged: filteredRound.onFavoriteKeysChanged,
@@ -1190,7 +1077,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
   const directoryMatched = selectDirectoryGroups({
     groups: metricData,
     metricIds,
-    favoritesOn: favoritesReady && favoritesOn,
+    favoritesOn: queriesReady && favoritesOn,
     favoriteKeys: favoriteKeySet,
     pluginId: favoritePluginId,
     hideEmpty: false,
@@ -1201,7 +1088,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
     ? selectDirectoryGroups({
       groups: metricData,
       metricIds,
-      favoritesOn: favoritesReady && favoritesOn,
+      favoritesOn: queriesReady && favoritesOn,
       favoriteKeys: favoriteKeySet,
       pluginId: favoritePluginId,
       hideEmpty: true,
@@ -1212,10 +1099,10 @@ const MonitorView: React.FC<ViewModalProps> = ({
     : directoryMatched;
   const outcomeCounts = countDirectoryOutcomes(filteredRound.outcomes);
   const emptyKind = directoryEmptyKind({
-    favoritesReady,
+    favoritesReady: queriesReady,
     loadFailed: false,
     catalogLoading: catalogBusy,
-    favoritesOn: favoritesReady && favoritesOn,
+    favoritesOn: queriesReady && favoritesOn,
     favoriteCount: favoriteKeys.length,
     metricIds,
     pageCount: countDirectoryMetrics(metricData),
@@ -1231,7 +1118,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
   const holdFilteredPage = hideEmpty && (
     emptyKind === 'loading' || !filteredRound.painted || filteredRound.pageLoading
   );
-  const showLoadingNotice = holdFilteredPage || !favoritesReady;
+  const showLoadingNotice = holdFilteredPage || !queriesReady;
   const showDirectoryCards = !showLoadingNotice && (
     emptyKind === 'none' || (!hideEmpty && emptyKind === 'loading')
   );
@@ -1270,7 +1157,8 @@ const MonitorView: React.FC<ViewModalProps> = ({
         <div className="flex flex-wrap items-center gap-3">
           <DirectoryFilterChecks
             favoritesOn={favoritesOn}
-            favoritesDisabled={!favoritesReady || favoritesLoadFailed || !favoriteObjectId}
+            favoritesDisabled={!queriesReady || favoritesLoadFailed || !favoriteObjectId}
+            favoriteCount={effectiveFavoriteCount}
             hideEmpty={hideEmpty}
             onFavoritesChange={handleFavoritesSwitch}
             onHideEmptyChange={(next) => {
@@ -1305,7 +1193,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
         onChange={onTabChange}
       />
       <div className="groupList">
-        <Spin spinning={!hideEmpty && loading && favoritesReady}>
+        <Spin spinning={!hideEmpty && loading && queriesReady}>
           {showLoadingNotice || showEmptyNotice || showHidden ? (
             <DirectoryRoundNotice
               kind={showLoadingNotice ? 'loading' : emptyKind}

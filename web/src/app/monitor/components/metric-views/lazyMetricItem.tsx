@@ -118,28 +118,13 @@ const LazyMetricItem: React.FC<LazyMetricItemProps> = ({
   return (
     <div
       ref={ref}
-      className="w-[49%] border border-[var(--color-border-1)] p-[10px] mb-[10px]"
+      className={`w-[49%] border border-[var(--color-border-1)] p-[10px] mb-[10px] ${
+        starred ? 'shadow-[inset_3px_0_0_#2563eb]' : ''
+      }`}
     >
-      <div className="relative z-20 flex justify-between items-start gap-[8px]">
+      <div className="relative z-20 flex justify-between items-center gap-[8px]">
         <div className="min-w-0 flex-1 text-[14px]">
           <div className="flex items-center min-w-0">
-            <button
-              type="button"
-              className={`relative z-20 shrink-0 mr-[4px] inline-flex h-6 w-6 items-center justify-center cursor-pointer text-[14px] leading-none ${
-                starred ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-3)]'
-              }`}
-              aria-pressed={starred}
-              aria-label={starred
-                ? t('monitor.views.unfavorite', '取消关注')
-                : t('monitor.views.favorite', '关注')}
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation();
-                onToggleStar?.(item);
-              }}
-            >
-              {starred ? <StarFilled /> : <StarOutlined />}
-            </button>
             <span
               className="font-[600] overflow-hidden text-ellipsis whitespace-nowrap"
               title={`${item.display_name || ''}${item.name ? ` (${item.name})` : ''}`}
@@ -178,11 +163,35 @@ const LazyMetricItem: React.FC<LazyMetricItemProps> = ({
             </div>
           ) : null}
         </div>
-        <div className="shrink-0 text-[var(--color-text-3)] leading-none pt-[2px] flex items-center">
+        <div className="shrink-0 text-[var(--color-text-3)] leading-none flex items-center">
+          <button
+            type="button"
+            className={`relative z-20 inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-[2px] text-[12px] leading-none cursor-pointer ${
+              starred
+                ? 'border-[#bfdbfe] bg-[#eff6ff] text-[#2563eb]'
+                : 'border-[var(--color-border-1)] bg-[var(--color-fill-1)] text-[var(--color-text-3)]'
+            }`}
+            aria-pressed={starred}
+            aria-label={starred
+              ? t('monitor.views.favorited', '已关注')
+              : t('monitor.views.favorite', '关注')}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleStar?.(item);
+            }}
+          >
+            <span aria-hidden="true">{starred ? <StarFilled /> : <StarOutlined />}</span>
+            <span>
+              {starred
+                ? t('monitor.views.favorited', '已关注')
+                : t('monitor.views.favorite', '关注')}
+            </span>
+          </button>
           <Tooltip placement="topRight" title={t('monitor.views.quickSearch')}>
             <button
               type="button"
-              className="cursor-pointer text-[12px] hover:text-[var(--color-primary)] inline-flex items-center"
+              className="ml-[6px] cursor-pointer text-[12px] hover:text-[var(--color-primary)] inline-flex items-center"
               onClick={() => onSearchClick(item)}
             >
               <SearchOutlined />
