@@ -668,27 +668,19 @@ export const focusPaddedAxisBounds = (
 };
 
 /**
- * 从 0 起、间隔均匀的纵轴。全 0 时上限固定为 1：速率刻度 0、0.5、1，计数刻度 0、1。
- * 有采样时上限跟着峰值走，不锁在 1。计数步长至少为 1。
- * 只给显式打开 baselineEvenAxis 的卡，重点关注的留白轴保持原样。
+ * 只有全 0（或没有任何非 0 峰值）才锁成从 0 起的均匀轴：速率 0、0.5、1，计数 0、1。
+ * 只要有一个非 0 有限值就返回 null，交给原来的 layoutValueAxis，避免小峰值被锁死刻度。
  */
 export const baselineEvenAxisBounds = (
   values: readonly number[],
   integer = false
-): AxisBounds => {
+): AxisBounds | null => {
   const finite = values.filter((value) => Number.isFinite(value));
   const peak = finite.reduce((max, value) => Math.max(max, value), 0);
-  if (!(peak > 1e-12)) {
-    return integer
-      ? { min: 0, max: 1, interval: 1 }
-      : { min: 0, max: 1, interval: 0.5 };
-  }
-  let interval = niceStep(Math.max(peak, Number.EPSILON), 4);
-  if (integer) interval = Math.max(1, Math.round(interval));
-  let max = tidyAxis(Math.ceil((peak - 1e-12) / interval) * interval);
-  if (!(max > 0)) max = interval;
-  if (max + 1e-12 < peak) max = tidyAxis(max + interval);
-  return { min: 0, max, interval };
+  if (peak > 1e-12) return null;
+  return integer
+    ? { min: 0, max: 1, interval: 1 }
+    : { min: 0, max: 1, interval: 0.5 };
 };
 
 /**
@@ -871,20 +863,21 @@ export default function ThinTimeSeries({
     const flatAxis = hideFlatAxisLabels && keys.length === 1 && isFlatSeries(plotted, keys[0]);
     const rateAxis = isRateUnit(unit);
     const useSparse = !padValueAxis && !flatAxis && (!focusAxis || rateAxis);
-    const layoutOf = (samples: number[], axisUnit: MetricUnit) => (
-      baselineEvenAxis
-        ? baselineEvenAxisBounds(samples, INTEGER_COUNT_UNITS.has(axisUnit))
-        : layoutValueAxis({
-          samples,
-          unit: axisUnit,
-          padValueAxis,
-          numericAxis,
-          pinAxisZero,
-          axisFloor,
-          markZeroCount,
-          useSparse
-        })
-    );
+    const layoutOf = (samples: number[], axisUnit: MetricUnit) => {
+      const laidOut = () => layoutValueAxis({
+        samples,
+        unit: axisUnit,
+        padValueAxis,
+        numericAxis,
+        pinAxisZero,
+        axisFloor,
+        markZeroCount,
+        useSparse
+      });
+      if (!baselineEvenAxis) return laidOut();
+      const pinned = baselineEvenAxisBounds(samples, INTEGER_COUNT_UNITS.has(axisUnit));
+      return pinned ?? laidOut();
+    };
     const labeledAxis = !flatAxis && !focusAxis;
     const resolvedBounds = resolveValueBounds
       ? resolveValueBounds(keys.flatMap((key) => seriesAxisValues(plotted, key)))
@@ -908,7 +901,12 @@ export default function ThinTimeSeries({
       const axisMin = lockedAxis?.min ?? bounds?.min ?? 0;
       const axisMax = lockedAxis?.max ?? bounds?.max ?? 0;
       const peak = Math.max(Math.abs(axisMin), Math.abs(axisMax));
-      const integerBaseline = baselineEvenAxis && INTEGER_COUNT_UNITS.has(axisUnit);
+      const samplePeak = samples.reduce((max, value) => (
+        Number.isFinite(value) ? Math.max(max, value) : max
+      ), 0);
+      const integerBaseline = baselineEvenAxis
+        && INTEGER_COUNT_UNITS.has(axisUnit)
+        && !(samplePeak > 1e-12);
       return {
         type: 'value' as const,
         ...(lockedAxis
