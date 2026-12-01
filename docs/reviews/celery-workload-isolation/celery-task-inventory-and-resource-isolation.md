@@ -1,8 +1,8 @@
 # Celery 全量任务清单与低内存资源隔离建议
 
-> 历史调研归档：本文针对旧 `dd39ab8c23`，不代表最新上游部署。当前182项任务、原生prefork和既有专用消费者见[最新清单](celery-current-task-inventory.md)，实施以[当前设计](../openspec/changes/isolate-celery-workload-runtime/design.md)为准。
+> 历史调研归档：本文针对旧 `dd39ab8c23`，不代表最新上游部署。当前182项任务、原生prefork和既有专用消费者见[最新清单](celery-current-task-inventory.md)，实施以[当前设计](../../../openspec/changes/isolate-celery-workload-runtime/design.md)为准。
 
-> 当前实施设计以 [统一弹性架构计划](../openspec/changes/isolate-celery-workload-runtime/design.md) 与 [实施任务](../openspec/changes/isolate-celery-workload-runtime/tasks.md) 为准：四类独立执行池、可配置 MIN/MAX、所有 MAX 的总预算约束，仅改运行架构。本文保留前期调查与方案比较；其中旧拓扑、固定并发和业务优化建议不构成本次实施要求。
+> 当前实施设计以 [统一弹性架构计划](../../../openspec/changes/isolate-celery-workload-runtime/design.md) 与 [实施任务](../../../openspec/changes/isolate-celery-workload-runtime/tasks.md) 为准：四类独立执行池、可配置 MIN/MAX、所有 MAX 的总预算约束，仅改运行架构。本文保留前期调查与方案比较；其中旧拓扑、固定并发和业务优化建议不构成本次实施要求。
 
 - 分析日期：2026-10-30；基线提交见配套 JSON。
 - 场景：整机通常为 **16–32GB，数据库、图库、消息代理、后端等所有组件同机部署**。
@@ -225,139 +225,139 @@ CPU专池能减少同进程GIL竞争，但同机CPU、内存和图库仍共享�
 
 | 真实任务名 / 定义入口 | 作用与实际触发 | 实时 / 耗时 / 并发 / 内存 | 执行类 |
 |---|---|---|---|
-| `apps.alerts.tasks.action_tasks.process_alert_actions`<br>[源码](../server/apps/alerts/tasks/action_tasks.py#L11) | 匹配动作规则并RPC触发作业；告警生命周期事件 | 高 / 中 / 高 / 中 | I |
-| `apps.alerts.tasks.tasks.event_aggregation_alert`<br>[源码](../server/apps/alerts/tasks/tasks.py#L33) | 聚合事件、检查会话超时；静态：每分钟 | 高 / 高 / 中 / 高 | C |
-| `apps.alerts.tasks.tasks.beat_close_alert`<br>[源码](../server/apps/alerts/tasks/tasks.py#L70) | 自动关闭兜底；静态：每5分钟 | 高 / 中 / 中 / 中 | C |
-| `apps.alerts.tasks.tasks.check_and_send_reminders`<br>[源码](../server/apps/alerts/tasks/tasks.py#L92) | 查询到期提醒并投递通知；静态：每分钟 | 高 / 高 / 高 / 中 | C |
-| `apps.alerts.tasks.tasks.cleanup_reminder_tasks`<br>[源码](../server/apps/alerts/tasks/tasks.py#L113) | 清理提醒和升级记录；静态：每小时 | 低 / 中 / 低 / 中 | B |
-| `apps.alerts.tasks.tasks.check_and_send_escalations`<br>[源码](../server/apps/alerts/tasks/tasks.py#L132) | 查询活跃升级并推进层级；静态：每分钟 | 高 / 高 / 高 / 中 | C |
-| `apps.alerts.tasks.tasks.async_auto_assignment_for_alerts`<br>[源码](../server/apps/alerts/tasks/tasks.py#L150) | 告警自动分派，大列表拆片再投递；聚合/即时告警/超时恢复 | 高 / 高 / 高 / 中 | C |
-| `apps.alerts.tasks.tasks.build_instant_alerts`<br>[源码](../server/apps/alerts/tasks/tasks.py#L220) | 批量构建即时告警并投递分派；即时命中超过阈值 | 高 / 高 / 高 / 高 | C |
-| `apps.alerts.tasks.tasks.sync_notify`<br>[源码](../server/apps/alerts/tasks/tasks.py#L255) | 遍历渠道参数执行通知并记结果；分派/提醒/通知出口；也被直接调用 | 高 / 高 / 高 / 中 | I |
-| `apps.alerts.tasks.tasks.sync_shield`<br>[源码](../server/apps/alerts/tasks/tasks.py#L305) | 批量事件屏蔽校验；未发现生产调用 | 高 / 中 / 高 / 中 | U |
-| `apps.alerts.tasks.tasks.sync_no_dispatch_alert_notice_task`<br>[源码](../server/apps/alerts/tasks/tasks.py#L322) | 查询未分派告警并同步通知；动态：系统设置；任务名不一致 | 高 / 高 / 中 / 中 | I |
+| `apps.alerts.tasks.action_tasks.process_alert_actions`<br>[源码](../../../server/apps/alerts/tasks/action_tasks.py#L11) | 匹配动作规则并RPC触发作业；告警生命周期事件 | 高 / 中 / 高 / 中 | I |
+| `apps.alerts.tasks.tasks.event_aggregation_alert`<br>[源码](../../../server/apps/alerts/tasks/tasks.py#L33) | 聚合事件、检查会话超时；静态：每分钟 | 高 / 高 / 中 / 高 | C |
+| `apps.alerts.tasks.tasks.beat_close_alert`<br>[源码](../../../server/apps/alerts/tasks/tasks.py#L70) | 自动关闭兜底；静态：每5分钟 | 高 / 中 / 中 / 中 | C |
+| `apps.alerts.tasks.tasks.check_and_send_reminders`<br>[源码](../../../server/apps/alerts/tasks/tasks.py#L92) | 查询到期提醒并投递通知；静态：每分钟 | 高 / 高 / 高 / 中 | C |
+| `apps.alerts.tasks.tasks.cleanup_reminder_tasks`<br>[源码](../../../server/apps/alerts/tasks/tasks.py#L113) | 清理提醒和升级记录；静态：每小时 | 低 / 中 / 低 / 中 | B |
+| `apps.alerts.tasks.tasks.check_and_send_escalations`<br>[源码](../../../server/apps/alerts/tasks/tasks.py#L132) | 查询活跃升级并推进层级；静态：每分钟 | 高 / 高 / 高 / 中 | C |
+| `apps.alerts.tasks.tasks.async_auto_assignment_for_alerts`<br>[源码](../../../server/apps/alerts/tasks/tasks.py#L150) | 告警自动分派，大列表拆片再投递；聚合/即时告警/超时恢复 | 高 / 高 / 高 / 中 | C |
+| `apps.alerts.tasks.tasks.build_instant_alerts`<br>[源码](../../../server/apps/alerts/tasks/tasks.py#L220) | 批量构建即时告警并投递分派；即时命中超过阈值 | 高 / 高 / 高 / 高 | C |
+| `apps.alerts.tasks.tasks.sync_notify`<br>[源码](../../../server/apps/alerts/tasks/tasks.py#L255) | 遍历渠道参数执行通知并记结果；分派/提醒/通知出口；也被直接调用 | 高 / 高 / 高 / 中 | I |
+| `apps.alerts.tasks.tasks.sync_shield`<br>[源码](../../../server/apps/alerts/tasks/tasks.py#L305) | 批量事件屏蔽校验；未发现生产调用 | 高 / 中 / 高 / 中 | U |
+| `apps.alerts.tasks.tasks.sync_no_dispatch_alert_notice_task`<br>[源码](../../../server/apps/alerts/tasks/tasks.py#L322) | 查询未分派告警并同步通知；动态：系统设置；任务名不一致 | 高 / 高 / 中 / 中 | I |
 
 ### cmdb（14 个）
 
 | 真实任务名 / 定义入口 | 作用与实际触发 | 实时 / 耗时 / 并发 / 内存 | 执行类 |
 |---|---|---|---|
-| `apps.cmdb.tasks.celery_tasks.sync_collect_task`<br>[源码](../server/apps/cmdb/tasks/celery_tasks.py#L38) | 采集、写实例和关联、保存结果；动态采集周期/手工/补跑；亦可直调 | 中 / 高 / 高 / 高 | B |
-| `apps.cmdb.tasks.celery_tasks.sync_periodic_update_task_status`<br>[源码](../server/apps/cmdb/tasks/celery_tasks.py#L195) | 批量收敛长期RUNNING采集状态；静态：每5分钟 | 高 / 低 / 低 / 低 | C |
-| `apps.cmdb.tasks.celery_tasks.sync_collect_credential_results_task`<br>[源码](../server/apps/cmdb/tasks/celery_tasks.py#L225) | 旧凭据拉取入口，仅记录跳过；未发现生产调用；已改NATS推送 | 低 / 低 / 低 / 低 | U |
-| `apps.cmdb.tasks.celery_tasks.sync_cmdb_display_fields_task`<br>[源码](../server/apps/cmdb/tasks/celery_tasks.py#L235) | 用户/组织变更后更新实例显示字段；系统管理变更触发 | 低 / 高 / 中 / 高 | B |
-| `apps.cmdb.tasks.celery_tasks.execute_collect_tool_debug_task`<br>[源码](../server/apps/cmdb/tasks/celery_tasks.py#L280) | 执行采集工具调试并缓存结果；用户调试API | 高 / 高 / 中 / 中 | B |
-| `apps.cmdb.tasks.celery_tasks.sync_public_enum_library_snapshots_task`<br>[源码](../server/apps/cmdb/tasks/celery_tasks.py#L298) | 公共枚举库快照同步；枚举库变更/同步服务 | 中 / 高 / 中 / 中 | B |
-| `apps.cmdb.tasks.celery_tasks.check_subscription_rules`<br>[源码](../server/apps/cmdb/tasks/celery_tasks.py#L306) | 遍历订阅规则检测并投递事件组；静态：每5分钟 | 中 / 高 / 中 / 高 | B |
-| `apps.cmdb.tasks.celery_tasks.send_subscription_notifications`<br>[源码](../server/apps/cmdb/tasks/celery_tasks.py#L311) | 批量订阅通知及渠道RPC；规则检测/事件触发send_task | 高 / 高 / 高 / 高 | I |
-| `apps.cmdb.tasks.celery_tasks.daily_data_cleanup_task`<br>[源码](../server/apps/cmdb/tasks/celery_tasks.py#L318) | 过期CMDB数据清理；静态：每日02:00 | 低 / 高 / 低 / 中 | B |
-| `apps.cmdb.tasks.celery_tasks.reconcile_instance_auto_association_task`<br>[源码](../server/apps/cmdb/tasks/celery_tasks.py#L326) | 单实例关联收敛，可再投递规则全量；逐实例创建/更新/导入/采集 | 中 / 高 / 高 / 高 | B |
-| `apps.cmdb.tasks.celery_tasks.full_sync_auto_association_rule_task`<br>[源码](../server/apps/cmdb/tasks/celery_tasks.py#L334) | 全量读取源目标并关联匹配写图；规则变更/目标侧实例变更 | 中 / 高 / 高 / 高 | B |
-| `apps.cmdb.tasks.celery_tasks.sync_node_mgmt_hosts`<br>[源码](../server/apps/cmdb/tasks/celery_tasks.py#L342) | 节点主机与CMDB同步；动态：节点同步配置 | 中 / 高 / 中 / 高 | B |
-| `apps.cmdb.tasks.celery_tasks.collect_node_mgmt_hosts`<br>[源码](../server/apps/cmdb/tasks/celery_tasks.py#L354) | 节点主机采集编排；动态：节点同步配置 | 中 / 高 / 高 / 高 | B |
-| `apps.cmdb.tasks.celery_tasks.reconcile_ipam_task`<br>[源码](../server/apps/cmdb/tasks/celery_tasks.py#L365) | IPAM与CMDB全量对账；静态：每小时整点 | 低 / 高 / 低 / 高 | B |
+| `apps.cmdb.tasks.celery_tasks.sync_collect_task`<br>[源码](../../../server/apps/cmdb/tasks/celery_tasks.py#L38) | 采集、写实例和关联、保存结果；动态采集周期/手工/补跑；亦可直调 | 中 / 高 / 高 / 高 | B |
+| `apps.cmdb.tasks.celery_tasks.sync_periodic_update_task_status`<br>[源码](../../../server/apps/cmdb/tasks/celery_tasks.py#L195) | 批量收敛长期RUNNING采集状态；静态：每5分钟 | 高 / 低 / 低 / 低 | C |
+| `apps.cmdb.tasks.celery_tasks.sync_collect_credential_results_task`<br>[源码](../../../server/apps/cmdb/tasks/celery_tasks.py#L225) | 旧凭据拉取入口，仅记录跳过；未发现生产调用；已改NATS推送 | 低 / 低 / 低 / 低 | U |
+| `apps.cmdb.tasks.celery_tasks.sync_cmdb_display_fields_task`<br>[源码](../../../server/apps/cmdb/tasks/celery_tasks.py#L235) | 用户/组织变更后更新实例显示字段；系统管理变更触发 | 低 / 高 / 中 / 高 | B |
+| `apps.cmdb.tasks.celery_tasks.execute_collect_tool_debug_task`<br>[源码](../../../server/apps/cmdb/tasks/celery_tasks.py#L280) | 执行采集工具调试并缓存结果；用户调试API | 高 / 高 / 中 / 中 | B |
+| `apps.cmdb.tasks.celery_tasks.sync_public_enum_library_snapshots_task`<br>[源码](../../../server/apps/cmdb/tasks/celery_tasks.py#L298) | 公共枚举库快照同步；枚举库变更/同步服务 | 中 / 高 / 中 / 中 | B |
+| `apps.cmdb.tasks.celery_tasks.check_subscription_rules`<br>[源码](../../../server/apps/cmdb/tasks/celery_tasks.py#L306) | 遍历订阅规则检测并投递事件组；静态：每5分钟 | 中 / 高 / 中 / 高 | B |
+| `apps.cmdb.tasks.celery_tasks.send_subscription_notifications`<br>[源码](../../../server/apps/cmdb/tasks/celery_tasks.py#L311) | 批量订阅通知及渠道RPC；规则检测/事件触发send_task | 高 / 高 / 高 / 高 | I |
+| `apps.cmdb.tasks.celery_tasks.daily_data_cleanup_task`<br>[源码](../../../server/apps/cmdb/tasks/celery_tasks.py#L318) | 过期CMDB数据清理；静态：每日02:00 | 低 / 高 / 低 / 中 | B |
+| `apps.cmdb.tasks.celery_tasks.reconcile_instance_auto_association_task`<br>[源码](../../../server/apps/cmdb/tasks/celery_tasks.py#L326) | 单实例关联收敛，可再投递规则全量；逐实例创建/更新/导入/采集 | 中 / 高 / 高 / 高 | B |
+| `apps.cmdb.tasks.celery_tasks.full_sync_auto_association_rule_task`<br>[源码](../../../server/apps/cmdb/tasks/celery_tasks.py#L334) | 全量读取源目标并关联匹配写图；规则变更/目标侧实例变更 | 中 / 高 / 高 / 高 | B |
+| `apps.cmdb.tasks.celery_tasks.sync_node_mgmt_hosts`<br>[源码](../../../server/apps/cmdb/tasks/celery_tasks.py#L342) | 节点主机与CMDB同步；动态：节点同步配置 | 中 / 高 / 中 / 高 | B |
+| `apps.cmdb.tasks.celery_tasks.collect_node_mgmt_hosts`<br>[源码](../../../server/apps/cmdb/tasks/celery_tasks.py#L354) | 节点主机采集编排；动态：节点同步配置 | 中 / 高 / 高 / 高 | B |
+| `apps.cmdb.tasks.celery_tasks.reconcile_ipam_task`<br>[源码](../../../server/apps/cmdb/tasks/celery_tasks.py#L365) | IPAM与CMDB全量对账；静态：每小时整点 | 低 / 高 / 低 / 高 | B |
 
 ### core（1 个）
 
 | 真实任务名 / 定义入口 | 作用与实际触发 | 实时 / 耗时 / 并发 / 内存 | 执行类 |
 |---|---|---|---|
-| `apps.core.tasks.auditlog_flush_task.clear_audit_logs`<br>[源码](../server/apps/core/tasks/auditlog_flush_task.py#L9) | 调用管理命令清理30天前审计；未发现生产导入/调用/周期 | 低 / 中 / 低 / 低 | U |
+| `apps.core.tasks.auditlog_flush_task.clear_audit_logs`<br>[源码](../../../server/apps/core/tasks/auditlog_flush_task.py#L9) | 调用管理命令清理30天前审计；未发现生产导入/调用/周期 | 低 / 中 / 低 / 低 | U |
 
 ### job_mgmt（8 个）
 
 | 真实任务名 / 定义入口 | 作用与实际触发 | 实时 / 耗时 / 并发 / 内存 | 执行类 |
 |---|---|---|---|
-| `apps.job_mgmt.tasks.execute_script_task`<br>[源码](../server/apps/job_mgmt/tasks.py#L23) | 远端多目标脚本执行，任务内线程池；用户/NATS/定时作业 | 高 / 高 / 高 / 高 | B |
-| `apps.job_mgmt.tasks.distribute_files_task`<br>[源码](../server/apps/job_mgmt/tasks.py#L28) | 多目标文件分发，任务内线程池；用户/NATS/定时作业 | 中 / 高 / 高 / 高 | B |
-| `apps.job_mgmt.tasks.execute_playbook_task`<br>[源码](../server/apps/job_mgmt/tasks.py#L33) | 执行自动化剧本并等待结果；用户/定时作业 | 中 / 高 / 高 / 高 | B |
-| `apps.job_mgmt.tasks.finalize_cancelling_execution`<br>[源码](../server/apps/job_mgmt/tasks.py#L39) | 取消超时终态收敛及回调投递；取消API/NATS，countdown | 高 / 中 / 中 / 中 | C |
-| `apps.job_mgmt.tasks.execute_scheduled_task`<br>[源码](../server/apps/job_mgmt/tasks.py#L82) | 检查并发策略、建执行记录、投递作业；动态定时作业；queue策略30秒补投 | 高 / 中 / 高 / 中 | C |
-| `apps.job_mgmt.tasks.cleanup_expired_distribution_files_task`<br>[源码](../server/apps/job_mgmt/tasks.py#L206) | 删除过期对象存储文件及记录；静态：每日00:00 | 低 / 高 / 低 / 中 | B |
-| `apps.job_mgmt.tasks.do_callback_task`<br>[源码](../server/apps/job_mgmt/tasks.py#L267) | 发送作业HTTP回调，失败退避重试；作业终态send_task | 高 / 中 / 高 / 中 | I |
-| `apps.job_mgmt.tasks.do_nats_callback_task`<br>[源码](../server/apps/job_mgmt/tasks.py#L314) | 发布作业结果到NATS；作业终态send_task | 高 / 中 / 高 / 中 | I |
+| `apps.job_mgmt.tasks.execute_script_task`<br>[源码](../../../server/apps/job_mgmt/tasks.py#L23) | 远端多目标脚本执行，任务内线程池；用户/NATS/定时作业 | 高 / 高 / 高 / 高 | B |
+| `apps.job_mgmt.tasks.distribute_files_task`<br>[源码](../../../server/apps/job_mgmt/tasks.py#L28) | 多目标文件分发，任务内线程池；用户/NATS/定时作业 | 中 / 高 / 高 / 高 | B |
+| `apps.job_mgmt.tasks.execute_playbook_task`<br>[源码](../../../server/apps/job_mgmt/tasks.py#L33) | 执行自动化剧本并等待结果；用户/定时作业 | 中 / 高 / 高 / 高 | B |
+| `apps.job_mgmt.tasks.finalize_cancelling_execution`<br>[源码](../../../server/apps/job_mgmt/tasks.py#L39) | 取消超时终态收敛及回调投递；取消API/NATS，countdown | 高 / 中 / 中 / 中 | C |
+| `apps.job_mgmt.tasks.execute_scheduled_task`<br>[源码](../../../server/apps/job_mgmt/tasks.py#L82) | 检查并发策略、建执行记录、投递作业；动态定时作业；queue策略30秒补投 | 高 / 中 / 高 / 中 | C |
+| `apps.job_mgmt.tasks.cleanup_expired_distribution_files_task`<br>[源码](../../../server/apps/job_mgmt/tasks.py#L206) | 删除过期对象存储文件及记录；静态：每日00:00 | 低 / 高 / 低 / 中 | B |
+| `apps.job_mgmt.tasks.do_callback_task`<br>[源码](../../../server/apps/job_mgmt/tasks.py#L267) | 发送作业HTTP回调，失败退避重试；作业终态send_task | 高 / 中 / 高 / 中 | I |
+| `apps.job_mgmt.tasks.do_nats_callback_task`<br>[源码](../../../server/apps/job_mgmt/tasks.py#L314) | 发布作业结果到NATS；作业终态send_task | 高 / 中 / 高 / 中 | I |
 
 ### log（2 个）
 
 | 真实任务名 / 定义入口 | 作用与实际触发 | 实时 / 耗时 / 并发 / 内存 | 执行类 |
 |---|---|---|---|
-| `apps.log.tasks.policy.scan_log_policy_task`<br>[源码](../server/apps/log/tasks/policy.py#L15) | 日志检测，内部最多串行补10窗口并通知；动态：每策略周期 | 高 / 高 / 高 / 高 | C |
-| `apps.log.tasks.policy.compensate_log_notice_task`<br>[源码](../server/apps/log/tasks/policy.py#L106) | 有批量边界的失败通知补偿；静态：每5分钟 | 高 / 高 / 中 / 中 | I |
+| `apps.log.tasks.policy.scan_log_policy_task`<br>[源码](../../../server/apps/log/tasks/policy.py#L15) | 日志检测，内部最多串行补10窗口并通知；动态：每策略周期 | 高 / 高 / 高 / 高 | C |
+| `apps.log.tasks.policy.compensate_log_notice_task`<br>[源码](../../../server/apps/log/tasks/policy.py#L106) | 有批量边界的失败通知补偿；静态：每5分钟 | 高 / 高 / 中 / 中 | I |
 
 ### mlops（7 个）
 
 | 真实任务名 / 定义入口 | 作用与实际触发 | 实时 / 耗时 / 并发 / 内存 | 执行类 |
 |---|---|---|---|
-| `apps.mlops.tasks.anomaly_detection.publish_dataset_release_async`<br>[源码](../server/apps/mlops/tasks/anomaly_detection.py#L97) | 异常检测数据集发布、打包上传（非训练）；发布序列化器/API | 低 / 高 / 中 / 中 | B |
-| `apps.mlops.tasks.classification.publish_dataset_release_async`<br>[源码](../server/apps/mlops/tasks/classification.py#L67) | 分类数据集发布、打包上传（非训练）；发布序列化器/API | 低 / 高 / 中 / 中 | B |
-| `apps.mlops.tasks.image_classification.publish_dataset_release_async`<br>[源码](../server/apps/mlops/tasks/image_classification.py#L27) | 图片分类数据集发布、打包上传（非训练）；发布序列化器/API | 低 / 高 / 中 / 高 | B |
-| `apps.mlops.tasks.log_clustering.publish_dataset_release_async`<br>[源码](../server/apps/mlops/tasks/log_clustering.py#L71) | 日志聚类数据集发布、打包上传（非训练）；发布序列化器/API | 低 / 高 / 中 / 中 | B |
-| `apps.mlops.tasks.object_detection.publish_dataset_release_async`<br>[源码](../server/apps/mlops/tasks/object_detection.py#L190) | 目标检测数据集发布、打包上传（非训练）；发布序列化器/API | 低 / 高 / 中 / 高 | B |
-| `apps.mlops.tasks.poll_train_job_status.poll_train_job_status`<br>[源码](../server/apps/mlops/tasks/poll_train_job_status.py#L23) | 查MLflow状态并30秒retry；非模型训练；训练启动后投递、最多360次重试 | 中 / 中 / 高 / 中 | I |
-| `apps.mlops.tasks.timeseries.publish_dataset_release_async`<br>[源码](../server/apps/mlops/tasks/timeseries.py#L71) | 时序数据集发布、打包上传（非训练）；发布序列化器/API | 低 / 高 / 中 / 中 | B |
+| `apps.mlops.tasks.anomaly_detection.publish_dataset_release_async`<br>[源码](../../../server/apps/mlops/tasks/anomaly_detection.py#L97) | 异常检测数据集发布、打包上传（非训练）；发布序列化器/API | 低 / 高 / 中 / 中 | B |
+| `apps.mlops.tasks.classification.publish_dataset_release_async`<br>[源码](../../../server/apps/mlops/tasks/classification.py#L67) | 分类数据集发布、打包上传（非训练）；发布序列化器/API | 低 / 高 / 中 / 中 | B |
+| `apps.mlops.tasks.image_classification.publish_dataset_release_async`<br>[源码](../../../server/apps/mlops/tasks/image_classification.py#L27) | 图片分类数据集发布、打包上传（非训练）；发布序列化器/API | 低 / 高 / 中 / 高 | B |
+| `apps.mlops.tasks.log_clustering.publish_dataset_release_async`<br>[源码](../../../server/apps/mlops/tasks/log_clustering.py#L71) | 日志聚类数据集发布、打包上传（非训练）；发布序列化器/API | 低 / 高 / 中 / 中 | B |
+| `apps.mlops.tasks.object_detection.publish_dataset_release_async`<br>[源码](../../../server/apps/mlops/tasks/object_detection.py#L190) | 目标检测数据集发布、打包上传（非训练）；发布序列化器/API | 低 / 高 / 中 / 高 | B |
+| `apps.mlops.tasks.poll_train_job_status.poll_train_job_status`<br>[源码](../../../server/apps/mlops/tasks/poll_train_job_status.py#L23) | 查MLflow状态并30秒retry；非模型训练；训练启动后投递、最多360次重试 | 中 / 中 / 高 / 中 | I |
+| `apps.mlops.tasks.timeseries.publish_dataset_release_async`<br>[源码](../../../server/apps/mlops/tasks/timeseries.py#L71) | 时序数据集发布、打包上传（非训练）；发布序列化器/API | 低 / 高 / 中 / 中 | B |
 
 ### monitor（4 个）
 
 | 真实任务名 / 定义入口 | 作用与实际触发 | 实时 / 耗时 / 并发 / 内存 | 执行类 |
 |---|---|---|---|
-| `apps.monitor.tasks.collect_detect.run_collect_detect_task`<br>[源码](../server/apps/monitor/tasks/collect_detect.py#L7) | 远端Telegraf一次性预检，默认60秒上限600秒；用户采集检测API | 高 / 高 / 中 / 中 | B |
-| `apps.monitor.tasks.grouping_rule.sync_instance_and_group`<br>[源码](../server/apps/monitor/tasks/grouping_rule.py#L9) | 同步监控实例、执行分组规则；静态每10分钟/对象变更；命令直调 | 中 / 高 / 中 / 高 | B |
-| `apps.monitor.tasks.monitor_policy.scan_policy_task`<br>[源码](../server/apps/monitor/tasks/monitor_policy.py#L24) | 指标检测，内部最多串行补30窗口并通知；动态：每策略周期 | 高 / 高 / 高 / 高 | C |
-| `apps.monitor.tasks.monitor_policy.retry_alert_center_lifecycle_notify_task`<br>[源码](../server/apps/monitor/tasks/monitor_policy.py#L100) | 最多200条终态告警补偿推送；静态：每5分钟 | 高 / 高 / 中 / 中 | I |
+| `apps.monitor.tasks.collect_detect.run_collect_detect_task`<br>[源码](../../../server/apps/monitor/tasks/collect_detect.py#L7) | 远端Telegraf一次性预检，默认60秒上限600秒；用户采集检测API | 高 / 高 / 中 / 中 | B |
+| `apps.monitor.tasks.grouping_rule.sync_instance_and_group`<br>[源码](../../../server/apps/monitor/tasks/grouping_rule.py#L9) | 同步监控实例、执行分组规则；静态每10分钟/对象变更；命令直调 | 中 / 高 / 中 / 高 | B |
+| `apps.monitor.tasks.monitor_policy.scan_policy_task`<br>[源码](../../../server/apps/monitor/tasks/monitor_policy.py#L24) | 指标检测，内部最多串行补30窗口并通知；动态：每策略周期 | 高 / 高 / 高 / 高 | C |
+| `apps.monitor.tasks.monitor_policy.retry_alert_center_lifecycle_notify_task`<br>[源码](../../../server/apps/monitor/tasks/monitor_policy.py#L100) | 最多200条终态告警补偿推送；静态：每5分钟 | 高 / 高 / 中 / 中 | I |
 
 ### node_mgmt（13 个）
 
 | 真实任务名 / 定义入口 | 作用与实际触发 | 实时 / 耗时 / 并发 / 内存 | 执行类 |
 |---|---|---|---|
-| `apps.node_mgmt.tasks.action_task.converge_collector_action_task_for_node`<br>[源码](../server/apps/node_mgmt/tasks/action_task.py#L159) | 根据节点状态收敛采集器操作；Sidecar上报/配置服务/修复命令 | 高 / 中 / 高 / 中 | C |
-| `apps.node_mgmt.tasks.action_task.timeout_collector_action_task`<br>[源码](../server/apps/node_mgmt/tasks/action_task.py#L223) | 采集器操作超时状态兜底；操作服务countdown | 高 / 中 / 中 / 中 | C |
-| `apps.node_mgmt.tasks.cloudregion.check_all_region_services`<br>[源码](../server/apps/node_mgmt/tasks/cloudregion.py#L9) | 遍历云区域同步健康检查；静态：每15分钟 | 中 / 高 / 低 / 中 | B |
-| `apps.node_mgmt.tasks.installer.install_controller`<br>[源码](../server/apps/node_mgmt/tasks/installer.py#L684) | 安装主任务编排，按任务最多3节点bootstrap；安装API | 高 / 中 / 中 / 中 | C |
-| `apps.node_mgmt.tasks.installer.install_controller_for_node`<br>[源码](../server/apps/node_mgmt/tasks/installer.py#L700) | 单节点远端安装和结果接收；安装编排逐节点投递 | 高 / 高 / 高 / 中 | B |
-| `apps.node_mgmt.tasks.installer.converge_controller_install_connectivity_for_node`<br>[源码](../server/apps/node_mgmt/tasks/installer.py#L733) | Sidecar连通回调推进状态及后续节点；Sidecar上报 | 高 / 中 / 高 / 中 | C |
-| `apps.node_mgmt.tasks.installer.timeout_controller_install_task`<br>[源码](../server/apps/node_mgmt/tasks/installer.py#L777) | 安装连通超时兜底并推进剩余节点；安装/重试API的countdown | 高 / 中 / 中 / 中 | C |
-| `apps.node_mgmt.tasks.installer.retry_controller`<br>[源码](../server/apps/node_mgmt/tasks/installer.py#L830) | 刷新失败节点凭据/状态并重投；用户重试API | 高 / 中 / 中 / 中 | C |
-| `apps.node_mgmt.tasks.installer.uninstall_controller`<br>[源码](../server/apps/node_mgmt/tasks/installer.py#L892) | 逐节点执行远端卸载并删除节点记录；用户卸载API | 中 / 高 / 中 / 中 | B |
-| `apps.node_mgmt.tasks.installer.install_collector`<br>[源码](../server/apps/node_mgmt/tasks/installer.py#L1000) | 采集器配置/安装下发；用户安装API | 高 / 高 / 高 / 中 | B |
-| `apps.node_mgmt.tasks.installer.uninstall_collector`<br>[源码](../server/apps/node_mgmt/tasks/installer.py#L1159) | pass空壳；未发现生产调用 | 低 / 低 / 低 / 低 | U |
-| `apps.node_mgmt.tasks.sidecar_config.sync_node_properties_to_sidecar`<br>[源码](../server/apps/node_mgmt/tasks/sidecar_config.py#L9) | 远程更新sidecar.yaml属性；用户修改节点 | 中 / 高 / 高 / 中 | B |
-| `apps.node_mgmt.tasks.version_discovery.discover_node_versions`<br>[源码](../server/apps/node_mgmt/tasks/version_discovery.py#L18) | 遍历节点查询远端版本，单次RPC10秒；静态每30分钟/安装完成 | 低 / 高 / 中 / 中 | B |
+| `apps.node_mgmt.tasks.action_task.converge_collector_action_task_for_node`<br>[源码](../../../server/apps/node_mgmt/tasks/action_task.py#L159) | 根据节点状态收敛采集器操作；Sidecar上报/配置服务/修复命令 | 高 / 中 / 高 / 中 | C |
+| `apps.node_mgmt.tasks.action_task.timeout_collector_action_task`<br>[源码](../../../server/apps/node_mgmt/tasks/action_task.py#L223) | 采集器操作超时状态兜底；操作服务countdown | 高 / 中 / 中 / 中 | C |
+| `apps.node_mgmt.tasks.cloudregion.check_all_region_services`<br>[源码](../../../server/apps/node_mgmt/tasks/cloudregion.py#L9) | 遍历云区域同步健康检查；静态：每15分钟 | 中 / 高 / 低 / 中 | B |
+| `apps.node_mgmt.tasks.installer.install_controller`<br>[源码](../../../server/apps/node_mgmt/tasks/installer.py#L684) | 安装主任务编排，按任务最多3节点bootstrap；安装API | 高 / 中 / 中 / 中 | C |
+| `apps.node_mgmt.tasks.installer.install_controller_for_node`<br>[源码](../../../server/apps/node_mgmt/tasks/installer.py#L700) | 单节点远端安装和结果接收；安装编排逐节点投递 | 高 / 高 / 高 / 中 | B |
+| `apps.node_mgmt.tasks.installer.converge_controller_install_connectivity_for_node`<br>[源码](../../../server/apps/node_mgmt/tasks/installer.py#L733) | Sidecar连通回调推进状态及后续节点；Sidecar上报 | 高 / 中 / 高 / 中 | C |
+| `apps.node_mgmt.tasks.installer.timeout_controller_install_task`<br>[源码](../../../server/apps/node_mgmt/tasks/installer.py#L777) | 安装连通超时兜底并推进剩余节点；安装/重试API的countdown | 高 / 中 / 中 / 中 | C |
+| `apps.node_mgmt.tasks.installer.retry_controller`<br>[源码](../../../server/apps/node_mgmt/tasks/installer.py#L830) | 刷新失败节点凭据/状态并重投；用户重试API | 高 / 中 / 中 / 中 | C |
+| `apps.node_mgmt.tasks.installer.uninstall_controller`<br>[源码](../../../server/apps/node_mgmt/tasks/installer.py#L892) | 逐节点执行远端卸载并删除节点记录；用户卸载API | 中 / 高 / 中 / 中 | B |
+| `apps.node_mgmt.tasks.installer.install_collector`<br>[源码](../../../server/apps/node_mgmt/tasks/installer.py#L1000) | 采集器配置/安装下发；用户安装API | 高 / 高 / 高 / 中 | B |
+| `apps.node_mgmt.tasks.installer.uninstall_collector`<br>[源码](../../../server/apps/node_mgmt/tasks/installer.py#L1159) | pass空壳；未发现生产调用 | 低 / 低 / 低 / 低 | U |
+| `apps.node_mgmt.tasks.sidecar_config.sync_node_properties_to_sidecar`<br>[源码](../../../server/apps/node_mgmt/tasks/sidecar_config.py#L9) | 远程更新sidecar.yaml属性；用户修改节点 | 中 / 高 / 高 / 中 | B |
+| `apps.node_mgmt.tasks.version_discovery.discover_node_versions`<br>[源码](../../../server/apps/node_mgmt/tasks/version_discovery.py#L18) | 遍历节点查询远端版本，单次RPC10秒；静态每30分钟/安装完成 | 低 / 高 / 中 / 中 | B |
 
 ### opspilot（25 个）
 
 | 真实任务名 / 定义入口 | 作用与实际触发 | 实时 / 耗时 / 并发 / 内存 | 执行类 |
 |---|---|---|---|
-| `apps.opspilot.tasks.general_embed`<br>[源码](../server/apps/opspilot/tasks.py#L251) | 文档批量向量化和索引；文档上传/批量重新处理 | 低 / 高 / 高 / 高 | B |
-| `apps.opspilot.tasks.retrain_all`<br>[源码](../server/apps/opspilot/tasks.py#L259) | 整个知识库重新向量化；用户知识库重建 | 低 / 高 / 中 / 高 | B |
-| `apps.opspilot.tasks.invoke_document_to_es`<br>[源码](../server/apps/opspilot/tasks.py#L338) | 单文档删除旧索引并重建；历史消息导入异步；批量嵌入中直调 | 中 / 高 / 高 / 高 | B |
-| `apps.opspilot.tasks.sync_web_page_knowledge`<br>[源码](../server/apps/opspilot/tasks.py#L515) | 下载网页、更新文档并嵌入；动态：网页知识模型配置 | 低 / 高 / 中 / 高 | B |
-| `apps.opspilot.tasks.create_qa_pairs`<br>[源码](../server/apps/opspilot/tasks.py#L583) | 批量文档生成问答；问答API/序列化器 | 中 / 高 / 高 / 高 | B |
-| `apps.opspilot.tasks.generate_answer`<br>[源码](../server/apps/opspilot/tasks.py#L666) | 已有问答生成/更新答案；用户问答API | 中 / 高 / 中 / 中 | B |
-| `apps.opspilot.tasks.rebuild_graph_community_by_instance`<br>[源码](../server/apps/opspilot/tasks.py#L692) | 重建知识图谱社区；用户图谱API | 低 / 高 / 中 / 高 | B |
-| `apps.opspilot.tasks.create_graph`<br>[源码](../server/apps/opspilot/tasks.py#L711) | 创建知识图谱；图谱序列化器 | 低 / 高 / 中 / 高 | B |
-| `apps.opspilot.tasks.update_graph`<br>[源码](../server/apps/opspilot/tasks.py#L732) | 增量更新知识图谱；图谱序列化器 | 低 / 高 / 中 / 高 | B |
-| `apps.opspilot.tasks.create_qa_pairs_by_json`<br>[源码](../server/apps/opspilot/tasks.py#L753) | JSON批量问答写入与嵌入；用户导入API | 中 / 高 / 中 / 高 | B |
-| `apps.opspilot.tasks.create_qa_pairs_by_custom`<br>[源码](../server/apps/opspilot/tasks.py#L975) | 自定义问答批量写入与嵌入；用户问答API | 中 / 高 / 中 / 高 | B |
-| `apps.opspilot.tasks.create_qa_pairs_by_chunk`<br>[源码](../server/apps/opspilot/tasks.py#L1006) | 分块内容通过LLM生成问答；用户问答API | 中 / 高 / 高 / 高 | B |
-| `apps.opspilot.tasks.chat_flow_celery_task`<br>[源码](../server/apps/opspilot/tasks.py#L1078) | 执行周期ChatFlow，可能有LLM和工具链；动态：工作流周期节点 | 中 / 高 / 高 / 高 | B |
-| `apps.opspilot.tasks.chat_flow_test_execute_task`<br>[源码](../server/apps/opspilot/tasks.py#L1108) | 配置页工作流测试，完整执行引擎；用户测试API | 高 / 高 / 高 / 高 | A |
-| `apps.opspilot.tasks.update_graph_task`<br>[源码](../server/apps/opspilot/tasks.py#L1133) | 更新图谱进度；GraphUtils直接调用；未见异步投递 | 中 / 低 / 中 / 低 | B |
-| `apps.opspilot.tasks.process_wechat_message`<br>[源码](../server/apps/opspilot/tasks.py#L1238) | 企微消息执行ChatFlow并回复；渠道回调 | 高 / 高 / 高 / 高 | A |
-| `apps.opspilot.tasks.process_enterprise_wechat_aibot_message`<br>[源码](../server/apps/opspilot/tasks.py#L1259) | 企微智能机器人执行ChatFlow后投递回复；渠道回调 | 高 / 高 / 高 / 高 | A |
-| `apps.opspilot.tasks.process_enterprise_wechat_aibot_reply`<br>[源码](../server/apps/opspilot/tasks.py#L1290) | 发送已生成文本并标记完成；消息任务/渠道快速回复 | 高 / 中 / 高 / 中 | I |
-| `apps.opspilot.tasks.process_dingtalk_message`<br>[源码](../server/apps/opspilot/tasks.py#L1304) | 钉钉消息执行ChatFlow及回复；渠道回调 | 高 / 高 / 高 / 高 | A |
-| `apps.opspilot.tasks.process_wechat_official_message`<br>[源码](../server/apps/opspilot/tasks.py#L1357) | 公众号消息执行ChatFlow及回复；渠道回调 | 高 / 高 / 高 / 高 | A |
-| `apps.opspilot.tasks.process_memory_write_cache`<br>[源码](../server/apps/opspilot/tasks.py#L1378) | 写记忆缓存，达阈值同步调用LLM整理写入；工作流记忆节点 | 中 / 高 / 高 / 高 | B |
-| `apps.opspilot.tasks.flush_memory_write_cache_for_node`<br>[源码](../server/apps/opspilot/tasks.py#L1464) | 遍历节点目标并同步刷新记忆；Bot更新异步/全局刷新中直调 | 低 / 高 / 中 / 高 | B |
-| `apps.opspilot.tasks.flush_all_pending_memory_write_cache`<br>[源码](../server/apps/opspilot/tasks.py#L1497) | 遍历全量待刷新分组并同步刷新；静态：每日00:00 | 低 / 高 / 低 / 高 | B |
-| `apps.opspilot.tasks.process_memory_write`<br>[源码](../server/apps/opspilot/tasks.py#L1857) | LLM处理记忆后写存储；工作流异步/缓存缺少标识时直调 | 中 / 高 / 高 / 高 | B |
-| `apps.opspilot.tasks.cleanup_expired_workflow_attachments_task`<br>[源码](../server/apps/opspilot/tasks.py#L1881) | 清理超过3天的工作流附件；静态：每日03:00 | 低 / 高 / 低 / 中 | B |
+| `apps.opspilot.tasks.general_embed`<br>[源码](../../../server/apps/opspilot/tasks.py#L251) | 文档批量向量化和索引；文档上传/批量重新处理 | 低 / 高 / 高 / 高 | B |
+| `apps.opspilot.tasks.retrain_all`<br>[源码](../../../server/apps/opspilot/tasks.py#L259) | 整个知识库重新向量化；用户知识库重建 | 低 / 高 / 中 / 高 | B |
+| `apps.opspilot.tasks.invoke_document_to_es`<br>[源码](../../../server/apps/opspilot/tasks.py#L338) | 单文档删除旧索引并重建；历史消息导入异步；批量嵌入中直调 | 中 / 高 / 高 / 高 | B |
+| `apps.opspilot.tasks.sync_web_page_knowledge`<br>[源码](../../../server/apps/opspilot/tasks.py#L515) | 下载网页、更新文档并嵌入；动态：网页知识模型配置 | 低 / 高 / 中 / 高 | B |
+| `apps.opspilot.tasks.create_qa_pairs`<br>[源码](../../../server/apps/opspilot/tasks.py#L583) | 批量文档生成问答；问答API/序列化器 | 中 / 高 / 高 / 高 | B |
+| `apps.opspilot.tasks.generate_answer`<br>[源码](../../../server/apps/opspilot/tasks.py#L666) | 已有问答生成/更新答案；用户问答API | 中 / 高 / 中 / 中 | B |
+| `apps.opspilot.tasks.rebuild_graph_community_by_instance`<br>[源码](../../../server/apps/opspilot/tasks.py#L692) | 重建知识图谱社区；用户图谱API | 低 / 高 / 中 / 高 | B |
+| `apps.opspilot.tasks.create_graph`<br>[源码](../../../server/apps/opspilot/tasks.py#L711) | 创建知识图谱；图谱序列化器 | 低 / 高 / 中 / 高 | B |
+| `apps.opspilot.tasks.update_graph`<br>[源码](../../../server/apps/opspilot/tasks.py#L732) | 增量更新知识图谱；图谱序列化器 | 低 / 高 / 中 / 高 | B |
+| `apps.opspilot.tasks.create_qa_pairs_by_json`<br>[源码](../../../server/apps/opspilot/tasks.py#L753) | JSON批量问答写入与嵌入；用户导入API | 中 / 高 / 中 / 高 | B |
+| `apps.opspilot.tasks.create_qa_pairs_by_custom`<br>[源码](../../../server/apps/opspilot/tasks.py#L975) | 自定义问答批量写入与嵌入；用户问答API | 中 / 高 / 中 / 高 | B |
+| `apps.opspilot.tasks.create_qa_pairs_by_chunk`<br>[源码](../../../server/apps/opspilot/tasks.py#L1006) | 分块内容通过LLM生成问答；用户问答API | 中 / 高 / 高 / 高 | B |
+| `apps.opspilot.tasks.chat_flow_celery_task`<br>[源码](../../../server/apps/opspilot/tasks.py#L1078) | 执行周期ChatFlow，可能有LLM和工具链；动态：工作流周期节点 | 中 / 高 / 高 / 高 | B |
+| `apps.opspilot.tasks.chat_flow_test_execute_task`<br>[源码](../../../server/apps/opspilot/tasks.py#L1108) | 配置页工作流测试，完整执行引擎；用户测试API | 高 / 高 / 高 / 高 | A |
+| `apps.opspilot.tasks.update_graph_task`<br>[源码](../../../server/apps/opspilot/tasks.py#L1133) | 更新图谱进度；GraphUtils直接调用；未见异步投递 | 中 / 低 / 中 / 低 | B |
+| `apps.opspilot.tasks.process_wechat_message`<br>[源码](../../../server/apps/opspilot/tasks.py#L1238) | 企微消息执行ChatFlow并回复；渠道回调 | 高 / 高 / 高 / 高 | A |
+| `apps.opspilot.tasks.process_enterprise_wechat_aibot_message`<br>[源码](../../../server/apps/opspilot/tasks.py#L1259) | 企微智能机器人执行ChatFlow后投递回复；渠道回调 | 高 / 高 / 高 / 高 | A |
+| `apps.opspilot.tasks.process_enterprise_wechat_aibot_reply`<br>[源码](../../../server/apps/opspilot/tasks.py#L1290) | 发送已生成文本并标记完成；消息任务/渠道快速回复 | 高 / 中 / 高 / 中 | I |
+| `apps.opspilot.tasks.process_dingtalk_message`<br>[源码](../../../server/apps/opspilot/tasks.py#L1304) | 钉钉消息执行ChatFlow及回复；渠道回调 | 高 / 高 / 高 / 高 | A |
+| `apps.opspilot.tasks.process_wechat_official_message`<br>[源码](../../../server/apps/opspilot/tasks.py#L1357) | 公众号消息执行ChatFlow及回复；渠道回调 | 高 / 高 / 高 / 高 | A |
+| `apps.opspilot.tasks.process_memory_write_cache`<br>[源码](../../../server/apps/opspilot/tasks.py#L1378) | 写记忆缓存，达阈值同步调用LLM整理写入；工作流记忆节点 | 中 / 高 / 高 / 高 | B |
+| `apps.opspilot.tasks.flush_memory_write_cache_for_node`<br>[源码](../../../server/apps/opspilot/tasks.py#L1464) | 遍历节点目标并同步刷新记忆；Bot更新异步/全局刷新中直调 | 低 / 高 / 中 / 高 | B |
+| `apps.opspilot.tasks.flush_all_pending_memory_write_cache`<br>[源码](../../../server/apps/opspilot/tasks.py#L1497) | 遍历全量待刷新分组并同步刷新；静态：每日00:00 | 低 / 高 / 低 / 高 | B |
+| `apps.opspilot.tasks.process_memory_write`<br>[源码](../../../server/apps/opspilot/tasks.py#L1857) | LLM处理记忆后写存储；工作流异步/缓存缺少标识时直调 | 中 / 高 / 高 / 高 | B |
+| `apps.opspilot.tasks.cleanup_expired_workflow_attachments_task`<br>[源码](../../../server/apps/opspilot/tasks.py#L1881) | 清理超过3天的工作流附件；静态：每日03:00 | 低 / 高 / 低 / 中 | B |
 
 ### system_mgmt（3 个）
 
 | 真实任务名 / 定义入口 | 作用与实际触发 | 实时 / 耗时 / 并发 / 内存 | 执行类 |
 |---|---|---|---|
-| `apps.system_mgmt.tasks.write_error_log_async`<br>[源码](../server/apps/system_mgmt/tasks.py#L15) | 异常日志入库，失败重试；HTTP错误日志中间件 | 中 / 低 / 高 / 中 | I |
-| `apps.system_mgmt.tasks.sync_user_and_group_by_login_module`<br>[源码](../server/apps/system_mgmt/tasks.py#L43) | RPC拉取用户/组并全量同步；登录模块配置/手动/动态周期 | 中 / 高 / 中 / 高 | B |
-| `apps.system_mgmt.tasks.check_password_expiry_and_notify`<br>[源码](../server/apps/system_mgmt/tasks.py#L252) | 遍历用户逐个发密码到期邮件；静态：每日00:00 | 低 / 高 / 低 / 中 | B |
+| `apps.system_mgmt.tasks.write_error_log_async`<br>[源码](../../../server/apps/system_mgmt/tasks.py#L15) | 异常日志入库，失败重试；HTTP错误日志中间件 | 中 / 低 / 高 / 中 | I |
+| `apps.system_mgmt.tasks.sync_user_and_group_by_login_module`<br>[源码](../../../server/apps/system_mgmt/tasks.py#L43) | RPC拉取用户/组并全量同步；登录模块配置/手动/动态周期 | 中 / 高 / 中 / 高 | B |
+| `apps.system_mgmt.tasks.check_password_expiry_and_notify`<br>[源码](../../../server/apps/system_mgmt/tasks.py#L252) | 遍历用户逐个发密码到期邮件；静态：每日00:00 | 低 / 高 / 低 / 中 | B |
 
 ## 9. 上线前测量与验收
 

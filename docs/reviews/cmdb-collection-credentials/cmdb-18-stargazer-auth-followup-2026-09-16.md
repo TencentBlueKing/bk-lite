@@ -8,24 +8,24 @@
 
 | 对象 | Stargazer 依据 | 凭据／一次性认证字段 | 动态参数／默认端口 | 修正及真实能力边界 |
 |---|---|---|---|---|
-| ZStack `zstack` | [源码](../enterprise/agents/stargazer/enterprise/plugins/inputs/zstack/zstack_info.py) | 未确认；保留旧声明，不计为字段接入完成 | 端口；8080 | 仅占位类，缺真实 API 认证调用 |
-| F5 `f5` | [源码](../agents/stargazer/plugins/inputs/network/snmp_facts.py) | SNMP `snmp` → version/community 或 V3 用户、安全级别、算法与密钥 | 端口；161 | 复用 SnmpFacts；已有凭据不重复填写认证字段；保留端口 |
-| 安全设备 `security_device` | [源码](../agents/stargazer/plugins/inputs/network/snmp_facts.py) | SNMP `snmp` → version/community 或 V3 用户、安全级别、算法与密钥 | 端口；161 | 复用 SnmpFacts；已有凭据不重复填写认证字段；保留端口 |
-| Couchbase `couchbase` | [源码](../agents/stargazer/plugins/inputs/couchbase/couchbase_info.py) | 用户名密码 `sql` → `user/password` | bucket（可选）；8091 | 继承原生字段读取；原生采集体仍是 stub，明确报未实现 |
-| SAP HANA `sap_hana` | [源码](../agents/stargazer/plugins/inputs/sap_hana/sap_hana_info.py) | 用户名密码 `sql` → `user/password` | 端口；30015 | 继承原生字段读取；原生采集体仍是 stub，明确报未实现 |
-| InterSystems IRIS `iris` | [源码](../agents/stargazer/plugins/inputs/iris/iris_info.py) | 用户名密码 `sql` → `user/password` | namespace（默认 USER）；1972 | 继承原生字段读取；原生采集体仍是 stub，明确报未实现 |
-| TongRDS `tongrds` | [源码](../agents/stargazer/plugins/inputs/tongrds/tongrds_info.py) | 用户名密码 `sql` → `user/password` | 端口；6379 | 继承原生字段读取；原生采集体仍是 stub，明确报未实现 |
-| TDSQL `tdsql` | [源码](../agents/stargazer/plugins/inputs/tdsql/tdsql_info.py) | 用户名密码 `sql` → `user/password` | 端口；3306 | 复用原生 TDSQL 的 pymysql 连接 |
-| IBM Storwize `ibm_storwize` | [源码](../enterprise/agents/stargazer/enterprise/monitor_plugins/swiz/api.py) | 平台账户 `platform_api` → `username/password` | verify_tls；7443 | 从错误 AK/SK 改为平台账户；依据监控认证实现补参数读取，CMDB 配置采集体仍未实现 |
-| IBM DS `ibm_ds` | [源码](../enterprise/agents/stargazer/enterprise/plugins/inputs/ibm_ds/ibm_ds_info.py) | 未确认；保留旧声明，不计为字段接入完成 | 端口；443 | 仅占位类；DS5K/DS8000 管理机路径不同，不能直接把管理机 SSH 认证等同于阵列认证 |
-| EMC Symmetrix `emc_symmetrix` | [源码](../enterprise/agents/stargazer/enterprise/monitor_plugins/vmax/api.py) | 平台账户 `platform_api` → `username/password` | verify_tls；8443 | 从错误 AK/SK 改为平台账户；依据监控认证实现补参数读取，CMDB 配置采集体仍未实现 |
-| 宏杉存储 `macrosan` | [源码](../enterprise/agents/stargazer/enterprise/monitor_plugins/macrosan/api.py) | SNMP `snmp` → version/community 或 V3 用户、安全级别、算法与密钥 | 端口；161 | 从错误 AK/SK 改为 SNMP；复用 SnmpFacts 的基础系统信息采集 |
-| NetApp Cluster `netapp_cluster` | [源码](../agents/stargazer/plugins/inputs/netapp_ontap/netapp_ontap_info.py) | 平台账户 `platform_api` → `username/password` | verify_tls；443 | 从 AK/SK 改为平台账户，复用 ONTAP REST 实现；输出 netapp_cluster 结果 key |
-| Oracle ZFS `oraclezfs` | [源码](../enterprise/agents/stargazer/enterprise/monitor_plugins/oraclezfs/api.py) | 平台账户 `platform_api` → `username/password` | verify_tls；215 | 从错误 AK/SK 改为平台账户；依据监控认证实现补参数读取，CMDB 配置采集体仍未实现 |
-| Infinidat `infinidat` | [源码](../enterprise/agents/stargazer/enterprise/monitor_plugins/infinibox/api.py) | 平台账户 `platform_api` → `username/password` | verify_tls；443 | 从错误 AK/SK 改为平台账户；依据监控认证实现补参数读取，CMDB 配置采集体仍未实现 |
-| 磁带库 `tape_library` | [源码](../agents/stargazer/plugins/inputs/network/snmp_facts.py) | SNMP `snmp` → version/community 或 V3 用户、安全级别、算法与密钥 | 端口；161 | 复用 SnmpFacts；已有凭据不重复填写认证字段；保留端口 |
-| XSKY `xsky` | [源码](../enterprise/agents/stargazer/enterprise/plugins/inputs/xsky/xsky_info.py) | 未确认；保留旧声明，不计为字段接入完成 | 端口；443 | 仅占位类；没有可确认的 API/Token/AKSK 消费代码 |
-| Ambari `ambari` | [源码](../agents/stargazer/plugins/inputs/ambari/ambari_info.py) | 用户名密码 `sql` → `user/password` | port → ambari_port；8080 | 继承原生字段读取；原生采集体仍是 stub，明确报未实现 |
+| ZStack `zstack` | [源码](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/zstack/zstack_info.py) | 未确认；保留旧声明，不计为字段接入完成 | 端口；8080 | 仅占位类，缺真实 API 认证调用 |
+| F5 `f5` | [源码](../../../agents/stargazer/plugins/inputs/network/snmp_facts.py) | SNMP `snmp` → version/community 或 V3 用户、安全级别、算法与密钥 | 端口；161 | 复用 SnmpFacts；已有凭据不重复填写认证字段；保留端口 |
+| 安全设备 `security_device` | [源码](../../../agents/stargazer/plugins/inputs/network/snmp_facts.py) | SNMP `snmp` → version/community 或 V3 用户、安全级别、算法与密钥 | 端口；161 | 复用 SnmpFacts；已有凭据不重复填写认证字段；保留端口 |
+| Couchbase `couchbase` | [源码](../../../agents/stargazer/plugins/inputs/couchbase/couchbase_info.py) | 用户名密码 `sql` → `user/password` | bucket（可选）；8091 | 继承原生字段读取；原生采集体仍是 stub，明确报未实现 |
+| SAP HANA `sap_hana` | [源码](../../../agents/stargazer/plugins/inputs/sap_hana/sap_hana_info.py) | 用户名密码 `sql` → `user/password` | 端口；30015 | 继承原生字段读取；原生采集体仍是 stub，明确报未实现 |
+| InterSystems IRIS `iris` | [源码](../../../agents/stargazer/plugins/inputs/iris/iris_info.py) | 用户名密码 `sql` → `user/password` | namespace（默认 USER）；1972 | 继承原生字段读取；原生采集体仍是 stub，明确报未实现 |
+| TongRDS `tongrds` | [源码](../../../agents/stargazer/plugins/inputs/tongrds/tongrds_info.py) | 用户名密码 `sql` → `user/password` | 端口；6379 | 继承原生字段读取；原生采集体仍是 stub，明确报未实现 |
+| TDSQL `tdsql` | [源码](../../../agents/stargazer/plugins/inputs/tdsql/tdsql_info.py) | 用户名密码 `sql` → `user/password` | 端口；3306 | 复用原生 TDSQL 的 pymysql 连接 |
+| IBM Storwize `ibm_storwize` | [源码](../../../enterprise/agents/stargazer/enterprise/monitor_plugins/swiz/api.py) | 平台账户 `platform_api` → `username/password` | verify_tls；7443 | 从错误 AK/SK 改为平台账户；依据监控认证实现补参数读取，CMDB 配置采集体仍未实现 |
+| IBM DS `ibm_ds` | [源码](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/ibm_ds/ibm_ds_info.py) | 未确认；保留旧声明，不计为字段接入完成 | 端口；443 | 仅占位类；DS5K/DS8000 管理机路径不同，不能直接把管理机 SSH 认证等同于阵列认证 |
+| EMC Symmetrix `emc_symmetrix` | [源码](../../../enterprise/agents/stargazer/enterprise/monitor_plugins/vmax/api.py) | 平台账户 `platform_api` → `username/password` | verify_tls；8443 | 从错误 AK/SK 改为平台账户；依据监控认证实现补参数读取，CMDB 配置采集体仍未实现 |
+| 宏杉存储 `macrosan` | [源码](../../../enterprise/agents/stargazer/enterprise/monitor_plugins/macrosan/api.py) | SNMP `snmp` → version/community 或 V3 用户、安全级别、算法与密钥 | 端口；161 | 从错误 AK/SK 改为 SNMP；复用 SnmpFacts 的基础系统信息采集 |
+| NetApp Cluster `netapp_cluster` | [源码](../../../agents/stargazer/plugins/inputs/netapp_ontap/netapp_ontap_info.py) | 平台账户 `platform_api` → `username/password` | verify_tls；443 | 从 AK/SK 改为平台账户，复用 ONTAP REST 实现；输出 netapp_cluster 结果 key |
+| Oracle ZFS `oraclezfs` | [源码](../../../enterprise/agents/stargazer/enterprise/monitor_plugins/oraclezfs/api.py) | 平台账户 `platform_api` → `username/password` | verify_tls；215 | 从错误 AK/SK 改为平台账户；依据监控认证实现补参数读取，CMDB 配置采集体仍未实现 |
+| Infinidat `infinidat` | [源码](../../../enterprise/agents/stargazer/enterprise/monitor_plugins/infinibox/api.py) | 平台账户 `platform_api` → `username/password` | verify_tls；443 | 从错误 AK/SK 改为平台账户；依据监控认证实现补参数读取，CMDB 配置采集体仍未实现 |
+| 磁带库 `tape_library` | [源码](../../../agents/stargazer/plugins/inputs/network/snmp_facts.py) | SNMP `snmp` → version/community 或 V3 用户、安全级别、算法与密钥 | 端口；161 | 复用 SnmpFacts；已有凭据不重复填写认证字段；保留端口 |
+| XSKY `xsky` | [源码](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/xsky/xsky_info.py) | 未确认；保留旧声明，不计为字段接入完成 | 端口；443 | 仅占位类；没有可确认的 API/Token/AKSK 消费代码 |
+| Ambari `ambari` | [源码](../../../agents/stargazer/plugins/inputs/ambari/ambari_info.py) | 用户名密码 `sql` → `user/password` | port → ambari_port；8080 | 继承原生字段读取；原生采集体仍是 stub，明确报未实现 |
 
 Couchbase 8091、TongRDS 6379 来自各自插件清单的 target_policy；SAP HANA 30015、IRIS 1972、Ambari 8080 来自原生构造器。Storwize 7443、VMAX 8443、Oracle ZFS 215 有对应监控配置／测试证据。用户实际部署端口仍可覆盖。
 

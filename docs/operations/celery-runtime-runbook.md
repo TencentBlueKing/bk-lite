@@ -1,12 +1,12 @@
 # Celery 四池弹性运行手册
 
-本变更仅调整公共运行架构。架构设计和待办的真相源为 [OpenSpec](../openspec/changes/isolate-celery-workload-runtime/design.md)，本手册描述实际运行入口。**当前尚未完成生产版本、Linux 全应用兼容性与整机容量验收，不应直接升级线上镜像。**
+本变更仅调整公共运行架构。架构设计和待办的真相源为 [OpenSpec](../../openspec/changes/isolate-celery-workload-runtime/design.md)，本手册描述实际运行入口。**当前尚未完成生产版本、Linux 全应用兼容性与整机容量验收，不应直接升级线上镜像。**
 
 ## 1. 配置与启动
 
 原默认工作负载拆为四类独立 worker：`critical`（告警）、`notification`（通知/回调）、`state`（节点状态/控制）、`background`（重后台）。后台同时消费历史 `celery` 队列；新注册但未映射的任务落到该默认队列并产生限频提示。路由清单在 `server/apps/core/celery_runtime/manifest.py`，不按模块通配。直接函数调用不受任务路由影响。
 
-每池保留上游原生 prefork，使用 `--autoscale=MAX,MIN` 伸缩。MIN≥1，MIN≤MAX；MIN=MAX 可固定容量。启用 `ENABLE_CELERY=true` 后，未设置的新参数使用以下单实例默认值，无需逐项填写；[配置模板](../server/support-files/env/celery-runtime.env.template) 可直接作为覆盖参数参考。命令示例均在 `server/` 执行。
+每池保留上游原生 prefork，使用 `--autoscale=MAX,MIN` 伸缩。MIN≥1，MIN≤MAX；MIN=MAX 可固定容量。启用 `ENABLE_CELERY=true` 后，未设置的新参数使用以下单实例默认值，无需逐项填写；[配置模板](../../server/support-files/env/celery-runtime.env.template) 可直接作为覆盖参数参考。命令示例均在 `server/` 执行。
 
 | Worker | MIN | MAX |
 |---|---|---|
@@ -58,7 +58,7 @@ python manage.py celery_runtime_report --workers --strict
 
 报告包含本地注册任务、未映射项、启用的 Beat 有效路由、prefork/回收配置和可用资源信息。`--workers` 增加消费队列、实际 MIN/MAX、远端注册集合、active/reserved/scheduled 数量和 Redis ready 数量，并核对消费者是否注册该池的目标任务及是否使用上游原生prefork。任意节点缺少部分 inspect 回复也会令严格检查失败。Redis ready 聚合优先级子列表，不含 unacked/执行中/已预取/ETA；这些数值可能有交集，不能直接相加。其他 broker 或缺失的指标标为未知，不代表零。worker `maxrss` 不是整个执行池的实时内存，cgroup v2 和 `/proc/meminfo` 不可读时相应字段为 null。
 
-`--strict` 只检查报告可确认的配置/路由/消费者条件，不能替代生产容量、真实任务兼容性或全部生产者的核验。最新上游已找到截图中的任务源码并纳入[182项清单](celery-current-task-inventory.md)；仍需确认线上commit和启用模块，不能将静态定义数当作生产注册数。
+`--strict` 只检查报告可确认的配置/路由/消费者条件，不能替代生产容量、真实任务兼容性或全部生产者的核验。最新上游已找到截图中的任务源码并纳入[182项清单](../reviews/celery-workload-isolation/celery-current-task-inventory.md)；仍需确认线上commit和启用模块，不能将静态定义数当作生产注册数。
 
 Beat 的显式 queue/exchange/routing_key 可能覆盖公共路由。先审查明确 ID 名单：
 
@@ -115,7 +115,7 @@ CELERY_RUNTIME_INTEGRATION=1 uv run --extra dev pytest --noconftest -c /dev/null
   apps/core/tests/test_celery_runtime_integration.py -q
 ```
 
-macOS历史结果采用测试专用fork模式；2026-11-04已补充独立Linux AMD64运行层、真实Redis/PostgreSQL和迁移回滚探针验收。发布仍须完成`make test`、目标完整业务镜像兼容性、真实负载时延和整机容量，以及真实混合版本/唯一Beat切换演练。具体环境与边界见[实施记录](../openspec/changes/isolate-celery-workload-runtime/implementation-evidence.md)。
+macOS历史结果采用测试专用fork模式；2026-11-04已补充独立Linux AMD64运行层、真实Redis/PostgreSQL和迁移回滚探针验收。发布仍须完成`make test`、目标完整业务镜像兼容性、真实负载时延和整机容量，以及真实混合版本/唯一Beat切换演练。具体环境与边界见[实施记录](../../openspec/changes/isolate-celery-workload-runtime/implementation-evidence.md)。
 
 ### Linux运行层及迁移回滚验收
 

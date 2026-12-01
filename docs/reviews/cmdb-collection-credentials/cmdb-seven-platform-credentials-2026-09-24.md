@@ -21,7 +21,7 @@
 
 ## 复现
 
-从仓库根目录，前端先导出当前采集入口树，再生成页面请求。已有导出说明见 `docs/cmdb-collection-page-credential-audit-2026-09-24.md`。本次临时文件为 `/tmp/cmdb-current-tree-final.json` 和 `/tmp/cmdb-page-payloads.json`，只含合成测试数据。
+从仓库根目录，前端先导出当前采集入口树，再生成页面请求。已有导出说明见 `docs/reviews/cmdb-collection-credentials/cmdb-collection-page-credential-audit-2026-09-24.md`。本次临时文件为 `/tmp/cmdb-current-tree-final.json` 和 `/tmp/cmdb-page-payloads.json`，只含合成测试数据。
 
 后端（`server/`）：
 
