@@ -18,6 +18,7 @@ class AlertsConfig(AppConfig):
         is_running_migrations = "makemigrations" in sys.argv or "migrate" in sys.argv
         if not is_running_migrations:
             import apps.alerts.nats.generic_query  # noqa
+            import apps.alerts.nats.job_result  # noqa
             import apps.alerts.nats.nats  # noqa
             import apps.alerts.openapi_api  # noqa
 
