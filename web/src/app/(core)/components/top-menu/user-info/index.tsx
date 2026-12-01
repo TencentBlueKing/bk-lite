@@ -17,7 +17,7 @@ import {
 import { useUserInfoContext } from '@/context/userInfo';
 import { clearAuthToken } from '@/utils/crossDomainAuth';
 import type { Group } from '@/types/index';
-import { ancestorKeys, moduleRootPath } from '@/app/(core)/orgScopeRefresh';
+import { moduleRootPath } from '@/app/(core)/orgScopeRefresh';
 import UserInformation from './userInformation'
 import { clearUserTeamPreference } from '@/utils/userTeamPreference';
 
@@ -84,11 +84,21 @@ const UserInfo: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (searchValue || !selectedGroup) {
-      return;
+    if (groupTree.length > 0 && userExpandedKeys.length === 0) {
+      const collectAllKeys = (groups: Group[]): string[] => {
+        const keys: string[] = [];
+        const collect = (grps: Group[]) => {
+          grps.forEach(g => {
+            keys.push(g.id);
+            if (g.subGroups) collect(g.subGroups);
+          });
+        };
+        collect(groups);
+        return keys;
+      };
+      setUserExpandedKeys(collectAllKeys(groupTree));
     }
-    setUserExpandedKeys(ancestorKeys(groupTree, selectedGroup.id));
-  }, [groupTree, searchValue, selectedGroup]);
+  }, [groupTree]);
 
   // 组面板引用，用于检测点击外部关闭
   const groupPanelRef = useRef<HTMLDivElement>(null);
