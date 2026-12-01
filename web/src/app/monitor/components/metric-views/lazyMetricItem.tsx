@@ -120,18 +120,19 @@ const LazyMetricItem: React.FC<LazyMetricItemProps> = ({
       ref={ref}
       className="w-[49%] border border-[var(--color-border-1)] p-[10px] mb-[10px]"
     >
-      <div className="flex justify-between items-start gap-[8px]">
+      <div className="relative z-20 flex justify-between items-start gap-[8px]">
         <div className="min-w-0 flex-1 text-[14px]">
           <div className="flex items-center min-w-0">
             <button
               type="button"
-              className={`shrink-0 mr-[4px] inline-flex items-center text-[14px] leading-none ${
+              className={`relative z-20 shrink-0 mr-[4px] inline-flex h-6 w-6 items-center justify-center cursor-pointer text-[14px] leading-none ${
                 starred ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-3)]'
               }`}
               aria-pressed={starred}
               aria-label={starred
                 ? t('monitor.views.unfavorite', '取消关注')
                 : t('monitor.views.favorite', '关注')}
+              onPointerDown={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.stopPropagation();
                 onToggleStar?.(item);
@@ -236,8 +237,20 @@ const LazyMetricItem: React.FC<LazyMetricItemProps> = ({
   );
 };
 
-export default React.memo(LazyMetricItem, (prev, next) => (
+const MemoizedLazyMetricItem = React.memo(LazyMetricItem, (prev, next) => (
   areLazyMetricItemPropsEqual(prev, next)
+  && prev.item.name === next.item.name
   && prev.starred === next.starred
   && prev.queryFailed === next.queryFailed
 ));
+
+function LazyMetricItemBridge(props: LazyMetricItemProps) {
+  const toggleRef = useRef(props.onToggleStar);
+  toggleRef.current = props.onToggleStar;
+  const onToggleStar = useCallback((item: MetricItem) => {
+    toggleRef.current?.(item);
+  }, []);
+  return <MemoizedLazyMetricItem {...props} onToggleStar={onToggleStar} />;
+}
+
+export default LazyMetricItemBridge;

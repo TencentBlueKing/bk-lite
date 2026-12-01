@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Checkbox, Modal, Pagination, Spin, Select, Segmented, message } from 'antd';
+import { Modal, Pagination, Spin, Select, Segmented, message } from 'antd';
 import TimeSelector from '@/components/time-selector';
 import Collapse from '@/components/collapse';
 import useApiClient from '@/utils/request';
@@ -31,6 +31,7 @@ import {
   isFavoriteOverLimit,
   metricFavoriteKey,
   parseFavoriteHabit,
+  resolveFavoriteToggle,
   type FavoriteHabit,
 } from '@/app/monitor/components/metric-views/metricFavorites';
 import {
@@ -40,6 +41,7 @@ import {
   directoryEmptyKind,
   selectDirectoryGroups,
 } from '@/app/monitor/components/metric-views/directoryQuery';
+import { DirectoryFilterChecks } from '@/app/monitor/components/metric-views/directoryFilterChecks';
 import { DirectoryRoundNotice } from '@/app/monitor/components/metric-views/directoryStatus';
 import {
   toFilteredQueryResult,
@@ -290,36 +292,41 @@ const MonitorView: React.FC<ViewModalProps> = ({
   };
 
   const handleToggleStar = (item: MetricItem) => {
-    if (!favoritesReady || favoritesLoadFailed || !favoritePluginId || !item.name) {
+    const latest = favoriteStateRef.current;
+    const decision = resolveFavoriteToggle({
+      ready: favoritesReady,
+      loadFailed: favoritesLoadFailed,
+      pluginId: favoritePluginId,
+      metricName: String(item.name || ''),
+      keys: latest.keys,
+      favoritesOn: latest.favoritesOn,
+    });
+    if (decision.type === 'over-limit') {
+      message.warning(t('monitor.views.favoriteLimit', '关注数量已达上限，请先取消部分关注'));
       return;
     }
-    if (favoritePluginId === '__host_process_metrics__') {
+    if (decision.type === 'ignore') {
       return;
     }
-    const key = metricFavoriteKey(favoritePluginId, item.name);
-    const starred = favoriteStateRef.current.keys.includes(key);
-    const write = (remove: boolean) => {
-      const latest = favoriteStateRef.current;
-      const keys = remove
-        ? latest.keys.filter((itemKey) => itemKey !== key)
-        : latest.keys.includes(key) ? latest.keys.slice() : latest.keys.concat(key);
-      applyFavoriteHabit({
-        version: 1,
-        keys,
-        favoritesOn: latest.favoritesOn,
-      });
-    };
-    if (starred && favoritesOn) {
+    if (decision.type === 'confirm-remove') {
+      const key = decision.key;
       Modal.confirm({
         title: t('monitor.views.unfavoriteConfirm', '取消关注这个指标？'),
         content: t('monitor.views.unfavoriteConfirm', '取消关注这个指标？'),
         okText: t('common.confirm', '确定'),
         cancelText: t('common.cancel', '取消'),
-        onOk: () => write(true),
+        onOk: () => {
+          const current = favoriteStateRef.current;
+          applyFavoriteHabit({
+            version: 1,
+            keys: current.keys.filter((itemKey) => itemKey !== key),
+            favoritesOn: current.favoritesOn,
+          });
+        },
       });
       return;
     }
-    write(!starred);
+    applyFavoriteHabit(decision.habit);
   };
 
   const snapshotActiveQueryWindow = () => {
@@ -1237,10 +1244,10 @@ const MonitorView: React.FC<ViewModalProps> = ({
 
   return (
     <div>
-      <div className="flex justify-between mb-[15px] gap-3">
-        <div className="flex flex-wrap gap-2 min-w-0">
+      <div className="mb-[15px] flex flex-col gap-2">
+        <div className="flex items-center gap-3">
           <Select
-            className="min-w-[250px] max-w-[360px]"
+            className="min-w-0 w-full max-w-[360px] flex-1"
             mode="multiple"
             maxTagCount="responsive"
             placeholder={t('common.searchPlaceHolder')}
@@ -1251,25 +1258,28 @@ const MonitorView: React.FC<ViewModalProps> = ({
             onSearch={handleMetricKeywordChange}
             onChange={handleMetricIdChange}
           />
-          <Checkbox
-            checked={favoritesOn}
-            disabled={!favoritesReady || favoritesLoadFailed || !favoriteObjectId}
-            onChange={(event) => handleFavoritesSwitch(event.target.checked)}
-          >
-            {t('monitor.views.favoriteMetrics', '我关注的指标')}
-          </Checkbox>
-          <Checkbox
-            checked={hideEmpty}
-            onChange={(event) => {
-              const next = event.target.checked;
+          <div className="shrink-0">
+            <TimeSelector
+              defaultValue={timeDefaultValue}
+              onChange={onTimeChange}
+              onFrequenceChange={onFrequenceChange}
+              onRefresh={onRefresh}
+            />
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <DirectoryFilterChecks
+            favoritesOn={favoritesOn}
+            favoritesDisabled={!favoritesReady || favoritesLoadFailed || !favoriteObjectId}
+            hideEmpty={hideEmpty}
+            onFavoritesChange={handleFavoritesSwitch}
+            onHideEmptyChange={(next) => {
               if (next) {
                 cancelAllRequests();
               }
               setHideEmpty(next);
             }}
-          >
-            {t('monitor.views.filterEmpty', '过滤无数据')}
-          </Checkbox>
+          />
           {isProcessMetricsView ? (
             <Select
               className="min-w-[220px] max-w-[360px]"
@@ -1287,12 +1297,6 @@ const MonitorView: React.FC<ViewModalProps> = ({
             />
           ) : null}
         </div>
-        <TimeSelector
-          defaultValue={timeDefaultValue}
-          onChange={onTimeChange}
-          onFrequenceChange={onFrequenceChange}
-          onRefresh={onRefresh}
-        />
       </div>
       <Segmented
         className="mb-[20px]"
@@ -1310,7 +1314,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
             />
           ) : null}
           {showDirectoryCards ? displayedMetricData.map((metricItem) => (
-            <Spin className="w-full" key={metricItem.id} spinning={false}>
+            <div className="w-full" key={metricItem.id}>
               <Collapse
                 className="mb-[10px]"
                 title={metricItem.display_name || ''}
@@ -1357,7 +1361,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
                   ))}
                 </div>
               </Collapse>
-            </Spin>
+            </div>
           )) : null}
         </Spin>
       </div>

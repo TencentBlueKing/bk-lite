@@ -60,6 +60,50 @@ export function isFavoriteOverLimit(value: FavoriteHabit): boolean {
     || favoriteHabitBytes(value) > FAVORITE_VALUE_BYTE_LIMIT;
 }
 
+export type FavoriteToggleDecision =
+  | { type: 'ignore' }
+  | { type: 'over-limit' }
+  | { type: 'confirm-remove'; key: string }
+  | { type: 'apply'; habit: FavoriteHabit };
+
+/**
+ * 空心星要点亮，实心星要取消。
+ * `remove=true` 才是取消；调用方不能把「当前未关注」直接当成 remove。
+ */
+export function resolveFavoriteToggle(input: {
+  ready: boolean;
+  loadFailed: boolean;
+  pluginId: string;
+  metricName: string;
+  keys: readonly string[];
+  favoritesOn: boolean;
+}): FavoriteToggleDecision {
+  const metricName = input.metricName.trim();
+  if (!input.ready || input.loadFailed || !input.pluginId || !metricName) {
+    return { type: 'ignore' };
+  }
+  if (input.pluginId === HOST_PROCESS_METRICS_TAB) {
+    return { type: 'ignore' };
+  }
+  const key = metricFavoriteKey(input.pluginId, metricName);
+  const starred = input.keys.includes(key);
+  if (starred && input.favoritesOn) {
+    return { type: 'confirm-remove', key };
+  }
+  const keys = starred
+    ? input.keys.filter((item) => item !== key)
+    : input.keys.concat(key);
+  const habit: FavoriteHabit = {
+    version: 1,
+    keys,
+    favoritesOn: input.favoritesOn,
+  };
+  if (isFavoriteOverLimit(habit)) {
+    return { type: 'over-limit' };
+  }
+  return { type: 'apply', habit };
+}
+
 export const FAVORITE_HABIT_EVENT = 'bk-lite-favorite-habit';
 
 export interface FavoriteHabitMessage {
