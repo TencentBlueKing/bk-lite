@@ -141,7 +141,7 @@ export function NginxMetricTable({
 }) {
   return (
     <div
-      className="[&_.ant-table-thead_th]:!whitespace-nowrap [&_tr.nginx-total-row>td]:!border-t [&_tr.nginx-total-row>td]:!border-t-[var(--color-border)] [&_tr.nginx-total-row>td]:!bg-[var(--color-fill-2)] [&_tr.nginx-total-row>td]:!font-semibold [&_tr.nginx-group-row>td]:!bg-[var(--color-fill-1)]"
+      className="[&_.ant-table-thead_th]:!whitespace-nowrap [&_tr.nginx-total-row>td]:!border-t [&_tr.nginx-total-row>td]:!border-t-[var(--color-border)] [&_tr.nginx-total-row>td]:!bg-[var(--color-fill-2)] [&_tr.nginx-total-row>td]:!font-semibold [&_tr.nginx-group-row]:!cursor-default [&_tr.nginx-group-row>td]:!bg-[var(--color-fill-2)]"
       data-nginx-table={name}
       data-nginx-header="nowrap"
       data-export-slug={exportSlug}

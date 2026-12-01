@@ -10,7 +10,10 @@ import en from '@/app/monitor/locales/en.json';
 import zh from '@/app/monitor/locales/zh.json';
 import ConnectionsPane from '../layered/connections-pane';
 import SitesPane, { NGINX_NO_MATCHING_SITES } from '../layered/sites-pane';
-import UpstreamPane from '../layered/upstream-pane';
+import UpstreamPane, {
+  NGINX_UPSTREAM_MEMBERS,
+  upstreamGroupCellSpan
+} from '../layered/upstream-pane';
 import { NGINX_CARD_QUERIES, type NginxQueryPhase } from '../layered/query-phase';
 
 vi.mock('../layered/nginx-plot', () => ({
@@ -267,6 +270,7 @@ describe('nginx site total and upstream group', () => {
   });
 
   it('renders upstream groups as banners and keeps every header', async () => {
+    window.localStorage.setItem('locale', 'zh-Hans');
     const view = render(
       <UpstreamPane model={model()} phases={readyPhases()} emptyText="暂无数据" onRetry={() => undefined} onRetryFailed={() => undefined} />
     );
@@ -294,6 +298,64 @@ describe('nginx site total and upstream group', () => {
     expect(csv.split('\n')[0]).toContain('失败暂停时长 (秒)');
     expect(csv.split('\n')[0]).toContain('入站 (MB)');
     expect(csv).not.toMatch(/KiB|Bytes/);
+  });
+
+  it('aligns an upstream group row under the headers', () => {
+    expect(zh.monitor.nginx.upstreamMembers).toBe(NGINX_UPSTREAM_MEMBERS['zh-Hans']);
+    expect(en.monitor.nginx.upstreamMembers).toBe(NGINX_UPSTREAM_MEMBERS.en);
+    expect(upstreamGroupCellSpan(0, true)).toEqual({ colSpan: 3 });
+    expect(upstreamGroupCellSpan(1, true)).toEqual({ colSpan: 0 });
+    expect(upstreamGroupCellSpan(2, true)).toEqual({ colSpan: 0 });
+    expect(upstreamGroupCellSpan(3, true)).toEqual({});
+    expect(upstreamGroupCellSpan(0, false)).toEqual({});
+
+    window.localStorage.setItem('locale', 'zh-Hans');
+    const view = render(
+      <UpstreamPane model={model()} phases={readyPhases()} emptyText="暂无数据" onRetry={() => undefined} onRetryFailed={() => undefined} />
+    );
+    const table = view.container.querySelector('[data-nginx-table="上游"]') as HTMLElement;
+    expect(table.className).toContain('nginx-group-row>td]:!bg-[var(--color-fill-2)]');
+    const headers = [...table.querySelectorAll('thead th')].map((cell) => (cell.textContent || '').trim());
+    const group = bodyRowsOf(table).find((row) => (
+      row.classList.contains('nginx-group-row') && row.textContent?.includes('alpha')
+    )) as HTMLTableRowElement;
+    const cells = [...group.querySelectorAll('td')];
+    const cellFor = (title: string) => {
+      const headerIndex = headers.findIndex((text) => text.includes(title));
+      return cells[headerIndex - 2];
+    };
+    expect(cells[0].getAttribute('colspan')).toBe('3');
+    expect(cells[0].textContent).toContain('alpha');
+    expect(cells[0].textContent).toContain('1 个成员');
+    expect(cells[0].textContent).not.toMatch(/请求速率|窗口请求数/);
+    expect(cellFor('请求速率').textContent?.trim()).toBe('1');
+    expect(cellFor('请求速率').textContent).not.toContain('请求速率');
+    expect(cellFor('请求速率').querySelector('span')?.className).toContain('tabular-nums');
+    expect(cellFor('请求速率').querySelector('span')?.className).toContain('font-semibold');
+    expect(cellFor('窗口请求数').textContent?.trim()).toBe('4');
+    expect(cellFor('窗口请求数').textContent).not.toContain('窗口请求数');
+    expect(cellFor('4xx').textContent?.trim()).toBe('1');
+    expect(cellFor('4xx').textContent).not.toContain('4xx');
+    expect(cellFor('5xx').textContent).not.toContain('5xx');
+    ['入站', '出站', '请求处理时间', '响应时间', '最大失败次数', '失败暂停时长'].forEach((title) => {
+      const text = cellFor(title).textContent?.trim() ?? '';
+      expect(text).toBe('');
+      expect(text).not.toMatch(/--|---/);
+    });
+    expect(group.querySelector('input[type="checkbox"]')).toBeNull();
+    fireEvent.click(group);
+    expect(group.className).not.toMatch(/rowActive/);
+
+    view.unmount();
+    window.localStorage.setItem('locale', 'en');
+    const english = render(
+      <UpstreamPane model={model()} phases={readyPhases()} emptyText="暂无数据" onRetry={() => undefined} onRetryFailed={() => undefined} />
+    );
+    const englishTable = english.container.querySelector('[data-nginx-table="上游"]') as HTMLElement;
+    const englishGroup = bodyRowsOf(englishTable).find((row) => row.textContent?.includes('alpha'));
+    expect(englishGroup?.textContent).toContain('1 members');
+    expect(englishGroup?.textContent).not.toContain('个成员');
+    english.unmount();
   });
 });
 
