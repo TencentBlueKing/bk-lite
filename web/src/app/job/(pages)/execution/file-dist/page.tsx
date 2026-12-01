@@ -8,6 +8,7 @@ import {
   Button,
   Upload,
   Divider,
+  Alert,
   message,
   Modal,
 } from 'antd';
@@ -51,6 +52,40 @@ interface FileDistReplayDraft {
   files?: JobRecordFile[];
 }
 
+type FileSource = 'upload' | 'target';
+
+const sourceHostFromFiles = (files?: JobRecordFile[]): { host: HostItem | null; path: string } => {
+  const marker = (files || []).find((file) => (file as { source_kind?: string }).source_kind === 'target');
+  if (!marker) {
+    return { host: null, path: '' };
+  }
+  const source = marker as JobRecordFile & {
+    source_target_id?: number;
+    source_target_name?: string;
+    source_target_ip?: string;
+    source_file_path?: string;
+  };
+  if (!source.source_target_id) {
+    return { host: null, path: source.source_file_path || '' };
+  }
+  return {
+    host: {
+      key: String(source.source_target_id),
+      hostName: source.source_target_name || '',
+      ipAddress: source.source_target_ip || '',
+      cloudRegion: '-',
+      osType: '-',
+      currentDriver: '-',
+    },
+    path: source.source_file_path || '',
+  };
+};
+
+const sourceOverlapsDestination = (source: HostItem | null, destinations: HostItem[]) => {
+  if (!source) return false;
+  return destinations.some((host) => host.key === source.key || (!!source.ipAddress && host.ipAddress === source.ipAddress));
+};
+
 const FileDistPage = () => {
   const { t } = useTranslation();
   const router = useRouter();
@@ -66,6 +101,10 @@ const FileDistPage = () => {
   // Store raw File objects on frontend, no upload API call
   const [localFiles, setLocalFiles] = useState<File[]>([]);
   const [historyFiles, setHistoryFiles] = useState<JobRecordFile[]>([]);
+  const [fileSource, setFileSource] = useState<FileSource>('upload');
+  const [sourceHost, setSourceHost] = useState<HostItem | null>(null);
+  const [sourceFilePath, setSourceFilePath] = useState('');
+  const [sourceModalOpen, setSourceModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -86,7 +125,12 @@ const FileDistPage = () => {
       setTargetSource(replayDraft.targetSource || 'target_manager');
       setSelectedHostKeys(hosts.map((host) => host.key));
       setSelectedHosts(hosts);
-      setHistoryFiles(replayDraft.files || []);
+      const replayFiles = replayDraft.files || [];
+      const replaySource = sourceHostFromFiles(replayFiles);
+      setFileSource(replaySource.host ? 'target' : 'upload');
+      setSourceHost(replaySource.host);
+      setSourceFilePath(replaySource.path);
+      setHistoryFiles(replaySource.host ? [] : replayFiles);
       form.setFieldsValue({
         jobName: replayDraft.jobName,
         targetPath: replayDraft.targetPath,
@@ -102,6 +146,16 @@ const FileDistPage = () => {
     setSelectedHostKeys(keys);
     setSelectedHosts(hosts);
     setHostModalOpen(false);
+  };
+
+  const handleSourceConfirm = (keys: string[], hosts: HostItem[]) => {
+    if (keys.length !== 1 || hosts.length !== 1) {
+      message.warning(t('job.selectOneSourceTarget'));
+      setSourceModalOpen(false);
+      return;
+    }
+    setSourceHost(hosts[0]);
+    setSourceModalOpen(false);
   };
 
   const handleTargetSourceChange = (val: TargetSourceType) => {
@@ -182,11 +236,6 @@ const FileDistPage = () => {
 
   // Execute the actual file distribution
   const doExecute = async (values: { jobName: string; targetPath: string; timeout: string; overwriteStrategy: string }) => {
-    const uploadResults = await Promise.all(
-      localFiles.map((file) => uploadDistributionFile(file))
-    );
-    const fileIds = uploadResults.map((result) => result.id);
-
     // Convert HostItem to TargetListItem format
     const targetList = selectedHosts.map((h) => ({
       ...(targetSource === 'node_manager'
@@ -197,15 +246,28 @@ const FileDistPage = () => {
       os: h.osType?.toLowerCase() as 'linux' | 'windows',
     }));
 
-    const executionResult = await createFileDistribution({
-      name: values.jobName,
-      file_ids: fileIds,
-      target_source: targetSource === 'node_manager' ? 'node_mgmt' : 'manual',
-      target_list: targetList,
-      target_path: values.targetPath,
-      timeout: Number(values.timeout) || 600,
-      overwrite_strategy: values.overwriteStrategy,
-    });
+    const executionResult = fileSource === 'target'
+      ? await createFileDistribution({
+        name: values.jobName,
+        file_source: 'target',
+        source_target_id: Number(sourceHost?.key),
+        source_file_path: sourceFilePath.trim(),
+        target_source: targetSource === 'node_manager' ? 'node_mgmt' : 'manual',
+        target_list: targetList,
+        target_path: values.targetPath,
+        timeout: Number(values.timeout) || 600,
+        overwrite_strategy: values.overwriteStrategy,
+      })
+      : await createFileDistribution({
+        name: values.jobName,
+        file_source: 'upload',
+        file_ids: (await Promise.all(localFiles.map((file) => uploadDistributionFile(file)))).map((result) => result.id),
+        target_source: targetSource === 'node_manager' ? 'node_mgmt' : 'manual',
+        target_list: targetList,
+        target_path: values.targetPath,
+        timeout: Number(values.timeout) || 600,
+        overwrite_strategy: values.overwriteStrategy,
+      });
 
     message.success(t('job.fileDistSuccess'));
     const executionId = extractExecutionId(executionResult);
@@ -220,9 +282,23 @@ const FileDistPage = () => {
         message.warning(t('job.addTargetHost'));
         return;
       }
-      if (localFiles.length === 0) {
+      if (fileSource === 'upload' && localFiles.length === 0) {
         message.warning(t('job.pleaseUploadFile'));
         return;
+      }
+      if (fileSource === 'target') {
+        if (!sourceHost) {
+          message.warning(t('job.pleaseSelectSourceTarget'));
+          return;
+        }
+        if (!sourceFilePath.trim()) {
+          message.warning(t('job.pleaseEnterSourcePath'));
+          return;
+        }
+        if (sourceOverlapsDestination(sourceHost, selectedHosts)) {
+          message.warning(t('job.sourceTargetAlsoDestination'));
+          return;
+        }
       }
 
       setSubmitting(true);
@@ -343,7 +419,48 @@ const FileDistPage = () => {
             />
           </Form.Item>
 
-          {/* 文件上传 */}
+          <Form.Item label={t('job.fileSource')} required>
+            <Radio.Group
+              value={fileSource}
+              onChange={(event) => setFileSource(event.target.value)}
+            >
+              <Radio value="upload">{t('job.fileSourceUpload')}</Radio>
+              <Radio value="target">{t('job.fileSourceTarget')}</Radio>
+            </Radio.Group>
+            <p className="mb-0 mt-2 text-xs text-[var(--color-text-3)]">
+              {t('job.fileSourceHint')}
+            </p>
+          </Form.Item>
+
+          {fileSource === 'target' ? (
+            <>
+              <Form.Item label={t('job.sourceTarget')} required>
+                <Button onClick={() => setSourceModalOpen(true)}>
+                  {sourceHost
+                    ? `${sourceHost.hostName || sourceHost.ipAddress} (${sourceHost.ipAddress || sourceHost.key})`
+                    : t('job.selectSourceTarget')}
+                </Button>
+              </Form.Item>
+              <Form.Item label={t('job.sourceFilePath')} required>
+                <Input
+                  value={sourceFilePath}
+                  placeholder={t('job.sourceFilePathPlaceholder')}
+                  onChange={(event) => setSourceFilePath(event.target.value)}
+                />
+              </Form.Item>
+              <p className="-mt-4 mb-6 text-xs text-[var(--color-text-3)]">
+                {t('job.sourceFilePathHint')}
+              </p>
+              {sourceOverlapsDestination(sourceHost, selectedHosts) && (
+                <Alert
+                  className="mb-6"
+                  type="warning"
+                  showIcon
+                  message={t('job.sourceTargetAlsoDestination')}
+                />
+              )}
+            </>
+          ) : (
           <Form.Item
             label={t('job.fileUpload')}
             required
@@ -421,6 +538,7 @@ const FileDistPage = () => {
               </div>
             )}
           </Form.Item>
+          )}
 
           {/* 目标路径 */}
           <Form.Item
@@ -479,6 +597,14 @@ const FileDistPage = () => {
         source={targetSource}
         onConfirm={handleHostConfirm}
         onCancel={() => setHostModalOpen(false)}
+      />
+      <HostSelectionModal
+        open={sourceModalOpen}
+        selectedKeys={sourceHost ? [sourceHost.key] : []}
+        selectedHosts={sourceHost ? [sourceHost] : []}
+        source="target_manager"
+        onConfirm={handleSourceConfirm}
+        onCancel={() => setSourceModalOpen(false)}
       />
     </div>
   );

@@ -10,6 +10,7 @@ from apps.job_mgmt.models import JobExecution, Target
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
 from apps.job_mgmt.services.execution_base_service import ExecutionTaskBaseService, call_target_executor
 from apps.job_mgmt.services.execution_timeout_service import ExecutionTimeoutService
+from apps.job_mgmt.services.source_target_file import SourceFileError, is_unresolved_source_file, materialize_source_files
 from apps.job_mgmt.utils.i18n import job_message
 from apps.node_mgmt.models import CloudRegion
 from apps.rpc.ansible import AnsibleExecutor
@@ -32,8 +33,16 @@ class FileDistributionRunner(ExecutionTaskBaseService):
         if self._handle_distribution_path_blocked(execution, target_list, self.task_name):
             return
 
-        files = execution.files
-        if not files:
+        files = list(execution.files or [])
+        if any(is_unresolved_source_file(item) for item in files):
+            try:
+                files = materialize_source_files(self, execution, files)
+            except SourceFileError as exc:
+                self._fail_distribution_before_write(execution, target_list, exc.message)
+                return
+            execution.files = files
+            execution.save(update_fields=["files", "updated_at"])
+        if not files or not any(item.get("file_key") for item in files if isinstance(item, dict)):
             logger.warning(f"[{self.task_name}] 无文件需要分发: execution_id={self.execution_id}")
             self.update_execution_status(execution, ExecutionStatus.SUCCESS, finished_at=timezone.now())
             return
@@ -106,6 +115,12 @@ class FileDistributionRunner(ExecutionTaskBaseService):
         execution.execution_results = [self.build_target_failed_result(t, error_msg) for t in target_list]
         execution.save(update_fields=["execution_results", "updated_at"])
         return True
+
+    def _fail_distribution_before_write(self, execution: JobExecution, target_list: list, error_msg: str) -> None:
+        logger.warning(f"[{self.task_name}] {error_msg}")
+        self.update_execution_status(execution, ExecutionStatus.FAILED, finished_at=timezone.now())
+        execution.execution_results = [self.build_target_failed_result(t, error_msg) for t in target_list]
+        execution.save(update_fields=["execution_results", "updated_at"])
 
     def distribute_file_to_target(
         self,

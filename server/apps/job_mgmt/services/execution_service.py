@@ -19,6 +19,13 @@ from apps.job_mgmt.models import DistributionFile, JobExecution, Playbook, Scrip
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
 from apps.job_mgmt.services.script_normalize import normalize_script_line_endings
 from apps.job_mgmt.services.script_params_service import ScriptParamsService
+from apps.job_mgmt.services.source_target_file import (
+    SourceFileError,
+    destination_includes_source,
+    source_also_destination_message,
+    source_file_marker,
+    validate_source_path,
+)
 from apps.job_mgmt.services.target_vault import uses_vault_targets
 from apps.job_mgmt.services.template_revision import display_revision_label
 from apps.job_mgmt.utils.team_authz import is_team_authorized, normalize_team
@@ -134,6 +141,25 @@ class ExecutionService:
 
     # ---------------- 文件分发：文件信息构建 ---------------- #
 
+    @classmethod
+    def _distribution_files(cls, data, authorized_team_ids, target_list, credential_actor) -> list:
+        if data.get("file_source") != "target":
+            return cls.build_files_info(cls.validate_distribution_files(data["file_ids"], authorized_team_ids))
+        source_targets = cls.validate_manual_targets(
+            [{"target_id": data["source_target_id"]}],
+            authorized_team_ids,
+            error_label="读取",
+            credential_actor=credential_actor,
+        )
+        source = source_targets[0]
+        try:
+            source_path = validate_source_path(data.get("source_file_path") or "", source.os_type)
+        except SourceFileError as exc:
+            raise ExecutionAuthorizationError(exc.message, status_code=400) from exc
+        if destination_includes_source(source, target_list):
+            raise ExecutionAuthorizationError(source_also_destination_message(), status_code=400)
+        return [source_file_marker(source, source_path)]
+
     @staticmethod
     def build_files_info(distribution_files) -> list:
         """从 :class:`DistributionFile` 列表生成 JobExecution.files 用的简化结构。"""
@@ -244,14 +270,14 @@ class ExecutionService:
 
         if target_source == TargetSource.MANUAL:
             cls.validate_manual_targets(target_list, authorized_team_ids, error_label="分发", credential_actor=credential_actor)
-        distribution_files = cls.validate_distribution_files(data["file_ids"], authorized_team_ids)
+        files = cls._distribution_files(data, authorized_team_ids, target_list, credential_actor)
         cls.check_dangerous_path(target_path, team)
 
         execution = JobExecution.objects.create(
             name=data["name"],
             job_type=JobType.FILE_DISTRIBUTION,
             status=ExecutionStatus.PENDING,
-            files=cls.build_files_info(distribution_files),
+            files=files,
             target_path=target_path,
             overwrite_strategy=data.get("overwrite_strategy", DEFAULT_OVERWRITE_STRATEGY),
             timeout=data.get("timeout", DEFAULT_TIMEOUT),
