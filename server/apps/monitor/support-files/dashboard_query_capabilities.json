@@ -683,6 +683,13 @@
       "template": "rate(mongodb_page_faults{__$labels__}[__$window__])"
     },
     {
+      "id": "dashboard:v1:14e7e53a",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "max by (container_name) (docker_container_mem_usage_percent{__$labels__})"
+    },
+    {
       "id": "dashboard:v1:14f738cf",
       "object_names": [
         "Mysql"
@@ -1389,13 +1396,6 @@
         "Exchange"
       ],
       "template": "http_response_result_code{instance_type=\"exchange\", endpoint=\"ews\", __$labels__}"
-    },
-    {
-      "id": "dashboard:v1:2a745774",
-      "object_names": [
-        "Docker"
-      ],
-      "template": "max by (container_name) (docker_container_mem_usage{__$labels__})"
     },
     {
       "id": "dashboard:v1:2af7dd93",
@@ -3025,6 +3025,13 @@
       "template": "elasticsearch_process_open_file_descriptors{__$labels__}"
     },
     {
+      "id": "dashboard:v1:5b33cc15",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "max(docker_n_containers_running{__$labels__})"
+    },
+    {
       "id": "dashboard:v1:5b47bda9",
       "object_names": [
         "Etcd"
@@ -3847,6 +3854,13 @@
       "template": "sum by (instance_id) (rate(sqlserver_database_io_writes{__$labels__}[__$window__]))"
     },
     {
+      "id": "dashboard:v1:79254d73",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "max(docker_n_containers_stopped{__$labels__})"
+    },
+    {
       "id": "dashboard:v1:799bc026",
       "object_names": [
         "Tomcat"
@@ -3908,6 +3922,20 @@
         "Access"
       ],
       "template": "count({instance_type='access', __$labels__}) by (instance_id)"
+    },
+    {
+      "id": "dashboard:v1:7ada064d",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "max by (container_name) (docker_container_cpu_usage_percent{__$labels__})"
+    },
+    {
+      "id": "dashboard:v1:7b4d1283",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "sum by (container_name) (rate(docker_container_blkio_io_service_bytes_recursive_write{__$labels__}[__$rate_window__]))"
     },
     {
       "id": "dashboard:v1:7b994982",
@@ -5012,6 +5040,13 @@
         "LlamaServer"
       ],
       "template": "avg(llamacpp:n_busy_slots_per_decode_counter{__$labels__})"
+    },
+    {
+      "id": "dashboard:v1:9e03791e",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "sum by (container_name) (rate(docker_container_blkio_io_service_bytes_recursive_read{__$labels__}[__$rate_window__]))"
     },
     {
       "id": "dashboard:v1:9e4d383e",
@@ -6775,6 +6810,13 @@
       "template": "max by (instance_id) (mysql_process_list_threads_idle{__$labels__})"
     },
     {
+      "id": "dashboard:v1:d84f568e",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "sum by (container_name) (rate(docker_container_net_tx_bytes{__$labels__}[__$rate_window__]))"
+    },
+    {
       "id": "dashboard:v1:d87079b3",
       "object_names": [
         "Nginx"
@@ -6801,6 +6843,13 @@
         "Mysql"
       ],
       "template": "mysql_innodb_buffer_pool_pages_free{__$labels__}"
+    },
+    {
+      "id": "dashboard:v1:d9d3b908",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "sum by (container_name) (rate(docker_container_net_rx_bytes{__$labels__}[__$rate_window__]))"
     },
     {
       "id": "dashboard:v1:d9f3bf90",
@@ -7514,6 +7563,13 @@
       "template": "sum without (db) (rate(postgresql_tup_updated{__$labels__}[__$window__]))"
     },
     {
+      "id": "dashboard:v1:f340c2d5",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "sum(rate(docker_container_net_tx_bytes{__$labels__}[__$rate_window__]))"
+    },
+    {
       "id": "dashboard:v1:f372f267",
       "object_names": [
         "Nginx"
@@ -7682,6 +7738,13 @@
         "Apache"
       ],
       "template": "apache_CacheCurrentEntries{__$labels__}"
+    },
+    {
+      "id": "dashboard:v1:f6e5dd47",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "sum(rate(docker_container_net_rx_bytes{__$labels__}[__$rate_window__]))"
     },
     {
       "id": "dashboard:v1:f73d2940",

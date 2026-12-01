@@ -1,67 +1,111 @@
 import { formatMetricValue } from '../../../shared/utils/format';
 import {
-  DOCKER_BLANK,
-  collectionStatus,
   containerNames,
   gaugeReading,
   probeCapability,
   samplesForContainer,
-  stoppedShare,
-  type Capability,
-  type CollectionKind,
   type GaugeReading,
   type Probe
 } from './reading';
-import { batchNow, type InstantSample, type NamedSeries } from './samples';
+import { batchNow, type InstantSample, type NamedPoint, type NamedSeries } from './samples';
+
+export const DOCKER_EMPTY = '--';
+
+export type CardPhase = 'ready' | 'error' | 'empty';
 
 export interface CountCard {
-  kind: 'hidden' | 'blank' | 'value';
+  phase: CardPhase;
   text: string;
+  sub: string;
 }
 
-export interface ShareCard {
-  kind: 'hidden' | 'blank' | 'value';
-  text: string;
-  percent: number | null;
-}
-
-export interface DimensionSeries {
+export interface FocusModel {
+  phase: CardPhase;
   name: string;
-  points: NamedSeries['points'];
-  reading: string;
+  figure: string;
+  sub: string;
+  points: NamedPoint[];
+  emptyText: string;
 }
 
-export interface DimensionChart {
-  visible: boolean;
-  series: DimensionSeries[];
+export interface CompositionModel {
+  phase: CardPhase;
+  running: number | null;
+  stopped: number | null;
+  allRunning: boolean;
+}
+
+export interface RankRow {
+  name: string;
+  primary: number | null;
+  secondary: number | null;
+  text: string;
+  stale: boolean;
+  sourceSec: number | null;
 }
 
 export interface InventoryRow {
   name: string;
-  cpu: string;
-  memPercent: string;
-  memBytes: string;
-  restarts: string;
-  cpuSort: number | null;
-  memSort: number | null;
+  cpu: number | null;
+  memPercent: number | null;
+  memBytes: number | null;
+  netRx: number | null;
+  netTx: number | null;
+  diskRead: number | null;
+  diskWrite: number | null;
+  restarts: number | null;
+  stale: boolean;
+  sourceSec: number | null;
+}
+
+export interface PointsProbe {
+  kind: 'ok' | 'error';
+  points: readonly NamedPoint[];
+}
+
+export interface SeriesProbe {
+  kind: 'ok' | 'error';
+  series: readonly NamedSeries[];
 }
 
 export interface DockerProView {
-  collection: CollectionKind;
+  containersVisible: boolean;
+  containersUncertain: boolean;
   running: CountCard;
   stopped: CountCard;
   total: CountCard;
-  share: ShareCard;
-  containersVisible: boolean;
-  cpu: DimensionChart;
-  memPercent: DimensionChart;
-  memBytes: DimensionChart;
+  composition: CompositionModel;
+  focusCpu: FocusModel;
+  focusMem: FocusModel;
+  runningPoints: NamedPoint[];
+  stoppedPoints: NamedPoint[];
+  countPhase: CardPhase;
+  netRx: NamedPoint[];
+  netTx: NamedPoint[];
+  netPhase: CardPhase;
+  cpuSeries: NamedSeries[];
+  cpuPhase: CardPhase;
+  cpuCandidates: RankRow[];
+  memPercentRank: RankRow[];
+  memBytesRank: RankRow[];
+  netRank: RankRow[];
+  diskRank: RankRow[];
+  rankPhase: {
+    memPercent: CardPhase;
+    memBytes: CardPhase;
+    net: CardPhase;
+    disk: CardPhase;
+  };
   inventory: InventoryRow[];
+  inventoryPhase: CardPhase;
+  stoppedCount: number | null;
 }
 
 export interface DockerProInput {
   hasInstance: boolean;
   freshSec: number;
+  windowStart: number | null;
+  windowEnd: number | null;
   runningValue: Probe;
   runningTime: Probe;
   runningCapability: Probe;
@@ -74,113 +118,189 @@ export interface DockerProInput {
   cpuValue: Probe;
   cpuTime: Probe;
   cpuCapability: Probe;
-  cpuChart: readonly NamedSeries[];
+  cpuChart: SeriesProbe;
   memPercentValue: Probe;
   memPercentTime: Probe;
   memPercentCapability: Probe;
-  memPercentChart: readonly NamedSeries[];
+  memPercentChart: SeriesProbe;
   memBytesValue: Probe;
   memBytesTime: Probe;
   memBytesCapability: Probe;
-  memBytesChart: readonly NamedSeries[];
   restartValue: Probe;
   restartTime: Probe;
+  runningChart: PointsProbe;
+  stoppedChart: PointsProbe;
+  netRxChart: PointsProbe;
+  netTxChart: PointsProbe;
+  netRxValue: Probe;
+  netTxValue: Probe;
+  diskReadValue: Probe;
+  diskWriteValue: Probe;
 }
 
-const visible = (capability: Capability): boolean => capability !== false;
+const BYTE_STEPS = [
+  { bytes: 'GiB', rate: 'GiB/s', div: 1024 ** 3 },
+  { bytes: 'MiB', rate: 'MiB/s', div: 1024 ** 2 },
+  { bytes: 'KiB', rate: 'KiB/s', div: 1024 },
+  { bytes: 'Bytes', rate: 'Bytes/s', div: 1 }
+] as const;
 
-const countText = (reading: GaugeReading): string => {
-  if (reading.kind !== 'fresh') return DOCKER_BLANK;
-  const text = Math.abs(reading.value - Math.round(reading.value)) < 1e-6
-    ? String(Math.round(reading.value))
-    : reading.value.toFixed(1);
-  return `${text} 个`;
+export const hourMinute = (sec: number): string => {
+  if (!Number.isFinite(sec)) return '';
+  const date = new Date(sec * 1000);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
 
-const percentText = (reading: GaugeReading): string => (
-  reading.kind === 'fresh' ? formatPercent(reading.value) : DOCKER_BLANK
+export const integerText = (value: number): string => (
+  Number.isFinite(value) ? String(Math.round(value)) : DOCKER_EMPTY
 );
 
-export const formatPercent = (value: number): string => {
-  if (!Number.isFinite(value)) return DOCKER_BLANK;
-  if (value === 0) return '0%';
-  return `${value.toFixed(1)}%`;
+export const percentNumber = (value: number): string => {
+  if (!Number.isFinite(value)) return DOCKER_EMPTY;
+  if (Math.abs(value - Math.round(value)) < 1e-6) return String(Math.round(value));
+  return value.toFixed(1);
 };
 
-const bytesText = (reading: GaugeReading): string => {
-  if (reading.kind !== 'fresh') return DOCKER_BLANK;
-  if (reading.value === 0) return '0 Bytes';
-  const formatted = formatMetricValue(reading.value, 'bytes');
-  if (formatted.value === '--') return DOCKER_BLANK;
+export const percentText = (value: number): string => {
+  const text = percentNumber(value);
+  return text === DOCKER_EMPTY ? text : `${text}%`;
+};
+
+export const lastFinite = (points: readonly NamedPoint[]): number | null => {
+  for (let index = points.length - 1; index >= 0; index -= 1) {
+    const value = points[index]?.value;
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return null;
+};
+
+export const peakPoint = (points: readonly NamedPoint[]): NamedPoint | null => {
+  let best: NamedPoint | null = null;
+  points.forEach((point) => {
+    if (typeof point.value !== 'number' || !Number.isFinite(point.value)) return;
+    if (!best || (best.value ?? Number.NEGATIVE_INFINITY) < point.value) best = point;
+  });
+  return best;
+};
+
+export const byteScale = (peak: number, rate: boolean) => {
+  const safe = Number.isFinite(peak) && peak > 0 ? peak : 0;
+  const step = BYTE_STEPS.find((item) => safe >= item.div) ?? BYTE_STEPS[BYTE_STEPS.length - 1];
+  return {
+    unit: rate ? step.rate : step.bytes,
+    format: (value: number) => {
+      if (!Number.isFinite(value)) return DOCKER_EMPTY;
+      const scaled = value / step.div;
+      if (step.div === 1) return String(Math.round(scaled));
+      if (scaled >= 100) return scaled.toFixed(0);
+      if (scaled >= 10) return scaled.toFixed(1);
+      const text = scaled.toFixed(2);
+      return text.replace(/0+$/, '').replace(/\.$/, '');
+    }
+  };
+};
+
+export const rateText = (value: number): string => {
+  if (!Number.isFinite(value)) return DOCKER_EMPTY;
+  const formatted = formatMetricValue(value, 'byteps');
   return formatted.unit ? `${formatted.value} ${formatted.unit}` : formatted.value;
 };
 
-const restartText = (reading: GaugeReading): string => {
-  if (reading.kind !== 'fresh') return DOCKER_BLANK;
-  const text = Math.abs(reading.value - Math.round(reading.value)) < 1e-6
-    ? String(Math.round(reading.value))
-    : reading.value.toFixed(1);
-  return `${text} 次`;
+export const bytesText = (value: number): string => {
+  if (!Number.isFinite(value)) return DOCKER_EMPTY;
+  const formatted = formatMetricValue(value, 'bytes');
+  return formatted.unit ? `${formatted.value} ${formatted.unit}` : formatted.value;
 };
 
-const countCard = (capability: Capability, reading: GaugeReading): CountCard => {
-  if (!visible(capability)) return { kind: 'hidden', text: '' };
-  if (reading.kind !== 'fresh') return { kind: 'blank', text: DOCKER_BLANK };
-  return { kind: 'value', text: countText(reading) };
-};
+export const showDockerContainersTab = (
+  phase: 'loading' | 'ready',
+  visible: boolean,
+  uncertain: boolean
+) => phase !== 'ready' || uncertain || visible;
 
-const latestPoint = (points: readonly { value: number }[]): number | null => {
-  if (!points.length) return null;
-  return points[points.length - 1].value;
-};
-
-const orderedChart = (series: readonly NamedSeries[]): NamedSeries[] => (
+export const topSeries = (series: readonly NamedSeries[], limit: number): NamedSeries[] => (
   [...series].sort((left, right) => {
-    const leftValue = latestPoint(left.points);
-    const rightValue = latestPoint(right.points);
-    if (leftValue != null && rightValue != null && leftValue !== rightValue) return rightValue - leftValue;
-    if (leftValue == null && rightValue != null) return 1;
-    if (leftValue != null && rightValue == null) return -1;
+    const delta = (peakPoint(right.points)?.value ?? Number.NEGATIVE_INFINITY)
+      - (peakPoint(left.points)?.value ?? Number.NEGATIVE_INFINITY);
+    if (delta !== 0) return delta;
+    return left.name.localeCompare(right.name, 'zh');
+  }).slice(0, limit)
+);
+
+export const plottedCpuNames = (
+  series: readonly NamedSeries[],
+  selected: ReadonlySet<string>
+): string[] => {
+  if (selected.size === 0) return topSeries(series, 5).map((item) => item.name);
+  const known = new Set(series.map((item) => item.name));
+  return series.map((item) => item.name).filter((name) => selected.has(name) && known.has(name));
+};
+
+export const cpuUsesSideReadout = (count: number) => count > 3;
+
+const countCard = (value: Probe, time: Probe, reading: GaugeReading): CountCard => {
+  if (value.kind === 'error' || time.kind === 'error') return { phase: 'error', text: '', sub: '' };
+  if (reading.kind === 'fresh') {
+    return { phase: 'ready', text: integerText(reading.value), sub: `最近读数 ${hourMinute(reading.sourceSec)}` };
+  }
+  if (reading.kind === 'stale') {
+    return { phase: 'empty', text: '暂无数据', sub: `最近读数 ${hourMinute(reading.sourceSec)}` };
+  }
+  return { phase: 'empty', text: DOCKER_EMPTY, sub: '暂无数据' };
+};
+
+const freshValue = (reading: GaugeReading): number | null => (
+  reading.kind === 'fresh' ? reading.value : null
+);
+
+const pointsOf = (series: readonly NamedSeries[], name: string): NamedPoint[] => (
+  series.find((item) => item.name === name)?.points ?? []
+);
+
+const zeroScaffold = (start: number | null, end: number | null): NamedPoint[] => (
+  start != null && end != null && end > start
+    ? [{ time: start, value: 0 }, { time: end, value: 0 }]
+    : []
+);
+
+const dualText = (leftLabel: string, left: number | null, rightLabel: string, right: number | null): string => {
+  const leftText = left == null ? '—' : rateText(left);
+  const rightText = right == null ? '—' : rateText(right);
+  return `${leftLabel} ${leftText} · ${rightLabel} ${rightText}`;
+};
+
+const bySum = (rows: RankRow[]): RankRow[] => (
+  [...rows].sort((left, right) => {
+    if (left.stale !== right.stale) return left.stale ? 1 : -1;
+    const leftSum = (left.primary ?? 0) + (left.secondary ?? 0);
+    const rightSum = (right.primary ?? 0) + (right.secondary ?? 0);
+    if (leftSum !== rightSum) return rightSum - leftSum;
     return left.name.localeCompare(right.name, 'zh');
   })
 );
 
-const chartReading = (
-  name: string,
-  values: Probe,
-  times: Probe,
-  now: number | null,
-  freshSec: number,
-  text: (reading: GaugeReading) => string
-): string => text(gaugeReading(
-  samplesForContainer(values.samples, name),
-  samplesForContainer(times.samples, name),
-  now,
-  freshSec
-));
-
-const dimensionChart = (
-  capability: Capability,
-  series: readonly NamedSeries[],
-  readingFor: (name: string) => string
-): DimensionChart => {
-  if (!visible(capability)) return { visible: false, series: [] };
-  return {
-    visible: true,
-    series: orderedChart(series).map((item) => ({
-      name: item.name,
-      points: item.points,
-      reading: readingFor(item.name)
-    }))
-  };
-};
-
-const sortValue = (reading: GaugeReading): number | null => (
-  reading.kind === 'fresh' ? reading.value : null
+const byPrimary = (rows: RankRow[]): RankRow[] => (
+  [...rows].sort((left, right) => {
+    if (left.stale !== right.stale) return left.stale ? 1 : -1;
+    const leftValue = left.primary ?? Number.NEGATIVE_INFINITY;
+    const rightValue = right.primary ?? Number.NEGATIVE_INFINITY;
+    if (leftValue !== rightValue) return rightValue - leftValue;
+    return left.name.localeCompare(right.name, 'zh');
+  })
 );
 
+const instantOf = (probe: Probe, name: string): InstantSample[] => (
+  samplesForContainer(probe.samples, name)
+);
+
+export const emptyProbe = (): Probe => ({ kind: 'ok', samples: [] });
+export const emptyPoints = (): PointsProbe => ({ kind: 'ok', points: [] });
+export const emptySeries = (): SeriesProbe => ({ kind: 'ok', series: [] });
+export const okProbe = (samples: readonly InstantSample[]): Probe => ({ kind: 'ok', samples });
+
 export const buildDockerProView = (input: DockerProInput): DockerProView => {
-  const sampleGroups = [
+  const now = batchNow([
     input.runningValue.samples,
     input.runningTime.samples,
     input.stoppedValue.samples,
@@ -194,100 +314,272 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     input.memBytesValue.samples,
     input.memBytesTime.samples,
     input.restartValue.samples,
-    input.restartTime.samples
-  ];
-  const now = batchNow(sampleGroups);
+    input.restartTime.samples,
+    input.netRxValue.samples,
+    input.netTxValue.samples,
+    input.diskReadValue.samples,
+    input.diskWriteValue.samples
+  ]);
   const freshSec = input.freshSec;
-  const running = gaugeReading(input.runningValue.samples, input.runningTime.samples, now, freshSec);
-  const stopped = gaugeReading(input.stoppedValue.samples, input.stoppedTime.samples, now, freshSec);
-  const total = gaugeReading(input.totalValue.samples, input.totalTime.samples, now, freshSec);
-  const runningCap = probeCapability(input.runningCapability);
-  const stoppedCap = probeCapability(input.stoppedCapability);
-  const totalCap = probeCapability(input.totalCapability);
+  const readGauge = (values: Probe, times: Probe, name?: string) => gaugeReading(
+    name ? instantOf(values, name) : values.samples,
+    name ? instantOf(times, name) : times.samples,
+    now,
+    freshSec
+  );
+  const runningReading = readGauge(input.runningValue, input.runningTime);
+  const stoppedReading = readGauge(input.stoppedValue, input.stoppedTime);
+  const totalReading = readGauge(input.totalValue, input.totalTime);
   const cpuCap = probeCapability(input.cpuCapability);
   const memPercentCap = probeCapability(input.memPercentCapability);
   const memBytesCap = probeCapability(input.memBytesCapability);
-  const share = stoppedShare(total, stopped);
-  const shareVisible = totalCap !== false && stoppedCap !== false;
   const names = containerNames([
     input.cpuValue.samples,
     input.memPercentValue.samples,
-    input.memBytesValue.samples
+    input.memBytesValue.samples,
+    input.restartValue.samples,
+    input.netRxValue.samples,
+    input.netTxValue.samples,
+    input.diskReadValue.samples,
+    input.diskWriteValue.samples
   ]);
-  const inventory = names.map((name) => {
-    const cpu = gaugeReading(
-      samplesForContainer(input.cpuValue.samples, name),
-      samplesForContainer(input.cpuTime.samples, name),
-      now,
-      freshSec
-    );
-    const memPercent = gaugeReading(
-      samplesForContainer(input.memPercentValue.samples, name),
-      samplesForContainer(input.memPercentTime.samples, name),
-      now,
-      freshSec
-    );
-    const memBytes = gaugeReading(
-      samplesForContainer(input.memBytesValue.samples, name),
-      samplesForContainer(input.memBytesTime.samples, name),
-      now,
-      freshSec
-    );
-    const restarts = gaugeReading(
-      samplesForContainer(input.restartValue.samples, name),
-      samplesForContainer(input.restartTime.samples, name),
-      now,
-      freshSec
-    );
+  input.cpuChart.series.forEach((item) => {
+    if (!names.includes(item.name)) names.push(item.name);
+  });
+
+  const noRunning = names.length === 0 || (runningReading.kind === 'fresh' && runningReading.value === 0);
+  const emptyContainers = '这台主机上没有运行中的容器';
+
+  const focusOf = (
+    chart: SeriesProbe,
+    pick: () => { name: string; figure: string; sub: string } | null
+  ): FocusModel => {
+    if (chart.kind === 'error') {
+      return { phase: 'error', name: '', figure: '', sub: '', points: [], emptyText: '' };
+    }
+    const chosen = pick();
+    if (!chosen) {
+      return {
+        phase: 'empty',
+        name: '',
+        figure: '暂无数据',
+        sub: '',
+        points: [],
+        emptyText: noRunning ? emptyContainers : '暂无数据'
+      };
+    }
+    return {
+      phase: 'ready',
+      name: chosen.name,
+      figure: chosen.figure,
+      sub: chosen.sub,
+      points: pointsOf(chart.series, chosen.name),
+      emptyText: '暂无数据'
+    };
+  };
+
+  const cpuRows = names.map((name) => {
+    const reading = readGauge(input.cpuValue, input.cpuTime, name);
+    const fresh = freshValue(reading);
     return {
       name,
-      cpu: percentText(cpu),
-      memPercent: percentText(memPercent),
-      memBytes: bytesText(memBytes),
-      restarts: restartText(restarts),
-      cpuSort: sortValue(cpu),
-      memSort: sortValue(memPercent)
+      primary: fresh,
+      secondary: null,
+      text: fresh == null ? '—' : percentText(fresh),
+      stale: fresh == null,
+      sourceSec: reading.kind === 'missing' ? null : reading.sourceSec
+    } satisfies RankRow;
+  });
+  const freshCpu = cpuRows.filter((row) => !row.stale);
+  const bestCpu = [...freshCpu].sort((left, right) => (right.primary ?? 0) - (left.primary ?? 0))[0];
+  const focusCpu = input.cpuValue.kind === 'error'
+    ? { phase: 'error' as const, name: '', figure: '', sub: '', points: [], emptyText: '' }
+    : focusOf(input.cpuChart, () => {
+      if (!bestCpu || bestCpu.primary == null) return null;
+      const points = pointsOf(input.cpuChart.series, bestCpu.name);
+      const peak = peakPoint(points);
+      const sub = peak && typeof peak.value === 'number'
+        ? `这段时间最高 ${percentText(peak.value)} · ${hourMinute(peak.time)}`
+        : '';
+      return { name: bestCpu.name, figure: percentText(bestCpu.primary), sub };
+    });
+
+  const memRows = names.map((name) => {
+    const reading = readGauge(input.memPercentValue, input.memPercentTime, name);
+    const bytes = readGauge(input.memBytesValue, input.memBytesTime, name);
+    const fresh = freshValue(reading);
+    return {
+      name,
+      percent: fresh,
+      bytes: freshValue(bytes),
+      sourceSec: reading.kind === 'missing' ? null : reading.sourceSec,
+      stale: fresh == null
     };
+  });
+  const bestMem = [...memRows].filter((row) => !row.stale)
+    .sort((left, right) => (right.percent ?? 0) - (left.percent ?? 0))[0];
+  const focusMem = input.memPercentValue.kind === 'error'
+    ? { phase: 'error' as const, name: '', figure: '', sub: '', points: [], emptyText: '' }
+    : focusOf(input.memPercentChart, () => {
+      if (!bestMem || bestMem.percent == null) return null;
+      const used = bestMem.bytes == null ? '' : `已用 ${bytesText(bestMem.bytes)}`;
+      return { name: bestMem.name, figure: percentText(bestMem.percent), sub: used };
+    });
+
+  const runningFresh = freshValue(runningReading);
+  const stoppedFresh = freshValue(stoppedReading);
+  const totalFresh = freshValue(totalReading);
+  const composition: CompositionModel = input.runningValue.kind === 'error' || input.stoppedValue.kind === 'error'
+    ? { phase: 'error', running: null, stopped: null, allRunning: false }
+    : runningFresh == null || stoppedFresh == null || totalFresh == null || totalFresh <= 0
+      ? { phase: 'empty', running: null, stopped: null, allRunning: false }
+      : {
+        phase: 'ready',
+        running: runningFresh,
+        stopped: stoppedFresh,
+        allRunning: stoppedFresh === 0 && runningFresh > 0
+      };
+
+  const scaffold = noRunning ? zeroScaffold(input.windowStart, input.windowEnd) : [];
+  const countPhase: CardPhase = input.runningChart.kind === 'error' || input.stoppedChart.kind === 'error'
+    ? 'error'
+    : 'ready';
+  const runningPoints = input.runningChart.points.length ? [...input.runningChart.points] : scaffold;
+  const stoppedPoints = input.stoppedChart.points.length ? [...input.stoppedChart.points] : scaffold;
+  const netPhase: CardPhase = input.netRxChart.kind === 'error' || input.netTxChart.kind === 'error'
+    ? 'error'
+    : 'ready';
+  const netRx = input.netRxChart.points.length ? [...input.netRxChart.points] : scaffold;
+  const netTx = input.netTxChart.points.length ? [...input.netTxChart.points] : scaffold;
+
+  const ratePair = (left: Probe, right: Probe, name: string) => {
+    const leftSample = instantOf(left, name)[0];
+    const rightSample = instantOf(right, name)[0];
+    return {
+      left: left.kind === 'error' ? null : leftSample?.sample ?? null,
+      right: right.kind === 'error' ? null : rightSample?.sample ?? null
+    };
+  };
+
+  const netRank = bySum(names.map((name) => {
+    const pair = ratePair(input.netRxValue, input.netTxValue, name);
+    const stale = pair.left == null && pair.right == null;
+    return {
+      name,
+      primary: pair.left,
+      secondary: pair.right,
+      text: stale ? '—' : dualText('收', pair.left ?? 0, '发', pair.right ?? 0),
+      stale,
+      sourceSec: null
+    };
+  }));
+  const diskRank = bySum(names.map((name) => {
+    const pair = ratePair(input.diskReadValue, input.diskWriteValue, name);
+    const stale = pair.left == null && pair.right == null;
+    return {
+      name,
+      primary: pair.left,
+      secondary: pair.right,
+      text: stale ? '—' : dualText('读', pair.left ?? 0, '写', pair.right ?? 0),
+      stale,
+      sourceSec: null
+    };
+  }));
+  const memPercentRank = byPrimary(memRows.map((row) => ({
+    name: row.name,
+    primary: row.percent,
+    secondary: null,
+    text: row.percent == null ? '—' : percentText(row.percent),
+    stale: row.stale,
+    sourceSec: row.sourceSec
+  })));
+  const memBytesRank = byPrimary(names.map((name) => {
+    const reading = readGauge(input.memBytesValue, input.memBytesTime, name);
+    const fresh = freshValue(reading);
+    return {
+      name,
+      primary: fresh,
+      secondary: null,
+      text: fresh == null ? '—' : bytesText(fresh),
+      stale: fresh == null,
+      sourceSec: reading.kind === 'missing' ? null : reading.sourceSec
+    };
+  }));
+
+  const inventory = names.map((name) => {
+    const cpu = readGauge(input.cpuValue, input.cpuTime, name);
+    const memPercent = readGauge(input.memPercentValue, input.memPercentTime, name);
+    const memBytes = readGauge(input.memBytesValue, input.memBytesTime, name);
+    const restarts = readGauge(input.restartValue, input.restartTime, name);
+    const net = ratePair(input.netRxValue, input.netTxValue, name);
+    const disk = ratePair(input.diskReadValue, input.diskWriteValue, name);
+    const source = [cpu, memPercent, memBytes, restarts].find((item) => item.kind !== 'missing');
+    const freshCpu = freshValue(cpu);
+    return {
+      name,
+      cpu: freshCpu,
+      memPercent: freshValue(memPercent),
+      memBytes: freshValue(memBytes),
+      netRx: net.left,
+      netTx: net.right,
+      diskRead: disk.left,
+      diskWrite: disk.right,
+      restarts: freshValue(restarts),
+      stale: freshCpu == null,
+      sourceSec: source ? source.sourceSec : null
+    } satisfies InventoryRow;
   }).sort((left, right) => {
-    const leftCpu = left.cpuSort ?? Number.NEGATIVE_INFINITY;
-    const rightCpu = right.cpuSort ?? Number.NEGATIVE_INFINITY;
-    if (leftCpu !== rightCpu) return rightCpu - leftCpu;
-    const leftMem = left.memSort ?? Number.NEGATIVE_INFINITY;
-    const rightMem = right.memSort ?? Number.NEGATIVE_INFINITY;
-    if (leftMem !== rightMem) return rightMem - leftMem;
+    if (left.stale !== right.stale) return left.stale ? 1 : -1;
+    const delta = (right.cpu ?? Number.NEGATIVE_INFINITY) - (left.cpu ?? Number.NEGATIVE_INFINITY);
+    if (delta !== 0) return delta;
     return left.name.localeCompare(right.name, 'zh');
   });
 
+  const resourceErrors = [
+    input.cpuValue,
+    input.memPercentValue,
+    input.memBytesValue,
+    input.netRxValue,
+    input.diskReadValue,
+    input.restartValue
+  ].every((probe) => probe.kind === 'error');
+
   return {
-    collection: collectionStatus({
-      hasInstance: input.hasInstance,
-      successTimes: input.totalTime.kind === 'ok' ? input.totalTime.samples.map((sample) => sample.sample) : [],
-      failTimes: [],
-      now,
-      freshSec
-    }),
-    running: countCard(runningCap, running),
-    stopped: countCard(stoppedCap, stopped),
-    total: countCard(totalCap, total),
-    share: !shareVisible
-      ? { kind: 'hidden', text: '', percent: null }
-      : share.kind === 'ratio'
-        ? { kind: 'value', text: formatPercent(share.percent), percent: share.percent }
-        : { kind: 'blank', text: DOCKER_BLANK, percent: null },
-    containersVisible: cpuCap !== false || memPercentCap !== false || memBytesCap !== false,
-    cpu: dimensionChart(cpuCap, input.cpuChart, (name) => chartReading(
-      name, input.cpuValue, input.cpuTime, now, freshSec, percentText
-    )),
-    memPercent: dimensionChart(memPercentCap, input.memPercentChart, (name) => chartReading(
-      name, input.memPercentValue, input.memPercentTime, now, freshSec, percentText
-    )),
-    memBytes: dimensionChart(memBytesCap, input.memBytesChart, (name) => chartReading(
-      name, input.memBytesValue, input.memBytesTime, now, freshSec, bytesText
-    )),
-    inventory
+    containersVisible: cpuCap === true || memPercentCap === true || memBytesCap === true,
+    containersUncertain: input.cpuCapability.kind === 'error'
+      || input.memPercentCapability.kind === 'error'
+      || input.memBytesCapability.kind === 'error',
+    running: countCard(input.runningValue, input.runningTime, runningReading),
+    stopped: countCard(input.stoppedValue, input.stoppedTime, stoppedReading),
+    total: countCard(input.totalValue, input.totalTime, totalReading),
+    composition,
+    focusCpu,
+    focusMem,
+    runningPoints,
+    stoppedPoints,
+    countPhase: countPhase === 'error' ? 'error' : (runningPoints.length || stoppedPoints.length ? 'ready' : 'empty'),
+    netRx,
+    netTx,
+    netPhase: netPhase === 'error' ? 'error' : (netRx.length || netTx.length ? 'ready' : 'empty'),
+    cpuSeries: input.cpuChart.kind === 'error' ? [] : [...input.cpuChart.series],
+    cpuPhase: input.cpuChart.kind === 'error' ? 'error' : (input.cpuChart.series.length ? 'ready' : 'empty'),
+    cpuCandidates: byPrimary(cpuRows),
+    memPercentRank,
+    memBytesRank,
+    netRank,
+    diskRank,
+    rankPhase: {
+      memPercent: input.memPercentValue.kind === 'error' ? 'error' : (memPercentRank.some((row) => !row.stale) ? 'ready' : 'empty'),
+      memBytes: input.memBytesValue.kind === 'error' ? 'error' : (memBytesRank.some((row) => !row.stale) ? 'ready' : 'empty'),
+      net: input.netRxValue.kind === 'error' || input.netTxValue.kind === 'error'
+        ? 'error'
+        : (netRank.some((row) => !row.stale) ? 'ready' : 'empty'),
+      disk: input.diskReadValue.kind === 'error' || input.diskWriteValue.kind === 'error'
+        ? 'error'
+        : (diskRank.some((row) => !row.stale) ? 'ready' : 'empty')
+    },
+    inventory,
+    inventoryPhase: resourceErrors ? 'error' : (inventory.length ? 'ready' : 'empty'),
+    stoppedCount: stoppedFresh
   };
 };
-
-export const emptyProbe = (): Probe => ({ kind: 'ok', samples: [] });
-
-export const okProbe = (samples: readonly InstantSample[]): Probe => ({ kind: 'ok', samples });

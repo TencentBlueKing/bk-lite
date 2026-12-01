@@ -6,7 +6,8 @@ export interface InstantSample {
 
 export interface NamedPoint {
   time: number;
-  value: number;
+  /** 断点保持 null。不要把空样本收成 0。 */
+  value: number | null;
 }
 
 export interface NamedSeries {
@@ -57,6 +58,23 @@ const pair = (raw: unknown): { evalSec: number; sample: number } | null => {
   return { evalSec, sample };
 };
 
+/** 范围点保留空样本。null 不是 0，非法文本仍然丢掉。 */
+const rangePoint = (raw: unknown): NamedPoint | null => {
+  if (!Array.isArray(raw) || raw.length < 2) return null;
+  const time = finiteNumber(raw[0]);
+  if (time == null) return null;
+  if (raw[1] == null) return { time, value: null };
+  const value = finiteNumber(raw[1]);
+  if (value == null) return null;
+  return { time, value };
+};
+
+const preferPoint = (previous: number | null | undefined, next: number | null): number | null => {
+  if (typeof previous !== 'number') return next;
+  if (typeof next !== 'number') return previous;
+  return Math.max(previous, next);
+};
+
 /** 即时查询的 value[0] 是求值时刻，value[1] 是样本。源时间查询的样本本身就是 Unix 秒。 */
 export const readInstantSamples = (payload: unknown): InstantSample[] => {
   const samples: InstantSample[] = [];
@@ -74,21 +92,17 @@ export const readInstantSamples = (payload: unknown): InstantSample[] => {
 };
 
 export const readNamedSeries = (payload: unknown, label: string): NamedSeries[] => {
-  const byName = new Map<string, Map<number, number>>();
+  const byName = new Map<string, Map<number, number | null>>();
   resultRows(payload).forEach((row) => {
     if (!isRecord(row)) return;
     const name = labelMap(row.metric)[label]?.trim();
     if (!name) return;
     const values = Array.isArray(row.values) ? row.values : (row.value != null ? [row.value] : []);
-    const points = byName.get(name) ?? new Map<number, number>();
+    const points = byName.get(name) ?? new Map<number, number | null>();
     values.forEach((item) => {
-      const parsed = pair(item);
+      const parsed = rangePoint(item);
       if (!parsed) return;
-      const previous = points.get(parsed.evalSec);
-      points.set(
-        parsed.evalSec,
-        previous == null ? parsed.sample : Math.max(previous, parsed.sample)
-      );
+      points.set(parsed.time, preferPoint(points.get(parsed.time), parsed.value));
     });
     byName.set(name, points);
   });
@@ -96,6 +110,27 @@ export const readNamedSeries = (payload: unknown, label: string): NamedSeries[] 
     name,
     points: Array.from(points, ([time, value]) => ({ time, value })).sort((left, right) => left.time - right.time)
   }));
+};
+
+/** 没有容器名的合计序列，收成一条时间线。空点仍是 null。 */
+export const readPoints = (payload: unknown): NamedPoint[] => {
+  const byTime = new Map<number, number | null>();
+  resultRows(payload).forEach((row) => {
+    if (!isRecord(row)) return;
+    const values = Array.isArray(row.values) ? row.values : (row.value != null ? [row.value] : []);
+    values.forEach((item) => {
+      const parsed = rangePoint(item);
+      if (!parsed) return;
+      const previous = byTime.get(parsed.time);
+      if (typeof previous !== 'number') {
+        byTime.set(parsed.time, parsed.value);
+        return;
+      }
+      if (typeof parsed.value !== 'number') return;
+      byTime.set(parsed.time, previous + parsed.value);
+    });
+  });
+  return Array.from(byTime, ([time, value]) => ({ time, value })).sort((left, right) => left.time - right.time);
 };
 
 export const batchNow = (groups: readonly (readonly InstantSample[])[]): number | null => {

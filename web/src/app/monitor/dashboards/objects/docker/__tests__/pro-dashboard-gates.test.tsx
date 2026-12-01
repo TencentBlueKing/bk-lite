@@ -1,0 +1,513 @@
+import { cleanup, render } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { InstanceOptionLines } from '../../../shared/widgets/instance-selector';
+import { LinkedHostSegment } from '../../../shared/widgets/linked-host-segment';
+import type { LinkedHostCandidate } from '../../../shared/linked-host';
+import { axisTickValues } from '../../host/layered/thin-time-series';
+import EventsRail, { type HostAlertRailEvent } from '../../host/layered/events-rail';
+import { DockerChartCard, dockerLegendLayout } from '../layered/docker-card';
+import type { DockerSeriesItem } from '../layered/docker-card';
+import { DockerInventory } from '../layered/docker-inventory';
+import OverviewPane from '../layered/overview-pane';
+import {
+  dockerDrawerAlertParams,
+  dockerOverviewAlertParams
+} from '../layered/docker-alert';
+import { DOCKER_PRO_QUERY } from '../layered/queries';
+import { readNamedSeries, readPoints } from '../layered/samples';
+import {
+  buildDockerProView,
+  emptyPoints,
+  emptyProbe,
+  emptySeries,
+  lastFinite,
+  showDockerContainersTab,
+  type DockerProInput,
+  type DockerProView
+} from '../layered/view';
+
+if (typeof window.matchMedia !== 'function') {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false
+    })
+  });
+}
+
+const seen = vi.hoisted(() => ({ options: [] as Array<Record<string, any>> }));
+const i18n = vi.hoisted(() => ({ locale: 'zh' as 'zh' | 'en' }));
+
+vi.mock('../../../shared/widgets/useECharts', () => ({
+  useECharts: (option: Record<string, any> | null) => {
+    if (option) seen.options.push(option);
+    return { containerRef: () => undefined, getInstance: () => null };
+  }
+}));
+
+vi.mock('@/utils/i18n', () => ({
+  useTranslation: () => ({
+    t: (id: string, fallback?: string) => {
+      if (id === 'monitor.dashboards.text.hostIdentityName') {
+        return i18n.locale === 'en' ? 'Hostname: ' : '主机名：';
+      }
+      if (id === 'monitor.dashboards.text.hostIdentityIp') {
+        return i18n.locale === 'en' ? 'IP: ' : 'IP：';
+      }
+      return fallback ?? id;
+    }
+  })
+}));
+
+vi.mock('@/hooks/useLocalizedTime', () => ({
+  useLocalizedTime: () => ({
+    convertToLocalizedTime: (iso: string, pattern = 'YYYY-MM-DD HH:mm:ss') => {
+      const date = new Date(iso);
+      const pad = (value: number) => String(value).padStart(2, '0');
+      const token: Record<string, string> = {
+        YYYY: String(date.getUTCFullYear()),
+        MM: pad(date.getUTCMonth() + 1),
+        DD: pad(date.getUTCDate()),
+        HH: pad(date.getUTCHours()),
+        mm: pad(date.getUTCMinutes()),
+        ss: pad(date.getUTCSeconds())
+      };
+      return pattern.replace(/YYYY|MM|DD|HH|mm|ss/g, (part) => token[part]);
+    }
+  })
+}));
+
+afterEach(() => {
+  cleanup();
+  seen.options.length = 0;
+  i18n.locale = 'zh';
+});
+
+const now = 1_700_000_000;
+const UNIT_IN_TITLE = /次\/秒|Bytes\/s|KiB\/s|KB\/s|毫秒|分钟|%/;
+
+const line = (id: string, label: string, value: number | null): DockerSeriesItem => ({
+  id,
+  label,
+  color: '#2f6bff',
+  points: [
+    { time: now, value },
+    { time: now + 60, value }
+  ]
+});
+
+const yAxisOf = () => {
+  const option = seen.options.at(-1);
+  const axis = option?.yAxis;
+  expect(Array.isArray(axis)).toBe(false);
+  return axis as {
+    min: number;
+    max: number;
+    interval: number;
+    axisLabel?: { formatter?: (value: number) => string };
+  };
+};
+
+const hostProbe = (value: number) => ({
+  kind: 'ok' as const,
+  samples: [{ labels: { instance: 'host' }, evalSec: now, sample: value }]
+});
+
+const hostTime = () => ({
+  kind: 'ok' as const,
+  samples: [{ labels: { instance: 'host' }, evalSec: now, sample: now }]
+});
+
+const namedProbe = (name: string, value: number, source = now) => ({
+  kind: 'ok' as const,
+  samples: [{ labels: { container_name: name }, evalSec: now, sample: value }, { labels: { container_name: name, source: 'time' }, evalSec: now, sample: source }]
+});
+
+const input = (patch: Partial<DockerProInput> = {}): DockerProInput => ({
+  hasInstance: true,
+  freshSec: 180,
+  windowStart: now - 900,
+  windowEnd: now,
+  runningValue: hostProbe(2),
+  runningTime: hostTime(),
+  runningCapability: hostProbe(1),
+  stoppedValue: hostProbe(1),
+  stoppedTime: hostTime(),
+  stoppedCapability: hostProbe(1),
+  totalValue: hostProbe(3),
+  totalTime: hostTime(),
+  totalCapability: hostProbe(1),
+  cpuValue: namedProbe('minio', 16),
+  cpuTime: { kind: 'ok', samples: [{ labels: { container_name: 'minio' }, evalSec: now, sample: now }] },
+  cpuCapability: hostProbe(1),
+  cpuChart: {
+    kind: 'ok',
+    series: [{ name: 'minio', points: [{ time: now - 60, value: 10 }, { time: now, value: 16 }] }]
+  },
+  memPercentValue: namedProbe('minio', 40),
+  memPercentTime: { kind: 'ok', samples: [{ labels: { container_name: 'minio' }, evalSec: now, sample: now }] },
+  memPercentCapability: hostProbe(1),
+  memPercentChart: {
+    kind: 'ok',
+    series: [{ name: 'minio', points: [{ time: now - 60, value: 40 }, { time: now, value: 40 }] }]
+  },
+  memBytesValue: namedProbe('minio', 1024 * 1024),
+  memBytesTime: { kind: 'ok', samples: [{ labels: { container_name: 'minio' }, evalSec: now, sample: now }] },
+  memBytesCapability: hostProbe(1),
+  restartValue: namedProbe('minio', 0),
+  restartTime: { kind: 'ok', samples: [{ labels: { container_name: 'minio' }, evalSec: now, sample: now }] },
+  runningChart: { kind: 'ok', points: [{ time: now - 60, value: 2 }, { time: now, value: 2 }] },
+  stoppedChart: { kind: 'ok', points: [{ time: now - 60, value: 1 }, { time: now, value: 1 }] },
+  netRxChart: { kind: 'ok', points: [{ time: now - 60, value: 0 }, { time: now, value: 0 }] },
+  netTxChart: { kind: 'ok', points: [{ time: now - 60, value: 0 }, { time: now, value: 0 }] },
+  netRxValue: namedProbe('minio', 0),
+  netTxValue: namedProbe('minio', 0),
+  diskReadValue: namedProbe('minio', 0),
+  diskWriteValue: namedProbe('minio', 0),
+  ...patch
+});
+
+const viewOf = (patch?: Partial<DockerProInput>): DockerProView => buildDockerProView(input(patch));
+
+const titlesOf = (root: ParentNode) => (
+  [...root.querySelectorAll('[data-docker-title], [data-docker-focus-title]')]
+    .map((node) => (node.textContent || '').replace(/\s+/g, ''))
+);
+
+describe('docker pro dashboard gates', () => {
+  it('keeps units out of line titles and drops rise or drop copy', () => {
+    const view = render(
+      <OverviewPane
+        phase="ready"
+        view={viewOf()}
+        alertPhase="ready"
+        alertCount={0}
+        alertEvents={[]}
+        onOpenAlerts={() => undefined}
+        onOpenContainers={() => undefined}
+        onRetry={() => undefined}
+        onRetryAlerts={() => undefined}
+      />
+    );
+    const titles = titlesOf(view.container);
+    expect(titles.length).toBeGreaterThan(4);
+    titles.forEach((title) => {
+      expect(title).not.toMatch(UNIT_IN_TITLE);
+      expect(title).not.toMatch(/变化|是否/);
+    });
+    const focus = view.container.querySelector('[data-docker-focus-row]');
+    expect(focus?.textContent ?? '').not.toMatch(/升\s*[\d.]+%|降\s*[\d.]+%/);
+    expect(view.container.textContent).not.toContain('采集状态');
+    expect(view.container.textContent).not.toContain('所属主机');
+    expect(view.container.querySelector('[data-docker-jump="查看容器"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-docker-width="1/4"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-docker-pie]')).not.toBeNull();
+  });
+
+  it('hides a single-line legend and unfolds a fixed two-line legend', () => {
+    const single = render(
+      <DockerChartCard
+        title="网络收发 · 全部容器"
+        items={[line('rx', '接收', 0)]}
+        formatReading={(value) => String(value)}
+      />
+    );
+    expect(single.container.querySelector('[data-docker-legend]')).toBeNull();
+    single.unmount();
+
+    const multi = render(
+      <DockerChartCard
+        title="运行与停止容器数"
+        unfoldLegend
+        items={[line('running', '运行', 1), line('stopped', '停止', 0)]}
+        formatReading={(value) => String(value)}
+      />
+    );
+    expect([...multi.container.querySelectorAll('[data-docker-legend] [title]')].map((node) => node.getAttribute('title')))
+      .toEqual(['运行', '停止']);
+    expect(multi.container.querySelector('[data-docker-legend] button')).toBeNull();
+    expect(dockerLegendLayout(2, { unfold: true, hideSingle: true }).more).toBe(0);
+    multi.unmount();
+  });
+
+  it('draws one unshadowed zero line and keeps an even baseline', () => {
+    const rate = render(
+      <DockerChartCard
+        title="网络收发 · 全部容器"
+        baselineEvenAxis
+        items={[line('rx', '接收', 0)]}
+        formatReading={(value) => String(value)}
+      />
+    );
+    const series = seen.options.at(-1)?.series?.[0];
+    expect(series?.showSymbol).toBe(false);
+    expect(series?.showAllSymbol).not.toBe(true);
+    expect(series?.lineStyle?.shadowOffsetY).toBeUndefined();
+    expect(series?.lineStyle?.shadowColor).toBeUndefined();
+    expect(axisTickValues(yAxisOf())).toEqual([0, 0.5, 1]);
+    rate.unmount();
+    seen.options.length = 0;
+
+    const counts = render(
+      <DockerChartCard
+        title="运行与停止容器数"
+        kind="step"
+        countAxis
+        baselineEvenAxis
+        unfoldLegend
+        items={[line('running', '运行', 0), line('stopped', '停止', 0)]}
+        formatReading={(value) => String(value)}
+      />
+    );
+    const countSeries = seen.options.at(-1)?.series?.[0];
+    expect(countSeries?.showSymbol).toBe(false);
+    expect(countSeries?.showAllSymbol).not.toBe(true);
+    expect(countSeries?.lineStyle?.shadowOffsetY).toBeUndefined();
+    expect(yAxisOf()).toMatchObject({ min: 0, max: 1, interval: 1 });
+    counts.unmount();
+    seen.options.length = 0;
+
+    const peaked = render(
+      <DockerChartCard
+        title="网络收发 · 全部容器"
+        baselineEvenAxis
+        items={[line('rx', '接收', 0.3)]}
+        formatReading={(value) => String(value)}
+      />
+    );
+    const axis = yAxisOf();
+    const format = axis.axisLabel?.formatter;
+    const labels = axisTickValues(axis).map((tick) => format?.(tick) ?? String(tick));
+    expect(new Set(labels).size).toBe(labels.length);
+    expect(axis.max).toBeGreaterThan(0.3);
+    peaked.unmount();
+  });
+
+  it('sends the top-bar time range with alert queries', () => {
+    const window = { startMs: Date.parse('2026-11-30T08:00:00.000Z'), endMs: Date.parse('2026-11-30T08:15:00.000Z') };
+    const overview = dockerOverviewAlertParams('docker-a', window);
+    const drawer = dockerDrawerAlertParams('docker-a', 1, 20, window);
+    expect(overview.created_at_after).toBe(new Date(window.startMs).toISOString());
+    expect(overview.created_at_before).toBe(new Date(window.endMs).toISOString());
+    expect(drawer.created_at_after).toBe(overview.created_at_after);
+    expect(drawer.created_at_before).toBe(overview.created_at_before);
+    expect(overview).not.toHaveProperty('status_in');
+    expect(drawer).not.toHaveProperty('status_in');
+  });
+
+  it('keeps null gaps as null and prints -- when the count is empty', () => {
+    const points = readNamedSeries({
+      data: { result: [{ metric: { container_name: 'minio' }, values: [[100, '2'], [200, null], [300, null]] }] }
+    }, 'container_name')[0].points;
+    expect(points.map((point) => point.value)).toEqual([2, null, null]);
+    expect(points.some((point) => point.value === 0)).toBe(false);
+    expect(readPoints({
+      data: { result: [{ metric: {}, values: [[100, '1'], [160, null]] }] }
+    }).map((point) => point.value)).toEqual([1, null]);
+    expect(lastFinite(points)).toBe(2);
+    expect(lastFinite(points.map((point) => ({ ...point, value: null })))).toBeNull();
+    const empty = viewOf({
+      runningValue: emptyProbe(),
+      runningTime: emptyProbe(),
+      stoppedValue: emptyProbe(),
+      stoppedTime: emptyProbe(),
+      totalValue: emptyProbe(),
+      totalTime: emptyProbe(),
+      cpuValue: emptyProbe(),
+      cpuTime: emptyProbe(),
+      memPercentValue: emptyProbe(),
+      memPercentTime: emptyProbe(),
+      memBytesValue: emptyProbe(),
+      memBytesTime: emptyProbe(),
+      restartValue: emptyProbe(),
+      restartTime: emptyProbe(),
+      netRxValue: emptyProbe(),
+      netTxValue: emptyProbe(),
+      diskReadValue: emptyProbe(),
+      diskWriteValue: emptyProbe(),
+      cpuChart: emptySeries(),
+      memPercentChart: emptySeries(),
+      runningChart: emptyPoints(),
+      stoppedChart: emptyPoints(),
+      netRxChart: emptyPoints(),
+      netTxChart: emptyPoints()
+    });
+    expect(empty.running.text).toBe('--');
+    expect(empty.running.text).not.toBe('0');
+  });
+
+  it('shows 加载失败 with retry instead of an empty zero', () => {
+    const failed = render(
+      <DockerChartCard
+        title="网络收发 · 全部容器"
+        phase="error"
+        items={[]}
+        formatReading={(value) => String(value)}
+        onRetry={() => undefined}
+      />
+    );
+    expect(failed.container.textContent).toContain('加载失败');
+    expect(failed.container.textContent).toContain('重试');
+    expect(failed.container.textContent).not.toContain('暂无数据');
+    failed.unmount();
+
+    const empty = render(
+      <DockerChartCard
+        title="网络收发 · 全部容器"
+        phase="empty"
+        items={[]}
+        formatReading={(value) => String(value)}
+      />
+    );
+    expect(empty.container.textContent).toContain('暂无数据');
+    expect(empty.container.textContent).not.toContain('加载失败');
+  });
+
+  it('keeps the containers tab while capability is still loading', () => {
+    expect(showDockerContainersTab('loading', false, false)).toBe(true);
+    expect(showDockerContainersTab('ready', false, true)).toBe(true);
+    expect(showDockerContainersTab('ready', true, false)).toBe(true);
+    expect(showDockerContainersTab('ready', false, false)).toBe(false);
+  });
+
+  it('puts units in table headers and exports CSV without unit suffixes in cells', () => {
+    const view = render(
+      <DockerInventory
+        stoppedCount={2}
+        rows={[{
+          name: 'minio',
+          cpu: 16,
+          memPercent: 40,
+          memBytes: 1024 * 1024,
+          netRx: 2048,
+          netTx: 1024,
+          diskRead: 0,
+          diskWrite: 0,
+          restarts: 3,
+          stale: false,
+          sourceSec: now
+        }]}
+      />
+    );
+    const text = view.container.textContent ?? '';
+    expect(text).toContain('导出 CSV');
+    expect(text).toContain('CPU (%)');
+    expect(text).toContain('网络收');
+    expect(view.container.querySelector('[data-docker-table-search]')).not.toBeNull();
+    const cell = view.container.querySelector('td');
+    expect(cell?.textContent ?? '').not.toMatch(/次\/秒|毫秒/);
+    expect(text).toContain('另有 2 个已停止的容器');
+    expect(text).toContain('3');
+    expect(text).not.toMatch(/3\s*次/);
+  });
+
+  it('queries cpu without topk and rates with the rate window', () => {
+    expect(DOCKER_PRO_QUERY.cpuChart).not.toContain('topk');
+    expect(DOCKER_PRO_QUERY.cpuChart).toContain('max by (container_name)');
+    expect(DOCKER_PRO_QUERY.netRxValue).toContain('[__$rate_window__]');
+    expect(DOCKER_PRO_QUERY.diskWriteValue).toContain('[__$rate_window__]');
+    expect(DOCKER_PRO_QUERY.netRxChart).toContain('sum(rate(');
+  });
+
+  it('labels the instance dropdown and the linked host, and places the dropdown tip on the right', async () => {
+    const option = render(
+      <InstanceOptionLines label="docker" hostName="web-01" address="10.0.0.8" />
+    );
+    await userEvent.hover(option.container.querySelector('[data-instance-option]') as Element);
+    const tip = document.querySelector('[data-host-identity-tip]') as HTMLElement;
+    expect(tip.getAttribute('data-host-tip-placement')).toBe('right');
+    expect(tip.querySelector('[data-host-identity-field="hostname"]')?.textContent).toBe('主机名：web-01');
+    expect(tip.querySelector('[data-host-identity-field="ip"]')?.textContent).toBe('IP：10.0.0.8');
+    option.unmount();
+
+    i18n.locale = 'en';
+    const english = render(
+      <InstanceOptionLines label="docker" hostName="web-01" address="10.0.0.8" />
+    );
+    await userEvent.hover(english.container.querySelector('[data-instance-option]') as Element);
+    const englishTip = document.querySelector('[data-host-identity-tip]') as HTMLElement;
+    expect(englishTip.querySelector('[data-host-identity-field="hostname"]')?.textContent).toBe('Hostname: web-01');
+    expect(englishTip.querySelector('[data-host-identity-field="ip"]')?.textContent).toBe('IP: 10.0.0.8');
+    english.unmount();
+
+    i18n.locale = 'zh';
+    const host: LinkedHostCandidate = {
+      instanceId: 'host-1',
+      name: 'web-01',
+      nodeId: 'node-a',
+      ip: '10.0.0.8',
+      instanceIdValues: ['host-1'],
+      instanceIdKeys: ['instance_id'],
+      monitorObjectId: '9'
+    };
+    const linked = render(
+      <LinkedHostSegment host={host} href="/monitor/view/dashboard/host?instance_id=host-1" pending={false} address="10.0.0.8" />
+    );
+    await userEvent.hover(linked.container.querySelector('[data-linked-host="linked"]') as Element);
+    const linkedTip = document.querySelector('[data-host-identity-tip]') as HTMLElement;
+    expect(linkedTip.querySelector('[data-host-identity-field="hostname"]')?.textContent).toBe('主机名：web-01');
+    expect(linkedTip.querySelector('[data-host-identity-field="ip"]')?.textContent).toBe('IP：10.0.0.8');
+  });
+});
+
+describe('docker event rail clock', () => {
+  const events: HostAlertRailEvent[] = [
+    {
+      id: 'today',
+      alertId: 'today',
+      at: '2026-11-30T08:05:00.000Z',
+      action: 'triggered',
+      level: 'warning',
+      status: 'new',
+      summary: '当天',
+      detail: '当天'
+    },
+    {
+      id: 'day',
+      alertId: 'day',
+      at: '2026-11-29T08:05:00.000Z',
+      action: 'triggered',
+      level: 'warning',
+      status: 'closed',
+      summary: '跨天',
+      detail: '跨天'
+    },
+    {
+      id: 'year',
+      alertId: 'year',
+      at: '2025-12-31T23:10:00.000Z',
+      action: 'triggered',
+      level: 'warning',
+      status: 'closed',
+      summary: '跨年',
+      detail: '跨年'
+    }
+  ];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-30T15:04:00.000Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('shows a clock today, a month-day across days, and a year across years', () => {
+    const view = render(<EventsRail events={events} firstSeenClock />);
+    const text = view.container.textContent ?? '';
+    expect(text).toContain('08:05');
+    expect(text).toContain('11-29 08:05');
+    expect(text).toContain('2025-12-31 23:10');
+  });
+});
