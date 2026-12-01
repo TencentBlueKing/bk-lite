@@ -95,6 +95,8 @@ uv run python manage.py run_workflow_live_acceptance \
   --report-path ../outputs/workflow-live-acceptance.json
 ```
 
+报告写在仓库根目录 `outputs/`。该目录已加入 `.gitignore`，验收 JSON 只留本机，不要提交。
+
 依赖缺失（例如作业平台无 responders、通知渠道未配置）时场景会标记 `FAILED` 并保留原始错误，命令以非零退出码结束。
 
 Wiki Markdown/OKF 导入 ZIP 上限 200MB、解压合计 400MB。反向代理（Nginx `client_max_body_size`、Next `/api/proxy` 等）须放行 ≥200MB 请求体，否则浏览器到 Django 的上传会在应用校验前被截断。
