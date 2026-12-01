@@ -2,10 +2,13 @@ import React, { useEffect, useRef, useCallback, useMemo, useState } from 'react'
 import ReactEcharts from 'echarts-for-react';
 import { Spin } from 'antd';
 import { randomColorForLegend } from '@/app/ops-analysis/utils/randomColorForChart';
+import { applyBarLineGuides, withoutReferenceGuideSeries } from '@/app/ops-analysis/utils/barLineGuides';
 import { ChartDataTransformer } from '@/app/ops-analysis/utils/chartDataTransform';
+import { readChartDisplay } from '@/app/ops-analysis/utils/chartDisplay';
 import { withChartLinkPoints } from '@/app/ops-analysis/utils/interactionLink';
 import {
   resolveDataLinkTooltipTheme,
+  shouldShowDataLinkHint,
   wrapDataLinkTooltipFormatter,
 } from '@/app/ops-analysis/utils/interactionLinkHint';
 import {
@@ -37,7 +40,7 @@ import {
   scaleScreenMetric,
   scaleScreenMetricFloat,
 } from './shared/screenMetrics';
-import { placeEChartsAxisTooltip, useChartTooltipWheelScrollRef } from '@/components/echarts-tooltip-card';
+import { AXIS_TOOLTIP_FONT_PX, AXIS_TOOLTIP_HEADER_GAP_PX, AXIS_TOOLTIP_MARKER_PX, AXIS_TOOLTIP_PADDING_Y_PX, AXIS_TOOLTIP_ROW_GAP_PX, ECHARTS_AXIS_TOOLTIP_BODY_ATTR, ECHARTS_AXIS_TOOLTIP_HEADER_ATTR, ECHARTS_AXIS_TOOLTIP_SERIES_ATTR, axisTooltipComfortForScale, axisTooltipLinkHintHeight, axisTooltipSeriesColorStyle, bindAxisTooltipSeriesFocus, placeEChartsAxisTooltip, useChartTooltipWheelScrollRef } from '@/components/echarts-tooltip-card';
 import {
   formatLineBarAxisTick,
   formatVisibleChartValue,
@@ -167,6 +170,7 @@ const TrendLine: React.FC<TrendLineProps> = ({
   const isDataReady = chartData.categories.length > 0;
   const openTrendRef = useRef<(offsetX: number, offsetY: number) => void>(() => {});
   const unbindTrendClickRef = useRef<(() => void) | null>(null);
+  const unbindSeriesFocusRef = useRef<(() => void) | null>(null);
   openTrendRef.current = (offsetX, offsetY) => {
     const chart = chartRef.current?.getEchartsInstance?.() as TrendGridChart | undefined;
     if (!chart) return;
@@ -224,6 +228,7 @@ const TrendLine: React.FC<TrendLineProps> = ({
   useEffect(() => () => {
     clickSchedulerRef.current.dispose();
     unbindTrendClickRef.current?.();
+    unbindSeriesFocusRef.current?.();
   }, []);
 
   const handleDataZoom = useCallback(() => {
@@ -256,11 +261,14 @@ const TrendLine: React.FC<TrendLineProps> = ({
   const handleChartReady = useCallback((chart: TrendGridChart) => {
     unbindTrendClickRef.current?.();
     unbindTrendClickRef.current = null;
+    unbindSeriesFocusRef.current?.();
+    unbindSeriesFocusRef.current = null;
     if (chart?.getZr) {
       unbindTrendClickRef.current = bindTrendGridClick(chart, (offsetX, offsetY) => {
         clickSchedulerRef.current.schedule(() => openTrendRef.current(offsetX, offsetY));
       });
     }
+    unbindSeriesFocusRef.current = bindAxisTooltipSeriesFocus(chart);
     if (!isDataReady) return;
     scheduleActivateDataZoomSelect();
   }, [isDataReady, scheduleActivateDataZoomSelect]);
@@ -317,10 +325,17 @@ const TrendLine: React.FC<TrendLineProps> = ({
         enterable: true,
         confine: true,
         hideDelay: 300,
+        transitionDuration: 0,
         position: function (point: number[], _params: any, el: HTMLElement, _rect: any, size: any) {
           return placeEChartsAxisTooltip(point, size, el, {
             x: scaleScreenMetric(40, screenRenderContext),
             y: scaleScreenMetric(10, screenRenderContext),
+            ...axisTooltipComfortForScale(
+              (value) => scaleScreenMetric(value, screenRenderContext),
+              shouldShowDataLinkHint(surface, link)
+                ? axisTooltipLinkHintHeight(scaleScreenMetric(AXIS_TOOLTIP_FONT_PX, screenRenderContext))
+                : 0,
+            ),
           });
         },
         backgroundColor: chartTheme.tooltipBackgroundColor,
@@ -328,22 +343,22 @@ const TrendLine: React.FC<TrendLineProps> = ({
         borderColor: chartTheme.tooltipBorderColor,
         extraCssText: `box-shadow: ${chartTheme.tooltipShadow};`,
         textStyle: {
-          fontSize: scaleScreenMetric(12, screenRenderContext),
+          fontSize: scaleScreenMetric(AXIS_TOOLTIP_FONT_PX, screenRenderContext),
           color: chartTheme.tooltipTextColor,
         },
         formatter: wrapDataLinkTooltipFormatter(function (params: any) {
           if (!params || params.length === 0) return '';
-          const tooltipPaddingY = scaleScreenMetric(4, screenRenderContext);
+          const tooltipPaddingY = scaleScreenMetric(AXIS_TOOLTIP_PADDING_Y_PX, screenRenderContext);
           const tooltipPaddingX = scaleScreenMetric(8, screenRenderContext);
-          const tooltipGap = scaleScreenMetric(4, screenRenderContext);
-          const markerSize = scaleScreenMetric(10, screenRenderContext);
+          const tooltipGap = scaleScreenMetric(AXIS_TOOLTIP_HEADER_GAP_PX, screenRenderContext);
+          const markerSize = scaleScreenMetric(AXIS_TOOLTIP_MARKER_PX, screenRenderContext);
           const markerGap = scaleScreenMetric(6, screenRenderContext);
-          let content = `<div style="padding: ${tooltipPaddingY}px ${tooltipPaddingX}px;">
-            <div style="position: sticky; top: 0; z-index: 1; margin-bottom: ${tooltipGap}px; font-weight: bold; background: ${chartTheme.tooltipBackgroundColor};">${params[0].axisValueLabel}</div>`;
+          let content = `<div ${ECHARTS_AXIS_TOOLTIP_HEADER_ATTR} style="padding: ${tooltipPaddingY}px ${tooltipPaddingX}px 0; font-weight: bold;">${params[0].axisValueLabel}</div>`;
+          content += `<div ${ECHARTS_AXIS_TOOLTIP_BODY_ATTR} style="padding: ${tooltipGap}px ${tooltipPaddingX}px ${tooltipPaddingY}px;">`;
 
           params.forEach((param: any) => {
             content += `
-              <div style="display: flex; align-items: center; margin-bottom: ${scaleScreenMetric(2, screenRenderContext)}px;">
+              <div ${ECHARTS_AXIS_TOOLTIP_SERIES_ATTR}="${Number.isInteger(param.seriesIndex) ? param.seriesIndex : ''}" style="${axisTooltipSeriesColorStyle(param.color)}display: flex; align-items: center; margin-bottom: ${scaleScreenMetric(AXIS_TOOLTIP_ROW_GAP_PX, screenRenderContext)}px;">
                 <span style="display: inline-block; width: ${markerSize}px; height: ${markerSize}px; background-color: ${param.color}; border-radius: 50%; margin-right: ${markerGap}px;"></span>
                 <span>${param.seriesName}: ${formatVisibleChartValue(param.value, config)}</span>
               </div>`;
@@ -510,6 +525,7 @@ const TrendLine: React.FC<TrendLineProps> = ({
       built.series = chartData.series.map((item: any, index: number) => ({
         name: item.name,
         type: 'line',
+        triggerEvent: 'line',
         data: withChartLinkPoints(item.data, item.points),
         smooth: LINE_SMOOTHNESS,
         smoothMonotone: 'x',
@@ -557,6 +573,7 @@ const TrendLine: React.FC<TrendLineProps> = ({
         {
           name: t('topology.treeValueTitle'),
           type: 'line',
+          triggerEvent: 'line',
           data: withChartLinkPoints(
             chartData && chartData.values ? chartData.values : [],
             chartData?.points,
@@ -600,32 +617,17 @@ const TrendLine: React.FC<TrendLineProps> = ({
       ];
     }
 
-    // 阈值线（对齐 Grafana）：按 config.thresholdColors 在 Y 轴画水平虚线，
-    // 跳过基线 0 以免杂乱。只挂在第一条系列上，避免重复绘制。
-    const thresholdLines = (config?.thresholdColors || [])
-      .map((th) => ({ value: Number(th.value), color: th.color }))
-      .filter((th) => !Number.isNaN(th.value) && th.value !== 0);
-    if (thresholdLines.length > 0 && built.series.length > 0) {
-      built.series[0].markLine = {
-        symbol: 'none',
-        silent: true,
-        data: thresholdLines.map((th) => ({
-          yAxis: th.value,
-          lineStyle: {
-            color: th.color,
-            type: 'dashed',
-            width: scaleScreenMetricFloat(1.5, screenRenderContext),
-          },
-          label: {
-            show: true,
-            position: 'insideEndTop',
-            formatter: String(th.value),
-            color: th.color,
-            fontSize: scaleScreenMetric(10, screenRenderContext),
-          },
-        })),
-      };
-    }
+    applyBarLineGuides({
+      series: built.series,
+      yAxis: Array.isArray(built.yAxis) ? built.yAxis[0] : built.yAxis,
+    }, {
+      chart: 'line',
+      display: readChartDisplay(config),
+      data: chartData,
+      thresholdColors: config?.thresholdColors,
+      scale: (px) => scaleScreenMetric(px, screenRenderContext),
+      scaleFloat: (px) => scaleScreenMetricFloat(px, screenRenderContext),
+    });
 
     return built;
   }, [
@@ -648,7 +650,7 @@ const TrendLine: React.FC<TrendLineProps> = ({
     zoomRange,
   ]);
 
-  const legendData = option.series.map((item: { name?: string }) => ({
+  const legendData = withoutReferenceGuideSeries(option.series).map((item: { id?: string; name?: string }) => ({
     name: item.name || t('topology.treeValueTitle'),
   }));
 
@@ -666,7 +668,7 @@ const TrendLine: React.FC<TrendLineProps> = ({
 
   return (
     <div
-      className="mt-2 h-full flex"
+      className="flex h-full min-h-0 pt-2"
       style={{ gap: scaleScreenMetric(8, screenRenderContext) }}
     >
       {/* 图表区域 */}

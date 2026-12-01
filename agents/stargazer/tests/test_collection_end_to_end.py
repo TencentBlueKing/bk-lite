@@ -556,6 +556,7 @@ async def test_publish_transient_failure_retries_once_without_recollecting(redis
         ("vmware", "/monitor/vmware/metrics"),
         ("qcloud", "/monitor/qcloud/metrics"),
         ("oceanstor", "/monitor/oceanstor/metrics"),
+        ("oceanbase", "/monitor/oceanbase/metrics"),
         ("windows-wmi", "/monitor/windows/wmi/metrics"),
         ("host", "/monitor/host/metrics"),
         ("redfish", "/monitor/redfish/metrics"),

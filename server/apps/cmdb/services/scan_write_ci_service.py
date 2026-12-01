@@ -21,6 +21,9 @@ _DB_INST_NAME_SUFFIX = {
     "es": "es",
 }
 
+# Nginx 一个 master 可监听多口，实例名只用 IP+模型，口留在 port 字段。
+PROCESS_NAMED_MIDDLEWARE = frozenset({"nginx"})
+
 
 def _organization(execution: ScanExecution):
     organization = execution.task.team or []
@@ -129,9 +132,12 @@ def _map_middleware_row(hit: ScanHit, snapshot: dict, host: str, family: str) ->
     port = hit.port or snapshot.get("port") or snapshot.get("listen_port") or ""
     if isinstance(port, str) and "," in port:
         port = port.split(",")[0].strip() or port
-    inst_name = str(snapshot.get("inst_name") or "").strip() or (
-        f"{host}-{family}-{port}" if port not in (None, "", "unknown") else f"{host}-{family}"
-    )
+    if family in PROCESS_NAMED_MIDDLEWARE:
+        inst_name = f"{host}-{family}"
+    else:
+        inst_name = str(snapshot.get("inst_name") or "").strip() or (
+            f"{host}-{family}-{port}" if port not in (None, "", "unknown") else f"{host}-{family}"
+        )
     row = {
         "ip_addr": host,
         "host": host,

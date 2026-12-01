@@ -175,7 +175,11 @@ def get_opspilot_module_data(module, child_module, page, page_size, group_id):
         model = provider_model_map.get(child_module)
         if model is None:
             return {"result": False, "message": f"Unknown child_module: {child_module}"}
-    queryset = model.objects.filter(team__contains=int(group_id))
+    try:
+        team_id = int(group_id)
+    except (TypeError, ValueError):
+        return {"result": False, "message": "invalid group_id"}
+    queryset = model.objects.filter(team__contains=team_id)
     # 计算总数
     total_count = queryset.count()
     # 计算分页
@@ -281,9 +285,11 @@ def trigger_workflow_by_nats(message, team, user_ids, bot_id, node_id):
     if error:
         return error
 
-    workflow = BotWorkFlow.objects.filter(bot_id=normalized_input["bot_id"]).order_by("-id").first()
+    workflow = BotWorkFlow.objects.select_related("bot").filter(bot_id=normalized_input["bot_id"]).order_by("-id").first()
     if not workflow:
         return {"result": False, "message": "Bot workflow not found"}
+    if not workflow.bot.online:
+        return {"result": False, "message": "Bot is offline"}
 
     expose_as_web_chat = bool(_read_nats_node_expose_flag(normalized_input["bot_id"], normalized_input["node_id"]) and normalized_input["user_ids"])
 

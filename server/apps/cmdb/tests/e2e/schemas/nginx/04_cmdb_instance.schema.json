@@ -5,7 +5,7 @@
   "type": "object",
   "required": ["inst_name", "ip_addr", "port"],
   "properties": {
-    "inst_name": {"type": "string", "pattern": "^[0-9.]+-nginx-[0-9]+$"},
+    "inst_name": {"type": "string", "pattern": "^[0-9.]+-nginx$"},
     "ip_addr":   {"type": "string"},
     "port":      {"type": ["string", "integer"]},
     "version":   {"type": "string"},

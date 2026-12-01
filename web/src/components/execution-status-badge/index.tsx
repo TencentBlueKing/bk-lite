@@ -21,8 +21,8 @@ const STATUS_STYLES = {
     backgroundColor: 'color-mix(in srgb, var(--color-success) 12%, transparent)',
   },
   failed: {
-    textColor: 'var(--color-error)',
-    backgroundColor: 'color-mix(in srgb, var(--color-error) 12%, transparent)',
+    textColor: 'var(--color-fail)',
+    backgroundColor: 'color-mix(in srgb, var(--color-fail) 12%, transparent)',
   },
   cancelling: {
     textColor: 'var(--color-warning)',

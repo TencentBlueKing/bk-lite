@@ -127,6 +127,7 @@ from apps.opspilot.metis.llm.middleware.tool_runtime import (
     PLANNED_EXECUTION_ALWAYS_ON_BUSINESS_TOOLS,
     PLANNED_EXECUTION_ALWAYS_VISIBLE_FS_TOOLS,
     PLANNED_EXECUTION_HIDDEN_DEEPAGENT_TOOLS,
+    AttachmentStepFinishMiddleware,
     is_progressive_tools_enabled,
 )
 
@@ -275,7 +276,7 @@ class BasicNode:
         trace_id = config["configurable"]["trace_id"]
         logger.debug(f"[{trace_id}] {message}")
 
-    def get_llm_client(self, request: BasicLLMRequest, disable_stream=False, isolated=False):
+    def get_llm_client(self, request: BasicLLMRequest, disable_stream=False, isolated=False, timeout=None, max_retries=None):
         """
         获取LLM客户端
 
@@ -283,11 +284,19 @@ class BasicNode:
             request: LLM请求对象
             disable_stream: 是否禁用流式输出
             isolated: 是否创建独立客户端(不被LangGraph跟踪),用于内部调用如问题改写
+            timeout: 单次调用超时（秒）。不传时用 LLM_INVOKE_TIMEOUT。
+            max_retries: HTTP 重试次数。不传时用 SDK 默认。
 
         Returns:
             BaseChatModel客户端实例 (ChatOpenAI 或 ChatAnthropic)
         """
-        return LLMClientFactory.create_client(request, disable_stream=disable_stream, isolated=isolated)
+        return LLMClientFactory.create_client(
+            request,
+            disable_stream=disable_stream,
+            isolated=isolated,
+            timeout=timeout,
+            max_retries=max_retries,
+        )
 
     async def _prepare_messages_for_llm(self, messages, graph_request, *, tools=None):
         if graph_request is None:
@@ -758,7 +767,12 @@ class BasicNode:
                 logger.warning("问题改写失败，使用原始问题: %r", e)
                 user_message = request.user_message
 
-        state["messages"].append(human_message_with_images(user_message, _request_current_image_urls(request)))
+        message = human_message_with_images(user_message, _request_current_image_urls(request))
+        extra = getattr(request, "extra_config", None) or {}
+        pending = extra.get("pending_question") or {}
+        if pending.get("kind") == KIND_USER_CHOICE and not pending.get("job_confirmation"):
+            message.response_metadata["selected_choice"] = bool(extra.get("selected_choice"))
+        state["messages"].append(message)
         request.graph_user_message = user_message
         logger.info(
             "[%s] user_message_node 执行结束, appended_user_message(len=%s, preview=%r), message_count=%s",
@@ -2528,6 +2542,8 @@ class ToolsNodes(
             from apps.opspilot.metis.llm.agent.tool_execution_planner import (
                 DECLARED_CMDB_MODEL_KEY,
                 MISSING_PARAMS_CHOICE_HINT,
+                PLANNER_LLM_MAX_RETRIES,
+                PLANNER_LLM_TIMEOUT_SECONDS,
                 TOOL_FAILURE_AUTHZ,
                 TOOL_FAILURE_CONFIG,
                 TOOL_FAILURE_INTERNAL,
@@ -2535,6 +2551,7 @@ class ToolsNodes(
                 CompletedExecutionStep,
                 ToolExecutionPlan,
                 ToolExecutionPlanner,
+                ToolExecutionStep,
                 ToolPlanningError,
                 attachment_step_produced_file,
                 classify_tool_failure_kind,
@@ -2590,7 +2607,11 @@ class ToolsNodes(
             llm = self.get_llm_client(graph_request)
             enable_nested_token_streaming(llm)
             nested_callbacks = nested_agent_callbacks(config)
+            if request_extra.get("stale_choice"):
+                return {"messages": [AIMessage(content="这张确认卡已失效。请刷新会话并回答最新的确认卡。如果已经过期，请重新发起脚本检查。")]}
             if getattr(graph_request, "max_model_calls", 0) == 1:
+                if (request_extra.get("pending_question") or {}).get("job_confirmation"):
+                    return {"messages": [AIMessage(content="本轮未启用工具执行，待确认脚本未执行。")]}
                 prepared = await self._prepare_messages_for_llm(
                     normalize_messages_for_llm([SystemMessage(content=final_system_prompt), *list(state.get("messages") or [])]),
                     graph_request,
@@ -2647,6 +2668,40 @@ class ToolsNodes(
             resumed_messages: list = []
             extra_config = getattr(graph_request, "extra_config", None) or {}
             pending_question = extra_config.get("pending_question") if isinstance(extra_config, dict) else None
+            job_replay = None
+            revise_job = False
+            if isinstance(pending_question, dict) and pending_question.get("job_confirmation"):
+                from apps.opspilot.metis.llm.middleware.job_confirmation import (
+                    JOB_TOOL,
+                    JobConfirmationReplayMiddleware,
+                    resolve_job_reply,
+                    saved_job_arguments,
+                )
+
+                if not can_ask or not any(getattr(tool, "name", "") == JOB_TOOL for tool in registered_tools):
+                    return {"messages": [AIMessage(content="当前没有使用作业执行工具的权限。")]}
+                marker = pending_question["job_confirmation"]
+                arguments = saved_job_arguments(pending_question)
+                if arguments is None:
+                    return {"messages": [AIMessage(content="无法恢复这张卡上的脚本和目标，请重新生成确认卡。")]}
+                options = pending_question["options"]
+                text = extra_config.get("choice_reply_text", "")
+                if extra_config.get("choice_id"):
+                    selected = next((opt for opt in options if opt["key"] == extra_config.get("choice_option")), None)
+                    if marker["choice_id"] != extra_config["choice_id"] or not selected or selected["label"] != text.strip():
+                        text = ""
+                with isolated_child_callback_context():
+                    decision = await resolve_job_reply(
+                        text, options, arguments, lambda: self.get_llm_client(graph_request, disable_stream=True, isolated=True)
+                    )
+                revise_job = decision == "change"
+                reply = {"id": marker["id"], "decision": "unclear" if revise_job else decision}
+                config = {**config, "configurable": {**config["configurable"], "job_confirmation_reply": reply}}
+                allowed = {JOB_TOOL, "job_mgmt_search_targets", "job_mgmt_list_targets"} if revise_job else {JOB_TOOL}
+                tools = [tool for tool in registered_tools if tool.name in allowed]
+                registered_tools = list(tools)
+                if not revise_job:
+                    job_replay = JobConfirmationReplayMiddleware(arguments)
             if isinstance(pending_question, dict) and pending_question.get("kind") == "k8s_repair_mode":
                 if await self._run_pending_k8s_repair_workflow(original_messages, config, output_messages=resumed_messages):
                     return {"messages": resumed_messages}
@@ -2682,6 +2737,12 @@ class ToolsNodes(
                     self._build_skill_backend_and_sources, graph_request, packages=skill_packages, sandbox=python_sandbox
                 )
                 legacy_middleware = self._build_legacy_deep_agent_middleware(token_usage_accumulator, graph_request)
+                if job_replay or revise_job:
+                    from apps.opspilot.metis.llm.middleware.tool_runtime import ToolVisibilityMiddleware
+
+                    legacy_middleware.append(ToolVisibilityMiddleware(business_tools=tools, active_tools=tools, allow_unregistered_tools=False))
+                if job_replay:
+                    legacy_middleware.append(job_replay)
                 if python_sandbox is not None:
                     from apps.opspilot.metis.llm.middleware.python_sandbox import PythonSandboxMiddleware
 
@@ -2772,7 +2833,13 @@ class ToolsNodes(
                     raise
                 return {"messages": new_messages}
 
-            planner_llm = self.get_llm_client(graph_request, disable_stream=True, isolated=True)
+            planner_llm = self.get_llm_client(
+                graph_request,
+                disable_stream=True,
+                isolated=True,
+                timeout=PLANNER_LLM_TIMEOUT_SECONDS,
+                max_retries=PLANNER_LLM_MAX_RETRIES,
+            )
             planner = ToolExecutionPlanner(
                 planner_llm,
                 accumulator=(token_usage_accumulator if isinstance(token_usage_accumulator, TokenUsageAccumulator) else None),
@@ -2791,16 +2858,24 @@ class ToolsNodes(
 
             await _emit_planned_execution_status("planning")
             try:
-                plan = await planner.plan(
-                    planning_question,
-                    tools,
-                    skill_packages=skill_packages,
-                    config=config,
-                    agent_system_prompt=str(getattr(graph_request, "system_message_prompt", "") or "") + auto_instruction,
-                    thread_id=missing_params_thread_id,
-                    conversation_messages=original_messages,
-                    ppt_master_packages=matched_for_ppt,
-                )
+                if job_replay:
+                    objective = "按用户对当前作业确认卡的答复处理原脚本并报告结果"
+                    plan = ToolExecutionPlan(goal=objective, steps=[ToolExecutionStep(objective=objective, tools=[JOB_TOOL])])
+                elif revise_job:
+                    objective = "按用户本轮指定的改动更新脚本或目标，调用作业工具展示完整新提案，等待用户重新确认"
+                    names = [tool.name for tool in registered_tools]
+                    plan = ToolExecutionPlan(goal=objective, steps=[ToolExecutionStep(objective=objective, tools=names)])
+                else:
+                    plan = await planner.plan(
+                        planning_question,
+                        tools,
+                        skill_packages=skill_packages,
+                        config=config,
+                        agent_system_prompt=str(getattr(graph_request, "system_message_prompt", "") or "") + auto_instruction,
+                        thread_id=missing_params_thread_id,
+                        conversation_messages=original_messages,
+                        ppt_master_packages=matched_for_ppt,
+                    )
             except Exception as planning_exc:
                 # 上游模型不可用时与步骤失败同一收口，禁止落入零工具直答编造「正在获取…」。
                 if is_llm_upstream_error(planning_exc):
@@ -2896,6 +2971,10 @@ class ToolsNodes(
                 token_usage_accumulator=token_usage_accumulator,
                 ppt_authoring=ppt_authoring,
             )
+            attachment_finish = AttachmentStepFinishMiddleware()
+            runtime_middleware.insert(0, attachment_finish)
+            if job_replay:
+                runtime_middleware.append(job_replay)
             if python_sandbox is not None:
                 from apps.opspilot.metis.llm.middleware.python_sandbox import PythonSandboxMiddleware
 
@@ -3103,6 +3182,7 @@ class ToolsNodes(
                     skill_call_nudged = False
                     ppt_write_nudged = 0
                     ppt_recursion_nudged = False
+                    attachment_finish.enabled = step.tools == ["generate_attachment_file"]
                     active_tools[:] = _resolve_step_tools(step.tools)
                     visibility_middleware.include_always_visible = True
                     visible_names = [getattr(tool, "name", "") for tool in active_tools]
@@ -3124,7 +3204,10 @@ class ToolsNodes(
                         type_line = f"file_type 必须是 {prior_type}，禁止改成其他格式。" if prior_type else "修改已有文件时必须保持原格式，禁止把 pptx 改成 md 或 docx。"
                         step_guidance = (
                             "\n【附件】本步调用一次 generate_attachment_file；已在沙箱生成文件时用 sandbox_path 指定文件路径，"
-                            "否则在 content 中写入全部章节。Word 和 PDF 写 Markdown，并用 genre 选成稿。"
+                            "否则在 content 中写入全部章节。HTML 文档用 content_format=markdown，由工具做桌面和手机排版。"
+                            "按内容选结构：分析报告先写结论和核实的数据，指南按步骤，纪要按议题和行动项。"
+                            "需要交互或指定网页设计时，交付含完整响应式样式的原生 HTML。"
+                            "只发布最终成品；占位页发布后无法用脚本覆盖。Word 和 PDF 写 Markdown，并用 genre 选成稿。"
                             "分析、汇总、巡检、报告用 business_report。公文、函、请示、通知用 official。会议纪要、会议记录用 meeting_minutes。"
                             'Excel 的 content 用一份 CSV。表头多于一行时 header_rows 传行数，最后一行是列名；需要合并时 merges 传 A1 范围，例如 ["A1:C1"]。'
                             f"{type_line}"
@@ -3152,13 +3235,15 @@ class ToolsNodes(
                             ppt_workspace=ppt_workspace_text,
                         )
                     else:
-                        is_last_step = not pending_steps
+                        is_last_step = not pending_steps and not step.needs_lookup_result
                         step_guidance = "\n" + self._planned_tool_step_guidance(
                             is_last_step=is_last_step,
                             user_message=planning_question,
                             agent_system_prompt=str(getattr(graph_request, "system_message_prompt", "") or ""),
                             unattended=not can_ask,
                         )
+                    if "alerts_list_alerts" in step.tools:
+                        step_guidance += "\n查询活跃或未关闭的告警，调用 alerts_list_alerts 时明确传 status='active'。" "空参数查询会包含已恢复与关闭的工单，其 count 不能作为活跃数。按查询返回的数据汇总。"
                     step_guidance += auto_instruction
                     if attachments:
                         step_guidance += "\n" + ATTACHMENT_README.format(workspace=python_sandbox.workspace)
@@ -3182,16 +3267,12 @@ class ToolsNodes(
                     step_finished = False
                     replanned = False
 
-                    async def _replan_remaining(failure_text: str, extra_messages: List[BaseMessage] | None = None) -> None:
-                        nonlocal pending_steps, total_steps, replan_count, replanned, step_finished, agent_state
-                        leftover_steps = list(pending_steps)
-                        replan_count += 1
-                        await _emit_planned_execution_status("replanning", replan_count=replan_count)
-                        replacement = await planner.plan(
+                    async def _plan_after_result(candidates, failure: str = ""):
+                        return await planner.plan(
                             planning_question,
-                            tools,
+                            candidates,
                             completed_steps=completed_steps,
-                            failure=failure_text,
+                            failure=failure,
                             skill_packages=skill_packages,
                             config=config,
                             agent_system_prompt=str(getattr(graph_request, "system_message_prompt", "") or ""),
@@ -3199,6 +3280,13 @@ class ToolsNodes(
                             thread_id=missing_params_thread_id,
                             conversation_messages=original_messages,
                         )
+
+                    async def _replan_remaining(failure_text: str, extra_messages: List[BaseMessage] | None = None) -> None:
+                        nonlocal pending_steps, total_steps, replan_count, replanned, step_finished, agent_state
+                        leftover_steps = list(pending_steps)
+                        replan_count += 1
+                        await _emit_planned_execution_status("replanning", replan_count=replan_count)
+                        replacement = await _plan_after_result(tools, failure_text)
                         await _ensure_skill_runtime_for_plan(replacement)
                         pending_steps = merge_replanned_pending_steps(replacement.steps, leftover_steps)
                         completed_steps.append(
@@ -3425,7 +3513,8 @@ class ToolsNodes(
                             )
                             step_finished = True
                             break
-                        if step_has_unasked_missing_params(step_messages, conversation_messages=original_messages):
+                        published_attachment = attachment_finish.enabled and attachment_step_produced_file(step_messages)
+                        if not published_attachment and step_has_unasked_missing_params(step_messages, conversation_messages=original_messages):
                             if missing_params_nudged:
                                 logger.warning(
                                     MISSING_PARAMS_ABORT_LOG,
@@ -3530,7 +3619,8 @@ class ToolsNodes(
                                 )
                                 step_finished = True
                                 break
-                        if getattr(graph_request, "_ppt_export_ready", False):
+                        artifact_ready = published_attachment or getattr(graph_request, "_ppt_export_ready", False)
+                        if artifact_ready:
                             limit_kind = ""
                         else:
                             limit_kind = detect_limit_kind(step_messages)
@@ -3564,9 +3654,7 @@ class ToolsNodes(
                             step_finished = True
                             break
 
-                        failure, unrecoverable_failure = _step_failure(step_messages)
-                        if getattr(graph_request, "_ppt_export_ready", False):
-                            failure, unrecoverable_failure = "", False
+                        failure, unrecoverable_failure = ("", False) if artifact_ready else _step_failure(step_messages)
                         agent_state = step_result
                         if k8s_target_lookup_exhausted_from_messages(step_messages):
                             _collect_output_messages(step_messages)
@@ -3671,10 +3759,17 @@ class ToolsNodes(
                                 len(pending_steps) - len(remaining_inventory),
                             )
                             pending_steps = remaining_inventory
+                        lookup_results = [msg for msg in step_messages if isinstance(msg, ToolMessage)] if step.needs_lookup_result else []
                         completed_steps.append(
                             CompletedExecutionStep(
                                 objective=step.objective,
-                                result=_step_summary(step_messages),
+                                result=_step_summary(lookup_results or step_messages),
+                                lookup_source=step.lookup_source,
+                                result_resources=tuple(
+                                    kind
+                                    for msg in lookup_results
+                                    if (kind := (getattr(tool_by_name.get(msg.name), "metadata", None) or {}).get("produces_resource"))
+                                ),
                             )
                         )
                         # 步间只保留摘要，避免巨型 diagnose/logs 结果拖垮后续步与最终总结。
@@ -3690,11 +3785,24 @@ class ToolsNodes(
                                 reused=bool(completed_steps) and not tools_invoked_in_step(step_messages),
                             ),
                         )
+                        if lookup_results and not pending_steps and replan_count < 2:
+                            # 查询已成功。只为尚缺的证据选下一种能力，不重新提交已执行的操作。
+                            invoked = set(tools_invoked_in_step(collected_output_messages))
+                            candidates = [tool for tool in tools if tool.name not in invoked]
+                            if candidates:
+                                replan_count += 1
+                                await _emit_planned_execution_status("replanning", replan_count=replan_count)
+                                replacement = await _plan_after_result(candidates)
+                                await _ensure_skill_runtime_for_plan(replacement)
+                                pending_steps = list(replacement.steps)
+                                total_steps = len(completed_steps) + len(pending_steps)
+                                await _emit_planned_execution_status("planned", step_count=total_steps, replan_count=replan_count)
                         step_finished = True
 
                     if replanned:
                         continue
 
+                attachment_finish.enabled = False
                 active_tools.clear()
                 clear_planned_step_holder(config)
                 visibility_middleware.include_always_visible = False
@@ -3725,7 +3833,14 @@ class ToolsNodes(
                         getattr(message, "type", "") == "tool" and getattr(message, "name", "") == "generate_repair_report"
                         for message in collected_output_messages
                     )
-                    if repair_already_done:
+                    if one_way_reply:
+                        final_message = _internal_message(
+                            f"原问题：{planning_question}\n已完成步骤及结果：\n{completed_text}\n\n"
+                            "现在直接写给企业微信群成员。按实际结果先写结论，再按所问维度分行列出关键数字。"
+                            "正文使用短句、加粗或列表，表格留在附件里。文件由通知节点投递。"
+                            "只输出一份群通知正文，省略工作进度、内部路径和下载链接。不要继续调用工具。"
+                        )
+                    elif repair_already_done:
                         final_message = _internal_message(
                             f"工具执行计划目标：{plan.goal or planning_question}\n"
                             f"已完成步骤及结果：\n{completed_text}\n\n"

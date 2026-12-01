@@ -1,8 +1,9 @@
 {
   "model_id": "nginx",
   "instance_count_min": 1,
+  "inst_name_omits_port": true,
   "expected_instance_subset_end_to_end": {
-    "inst_name":   "10.0.0.21-nginx-80",
+    "inst_name":   "10.0.0.21-nginx",
     "ip_addr":     "10.0.0.21",
     "port":        "80",
     "version":     "1.24.0",
@@ -14,7 +15,7 @@
     "ssl_version": "TLSv1.2 TLSv1.3"
   },
   "expected_instance_subset_fixture_driven": {
-    "inst_name":   "172.17.0.2-nginx-80",
+    "inst_name":   "172.17.0.2-nginx",
     "ip_addr":     "172.17.0.2",
     "port":        "80",
     "version":     "1.18.0",

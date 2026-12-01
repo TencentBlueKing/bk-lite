@@ -5,7 +5,6 @@ import { CHART_COLORS } from '@/app/monitor/constants';
 import type { ChartData } from '@/app/monitor/types';
 import type { MetricUnit } from '../../../shared/types';
 import { ThinTimeSeries } from '../../host/layered/pro-chrome';
-import { FLAT_ZERO_STROKE_LIFT_PX } from '../../host/layered/flat-zero-stroke';
 import { DOCKER_BLANK, dimensionUsesSideReadout, plottedDimensionNames } from './reading';
 import type { DimensionSeries } from './view';
 
@@ -60,7 +59,7 @@ export default function DockerDimensionChart({
       hint={hint}
       unit={unit}
       pinAxisZero
-      flatZeroStrokeLiftPx={FLAT_ZERO_STROKE_LIFT_PX}
+      floorStrokeLiftPx={8}
       hideLegend={side}
       formatReading={formatReading}
       emptyText={emptyText}

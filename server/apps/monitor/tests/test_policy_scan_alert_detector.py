@@ -221,6 +221,50 @@ class TestDetectThresholdAlerts:
 
         assert detector._match_scoped_monitor_instance("('api',)") == ""
 
+    def test_oceanbase_two_tenants_parent_only_group_by_is_ambiguous(self):
+        parent = SimpleNamespace(id=10, instance_id_keys=["instance_id"])
+        monitor_object = SimpleNamespace(
+            name="OceanBase Tenant",
+            level="derivative",
+            instance_id_keys=["instance_id", "resource_id"],
+            parent=parent,
+            parent_id=parent.id,
+        )
+        parent_id = "default_oceanbase_ocp_http://127.0.0.1:18080"
+        biz = f"('{parent_id}', 'ob-cluster-1:biz')"
+        sys = f"('{parent_id}', 'ob-cluster-1:sys')"
+        detector = AlertDetector(
+            _policy(monitor_object=monitor_object, group_by=["instance_id"]),
+            {biz: "biz", sys: "sys"},
+            {},
+            [],
+            _mq(),
+        )
+
+        assert detector._match_scoped_monitor_instance(f"('{parent_id}',)") == ""
+
+    def test_oceanbase_two_tenants_group_by_resource_id_resolves_biz(self):
+        parent = SimpleNamespace(id=10, instance_id_keys=["instance_id"])
+        monitor_object = SimpleNamespace(
+            name="OceanBase Tenant",
+            level="derivative",
+            instance_id_keys=["instance_id", "resource_id"],
+            parent=parent,
+            parent_id=parent.id,
+        )
+        parent_id = "default_oceanbase_ocp_http://127.0.0.1:18080"
+        biz = f"('{parent_id}', 'ob-cluster-1:biz')"
+        sys = f"('{parent_id}', 'ob-cluster-1:sys')"
+        detector = AlertDetector(
+            _policy(monitor_object=monitor_object, group_by=["instance_id", "resource_id"]),
+            {biz: "biz", sys: "sys"},
+            {},
+            [],
+            _mq(),
+        )
+
+        assert detector._match_scoped_monitor_instance(f"('{parent_id}', 'ob-cluster-1:biz')") == biz
+
 
 class TestGetMetricDisplayName:
     def test_uses_metric_display_name(self):

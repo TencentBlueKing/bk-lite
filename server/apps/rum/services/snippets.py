@@ -4,7 +4,6 @@ import json
 import math
 
 from apps.rum.constants import (
-    BKLITE_RUM_SDK_VERSION,
     DEFAULT_REPLAY_SAMPLING_RATE,
     FARO_WEB_SDK_VERSION,
     GRAFANA_RRWEB_VERSION,
@@ -49,6 +48,7 @@ def apply_snippet_defaults(data: dict, sdk_cdn_url: str) -> dict:
         "collectUrl": (data.get("collectUrl") or "").strip(),
         "replayUrl": (data.get("replayUrl") or "").strip(),
         "sdkCdnUrl": (data.get("sdkCdnUrl") or "").strip() or sdk_cdn_url.strip(),
+        "sdkPackageUrl": (data.get("sdkPackageUrl") or "").strip(),
         "replay": dict(data.get("replay") or {}),
         "sessionSamplingRate": raw_session_rate,
     }
@@ -70,6 +70,9 @@ def validate_snippet_input(data: dict) -> None:
         value = data[key]
         if not (value.startswith("http://") or value.startswith("https://")):
             raise ValidationError("collectUrl and replayUrl must be absolute http(s) URLs")
+    package_url = data["sdkPackageUrl"]
+    if not (package_url.startswith("http://") or package_url.startswith("https://")) or any(char.isspace() for char in package_url):
+        raise ValidationError("sdkPackageUrl must be an absolute http(s) URL")
     if data["replay"]["enabled"]:
         rate = data["replay"]["samplingRate"]
         if rate <= 0 or rate > 1:
@@ -102,28 +105,36 @@ def _snippet_text(lines: list[str]) -> str:
 
 
 def _module_snippet(input_data: dict, *, react: bool) -> tuple[str, str]:
-    advanced = _version_pin_lines(input_data, react=react)
-    advanced.append("")
-    advanced.extend(_view_patch_lines(react=react))
-    return _snippet_text(_init_lines(input_data, react=react)), _snippet_text(advanced)
+    lines = [_install_line(input_data, react=react), ""]
+    lines.extend(_init_lines(input_data, react=react))
+    lines.append("")
+    lines.extend(_view_patch_lines(react=react))
+    return _snippet_text(lines), _snippet_text(_advanced_lines(input_data, react=react))
 
 
-def _version_pin_lines(input_data: dict, *, react: bool) -> list[str]:
+def _peer_packages(*, react: bool, replay: bool) -> list[str]:
     packages = [
-        f"bklite-rum-sdk@{BKLITE_RUM_SDK_VERSION}",
         f"@grafana/faro-web-sdk@{FARO_WEB_SDK_VERSION}",
         f"@grafana/faro-web-tracing@{FARO_WEB_SDK_VERSION}",
     ]
     if react:
         packages.append(f"@grafana/faro-react@{FARO_WEB_SDK_VERSION}")
-    if input_data["replay"]["enabled"]:
+    if replay:
         packages.extend(
             [
                 f"@grafana/faro-instrumentation-replay@{FARO_WEB_SDK_VERSION}",
                 f"@grafana/rrweb@{GRAFANA_RRWEB_VERSION}",
             ]
         )
-    lines: list[str] = [f"bun add --exact {' '.join(packages)}", ""]
+    return packages
+
+
+def _install_line(input_data: dict, *, react: bool) -> str:
+    packages = [input_data["sdkPackageUrl"], *_peer_packages(react=react, replay=input_data["replay"]["enabled"])]
+    return "// npm install " + " ".join(packages)
+
+
+def _advanced_lines(input_data: dict, *, react: bool) -> list[str]:
     overrides: list[tuple[str, str]] = [
         ("@grafana/faro-core", FARO_WEB_SDK_VERSION),
         ("@grafana/faro-web-sdk", FARO_WEB_SDK_VERSION),
@@ -138,14 +149,23 @@ def _version_pin_lines(input_data: dict, *, react: bool) -> list[str]:
                 ("@grafana/rrweb", GRAFANA_RRWEB_VERSION),
             ]
         )
-    lines.append("// package.json overrides (pin the approved runtime line)")
-    lines.append("{")
-    lines.append('  "overrides": {')
+    lines = [
+        "// package.json overrides (pin the approved runtime line)",
+        "{",
+        '  "overrides": {',
+    ]
     for index, (key, version) in enumerate(overrides):
         suffix = "," if index < len(overrides) - 1 else ""
         lines.append(f"    {_quoted(key)}: {_quoted(version)}{suffix}")
-    lines.append("  }")
-    lines.append("}")
+    lines.extend(
+        [
+            "  }",
+            "}",
+            "",
+            "// Custom route names: change logicalViewNameForPathname in the main snippet",
+            "// to return a route template such as '/customers/:id'. The default is the pathname.",
+        ]
+    )
     return lines
 
 
@@ -170,7 +190,10 @@ def _init_lines(input_data: dict, *, react: bool) -> list[str]:
                 "import { takeFullSnapshot } from '@grafana/rrweb'",
             ]
         )
-    imports.append("import { CoreRumTransport, sanitizeReplayEvent } from 'bklite-rum-sdk'")
+    if input_data["replay"]["enabled"]:
+        imports.append("import { CoreRumTransport, sanitizeReplayEvent } from 'bklite-rum-sdk'")
+    else:
+        imports.append("import { CoreRumTransport } from 'bklite-rum-sdk'")
     lines.extend(imports)
     lines.append("")
 
@@ -261,24 +284,27 @@ def _view_patch_lines(*, react: bool) -> list[str]:
             "  return pathname || '/'",
             "}",
         ]
+    # Valid as both plain JS and strict TS: the generic tab is pasted into either.
     return [
         "if (faro) {",
-        "  function syncViewFromLocation() {",
-        "    faro?.api.setView({ name: logicalViewNameForPathname(location.pathname) })",
+        "  const syncViewFromLocation = () => {",
+        "    faro.api.setView({ name: logicalViewNameForPathname(location.pathname) })",
         "  }",
         "  syncViewFromLocation()",
-        "  ;['pushState', 'replaceState'].forEach((method) => {",
-        "    const original = history[method].bind(history)",
-        "    history[method] = (...args) => {",
-        "      const result = original(...args)",
-        "      syncViewFromLocation()",
-        "      return result",
-        "    }",
-        "  })",
+        "  const originalPushState = history.pushState",
+        "  history.pushState = (...args) => {",
+        "    originalPushState.apply(history, args)",
+        "    syncViewFromLocation()",
+        "  }",
+        "  const originalReplaceState = history.replaceState",
+        "  history.replaceState = (...args) => {",
+        "    originalReplaceState.apply(history, args)",
+        "    syncViewFromLocation()",
+        "  }",
         "  window.addEventListener('popstate', syncViewFromLocation)",
         "}",
         "",
-        "function logicalViewNameForPathname(pathname: string): string {",
+        "function logicalViewNameForPathname(pathname = '/') {",
         "  return pathname || '/'",
         "}",
     ]

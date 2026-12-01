@@ -23,8 +23,9 @@ from apps.base.models import UserAPISecret
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import system_mgmt_logger as logger
 from apps.core.utils.loader import LanguageLoader
-from apps.core.utils.platform_scope import has_unrestricted_org_scope
+from apps.core.utils.module_scope import ModuleRoleGrantError, ModuleRoleIdentityTransitionError, sanitize_submitted_roles
 from apps.core.utils.permission_cache import clear_user_permission_cache, clear_users_permission_cache
+from apps.core.utils.platform_scope import has_unrestricted_org_scope
 from apps.rpc.cmdb import CMDB
 from apps.system_mgmt.models import Channel, ChannelChoices, Group, GroupDataRule, Role, SystemSettings, User, UserRule
 from apps.system_mgmt.serializers.user_serializer import UserSerializer
@@ -450,8 +451,14 @@ class UserViewSet(ViewSetUtils):
         queryset = User.objects.all()
         # 按用户有权限的组筛选
         queryset = self._filter_users_by_accessible_groups(queryset, request.user)
-        data = queryset.values(*User.display_fields())
-        return JsonResponse({"result": True, "data": self._mask_user_payload_list(list(data), request)})
+        data = list(queryset.values(*User.display_fields()))
+        platform_admin_ids = set(Role.objects.filter(name="admin", app__in=["", "system-manager"]).values_list("id", flat=True))
+        platform_auditor_ids = set(Role.objects.filter(name="auditor", app__in=["", "system-manager"]).values_list("id", flat=True))
+        for row in data:
+            role_ids = set(row.get("role_list") or [])
+            row["is_superuser"] = bool(platform_admin_ids.intersection(role_ids))
+            row["is_auditor"] = bool(platform_auditor_ids.intersection(role_ids)) and not row["is_superuser"]
+        return JsonResponse({"result": True, "data": self._mask_user_payload_list(data, request)})
 
     @action(detail=False, methods=["GET"])
     @HasPermission("user_group-View")
@@ -549,6 +556,10 @@ class UserViewSet(ViewSetUtils):
         else:
             excluded = set(Role.objects.filter(name__in=["admin", "auditor"], app="").values_list("id", flat=True))
             roles = [rid for rid in (kwargs.get("roles") or []) if rid not in excluded]
+        try:
+            roles = sanitize_submitted_roles(request.user, roles, existing_ids=[])
+        except ModuleRoleGrantError:
+            return JsonResponse({"result": False, "message": loader.get("error.module_role_grant_forbidden")}, status=403)
 
         initial_password_settings = dict(
             SystemSettings.objects.filter(
@@ -642,7 +653,16 @@ class UserViewSet(ViewSetUtils):
                         raise InitialPasswordDeliveryError(email_result.get("message") or loader.get("error.initial_password_email_delivery_failed"))
 
                 # 记录操作日志
-                log_operation(request, "create", "system-manager", f"新增用户: {kwargs['username']} ({kwargs['lastName']})")
+                log_operation(
+                    request,
+                    "create",
+                    "system-manager",
+                    f"新增用户: {kwargs['username']} ({kwargs['lastName']})",
+                    target_type="user",
+                    target_id=user.id,
+                    target_name=kwargs["username"],
+                    outcome="success",
+                )
         except InitialPasswordDeliveryError as error:
             return JsonResponse({"result": False, "message": str(error)}, status=400)
 
@@ -738,6 +758,11 @@ class UserViewSet(ViewSetUtils):
             "failed_count": len(failures),
             "failures": failures,
         }
+        import_outcome = "success"
+        import_failure_reason = ""
+        if not successful_usernames:
+            import_outcome = "failure"
+            import_failure_reason = f"共 {len(rows)} 条，成功 0 条，失败 {len(failures)} 条"
         log_operation(
             request,
             "create",
@@ -745,7 +770,10 @@ class UserViewSet(ViewSetUtils):
             f"导入用户：组织“{group.name}”，文件“{file_name}”，共 {len(rows)} 条，成功 {len(successful_usernames)} 条，失败 {len(failures)} 条",
             target_type="organization",
             target_id=group.id,
+            target_name=group.name,
             detail={"scenario": "user_xlsx_import", "organization_name": group.name, "file_name": file_name, **result},
+            outcome=import_outcome,
+            failure_reason=import_failure_reason,
         )
         return JsonResponse({"result": True, "data": result})
 
@@ -778,7 +806,16 @@ class UserViewSet(ViewSetUtils):
         user.save()  # 使用save方法自动更新password_last_modified
 
         # 记录操作日志
-        log_operation(request, "update", "system-manager", f"重置用户密码: {user.username}")
+        log_operation(
+            request,
+            "update",
+            "system-manager",
+            f"重置用户密码: {user.username}",
+            target_type="user",
+            target_id=user.id,
+            target_name=user.username,
+            outcome="success",
+        )
         return JsonResponse({"result": True})
 
     @action(detail=False, methods=["POST"])
@@ -795,10 +832,22 @@ class UserViewSet(ViewSetUtils):
 
         synced_users = list(users.filter(sync_source__isnull=False).values_list("id", flat=True))
         if synced_users:
+            usernames = list(users.values_list("username", flat=True))
+            message = self._get_loader(request).get("error.synced_users_delete_forbidden")
+            log_operation(
+                request,
+                "delete",
+                "system-manager",
+                f"批量删除用户: {', '.join(usernames)} (共{len(usernames)}个)",
+                target_type="user",
+                target_name=", ".join(usernames),
+                outcome="failure",
+                failure_reason=message,
+            )
             return JsonResponse(
                 {
                     "result": False,
-                    "message": self._get_loader(request).get("error.synced_users_delete_forbidden"),
+                    "message": message,
                 }
             )
 
@@ -825,7 +874,15 @@ class UserViewSet(ViewSetUtils):
                 transaction.on_commit(lambda: cache.delete_many(menu_cache_keys), robust=True)
 
         # 记录操作日志
-        log_operation(request, "delete", "system-manager", f"批量删除用户: {', '.join(usernames)} (共{len(usernames)}个)")
+        log_operation(
+            request,
+            "delete",
+            "system-manager",
+            f"批量删除用户: {', '.join(usernames)} (共{len(usernames)}个)",
+            target_type="user",
+            target_name=", ".join(usernames),
+            outcome="success",
+        )
         return JsonResponse({"result": True})
 
     @action(detail=False, methods=["POST"])
@@ -900,6 +957,9 @@ class UserViewSet(ViewSetUtils):
                 "update",
                 "system-manager",
                 f"批量{action_name}用户: {', '.join(usernames)} (共{len(usernames)}个)",
+                target_type="user",
+                target_name=", ".join(usernames),
+                outcome="success",
             )
 
         return JsonResponse(
@@ -916,7 +976,7 @@ class UserViewSet(ViewSetUtils):
 
     @action(detail=False, methods=["POST"])
     @HasPermission("user_group-Edit User")
-    def update_user(self, request):
+    def update_user(self, request):  # noqa: C901
         params = request.data
         pk = params.pop("user_id")
         rules = params.pop("rules", [])
@@ -979,6 +1039,17 @@ class UserViewSet(ViewSetUtils):
         else:
             role_ids = params.get("roles") or []
             params["roles"] = [role_id for role_id in role_ids if role_id not in {admin_role_id, auditor_role_id}]
+        try:
+            params["roles"] = sanitize_submitted_roles(
+                request.user,
+                params.get("roles") or [],
+                existing_ids=target_user.role_list or [],
+                identity_transition=privileged,
+            )
+        except ModuleRoleIdentityTransitionError:
+            return JsonResponse({"result": False, "message": loader.get("error.module_role_identity_transition_forbidden")}, status=403)
+        except ModuleRoleGrantError:
+            return JsonResponse({"result": False, "message": loader.get("error.module_role_grant_forbidden")}, status=403)
         with transaction.atomic():
             # 删除旧的规则
             UserRule.objects.filter(
@@ -1023,7 +1094,16 @@ class UserViewSet(ViewSetUtils):
             except Exception as e:
                 logger.exception(e)
             # 记录操作日志
-            log_operation(request, "update", "system-manager", f"编辑用户: {params['username']}")
+            log_operation(
+                request,
+                "update",
+                "system-manager",
+                f"编辑用户: {params['username']}",
+                target_type="user",
+                target_id=pk,
+                target_name=params["username"],
+                outcome="success",
+            )
 
             # 清除权限缓存
             clear_user_permission_cache(target_user.username, target_user.domain)

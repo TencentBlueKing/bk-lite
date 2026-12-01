@@ -238,6 +238,46 @@ export interface ManualInstallController {
   push_targets?: Array<'cmdb' | 'monitor'>;
 }
 
+export interface BulkInstallAttempt {
+  ip: string;
+  node_name: string;
+  cpu_architecture: string;
+  status: string;
+  message: string;
+  online: boolean;
+  attempt_count: number;
+}
+
+export interface BulkInstallDownload {
+  filename: string;
+  url: string;
+}
+
+export interface BulkInstallBatch {
+  batch_id: number;
+  status: string;
+  max_success_count: number;
+  accepted_count: number;
+  failure_count: number;
+  expires_at: string;
+  command: string;
+  download?: BulkInstallDownload | null;
+  items: BulkInstallAttempt[];
+}
+
+export interface BulkInstallCopyResult {
+  command: string;
+  download?: BulkInstallDownload | null;
+}
+
+export interface CreateBulkInstallParams {
+  cloud_region_id: number;
+  package_id: number;
+  max_success_count: number;
+  expires_in_days: number;
+  push_targets?: string[];
+}
+
 export interface OperationGuidanceProps {
   ip: string;
   nodeName: string;

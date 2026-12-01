@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Form, Input, Select, Switch, Button, InputNumber, message, Modal, Checkbox, Space, Tooltip } from 'antd';
+import { Alert, Form, Input, Select, Switch, Button, InputNumber, message, Modal, Checkbox, Space, Tooltip } from 'antd';
 import { PlusOutlined, DeleteOutlined, SendOutlined, SearchOutlined, FullscreenOutlined, FullscreenExitOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useSearchParams } from 'next/navigation';
@@ -29,13 +29,14 @@ import SkillPackageParamsModal, {
 } from '@/app/opspilot/components/skill/skillPackageParamsModal';
 import EditablePasswordField from '@/components/dynamic-form/editPasswordField';
 import { useSkillApi } from '@/app/opspilot/api/skill';
+import { downloadBlob, readBlobError, takeAgentImportNotes } from '@/app/opspilot/utils/agentTransfer';
 import { useWikiApi } from '@/app/opspilot/api/wiki';
 import { WikiKnowledgeBase } from '@/app/opspilot/types/wiki';
 import { useSkill } from '@/app/opspilot/context/skillContext';
 import { notifyWebchatAppsChanged } from '@/app/(core)/components/global-webchat/apps-changed';
 import { filterModelOption, getModelOptionText, renderModelOptionLabel, withBoundUnavailableModels } from '@/app/opspilot/utils/modelOption';
 import {
-  buildSkillSaveTools,
+  skillToolUpdate,
   buildStudioRuntimeTools,
   normalizeMonitorToolConfigs,
 } from '@/app/opspilot/utils/monitorToolConfig';
@@ -58,15 +59,13 @@ const { TextArea } = Input;
 
 const getPackageRequiredTools = (pkg: SkillPackage) => pkg.required_tools || [];
 
-const SkillSettingsPage: React.FC = () => {
+const SkillSettingsForm = ({ id }: { id: string }) => {
   const [form] = Form.useForm();
   const { t } = useTranslation();
-  const { fetchSkillDetail, fetchLlmModels, fetchSkillPackages, saveSkillDetail } = useSkillApi();
+  const { fetchSkillDetail, fetchLlmModels, fetchSkillPackages, saveSkillDetail, exportAgent } = useSkillApi();
   const { fetchKnowledgeBases } = useWikiApi();
   const { fetchWorkflowMemorySpaces } = useMemoryApi();
   const { refreshSkillInfo } = useSkill();
-  const searchParams = useSearchParams();
-  const id = searchParams ? searchParams.get('id') : null;
   // 管理组织（group 字段）当前值：自动并入使用组织、且在使用组织里锁定不可删
   const manageGroup: number[] = Form.useWatch('group', form) || [];
   const selectedModelId = Form.useWatch('llmModel', form);
@@ -81,10 +80,13 @@ const SkillSettingsPage: React.FC = () => {
   const [chatHistoryEnabled, setChatHistoryEnabled] = useState(true);
   const [llmModels, setLlmModels] = useState<{ id: number, name: string, enabled: boolean, llm_model_type: string, vendor_name?: string }[]>([]);
   const [formDataLoading, setFormDataLoading] = useState(true);
+  const [detailFailed, setDetailFailed] = useState(false);
   const [saveLoading, setSaveLoading] = useState(false);
   const [quantity, setQuantity] = useState<number>(10);
   const [runModelCallLimit, setRunModelCallLimit] = useState<number>(10);
-  const [selectedTools, setSelectedTools] = useState<SelectTool[]>([]);
+  const [savedTools, setSavedTools] = useState<SelectTool[]>([]);
+  const [editedTools, setEditedTools] = useState<SelectTool[] | null>(null);
+  const selectedTools = editedTools ?? savedTools;
   const [skillPermissions, setSkillPermissions] = useState<string[]>([]);
   const [guideValue, setGuideValue] = useState<string>('');
   const [hasInvalidParamKeys, setHasInvalidParamKeys] = useState(false);
@@ -101,6 +103,11 @@ const SkillSettingsPage: React.FC = () => {
   const [editingSkillPackage, setEditingSkillPackage] = useState<SkillPackage | null>(null);
   const [pendingRemoveAsset, setPendingRemoveAsset] = useState<SkillPackage | null>(null);
   const [isTestChatFullscreen, setIsTestChatFullscreen] = useState(false);
+  const [importNotes, setImportNotes] = useState<string[]>([]);
+
+  useEffect(() => {
+    setImportNotes(takeAgentImportNotes());
+  }, []);
 
   const currentModelName = useMemo(() => {
     if (!selectedModelId) return '';
@@ -138,6 +145,7 @@ const SkillSettingsPage: React.FC = () => {
     const fetchFormData = async () => {
       try {
         const data = await fetchSkillDetail(id);
+        if (!Array.isArray(data.tools)) throw new Error('Missing skill tool configuration');
         const stockGuideZh = '您好，请问有什么可以帮助您的吗？可以点击如下问题进行快速提问。\n[问题1]\n[问题2]';
         const stockGuideEn = 'Hello, how can I help? Click a question below.\n[Question 1]\n[Question 2]';
         const initialGuide = t('skill.form.guideDefault', stockGuideZh);
@@ -180,7 +188,8 @@ const SkillSettingsPage: React.FC = () => {
         setChatHistoryEnabled(data.enable_conversation_history ?? true);
         setQuantity(data.conversation_window_size ?? 10);
         setRunModelCallLimit(data.run_model_call_limit ?? 10);
-        setSelectedTools(normalizeMonitorToolConfigs((data.tools || []) as SelectTool[]));
+        setSavedTools(normalizeMonitorToolConfigs(data.tools));
+        setEditedTools(null);
         // 详情快照没有 variables。这里不要补成 []，否则目录未合并时会被当成「无声明」清空已存参数。
         const packages = (data.skill_packages || []) as SkillPackage[];
         setSelectedSkillAssetKeys(packages.map(getPackageKey));
@@ -188,6 +197,7 @@ const SkillSettingsPage: React.FC = () => {
         setSkillPackageParams(data.skill_package_params || {});
         setSkillPermissions(data.permissions || []);
       } catch (error) {
+        setDetailFailed(true);
         console.error(t('common.fetchFailed'), error);
       } finally {
         setFormDataLoading(false);
@@ -241,9 +251,20 @@ const SkillSettingsPage: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isTestChatFullscreen]);
 
+  const handleExportAgent = async () => {
+    try {
+      const blob = await exportAgent(id);
+      const agentName = form.getFieldValue('name') || id;
+      downloadBlob(blob, `${agentName}.zip`);
+    } catch (error) {
+      message.error(await readBlobError(error, t('common.exportFailed')));
+    }
+  };
+
   const handleSave = async () => {
     try {
       const values = await form.validateFields();
+      const toolUpdate = skillToolUpdate(editedTools, savedTools);
       const payload = {
         name: values.name,
         team: values.group,
@@ -257,7 +278,7 @@ const SkillSettingsPage: React.FC = () => {
         temperature: 1,
         show_think: false,
         guide: values.guide,
-        tools: buildSkillSaveTools(selectedTools),
+        ...toolUpdate,
         enable_suggest: false,
         enable_query_rewrite: false,
         skill_params: (values.skill_params || []).filter((p: any) => p && p.key),
@@ -280,6 +301,10 @@ const SkillSettingsPage: React.FC = () => {
       };
       setSaveLoading(true);
       await saveSkillDetail(id, payload);
+      if (toolUpdate.tools) {
+        setSavedTools(toolUpdate.tools);
+        setEditedTools(current => current === editedTools ? null : current);
+      }
       const missingOnSave = effectiveSkillCapabilityProfiles.flatMap((pkg) =>
         listMissingRequiredParams(pkg, skillPackageParams[pkg.package_id]).map((name) => `${pkg.display_name || pkg.name} / ${name}`)
       );
@@ -356,7 +381,7 @@ const SkillSettingsPage: React.FC = () => {
         ...(userMessageObj?.choiceId ? {
           choice_id: userMessageObj.choiceId,
           choice_option: userMessageObj.choiceOption || '',
-        } : {}),
+        } : { reply_to_choice_id: userMessageObj?.replyToChoiceId || '' }),
       };
 
       return {
@@ -747,6 +772,8 @@ const SkillSettingsPage: React.FC = () => {
 
       {formDataLoading ? (
         <OpsPilotStudioWorkbenchSkeleton />
+      ) : detailFailed ? (
+        <CompactEmptyState description={t('common.fetchFailed')} />
       ) : (
         <div className="flex h-full min-h-0 gap-3.5">
           {/* 左栏：配置面板 */}
@@ -766,6 +793,21 @@ const SkillSettingsPage: React.FC = () => {
 
             {/* 配置面板表单滚动区 */}
             <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+              {importNotes.length > 0 && (
+                <Alert
+                  className="mb-4"
+                  type="warning"
+                  showIcon
+                  message={t('skill.importNotes', '导入说明')}
+                  description={(
+                    <ul className="mb-0 list-disc pl-4">
+                      {importNotes.map((note, index) => (
+                        <li key={`${note}-${index}`}>{note}</li>
+                      ))}
+                    </ul>
+                  )}
+                />
+              )}
               <Form
                 form={form}
                 layout="horizontal"
@@ -1091,7 +1133,7 @@ const SkillSettingsPage: React.FC = () => {
                   {renderSkillPackageSelector()}
 
                   <div className="mt-4 border-t border-[var(--color-border-1)] pt-4">
-                    <ToolSelector defaultTools={selectedTools} onChange={setSelectedTools} />
+                    <ToolSelector defaultTools={selectedTools} onChange={setEditedTools} />
                   </div>
                 </section>
               </Form>
@@ -1103,9 +1145,12 @@ const SkillSettingsPage: React.FC = () => {
                 {t('skill.settings.applyHint')}
               </span>
               <PermissionWrapper requiredPermissions={['Edit']} instPermissions={skillPermissions}>
-                <Button type="primary" onClick={handleSave} loading={saveLoading}>
-                  {t('common.save')}
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button onClick={handleExportAgent}>{t('common.export')}</Button>
+                  <Button type="primary" onClick={handleSave} loading={saveLoading}>
+                    {t('common.save')}
+                  </Button>
+                </div>
               </PermissionWrapper>
             </div>
           </div>
@@ -1179,4 +1224,7 @@ const SkillSettingsPage: React.FC = () => {
   );
 };
 
-export default SkillSettingsPage;
+export default function SkillSettingsPage() {
+  const id = useSearchParams()?.get('id');
+  return id ? <SkillSettingsForm key={id} id={id} /> : null;
+}

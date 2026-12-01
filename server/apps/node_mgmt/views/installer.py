@@ -4,17 +4,16 @@ from rest_framework.decorators import action
 from rest_framework.viewsets import ViewSet
 
 from apps.core.decorators.api_permission import HasPermission
-from apps.core.exceptions.base_app_exception import BaseAppException
-from apps.core.utils.current_team_scope import (
-    _normalize_organization_ids,
-    resolve_current_team_data_scope,
-    validate_assignable_organizations,
-)
+from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
+from apps.core.utils.current_team_scope import _normalize_organization_ids, resolve_current_team_data_scope, validate_assignable_organizations
 from apps.core.utils.web_utils import WebUtils
 from apps.node_mgmt.constants.installer import InstallerConstants
-from apps.node_mgmt.models.installer import CollectorTaskNode
+from apps.node_mgmt.constants.node import NodeConstants
+from apps.node_mgmt.models import PackageVersion
+from apps.node_mgmt.models.installer import CollectorTaskNode, ControllerBulkBatch
 from apps.node_mgmt.models.sidecar import Node
 from apps.node_mgmt.serializers.installer import (
+    ControllerBulkInstallRequestSerializer,
     ControllerInstallRequestSerializer,
     ControllerManualInstallRequestSerializer,
     ControllerRetryRequestSerializer,
@@ -23,12 +22,14 @@ from apps.node_mgmt.serializers.installer import (
     InstallerArtifactQuerySerializer,
 )
 from apps.node_mgmt.serializers.node import TaskNodesQuerySerializer
+from apps.node_mgmt.services.bulk_install import BulkInstallService
 from apps.node_mgmt.services.installer import InstallerService
 from apps.node_mgmt.services.module_push import ModulePushService, build_module_push_actor_scope, normalize_push_targets
 from apps.node_mgmt.tasks.installer import install_collector, install_controller, retry_controller, uninstall_controller
 from apps.node_mgmt.utils.permission import authorize_node_ids, get_authorized_node_queryset
 from apps.node_mgmt.utils.task_result_schema import normalize_task_result_for_read, project_task_status_from_summary
-
+from apps.system_mgmt.models.operation_log import OperationLog
+from apps.system_mgmt.utils.operation_log_utils import log_operation
 
 ASSIGN_ORGANIZATION_DENIED = "User does not have permission to assign nodes to these organizations"
 CURRENT_ORGANIZATION_REQUIRED = "Node organizations must include the current organization"
@@ -58,6 +59,45 @@ def _validate_install_target_organizations(request, nodes):
     except BaseAppException:
         return WebUtils.response_403(ASSIGN_ORGANIZATION_DENIED)
     return None
+
+
+_BULK_LOG_SUMMARIES = {
+    OperationLog.ACTION_CREATE: "生成批量安装命令",
+    OperationLog.ACTION_EXECUTE: "复制批量安装命令",
+    OperationLog.ACTION_UPDATE: "撤销批量安装命令",
+}
+
+
+def _log_bulk_batch(request, action_type, batch_id):
+    batch = ControllerBulkBatch.objects.filter(id=batch_id).only("id", "cloud_region_id", "package_version_id").first()
+    if batch is None:
+        return
+    package = PackageVersion.objects.filter(id=batch.package_version_id).only("os").first()
+    log_operation(
+        request,
+        action_type,
+        "node",
+        _BULK_LOG_SUMMARIES[action_type],
+        target_type="controller_bulk_batch",
+        target_id=batch.id,
+        detail={
+            "batch_id": batch.id,
+            "cloud_region_id": batch.cloud_region_id,
+            "os": package.os if package is not None else "",
+        },
+        outcome=OperationLog.OUTCOME_SUCCESS,
+    )
+
+
+def _authorized_bulk_batch(request, batch_id):
+    try:
+        scope = resolve_current_team_data_scope(request)
+    except BaseAppException as exc:
+        return None, WebUtils.response_403(exc.message)
+    batch = ControllerBulkBatch.objects.filter(id=batch_id, organization_id=scope.current_team).first()
+    if batch is None:
+        return None, WebUtils.response_403("批量命令不存在")
+    return batch, None
 
 
 def _authorize_existing_install_nodes(request, node_ids):
@@ -261,6 +301,86 @@ class InstallerViewSet(ViewSet):
             return error_response
         data = InstallerService.get_manual_install_status(node_ids)
         return WebUtils.response_success(data)
+
+    @action(detail=False, methods=["post"], url_path="controller/bulk_install")
+    @HasPermission("cloud_region_node-Edit")
+    def controller_bulk_install(self, request):
+        serializer = ControllerBulkInstallRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+        try:
+            scope = resolve_current_team_data_scope(request)
+        except BaseAppException as exc:
+            return WebUtils.response_403(exc.message)
+        try:
+            payload = BulkInstallService.create_batch(
+                cloud_region_id=data["cloud_region_id"],
+                package_id=data["package_id"],
+                max_success_count=data["max_success_count"],
+                expires_in_days=data["expires_in_days"],
+                push_targets=data.get("push_targets") or [],
+                organization_id=scope.current_team,
+                username=scope.username or getattr(request.user, "username", ""),
+                domain=scope.domain or getattr(request.user, "domain", "domain.com"),
+                actor_scope=build_module_push_actor_scope(request),
+            )
+        except ValidationAppException as exc:
+            return WebUtils.response_error(error_message=exc.message)
+        _log_bulk_batch(request, OperationLog.ACTION_CREATE, payload["batch_id"])
+        return WebUtils.response_success(payload)
+
+    @action(detail=False, methods=["get"], url_path="controller/bulk_install/(?P<batch_id>[^/.]+)")
+    @HasPermission("cloud_region_node-Edit")
+    def controller_bulk_install_progress(self, request, batch_id):
+        batch, error_response = _authorized_bulk_batch(request, batch_id)
+        if error_response:
+            return error_response
+        try:
+            payload = BulkInstallService.progress(batch=batch)
+        except ValidationAppException as exc:
+            return WebUtils.response_error(error_message=exc.message)
+        return WebUtils.response_success(payload)
+
+    @action(detail=False, methods=["post"], url_path="controller/bulk_install/(?P<batch_id>[^/.]+)/revoke")
+    @HasPermission("cloud_region_node-Edit")
+    def controller_bulk_install_revoke(self, request, batch_id):
+        batch, error_response = _authorized_bulk_batch(request, batch_id)
+        if error_response:
+            return error_response
+        try:
+            payload = BulkInstallService.revoke(batch=batch, username=getattr(request.user, "username", ""))
+        except ValidationAppException as exc:
+            return WebUtils.response_error(error_message=exc.message)
+        _log_bulk_batch(request, OperationLog.ACTION_UPDATE, batch.id)
+        return WebUtils.response_success(payload)
+
+    @action(detail=False, methods=["post"], url_path="controller/bulk_install/(?P<batch_id>[^/.]+)/copy")
+    @HasPermission("cloud_region_node-Edit")
+    def controller_bulk_install_copy(self, request, batch_id):
+        batch, error_response = _authorized_bulk_batch(request, batch_id)
+        if error_response:
+            return error_response
+        try:
+            payload = BulkInstallService.copy_batch(batch=batch)
+        except ValidationAppException as exc:
+            return WebUtils.response_error(error_message=exc.message)
+        _log_bulk_batch(request, OperationLog.ACTION_EXECUTE, batch.id)
+        return WebUtils.response_success(payload)
+
+    @action(detail=False, methods=["get"], url_path="controller/bulk_install/(?P<batch_id>[^/.]+)/bootstrap")
+    @HasPermission("cloud_region_node-Edit")
+    def controller_bulk_bootstrap_download(self, request, batch_id):
+        batch, error_response = _authorized_bulk_batch(request, batch_id)
+        if error_response:
+            return error_response
+        package = PackageVersion.objects.filter(id=batch.package_version_id).only("os").first()
+        if package is None or package.os != NodeConstants.WINDOWS_OS:
+            return WebUtils.response_error(error_message="没有匹配的引导程序")
+        try:
+            file, _description = InstallerService.download_windows_bootstrap()
+        except ValidationAppException as exc:
+            return WebUtils.response_error(error_message=exc.message)
+        return WebUtils.response_file(file, InstallerConstants.WINDOWS_BOOTSTRAP_FILENAME)
 
     # @action(detail=False, methods=["post"], url_path="controller/restart")
     # def controller_restart(self, request):

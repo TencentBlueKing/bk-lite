@@ -76,7 +76,7 @@ class TestFormatPmq:
             {},
         )
         svc.metric = SimpleNamespace(query="cpu{__$labels__}", data_type="Number", unit="")
-        assert svc.format_pmq() == 'cpu{instance_id="h1"}'
+        assert svc.format_pmq() == 'cpu{instance_id="h1", collect_type!="script"}'
 
     def test_metric_type_empty_filter(self):
         svc = MetricQueryService(
@@ -84,7 +84,7 @@ class TestFormatPmq:
             {},
         )
         svc.metric = SimpleNamespace(query="cpu{__$labels__}", data_type="Number", unit="")
-        assert svc.format_pmq() == "cpu{}"
+        assert svc.format_pmq() == 'cpu{collect_type!="script"}'
 
 
 @pytest.mark.django_db
@@ -225,7 +225,7 @@ class TestScopePushdown:
         svc = _metric_policy({"('h-1',)": "主机1", "('h2',)": "主机2"})
         svc.query_comparison_metrics({"type": "min", "value": 5})
         query = query_range.call_args.args[0]
-        assert 'cpu{instance_type="os", instance_id=~"h\\\\-1|h2"}' in query
+        assert 'cpu{instance_type="os", instance_id=~"h\\\\-1|h2", collect_type!="script"}' in query
         assert query.endswith("by (instance_id))[5m:10s])")
 
     def test_metric_query_combines_scope_with_policy_filter(self, mocker):
@@ -246,7 +246,7 @@ class TestScopePushdown:
         query_range = self._patch_vm(mocker)
         svc = _metric_policy({})
         svc.query_comparison_metrics({"type": "min", "value": 5})
-        assert 'cpu{instance_type="os", }' in query_range.call_args.args[0]
+        assert 'cpu{instance_type="os", collect_type!="script"}' in query_range.call_args.args[0]
 
     def test_pmq_query_is_not_rewritten(self, mocker):
         query_range = self._patch_vm(mocker)
@@ -502,6 +502,59 @@ class TestFormatAggregationMetrics:
         )
 
         assert svc.get_monitor_instance_id_from_tuple(("orders-7f9",), ["pod"]) == child_id
+
+    def test_oceanbase_two_tenants_drop_when_grouped_by_parent_instance_id(self):
+        parent_id = "default_oceanbase_ocp_http://127.0.0.1:18080"
+        biz = f"('{parent_id}', 'ob-cluster-1:biz')"
+        sys = f"('{parent_id}', 'ob-cluster-1:sys')"
+        svc = MetricQueryService(
+            _policy(
+                group_by=["instance_id"],
+                monitor_object=SimpleNamespace(instance_id_keys=["instance_id", "resource_id"]),
+            ),
+            {biz: "biz", sys: "sys"},
+        )
+        collapsed = {
+            "data": {
+                "result": [
+                    {"metric": {"instance_id": parent_id}, "values": [[0, "1"]]},
+                ]
+            }
+        }
+
+        assert svc.format_aggregation_metrics(collapsed) == {}
+
+    def test_oceanbase_two_tenants_keep_when_grouped_by_resource_id(self):
+        parent_id = "default_oceanbase_ocp_http://127.0.0.1:18080"
+        biz = f"('{parent_id}', 'ob-cluster-1:biz')"
+        sys = f"('{parent_id}', 'ob-cluster-1:sys')"
+        svc = MetricQueryService(
+            _policy(
+                group_by=["instance_id", "resource_id"],
+                monitor_object=SimpleNamespace(instance_id_keys=["instance_id", "resource_id"]),
+            ),
+            {biz: "biz", sys: "sys"},
+        )
+        metrics = {
+            "data": {
+                "result": [
+                    {
+                        "metric": {"instance_id": parent_id, "resource_id": "ob-cluster-1:biz"},
+                        "values": [[0, "1"]],
+                    },
+                    {
+                        "metric": {"instance_id": parent_id, "resource_id": "ob-cluster-1:sys"},
+                        "values": [[0, "0"]],
+                    },
+                ]
+            }
+        }
+
+        out = svc.format_aggregation_metrics(metrics)
+        assert set(out) == {biz, sys}
+        assert out[biz]["value"] == 1.0
+        assert out[biz]["monitor_instance_id"] == biz
+        assert out[sys]["value"] == 0.0
 
     def test_groups_by_keys_and_takes_last_value(self):
         svc = MetricQueryService(_policy(group_by=["instance_id"]), {})
