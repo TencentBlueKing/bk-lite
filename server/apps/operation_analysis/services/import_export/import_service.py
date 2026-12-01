@@ -51,12 +51,11 @@ from apps.operation_analysis.services.import_export.datasource_package_identity 
     rewrite_datasource_bindings,
     unresolved_package_handles,
 )
-from apps.operation_analysis.services.import_export.view_sets import (
-    rewrite_canvas_view_sets_refs_for_storage,
-    rewrite_data_variables,
-)
+from apps.operation_analysis.services.import_export.view_sets import rewrite_canvas_view_sets_refs_for_storage, rewrite_data_variables
 from apps.operation_analysis.services.string_param_multiple_migrate import migrate_filters_payload, migrate_param_items
 from apps.operation_analysis.services.user_messages import oa_message
+
+_TRANSFORM_REJECTED = object()
 
 _LOG_TOKEN_LIMIT = 80
 
@@ -179,19 +178,14 @@ class ImportService:
                 return None
         return current
 
-    def _normalize_transform_config(self, ds_item) -> dict:
-        config = getattr(ds_item, "transform_config", None)
-        if not isinstance(config, dict):
-            return {}
-        enabled = bool(config.get("enabled"))
-        script = config.get("script") if isinstance(config.get("script"), str) else ""
-        if enabled and not script.strip():
-            return {"enabled": False, "language": "python", "script": ""}
-        return {
-            "enabled": enabled,
-            "language": "python",
-            "script": script,
-        }
+    def _normalize_transform_config(self, ds_item) -> dict | None:
+        from apps.operation_analysis.services.transform.config import TransformConfigError, prepare_transform_config
+
+        try:
+            return prepare_transform_config(getattr(ds_item, "transform_config", None), ds_item.source_type)
+        except TransformConfigError as exc:
+            self._fail_datasource(ds_item, exc.message, ImportExportErrorCode.IMPORT_TRANSFORM_REJECTED)
+            return None
 
     def _resolve_config_placeholders(self, object_key: str, field: str, config: dict, existing: dict | None = None):
         """用显式补密值或覆盖目标中的原值替换连接器配置里的脱敏占位符。"""
@@ -471,6 +465,9 @@ class ImportService:
                 ImportExportErrorCode.IMPORT_SECRET_REQUIRED,
             )
             return None
+        transform_config = self._normalize_transform_config(ds_item)
+        if transform_config is None:
+            return None
         name = ds_item.name
         renamed = ""
         if DataSourceAPIModel.objects.filter(name=name, rest_api=ds_item.rest_api).exists():
@@ -494,7 +491,7 @@ class ImportService:
             connection_overrides={},
             connection_config=connection_config,
             query_config=query_config,
-            transform_config=self._normalize_transform_config(ds_item),
+            transform_config=transform_config,
             desc=ds_item.desc,
             is_active=ds_item.is_active,
             params=migrate_param_items(ds_item.params)[0],
@@ -534,6 +531,9 @@ class ImportService:
         connection_config, query_config, missing_secrets = self._prepare_datasource_configs(ds_item, existing)
         if missing_secrets:
             return missing_secrets
+        transform_config = self._normalize_transform_config(ds_item)
+        if transform_config is None:
+            return _TRANSFORM_REJECTED
         previous_source_type = existing.source_type
         existing.desc = ds_item.desc
         existing.source_type = ds_item.source_type
@@ -541,7 +541,7 @@ class ImportService:
         existing.connection_overrides = {}
         existing.connection_config = connection_config
         existing.query_config = query_config
-        existing.transform_config = self._normalize_transform_config(ds_item)
+        existing.transform_config = transform_config
         existing.is_active = ds_item.is_active
         existing.params = migrate_param_items(ds_item.params)[0]
         existing.chart_type = ds_item.chart_type
@@ -590,6 +590,9 @@ class ImportService:
                     ImportExportErrorCode.IMPORT_SECRET_REQUIRED,
                 )
                 return None
+            transform_config = self._normalize_transform_config(ds_item)
+            if transform_config is None:
+                return None
             datasource = DataSourceAPIModel(
                 name=ds_item.name,
                 rest_api=ds_item.rest_api,
@@ -598,7 +601,7 @@ class ImportService:
                 connection_overrides={},
                 connection_config=connection_config,
                 query_config=query_config,
-                transform_config=self._normalize_transform_config(ds_item),
+                transform_config=transform_config,
                 desc=ds_item.desc,
                 is_active=ds_item.is_active,
                 params=migrate_param_items(ds_item.params)[0],
@@ -636,6 +639,8 @@ class ImportService:
         existing.is_build_in = True
         existing.build_in_key = stable_key
         missing_secrets = self._apply_datasource_fields(existing, ds_item)
+        if missing_secrets is _TRANSFORM_REJECTED:
+            return None
         if missing_secrets:
             self._fail_datasource(
                 ds_item,

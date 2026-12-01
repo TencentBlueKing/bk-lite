@@ -6,8 +6,9 @@ from apps.core.utils.ssrf_validator import SSRFError
 from apps.operation_analysis.services.datasource_params.binding import apply_json_template
 from apps.operation_analysis.services.datasource_preview.base import BaseConnectorExecutor, ConnectorError, PreviewResult
 from apps.operation_analysis.services.datasource_preview.schema import infer_fields
+from apps.operation_analysis.services.transform.config import is_legacy_enabled_python, legacy_python_message, query_required_message
 from apps.operation_analysis.services.transform.errors import TransformError
-from apps.operation_analysis.services.transform.executor import get_transform_executor
+from apps.operation_analysis.services.transform.row_query import run_readonly_row_query
 from apps.operation_analysis.services.user_messages import oa_message
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -94,6 +95,11 @@ class SafeRequestsHttpClient:
         )
 
 
+def _query_text(config: dict[str, Any]) -> str:
+    query = config.get("query")
+    return query.strip() if isinstance(query, str) else ""
+
+
 def maybe_apply_transform(
     items: list[dict[str, Any]],
     transform_config: dict[str, Any] | None,
@@ -101,23 +107,21 @@ def maybe_apply_transform(
     org_id: str | int | None = None,
     transform_executor=None,
 ) -> list[dict[str, Any]]:
+    """关闭时原样返回。开启时用这一批行的查询结果替换整张表，失败不回退。"""
+    del org_id
     config = transform_config if isinstance(transform_config, dict) else {}
     if not config.get("enabled"):
         return items
-    language = (config.get("language") or "python").lower()
-    if language != "python":
-        raise ConnectorError(
-            oa_message("messages.preview_transform_python_only", "仅支持 Python 转换"), code="transform_language_unsupported", status_code=400
-        )
-    script = config.get("script")
-    if not isinstance(script, str) or not script.strip():
-        raise ConnectorError(
-            oa_message("messages.preview_transform_script_required", "已启用转换但脚本为空"), code="transform_script_required", status_code=400
-        )
+    if is_legacy_enabled_python(config):
+        raise ConnectorError(legacy_python_message(), code="transform_legacy_python", status_code=400)
+    query = _query_text(config)
+    if not query:
+        raise ConnectorError(query_required_message(), code="transform_query_required", status_code=400)
 
-    executor = transform_executor or get_transform_executor()
     try:
-        return executor.execute(items, {}, script, org_id=org_id)
+        if transform_executor is not None:
+            return transform_executor.execute(items, query)
+        return run_readonly_row_query(items, query)
     except TransformError as exc:
         raise ConnectorError(exc.message, code=exc.code, status_code=exc.status_code) from exc
 
@@ -257,10 +261,11 @@ class RestApiConnectorExecutor(BaseConnectorExecutor):
                 transform_executor=self.transform_executor,
             )
         except ConnectorError as exc:
+            # 转换失败仍返回 200 形态：原始样例保留，转换结果留空，不把原始行填进结果。
             return PreviewResult(
-                items=raw_limited,
-                count=len(items),
-                fields=raw_fields,
+                items=[],
+                count=0,
+                fields=[],
                 raw_items=raw_limited,
                 raw_count=len(items),
                 raw_fields=raw_fields,

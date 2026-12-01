@@ -20,6 +20,7 @@ class PreviewResult:
     raw_count: int | None = None
     raw_fields: list[dict[str, str]] | None = None
     transform_error: dict[str, str] | None = None
+    filter_error: dict[str, str] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         payload = {
@@ -35,6 +36,8 @@ class PreviewResult:
             payload["raw_fields"] = self.raw_fields or infer_fields_safe(self.raw_items)
         if self.transform_error:
             payload["transform_error"] = self.transform_error
+        if self.filter_error:
+            payload["filter_error"] = self.filter_error
         return payload
 
 

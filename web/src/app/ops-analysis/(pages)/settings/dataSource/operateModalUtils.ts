@@ -132,33 +132,64 @@ export function normalizeTabularChartTypes(chartTypes?: string[]): string[] {
 
 export const PASSWORD_PLACEHOLDER = "******";
 
-export const DEFAULT_TRANSFORM_SCRIPT = `def transform(rows, params):
-    # rows: list[dict], params: {}
-    # return list[dict]; max 10000 rows / 5s
-    return rows
-`;
-
 export interface TransformConfig {
   enabled: boolean;
-  language: "python";
-  script: string;
+  query: string;
+  script?: string;
+}
+
+function transformText(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/** 与后端 is_legacy_enabled_python 一致：开关开着、脚本去空白后非空、且没有可用查询。 */
+export function isLegacyEnabledPython(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const config = value as Record<string, unknown>;
+  if (!config.enabled) return false;
+  return Boolean(transformText(config.script).trim()) && !transformText(config.query).trim();
+}
+
+export type TransformQueryMessageKey =
+  | "dataSource.transform.switchToQuery"
+  | "dataSource.transform.queryRequired";
+
+export function transformQueryValidationMessageKey(input: {
+  enabled?: unknown;
+  query?: unknown;
+  script?: unknown;
+}): TransformQueryMessageKey | null {
+  if (!input.enabled) return null;
+  if (transformText(input.query).trim()) return null;
+  if (
+    isLegacyEnabledPython({
+      enabled: true,
+      query: input.query,
+      script: input.script,
+    })
+  ) {
+    return "dataSource.transform.switchToQuery";
+  }
+  return "dataSource.transform.queryRequired";
 }
 
 export function createDefaultTransformConfig(
   partial?: {
     enabled?: boolean;
-    language?: string;
+    query?: string;
     script?: string;
   } | null,
 ): TransformConfig {
-  return {
+  const query = transformText(partial?.query);
+  const config: TransformConfig = {
     enabled: Boolean(partial?.enabled),
-    language: "python",
-    script:
-      typeof partial?.script === "string" && partial.script.trim()
-        ? partial.script
-        : DEFAULT_TRANSFORM_SCRIPT,
+    query,
   };
+  const script = transformText(partial?.script);
+  if (config.enabled && !query.trim() && script.trim()) {
+    config.script = script;
+  }
+  return config;
 }
 
 export function normalizeTransformConfig(value: unknown): TransformConfig {
@@ -168,14 +199,14 @@ export function normalizeTransformConfig(value: unknown): TransformConfig {
       : {};
   return createDefaultTransformConfig({
     enabled: Boolean(config.enabled),
+    query: typeof config.query === "string" ? config.query : "",
     script: typeof config.script === "string" ? config.script : "",
   });
 }
 
 export const DISABLED_TRANSFORM_CONFIG: TransformConfig = {
   enabled: false,
-  language: "python",
-  script: "",
+  query: "",
 };
 
 export function transformConfigForSourceType(
