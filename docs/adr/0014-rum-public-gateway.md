@@ -1,4 +1,4 @@
-# ADR 0009: RUM public gateway is separate from APM trusted OTLP
+# ADR 0014: RUM public gateway is separate from APM trusted OTLP
 
 Status: accepted
 

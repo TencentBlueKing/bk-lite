@@ -1,6 +1,5 @@
 #!/bin/sh
 # System Info Collector - POSIX sh, CentOS/RHEL 6+ compatible
-# Rollback: host_default_discover.sh.bak
 #
 # EL6 兼容：
 # - /etc/os-release 可能不存在，回退 /etc/centos-release|/etc/redhat-release|/etc/system-release
