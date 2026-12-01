@@ -119,7 +119,7 @@ class ServiceTreeViewSet(CmdbPermissionMixin, viewsets.ViewSet):
                 kind=request.data.get("kind") or "",
                 inst_name=request.data.get("inst_name") or "",
                 operator=request.user.username,
-                allowed_org_ids=InstanceViewSet._get_allowed_org_ids(request),
+                allowed_org_ids=InstanceViewSet()._get_allowed_org_ids(request),
                 is_visible=self._is_visible(request),
             )
         except (ValidationAppException, BaseAppException) as exc:
@@ -140,7 +140,7 @@ class ServiceTreeViewSet(CmdbPermissionMixin, viewsets.ViewSet):
                 operator=request.user.username,
                 user_groups=_user_groups(request),
                 roles=request.user.roles,
-                allowed_org_ids=InstanceViewSet._get_allowed_org_ids(request),
+                allowed_org_ids=InstanceViewSet()._get_allowed_org_ids(request),
                 is_visible=self._is_visible(request),
             )
         except (ValidationAppException, BaseAppException) as exc:
@@ -255,11 +255,7 @@ class ServiceTreeViewSet(CmdbPermissionMixin, viewsets.ViewSet):
             return WebUtils.response_error("uuids 必须是列表", status_code=status.HTTP_400_BAD_REQUEST)
         visible_apps = self._visible_model_instances(request, app_uuids, "application")
         mapping = ServiceTreeService.systems_for_applications(list(visible_apps)) if visible_apps else {}
-        system_uuids = [
-            str(item.get("inst_uuid") or "")
-            for item in mapping.values()
-            if isinstance(item, dict)
-        ]
+        system_uuids = [str(item.get("inst_uuid") or "") for item in mapping.values() if isinstance(item, dict)]
         visible_systems = self._visible_model_instances(request, system_uuids, "system")
         result = {}
         for app_uuid, system in mapping.items():
@@ -289,7 +285,7 @@ class ServiceTreeViewSet(CmdbPermissionMixin, viewsets.ViewSet):
                 system=instance,
                 rows=rows,
                 operator=request.user.username,
-                allowed_org_ids=InstanceViewSet._get_allowed_org_ids(request),
+                allowed_org_ids=InstanceViewSet()._get_allowed_org_ids(request),
                 is_visible=self._is_visible(request),
             )
         except (ValidationAppException, BaseAppException) as exc:
