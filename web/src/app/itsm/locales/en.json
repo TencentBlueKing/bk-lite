@@ -663,7 +663,27 @@
       "collabFailed": "Failed to load collaboration"
     },
     "integration": {
-      "jobCatalogLoadFailed": "Could not load the job catalog"
+      "jobCatalogLoadFailed": "Could not load the job catalog",
+      "catalogTitle": "Reusable action catalog",
+      "catalogHint": "Reuse APIs, Python scripts, and jobs in workflow nodes and form fields. Open references to see where an action is used.",
+      "references": "View references",
+      "referencesTitle": "Action references",
+      "referencesCount": "{count} reference(s)",
+      "referencesHint": "Actions used by current drafts, published workflows, or forms cannot be disabled. Historical workflow versions with tickets are also shown.",
+      "hiddenReferences": "{count} more reference(s) are hidden by permissions",
+      "workflow": "Workflow",
+      "form": "Form model",
+      "type": "Type",
+      "name": "Name",
+      "autoNode": "Automatic node",
+      "fieldFetch": "Field fetch",
+      "transform": "Result transform",
+      "version": "Version",
+      "location": "Location",
+      "purpose": "Purpose",
+      "published": "Published",
+      "draft": "Draft",
+      "versionValue": "V{version} · {status}"
     },
     "design": {
       "jobOptionsLoadFailed": "Could not load jobs and execution targets",

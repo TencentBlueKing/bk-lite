@@ -663,7 +663,27 @@
       "collabFailed": "协作信息加载失败"
     },
     "integration": {
-      "jobCatalogLoadFailed": "读取作业目录失败"
+      "jobCatalogLoadFailed": "读取作业目录失败",
+      "catalogTitle": "可复用动作目录",
+      "catalogHint": "API、Python 和作业可供流程节点与表单字段复用；点击引用可查看使用位置。",
+      "references": "查看引用",
+      "referencesTitle": "动作引用",
+      "referencesCount": "引用位置 {count} 处",
+      "referencesHint": "当前草稿、已发布流程或表单使用的动作不能停用。有关联工单的历史流程版本也会显示。",
+      "hiddenReferences": "另有 {count} 处引用因权限不可查看",
+      "workflow": "流程",
+      "form": "表单模型",
+      "type": "类型",
+      "name": "名称",
+      "autoNode": "自动节点",
+      "fieldFetch": "字段取数",
+      "transform": "结果转换",
+      "version": "版本",
+      "location": "引用位置",
+      "purpose": "用途",
+      "published": "已发布",
+      "draft": "草稿",
+      "versionValue": "V{version} · {status}"
     },
     "design": {
       "jobOptionsLoadFailed": "无法加载作业和执行目标",
