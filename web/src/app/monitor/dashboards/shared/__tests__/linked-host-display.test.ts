@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import en from '../../../locales/en.json';
+import zh from '../../../locales/zh.json';
 
 import {
   describeInstanceHostLine,
@@ -53,6 +55,12 @@ describe('linked host display name', () => {
       { field: 'hostname', text: 'Hostname: web-01' },
       { field: 'ip', text: 'IP: 10.0.0.1' }
     ]);
+    expect(hostIdentityLines('  ', '  ')).toEqual([]);
+    expect(zh.monitor.dashboards.text.hostIdentityName).toBe('主机名：');
+    expect(zh.monitor.dashboards.text.hostIdentityIp).toBe('IP：');
+    expect(en.monitor.dashboards.text.hostIdentityName).toBe('Hostname: ');
+    expect(en.monitor.dashboards.text.hostIdentityIp).toBe('IP: ');
+    expect(en.monitor.dashboards.text.hostIdentityName.startsWith('Host:')).toBe(false);
   });
 
   it('does not invent a second line from a bare IP when the host has no name', () => {

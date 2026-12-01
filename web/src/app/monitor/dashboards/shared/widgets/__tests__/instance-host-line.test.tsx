@@ -147,9 +147,13 @@ describe('instance option lines', () => {
     expect(second?.textContent).not.toContain(':80');
     expect(second?.getAttribute('title')).toBeNull();
     const option = view.container.querySelector('[data-instance-option]') as Element;
+    expect(option.getAttribute('data-instance-tip-anchor')).toBe('row');
     const tip = await hoverTip(option);
     expect(tip.getAttribute('data-host-tip-placement')).toBe('right');
+    expect(tip.getAttribute('data-host-tip-adjust')).toBe('flip-x');
     expect(tip.closest('.ant-tooltip')?.className).toContain('ant-tooltip-placement-right');
+    expect(tip.closest('.ant-select-dropdown')).toBeNull();
+    expect(tip.closest('[data-instance-option]')).toBeNull();
     expect(tip.querySelector('[data-host-identity-field="hostname"]')?.textContent).toBe('主机名：k8s-node-10.10.26.213');
     expect(tip.querySelector('[data-host-identity-field="ip"]')?.textContent).toBe('IP：10.10.26.213');
   });
@@ -175,6 +179,20 @@ describe('instance option lines', () => {
     expect(tip.getAttribute('data-host-tip-placement')).toBe('right');
     expect(tip.querySelector('[data-host-identity-field="hostname"]')).toBeNull();
     expect(tip.querySelector('[data-host-identity-field="ip"]')?.textContent).toBe('IP：192.0.2.9');
+    expect(tip.textContent).not.toContain('主机名');
+    expect(tip.textContent).not.toContain('Host:');
+  });
+
+  it('does not open a tip or an empty row when both fields are blank', async () => {
+    const view = render(
+      <InstanceOptionLines label="plain" hostName="" address="" />
+    );
+    await userEvent.hover(view.container.querySelector('[data-instance-option]') as Element);
+    expect(document.querySelector('[data-host-identity-tip]')).toBeNull();
+    expect(view.container.textContent).not.toContain('主机名');
+    expect(view.container.textContent).not.toContain('IP：');
+    expect(view.container.textContent).not.toContain('Hostname:');
+    expect(view.container.textContent).not.toContain('Host:');
   });
 
   it('uses english labels on the dropdown tip', async () => {
@@ -186,6 +204,7 @@ describe('instance option lines', () => {
     expect(tip.getAttribute('data-host-tip-placement')).toBe('right');
     expect(tip.querySelector('[data-host-identity-field="hostname"]')?.textContent).toBe('Hostname: web-01');
     expect(tip.querySelector('[data-host-identity-field="ip"]')?.textContent).toBe('IP: 10.0.0.8');
+    expect(tip.textContent).not.toContain('Host:');
   });
 });
 
@@ -256,8 +275,13 @@ describe('wide instance selector', () => {
     expect(named?.textContent).toBe('k8s-node-10.10.26.213');
     expect(document.body.textContent).not.toContain('10.10.26.213:80');
     expect(named?.getAttribute('title')).toBeNull();
-    const tip = await hoverTip(named?.closest('[data-instance-option]') as Element);
+    const namedOption = named?.closest('[data-instance-option]') as Element;
+    expect(namedOption.getAttribute('data-instance-tip-anchor')).toBe('row');
+    expect(document.querySelector('.instance-option-tip-dropdown')).toBeTruthy();
+    const tip = await hoverTip(namedOption);
     expect(tip.getAttribute('data-host-tip-placement')).toBe('right');
+    expect(tip.getAttribute('data-host-tip-adjust')).toBe('flip-x');
+    expect(tip.closest('.ant-select-dropdown')).toBeNull();
     expect(tip.querySelector('[data-host-identity-field="hostname"]')?.textContent).toContain('主机名：');
     expect(screen.getAllByText('k8s-nginx-v1-25-stub').length).toBeGreaterThan(0);
     expect(screen.getAllByText('bare-host-instance').length).toBeGreaterThan(0);
