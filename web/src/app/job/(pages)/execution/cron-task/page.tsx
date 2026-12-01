@@ -25,6 +25,7 @@ import { ColumnItem } from '@/types';
 import SearchActionBar from '@/components/search-action-bar';
 import TopSection from '@/components/top-section';
 import Permission from '@/components/permission';
+import OrganizationTags, { getOrganizationColumnWidth } from '@/app/job/components/organization-tags';
 import { useRouter } from 'next/navigation';
 import dayjs from 'dayjs';
 
@@ -268,6 +269,13 @@ const CronTaskPage = () => {
       },
     },
     {
+      title: t('job.organization'),
+      dataIndex: 'team_name',
+      key: 'team_name',
+      width: getOrganizationColumnWidth(data),
+      render: (_: unknown, record: ScheduledTask) => <OrganizationTags names={record.team_name} />,
+    },
+    {
       title: t('job.executionStrategy'),
       dataIndex: 'cron_expression',
       key: 'schedule',
@@ -391,8 +399,11 @@ const CronTaskPage = () => {
       <TopSection
         title={t('job.scheduledTask')}
         content={t('job.scheduledTaskDesc')}
-        className="mb-4 shrink-0"
+        className="mb-2 shrink-0"
       />
+      <p className="mb-4 shrink-0 px-1 text-xs leading-snug text-[var(--color-text-3)]">
+        {t('job.includeSubgroupsPageNote')}
+      </p>
 
       {/* Table Section */}
       <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] px-6 py-6">
