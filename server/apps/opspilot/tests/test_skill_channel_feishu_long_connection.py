@@ -27,7 +27,7 @@ from apps.opspilot.services.skill_channel_feishu_long_connection import (
     FeishuInbound,
     FeishuLongConnectionLeader,
 )
-from apps.opspilot.services.skill_channel_feishu_long_connection_sdk import LarkFeishuTransport, inbound_from_event
+from apps.opspilot.services.skill_channel_feishu_long_connection_sdk import LarkFeishuTransport, _markdown_body, inbound_from_event
 
 SECRET_SENTINEL = "feishu-secret-should-not-be-logged"
 
@@ -335,6 +335,12 @@ def test_text_updates_the_same_bubble_then_finishes():
     agent.requests[0].finish()
     assert gateway.updates[-1] == ("om_1", "磁盘使用率 70%")
     assert [item[1] for item in gateway.replies] == [PROCESSING_TEXT]
+
+
+def test_feishu_markdown_keeps_org_commands_inside_code():
+    body = json.loads(_markdown_body("当前组织是 Default。要换组织请发送 /切换组织。要退出请发送 /取消。"))
+    text = body["zh_cn"]["content"][0][0]["text"]
+    assert text == "当前组织是 Default。要换组织请发送 `/切换组织`。要退出请发送 `/取消`。"
 
 
 def test_feishu_reply_and_updates_render_markdown_on_the_same_message():

@@ -15,6 +15,7 @@ from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.tools.rpc_identity import resolve_rpc_user_info
+from apps.opspilot.services.skill_channel_tool_organization import OrganizationChoiceRequired
 from apps.rpc.base import AppClient, RpcClient
 
 CONSTRUCTOR_PARAMS = []
@@ -281,6 +282,8 @@ def search_data_sources(requirements: list[dict], config: RunnableConfig) -> dic
             team_id=caller["team"],
             user_info=caller,
         )
+    except OrganizationChoiceRequired:
+        raise
     except Exception as exc:
         _log_rpc_failure("search_dashboard_data_sources", exc)
         return _fail(str(exc))
@@ -332,6 +335,8 @@ def prepare_dashboard_proposal(
             team_id=caller["team"],
             user_info=caller,
         )
+    except OrganizationChoiceRequired:
+        raise
     except Exception as exc:
         _log_rpc_failure("prepare_dashboard_proposal", exc)
         return _fail(str(exc))
