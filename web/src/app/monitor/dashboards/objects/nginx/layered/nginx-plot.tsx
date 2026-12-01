@@ -6,7 +6,6 @@ import { BarChart } from 'echarts/charts';
 import echarts from '../../../shared/widgets/echarts-setup';
 import { useECharts } from '../../../shared/widgets/useECharts';
 import { clipChartDataToWindow } from '../../../shared/utils/pro-chart-window';
-import { flatZeroStrokeSeries } from '../../host/layered/flat-zero-stroke';
 import { useProTimeWindow } from '../../host/layered/pro-time-window';
 import { useThemeColors } from '../../host/layered/theme-color';
 import { formatIntegerTick, integerCountAxis } from '../../../shared/widgets/integer-count-axis';
@@ -85,7 +84,6 @@ export function NginxPlot({
     const bounds = percent
       ? { min: 0, max: 100, interval: 50 }
       : countBounds ?? sharedBounds ?? { min: 0, max: 1, interval: 1 };
-    const mark = plotted.length <= 30;
     return {
       animation: false,
       backgroundColor: 'transparent',
@@ -150,16 +148,30 @@ export function NginxPlot({
         const values = plotted.map((point) => readValue(point, key));
         const finite = values.filter((value): value is number => value != null);
         const allZero = finite.length > 0 && finite.every((value) => value === 0);
+        const linePoints = plotted.map((point) => [point.time, readValue(point, key)]);
         if (kind !== 'bar' && allZero) {
-          return flatZeroStrokeSeries({
+          return {
+            type: 'line' as const,
             name,
-            color,
-            liftPx: 8,
-            symbols: mark,
-            symbolRadius: 2,
-            breakOnNull: true,
-            points: plotted.map((point) => [Number(point.time), readValue(point, key)] as const)
-          });
+            step: kind === 'step' ? 'end' as const : undefined,
+            smooth: kind === 'step' ? 0 : 0.15,
+            connectNulls: false,
+            showSymbol: false,
+            symbol: 'circle' as const,
+            symbolSize: 4,
+            clip: false as const,
+            z: 5,
+            itemStyle: { color },
+            emphasis: { scale: true },
+            lineStyle: {
+              width: 2,
+              color,
+              shadowColor: color,
+              shadowBlur: 0,
+              shadowOffsetY: -8
+            },
+            data: linePoints
+          };
         }
         if (kind === 'bar') {
           return {
@@ -177,12 +189,13 @@ export function NginxPlot({
           step: kind === 'step' ? 'end' as const : undefined,
           smooth: kind === 'step' ? 0 : 0.15,
           connectNulls: false,
-          showSymbol: mark,
-          symbol: mark ? 'circle' as const : 'none' as const,
+          showSymbol: false,
+          symbol: 'circle' as const,
           symbolSize: 4,
+          emphasis: { scale: true },
           itemStyle: { color },
           lineStyle: { width: 1.6, color },
-          data: plotted.map((point) => [point.time, readValue(point, key)])
+          data: linePoints
         };
       })
     };

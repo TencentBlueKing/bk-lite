@@ -13,7 +13,6 @@ import { CardAlertDot, cardAlertClass } from './card-alert';
 import { seriesMarkerColor } from './readings';
 import type { TabAlertLevel } from './tab-level';
 import { clipChartDataToWindow } from '../../../shared/utils/pro-chart-window';
-import { flatZeroStrokeSeries } from './flat-zero-stroke';
 import { describeFocusAxis, seriesSampleValues } from './focus-axis';
 import { useProTimeWindow } from './pro-time-window';
 import { useThemeColors } from './theme-color';
@@ -1054,20 +1053,39 @@ export default function ThinTimeSeries({
           return itemSamples.length > 0 && itemSamples.every((value) => value === 0);
         });
         if (liftPx > 0 && flatZero && !domainLifted && (!stackId || chartAllZero)) {
-          return flatZeroStrokeSeries({
+          // 只有 Nginx 传入 floorStrokeLiftPx。全 0 用抬起的实线，不画满屏圆点。
+          // 平时 showSymbol 关闭，悬浮仍用 circle 高亮当前点。
+          return {
+            type: 'line' as const,
             name: legends[index]?.title || legends[index]?.label || key,
-            color,
-            dashed,
-            liftPx,
-            points: plotted.map((point) => {
+            ...(splitAxes ? { yAxisIndex: index } : {}),
+            showSymbol: false,
+            symbol: 'circle' as const,
+            symbolSize: 4,
+            smooth: 0.15,
+            connectNulls: true,
+            clip: false as const,
+            z: 5,
+            itemStyle: { color },
+            emphasis: { scale: true },
+            data: plotted.map((point) => {
               const value = point[key];
-              return [Number(point.time), typeof value === 'number' ? value : null] as const;
-            })
-          });
+              return [point.time, typeof value === 'number' ? value : null];
+            }),
+            lineStyle: {
+              width: 2,
+              color,
+              type: dashed ? 'dashed' as const : 'solid' as const,
+              shadowColor: color,
+              shadowBlur: 0,
+              shadowOffsetY: -liftPx
+            }
+          };
         }
         // 贴底描边改成轴线色，彩色影子抬进图区。数值仍是采样本身，不造非零点。
         // 全 0 的这条线不走贴底：留在 0，靠序列色和采样点认出来。对照序列没点时也不要把主序列藏掉。
         const zeroCountLine = markedZeroSeries(markZeroCount, samples);
+        const hoverPoint = liftPx > 0 && !zeroCountLine;
         const sitsOnFloor = !baselineEvenAxis && !zeroCountLine && Boolean(
           axisColor
           && extent
@@ -1082,7 +1100,8 @@ export default function ThinTimeSeries({
           name: legends[index]?.title || legends[index]?.label || key,
           ...(splitAxes ? { yAxisIndex: index } : {}),
           showSymbol: zeroCountLine,
-          symbol: zeroCountLine ? 'circle' as const : 'none' as const,
+          symbol: zeroCountLine || hoverPoint ? 'circle' as const : 'none' as const,
+          ...(hoverPoint ? { symbolSize: 4, emphasis: { scale: true } } : {}),
           ...(zeroCountLine ? { showAllSymbol: true, symbolSize: ZERO_COUNT_SYMBOL_SIZE, large: false } : {}),
           smooth: onFloor || coloredFloor || zeroCountLine ? 0 : 0.15,
           connectNulls: true,
