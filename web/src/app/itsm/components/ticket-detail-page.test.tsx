@@ -8,7 +8,8 @@ const api = vi.hoisted(() => ({ ready: true, getTicket: vi.fn(), recoverStart: v
 vi.mock('next/navigation', () => ({ useParams: () => ({ id: '9' }), useRouter: () => ({}) }));
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => api }));
 vi.mock('@/utils/i18n', () => {
-  const t = (key: string) => key === 'itsm.ticket.unavailable' ? '工单不存在或当前账号没有访问权限' : key;
+  const translated: Record<string, string> = { 'itsm.ticket.unavailable': '工单不存在或当前账号没有访问权限', 'itsm.ticket.stages': '流程阶段', 'itsm.ticket.stageCurrent': '进行中' };
+  const t = (key: string) => translated[key] || key;
   return { useTranslation: () => ({ t }) };
 });
 vi.mock('../settings/runtime-settings', () => ({ useItsmRuntimeSettings: () => ({ settings: {} }) }));
@@ -29,6 +30,18 @@ const detail = (id: number) => ({
   id: 9, status: 'processing', title: '并行审批', nodes: [], creator: 'tester', selected_task_id: id,
   fields: [{ key: 'node' + id, type: 'input', label: '节点字段' + id, required: true }], form_data: { ['node' + id]: '原值' },
   tasks: [1, 2].map(key => ({ id: key, node_id: 'node' + key, node_name: '处理' + key, can_operate: true, allowed_actions: ['save'] })),
+});
+it('按工单版本展示流程阶段与当前进度', async () => {
+  api.getTicket.mockResolvedValue({ ...detail(1), stages: [
+    { key: 'submit', name: '提交申请', state: 'done' },
+    { key: 'review', name: '运维审批', state: 'current' },
+    { key: 'deliver', name: '交付', state: 'waiting' },
+  ] });
+  render(<App><TicketDetailPage /></App>);
+  const stages = await screen.findByRole('list', { name: '流程阶段' });
+  expect(stages.textContent).toContain('运维审批');
+  expect(stages.textContent).toContain('进行中');
+  expect(stages.querySelectorAll('li')).toHaveLength(3);
 });
 it('读取无权工单后可返回或重试，切换并行任务后仅提交对应表单', async () => {
   api.getTicket.mockRejectedValueOnce(Object.assign(new Error('无权访问'), { status: 403 })).mockImplementation(async (_id, taskId) => detail(taskId || 1));
