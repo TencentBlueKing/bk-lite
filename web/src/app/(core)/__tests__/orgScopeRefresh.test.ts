@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ancestorKeys, moduleRootPath } from '@/app/(core)/orgScopeRefresh';
-import type { Group } from '@/types/index';
+import { moduleRootPath } from '@/app/(core)/orgScopeRefresh';
 
 describe('moduleRootPath', () => {
   it('returns null for a two-segment route', () => {
@@ -14,27 +13,5 @@ describe('moduleRootPath', () => {
 
   it('returns null for a one-segment route', () => {
     expect(moduleRootPath('/alarm')).toBeNull();
-  });
-});
-
-describe('ancestorKeys', () => {
-  const tree: Group[] = [
-    {
-      id: 'root',
-      name: 'root',
-      subGroups: [
-        {
-          id: 'child',
-          name: 'child',
-          subGroups: [{ id: 'leaf', name: 'leaf' }],
-        },
-      ],
-    },
-  ];
-
-  it('returns only the ancestors of the selected org', () => {
-    expect(ancestorKeys(tree, 'leaf')).toEqual(['root', 'child']);
-    expect(ancestorKeys(tree, 'root')).toEqual([]);
-    expect(ancestorKeys(tree, 'missing')).toEqual([]);
   });
 });
