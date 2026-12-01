@@ -60,6 +60,43 @@ export function isFavoriteOverLimit(value: FavoriteHabit): boolean {
     || favoriteHabitBytes(value) > FAVORITE_VALUE_BYTE_LIMIT;
 }
 
+export function metricNamesByIds(
+  groups: ReadonlyArray<{ child?: ReadonlyArray<{ id?: number; name?: string }> | null }>,
+  metricIds: readonly number[],
+): string[] {
+  if (!metricIds.length) {
+    return [];
+  }
+  const selected = new Set(metricIds);
+  const names: string[] = [];
+  groups.forEach((group) => {
+    (group.child || []).forEach((item) => {
+      if (item.id != null && selected.has(item.id)) {
+        names.push(String(item.name || ''));
+      }
+    });
+  });
+  return names;
+}
+
+/** 勾选「我关注的指标」时，下拉新选中的名字里只要有未关注项，就要放开筛选。空选择表示回到全部，不在这里放开。 */
+export function selectionIncludesUnfavorited(input: {
+  pluginId: string;
+  favoriteKeys: ReadonlySet<string>;
+  names: readonly string[];
+}): boolean {
+  if (!input.pluginId || !input.names.length) {
+    return false;
+  }
+  return input.names.some((name) => {
+    const metricName = name.trim();
+    if (!metricName) {
+      return false;
+    }
+    return !input.favoriteKeys.has(metricFavoriteKey(input.pluginId, metricName));
+  });
+}
+
 export function countEffectiveFavorites(input: {
   groups: ReadonlyArray<{ child?: ReadonlyArray<{ name?: string }> | null }>;
   pluginId: string;

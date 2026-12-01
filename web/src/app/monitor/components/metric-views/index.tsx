@@ -34,6 +34,7 @@ import LazyMetricItem from './lazyMetricItem';
 import {
   favoriteMonitorObjectId,
   metricFavoriteKey,
+  metricNamesByIds,
 } from './metricFavorites';
 import { useCatalogGate, useFavoriteDirectory } from './useFavoriteDirectory';
 import {
@@ -218,7 +219,6 @@ const MetricViews: React.FC<ViewDetailProps> = ({
   >([]);
   const [processFilterLoading, setProcessFilterLoading] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
-  const metricSelect = useMetricSelectOptions(originMetricData);
   const [hideEmpty, setHideEmpty] = useState(false);
 
   // 添加懒加载和请求管理相关状态
@@ -281,14 +281,19 @@ const MetricViews: React.FC<ViewDetailProps> = ({
     effectiveFavoriteCount,
     handleFavoritesSwitch,
     handleToggleStar,
+    releaseFavoritesIfSelectionLeaves,
   } = useFavoriteDirectory({
     favoriteObjectId,
     pluginId: favoritePluginId,
-    groups: metricData,
+    groups: originMetricData,
     catalogBusy,
-    entryKey: String(instanceId || ''),
+    instanceId: String(instanceId || ''),
     getUserHabit,
     saveUserHabit,
+  });
+  const metricSelect = useMetricSelectOptions(originMetricData, {
+    pluginId: favoritePluginId,
+    keys: favoriteKeys,
   });
   const favoriteQueriesReadyRef = useRef(false);
   favoriteQueriesReadyRef.current = queriesReady;
@@ -992,6 +997,9 @@ const MetricViews: React.FC<ViewDetailProps> = ({
 
   const handleMetricIdChange = (val: number[]) => {
     const nextIds = val || [];
+    if (nextIds.length) {
+      releaseFavoritesIfSelectionLeaves(metricNamesByIds(originMetricData, nextIds));
+    }
     setMetricIds(nextIds);
 
     cancelAllRequests();

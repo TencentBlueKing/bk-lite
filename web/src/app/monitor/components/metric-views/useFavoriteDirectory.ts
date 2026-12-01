@@ -12,8 +12,13 @@ import {
   isFavoriteOverLimit,
   parseFavoriteHabit,
   resolveFavoriteToggle,
+  selectionIncludesUnfavorited,
   type FavoriteHabit,
 } from './metricFavorites';
+
+function catalogIdentityOf(objectId: string, pluginId: string, instanceId: string): string {
+  return `${objectId}\0${pluginId}\0${instanceId}`;
+}
 
 /** 目录身份变了就重新等待；只有 settle 同一个身份才算目录已经落地。 */
 export function useCatalogGate(identity: string) {
@@ -30,10 +35,10 @@ export function useCatalogGate(identity: string) {
 export function useFavoriteDirectory(input: {
   favoriteObjectId: string;
   pluginId: string;
+  /** 完整目录。搜索下拉选中后的 metricData 不能拿来计数，否则数量会跟着选中项跳动。 */
   groups: IndexViewItem[];
   catalogBusy: boolean;
-  /** 同一对象下的实例。从空变成有实例时重做一次初始默认，之后切换实例不再勾回。 */
-  entryKey: string;
+  instanceId: string;
   getUserHabit: (habitKey: string) => Promise<unknown>;
   saveUserHabit: (habitKey: string, habitValue: Record<string, unknown>) => Promise<unknown>;
 }) {
@@ -44,26 +49,37 @@ export function useFavoriteDirectory(input: {
   const [favoritesOn, setFavoritesOn] = useState(false);
   const [favoritesReady, setFavoritesReady] = useState(false);
   const [favoritesLoadFailed, setFavoritesLoadFailed] = useState(false);
-  const [bootstrapReady, setBootstrapReady] = useState(false);
+  const [habitObjectId, setHabitObjectId] = useState('');
+  const [decisionIdentity, setDecisionIdentity] = useState('');
   const favoriteStateRef = useRef({ keys: [] as string[], favoritesOn: false });
   const favoriteAckedRef = useRef({ keys: [] as string[], favoritesOn: false });
   const favoriteSaveQueueRef = useRef(Promise.resolve());
   const dismissedRef = useRef(false);
-  const entryKeyRef = useRef<string | null>(null);
   const groupsRef = useRef(input.groups);
   const pluginIdRef = useRef(input.pluginId);
   groupsRef.current = input.groups;
   pluginIdRef.current = input.pluginId;
+  const catalogIdentity = catalogIdentityOf(input.favoriteObjectId, input.pluginId, input.instanceId);
+  const identityRef = useRef(catalogIdentity);
+  if (identityRef.current !== catalogIdentity) {
+    const previous = identityRef.current.split('\0');
+    const next = catalogIdentity.split('\0');
+    if (previous[0] !== next[0] || previous[2] !== next[2]) {
+      dismissedRef.current = false;
+    }
+    identityRef.current = catalogIdentity;
+  }
   const favoriteKeySet = new Set(favoriteKeys);
   const effectiveFavoriteCount = countEffectiveFavorites({
     groups: input.groups,
     pluginId: input.pluginId,
     favoriteKeys: favoriteKeySet,
   });
+  const habitReady = favoritesReady && habitObjectId === input.favoriteObjectId;
   const queriesReady = canQueryDirectoryMetrics({
     favoriteObjectId: input.favoriteObjectId,
-    favoritesReady,
-    bootstrapReady,
+    favoritesReady: habitReady,
+    bootstrapReady: decisionIdentity === catalogIdentity,
   });
 
   useEffect(() => {
@@ -73,7 +89,7 @@ export function useFavoriteDirectory(input: {
       setFavoritesOn(false);
       setFavoritesReady(false);
       setFavoritesLoadFailed(false);
-      setBootstrapReady(true);
+      setHabitObjectId('');
       favoriteStateRef.current = { keys: [], favoritesOn: false };
       return;
     }
@@ -82,7 +98,7 @@ export function useFavoriteDirectory(input: {
     setFavoritesOn(false);
     setFavoritesReady(false);
     setFavoritesLoadFailed(false);
-    setBootstrapReady(false);
+    setHabitObjectId('');
     favoriteStateRef.current = { keys: [], favoritesOn: false };
     favoriteAckedRef.current = { keys: [], favoritesOn: false };
     const habitKey = favoriteHabitKey(input.favoriteObjectId);
@@ -96,6 +112,7 @@ export function useFavoriteDirectory(input: {
         favoriteAckedRef.current = { keys: parsed.keys.slice(), favoritesOn: false };
         setFavoriteKeys(parsed.keys);
         setFavoritesOn(false);
+        setHabitObjectId(input.favoriteObjectId);
         setFavoritesReady(true);
       })
       .catch(() => {
@@ -103,8 +120,8 @@ export function useFavoriteDirectory(input: {
           return;
         }
         setFavoritesLoadFailed(true);
+        setHabitObjectId(input.favoriteObjectId);
         setFavoritesReady(true);
-        setBootstrapReady(true);
         message.error(tRef.current('common.operationFailed', '操作失败'));
       });
     return () => {
@@ -113,45 +130,36 @@ export function useFavoriteDirectory(input: {
   }, [input.favoriteObjectId, input.getUserHabit]);
 
   useEffect(() => {
-    const previous = entryKeyRef.current;
-    entryKeyRef.current = input.entryKey;
-    if (previous === null || previous || !input.entryKey) {
+    if (!input.favoriteObjectId || !favoritesReady || habitObjectId !== input.favoriteObjectId || input.catalogBusy) {
       return;
     }
-    dismissedRef.current = false;
-    setFavoritesOn(false);
-    setBootstrapReady(false);
-  }, [input.entryKey]);
-
-  useEffect(() => {
-    if (bootstrapReady || !input.favoriteObjectId || !favoritesReady || input.catalogBusy) {
+    if (decisionIdentity === catalogIdentity) {
       return;
     }
-    if (favoritesLoadFailed || dismissedRef.current) {
-      setBootstrapReady(true);
-      return;
-    }
-    const count = countEffectiveFavorites({
-      groups: input.groups,
-      pluginId: input.pluginId,
-      favoriteKeys: new Set(favoriteKeys),
-    });
-    if (count > 0) {
-      favoriteStateRef.current = {
-        keys: favoriteStateRef.current.keys.slice(),
-        favoritesOn: true,
-      };
-      setFavoritesOn(true);
-    }
-    setBootstrapReady(true);
+    const count = favoritesLoadFailed
+      ? 0
+      : countEffectiveFavorites({
+        groups: input.groups,
+        pluginId: input.pluginId,
+        favoriteKeys: new Set(favoriteKeys),
+      });
+    const nextOn = !favoritesLoadFailed && !dismissedRef.current && count > 0;
+    favoriteStateRef.current = {
+      keys: favoriteStateRef.current.keys.slice(),
+      favoritesOn: nextOn,
+    };
+    setFavoritesOn(nextOn);
+    setDecisionIdentity(catalogIdentity);
   }, [
-    bootstrapReady,
+    catalogIdentity,
+    decisionIdentity,
     input.favoriteObjectId,
     input.catalogBusy,
     input.groups,
     input.pluginId,
     favoritesReady,
     favoritesLoadFailed,
+    habitObjectId,
     favoriteKeys,
   ]);
 
@@ -208,17 +216,41 @@ export function useFavoriteDirectory(input: {
   };
 
   const handleFavoritesSwitch = (on: boolean) => {
-    if (!favoritesReady || favoritesLoadFailed || !input.favoriteObjectId || !bootstrapReady) {
+    if (!habitReady || favoritesLoadFailed || !input.favoriteObjectId || decisionIdentity !== catalogIdentity) {
       return;
     }
-    if (!on) {
-      dismissedRef.current = true;
-    }
+    dismissedRef.current = !on;
     applyFavoriteHabit({
       version: 1,
       keys: favoriteStateRef.current.keys.slice(),
       favoritesOn: on,
     });
+  };
+
+  const releaseFavoritesIfSelectionLeaves = (names: readonly string[]) => {
+    const latest = favoriteStateRef.current;
+    if (!latest.favoritesOn || decisionIdentity !== catalogIdentity) {
+      return false;
+    }
+    const leaves = selectionIncludesUnfavorited({
+      pluginId: pluginIdRef.current,
+      favoriteKeys: new Set(latest.keys),
+      names,
+    });
+    if (!leaves) {
+      return false;
+    }
+    dismissedRef.current = true;
+    applyFavoriteHabit({
+      version: 1,
+      keys: latest.keys.slice(),
+      favoritesOn: false,
+    });
+    message.info(tRef.current(
+      'monitor.views.favoriteFilterCleared',
+      '所选指标包含未关注项，已自动取消「我关注的指标」筛选',
+    ));
+    return true;
   };
 
   const handleToggleStar = (item: MetricItem) => {
@@ -265,10 +297,10 @@ export function useFavoriteDirectory(input: {
     favoritesOn,
     favoritesReady,
     favoritesLoadFailed,
-    bootstrapReady,
     queriesReady,
     effectiveFavoriteCount,
     handleFavoritesSwitch,
     handleToggleStar,
+    releaseFavoritesIfSelectionLeaves,
   };
 }

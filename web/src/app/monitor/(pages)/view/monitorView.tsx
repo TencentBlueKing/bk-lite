@@ -28,6 +28,7 @@ import LazyMetricItem from '@/app/monitor/components/metric-views/lazyMetricItem
 import {
   favoriteMonitorObjectId,
   metricFavoriteKey,
+  metricNamesByIds,
 } from '@/app/monitor/components/metric-views/metricFavorites';
 import { useCatalogGate, useFavoriteDirectory } from '@/app/monitor/components/metric-views/useFavoriteDirectory';
 import {
@@ -122,7 +123,6 @@ const MonitorView: React.FC<ViewModalProps> = ({
   >([]);
   const [processFilterLoading, setProcessFilterLoading] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
-  const metricSelect = useMetricSelectOptions(originMetricData);
   const [loadedMetricIds, setLoadedMetricIds] = useState<Set<number>>(
     new Set()
   );
@@ -182,14 +182,19 @@ const MonitorView: React.FC<ViewModalProps> = ({
     effectiveFavoriteCount,
     handleFavoritesSwitch,
     handleToggleStar,
+    releaseFavoritesIfSelectionLeaves,
   } = useFavoriteDirectory({
     favoriteObjectId,
     pluginId: favoritePluginId,
-    groups: metricData,
+    groups: originMetricData,
     catalogBusy,
-    entryKey: viewInstanceId,
+    instanceId: viewInstanceId,
     getUserHabit,
     saveUserHabit,
+  });
+  const metricSelect = useMetricSelectOptions(originMetricData, {
+    pluginId: favoritePluginId,
+    keys: favoriteKeys,
   });
   const favoriteQueriesReadyRef = useRef(false);
   favoriteQueriesReadyRef.current = queriesReady;
@@ -788,6 +793,9 @@ const MonitorView: React.FC<ViewModalProps> = ({
 
   const handleMetricIdChange = (val: number[]) => {
     const nextIds = val || [];
+    if (nextIds.length) {
+      releaseFavoritesIfSelectionLeaves(metricNamesByIds(originMetricData, nextIds));
+    }
     setMetricIds(nextIds);
 
     cancelAllRequests();
