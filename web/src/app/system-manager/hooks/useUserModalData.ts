@@ -15,6 +15,7 @@ import {
   type TreeSelectNode,
   type UserDetailResponse,
   processRoleTreeData,
+  clientsForRoleTree,
   extractGroupIds,
   extractPersonalRoleIds,
   buildGroupRulesFromUserDetail,
@@ -121,7 +122,7 @@ export function useUserModalData(): UseUserModalDataReturn {
     async () => {
       try {
         setRoleLoading(true);
-        const roleData = await getRoleList({ client_list: clientData });
+        const roleData = await getRoleList({ client_list: clientsForRoleTree(clientData) });
         allModuleRoleIdsRef.current = new Set(extractModuleRoleIds(roleData));
         const processedRoleData = processRoleTreeData(roleData, t('common.externalApp'), canEditModuleRoles);
         setRoleTreeData(processedRoleData);
