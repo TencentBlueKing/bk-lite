@@ -1,10 +1,11 @@
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { Modal } from 'antd';
+import { message, Modal } from 'antd';
 import { describe, expect, it, vi } from 'vitest';
 import type { IndexViewItem, MetricItem } from '@/app/monitor/types';
 import en from '@/app/monitor/locales/en.json';
 import zh from '@/app/monitor/locales/zh.json';
+import { buildGroupedMetricSelectOptions } from '../../metricSelectOptions';
 import { DirectoryFilterChecks } from '../directoryFilterChecks';
 import { selectDirectoryGroups } from '../directoryQuery';
 import {
@@ -12,6 +13,7 @@ import {
   countEffectiveFavorites,
   favoriteFilterLabel,
   favoritesOnAfterCatalogChange,
+  selectionIncludesUnfavorited,
 } from '../metricFavorites';
 import { useCatalogGate, useFavoriteDirectory } from '../useFavoriteDirectory';
 
@@ -76,7 +78,7 @@ function BootHarness(props: {
   pluginId?: string;
   groups: IndexViewItem[];
   catalogBusy: boolean;
-  entryKey?: string;
+  instanceId?: string;
   habit: unknown;
   refreshToken?: number;
 }) {
@@ -90,7 +92,7 @@ function BootHarness(props: {
     pluginId: props.pluginId ?? 'plugin-1',
     groups: props.groups,
     catalogBusy: props.catalogBusy,
-    entryKey: props.entryKey ?? 'inst-1',
+    instanceId: props.instanceId ?? 'inst-1',
     getUserHabit,
     saveUserHabit,
   });
@@ -120,6 +122,13 @@ function BootHarness(props: {
       <div data-testid="visible">{directory.queriesReady ? names : 'held'}</div>
       <div data-testid="queried">{queried.current.filter(Boolean).join('|')}</div>
       <div data-testid="refresh">{props.refreshToken ?? 0}</div>
+      <div data-testid="count">{directory.effectiveFavoriteCount}</div>
+      <button type="button" onClick={() => directory.releaseFavoritesIfSelectionLeaves(['cpu'])}>
+        select-cpu
+      </button>
+      <button type="button" onClick={() => directory.releaseFavoritesIfSelectionLeaves(['cpu', 'mem'])}>
+        select-mixed
+      </button>
       {props.groups.flatMap((group) => group.child || []).map((item) => (
         <button key={item.id} type="button" onClick={() => directory.handleToggleStar(item)}>
           {`star-${item.name}`}
@@ -155,6 +164,20 @@ describe('关注目录初始默认', () => {
     expect(en.monitor.views.favoriteMetricsCount).toBe('Favorite metrics ({count})');
     expect(zh.monitor.views.favorited).toBe('已关注');
     expect(en.monitor.views.favorite).toBe('Favorite');
+    expect(zh.monitor.views.favoriteFilterCleared).toBe('所选指标包含未关注项，已自动取消「我关注的指标」筛选');
+    expect(en.monitor.views.favoriteFilterCleared).toBe(
+      'Selected metrics include unfavorited items; cleared the "Favorite metrics" filter.',
+    );
+    expect(selectionIncludesUnfavorited({
+      pluginId: 'plugin-1',
+      favoriteKeys: keys,
+      names: ['cpu'],
+    })).toBe(false);
+    expect(selectionIncludesUnfavorited({
+      pluginId: 'plugin-1',
+      favoriteKeys: keys,
+      names: ['cpu', 'mem'],
+    })).toBe(true);
   });
 
   it('目录未落地前不查询，落地后有交集则默认只查关注', async () => {
@@ -203,30 +226,41 @@ describe('关注目录初始默认', () => {
     expect(checkedBox((name) => name === '我关注的指标').checked).toBe(false);
   });
 
-  it('手动取消后，刷新、切目录和切实例都不会自动勾回', async () => {
+  it('手动取消后，刷新和切时间不自动勾回；切实例会重置并重新勾选', async () => {
     const groups = groupsOf(['cpu', 'mem']);
     const habit = { keys: ['plugin-1:cpu'], favoritesOn: false };
     const { rerender } = render(
-      <BootHarness groups={groups} catalogBusy={false} entryKey="inst-1" habit={habit} refreshToken={0} />,
+      <BootHarness groups={groups} catalogBusy={false} instanceId="aix" habit={habit} refreshToken={0} />,
     );
     await waitFor(() => {
       expect(checkedBox('我关注的指标 (1)').checked).toBe(true);
     });
     fireEvent.click(checkedBox('我关注的指标 (1)'));
     expect(checkedBox('我关注的指标 (1)').checked).toBe(false);
-    expect(screen.getByTestId('visible').textContent).toBe('cpu,mem');
 
     rerender(
-      <BootHarness groups={groupsOf(['cpu', 'mem'])} catalogBusy entryKey="inst-1" habit={habit} refreshToken={1} />,
+      <BootHarness groups={groupsOf(['cpu', 'mem'])} catalogBusy instanceId="aix" habit={habit} refreshToken={1} />,
     );
     rerender(
-      <BootHarness groups={groupsOf(['cpu', 'mem'])} catalogBusy={false} entryKey="inst-2" habit={habit} refreshToken={2} />,
+      <BootHarness groups={groupsOf(['cpu', 'mem'])} catalogBusy={false} instanceId="aix" habit={habit} refreshToken={2} />,
     );
     await waitFor(() => {
       expect(screen.getByTestId('refresh').textContent).toBe('2');
     });
     expect(checkedBox('我关注的指标 (1)').checked).toBe(false);
     expect(screen.getByTestId('visible').textContent).toBe('cpu,mem');
+
+    rerender(
+      <BootHarness groups={groupsOf(['cpu', 'mem'])} catalogBusy instanceId="linux" habit={habit} refreshToken={3} />,
+    );
+    expect(screen.getByTestId('phase').textContent).toBe('held');
+    rerender(
+      <BootHarness groups={groupsOf(['cpu', 'mem'])} catalogBusy={false} instanceId="linux" habit={habit} refreshToken={4} />,
+    );
+    await waitFor(() => {
+      expect(checkedBox('我关注的指标 (1)').checked).toBe(true);
+    });
+    expect(screen.getByTestId('visible').textContent).toBe('cpu');
   });
 
   it('取消最后一个有效关注后回到全量', async () => {
@@ -286,6 +320,190 @@ describe('关注目录初始默认', () => {
     await waitFor(() => {
       expect(checkedBox('我关注的指标 (1)').checked).toBe(true);
     });
+  });
+
+  it('切到 0 关注页签回全量且不记取消，切回有关注页签会重新勾选', async () => {
+    const habit = { keys: ['plugin-1:cpu'], favoritesOn: false };
+    const { rerender } = render(
+      <BootHarness
+        pluginId="plugin-1"
+        instanceId="linux"
+        groups={groupsOf(['cpu', 'mem'])}
+        catalogBusy={false}
+        habit={habit}
+      />,
+    );
+    await waitFor(() => {
+      expect(checkedBox('我关注的指标 (1)').checked).toBe(true);
+    });
+    rerender(
+      <BootHarness
+        pluginId="plugin-2"
+        instanceId="linux"
+        groups={groupsOf(['disk'])}
+        catalogBusy
+        habit={habit}
+      />,
+    );
+    expect(screen.getByTestId('phase').textContent).toBe('held');
+    rerender(
+      <BootHarness
+        pluginId="plugin-2"
+        instanceId="linux"
+        groups={groupsOf(['disk'])}
+        catalogBusy={false}
+        habit={habit}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('phase').textContent).toBe('ready');
+    });
+    expect(checkedBox((name) => name === '我关注的指标').checked).toBe(false);
+    expect(screen.getByTestId('visible').textContent).toBe('disk');
+
+    rerender(
+      <BootHarness
+        pluginId="plugin-1"
+        instanceId="linux"
+        groups={groupsOf(['cpu', 'mem'])}
+        catalogBusy
+        habit={habit}
+      />,
+    );
+    expect(screen.getByTestId('phase').textContent).toBe('held');
+    rerender(
+      <BootHarness
+        pluginId="plugin-1"
+        instanceId="linux"
+        groups={groupsOf(['cpu', 'mem'])}
+        catalogBusy={false}
+        habit={habit}
+      />,
+    );
+    await waitFor(() => {
+      expect(checkedBox('我关注的指标 (1)').checked).toBe(true);
+    });
+    expect(screen.getByTestId('visible').textContent).toBe('cpu');
+  });
+
+  it('Linux 切到没有关注的 AIX 目录时回全量，再切回 Linux 会重新勾选', async () => {
+    const habit = { keys: ['plugin-1:cpu'], favoritesOn: false };
+    const { rerender } = render(
+      <BootHarness instanceId="linux" groups={groupsOf(['cpu', 'mem'])} catalogBusy={false} habit={habit} />,
+    );
+    await waitFor(() => {
+      expect(checkedBox('我关注的指标 (1)').checked).toBe(true);
+    });
+    rerender(
+      <BootHarness instanceId="aix" groups={groupsOf(['disk'])} catalogBusy habit={habit} />,
+    );
+    expect(screen.getByTestId('phase').textContent).toBe('held');
+    rerender(
+      <BootHarness instanceId="aix" groups={groupsOf(['disk'])} catalogBusy={false} habit={habit} />,
+    );
+    await waitFor(() => {
+      expect(checkedBox((name) => name === '我关注的指标').checked).toBe(false);
+    });
+    expect(screen.getByTestId('visible').textContent).toBe('disk');
+    rerender(
+      <BootHarness instanceId="linux" groups={groupsOf(['cpu', 'mem'])} catalogBusy={false} habit={habit} />,
+    );
+    await waitFor(() => {
+      expect(checkedBox('我关注的指标 (1)').checked).toBe(true);
+    });
+  });
+
+  it('下拉选中未关注项时取消筛选并记下来，只选已关注项则保持勾选', async () => {
+    const info = vi.spyOn(message, 'info').mockImplementation(() => ({}) as never);
+    render(
+      <BootHarness
+        groups={groupsOf(['cpu', 'mem'])}
+        catalogBusy={false}
+        habit={{ keys: ['plugin-1:cpu'], favoritesOn: false }}
+      />,
+    );
+    await waitFor(() => {
+      expect(checkedBox('我关注的指标 (1)').checked).toBe(true);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'select-cpu' }));
+    expect(checkedBox('我关注的指标 (1)').checked).toBe(true);
+    expect(info).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'select-mixed' }));
+    expect(checkedBox('我关注的指标 (1)').checked).toBe(false);
+    expect(screen.getByTestId('visible').textContent).toBe('cpu,mem');
+    expect(info).toHaveBeenCalledWith('所选指标包含未关注项，已自动取消「我关注的指标」筛选');
+    info.mockClear();
+
+    fireEvent.click(screen.getByRole('button', { name: 'select-cpu' }));
+    expect(checkedBox('我关注的指标 (1)').checked).toBe(false);
+    expect(info).not.toHaveBeenCalled();
+    info.mockRestore();
+  });
+});
+
+function CountHarness() {
+  const full = groupsOf(['cpu', 'mem', 'disk']);
+  const [picked, setPicked] = useState<string[]>([]);
+  const getUserHabit = useCallback(
+    () => Promise.resolve({ keys: ['plugin-1:cpu'], favoritesOn: false }),
+    [],
+  );
+  const saveUserHabit = useCallback(async () => undefined, []);
+  const directory = useFavoriteDirectory({
+    favoriteObjectId: 'obj-1',
+    pluginId: 'plugin-1',
+    groups: full,
+    catalogBusy: false,
+    instanceId: 'linux',
+    getUserHabit,
+    saveUserHabit,
+  });
+  const shown = picked.length
+    ? full.flatMap((group) => group.child || []).filter((item) => picked.includes(item.name)).map((item) => item.name)
+    : full.flatMap((group) => group.child || []).map((item) => item.name);
+  return (
+    <div>
+      <span data-testid="count">{directory.effectiveFavoriteCount}</span>
+      <span data-testid="shown">{shown.join(',')}</span>
+      <button type="button" onClick={() => setPicked(['mem'])}>pick-mem</button>
+    </div>
+  );
+}
+
+describe('搜索下拉与关注计数', () => {
+  it('选中指标后有效关注数仍按完整目录计算', async () => {
+    render(<CountHarness />);
+    await waitFor(() => {
+      expect(screen.getByTestId('count').textContent).toBe('1');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'pick-mem' }));
+    expect(screen.getByTestId('shown').textContent).toBe('mem');
+    expect(screen.getByTestId('count').textContent).toBe('1');
+  });
+
+  it('下拉里已关注指标带蓝色星标，搜索仍按名称匹配', () => {
+    const groups = groupsOf(['cpu', 'mem']);
+    groups[0].child![0].display_name = 'CPU 使用率';
+    const favorited = buildGroupedMetricSelectOptions(groups, '', {
+      pluginId: 'plugin-1',
+      keys: new Set(['plugin-1:cpu']),
+    });
+    const leaves = favorited.flatMap((group) => (group.options || []) as Array<{ value: number; label: React.ReactNode }>);
+    expect(leaves.map((item) => item.value)).toEqual([1, 2]);
+    const { container, rerender } = render(<div>{leaves[0].label}</div>);
+    const mark = container.querySelector('[data-favorite-mark="true"]');
+    expect(mark).toBeTruthy();
+    expect(mark?.className).toContain('text-[#2563eb]');
+    rerender(<div>{leaves[1].label}</div>);
+    expect(container.querySelector('[data-favorite-mark="true"]')).toBeNull();
+
+    const searched = buildGroupedMetricSelectOptions(groups, 'mem', {
+      pluginId: 'plugin-1',
+      keys: new Set(['plugin-1:cpu']),
+    });
+    const found = searched.flatMap((group) => (group.options || []) as Array<{ name: string }>);
+    expect(found.map((item) => item.name)).toEqual(['mem']);
   });
 });
 

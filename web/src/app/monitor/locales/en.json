@@ -494,6 +494,7 @@
       "filterEmpty": "Hide empty",
       "unfavoriteConfirm": "Unfavorite this metric?",
       "favoriteLimit": "Favorite limit reached. Unfavorite some metrics first.",
+      "favoriteFilterCleared": "Selected metrics include unfavorited items; cleared the \"Favorite metrics\" filter.",
       "quickSearch": "Data Query",
       "seriesTruncated": "Too many series; this card shows {limit}. Use Data Query on the right for the rest.",
       "seriesTruncatedShort": "Showing {limit} series",
