@@ -167,7 +167,9 @@ export const buildComponentSwitchRuntimeParams = (
   );
   if (multiple) {
     if (!Array.isArray(reconciled) || reconciled.length === 0) return {};
-    return { [param.name]: reconciled };
+    const scalars = reconciled.filter(isSwitchScalar);
+    if (scalars.length !== reconciled.length) return {};
+    return { [param.name]: scalars };
   }
   if (!isSwitchScalar(reconciled)) return {};
   return { [param.name]: reconciled };

@@ -17,6 +17,7 @@ import {
   paintAxisTooltipSeriesFocus,
   placeEChartsAxisTooltip,
   resolveScrollableTooltipMaxHeight,
+  resolveTooltipMaxWidth,
   scrollDeltaToRevealRow,
   shouldForwardWheelToEChartsTooltip,
 } from '@/components/echarts-tooltip-card';
@@ -37,7 +38,8 @@ describe('scrollable ECharts axis tooltip', () => {
     const available = 400 - ECHARTS_AXIS_TOOLTIP_EDGE_PX;
     const cap = resolveScrollableTooltipMaxHeight(available, 400);
 
-    expect(cap).toBe(Math.floor(400 * ECHARTS_AXIS_TOOLTIP_MAX_HEIGHT_RATIO));
+    expect(cap).toBe(axisTooltipComfortHeight());
+    expect(cap).toBeLessThan(Math.floor(400 * ECHARTS_AXIS_TOOLTIP_MAX_HEIGHT_RATIO));
     expect(cap).toBeLessThan(available);
     expect(el.style.maxHeight).toBe(`${cap}px`);
     expect(el.style.overflowY).toBe('auto');
@@ -65,17 +67,17 @@ describe('scrollable ECharts axis tooltip', () => {
     expect(Number.parseFloat(el.style.maxHeight)).toBeLessThanOrEqual(available);
   });
 
-  it('uses the smaller of the visible remainder, 60% of the visible height, and ten series rows', () => {
+  it('uses the smaller of the visible remainder, 80% of the visible height, and ten series rows', () => {
     const rows = axisTooltipComfortHeight();
     const oneRow = axisTooltipComfortHeight(undefined, 1);
     expect(resolveScrollableTooltipMaxHeight(700, 760, rows, oneRow)).toBe(rows);
-    expect(resolveScrollableTooltipMaxHeight(226, 260, rows, oneRow)).toBe(Math.floor(260 * 0.6));
-    expect(resolveScrollableTooltipMaxHeight(126, 160, rows, oneRow)).toBe(Math.floor(160 * 0.6));
+    expect(resolveScrollableTooltipMaxHeight(226, 260, rows, oneRow)).toBe(Math.floor(260 * 0.8));
+    expect(resolveScrollableTooltipMaxHeight(126, 160, rows, oneRow)).toBe(126);
     expect(resolveScrollableTooltipMaxHeight(40, 80, rows, oneRow)).toBe(40);
     const hint = axisTooltipLinkHintHeight(12);
     expect(axisTooltipComfortForScale((value) => value, hint).comfortHeight).toBe(rows + hint);
-    expect(oneRow).toBeGreaterThan(Math.floor(110 * 0.6));
-    expect(resolveScrollableTooltipMaxHeight(90, 110, rows, oneRow)).toBe(oneRow);
+    expect(oneRow).toBeGreaterThan(Math.floor(80 * 0.8));
+    expect(resolveScrollableTooltipMaxHeight(90, 80, rows, oneRow)).toBe(oneRow);
   });
 
   it('fits the tooltip inside an overflow-hidden ancestor', () => {
@@ -121,6 +123,24 @@ describe('scrollable ECharts axis tooltip', () => {
     expect(el.style.maxHeight).toBe(`${resolveScrollableTooltipMaxHeight(300 - 10 - ECHARTS_AXIS_TOOLTIP_EDGE_PX, 300)}px`);
     expect(Number.parseFloat(el.style.maxHeight)).toBe(Math.floor(300 * ECHARTS_AXIS_TOOLTIP_MAX_HEIGHT_RATIO));
     expect(el.style.overflowY).toBe('auto');
+  });
+
+  it('caps a wide tooltip at 60% of the chart and 320px so the series name stays on one line', () => {
+    const el = document.createElement('div');
+    const [x] = placeEChartsAxisTooltip(
+      [20, 40],
+      { contentSize: [640, 180], viewSize: [400, 260] },
+      el,
+      { x: 40, y: 10 },
+    );
+    const cap = resolveTooltipMaxWidth(400);
+
+    expect(cap).toBe(Math.min(320, Math.floor(400 * 0.6)));
+    expect(el.style.maxWidth).toBe(`${cap}px`);
+    expect(x + cap).toBeLessThanOrEqual(400);
+    expect(document.getElementById(ECHARTS_AXIS_TOOLTIP_CLASS)?.textContent).toContain('white-space: nowrap');
+    expect(document.getElementById(ECHARTS_AXIS_TOOLTIP_CLASS)?.textContent).toContain('text-overflow: ellipsis');
+    expect(document.getElementById(ECHARTS_AXIS_TOOLTIP_CLASS)?.textContent).not.toContain('overflow-wrap');
   });
 
   it('grows the ten-row cap with the screen scale and still stays inside the visible window', () => {
