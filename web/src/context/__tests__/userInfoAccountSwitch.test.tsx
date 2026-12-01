@@ -13,6 +13,10 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/alarm/alarms',
+}));
+
 vi.mock('next-auth/react', () => ({
   useSession: () => ({
     status: 'authenticated',

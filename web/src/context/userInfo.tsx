@@ -4,6 +4,7 @@ import { Group, UserInfoContextType } from '@/types/index'
 import { convertTreeDataToGroupOptions } from '@/utils/index'
 import Cookies from 'js-cookie';
 import { useSession } from 'next-auth/react';
+import { usePathname } from 'next/navigation';
 import { useAuth } from '@/context/auth';
 import {
   clearUserTeamPreference,
@@ -12,6 +13,8 @@ import {
   persistUserTeamPreference,
   resolveInitialGroup,
 } from '@/utils/userTeamPreference';
+const INCLUDE_CHILDREN_COOKIE = 'include_children';
+const STABLE_SCOPE_KEY = 'stable';
 
 export const UserInfoContext = createContext<UserInfoContextType | undefined>(undefined);
 
@@ -27,6 +30,7 @@ const filterOpsPilotGuest = (groups: Group[]): Group[] => {
 
 export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { get } = useApiClient();
+  const pathname = usePathname();
   const { data: session, status } = useSession();
   const { isCheckingAuth } = useAuth(); // 添加 auth context
   const sessionUser = session?.user as any;
@@ -49,7 +53,12 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [isSuperUser, setIsSuperUser] = useState<boolean>(true);
   const [isFirstLogin, setIsFirstLogin] = useState<boolean>(false);
   const [loadedSessionIdentity, setLoadedSessionIdentity] = useState<string>('');
+  const [includeChildren, setIncludeChildrenState] = useState(false);
+  const [scopeKey, setScopeKey] = useState(STABLE_SCOPE_KEY);
   const requestVersionRef = useRef(0);
+  const scopeKeyRef = useRef(STABLE_SCOPE_KEY);
+  const pendingScopeKeyRef = useRef<string | null>(null);
+  const pathRef = useRef(pathname);
   const activeSessionIdentityRef = useRef(sessionUserIdentity);
   activeSessionIdentityRef.current = sessionUserIdentity;
 
@@ -123,6 +132,10 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [get, sessionUsername]);
 
   useEffect(() => {
+    setIncludeChildrenState(Cookies.get(INCLUDE_CHILDREN_COOKIE) === '1');
+  }, []);
+
+  useEffect(() => {
     // 如果还在检查认证状态，不要进行API调用
     if (isCheckingAuth) {
       return;
@@ -153,6 +166,34 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     persistUserTeamPreference(group.id, userId || sessionUserIdentity);
   };
 
+  const setIncludeChildren = useCallback((checked: boolean) => {
+    setIncludeChildrenState(checked);
+    Cookies.set(INCLUDE_CHILDREN_COOKIE, checked ? '1' : '0', { expires: 365 });
+  }, []);
+
+  if (pathRef.current !== pathname) {
+    pathRef.current = pathname;
+    const pendingScopeKey = pendingScopeKeyRef.current;
+    if (pendingScopeKey) {
+      pendingScopeKeyRef.current = null;
+      scopeKeyRef.current = pendingScopeKey;
+      setScopeKey(pendingScopeKey);
+    }
+  }
+
+  const beginOrgSwitch = useCallback((nextScopeKey: string, deferKey = false) => {
+    if (scopeKeyRef.current === nextScopeKey && !pendingScopeKeyRef.current) {
+      return;
+    }
+    scopeKeyRef.current = nextScopeKey;
+    if (deferKey) {
+      pendingScopeKeyRef.current = nextScopeKey;
+    } else {
+      pendingScopeKeyRef.current = null;
+      setScopeKey(nextScopeKey);
+    }
+  }, []);
+
   const refreshUserInfo = async () => {
     if (sessionUserIdentity) {
       await fetchLoginInfo(sessionUserIdentity);
@@ -167,7 +208,7 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   return (
-    <UserInfoContext.Provider value={{ loading: loading || isSessionIdentityChanging, roles, groups, groupTree, selectedGroup: hasCurrentSessionData ? selectedGroup : null, flatGroups, isSuperUser, isFirstLogin, userId, username, displayName, setSelectedGroup, refreshUserInfo }}>
+    <UserInfoContext.Provider value={{ loading: loading || isSessionIdentityChanging, roles, groups, groupTree, selectedGroup: hasCurrentSessionData ? selectedGroup : null, flatGroups, isSuperUser, isFirstLogin, userId, username, displayName, setSelectedGroup, refreshUserInfo, includeChildren, setIncludeChildren, scopeKey, beginOrgSwitch }}>
       {children}
     </UserInfoContext.Provider>
   );

@@ -16,8 +16,8 @@ import {
 } from './homepageSwitcher';
 import { useUserInfoContext } from '@/context/userInfo';
 import { clearAuthToken } from '@/utils/crossDomainAuth';
-import Cookies from 'js-cookie';
 import type { Group } from '@/types/index';
+import { ancestorKeys, moduleRootPath } from '@/app/(core)/orgScopeRefresh';
 import UserInformation from './userInformation'
 import { clearUserTeamPreference } from '@/utils/userTeamPreference';
 
@@ -38,7 +38,17 @@ const UserInfo: React.FC = () => {
   const { t } = useTranslation();
   const pathname = usePathname();
   const router = useRouter();
-  const { groupTree, selectedGroup, setSelectedGroup, displayName, isSuperUser, roles } = useUserInfoContext();
+  const {
+    groupTree,
+    selectedGroup,
+    setSelectedGroup,
+    displayName,
+    isSuperUser,
+    roles,
+    includeChildren,
+    setIncludeChildren,
+    beginOrgSwitch,
+  } = useUserInfoContext();
   const unrestrictedOrgPicker = isSuperUser || roles.includes('auditor');
   const homepageMenu = useHomepageMenu(selectedGroup?.id);
 
@@ -52,19 +62,10 @@ const UserInfo: React.FC = () => {
   const [homepagePanelPos, setHomepagePanelPos] = useState({ top: 50, right: 200 });
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [consoleVersion, setConsoleVersion] = useState<string>('--');
-  const [includeChildren, setIncludeChildren] = useState<boolean>(false);
   const [searchValue, setSearchValue] = useState<string>('');
   const [userExpandedKeys, setUserExpandedKeys] = useState<string[]>([]);
 
   const username = displayName || (session?.user as any)?.username || 'Test';
-
-  // 初始化时从 cookie 读取 include_children 状态
-  useEffect(() => {
-    const savedValue = Cookies.get('include_children');
-    if (savedValue === '1') {
-      setIncludeChildren(true);
-    }
-  }, []);
 
   useEffect(() => {
     const locale = typeof window !== 'undefined' && localStorage.getItem('locale') === 'en' ? 'en' : 'zh';
@@ -82,23 +83,12 @@ const UserInfo: React.FC = () => {
       });
   }, []);
 
-  // 初始化时默认展开所有节点
   useEffect(() => {
-    if (groupTree.length > 0 && userExpandedKeys.length === 0) {
-      const collectAllKeys = (groups: Group[]): string[] => {
-        const keys: string[] = [];
-        const collect = (grps: Group[]) => {
-          grps.forEach(g => {
-            keys.push(g.id);
-            if (g.subGroups) collect(g.subGroups);
-          });
-        };
-        collect(groups);
-        return keys;
-      };
-      setUserExpandedKeys(collectAllKeys(groupTree));
+    if (searchValue || !selectedGroup) {
+      return;
     }
-  }, [groupTree]);
+    setUserExpandedKeys(ancestorKeys(groupTree, selectedGroup.id));
+  }, [groupTree, searchValue, selectedGroup]);
 
   // 组面板引用，用于检测点击外部关闭
   const groupPanelRef = useRef<HTMLDivElement>(null);
@@ -129,22 +119,18 @@ const UserInfo: React.FC = () => {
     prevSearchValueRef.current = searchValue;
   }, [searchValue]);
 
-  // 刷新页面逻辑
-  const refreshPage = useCallback(() => {
-    const pathSegments = pathname ? pathname.split('/').filter(Boolean) : [];
-    if (pathSegments.length > 2) {
-      router.push(`/${pathSegments.slice(0, 2).join('/')}`);
-    } else {
-      window.location.reload();
+  const applyOrgScope = useCallback((nextScopeKey: string) => {
+    const root = moduleRootPath(pathname || '');
+    beginOrgSwitch(nextScopeKey, Boolean(root));
+    if (root) {
+      router.push(root);
     }
-  }, [pathname, router]);
+  }, [beginOrgSwitch, pathname, router]);
 
-  // 处理复选框变化
   const handleIncludeChildrenChange = useCallback((checked: boolean) => {
     setIncludeChildren(checked);
-    Cookies.set('include_children', checked ? '1' : '0', { expires: 365 });
-    refreshPage();
-  }, [refreshPage]);
+    applyOrgScope(`${selectedGroup?.id ?? ''}:${checked ? '1' : '0'}`);
+  }, [applyOrgScope, selectedGroup?.id, setIncludeChildren]);
 
   const toggleLayoutPanel = useCallback(() => {
     if (layoutPanelVisible) {
@@ -244,8 +230,8 @@ const UserInfo: React.FC = () => {
     setSelectedGroup(nextGroup);
     setDropdownVisible(false);
     setGroupPanelVisible(false);
-    refreshPage();
-  }, [groupTree, pathname, router, setSelectedGroup, refreshPage]);
+    applyOrgScope(`${nextGroup.id}:${includeChildren ? '1' : '0'}`);
+  }, [applyOrgScope, groupTree, includeChildren, setSelectedGroup]);
 
   // 组选择面板内容
   const groupPanelContent = useMemo(() => {
@@ -304,11 +290,9 @@ const UserInfo: React.FC = () => {
             size="small"
           />
         </div>
-        <div
-          className="w-full px-2 py-2"
-          style={{ flex: 1, overflow: 'auto', maxHeight: '300px' }}
-        >
+        <div className="h-[300px] w-full overflow-hidden px-2 py-2">
           <Tree
+            height={260}
             treeData={treeData}
             selectedKeys={selectedGroup ? [selectedGroup.id] : []}
             expandedKeys={userExpandedKeys}
