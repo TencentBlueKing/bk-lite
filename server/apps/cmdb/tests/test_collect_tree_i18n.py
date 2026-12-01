@@ -99,6 +99,50 @@ def test_collect_language_covers_community_tree():
     assert plugins["k8s_cluster"]["desc"].startswith("Collect")
 
 
+@pytest.mark.parametrize(
+    ("message", "english"),
+    [
+        (
+            "IP 扫描未执行探活：所选网段没有可扫描地址，本次未发送 ICMP",
+            "IP scan did not probe. The selected subnet has no scannable addresses, so ICMP was not sent.",
+        ),
+        (
+            "IP 扫描未执行探活：所选网段没有可扫描地址，本次未拨测 TCP 端口",
+            "IP scan did not probe. The selected subnet has no scannable addresses, so TCP ports were not dialed.",
+        ),
+        (
+            "IP 扫描 ICMP 探活失败：探测调用异常，没有地址回报",
+            "IP scan ICMP probe failed. The probe call raised an error and no address was reported.",
+        ),
+        (
+            "IP 扫描没有发现在线地址：已发送 ICMP，地址均无应答",
+            "IP scan found no online address. ICMP was sent and no address replied.",
+        ),
+        (
+            "IP 扫描没有发现在线地址：已拨测 TCP 端口，地址均无应答",
+            "IP scan found no online address. TCP ports were dialed and no address replied.",
+        ),
+    ],
+)
+def test_ip_scan_digest_message_overlays_without_dropping_probe_fields(message, english):
+    digest = {
+        "message": message,
+        "scan_method": "icmp",
+        "scan_outcome": "no_reply",
+        "decision": "ip_scan_no_reply",
+    }
+
+    english_digest = overlay_collect_digest_message(digest, "en")
+    chinese_digest = overlay_collect_digest_message(digest, "zh-Hans")
+
+    assert english_digest["message"] == english
+    assert chinese_digest["message"] == message
+    assert english_digest["scan_method"] == "icmp"
+    assert english_digest["scan_outcome"] == "no_reply"
+    assert english_digest["decision"] == "ip_scan_no_reply"
+    assert digest["message"] == message
+
+
 def test_overlay_collect_digest_message_overlays_system_copy():
     digest = {
         "add": 0,

@@ -256,6 +256,72 @@ class TestScanner:
         assert len(result["result"]["ip"]) == 7
         assert peak <= 2
 
+    def test_没有目标时不探活并记录未执行(self):
+        scanner = IPDiscoveryScanner({"model_id": "ip", "scan_method": "icmp"})
+
+        async def fail_if_called(*_args):
+            raise AssertionError("empty targets must not probe")
+
+        with patch.object(scanner, "_icmp_probe", side_effect=fail_if_called):
+            out = _run(scanner.list_all_resources())
+
+        assert out["result"]["ip"] == []
+        assert out["result"]["ip_scan"] == [
+            {
+                "scan_method": "icmp",
+                "scan_outcome": "no_targets",
+                "target_count": 0,
+                "alive_count": 0,
+                "probe_error_count": 0,
+            }
+        ]
+
+    def test_tcp无应答不同于探活异常(self):
+        scanner = IPDiscoveryScanner({"model_id": "ip", "scan_method": "tcp", "ports": [22], "targets": ["10.0.1.10"]})
+
+        async def closed(*_args):
+            return False
+
+        with patch.object(scanner, "_tcp_probe", side_effect=closed):
+            out = _run(scanner.list_all_resources())
+
+        assert out["result"]["ip"] == []
+        assert out["result"]["ip_scan"][0]["scan_outcome"] == "no_reply"
+        assert out["result"]["ip_scan"][0]["scan_method"] == "tcp"
+        assert out["result"]["ip_scan"][0]["probe_error_count"] == 0
+
+    def test_icmp调用异常单独记为探活失败且不记录异常正文(self, caplog):
+        import logging
+
+        scanner = IPDiscoveryScanner({"model_id": "ip", "scan_method": "icmp", "targets": ["10.0.1.10"]})
+
+        async def explode(*_args):
+            raise PermissionError("sentinel-raw-socket-secret")
+
+        with caplog.at_level(logging.WARNING), patch.object(scanner, "_icmp_probe", side_effect=explode):
+            out = _run(scanner.list_all_resources())
+
+        summary = out["result"]["ip_scan"][0]
+        assert out["result"]["ip"] == []
+        assert summary["scan_outcome"] == "probe_error"
+        assert summary["scan_method"] == "icmp"
+        assert summary["probe_error_count"] == 1
+        assert summary["error_type"] == "PermissionError"
+        assert "sentinel-raw-socket-secret" not in caplog.text
+        records = [
+            record
+            for record in caplog.records
+            if record.msg == ("event=ip_scan_finished scan_method=%s outcome=%s target_count=%s alive_count=%s probe_error_count=%s error_type=%s")
+        ]
+        assert len(records) == 1
+        assert records[0].levelno == logging.WARNING
+        assert records[0].args == ("icmp", "probe_error", 1, 0, 1, "PermissionError")
+        rendered = records[0].getMessage()
+        assert "scan_method=icmp" in rendered
+        assert "outcome=probe_error" in rendered
+        assert "error_type=PermissionError" in rendered
+        assert "sentinel-raw-socket-secret" not in rendered
+
 
 def test_plugin_yml_loads_and_points_to_scanner():
     import os
