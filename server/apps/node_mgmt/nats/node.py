@@ -1258,12 +1258,14 @@ def _install_controller_by_nats(data: dict, organization_ids):
 
     payload = serializer.validated_data
     _validate_controller_install_scope(payload["nodes"], authorized_orgs)
+    organization_id = next(iter(authorized_orgs)) if len(authorized_orgs) == 1 else None
     task_id = InstallerService.install_controller(
         payload["cloud_region_id"],
         payload["work_node"],
         payload["package_id"],
         payload["nodes"],
         payload["cpu_architecture"],
+        organization_id=organization_id,
     )
     install_controller_task.delay(task_id)
     logger.info("event=nats_install_controller_accepted task_id=%s", task_id)
