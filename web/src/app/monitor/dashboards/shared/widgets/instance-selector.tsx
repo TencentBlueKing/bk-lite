@@ -4,10 +4,10 @@ import React from 'react';
 import { Select } from 'antd';
 import {
   describeInstanceHostLine,
-  hostDisplayName,
-  hostHoverTitle
+  hostDisplayName
 } from '../linked-host';
 import { useLinkedHostCatalog } from '../use-linked-host';
+import { HostIdentityTooltip } from './host-identity-tip';
 
 export interface InstanceSelectorOption {
   label: string;
@@ -30,26 +30,25 @@ export function InstanceOptionLines({
   address: string;
 }) {
   const hostname = hostDisplayName(hostName);
-  const title = hostHoverTitle(hostname, address);
   return (
-    <span
-      className="block whitespace-normal break-words py-0.5"
-      title={title}
-      data-instance-option=""
-      data-instance-lines={hostname ? '2' : '1'}
-      data-instance-address={address || undefined}
-    >
-      <span className="block text-[13px] text-[var(--color-text-1)]">{label}</span>
-      {hostname ? (
-        <span
-          className="block text-[12px] leading-4 text-[var(--color-text-3)]"
-          data-instance-host=""
-          title={title}
-        >
-          {hostname}
-        </span>
-      ) : null}
-    </span>
+    <HostIdentityTooltip hostname={hostname} ip={address} placement="right">
+      <span
+        className="block whitespace-normal break-words py-0.5"
+        data-instance-option=""
+        data-instance-lines={hostname ? '2' : '1'}
+        data-instance-address={address || undefined}
+      >
+        <span className="block text-[13px] text-[var(--color-text-1)]">{label}</span>
+        {hostname ? (
+          <span
+            className="block text-[12px] leading-4 text-[var(--color-text-3)]"
+            data-instance-host=""
+          >
+            {hostname}
+          </span>
+        ) : null}
+      </span>
+    </HostIdentityTooltip>
   );
 }
 

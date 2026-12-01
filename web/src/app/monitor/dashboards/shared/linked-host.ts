@@ -77,10 +77,29 @@ export const linkedHostHoverIp = (
   return ipv4Of(wrapped?.[1] || '') || ipv4Of(host?.name || '');
 };
 
-/** 原生 title：有主机名时带上全名，有 IP 时带上 IP。不造悬浮层，避免挡住链接。 */
+export interface HostIdentityLine {
+  field: 'hostname' | 'ip';
+  text: string;
+}
+
+/** 悬浮里的两行。空字段不占行；主机名和 IP 相同也各写一行，避免丢掉字段。 */
+export const hostIdentityLines = (
+  hostname: string,
+  ip: string,
+  labels: { hostname: string; ip: string } = { hostname: '主机名：', ip: 'IP：' }
+): HostIdentityLine[] => {
+  const name = hostname.trim();
+  const address = ip.trim();
+  const lines: HostIdentityLine[] = [];
+  if (name) lines.push({ field: 'hostname', text: `${labels.hostname}${name}` });
+  if (address) lines.push({ field: 'ip', text: `${labels.ip}${address}` });
+  return lines;
+};
+
+/** 有主机名、有 IP 时各写一行带标签的文案。都没有则不给悬浮。 */
 export const hostHoverTitle = (hostname: string, ip: string) => {
-  if (ip && hostname) return `${hostname}\n${ip}`;
-  return ip || hostname || undefined;
+  const lines = hostIdentityLines(hostname, ip);
+  return lines.length ? lines.map((line) => line.text).join('\n') : undefined;
 };
 
 /**

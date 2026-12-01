@@ -4116,6 +4116,8 @@
         "mysqlCategoryReadOnly": "只读",
         "mysqlCategoryHost": "所属主机",
         "mysqlCategoryHostUnlinked": "无所属主机",
+        "hostIdentityName": "主机名：",
+        "hostIdentityIp": "IP：",
         "mysqlCategoryViewHost": "查看",
         "mysqlCategoryCpu": "CPU",
         "mysqlCategoryMemory": "内存",

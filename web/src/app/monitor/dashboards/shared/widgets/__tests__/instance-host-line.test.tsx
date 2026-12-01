@@ -8,10 +8,19 @@ import type { LinkedHostCandidate } from '../../linked-host';
 
 const getMonitorObject = vi.fn();
 const getInstanceList = vi.fn();
+const i18n = vi.hoisted(() => ({ locale: 'zh' as 'zh' | 'en' }));
 
 vi.mock('@/utils/i18n', () => ({
   useTranslation: () => ({
-    t: (_id: string, fallback?: string) => fallback ?? _id
+    t: (id: string, fallback?: string) => {
+      if (id === 'monitor.dashboards.text.hostIdentityName') {
+        return i18n.locale === 'en' ? 'Hostname: ' : '主机名：';
+      }
+      if (id === 'monitor.dashboards.text.hostIdentityIp') {
+        return i18n.locale === 'en' ? 'IP: ' : 'IP：';
+      }
+      return fallback ?? id;
+    }
   })
 }));
 
@@ -30,9 +39,19 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  i18n.locale = 'zh';
   getMonitorObject.mockReset();
   getInstanceList.mockReset();
 });
+
+const hoverTip = async (node: Element) => {
+  await userEvent.hover(node);
+  return waitFor(() => {
+    const tip = document.querySelector('[data-host-identity-tip]');
+    expect(tip).toBeTruthy();
+    return tip as HTMLElement;
+  });
+};
 
 const host = (name: string): LinkedHostCandidate => ({
   instanceId: 'host-1',
@@ -45,7 +64,7 @@ const host = (name: string): LinkedHostCandidate => ({
 });
 
 describe('linked host slot', () => {
-  it('shows the hostname as a link and puts the IP on the native title', () => {
+  it('shows the hostname as a link and labels hostname and IP in the tip', async () => {
     const view = render(
       <LinkedHostSegment
         host={host('k8s-node-10.10.26.213')}
@@ -57,14 +76,14 @@ describe('linked host slot', () => {
     const link = view.container.querySelector('a');
     expect(link?.textContent).toBe('k8s-node-10.10.26.213');
     expect(link?.getAttribute('href')).toContain('/monitor/view/dashboard/host');
-    expect(link?.getAttribute('title')).toContain('10.10.26.213');
-    expect(link?.getAttribute('title')).toContain('k8s-node-10.10.26.213');
-    expect(view.container.querySelector('.ant-tooltip, [role="tooltip"]')).toBeNull();
-    expect(view.container.textContent).not.toBe('10.10.26.213');
+    expect(link?.getAttribute('title')).toBeNull();
+    const tip = await hoverTip(view.container.querySelector('[data-linked-host="linked"]') as Element);
+    expect(tip.querySelector('[data-host-identity-field="hostname"]')?.textContent).toBe('主机名：k8s-node-10.10.26.213');
+    expect(tip.querySelector('[data-host-identity-field="ip"]')?.textContent).toBe('IP：10.10.26.213');
     expect(view.getByText('所属主机')).toBeTruthy();
   });
 
-  it('says 无所属主机 and is not a link when there is no hostname', () => {
+  it('says 无所属主机 and is not a link when there is no hostname', async () => {
     const view = render(
       <LinkedHostSegment
         host={host('10.10.26.213')}
@@ -74,24 +93,46 @@ describe('linked host slot', () => {
       />
     );
     expect(view.container.querySelector('a')).toBeNull();
-    expect(view.container.querySelector('[data-linked-host="unlinked"]')?.textContent).toBe('无所属主机');
-    expect(view.container.querySelector('[data-linked-host="unlinked"]')?.getAttribute('title')).toBe('10.10.26.213');
-    expect(view.container.textContent).not.toContain('10.10.26.213');
+    const slot = view.container.querySelector('[data-linked-host="unlinked"]');
+    expect(slot?.textContent).toBe('无所属主机');
+    expect(slot?.getAttribute('title')).toBeNull();
+    const tip = await hoverTip(slot as Element);
+    expect(tip.querySelector('[data-host-identity-field="hostname"]')).toBeNull();
+    expect(tip.querySelector('[data-host-identity-field="ip"]')?.textContent).toBe('IP：10.10.26.213');
+    expect(slot?.textContent).not.toContain('10.10.26.213');
   });
 
-  it('keeps an unlinked slot and still hovers the instance address', () => {
+  it('keeps an unlinked slot and still hovers the instance address', async () => {
     const view = render(
       <LinkedHostSegment host={null} href="" pending={false} address="192.0.2.8" />
     );
     const slot = view.container.querySelector('[data-linked-host="unlinked"]');
     expect(slot?.textContent).toBe('无所属主机');
     expect(view.container.querySelector('a')).toBeNull();
-    expect(slot?.getAttribute('title')).toBe('192.0.2.8');
+    expect(slot?.getAttribute('title')).toBeNull();
+    const tip = await hoverTip(slot as Element);
+    expect(tip.querySelector('[data-host-identity-field="hostname"]')).toBeNull();
+    expect(tip.querySelector('[data-host-identity-field="ip"]')?.textContent).toBe('IP：192.0.2.8');
+  });
+
+  it('uses the english hostname and IP labels', async () => {
+    i18n.locale = 'en';
+    const view = render(
+      <LinkedHostSegment
+        host={host('web-01')}
+        href="/monitor/view/dashboard/host?instance_id=host-1"
+        pending={false}
+        address="10.10.26.213"
+      />
+    );
+    const tip = await hoverTip(view.container.querySelector('[data-linked-host="linked"]') as Element);
+    expect(tip.querySelector('[data-host-identity-field="hostname"]')?.textContent).toBe('Hostname: web-01');
+    expect(tip.querySelector('[data-host-identity-field="ip"]')?.textContent).toBe('IP: 10.10.26.213');
   });
 });
 
 describe('instance option lines', () => {
-  it('puts the instance name on the first line and the hostname on the second', () => {
+  it('puts the instance name on the first line and the hostname on the second', async () => {
     const view = render(
       <InstanceOptionLines
         label="k8s-nginx-v1-25-stub"
@@ -104,7 +145,13 @@ describe('instance option lines', () => {
     expect(second?.textContent).toBe('k8s-node-10.10.26.213');
     expect(second?.textContent).not.toBe('10.10.26.213');
     expect(second?.textContent).not.toContain(':80');
-    expect(second?.getAttribute('title')).toContain('10.10.26.213');
+    expect(second?.getAttribute('title')).toBeNull();
+    const option = view.container.querySelector('[data-instance-option]') as Element;
+    const tip = await hoverTip(option);
+    expect(tip.getAttribute('data-host-tip-placement')).toBe('right');
+    expect(tip.closest('.ant-tooltip')?.className).toContain('ant-tooltip-placement-right');
+    expect(tip.querySelector('[data-host-identity-field="hostname"]')?.textContent).toBe('主机名：k8s-node-10.10.26.213');
+    expect(tip.querySelector('[data-host-identity-field="ip"]')?.textContent).toBe('IP：10.10.26.213');
   });
 
   it('drops a bare IP instead of rendering it as the hostname line', () => {
@@ -117,13 +164,28 @@ describe('instance option lines', () => {
     expect(view.container.textContent).not.toContain('10.1.1.1');
   });
 
-  it('omits the second line when there is no hostname', () => {
+  it('omits the second line when there is no hostname', async () => {
     const view = render(
       <InstanceOptionLines label="lonely" hostName="" address="192.0.2.9" />
     );
     expect(view.container.querySelector('[data-instance-host]')).toBeNull();
-    expect(view.container.querySelector('[data-instance-option]')?.getAttribute('title')).toBe('192.0.2.9');
+    expect(view.container.querySelector('[data-instance-option]')?.getAttribute('title')).toBeNull();
     expect(view.container.textContent).not.toContain('192.0.2.9');
+    const tip = await hoverTip(view.container.querySelector('[data-instance-option]') as Element);
+    expect(tip.getAttribute('data-host-tip-placement')).toBe('right');
+    expect(tip.querySelector('[data-host-identity-field="hostname"]')).toBeNull();
+    expect(tip.querySelector('[data-host-identity-field="ip"]')?.textContent).toBe('IP：192.0.2.9');
+  });
+
+  it('uses english labels on the dropdown tip', async () => {
+    i18n.locale = 'en';
+    const view = render(
+      <InstanceOptionLines label="nginx" hostName="web-01" address="10.0.0.8" />
+    );
+    const tip = await hoverTip(view.container.querySelector('[data-instance-option]') as Element);
+    expect(tip.getAttribute('data-host-tip-placement')).toBe('right');
+    expect(tip.querySelector('[data-host-identity-field="hostname"]')?.textContent).toBe('Hostname: web-01');
+    expect(tip.querySelector('[data-host-identity-field="ip"]')?.textContent).toBe('IP: 10.0.0.8');
   });
 });
 
@@ -193,7 +255,10 @@ describe('wide instance selector', () => {
     const named = document.querySelector('[data-instance-host]');
     expect(named?.textContent).toBe('k8s-node-10.10.26.213');
     expect(document.body.textContent).not.toContain('10.10.26.213:80');
-    expect(named?.getAttribute('title')).toContain('10.10.26.213');
+    expect(named?.getAttribute('title')).toBeNull();
+    const tip = await hoverTip(named?.closest('[data-instance-option]') as Element);
+    expect(tip.getAttribute('data-host-tip-placement')).toBe('right');
+    expect(tip.querySelector('[data-host-identity-field="hostname"]')?.textContent).toContain('主机名：');
     expect(screen.getAllByText('k8s-nginx-v1-25-stub').length).toBeGreaterThan(0);
     expect(screen.getAllByText('bare-host-instance').length).toBeGreaterThan(0);
     expect(screen.getAllByText('unlinked-instance').length).toBeGreaterThan(0);

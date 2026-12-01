@@ -4,6 +4,7 @@ import {
   describeInstanceHostLine,
   hostDisplayName,
   hostHoverTitle,
+  hostIdentityLines,
   isBareHostAddress,
   linkedHostHoverIp,
   type LinkedHostCandidate
@@ -44,7 +45,14 @@ describe('linked host display name', () => {
     expect(line.hostName).toBe('k8s-node-10.10.26.213');
     expect(line.address).toBe('10.10.26.213');
     expect(line.hostName).not.toBe(line.address);
-    expect(hostHoverTitle(line.hostName, line.address)).toContain('10.10.26.213');
+    expect(hostHoverTitle(line.hostName, line.address)).toBe('主机名：k8s-node-10.10.26.213\nIP：10.10.26.213');
+    expect(hostIdentityLines('web-01', '')).toEqual([{ field: 'hostname', text: '主机名：web-01' }]);
+    expect(hostIdentityLines('', '10.0.0.1')).toEqual([{ field: 'ip', text: 'IP：10.0.0.1' }]);
+    expect(hostIdentityLines('web-01', 'web-01').map((item) => item.field)).toEqual(['hostname', 'ip']);
+    expect(hostIdentityLines('web-01', '10.0.0.1', { hostname: 'Hostname: ', ip: 'IP: ' })).toEqual([
+      { field: 'hostname', text: 'Hostname: web-01' },
+      { field: 'ip', text: 'IP: 10.0.0.1' }
+    ]);
   });
 
   it('does not invent a second line from a bare IP when the host has no name', () => {
