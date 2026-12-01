@@ -437,7 +437,10 @@ const useJobApi = () => {
   const createFileDistribution = async (
     data: {
       name: string;
-      file_ids: number[];
+      file_ids?: number[];
+      file_source?: 'upload' | 'target';
+      source_target_id?: number;
+      source_file_path?: string;
       target_source: ExecutionTargetSource;
       target_list: TargetListItem[];
       target_path: string;
