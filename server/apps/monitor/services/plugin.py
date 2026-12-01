@@ -45,6 +45,67 @@ class MonitorPluginService:
         return [data.get("name")] if data.get("name") else []
 
     @staticmethod
+    def _normalize_identity_names(names) -> set[str]:
+        normalized = set()
+        for name in names or []:
+            text = str(name or "").strip()
+            if text:
+                normalized.add(text)
+        return normalized
+
+    @staticmethod
+    def _format_identity_names(names: set[str]) -> str:
+        if not names:
+            return "（无）"
+        return "、".join(sorted(names))
+
+    @staticmethod
+    def reject_conflicting_pack_plugin(data: dict) -> None:
+        """采集包撞上已有插件时，监控对象集合或采集类型冲突则拒绝覆盖。
+
+        同对象、同采集类型的升级仍允许继续写入。冲突在任何 update_or_create / M2M
+        替换之前抛出，避免原插件、原关联对象和原指标被静默改掉。
+        """
+        plugin_name = str(data.get("plugin") or "").strip()
+        if not plugin_name:
+            return
+
+        # 先取主键再按主键加锁，避免 select_for_update().first() 在不支持
+        # LIMIT + FOR UPDATE 的库上失败。
+        plugin_id = MonitorPlugin.objects.filter(name=plugin_name).values_list("pk", flat=True).first()
+        if plugin_id is None:
+            return
+        locked_rows = list(MonitorPlugin.objects.select_for_update().filter(pk=plugin_id))
+        if not locked_rows:
+            return
+        existing = locked_rows[0]
+
+        incoming_objects = MonitorPluginService._normalize_identity_names(
+            MonitorPluginService._extract_monitor_object_names(data)
+        )
+        existing_objects = MonitorPluginService._normalize_identity_names(
+            existing.monitor_object.values_list("name", flat=True)
+        )
+        incoming_collect_type = str(data.get("collect_type") or "").strip()
+        existing_collect_type = str(existing.collect_type or "").strip()
+        object_conflict = incoming_objects != existing_objects
+        collect_type_conflict = incoming_collect_type != existing_collect_type
+        if not object_conflict and not collect_type_conflict:
+            return
+
+        message = f"采集包插件名「{existing.name}」与已有插件撞名，已拒绝覆盖，避免破坏原插件和监控对象。"
+        if object_conflict:
+            message += (
+                f"库中原关联对象：{MonitorPluginService._format_identity_names(existing_objects)}；"
+                f"采集包声明对象：{MonitorPluginService._format_identity_names(incoming_objects)}。"
+            )
+        if collect_type_conflict:
+            existing_label = existing_collect_type or "（空）"
+            incoming_label = incoming_collect_type or "（空）"
+            message += f"库中原采集类型：{existing_label}；采集包声明采集类型：{incoming_label}。"
+        raise BaseAppException(message)
+
+    @staticmethod
     def _sync_plugin_monitor_objects(plugin_name: str, monitor_object_names: list[str]):
         if not plugin_name:
             return
@@ -83,8 +144,10 @@ class MonitorPluginService:
         }
 
     @staticmethod
-    def import_monitor_plugin(data: dict):
+    def import_monitor_plugin(data: dict, *, reject_identity_conflict: bool = False):
         """Import monitor plugin"""
+        if reject_identity_conflict:
+            MonitorPluginService.reject_conflicting_pack_plugin(data)
         mark_objects_builtin = bool(data.pop("_mark_objects_builtin", False))
         if data.get("is_compound_object"):
             for object_info in data.get("objects", []):
