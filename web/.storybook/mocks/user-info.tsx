@@ -71,6 +71,10 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       displayName: 'Storybook User',
       setSelectedGroup,
       refreshUserInfo: async () => {},
+      includeChildren: false,
+      setIncludeChildren: () => undefined,
+      scopeKey: 'stable',
+      beginOrgSwitch: () => undefined,
     }),
     [selectedGroup],
   );
