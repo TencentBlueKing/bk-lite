@@ -23,6 +23,7 @@ from apps.monitor.models import (
     PolicyInstanceBaseline,
     PolicyTemplate,
 )
+from apps.monitor.services.alert_lifecycle_notify import AlertLifecycleNotifier
 from apps.monitor.services.policy import PolicyService
 from apps.monitor.services.policy_group import PolicyGroupService, no_data_carrier_rule_ids
 from apps.monitor.views.policy_group import _serialize_group, _serialize_rule
@@ -828,6 +829,37 @@ def test_join_rejects_instance_outside_group_organization():
 
     with pytest.raises(BaseAppException, match="不属于该策略组的组织"):
         PolicyGroupService.join(instance=host, group=group)
+
+
+def test_policy_group_alert_payload_uses_only_group_organization():
+    monitor_object = _object()
+    plugin = _plugin(monitor_object, "Mem")
+    group = PolicyGroupService.create_from_templates(
+        organization=7,
+        monitor_object=monitor_object,
+        name="主机内存",
+        templates=[_template(monitor_object, plugin, "内存使用率")],
+    )
+    host = _instance(monitor_object, "web-01", 7)
+    MonitorInstanceOrganization.objects.create(monitor_instance=host, organization=8)
+    policy = group.rules.select_related("policy").get().policy
+    alert = MonitorAlert(
+        policy_id=policy.id,
+        monitor_instance_id=host.id,
+        content="内存高",
+        level="warning",
+        value=81,
+        status="new",
+        alert_type="alert",
+    )
+    payload = AlertLifecycleNotifier(policy)._build_alert_center_payload(
+        alert,
+        "created",
+        "",
+        "",
+        {host.id: [7, 8]},
+    )
+    assert payload["organizations"] == [7]
 
 
 def test_delete_group_removes_rule_policies_scan_tasks_and_keeps_declined_members():

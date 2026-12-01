@@ -48,6 +48,7 @@ type ingestMetadata struct {
 	batchID             string
 	geoCountry          string
 	geoCity             string
+	clientIP            string
 	observedAt          time.Time
 	identityHMACSecret  string
 	identityHMACVersion string
@@ -219,7 +220,9 @@ func populateCommon(
 	putString(attrs, "rum.view.name", viewName, 256)
 	putString(attrs, "rum.context.route", viewName, 2048)
 	putString(attrs, "rum.page.url", sanitizeURL(meta.Page.URL), 2048)
+	putString(attrs, "rum.user.login", authority.LoginIdentityMaterial(meta.User.ID), 128)
 	putString(attrs, "rum.user.id", pseudonymousUserID(metadata, meta.User.ID), 64)
+	putString(attrs, "rum.client.ip", metadata.clientIP, 64)
 	putErasureAttributes(attrs, metadata, meta.User.ID, meta.Session.ID)
 	putString(attrs, "rum.sdk.name", sanitizeDeveloperLabel(meta.SDK.Name, 128), 128)
 	putString(attrs, "rum.sdk.version", sanitizeDeveloperLabel(meta.SDK.Version, 64), 64)
@@ -249,7 +252,7 @@ func populateEvent(record plog.LogRecord, event faro.Event, eventType string, cf
 	if event.Action.ID != "" || event.Action.Name != "" || event.Action.ParentID != "" {
 		action := map[string]string{
 			"id":        safeStableID(event.Action.ID),
-			"name":      sanitizeDeveloperLabel(event.Action.Name, 256),
+			"name":      sanitizeActionLabel(event.Action.Name, 256),
 			"parent_id": safeStableID(event.Action.ParentID),
 		}
 		body["action"] = compactStringMap(action)
@@ -773,6 +776,17 @@ func privacyLabel(prefix, value string) string {
 	return prefix + ":" + hex.EncodeToString(digest[:8])
 }
 
+func sanitizeActionLabel(raw string, limit int) string {
+	value := strings.Join(strings.Fields(raw), " ")
+	if value == "" {
+		return ""
+	}
+	value = emailPattern.ReplaceAllString(value, "[redacted]")
+	value = secretTextPattern.ReplaceAllString(value, "$1=[redacted]")
+	value = jwtPattern.ReplaceAllString(value, "[redacted]")
+	return truncateUTF8(value, limit)
+}
+
 func sanitizeText(value string, limit int) string {
 	value = emailPattern.ReplaceAllString(value, "[redacted]")
 	value = secretTextPattern.ReplaceAllString(value, "$1=[redacted]")
@@ -841,6 +855,7 @@ func overrideTraceMetadata(traces ptrace.Traces, metadata ingestMetadata, meta f
 		putString(attrs, "service.version", safeTechnicalLabel(release, 256), 256)
 		putString(attrs, "rum.session.id", safeStableID(meta.Session.ID), 128)
 		putString(attrs, "rum.page.url", sanitizeTraceURL(meta.Page.URL), 2048)
+		putString(attrs, "rum.user.login", authority.LoginIdentityMaterial(meta.User.ID), 128)
 		putString(attrs, "rum.user.id", pseudonymousUserID(metadata, meta.User.ID), 64)
 		scopeSpans := resourceSpans.At(index).ScopeSpans()
 		for scopeIndex := 0; scopeIndex < scopeSpans.Len(); scopeIndex++ {
@@ -891,7 +906,7 @@ func putErasureAttributes(attrs pcommon.Map, metadata ingestMetadata, rawUserID,
 			metadata.identityHMACSecret,
 			"user",
 			metadata.tenantID,
-			authority.UserIdentityMaterial(safeStableID(rawUserID), safeStableID(rawSessionID)),
+			authority.UserIdentityMaterial(authority.LoginIdentityMaterial(rawUserID), safeStableID(rawSessionID)),
 		),
 		64,
 	)
@@ -908,7 +923,7 @@ func pseudonymousUserID(metadata ingestMetadata, rawUserID string) string {
 		metadata.identityHMACSecret,
 		"user",
 		metadata.tenantID,
-		safeStableID(rawUserID),
+		authority.LoginIdentityMaterial(rawUserID),
 	)
 }
 
