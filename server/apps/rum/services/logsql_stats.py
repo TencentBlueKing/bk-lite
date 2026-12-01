@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 from apps.rum.services.victoria_client import clamp_unit, parse_float, quote_logsql, rum_apps_filter
+
+_USER_HASH = re.compile(r"^[0-9a-fA-F]{64}$")
 
 FUNNEL_GROUP_LIMIT = 50000
 JOURNEY_EVENT_LIMIT = 20000
@@ -42,13 +46,16 @@ _SESSION_STATS = (
     "values(`user_agent.original`) as user_agent, "
     "values(`geo.country.iso_code`) as country, "
     "values(`geo.locality.name`) as city, "
-    "values(`rum.user.id`) as user_id, "
+    "values(`rum.user.login`) as user_login, "
+    "values(`rum.client.ip`) as client_ip, "
     "values(`rum.environment`) as environment, "
     "values(`rum.release`) as release, "
     "values(`rum.sdk.name`) as sdk_name, "
     "values(`rum.sdk.version`) as sdk_version, "
     "values(`rum.traffic.class`) as traffic_class, "
-    "values(`rum.view.name`) as entry_route"
+    # VictoriaLogs 1.49 row_min(field, _time) returns only {"_time":...}.
+    # row_min(_time) returns the earliest matching row, including the view name.
+    'row_min(_time) if ("rum.event.type":view) as entry_row'
 )
 
 
@@ -148,8 +155,11 @@ def view_stats_query(tenant_id: str, opts: dict) -> str:
         'count() if ("rum.event.type":view) as views, '
         "count_uniq(`rum.session.key`) as sessions, "
         "quantile(0.75, `rum.vital.lcp`) if (`rum.vital.lcp`:*) as lcp_p75, "
+        "count() if (`rum.vital.lcp`:*) as lcp_samples, "
         "quantile(0.75, `rum.vital.inp`) if (`rum.vital.inp`:*) as inp_p75, "
+        "count() if (`rum.vital.inp`:*) as inp_samples, "
         "quantile(0.75, `rum.vital.cls`) if (`rum.vital.cls`:*) as cls_p75, "
+        "count() if (`rum.vital.cls`:*) as cls_samples, "
         "quantile(0.75, `rum.context.loading_time_ms`) if (`rum.context.loading_time_ms`:*) as loading_p75, "
         "count() if (`rum.vital.lcp`:<=2500) as lcp_good, "
         "count() if (`rum.vital.lcp`:>2500 AND `rum.vital.lcp`:<=4000) as lcp_needs, "
@@ -160,6 +170,25 @@ def view_stats_query(tenant_id: str, opts: dict) -> str:
         ") as mobile, "
         'count() if ("rum.event.type":view) as view_events '
         "| sort by (views desc) | offset 0 | limit 500"
+    )
+
+
+def view_summary_query(tenant_id: str, opts: dict) -> str:
+    """Window-wide vital P75. Not the average of per-route P75s."""
+
+    extra = ['"rum.event.type":in("view","vital")']
+    release = (opts.get("release") or "").strip()
+    if release:
+        extra.append(f'"rum.release":{quote_logsql(release)}')
+    base = _filtered(tenant_id, opts, " ".join(extra))
+    return (
+        f"{base} | stats "
+        "quantile(0.75, `rum.vital.lcp`) if (`rum.vital.lcp`:*) as lcp_p75, "
+        "count() if (`rum.vital.lcp`:*) as lcp_samples, "
+        "quantile(0.75, `rum.vital.inp`) if (`rum.vital.inp`:*) as inp_p75, "
+        "count() if (`rum.vital.inp`:*) as inp_samples, "
+        "quantile(0.75, `rum.vital.cls`) if (`rum.vital.cls`:*) as cls_p75, "
+        "count() if (`rum.vital.cls`:*) as cls_samples"
     )
 
 
@@ -212,7 +241,7 @@ def error_list_query(tenant_id: str, opts: dict) -> str:
         extra.append(f'"rum.release":{quote_logsql(release)}')
     user_id = (opts.get("userId") or "").strip()
     if user_id:
-        extra.append(f'"rum.user.id":{quote_logsql(user_id)}')
+        extra.append(_user_match(user_id))
     base = _filtered(tenant_id, opts, " ".join(extra))
     order = ERROR_SORTS.get((opts.get("orderBy") or "count").strip(), ERROR_SORTS["count"])
     limit = _positive(opts.get("limit"), 100)
@@ -226,7 +255,9 @@ def error_list_query(tenant_id: str, opts: dict) -> str:
         "max(_time) as end_time, "
         "values(`rum.error.message`) as message, "
         "values(`rum.error.type`) as error_type, "
-        "values(`rum.application`) as application "
+        "values(`rum.application`) as application, "
+        "row_max(_time) as last_view, "
+        "count_uniq(`rum.view.name`) as view_pages "
         "| math (end_time - start_time) as duration "
         f"| {order} | offset {offset} | limit {limit}"
     )
@@ -248,6 +279,16 @@ def error_detail_query(tenant_id: str, fingerprint: str, opts: dict) -> str:
         "values(`rum.error.type`) as error_type, "
         "values(`rum.error.fingerprint`) as fingerprint"
     )
+
+
+def error_occurrences_query(tenant_id: str, fingerprint: str, opts: dict) -> str:
+    base = _filtered(
+        tenant_id,
+        opts,
+        f'"rum.event.type":error ("rum.error.fingerprint":{quote_logsql(fingerprint)}' f' OR "rum.error.group_key":{quote_logsql(fingerprint)})',
+    )
+    limit = min(_positive(opts.get("occurrenceLimit"), 50), 100)
+    return f"{base} | sort by (_time desc) | offset 0 | limit {limit}"
 
 
 def release_stats_query(tenant_id: str, opts: dict) -> str:
@@ -294,9 +335,10 @@ def journey_stats_query(tenant_id: str, application: str, session_id: str) -> st
         'count() if ("rum.event.type":error) as error_count, '
         'count() if ("rum.event.type":action) as action_count, '
         "count_uniq(`rum.event.id`) as events, "
-        "values(`rum.view.name`) as entry_route, "
+        'row_min(_time) if ("rum.event.type":view) as entry_row, '
         "values(`user_agent.original`) as user_agent, "
-        "values(`rum.user.id`) as user_id, "
+        "values(`rum.user.login`) as user_login, "
+        "values(`rum.client.ip`) as client_ip, "
         "values(`rum.release`) as release, "
         "values(`rum.environment`) as environment, "
         "values(`rum.traffic.class`) as traffic_class"
@@ -335,6 +377,96 @@ def metric_series_query(tenant_id: str, opts: dict, step: timedelta) -> str:
     return f"{base} | stats by ({bucket}) count_uniq(`rum.session.key`) as value"
 
 
+def _user_match(user_id: str) -> str:
+    login = quote_logsql(user_id)
+    if _USER_HASH.fullmatch(user_id):
+        return f'("rum.user.login":{login} OR "rum.user.id":{quote_logsql(user_id.lower())})'
+    return f'"rum.user.login":{login}'
+
+
+def _scalar(row: dict, key: str) -> str:
+    value = row.get(key)
+    if isinstance(value, list):
+        return sample_text(row, key)
+    return str(value or "").strip()
+
+
+def _page_path(raw: str) -> str:
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    parsed = urlsplit(text)
+    if parsed.scheme and parsed.scheme not in {"http", "https"}:
+        return ""
+    if parsed.path:
+        return parsed.path
+    if parsed.scheme:
+        return "/"
+    return ""
+
+
+def _json_object(value) -> dict | None:
+    if isinstance(value, dict):
+        return value
+    text = str(value or "").strip()
+    if not (text.startswith("{") and text.endswith("}")):
+        return None
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _row_text(value, *fields: str) -> str:
+    """Read a field from a row_min/row_max JSON row, or keep a plain string."""
+    packed = _json_object(value)
+    if packed is not None:
+        for field in fields:
+            sample = str(packed.get(field) or "").strip()
+            if sample:
+                return sample
+        return ""
+    return str(value or "").strip()
+
+
+def _first_page(row: dict) -> str:
+    packed = row.get("entry_row")
+    if packed not in (None, ""):
+        name = _row_text(packed, "rum.view.name")
+        if name:
+            return name
+        path = _page_path(_row_text(packed, "rum.page.url"))
+        if path:
+            return path
+    name = _row_text(row.get("entry_view"), "rum.view.name")
+    if name:
+        return name
+    path = _page_path(_row_text(row.get("entry_url"), "rum.page.url"))
+    if path:
+        return path
+    return sample_text(row, "entry_route")
+
+
+def _other_pages(row: dict) -> int:
+    pages = int(_num(row, "view_pages"))
+    if pages > 1:
+        return pages - 1
+    return 0
+
+
+def map_error_occurrence(row: dict) -> dict:
+    return {
+        "eventId": _text(row, "rum.event.id"),
+        "sessionId": _text(row, "rum.session.key") or _text(row, "rum.session.id"),
+        "userId": _text(row, "rum.user.login"),
+        "source": _text(row, "rum.view.name"),
+        "timestamp": _text(row, "_time"),
+        "hasReplay": False,
+        "traceId": _text(row, "rum.trace.id"),
+    }
+
+
 def map_session_row(row: dict) -> dict:
     start = _parse_time(_text(row, "start_time"))
     end = _parse_time(_text(row, "end_time"))
@@ -344,7 +476,7 @@ def map_session_row(row: dict) -> dict:
         "sessionId": session_id,
         "startTime": _fmt_dt(start),
         "endTime": _fmt_dt(end),
-        "entryRoute": sample_text(row, "entry_route"),
+        "entryRoute": _first_page(row),
         "viewCount": int(_num(row, "view_count")),
         "errorCount": int(_num(row, "error_count")),
         "actionCount": int(_num(row, "action_count")),
@@ -353,7 +485,8 @@ def map_session_row(row: dict) -> dict:
         "userAgent": sample_text(row, "user_agent"),
         "geoCountry": sample_text(row, "country"),
         "geoCity": sample_text(row, "city"),
-        "userId": sample_text(row, "user_id"),
+        "userId": sample_text(row, "user_login"),
+        "clientIp": sample_text(row, "client_ip"),
         "environment": sample_text(row, "environment"),
         "release": sample_text(row, "release"),
         "sdkName": sample_text(row, "sdk_name"),
@@ -389,6 +522,26 @@ def map_record_summary(row: dict | None) -> dict:
     }
 
 
+def map_vital_summary(row: dict | None) -> dict:
+    source = row or {}
+    summary: dict[str, float | int | None] = {}
+    for name in ("lcp", "inp", "cls"):
+        samples = int(_num(source, f"{name}_samples"))
+        summary[f"{name}P75"] = None if samples <= 0 else _optional_num(source, f"{name}_p75")
+        summary[f"{name}Samples"] = samples
+    return summary
+
+
+def _counted_vital(row: dict, name: str) -> tuple[float | None, int | None]:
+    sample_key = f"{name}_samples"
+    if sample_key not in row:
+        return _num(row, f"{name}_p75"), None
+    samples = int(_num(row, sample_key))
+    if samples <= 0:
+        return None, 0
+    return _optional_num(row, f"{name}_p75"), samples
+
+
 def map_view_row(row: dict, mode: str) -> dict:
     route = _text(row, "rum.view.name")
     release = _text(row, "rum.release")
@@ -399,15 +552,21 @@ def map_view_row(row: dict, mode: str) -> dict:
     rated = good + needs + poor
     mobile = int(_num(row, "mobile"))
     key = f"{release}\x00{route}" if mode == "release" else route
+    lcp, lcp_samples = _counted_vital(row, "lcp")
+    inp, inp_samples = _counted_vital(row, "inp")
+    cls, cls_samples = _counted_vital(row, "cls")
     return {
         "key": (release or route or key) if mode == "release" else (route or key),
         "route": route,
         "release": release,
         "views": views,
         "sessions": int(_num(row, "sessions")),
-        "lcpP75": _num(row, "lcp_p75"),
-        "inpP75": _num(row, "inp_p75"),
-        "clsP75": _num(row, "cls_p75"),
+        "lcpP75": lcp,
+        "lcpSamples": lcp_samples,
+        "inpP75": inp,
+        "inpSamples": inp_samples,
+        "clsP75": cls,
+        "clsSamples": cls_samples,
         "loadingP75": _num(row, "loading_p75"),
         "impact": poor * 10 + views,
         "dist": {
@@ -435,6 +594,8 @@ def map_error_issue(row: dict) -> dict:
         "affectedUsers": int(_num(row, "users")),
         "firstSeen": start,
         "lastSeen": end,
+        "page": _row_text(row.get("last_view"), "rum.view.name"),
+        "otherPages": _other_pages(row),
     }
 
 
@@ -465,7 +626,9 @@ _SESSION_RECORD_STATS = (
     "max(`rum.session.started_at_ms`) as start_time, "
     "max(_time) as end_time, "
     "values(`rum.view.name`) as entry_route, "
-    "values(`rum.user.id`) as user_id, "
+    "values(`rum.user.login`) as user_login, "
+    "values(`rum.client.ip`) as client_ip, "
+    "values(`user_agent.original`) as user_agent, "
     "values(`rum.environment`) as environment, "
     "values(`rum.release`) as release, "
     "values(`rum.traffic.class`) as traffic_class"
@@ -488,7 +651,10 @@ def _record_grouped(tenant_id: str, opts: dict) -> str:
         extras.append(_prefix_filter(prefix))
     user_id = (opts.get("userId") or "").strip()
     if user_id:
-        extras.append(f'"rum.user.id":{quote_logsql(user_id)}')
+        extras.append(_user_match(user_id))
+    client_ip = (opts.get("clientIp") or "").strip()
+    if client_ip:
+        extras.append(f'"rum.client.ip":{quote_logsql(client_ip)}')
     route = (opts.get("route") or "").strip()
     if route:
         extras.append(f'"rum.view.name":{quote_logsql(route)}')
@@ -513,7 +679,10 @@ def _session_scope_extras(opts: dict) -> list[str]:
         extras.append(_prefix_filter(prefix))
     user_id = (opts.get("userId") or "").strip()
     if user_id:
-        extras.append(f'"rum.user.id":{quote_logsql(user_id)}')
+        extras.append(_user_match(user_id))
+    client_ip = (opts.get("clientIp") or "").strip()
+    if client_ip:
+        extras.append(f'"rum.client.ip":{quote_logsql(client_ip)}')
     country = (opts.get("country") or "").strip()
     if country:
         extras.append(f'"geo.country.iso_code":{quote_logsql(country)}')
@@ -626,6 +795,13 @@ def sample_text(row: dict, key: str) -> str:
 
 def _num(row: dict, key: str) -> float:
     return parse_float(str(row.get(key) or ""))
+
+
+def _optional_num(row: dict, key: str) -> float | None:
+    raw = row.get(key)
+    if raw is None or str(raw).strip() == "":
+        return None
+    return parse_float(str(raw))
 
 
 def _parse_time(value: str) -> datetime | None:

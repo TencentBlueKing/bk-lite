@@ -26,7 +26,7 @@ import RumRangeSegmented from '@/app/rum/components/rum-range-segmented';
 import RumPermission from '@/app/rum/components/rum-permission';
 import { RumMetricGrid } from '@/app/rum/components/rum-metric-card';
 import { RumFunnelsReachSkeleton, RumFunnelsSkeleton, rumSkeletonColumns } from '@/app/rum/components/rum-skeleton';
-import PipelineDegradedBanner from '@/app/rum/components/pipeline-degraded';
+import PipelineDegradedBanner, { RumDegradedEmpty } from '@/app/rum/components/pipeline-degraded';
 import TrafficScopeControl from '@/app/rum/components/traffic-scope';
 import { degradationReason } from '@/app/rum/lib/degradation';
 import { displayRoute } from '@/app/rum/lib/format';
@@ -53,6 +53,7 @@ export default function FunnelsWorkspace() {
   const [reachTruncated, setReachTruncated] = useState(false);
   const [reachPending, setReachPending] = useState(false);
   const [reachDegrade, setReachDegrade] = useState<ReturnType<typeof degradationReason>>(null);
+  const [listFailed, setListFailed] = useState(false);
 
   const selectedId = routeId || searchParams.get('funnel') || items[0]?.id || '';
   const activeFunnel = useMemo(
@@ -64,8 +65,10 @@ export default function FunnelsWorkspace() {
     setPending(true);
     try {
       setItems(await listFunnels());
+      setListFailed(false);
     } catch {
       setItems([]);
+      setListFailed(true);
     } finally {
       setPending(false);
     }
@@ -77,10 +80,16 @@ export default function FunnelsWorkspace() {
       setPending(true);
       void listFunnels()
         .then((next) => {
-          if (!isCancelled()) setItems(next);
+          if (!isCancelled()) {
+            setItems(next);
+            setListFailed(false);
+          }
         })
         .catch(() => {
-          if (!isCancelled()) setItems([]);
+          if (!isCancelled()) {
+            setItems([]);
+            setListFailed(true);
+          }
         })
         .finally(() => {
           if (!isCancelled()) setPending(false);
@@ -93,7 +102,8 @@ export default function FunnelsWorkspace() {
     async (funnel: RumFunnelItem) => {
       setReachPending(true);
       try {
-        const query: Record<string, string> = { range, traffic };
+        const windowSeconds = range === '1h' ? 3600 : range === '7d' ? 604800 : 86400;
+        const query: Record<string, string> = { range, traffic, windowSeconds: String(windowSeconds) };
         if (funnel.application) query.application = funnel.application;
         const result = await funnelReach(funnel.id, query);
         setReached(result.reached);
@@ -193,7 +203,8 @@ export default function FunnelsWorkspace() {
       width: '32%',
       render: (_, row) => {
         const count = reached[row.index] || 0;
-        const pct = max > 0 ? Math.round((count / max) * 100) : 0;
+        if (max <= 0) return <span className="font-mono text-[var(--color-text-3)]">—</span>;
+        const pct = Math.round((count / max) * 100);
         return (
           <div className="flex items-center gap-3">
             <div className="flex h-2 flex-1 overflow-hidden rounded-full bg-[var(--color-fill-2)]">
@@ -296,25 +307,33 @@ export default function FunnelsWorkspace() {
         <RumDualWorkbench
           asideTitle={t('rum.funnels.title', '转化漏斗')}
           aside={
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={t('rum.funnels.empty', '还没有漏斗')}
-            />
+            listFailed ? (
+              <RumDegradedEmpty reason="analytics" />
+            ) : (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={t('rum.funnels.empty', '还没有漏斗')}
+              />
+            )
           }
           mainTitle={t('rum.funnels.title', '转化漏斗')}
           mainExtra={newButton}
           main={
             <div className="flex min-h-0 flex-1 items-center justify-center">
-              <Empty
-                description={
-                  <div>
-                    <p className="m-0 text-sm font-semibold">{t('rum.funnels.empty', '还没有漏斗')}</p>
-                    <p className="mt-1 text-xs text-[var(--color-text-3)]">
-                      {t('rum.funnels.emptyHint', '创建一条路径，用现有浏览数据测算转化。')}
-                    </p>
-                  </div>
-                }
-              />
+              {listFailed ? (
+                <RumDegradedEmpty reason="analytics" />
+              ) : (
+                <Empty
+                  description={
+                    <div>
+                      <p className="m-0 text-sm font-semibold">{t('rum.funnels.empty', '还没有漏斗')}</p>
+                      <p className="mt-1 text-xs text-[var(--color-text-3)]">
+                        {t('rum.funnels.emptyHint', '创建一条路径，用现有浏览数据测算转化。')}
+                      </p>
+                    </div>
+                  }
+                />
+              )}
             </div>
           }
         />
@@ -505,6 +524,9 @@ export default function FunnelsWorkspace() {
                     </RumPermission>
                   </div>
 
+                  <p className="m-0 text-xs text-[var(--color-text-3)]">
+                    {t('rum.funnels.windowHint', '从第一步起，在所选时间范围内完成后续步骤。')}
+                  </p>
                   {reachDegrade ? <PipelineDegradedBanner reason={reachDegrade} /> : null}
                   {reachTruncated ? (
                     <p className="m-0 text-sm text-[var(--color-warning)]" role="status">

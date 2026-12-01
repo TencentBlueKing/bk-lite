@@ -7,7 +7,12 @@ import { useTranslation } from '@/utils/i18n';
 
 export const RUM_ANALYTICS_RANGES: RumAnalyticsRange[] = ['1h', '24h', '7d'];
 
-/** RUM 分析时间窗：短标签 Segmented，与 APM 时间窗同形态。 */
+/** 控件文案与查询取值相同：1h / 24h / 7d。 */
+export function rumRangeOptionLabel(value: RumAnalyticsRange): string {
+  return value;
+}
+
+/** RUM 分析时间窗。 */
 export default function RumRangeSegmented({
   value,
   onChange,
@@ -34,7 +39,10 @@ export default function RumRangeSegmented({
       size={size}
       value={value}
       disabled={loading}
-      options={RUM_ANALYTICS_RANGES}
+      options={RUM_ANALYTICS_RANGES.map((item) => ({
+        value: item,
+        label: rumRangeOptionLabel(item),
+      }))}
       onChange={(next) => onChange(next as RumAnalyticsRange)}
     />
   );
