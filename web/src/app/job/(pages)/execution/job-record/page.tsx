@@ -36,6 +36,7 @@ import CustomTable from '@/components/custom-table';
 import Permission from '@/components/permission';
 import MarkdownRenderer from '@/components/markdown';
 import ExecutionStatusBadge from '@/components/execution-status-badge';
+import OrganizationTags, { getOrganizationColumnWidth } from '@/app/job/components/organization-tags';
 import VersionBadge from '@/components/version-badge';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
@@ -451,6 +452,13 @@ const JobRecordPage = () => {
       },
     },
     {
+      title: t('job.organization'),
+      dataIndex: 'team_name',
+      key: 'team_name',
+      width: getOrganizationColumnWidth(data),
+      render: (_: unknown, record: JobRecord) => <OrganizationTags names={record.team_name} />,
+    },
+    {
       title: t('job.executionStatus'),
       dataIndex: 'status',
       key: 'status',
@@ -835,6 +843,9 @@ const JobRecordPage = () => {
 
     return (
       <div className="w-full h-full flex flex-col overflow-hidden">
+        <p className="mb-2 shrink-0 px-1 text-xs leading-snug text-[var(--color-text-3)]">
+          {t('job.includeSubgroupsPageNote')}
+        </p>
         {/* Header Card */}
         <div className="mb-4 shrink-0 rounded-lg border border-(--color-border-1) bg-(--color-bg-1) px-6 py-4">
           {/* Title Row */}
@@ -905,6 +916,12 @@ const JobRecordPage = () => {
                 <Tag color={getSourceConfig(detail.trigger_source || detail.source).color} className="ml-2">
                   {detail.trigger_source_display || detail.source_display || '-'}
                 </Tag>
+              </div>
+              <div className="flex items-center">
+                <span className="text-[var(--color-text-3)]">{t('job.organization')}</span>
+                <span className="ml-2">
+                  <OrganizationTags names={detail.team_name} />
+                </span>
               </div>
               <div>
                 <span className="text-[var(--color-text-3)]">{t('job.initiator')}</span>
@@ -1295,8 +1312,11 @@ const JobRecordPage = () => {
       <TopSection
         title={scopedTaskId ? (taskName || t('job.executionRecords')) : t('job.jobRecord')}
         content={scopedTaskId ? t('job.scheduledTaskRecordsDesc') : t('job.jobRecordDesc')}
-        className="mb-4 shrink-0"
+        className="mb-2 shrink-0"
       />
+      <p className="mb-4 shrink-0 px-1 text-xs leading-snug text-[var(--color-text-3)]">
+        {t('job.includeSubgroupsPageNote')}
+      </p>
 
       {/* Table Section */}
       <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-(--color-border-1) bg-(--color-bg-1) px-6 py-6">

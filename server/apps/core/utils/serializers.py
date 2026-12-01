@@ -97,6 +97,22 @@ class TeamSerializer(UsernameSerializer):
         return [self.group_map.get(i) for i in instance.team if i in self.group_map]
 
 
+class TeamNameSerializerMixin:
+    """给已声明的 team_name 字段解析名称，不改 created_by 的展示名。"""
+
+    def __init__(self, instance=None, data=empty, **kwargs):
+        super().__init__(instance=instance, data=data, **kwargs)
+        request = self.context.get("request") if self.context else None
+        user = getattr(request, "user", None)
+        self.group_map = group_name_map(getattr(user, "group_list", None))
+
+    def get_team_name(self, instance):
+        team = getattr(instance, "team", None)
+        if not isinstance(team, (list, tuple)):
+            return []
+        return TeamSerializer.get_team_name(self, instance)
+
+
 class AuthSerializer(UsernameSerializer):
     permissions = serializers.SerializerMethodField()
 
