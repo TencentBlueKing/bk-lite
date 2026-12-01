@@ -48,6 +48,12 @@ import {
 } from './directoryQuery';
 import { DirectoryRoundNotice } from './directoryStatus';
 import { toFilteredQueryResult, withFilteredMetricSlot } from './filteredMetricQuery';
+import { buildFilteredRoundKey } from './filteredPageRound';
+import {
+  metricHasViewData,
+  shouldRecordCancelledMetric,
+  shouldShowMetricQueryFailure,
+} from './metricQueryState';
 import {
   useFavoriteKeyRoundSync,
   useFilteredMetricRound,
@@ -254,7 +260,9 @@ const MetricViews: React.FC<ViewDetailProps> = ({
   const requestGenerationRef = useRef(0);
   const hideEmptyRef = useRef(false);
   const invalidateFilteredRef = useRef<() => void>(() => undefined);
+  const refreshFilteredSilentlyRef = useRef<() => boolean>(() => false);
   const filteredPageLoadingRef = useRef(false);
+  const filteredPaintedRef = useRef(false);
   hideEmptyRef.current = hideEmpty;
   const visibleMetricIdsRef = useRef<Set<number>>(new Set());
   const metricDataRef = useRef<IndexViewItem[]>([]);
@@ -937,6 +945,9 @@ const MetricViews: React.FC<ViewDetailProps> = ({
         }
       },
       onCancelled: () => {
+        if (!shouldRecordCancelledMetric(generation, requestGenerationRef.current)) {
+          return;
+        }
         setCancelledMetricIds((prev) => {
           const newSet = new Set(prev);
           newSet.add(metric.id);
@@ -1006,17 +1017,14 @@ const MetricViews: React.FC<ViewDetailProps> = ({
     }
     if (type === 'timer') {
       if (hideEmptyRef.current) {
-        if (filteredPageLoadingRef.current) {
+        // 首轮还没画出来时不要整页作废重查；画出来之后只在后台换数。
+        if (filteredPageLoadingRef.current || !filteredPaintedRef.current) {
           return;
         }
-        if (
-          shouldSkipPeriodicRefresh(
-            refreshInFlightRef.current || activeRequestsRef.current.size > 0
-          )
-        ) {
+        if (shouldSkipPeriodicRefresh(false)) {
           return;
         }
-        handleSearch('refresh');
+        refreshFilteredSilentlyRef.current();
         return;
       }
       if (
@@ -1194,15 +1202,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
   };
 
   const onXRangeChange = (arr: [Dayjs, Dayjs]) => {
-    // 取消所有正在进行的请求
-    cancelAllRequests();
-    invalidateFilteredRef.current();
-    setResetCounter((prev) => prev + 1);
-    setNeedsRefreshOnExpand(true);
-
-    // 清空所有指标数据，但保留分组结构和当前筛选状态
-    clearAllMetricData();
-
+    // 刷选只改时间。刷新效果会递增 resetCounter，过滤轮次只跟这一下走。
     if (externalTimeValues && onExternalXRangeChange) {
       onExternalXRangeChange(arr);
       return;
@@ -1267,18 +1267,16 @@ const MetricViews: React.FC<ViewDetailProps> = ({
   });
 
   const catalogBusy = loading || (isProcessMetricsView && !favoritePluginId);
-  const filteredRoundKey = [
+  const filteredRoundKey = buildFilteredRoundKey({
     activeTab,
     favoritePluginId,
     metricPage,
-    metricIds.join(','),
-    processFilterNames.join('\u0001'),
-    favoritesOn ? '1' : '0',
+    metricIds,
+    processFilterNames,
+    favoritesOn,
     resetCounter,
-    activeTimeValues.timeRange.join(','),
-    activeTimeValues.originValue ?? '',
-    String(instanceId || ''),
-  ].join('|');
+    instanceId: String(instanceId || ''),
+  });
   const filteredRound = useFilteredMetricRound({
     enabled: hideEmpty,
     favoritesOn,
@@ -1338,7 +1336,9 @@ const MetricViews: React.FC<ViewDetailProps> = ({
     },
   });
   invalidateFilteredRef.current = filteredRound.invalidate;
+  refreshFilteredSilentlyRef.current = filteredRound.refreshSilently;
   filteredPageLoadingRef.current = filteredRound.pageLoading;
+  filteredPaintedRef.current = filteredRound.painted;
   useFavoriteKeyRoundSync({
     enabled: hideEmpty,
     ready: favoritesReady,
@@ -1517,7 +1517,12 @@ const MetricViews: React.FC<ViewDetailProps> = ({
                       queryFailed={hideEmpty
                         ? filteredRound.outcomes.get(item.id) === 'failed'
                           && !filteredRound.loadingIds.has(item.id)
-                        : failedMetricIds.has(item.id) && !loadingMetricIds.has(item.id)}
+                        : shouldShowMetricQueryFailure({
+                          failed: failedMetricIds.has(item.id),
+                          loading: loadingMetricIds.has(item.id),
+                          loaded: loadedMetricIds.has(item.id),
+                          hasViewData: metricHasViewData(item.viewData),
+                        })}
                       onRetry={hideEmpty
                         ? () => filteredRound.retry(item)
                         : () => {

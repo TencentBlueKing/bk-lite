@@ -49,6 +49,12 @@ import {
   useFavoriteKeyRoundSync,
   useFilteredMetricRound,
 } from '@/app/monitor/components/metric-views/useFilteredMetricRound';
+import { buildFilteredRoundKey } from '@/app/monitor/components/metric-views/filteredPageRound';
+import {
+  metricHasViewData,
+  shouldRecordCancelledMetric,
+  shouldShowMetricQueryFailure,
+} from '@/app/monitor/components/metric-views/metricQueryState';
 import { createMetricQueryWindow } from '@/app/monitor/components/metric-views/queryWindow';
 import {
   filterMetricGroupsByIds,
@@ -155,7 +161,9 @@ const MonitorView: React.FC<ViewModalProps> = ({
   const requestGenerationRef = useRef(0);
   const hideEmptyRef = useRef(false);
   const invalidateFilteredRef = useRef<() => void>(() => undefined);
+  const refreshFilteredSilentlyRef = useRef<() => boolean>(() => false);
   const filteredPageLoadingRef = useRef(false);
+  const filteredPaintedRef = useRef(false);
   hideEmptyRef.current = hideEmpty;
   const visibleMetricIdsRef = useRef<Set<number>>(new Set());
   const metricDataRef = useRef<IndexViewItem[]>([]);
@@ -758,11 +766,13 @@ const MonitorView: React.FC<ViewModalProps> = ({
               ? (error as { name: unknown }).name
               : '';
           if (name === 'AbortError' || name === 'CanceledError' || name === 'CancelledError') {
-            setCancelledMetricIds((prev) => {
-              const newSet = new Set(prev);
-              newSet.add(metric.id);
-              return newSet;
-            });
+            if (shouldRecordCancelledMetric(generation, requestGenerationRef.current)) {
+              setCancelledMetricIds((prev) => {
+                const newSet = new Set(prev);
+                newSet.add(metric.id);
+                return newSet;
+              });
+            }
             return;
           }
           if (generation !== requestGenerationRef.current) {
@@ -842,17 +852,15 @@ const MonitorView: React.FC<ViewModalProps> = ({
     }
     if (type === 'timer') {
       if (hideEmptyRef.current) {
-        if (filteredPageLoadingRef.current) {
+        // 首轮还没画出来时不要整页作废重查；画出来之后只在后台换数。
+        if (filteredPageLoadingRef.current || !filteredPaintedRef.current) {
           return;
         }
-        if (
-          shouldSkipPeriodicRefresh(
-            refreshInFlightRef.current || activeRequestsRef.current.size > 0
-          )
-        ) {
+        if (shouldSkipPeriodicRefresh(false)) {
           return;
         }
-        handleSearch('refresh');
+        snapshotActiveQueryWindow();
+        refreshFilteredSilentlyRef.current();
         return;
       }
       if (
@@ -1037,15 +1045,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
   };
 
   const onXRangeChange = (arr: [Dayjs, Dayjs]) => {
-    // 取消所有正在进行的请求
-    cancelAllRequests();
-    invalidateFilteredRef.current();
-    setResetCounter((prev) => prev + 1);
-    setNeedsRefreshOnExpand(true);
-
-    // 清空所有指标数据，但保留分组结构和当前筛选状态
-    clearAllMetricData();
-
+    // 刷选只改时间。刷新效果会递增 resetCounter，过滤轮次只跟这一下走。
     setTimeDefaultValue((pre) => ({
       ...pre,
       rangePickerVaule: arr,
@@ -1088,19 +1088,17 @@ const MonitorView: React.FC<ViewModalProps> = ({
   };
 
   const catalogBusy = loading || (isProcessMetricsView && !favoritePluginId);
-  const filteredRoundKey = [
+  const filteredRoundKey = buildFilteredRoundKey({
     activeTab,
     favoritePluginId,
     metricPage,
-    metricIds.join(','),
-    processFilterNames.join('\u0001'),
-    favoritesOn ? '1' : '0',
+    metricIds,
+    processFilterNames,
+    favoritesOn,
     resetCounter,
-    timeValues.timeRange.join(','),
-    timeValues.originValue ?? '',
-    String(form?.instance_id || ''),
-    String(monitorObject || ''),
-  ].join('|');
+    instanceId: String(form?.instance_id || ''),
+    monitorObjectId: String(monitorObject || ''),
+  });
   const filteredRound = useFilteredMetricRound({
     enabled: hideEmpty,
     favoritesOn,
@@ -1162,7 +1160,9 @@ const MonitorView: React.FC<ViewModalProps> = ({
     },
   });
   invalidateFilteredRef.current = filteredRound.invalidate;
+  refreshFilteredSilentlyRef.current = filteredRound.refreshSilently;
   filteredPageLoadingRef.current = filteredRound.pageLoading;
+  filteredPaintedRef.current = filteredRound.painted;
   useFavoriteKeyRoundSync({
     enabled: hideEmpty,
     ready: favoritesReady,
@@ -1340,7 +1340,12 @@ const MonitorView: React.FC<ViewModalProps> = ({
                       queryFailed={hideEmpty
                         ? filteredRound.outcomes.get(item.id) === 'failed'
                           && !filteredRound.loadingIds.has(item.id)
-                        : failedMetricIds.has(item.id) && !loadingMetricIds.has(item.id)}
+                        : shouldShowMetricQueryFailure({
+                          failed: failedMetricIds.has(item.id),
+                          loading: loadingMetricIds.has(item.id),
+                          loaded: loadedMetricIds.has(item.id),
+                          hasViewData: metricHasViewData(item.viewData),
+                        })}
                       onRetry={hideEmpty
                         ? () => filteredRound.retry(item)
                         : () => {

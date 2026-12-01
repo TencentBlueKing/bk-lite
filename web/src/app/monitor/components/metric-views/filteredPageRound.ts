@@ -59,3 +59,95 @@ export function pageStillLoading(phases: CardPhase[]): boolean {
 export function canPaintTogether(phases: CardPhase[]): boolean {
   return phases.length > 0 && !pageStillLoading(phases);
 }
+
+/** 过滤这一轮自己排队，不要把整页上百个请求塞进全站槽。 */
+export const FILTERED_METRIC_ROUND_CONCURRENCY = 8;
+
+interface RoundGateWaiter {
+  still: () => boolean;
+  resolve: (granted: boolean) => void;
+}
+
+export interface RoundGate {
+  inFlight: number;
+  waiters: RoundGateWaiter[];
+  closed: boolean;
+}
+
+export function createRoundGate(): RoundGate {
+  return { inFlight: 0, waiters: [], closed: false };
+}
+
+export function acquireRoundGate(gate: RoundGate, still: () => boolean): Promise<boolean> {
+  if (gate.closed || !still()) {
+    return Promise.resolve(false);
+  }
+  if (gate.inFlight < FILTERED_METRIC_ROUND_CONCURRENCY) {
+    gate.inFlight += 1;
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    gate.waiters.push({ still, resolve });
+  });
+}
+
+export function releaseRoundGate(gate: RoundGate): void {
+  gate.inFlight = Math.max(0, gate.inFlight - 1);
+  grantWaitingRoundGate(gate);
+}
+
+export function closeRoundGate(gate: RoundGate): void {
+  gate.closed = true;
+  const pending = gate.waiters.splice(0);
+  pending.forEach((waiter) => waiter.resolve(false));
+}
+
+function grantWaitingRoundGate(gate: RoundGate): void {
+  while (
+    !gate.closed
+    && gate.inFlight < FILTERED_METRIC_ROUND_CONCURRENCY
+    && gate.waiters.length
+  ) {
+    const waiter = gate.waiters.shift();
+    if (!waiter) {
+      return;
+    }
+    if (!waiter.still()) {
+      waiter.resolve(false);
+      continue;
+    }
+    gate.inFlight += 1;
+    waiter.resolve(true);
+  }
+}
+
+/**
+ * 过滤轮次的身份。时间范围不放进来：切换时间或刷选只由 resetCounter 驱动一轮，
+ * 避免 roundKey 和刷新各发一次。
+ */
+export function buildFilteredRoundKey(input: {
+  activeTab: string;
+  favoritePluginId: string;
+  metricPage: number;
+  metricIds: readonly number[];
+  processFilterNames: readonly string[];
+  favoritesOn: boolean;
+  resetCounter: number;
+  instanceId: string;
+  monitorObjectId?: string;
+}): string {
+  const parts = [
+    input.activeTab,
+    input.favoritePluginId,
+    String(input.metricPage),
+    input.metricIds.join(','),
+    input.processFilterNames.join('\u0001'),
+    input.favoritesOn ? '1' : '0',
+    String(input.resetCounter),
+    input.instanceId,
+  ];
+  if (input.monitorObjectId != null) {
+    parts.push(input.monitorObjectId);
+  }
+  return parts.join('|');
+}

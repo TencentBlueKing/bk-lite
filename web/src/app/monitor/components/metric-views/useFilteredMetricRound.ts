@@ -2,17 +2,21 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { ChartData, IndexViewItem, MetricItem } from '@/app/monitor/types';
-import { elevateSiteMetricSlotLimitToHardCap } from '@/app/monitor/utils/metricRequestSlot';
 import {
   isDiscardedQueryError,
   selectDirectoryGroups,
   type DirectoryOutcome,
 } from './directoryQuery';
 import {
+  acquireRoundGate,
   applySentHoldTimeout,
   canPaintTogether,
+  closeRoundGate,
+  createRoundGate,
+  releaseRoundGate,
   starPageEffect,
   type CardPhase,
+  type RoundGate,
 } from './filteredPageRound';
 import { metricFavoriteKey } from './metricFavorites';
 
@@ -74,9 +78,13 @@ export function useFilteredMetricRound(input: {
   const viewRef = useRef(view);
   const generationRef = useRef(0);
   const paintedRef = useRef(false);
+  /** 上一轮过滤开着。一直关着时 invalidate/stop 不再 publish 新对象。 */
+  const wasEnabledRef = useRef(false);
+  const backgroundRef = useRef(false);
   const cardsRef = useRef(new Map<number, CardRecord>());
   const controllersRef = useRef(new Map<number, AbortController>());
-  const elevationRef = useRef<(() => void) | null>(null);
+  const shadowControllersRef = useRef(new Map<number, AbortController>());
+  const gateRef = useRef<RoundGate | null>(null);
   const mountedRef = useRef(true);
   const inputRef = useRef(input);
   inputRef.current = input;
@@ -88,11 +96,6 @@ export function useFilteredMetricRound(input: {
     if (mountedRef.current) {
       setView(next);
     }
-  };
-
-  const releaseElevation = () => {
-    elevationRef.current?.();
-    elevationRef.current = null;
   };
 
   const outcomesFromCards = () => {
@@ -133,7 +136,6 @@ export function useFilteredMetricRound(input: {
     if (!canPaintTogether(phases)) {
       return;
     }
-    releaseElevation();
     paintedRef.current = true;
     const { outcomes, hiddenCount } = outcomesFromCards();
     const payloads = new Map<number, FilteredChartPayload>();
@@ -176,7 +178,21 @@ export function useFilteredMetricRound(input: {
     });
   };
 
-  const runCard = async (metric: MetricItem, generation: number, supplement: boolean) => {
+  const replaceGate = () => {
+    if (gateRef.current) {
+      closeRoundGate(gateRef.current);
+    }
+    const gate = createRoundGate();
+    gateRef.current = gate;
+    return gate;
+  };
+
+  const runCard = async (
+    metric: MetricItem,
+    generation: number,
+    supplement: boolean,
+    gate: RoundGate,
+  ) => {
     const existing = cardsRef.current.get(metric.id);
     const card: CardRecord = existing || { phase: 'queued', run: 0, holdTimedOut: false };
     card.run += 1;
@@ -185,19 +201,23 @@ export function useFilteredMetricRound(input: {
     card.payload = undefined;
     const runId = card.run;
     cardsRef.current.set(metric.id, card);
+    const still = () => (
+      generationRef.current === generation
+      && cardsRef.current.get(metric.id)?.run === runId
+    );
     if (supplement) {
       const loadingIds = new Set(viewRef.current.loadingIds);
       loadingIds.add(metric.id);
       publish({ ...viewRef.current, loadingIds, pageLoading: false, painted: true });
     }
+    const acquired = await acquireRoundGate(gate, still);
+    if (!acquired || !still()) {
+      return;
+    }
     const previous = controllersRef.current.get(metric.id);
     previous?.abort();
     const controller = new AbortController();
     controllersRef.current.set(metric.id, controller);
-    const still = () => (
-      generationRef.current === generation
-      && cardsRef.current.get(metric.id)?.run === runId
-    );
     try {
       const result = await inputRef.current.query(metric, {
         signal: controller.signal,
@@ -238,6 +258,7 @@ export function useFilteredMetricRound(input: {
       if (controllersRef.current.get(metric.id) === controller) {
         controllersRef.current.delete(metric.id);
       }
+      releaseRoundGate(gate);
     }
     if (!still()) {
       return;
@@ -249,11 +270,26 @@ export function useFilteredMetricRound(input: {
     }
   };
 
+  const abortShadow = () => {
+    backgroundRef.current = false;
+    shadowControllersRef.current.forEach((controller) => controller.abort());
+    shadowControllersRef.current.clear();
+  };
+
+  const filteringWasOff = () => !inputRef.current.enabled && !wasEnabledRef.current;
+
   const invalidate = () => {
+    if (filteringWasOff()) {
+      return;
+    }
     generationRef.current += 1;
+    abortShadow();
     controllersRef.current.forEach((controller) => controller.abort());
     controllersRef.current.clear();
-    releaseElevation();
+    if (gateRef.current) {
+      closeRoundGate(gateRef.current);
+      gateRef.current = null;
+    }
     paintedRef.current = false;
     cardsRef.current = new Map();
     const pageLoading = inputRef.current.enabled;
@@ -266,12 +302,22 @@ export function useFilteredMetricRound(input: {
     });
   };
 
-  const restart = () => {
-    invalidate();
-    if (!inputRef.current.enabled) {
-      publish(IDLE_VIEW);
+  const stop = () => {
+    if (filteringWasOff()) {
       return;
     }
+    invalidate();
+    wasEnabledRef.current = false;
+    publish(IDLE_VIEW);
+  };
+
+  const restart = () => {
+    if (!inputRef.current.enabled) {
+      stop();
+      return;
+    }
+    wasEnabledRef.current = true;
+    invalidate();
     const generation = generationRef.current;
     const targets = currentTargets();
     if (!targets.length) {
@@ -285,10 +331,10 @@ export function useFilteredMetricRound(input: {
       });
       return;
     }
+    const gate = replaceGate();
     targets.forEach((metric) => {
       cardsRef.current.set(metric.id, { phase: 'queued', run: 0, holdTimedOut: false });
     });
-    elevationRef.current = elevateSiteMetricSlotLimitToHardCap();
     publish({
       painted: false,
       pageLoading: true,
@@ -297,13 +343,142 @@ export function useFilteredMetricRound(input: {
       loadingIds: new Set(),
     });
     targets.forEach((metric) => {
-      void runCard(metric, generation, false);
+      void runCard(metric, generation, false, gate);
     });
   };
 
-  const stop = () => {
-    invalidate();
-    publish(IDLE_VIEW);
+  const commitShadow = (
+    generation: number,
+    shadow: Map<number, CardRecord>,
+    targets: MetricItem[],
+  ) => {
+    if (!mountedRef.current || generationRef.current !== generation) {
+      return;
+    }
+    targets.forEach((metric) => {
+      if (shadow.has(metric.id)) {
+        return;
+      }
+      const previous = cardsRef.current.get(metric.id);
+      if (previous && previous.phase !== 'queued' && previous.phase !== 'sent') {
+        shadow.set(metric.id, previous);
+        return;
+      }
+      shadow.set(metric.id, { phase: 'failed', run: 1, holdTimedOut: false });
+    });
+    cardsRef.current = shadow;
+    paintedRef.current = true;
+    const { outcomes, hiddenCount } = outcomesFromCards();
+    const payloads = new Map<number, FilteredChartPayload>();
+    shadow.forEach((card, id) => {
+      if (card.phase === 'data' && card.payload) {
+        payloads.set(id, card.payload);
+      }
+    });
+    inputRef.current.onPaint(payloads);
+    backgroundRef.current = false;
+    publish({
+      painted: true,
+      pageLoading: false,
+      outcomes,
+      hiddenCount,
+      loadingIds: new Set(),
+    });
+  };
+
+  const runShadowCard = async (
+    metric: MetricItem,
+    generation: number,
+    gate: RoundGate,
+    shadow: Map<number, CardRecord>,
+    finishOne: () => void,
+  ) => {
+    const still = () => generationRef.current === generation;
+    let acquired = false;
+    const controller = new AbortController();
+    let holdTimedOut = false;
+    try {
+      acquired = await acquireRoundGate(gate, still);
+      if (!acquired || !still()) {
+        return;
+      }
+      shadowControllersRef.current.set(metric.id, controller);
+      try {
+        const result = await inputRef.current.query(metric, {
+          signal: controller.signal,
+          onHoldTimeout: () => {
+            if (!still() || holdTimedOut) {
+              return;
+            }
+            holdTimedOut = true;
+            controller.abort();
+          },
+        });
+        if (!still()) {
+          return;
+        }
+        if (holdTimedOut) {
+          shadow.set(metric.id, { phase: 'failed', run: 1, holdTimedOut: true });
+          return;
+        }
+        shadow.set(metric.id, {
+          phase: result.hasPoints ? 'data' : 'empty',
+          run: 1,
+          holdTimedOut: false,
+          payload: result.hasPoints ? result.payload : undefined,
+        });
+      } catch (error) {
+        if (!still()) {
+          return;
+        }
+        if (holdTimedOut || !isDiscardedQueryError(error)) {
+          shadow.set(metric.id, { phase: 'failed', run: 1, holdTimedOut });
+        }
+      }
+    } finally {
+      if (shadowControllersRef.current.get(metric.id) === controller) {
+        shadowControllersRef.current.delete(metric.id);
+      }
+      if (acquired) {
+        releaseRoundGate(gate);
+      }
+      finishOne();
+    }
+  };
+
+  const refreshSilently = (): boolean => {
+    if (!inputRef.current.enabled || !paintedRef.current || !wasEnabledRef.current) {
+      return false;
+    }
+    if (backgroundRef.current) {
+      return false;
+    }
+    backgroundRef.current = true;
+    generationRef.current += 1;
+    const generation = generationRef.current;
+    controllersRef.current.forEach((controller) => controller.abort());
+    controllersRef.current.clear();
+    const gate = replaceGate();
+    const targets = currentTargets();
+    if (!targets.length) {
+      backgroundRef.current = false;
+      return true;
+    }
+    const shadow = new Map<number, CardRecord>();
+    let remaining = targets.length;
+    let committed = false;
+    const finishOne = () => {
+      remaining -= 1;
+      if (remaining > 0 || committed) {
+        return;
+      }
+      committed = true;
+      commitShadow(generation, shadow, targets);
+    };
+    targets.forEach((metric) => {
+      void runShadowCard(metric, generation, gate, shadow, finishOne);
+    });
+    return true;
   };
 
   const onFavoriteKeysChanged = (previous: string[], next: string[]) => {
@@ -355,7 +530,7 @@ export function useFilteredMetricRound(input: {
           if (!addedSet.has(key)) {
             return;
           }
-          void runCard(item, generation, true);
+          void runCard(item, generation, true, gateRef.current ?? replaceGate());
         });
       });
     }
@@ -365,7 +540,7 @@ export function useFilteredMetricRound(input: {
     if (!paintedRef.current || !inputRef.current.enabled) {
       return;
     }
-    void runCard(metric, generationRef.current, true);
+    void runCard(metric, generationRef.current, true, gateRef.current ?? replaceGate());
   };
 
   useEffect(() => {
@@ -375,7 +550,11 @@ export function useFilteredMetricRound(input: {
       generationRef.current += 1;
       controllersRef.current.forEach((controller) => controller.abort());
       controllersRef.current.clear();
-      releaseElevation();
+      abortShadow();
+      if (gateRef.current) {
+        closeRoundGate(gateRef.current);
+        gateRef.current = null;
+      }
     };
   }, []);
 
@@ -384,13 +563,13 @@ export function useFilteredMetricRound(input: {
       stop();
       return;
     }
+    wasEnabledRef.current = true;
     if (!input.favoritesReady || input.catalogLoading || !input.instanceReady) {
       invalidate();
       return;
     }
     restart();
-    // restart/stop/invalidate close over refs. roundKey is the explicit input set.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // restart/stop/invalidate 都读 ref。roundKey 才是这一轮的输入。
   }, [input.enabled, input.roundKey, input.favoritesReady, input.catalogLoading, input.instanceReady]);
 
   return {
@@ -398,6 +577,7 @@ export function useFilteredMetricRound(input: {
     invalidate,
     restart,
     stop,
+    refreshSilently,
     onFavoriteKeysChanged,
     retry,
   };
