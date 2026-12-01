@@ -22,8 +22,8 @@ Django apps.rum
 ```
 
 RUM 公网入口独立于 APM ADR 0008（4318 受信内网）。见
-[ADR 0009](../../docs/adr/0009-rum-public-gateway.md)、
-[ADR 0010](../../docs/adr/0010-rum-requires-redis.md)。
+[ADR 0014](../../docs/adr/0014-rum-public-gateway.md)、
+[ADR 0015](../../docs/adr/0015-rum-requires-redis.md)。
 
 ## 目录
 

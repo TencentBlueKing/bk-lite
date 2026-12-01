@@ -4,7 +4,7 @@
 
 基于 TencentBlueKing/bk-lite master `7fc417be88`（2026-10-30 刷新）。用户确认仅做架构改造，使用通用配置、不分机器档位。整机16–32GB包含所有组件，不推断并发1够用。
 
-旧 `dd39ab8c23` 调研包含88项定义，已被[当前182项清单](../../../docs/celery-current-task-inventory.md)替代。新基线已有 prefork、按任务数/内存回收、OpsPilot/报表/补丁维护专用消费者；这些是现状，不能为套用旧计划移除。
+旧 `dd39ab8c23` 调研包含88项定义，已被[当前182项清单](../../../docs/reviews/celery-workload-isolation/celery-current-task-inventory.md)替代。新基线已有 prefork、按任务数/内存回收、OpsPilot/报表/补丁维护专用消费者；这些是现状，不能为套用旧计划移除。
 
 ## 执行拓扑
 

@@ -408,20 +408,35 @@ def test_list_views_fills_cwv_device_and_spark_fields():
         },
     ]
     server, base = _serve(rows)
-    _VLHandler.choose = lambda query: [
-        {
-            "rum.view.name": "/cart",
-            "views": "2",
-            "sessions": "2",
-            "lcp_p75": "1800",
-            "inp_p75": "120",
-            "cls_p75": "0.05",
-            "lcp_good": "1",
-            "lcp_needs": "0",
-            "lcp_poor": "1",
-            "mobile": "1",
-        }
-    ]
+
+    def choose(query: str) -> list[dict]:
+        if "as lcp_samples" in query and "stats by" not in query:
+            return [
+                {
+                    "lcp_p75": "41388",
+                    "lcp_samples": "2",
+                    "inp_p75": "120",
+                    "inp_samples": "1",
+                    "cls_p75": "0.05",
+                    "cls_samples": "1",
+                }
+            ]
+        return [
+            {
+                "rum.view.name": "/cart",
+                "views": "2",
+                "sessions": "2",
+                "lcp_p75": "1800",
+                "inp_p75": "120",
+                "cls_p75": "0.05",
+                "lcp_good": "1",
+                "lcp_needs": "0",
+                "lcp_poor": "1",
+                "mobile": "1",
+            }
+        ]
+
+    _VLHandler.choose = choose
     try:
         analytics = VictoriaAnalytics.open(logs_endpoint=base)
         page = analytics.list_views(
@@ -449,8 +464,12 @@ def test_list_views_fills_cwv_device_and_spark_fields():
         assert row["deviceMix"]["mobile"] == 1
         assert row["deviceMix"]["desktop"] == 1
         assert any("quantile(0.75, `rum.vital.lcp`) if (`rum.vital.lcp`:*)" in query for query in _VLHandler.queries)
-        assert "stats by" in _VLHandler.got_query
+        assert any("stats by" in query for query in _VLHandler.queries)
+        assert any("as lcp_samples" in query and "stats by" not in query for query in _VLHandler.queries)
+        assert page["summary"]["lcpP75"] == 41388.0
+        assert page["summary"]["lcpSamples"] == 2
         assert page["summary"]["inpP75"] == 120.0
+        assert page["summary"]["lcpP75"] != (4444 + 41388) / 2
     finally:
         server.shutdown()
 

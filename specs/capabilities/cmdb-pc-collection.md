@@ -43,4 +43,4 @@
 - `model_config.xlsx`：PC 软件字段与 `install_on` 关系。
 - Web 合同：同步语义、通用横向表单布局和插件说明入口。
 
-实现链路与图模型示意见 `docs/pc-collection-architecture.md`。
+实现链路与图模型示意见 `docs/design-docs/pc-collection-architecture.md`。

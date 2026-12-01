@@ -108,7 +108,13 @@ def apply_json_template(payload: Any, param_specs: list | None, resolved: dict |
     return replaced
 
 
-def filter_excel_rows(rows: list, param_specs: list | None, resolved: dict | None) -> list:
+def filter_excel_rows(
+    rows: list,
+    param_specs: list | None,
+    resolved: dict | None,
+    *,
+    transform_enabled: bool = False,
+) -> list:
     columns = _bound_excel_columns(param_specs, resolved)
     if columns:
         headers: set[str] = set()
@@ -118,11 +124,19 @@ def filter_excel_rows(rows: list, param_specs: list | None, resolved: dict | Non
         if headers:
             missing = [name for name in columns if name not in headers]
             if missing:
+                names = ", ".join(missing)
+                if transform_enabled:
+                    raise _fail(
+                        "messages.excel_filter_field_missing_after_transform",
+                        "转换结果里没有这些筛选字段：{names}",
+                        code="excel_filter_field_missing",
+                        names=names,
+                    )
                 raise _fail(
-                    "messages.param_placeholder_missing",
-                    "查询没有引用这些参数：{names}",
-                    code="param_placeholder_missing",
-                    names=", ".join(missing),
+                    "messages.excel_filter_field_missing",
+                    "数据里没有这些筛选字段：{names}",
+                    code="excel_filter_field_missing",
+                    names=names,
                 )
     predicates = _excel_predicates(param_specs, resolved)
     if not predicates:

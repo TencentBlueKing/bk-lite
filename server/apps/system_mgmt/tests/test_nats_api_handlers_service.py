@@ -1260,6 +1260,12 @@ def test_send_msg_with_channel_rejects_caller_or_channel_organization_mismatch(m
     assert nats_api.send_msg_with_channel(channel.id, "", forbidden, [], internal_auth=forbidden_auth)["code"] == "channel_forbidden"
     send.assert_not_called()
 
+    mixed = {**content, "events": [{"organizations": [3]}, {"organizations": [99]}]}
+    mixed_payload = {**request_payload, "content": mixed}
+    mixed_auth = sign_internal_event("system_mgmt.send_msg_with_channel", mixed_payload, caller="lite-monitor")
+    assert nats_api.send_msg_with_channel(channel.id, "", mixed, [], internal_auth=mixed_auth)["code"] == "channel_forbidden"
+    send.assert_not_called()
+
 
 def test_send_msg_with_channel_preserves_registered_external_source_contract(monkeypatch):
     channel = Channel.objects.create(

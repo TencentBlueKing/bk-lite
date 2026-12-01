@@ -338,7 +338,13 @@ class Metrics:
                 data["gaps"] = []
                 data["gap_detection"] = {"status": "skipped", "limited": False}
         if fill_missing:
-            Metrics.fill_missing_points(start_sec, end_sec, step_seconds, resp.get("data", {}).get("result", []))
+            Metrics.fill_missing_points(
+                start_sec,
+                end_sec,
+                step_seconds,
+                resp.get("data", {}).get("result", []),
+                collection_interval_seconds=collection_interval_seconds,
+            )
         return resp
 
     @staticmethod
@@ -509,16 +515,70 @@ class Metrics:
         return sorted(merged, key=lambda item: (item["start"], item["end"]))
 
     @staticmethod
-    def fill_missing_points(start, end, step, data_list):
+    def _positive_interval(value):
+        try:
+            interval = int(value)
+        except (TypeError, ValueError):
+            return 0
+        return interval if interval > 0 else 0
+
+    @staticmethod
+    def _fill_real_collection_gaps(start, end, threshold, values):
+        """step 大于采集间隔时，只在真断采处插入一个 null，不按查询起点重铺空槽。"""
+        real = []
+        for pair in values or []:
+            if not isinstance(pair, (list, tuple)) or len(pair) < 2 or pair[1] is None:
+                continue
+            try:
+                timestamp = float(pair[0])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(pair[1], float) and math.isnan(pair[1]):
+                continue
+            real.append((timestamp, pair[1]))
+        real.sort(key=lambda item: item[0])
+        if not real:
+            return list(values or [])
+
+        filled = []
+        if real[0][0] - start >= threshold:
+            filled.append([float(start), None])
+        for index, (timestamp, value) in enumerate(real):
+            if index:
+                previous = real[index - 1][0]
+                if timestamp - previous >= threshold:
+                    filled.append([previous + (timestamp - previous) / 2.0, None])
+            filled.append([timestamp, value])
+        if end - real[-1][0] >= threshold:
+            filled.append([float(end), None])
+        return filled
+
+    @staticmethod
+    def fill_missing_points(start, end, step, data_list, collection_interval_seconds=None):
         """
         Fill missing time points in the `values` field for multiple instances using pandas frequency inference.
         :param start: Start timestamp in seconds (float)
         :param end: End timestamp in seconds (float)
         :param step: Time interval (seconds) (int)
         :param data_list: Data list, format [{"metric": dict, "values": [[timestamp, value], ...]}, ...]
+        :param collection_interval_seconds: 采集间隔。step 大于该间隔时，空槽不再当成缺口。
         :return: Updated data list with missing points filled in `values`
         """
         Metrics.enforce_fill_budget(start, end, step, data_list)
+        interval = Metrics._positive_interval(collection_interval_seconds)
+        step_seconds = int(step)
+        # 7 天档 step=6048、采集 60s 时，按 start 对齐的网格和 VM 的 step 网格错开，
+        # 每个空槽都会被补成 null。阈值取 max(step, 采集间隔) 的 2 倍，只标记真断采。
+        if interval and step_seconds > interval:
+            threshold = max(step_seconds, interval) * 2
+            for item in data_list:
+                item["values"] = Metrics._fill_real_collection_gaps(
+                    float(start),
+                    float(end),
+                    threshold,
+                    item.get("values") or [],
+                )
+            return
 
         for item in data_list:
             values = item["values"]

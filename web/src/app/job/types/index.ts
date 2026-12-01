@@ -381,6 +381,8 @@ export interface ScheduledTask {
   next_run_at: string | null;
   run_count: number;
   target_count: number;
+  team?: number[];
+  team_name?: string[];
   created_by: string;
   created_at: string;
 }
@@ -472,6 +474,8 @@ export interface JobRecord {
   status: JobRecordStatus;
   status_display: string;
   created_by: string;
+  team?: number[];
+  team_name?: string[];
   started_at?: string | null;
   finished_at?: string | null;
   duration?: number | null;
@@ -496,6 +500,7 @@ export interface JobRecordDetail extends JobRecord {
   target_path?: string;
   timeout?: number;
   team?: number[];
+  team_name?: string[];
   executor_user?: string;
   execution_targets: ExecutionTarget[];
   execution_results?: any[];

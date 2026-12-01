@@ -1,4 +1,4 @@
-"""Linux 批量安装命令：一条命令，每台用 --node_ip 受理。"""
+"""批量安装命令：Linux 用一条 curl，Windows 用引导程序短命令，每台用 --node_ip 受理。"""
 
 from __future__ import annotations
 
@@ -8,9 +8,11 @@ import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 
+from asgiref.sync import async_to_sync
 from django.db import transaction
 from django.db.models import Count, Max, Q
 from django.utils import timezone
+from nats.js.errors import ObjectNotFoundError
 
 from apps.core.exceptions.base_app_exception import ValidationAppException
 from apps.core.logger import node_logger as logger
@@ -26,6 +28,8 @@ from apps.node_mgmt.services.install_token import InstallTokenService
 from apps.node_mgmt.services.module_push import normalize_push_targets
 from apps.node_mgmt.services.package import PackageService
 from apps.node_mgmt.utils.architecture import normalize_cpu_architecture
+from apps.node_mgmt.utils.s3 import jetstream_connection
+from apps.rpc.jetstream import JetStreamService
 
 ACCEPTED_STATUSES = (
     InstallerConstants.BULK_ATTEMPT_INSTALLING,
@@ -59,10 +63,12 @@ def _validated_exit_code(value) -> int | None:
     return None
 
 
-def _failed_attempt_message(stage, exit_code) -> str:
+def _failed_attempt_message(stage, exit_code, operating_system: str = NodeConstants.LINUX_OS) -> str:
     normalized = _validated_stage(stage)
     code = _validated_exit_code(exit_code)
     if normalized == "download":
+        if operating_system == NodeConstants.WINDOWS_OS:
+            return "下载控制器包失败"
         return "下载安装脚本失败"
     if normalized == "install":
         if code is None:
@@ -96,10 +102,20 @@ class BulkInstallService:
         actor_scope: dict,
     ) -> dict:
         package = PackageVersion.objects.filter(id=package_id).first()
-        if package is None or package.type != PackageConstants.TYPE_CONTROLLER or package.os != NodeConstants.LINUX_OS:
+        if (
+            package is None
+            or package.type != PackageConstants.TYPE_CONTROLLER
+            or package.status != PackageVersion.STATUS_READY
+            or package.os not in {NodeConstants.LINUX_OS, NodeConstants.WINDOWS_OS}
+        ):
             raise ValidationAppException("没有匹配的控制器版本")
-        if package.status != PackageVersion.STATUS_READY:
-            raise ValidationAppException("没有匹配的控制器版本")
+        if package.os == NodeConstants.WINDOWS_OS:
+            resolved = BulkInstallService._package_for_arch(package.id, NodeConstants.X86_64_ARCH, NodeConstants.WINDOWS_OS)
+            if resolved is None:
+                raise ValidationAppException("没有匹配的控制器版本")
+            package = resolved
+            if not BulkInstallService._windows_bootstrap_present():
+                raise ValidationAppException("没有匹配的引导程序")
         if not CloudRegion.objects.filter(id=cloud_region_id).exists():
             raise ValidationAppException("云区域不存在")
         server_url = BulkInstallService._server_url(cloud_region_id)
@@ -142,6 +158,20 @@ class BulkInstallService:
         return BulkInstallService._batch_payload(batch, BulkInstallService._server_url(batch.cloud_region_id))
 
     @staticmethod
+    def copy_batch(*, batch: ControllerBulkBatch) -> dict:
+        BulkInstallService._refresh_batch(batch)
+        batch.refresh_from_db()
+        operating_system = _package_operating_system(batch.package_version_id)
+        server_url = BulkInstallService._server_url(batch.cloud_region_id)
+        command = ""
+        if batch.status == InstallerConstants.BULK_STATUS_ACTIVE:
+            command = build_bulk_command(server_url, batch.token, operating_system=operating_system)
+        payload = {"command": command}
+        if operating_system == NodeConstants.WINDOWS_OS:
+            payload["download"] = windows_bootstrap_download_info(batch.id)
+        return payload
+
+    @staticmethod
     def render_bootstrap(token: str) -> str:
         batch = ControllerBulkBatch.objects.filter(token=token).first()
         if batch is None:
@@ -155,7 +185,7 @@ class BulkInstallService:
         )
 
     @staticmethod
-    def enroll(*, token: str, node_ip: str, hostname: str, cpu_architecture: str) -> EnrollOutcome:
+    def enroll(*, token: str, node_ip: str, hostname: str, cpu_architecture: str, operating_system: str = "") -> EnrollOutcome:
         batch = ControllerBulkBatch.objects.filter(token=token).first()
         if batch is None:
             return EnrollOutcome(False, "批量命令不存在")
@@ -172,11 +202,22 @@ class BulkInstallService:
             terminal = BulkInstallService._terminal_message(locked)
             if terminal:
                 return BulkInstallService._reject(locked, normalized_ip or "", normalized_name, normalized_arch, terminal, count_failure=False)
+            package = PackageVersion.objects.filter(id=locked.package_version_id).first()
+            batch_os = package.os if package is not None else ""
+            if not _submitted_os_matches(batch_os, operating_system):
+                return BulkInstallService._reject(
+                    locked,
+                    normalized_ip or str(node_ip or "")[:64],
+                    normalized_name,
+                    normalized_arch,
+                    "没有匹配的控制器版本",
+                    count_failure=True,
+                )
             if not normalized_ip:
                 return BulkInstallService._reject(locked, str(node_ip or "")[:64], normalized_name, normalized_arch, "IP 地址不合法", count_failure=True)
             if not normalized_name:
                 return BulkInstallService._reject(locked, normalized_ip, "", normalized_arch, "读不到主机名", count_failure=True)
-            if not normalized_arch or not BulkInstallService._package_for_arch(locked.package_version_id, normalized_arch):
+            if not normalized_arch or not BulkInstallService._package_for_arch(locked.package_version_id, normalized_arch, batch_os):
                 return BulkInstallService._reject(
                     locked,
                     normalized_ip,
@@ -232,13 +273,18 @@ class BulkInstallService:
                 )
             node_id = str(uuid.uuid4())
             maintainer = maintainer_kwargs(operator=locked.created_by, domain=locked.domain)
+            install_directory = (
+                InstallerConstants.WINDOWS_INSTALL_DEFAULT_DIR
+                if batch_os == NodeConstants.WINDOWS_OS
+                else InstallerConstants.LINUX_INSTALL_DEFAULT_DIR
+            )
             node = Node.objects.create(
                 id=node_id,
                 name=normalized_name,
                 ip=normalized_ip,
-                operating_system=NodeConstants.LINUX_OS,
+                operating_system=batch_os,
                 cpu_architecture=normalized_arch,
-                collector_configuration_directory=InstallerConstants.LINUX_INSTALL_DEFAULT_DIR,
+                collector_configuration_directory=install_directory,
                 cloud_region_id=locked.cloud_region_id,
                 install_method=ControllerConstants.MANUAL,
                 **maintainer,
@@ -257,7 +303,7 @@ class BulkInstallService:
                 node_id=node_id,
                 ip=normalized_ip,
                 user=locked.created_by or "bulk",
-                os=NodeConstants.LINUX_OS,
+                os=batch_os,
                 package_id=locked.package_version_id,
                 cloud_region_id=locked.cloud_region_id,
                 organizations=[locked.organization_id],
@@ -292,7 +338,7 @@ class BulkInstallService:
                 logger.debug("bulk install enroll batch_id=%s outcome=installed", locked.id)
                 return EnrollOutcome(True, node_id=node_id)
             BulkInstallService._delete_placeholder_node(attempt.node_id)
-            message = _failed_attempt_message(stage, exit_code)
+            message = _failed_attempt_message(stage, exit_code, _package_operating_system(locked.package_version_id))
             attempt.status = InstallerConstants.BULK_ATTEMPT_FAILED
             attempt.message = message
             attempt.counts_toward_disable = True
@@ -386,13 +432,27 @@ class BulkInstallService:
         Node.objects.filter(id=node_id).delete()
 
     @staticmethod
-    def _package_for_arch(package_id: int, cpu_architecture: str):
+    def _package_for_arch(package_id: int, cpu_architecture: str, operating_system: str):
         resolved = PackageService.resolve_package_by_architecture(package_id, cpu_architecture)
-        if resolved is None or resolved.os != NodeConstants.LINUX_OS or resolved.status != PackageVersion.STATUS_READY:
+        if resolved is None or resolved.os != operating_system or resolved.status != PackageVersion.STATUS_READY:
             return None
         if resolved.type != PackageConstants.TYPE_CONTROLLER:
             return None
         return resolved
+
+    @staticmethod
+    def _windows_bootstrap_present() -> bool:
+        object_key = InstallerConstants.build_latest_bootstrap_path(NodeConstants.WINDOWS_OS, NodeConstants.X86_64_ARCH)
+
+        async def _exists() -> bool:
+            async with jetstream_connection(JetStreamService()) as jetstream:
+                try:
+                    await jetstream.object_store.get_info(object_key)
+                except ObjectNotFoundError:
+                    return False
+                return True
+
+        return async_to_sync(_exists)()
 
     @staticmethod
     def _refresh_batch(batch: ControllerBulkBatch) -> None:
@@ -429,14 +489,15 @@ class BulkInstallService:
         reported_ids: set[str] = set()
         if node_ids:
             reported_ids = {node_id for node_id, node_status in Node.objects.filter(id__in=node_ids).values_list("id", "status") if node_status}
-        return {
+        operating_system = _package_operating_system(batch.package_version_id)
+        payload = {
             "batch_id": batch.id,
             "status": batch.status,
             "max_success_count": batch.max_success_count,
             "accepted_count": accepted_count,
             "failure_count": failure_count,
             "expires_at": batch.expires_at.isoformat(),
-            "command": build_bulk_command(server_url, batch.token),
+            "command": build_bulk_command(server_url, batch.token, operating_system=operating_system),
             "items": [
                 {
                     "ip": item.ip,
@@ -450,9 +511,15 @@ class BulkInstallService:
                 for item in attempts
             ],
         }
+        if operating_system == NodeConstants.WINDOWS_OS:
+            payload["download"] = windows_bootstrap_download_info(batch.id)
+        return payload
 
 
-def build_bulk_command(server_url: str, token: str) -> str:
+def build_bulk_command(server_url: str, token: str, *, operating_system: str = NodeConstants.LINUX_OS) -> str:
+    if operating_system == NodeConstants.WINDOWS_OS:
+        server = server_url.rstrip("/")
+        return "bklite-controller-bootstrap.exe " f'--server "{server}" ' f"--bulk-token {token} " '--node_ip "<主机IP>" ' "--require-https --skip-tls"
     bootstrap_url = f"{server_url.rstrip('/')}/api/v1/node_mgmt/open_api/installer/bulk_bootstrap?token={token}"
     return f"curl -fsSLk {shlex.quote(bootstrap_url)} | sudo bash -s -- --node_ip <主机IP>"
 
@@ -562,7 +629,8 @@ CODE=$(curl -sSLk -o "$BODY" -w '%{{http_code}}' -X POST "$ENROLL_URL" \
   --data-urlencode "token=$BATCH_TOKEN" \
   --data-urlencode "node_ip=$NODE_IP" \
   --data-urlencode "hostname=$NODE_NAME" \
-  --data-urlencode "cpu_architecture=$DETECTED_ARCH")
+  --data-urlencode "cpu_architecture=$DETECTED_ARCH" \
+  --data-urlencode "os=linux")
 if [ "$CODE" != "200" ]; then
   cat "$BODY" >&2
   exit 1
@@ -589,6 +657,29 @@ fi
 report_outcome "$OUTCOME"
 exit "$installer_status"
 """
+
+
+def windows_bootstrap_download_info(batch_id: int) -> dict:
+    return {
+        "filename": InstallerConstants.WINDOWS_BOOTSTRAP_FILENAME,
+        "url": f"/api/proxy/node_mgmt/api/installer/controller/bulk_install/{batch_id}/bootstrap/",
+    }
+
+
+def _package_operating_system(package_id: int) -> str:
+    package = PackageVersion.objects.filter(id=package_id).only("os").first()
+    if package is None:
+        return NodeConstants.LINUX_OS
+    return package.os
+
+
+def _submitted_os_matches(batch_os: str, submitted: str) -> bool:
+    normalized = str(submitted or "").strip().lower()
+    if batch_os == NodeConstants.WINDOWS_OS:
+        return normalized == NodeConstants.WINDOWS_OS
+    if batch_os == NodeConstants.LINUX_OS:
+        return normalized in {"", NodeConstants.LINUX_OS}
+    return False
 
 
 def _parse_ipv4(value: str) -> str:

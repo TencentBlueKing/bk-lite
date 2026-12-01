@@ -38,6 +38,7 @@ vi.mock('@/utils/request', () => ({
 }));
 
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/node-manager/cloudregion/node',
   useSearchParams: () => ({
     get: (key: string) =>
       key === 'cloud_region_id' ? '1' : key === 'name' ? 'default' : null
@@ -68,7 +69,8 @@ vi.mock('@/app/node-manager/api/useControllerApi', () => ({
   default: () => ({
     manualInstallController: vi.fn(),
     getControllerList,
-    createBulkInstall: vi.fn()
+    createBulkInstall: vi.fn(),
+    copyBulkInstall: vi.fn()
   })
 }));
 

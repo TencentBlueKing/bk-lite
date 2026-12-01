@@ -1,6 +1,7 @@
 'use client';
 import './register-alert-pilot';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   Button,
   Select,
@@ -15,6 +16,9 @@ import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
 import Icon from '@/components/icon';
 import { getRecentTimeRange } from '@/app/monitor/utils/common';
+import { readAlertCreatedRange } from '@/app/monitor/utils/alertCreatedRange';
+import { buildMonitorAlertListParams } from './alertListParams';
+import { AlertCreatedRangeTag, formatAlertCreatedStamp, stripAlertCreatedRange } from './createdRangeTag';
 import {
   ColumnItem,
   ModalRef,
@@ -102,14 +106,24 @@ const Alert: React.FC = () => {
     pageSize: 20
   });
   const [frequence, setFrequence] = useState<number>(0);
-  const [timeValues, setTimeValues] = useState<TimeValuesProps>({
-    timeRange: [],
-    originValue: 10080
-  });
-  const timeDefaultValue = (useRef<TimeSelectorDefaultValue>({
-    selectValue: 10080,
-    rangePickerVaule: null
-  })?.current || {}) as any;
+  const router = useRouter();
+  const pathname = usePathname();
+  const { syncObjectId, searchParams } = useMonitorObjectQuery();
+  const [dismissedCreatedRange, setDismissedCreatedRange] = useState(false);
+  const createdFromUrl = dismissedCreatedRange ? null : readAlertCreatedRange(searchParams);
+  const [timeValues, setTimeValues] = useState<TimeValuesProps>(() => (
+    createdFromUrl
+      ? { timeRange: [createdFromUrl.startMs, createdFromUrl.endMs], originValue: null }
+      : { timeRange: [], originValue: 10080 }
+  ));
+  const timeDefaultValue = (useRef<TimeSelectorDefaultValue>(
+    createdFromUrl
+      ? {
+        selectValue: 0,
+        rangePickerVaule: [dayjs(createdFromUrl.startMs), dayjs(createdFromUrl.endMs)]
+      }
+      : { selectValue: 10080, rangePickerVaule: null }
+  )?.current || {}) as any;
   const alertAbortControllerRef = useRef<AbortController | null>(null);
   const alertRequestIdRef = useRef<number>(0);
   const chartAbortControllerRef = useRef<AbortController | null>(null);
@@ -140,7 +154,6 @@ const Alert: React.FC = () => {
   const [objectId, setObjectId] = useState<React.Key>('');
   const [defaultSelectObj, setDefaultSelectObj] = useState<React.Key>('');
   const [myAlert, setMyAlert] = useState(false);
-  const { syncObjectId, searchParams } = useMonitorObjectQuery();
   const instanceIdFilter = String(searchParams.get('instanceId') || '').trim();
 
   const columns: ColumnItem[] = [
@@ -282,7 +295,8 @@ const Alert: React.FC = () => {
     searchText,
     pagination.current,
     pagination.pageSize,
-    instanceIdFilter
+    instanceIdFilter,
+    dismissedCreatedRange
   ]);
 
   useEffect(() => {
@@ -294,13 +308,14 @@ const Alert: React.FC = () => {
     objectId,
     pagination.current,
     pagination.pageSize,
-    instanceIdFilter
+    instanceIdFilter,
+    dismissedCreatedRange
   ]);
 
   useEffect(() => {
     if (isLoading || !objectId) return;
     getChartData('refresh');
-  }, [isLoading, timeValues, objectId, instanceIdFilter]);
+  }, [isLoading, timeValues, objectId, instanceIdFilter, dismissedCreatedRange]);
 
   useEffect(() => {
     if (isLoading) return;
@@ -374,25 +389,20 @@ const Alert: React.FC = () => {
     timerRef.current = null;
   };
 
-  const getParams = (tab: string, filtersMap: FiltersConfig, mine = myAlert) => {
-    const recentTimeRange = getRecentTimeRange(timeValues);
-    const isActive = tab === 'activeAlarms';
-    const params = {
-      status_in: isActive
-        ? 'new'
-        : filtersMap.state.join(',') || 'recovered,closed',
-      level_in: filtersMap.level.join(','),
-      monitor_object_id: objectId === 'all' ? '' : objectId,
-      content: searchText || '',
+  const getParams = (tab: string, filtersMap: FiltersConfig, mine = myAlert) => (
+    buildMonitorAlertListParams({
+      tab,
+      filters: filtersMap,
+      mine: mine ?? myAlert,
+      recentTimeRange: getRecentTimeRange(timeValues),
+      objectId,
+      searchText,
       page: pagination.current,
-      page_size: pagination.pageSize,
-      created_at_after: isActive ? '' : dayjs(recentTimeRange[0]).toISOString(),
-      created_at_before: isActive ? '' : dayjs(recentTimeRange[1]).toISOString(),
-      ...(mine ? { my_alert: 1 } : {}),
-      ...(instanceIdFilter ? { monitor_instance_id: instanceIdFilter } : {})
-    };
-    return params;
-  };
+      pageSize: pagination.pageSize,
+      instanceId: instanceIdFilter,
+      createdFromUrl: Boolean(createdFromUrl)
+    })
+  );
 
   const showObjName = (row: TableDataItem) => {
     return (
@@ -584,6 +594,16 @@ const Alert: React.FC = () => {
     getChartData('refresh', { filtersConfig });
   };
 
+  const clearCreatedRange = () => {
+    setDismissedCreatedRange(true);
+    timeDefaultValue.selectValue = 10080;
+    timeDefaultValue.rangePickerVaule = null;
+    setTimeValues({ timeRange: [], originValue: 10080 });
+    const next = stripAlertCreatedRange(searchParams);
+    const query = next.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  };
+
   const handleSearch = (text: string) => {
     setSearchText(text);
     getAssetInsts('refresh', { text: text || 'clear' });
@@ -654,7 +674,7 @@ const Alert: React.FC = () => {
                     ))}
                   </Select>
                 </li>
-                <li>
+                <li className="mr-[8px]">
                   <span className="mr-[8px] text-[12px] text-[var(--color-text-3)]">
                     {t('monitor.events.state')}
                   </span>
@@ -670,6 +690,18 @@ const Alert: React.FC = () => {
                     options={activeStateList}
                   ></Select>
                 </li>
+                {createdFromUrl ? (
+                  <li className="flex items-center">
+                    <AlertCreatedRangeTag
+                      window={createdFromUrl}
+                      text={t('monitor.events.createdRangeTag', '时间范围：{start} 至 {end}', {
+                        start: formatAlertCreatedStamp(createdFromUrl.startMs),
+                        end: formatAlertCreatedStamp(createdFromUrl.endMs)
+                      })}
+                      onClear={clearCreatedRange}
+                    />
+                  </li>
+                ) : null}
               </ul>
               <TimeSelector
                 defaultValue={timeDefaultValue}
