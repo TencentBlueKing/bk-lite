@@ -137,6 +137,30 @@ def _route_response(expression, *, kind):
     del kind
     if "shard=" in expression or "by (shard)" in expression:
         raise AssertionError(expression)
+    window = "rum_aggregate_route" not in expression
+    if window and "_count" in expression:
+        if "lcp" in expression:
+            return [{"metric": {}, "value": [1, "2"]}]
+        if "inp" in expression:
+            return [{"metric": {}, "value": [1, "5"]}]
+        if "cls" in expression:
+            return [{"metric": {}, "value": [1, "1"]}]
+    if window and "histogram_quantile" in expression:
+        if "lcp" in expression:
+            return [{"metric": {}, "value": [1, "2100"]}]
+        if "inp" in expression:
+            return [{"metric": {}, "value": [1, "70"]}]
+        if "cls" in expression:
+            return [{"metric": {}, "value": [1, "0.02"]}]
+    if "_count" in expression and "lcp" in expression:
+        return [{"metric": {"rum_aggregate_route": "/cart"}, "value": [1, "2"]}]
+    if "_count" in expression and "inp" in expression:
+        return [
+            {"metric": {"rum_aggregate_route": "/cart"}, "value": [1, "3"]},
+            {"metric": {"rum_aggregate_route": "其他"}, "value": [1, "1"]},
+        ]
+    if "_count" in expression and "cls" in expression:
+        return [{"metric": {"rum_aggregate_route": "/cart"}, "value": [1, "1"]}]
     if "histogram_quantile" in expression and "cls" in expression:
         return [
             {"metric": {"rum_aggregate_route": "/cart"}, "value": [1, "0.05"]},
@@ -389,9 +413,12 @@ def test_route_list_uses_visitor_traffic_and_keeps_the_other_route():
     assert other["inpP75"] == 40
     assert other["clsP75"] is None
     assert other["sessions"] is None
-    assert page["summary"]["lcpP75"] == 1800
-    assert page["summary"]["inpP75"] == 65
-    assert page["summary"]["clsP75"] == 0.05
+    assert page["summary"]["lcpP75"] == 2100
+    assert page["summary"]["inpP75"] == 70
+    assert page["summary"]["clsP75"] == 0.02
+    assert page["summary"]["lcpSamples"] == 2
+    assert page["summary"]["inpSamples"] == 5
+    assert page["summary"]["clsSamples"] == 1
     assert ROUTE_VIEWS in [expression for expression, _at in client.instant]
     assert ROUTE_CLS in [expression for expression, _at in client.instant]
 
@@ -488,7 +515,10 @@ def test_view_aggregate_errors_keep_sessions_and_clear_only_aggregate_fields(cap
     assert row["sessions"] == 4
     assert row["loadingP75"] == 80
     assert row["dist"]["poor"] == 1
-    assert page["summary"] == {"lcpP75": None, "inpP75": None, "clsP75": None}
+    assert page["summary"]["lcpP75"] is None
+    assert page["summary"]["inpP75"] is None
+    assert page["summary"]["clsP75"] is None
+    assert page["summary"]["lcpSamples"] == 0
     record = next(item for item in caplog.records if item.name == "rum")
     assert record.args == ("core", "views", "AggregateMetricsUnavailable")
     _assert_safe_failure(record, client.error)

@@ -23,6 +23,7 @@ import { useRumQueries, type RumEraseJob } from '@/app/rum/api';
 import RumListToolbar from '@/app/rum/components/rum-list-toolbar';
 import { RumSingleWorkbench } from '@/app/rum/components/rum-dual-workbench';
 import RumPermission from '@/app/rum/components/rum-permission';
+import { RumDegradedEmpty } from '@/app/rum/components/pipeline-degraded';
 import { RumTableSkeleton, rumSkeletonColumns } from '@/app/rum/components/rum-skeleton';
 import CustomTable from '@/components/custom-table';
 import SemanticBadge from '@/components/semantic-badge';
@@ -51,6 +52,7 @@ export default function RumCompliancePage() {
   const [records, setRecords] = useState<RumEraseJob[]>([]);
   const [applications, setApplications] = useState<string[]>([]);
   const [pending, setPending] = useState(true);
+  const [listFailed, setListFailed] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [formApp, setFormApp] = useState('');
@@ -63,8 +65,10 @@ export default function RumCompliancePage() {
       const params: Record<string, string> = {};
       if (selectedApp && selectedApp !== 'all') params.application = selectedApp;
       setRecords(await listEraseJobs(params));
+      setListFailed(false);
     } catch {
       setRecords([]);
+      setListFailed(true);
     } finally {
       setPending(false);
     }
@@ -78,10 +82,16 @@ export default function RumCompliancePage() {
       if (selectedApp && selectedApp !== 'all') params.application = selectedApp;
       void listEraseJobs(params)
         .then((next) => {
-          if (!isCancelled()) setRecords(next);
+          if (!isCancelled()) {
+            setRecords(next);
+            setListFailed(false);
+          }
         })
         .catch(() => {
-          if (!isCancelled()) setRecords([]);
+          if (!isCancelled()) {
+            setRecords([]);
+            setListFailed(true);
+          }
         })
         .finally(() => {
           if (!isCancelled()) setPending(false);
@@ -240,7 +250,7 @@ export default function RumCompliancePage() {
       >
         {!pending && filteredRecords.length === 0 ? (
           <div className="flex min-h-0 flex-1 items-center justify-center">
-            <Empty
+            {listFailed ? <RumDegradedEmpty reason="analytics" /> : <Empty
               description={
                 <div className="flex flex-col gap-1">
                   <span>{t('rum.compliance.empty', '还没有删除记录')}</span>
@@ -252,7 +262,7 @@ export default function RumCompliancePage() {
                   </span>
                 </div>
               }
-            />
+            />}
           </div>
         ) : pending && records.length === 0 ? (
           <RumTableSkeleton columns={rumSkeletonColumns(columns)} />
@@ -347,7 +357,7 @@ export default function RumCompliancePage() {
                 onChange={(e) => setFormUserId(e.target.value)}
                 placeholder={t(
                   'rum.compliance.endUserPlaceholder',
-                  '例如：user-123 或匿名会话识别 ID',
+                  '填写上报的登录账号，例如 admin 或 name@example.com',
                 )}
                 className="font-mono"
                 autoFocus

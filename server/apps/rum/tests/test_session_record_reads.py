@@ -166,9 +166,13 @@ class ScriptedLogs:
             route = _quoted_filter(query, "rum.view.name")
             if route is not None and route not in {item.get("entry_route"), item.get("context_route")}:
                 continue
-            user_id = _quoted_filter(query, "rum.user.id")
-            if user_id is not None and item.get("user_id") != user_id:
-                continue
+            login = _quoted_filter(query, "rum.user.login")
+            user_hash = _quoted_filter(query, "rum.user.id")
+            if login is not None or user_hash is not None:
+                item_user = str(item.get("user_id") or "")
+                accepted = {value for value in (login, user_hash) if value is not None}
+                if item_user not in accepted:
+                    continue
             if _error_filter(query) and int(item.get("error_count") or 0) <= 0:
                 continue
             idle_after = _idle_after(query)
@@ -476,9 +480,9 @@ def test_ended_sessions_stay_out_when_the_record_cannot_match_the_filter():
 
     by_user = VictoriaAnalytics(client).list_sessions("core", _opts(now, userId="bob"))
     assert [row["sessionId"] for row in by_user["sessions"]] == ["open"]
-    assert '"rum.user.id":"bob"' in client.record_calls()[-1]["query"]
-    assert '"rum.user.id":"bob"' in client.live_calls()[-1]["query"]
-    assert "rum.user.id" not in _present_calls(client)[-1]["query"]
+    assert '"rum.user.login":"bob"' in client.record_calls()[-1]["query"]
+    assert '"rum.user.login":"bob"' in client.live_calls()[-1]["query"]
+    assert "rum.user.login" not in _present_calls(client)[-1]["query"]
 
 
 def test_window_starting_before_record_epoch_uses_raw_events():
