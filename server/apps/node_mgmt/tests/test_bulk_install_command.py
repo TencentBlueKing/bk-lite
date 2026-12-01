@@ -21,12 +21,15 @@ from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.models import CloudRegion, PackageVersion, SidecarEnv
 from apps.node_mgmt.models.installer import ControllerBulkAttempt
 from apps.node_mgmt.models.sidecar import Node
-from apps.node_mgmt.services.bulk_install import render_bulk_bootstrap_script
+from apps.node_mgmt.services.bulk_install import BulkInstallService, render_bulk_bootstrap_script
+from apps.node_mgmt.services.install_token import InstallTokenService
+from apps.node_mgmt.services.installer import InstallerService
 from apps.node_mgmt.services.module_push_contract import ingest_auth_kwargs
 from apps.node_mgmt.services.sidecar import Sidecar
 from apps.node_mgmt.views import installer as installer_view
 from apps.node_mgmt.views.sidecar import OpenSidecarViewSet
 from apps.system_mgmt.models import Group
+from apps.system_mgmt.models.operation_log import OperationLog
 
 pytestmark = pytest.mark.django_db
 
@@ -136,11 +139,14 @@ def _create_batch(region, package, **overrides):
     return json.loads(response.content)["data"]
 
 
-def _enroll(token, ip="10.0.0.8", hostname="web-01", arch="x86_64"):
+def _enroll(token, ip="10.0.0.8", hostname="web-01", arch="x86_64", operating_system=None):
+    payload = {"token": token, "node_ip": ip, "hostname": hostname, "cpu_architecture": arch}
+    if operating_system is not None:
+        payload["os"] = operating_system
     view = OpenSidecarViewSet.as_view({"post": "bulk_enroll"})
     request = APIRequestFactory().post(
         "/node_mgmt/open_api/installer/bulk_enroll",
-        {"token": token, "node_ip": ip, "hostname": hostname, "cpu_architecture": arch},
+        payload,
         format="json",
     )
     return view(request)
@@ -158,9 +164,48 @@ def _progress(batch_id, team="1"):
 def _token(batch):
     import re
 
-    match = re.search(r"token=([0-9a-f-]+)", batch["command"])
+    match = re.search(r"(?:token=|--bulk-token )([0-9a-f-]+)", batch["command"])
     assert match, batch["command"]
     return match.group(1)
+
+
+def _copy(batch_id, team="1"):
+    view = installer_view.InstallerViewSet.as_view({"post": "controller_bulk_install_copy"})
+    return view(
+        _auth("post", f"/node_mgmt/api/installer/controller/bulk_install/{batch_id}/copy/", team=team),
+        batch_id=batch_id,
+    )
+
+
+def _download(batch_id, team="1"):
+    view = installer_view.InstallerViewSet.as_view({"get": "controller_bulk_bootstrap_download"})
+    return view(
+        _auth("get", f"/node_mgmt/api/installer/controller/bulk_install/{batch_id}/bootstrap/", team=team),
+        batch_id=batch_id,
+    )
+
+
+def _windows_package(**overrides):
+    fields = {
+        "type": "controller",
+        "os": "windows",
+        "cpu_architecture": "x86_64",
+        "object": "Controller",
+        "version": "9.9.9",
+        "name": "controller",
+    }
+    fields.update(overrides)
+    return PackageVersion.objects.create(**fields)
+
+
+def _bootstrap_present(monkeypatch, present=True):
+    monkeypatch.setattr(BulkInstallService, "_windows_bootstrap_present", staticmethod(lambda: present))
+
+
+def _response_bytes(response):
+    if getattr(response, "streaming", False):
+        return b"".join(response.streaming_content)
+    return response.content
 
 
 def _report(token, node_id, outcome="failed", **extra):
@@ -175,8 +220,11 @@ def test_bulk_command_carries_node_ip_parameter_and_hides_nats_secret(region, pa
     view = OpenSidecarViewSet.as_view({"get": "bulk_bootstrap"})
     script = view(APIRequestFactory().get("/node_mgmt/open_api/installer/bulk_bootstrap", {"token": _token(batch)}))
 
+    assert batch["command"].startswith("curl -fsSLk ")
+    assert batch["command"].endswith(" | sudo bash -s -- --node_ip <主机IP>")
     assert "--node_ip" in batch["command"]
     assert _token(batch) in batch["command"]
+    assert "bklite-controller-bootstrap.exe" not in batch["command"]
     assert NATS_SENTINEL not in batch["command"]
     assert script.status_code == 200
     body = script.content.decode()
@@ -733,6 +781,8 @@ exit 0
     )
 
     logged = curl_log.read_text(encoding="utf-8")
+    enroll_lines = [line for line in logged.splitlines() if "/enroll" in line]
+    assert any("os=linux" in line for line in enroll_lines)
     result_lines = [line for line in logged.splitlines() if "/result" in line]
     assert result.returncode != 0
     assert len(result_lines) == 1
@@ -1039,3 +1089,320 @@ def test_bootstrap_script_reports_failure_once_when_interrupted(tmp_path, stop_s
     assert "stage=interrupted" in fields
     assert "exit_code=0" in fields
     assert "outcome=success" not in logged
+
+
+def _operation_log_text():
+    rows = [
+        {
+            "username": log.username,
+            "app": log.app,
+            "action_type": log.action_type,
+            "summary": log.summary,
+            "target_type": log.target_type,
+            "target_id": log.target_id,
+            "target_name": log.target_name,
+            "detail": log.detail,
+            "outcome": log.outcome,
+            "failure_reason": log.failure_reason,
+            "display": str(log),
+        }
+        for log in OperationLog.objects.order_by("id")
+    ]
+    return json.dumps(rows, ensure_ascii=False)
+
+
+def test_windows_enroll_creates_one_manual_node_and_rejects_the_same_ip(region, monkeypatch):
+    _bootstrap_present(monkeypatch)
+    package = _windows_package()
+    batch = _create_batch(region, package)
+    token = _token(batch)
+    accepted = _enroll(token, ip="10.8.0.8", hostname="win-01", arch="x86_64", operating_system="windows")
+
+    assert accepted.status_code == 200, accepted.content
+    install_token, node_id = accepted.content.decode().splitlines()[:2]
+    token_data = InstallTokenService.inspect_token_data(install_token)
+    node = Node.objects.get(id=node_id)
+    assert node.name == "win-01"
+    assert node.ip == "10.8.0.8"
+    assert node.operating_system == "windows"
+    assert node.install_method == ControllerConstants.MANUAL
+    assert node.collector_configuration_directory == r"C:\fusion-collectors"
+    assert token_data["os"] == "windows"
+    assert token_data["install_mode"] == "manual"
+    assert Node.objects.filter(cloud_region=region, ip="10.8.0.8").count() == 1
+
+    duplicate = _enroll(token, ip="10.8.0.8", hostname="win-01", operating_system="windows")
+    assert duplicate.status_code == 400
+    assert "重复" in duplicate.content.decode()
+    assert Node.objects.filter(cloud_region=region, ip="10.8.0.8").count() == 1
+
+
+def test_windows_revoke_rejects_a_new_ip_and_keeps_the_installed_node(region, monkeypatch):
+    _bootstrap_present(monkeypatch)
+    batch = _create_batch(region, _windows_package())
+    token = _token(batch)
+    assert _enroll(token, ip="10.8.1.1", hostname="kept-win", operating_system="windows").status_code == 200
+
+    revoke = installer_view.InstallerViewSet.as_view({"post": "controller_bulk_install_revoke"})(
+        _auth("post", f"/node_mgmt/api/installer/controller/bulk_install/{batch['batch_id']}/revoke/"),
+        batch_id=batch["batch_id"],
+    )
+    assert revoke.status_code == 200
+    rejected = _enroll(token, ip="10.8.1.2", hostname="later-win", operating_system="windows")
+
+    assert rejected.status_code == 400
+    assert "已撤销" in rejected.content.decode()
+    assert Node.objects.filter(name="kept-win", operating_system="windows").exists()
+    assert not Node.objects.filter(ip="10.8.1.2").exists()
+
+
+def test_other_organization_cannot_copy_or_download_a_windows_batch(region, monkeypatch):
+    _bootstrap_present(monkeypatch)
+    monkeypatch.setattr(InstallerService, "download_windows_bootstrap", staticmethod(lambda: (b"bootstrap-bytes", "name")))
+    batch = _create_batch(region, _windows_package())
+
+    assert _copy(batch["batch_id"], team="2").status_code == 403
+    assert _download(batch["batch_id"], team="2").status_code == 403
+    assert _progress(batch["batch_id"], team="2").status_code == 403
+
+    copied = json.loads(_copy(batch["batch_id"]).content)["data"]
+    downloaded = _download(batch["batch_id"])
+    assert copied["command"] == batch["command"]
+    assert _token(batch) not in copied["download"]["url"]
+    assert downloaded.status_code == 200
+    assert _response_bytes(downloaded) == b"bootstrap-bytes"
+    assert "bklite-controller-bootstrap.exe" in downloaded["Content-Disposition"]
+    assert "bklite-controller-installer.exe" not in downloaded["Content-Disposition"]
+
+
+def test_windows_command_shape_hides_nats_and_keeps_linux_command(region, package, monkeypatch):
+    _bootstrap_present(monkeypatch)
+    SidecarEnv.objects.filter(cloud_region=region, key=NodeConstants.SERVER_URL_KEY).update(value="https://node.example/")
+    windows = _create_batch(region, _windows_package())
+    linux = _create_batch(region, package)
+    token = _token(windows)
+
+    assert windows["command"] == (
+        'bklite-controller-bootstrap.exe --server "https://node.example" ' f'--bulk-token {token} --node_ip "<主机IP>" --require-https --skip-tls'
+    )
+    assert NATS_SENTINEL not in windows["command"]
+    assert windows["download"]["filename"] == "bklite-controller-bootstrap.exe"
+    assert token not in windows["download"]["url"]
+    assert linux["command"].startswith("curl -fsSLk ")
+    assert linux["command"].endswith(" | sudo bash -s -- --node_ip <主机IP>")
+    assert "download" not in linux
+
+
+def test_windows_batch_requires_x86_64_package_and_bootstrap_object(region, monkeypatch):
+    _bootstrap_present(monkeypatch, present=False)
+    missing_bootstrap = installer_view.InstallerViewSet.as_view({"post": "controller_bulk_install"})(
+        _auth(
+            "post",
+            "/node_mgmt/api/installer/controller/bulk_install/",
+            {
+                "cloud_region_id": region.id,
+                "package_id": _windows_package().id,
+                "max_success_count": 10,
+                "expires_in_days": 1,
+            },
+        )
+    )
+    assert missing_bootstrap.status_code == 400
+    assert json.loads(missing_bootstrap.content)["message"] == "没有匹配的引导程序"
+    assert not Node.objects.filter(cloud_region=region).exists()
+
+    _bootstrap_present(monkeypatch, present=True)
+    missing_package = installer_view.InstallerViewSet.as_view({"post": "controller_bulk_install"})(
+        _auth(
+            "post",
+            "/node_mgmt/api/installer/controller/bulk_install/",
+            {
+                "cloud_region_id": region.id,
+                "package_id": _windows_package(cpu_architecture="arm64", version="8.8.8").id,
+                "max_success_count": 10,
+                "expires_in_days": 1,
+            },
+        )
+    )
+    assert missing_package.status_code == 400
+    assert json.loads(missing_package.content)["message"] == "没有匹配的控制器版本"
+
+
+def test_windows_empty_architecture_package_can_enroll_x86_64(region, monkeypatch):
+    _bootstrap_present(monkeypatch)
+    batch = _create_batch(region, _windows_package(cpu_architecture="", version="7.7.7"))
+    accepted = _enroll(_token(batch), ip="10.8.2.1", hostname="fallback", arch="x86_64", operating_system="windows")
+
+    assert accepted.status_code == 200, accepted.content
+    node = Node.objects.get(ip="10.8.2.1")
+    assert node.cpu_architecture == "x86_64"
+    assert node.operating_system == "windows"
+    arm = _enroll(_token(batch), ip="10.8.2.2", hostname="arm", arch="arm64", operating_system="windows")
+    assert arm.status_code == 400
+    assert "没有匹配的控制器版本" in arm.content.decode()
+    assert not Node.objects.filter(ip="10.8.2.2").exists()
+
+
+def test_windows_batch_rejects_linux_or_missing_os_without_creating_a_node(region, package, monkeypatch):
+    _bootstrap_present(monkeypatch)
+    windows = _create_batch(region, _windows_package(version="6.6.6"))
+    for operating_system in (None, "linux", ""):
+        rejected = _enroll(
+            _token(windows),
+            ip="10.8.3.1",
+            hostname="wrong-os",
+            operating_system=operating_system,
+        )
+        assert rejected.status_code == 400, rejected.content
+        assert "没有匹配的控制器版本" in rejected.content.decode()
+    assert not Node.objects.filter(ip="10.8.3.1").exists()
+
+    linux = _create_batch(region, package)
+    legacy = _enroll(_token(linux), ip="10.8.3.2", hostname="legacy")
+    explicit = _enroll(_token(linux), ip="10.8.3.3", hostname="explicit", operating_system="linux")
+    crossed = _enroll(_token(linux), ip="10.8.3.4", hostname="crossed", operating_system="windows")
+    assert legacy.status_code == 200, legacy.content
+    assert explicit.status_code == 200, explicit.content
+    assert crossed.status_code == 400
+    assert "没有匹配的控制器版本" in crossed.content.decode()
+    assert Node.objects.filter(ip="10.8.3.2", operating_system="linux").exists()
+    assert Node.objects.filter(ip="10.8.3.3", operating_system="linux").exists()
+    assert not Node.objects.filter(ip="10.8.3.4").exists()
+
+
+def test_windows_download_stage_message_differs_from_linux(region, package, monkeypatch):
+    _bootstrap_present(monkeypatch)
+    windows = _create_batch(region, _windows_package(version="5.5.5"))
+    accepted = _enroll(_token(windows), ip="10.8.4.1", hostname="win-download", operating_system="windows")
+    node_id = accepted.content.decode().splitlines()[1]
+    assert _report(_token(windows), node_id, stage="download", exit_code=9).status_code == 200
+    item = json.loads(_progress(windows["batch_id"]).content)["data"]["items"][0]
+    assert item["message"] == "下载控制器包失败"
+    assert "自由文本" not in item["message"]
+
+    linux = _create_batch(region, package, max_success_count=5)
+    linux_accepted = _enroll(_token(linux), ip="10.8.4.2", hostname="linux-download")
+    linux_node_id = linux_accepted.content.decode().splitlines()[1]
+    assert _report(_token(linux), linux_node_id, stage="download", exit_code=9).status_code == 200
+    linux_item = json.loads(_progress(linux["batch_id"]).content)["data"]["items"][0]
+    assert linux_item["message"] == "下载安装脚本失败"
+
+
+def test_bulk_actions_write_operation_logs_without_command_or_secrets(region, package, monkeypatch):
+    _bootstrap_present(monkeypatch)
+    monkeypatch.setattr(InstallerService, "download_windows_bootstrap", staticmethod(lambda: (b"bootstrap-bytes", "name")))
+    windows = _create_batch(region, _windows_package(version="4.4.4"))
+    linux = _create_batch(region, package)
+    assert _copy(windows["batch_id"]).status_code == 200
+    assert _copy(linux["batch_id"]).status_code == 200
+    revoke = installer_view.InstallerViewSet.as_view({"post": "controller_bulk_install_revoke"})(
+        _auth("post", f"/node_mgmt/api/installer/controller/bulk_install/{windows['batch_id']}/revoke/"),
+        batch_id=windows["batch_id"],
+    )
+    assert revoke.status_code == 200
+
+    logs = list(OperationLog.objects.order_by("id"))
+    assert [(log.action_type, log.app, log.username) for log in logs] == [
+        ("create", "node", "alice"),
+        ("create", "node", "alice"),
+        ("execute", "node", "alice"),
+        ("execute", "node", "alice"),
+        ("update", "node", "alice"),
+    ]
+    assert logs[0].detail["batch_id"] == windows["batch_id"]
+    assert logs[0].detail["cloud_region_id"] == region.id
+    assert logs[0].detail["os"] == "windows"
+    assert logs[1].detail["os"] == "linux"
+    text = _operation_log_text()
+    assert windows["command"] not in text
+    assert linux["command"] not in text
+    assert _token(windows) not in text
+    assert _token(linux) not in text
+    assert NATS_SENTINEL not in text
+    assert "bootstrap-bytes" not in text
+
+
+def test_operation_log_failure_does_not_change_bulk_results(region, package, monkeypatch):
+    def _broken(*args, **kwargs):
+        raise RuntimeError("log down")
+
+    monkeypatch.setattr("apps.system_mgmt.utils.operation_log_utils.persist_operation_log", _broken)
+    batch = _create_batch(region, package)
+    copied = _copy(batch["batch_id"])
+    revoke = installer_view.InstallerViewSet.as_view({"post": "controller_bulk_install_revoke"})(
+        _auth("post", f"/node_mgmt/api/installer/controller/bulk_install/{batch['batch_id']}/revoke/"),
+        batch_id=batch["batch_id"],
+    )
+
+    assert copied.status_code == 200, copied.content
+    assert _token(batch) in json.loads(copied.content)["data"]["command"]
+    assert revoke.status_code == 200, revoke.content
+    assert json.loads(revoke.content)["data"]["status"] == "revoked"
+    assert OperationLog.objects.count() == 0
+
+
+def test_revoked_or_expired_copy_omits_the_command_body(region, monkeypatch):
+    _bootstrap_present(monkeypatch)
+    batch = _create_batch(region, _windows_package(version="3.3.3"))
+    token = _token(batch)
+    installer_view.InstallerViewSet.as_view({"post": "controller_bulk_install_revoke"})(
+        _auth("post", f"/node_mgmt/api/installer/controller/bulk_install/{batch['batch_id']}/revoke/"),
+        batch_id=batch["batch_id"],
+    )
+    copied = json.loads(_copy(batch["batch_id"]).content)["data"]
+    assert copied["command"] == ""
+    assert token not in json.dumps(copied)
+    assert copied["download"]["filename"] == "bklite-controller-bootstrap.exe"
+
+    expired = _create_batch(region, _windows_package(version="3.3.4"))
+    from apps.node_mgmt.models.installer import ControllerBulkBatch
+
+    ControllerBulkBatch.objects.filter(id=expired["batch_id"]).update(expires_at=timezone.now() - timedelta(minutes=1))
+    expired_copy = json.loads(_copy(expired["batch_id"]).content)["data"]
+    assert expired_copy["command"] == ""
+    assert _token(expired) not in json.dumps(expired_copy)
+
+
+def test_windows_bootstrap_checks_and_downloads_the_latest_object_key(monkeypatch):
+    seen = {}
+
+    class _Store:
+        async def get_info(self, key):
+            seen["info"] = key
+            return SimpleNamespace(name=key, size=3)
+
+    class _Jet:
+        def __init__(self, *args, **kwargs):
+            self.object_store = _Store()
+            self.nc = None
+
+        async def connect(self):
+            return None
+
+        async def close(self):
+            return None
+
+    async def _download(key):
+        seen["download"] = key
+        return b"exe", "name"
+
+    monkeypatch.setattr("apps.node_mgmt.services.bulk_install.JetStreamService", _Jet)
+    monkeypatch.setattr("apps.node_mgmt.services.installer.download_file_by_s3", _download)
+
+    assert BulkInstallService._windows_bootstrap_present() is True
+    payload, _description = InstallerService.download_windows_bootstrap()
+
+    assert seen["info"] == "installer/windows/x86_64/bklite-controller-bootstrap.exe"
+    assert seen["download"] == "installer/windows/x86_64/bklite-controller-bootstrap.exe"
+    assert payload == b"exe"
+    assert InstallerConstants.WINDOWS_INSTALLER_FILENAME == "bklite-controller-installer.exe"
+    assert installer_view.InstallerViewSet.windows_download.url_path == "windows/download"
+
+
+def test_linux_enroll_with_os_still_uses_the_linux_directory(region, package):
+    accepted = _enroll(_token(_create_batch(region, package)), ip="10.8.5.1", hostname="linux-os", operating_system="linux")
+    assert accepted.status_code == 200, accepted.content
+    node = Node.objects.get(ip="10.8.5.1")
+    assert node.operating_system == "linux"
+    assert node.collector_configuration_directory == "/opt/fusion-collectors"
+    assert node.install_method == ControllerConstants.MANUAL

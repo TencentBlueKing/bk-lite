@@ -83,7 +83,7 @@ class RedisReplayIndex:
         return True
 
     def has_ready(self, application: str, session_id: str) -> bool:
-        rows = self._rows(application, session_id)
+        _indexed, rows = self._rows(application, session_id)
         return any((row.get("Status") or "") == READY for row in rows)
 
     def ready_sessions(self, pairs: list[tuple[str, str]]) -> set[tuple[str, str]]:
@@ -139,10 +139,12 @@ class RedisReplayIndex:
 
     def replay_manifest(self, tenant_id: str, application: str, session_id: str) -> dict:
         del tenant_id  # tenant is enforced at admission write-time; index rows are app-scoped.
-        rows = self._rows(application, session_id)
+        indexed, rows = self._rows(application, session_id)
         usable = [row for row in rows if (row.get("Status") or "") in {READY, PENDING}]
         if not usable:
-            return {"state": "not-recorded", "retentionDays": RETENTION_DAYS, "recordings": []}
+            # 集合里还有条目，但没有可播或待写入的片段：录过，现在找不到。
+            state = "missing" if indexed else "not-recorded"
+            return {"state": state, "retentionDays": RETENTION_DAYS, "recordings": []}
         ready_rows = [row for row in usable if row.get("Status") == READY]
         state = "ready" if ready_rows else "pending"
         source = ready_rows or usable
@@ -177,11 +179,11 @@ class RedisReplayIndex:
     def segment_blob(self, object_key: str) -> bytes | None:
         return self._objects.get_bytes(object_key)
 
-    def _rows(self, application: str, session_id: str) -> list[dict]:
+    def _rows(self, application: str, session_id: str) -> tuple[bool, list[dict]]:
         application = (application or "").strip()
         session_id = (session_id or "").strip()
         if not application or not session_id:
-            return []
+            return False, []
         try:
             keys = list(self._client.smembers(session_set_key(application, session_id)))
         except Exception as exc:
@@ -190,9 +192,9 @@ class RedisReplayIndex:
                 application,
                 type(exc).__name__,
             )
-            return []
+            return False, []
         if not keys:
-            return []
+            return False, []
         try:
             values = self._client.mget(keys)
         except Exception as exc:
@@ -201,13 +203,13 @@ class RedisReplayIndex:
                 application,
                 type(exc).__name__,
             )
-            return []
+            return False, []
         rows: list[dict] = []
         for raw in values or []:
             row = _decode_index_row(raw)
             if row is not None:
                 rows.append(row)
-        return rows
+        return True, rows
 
 
 def _decode_index_row(raw) -> dict | None:

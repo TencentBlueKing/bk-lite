@@ -50,4 +50,4 @@ Load `rum.gateway.auth.yaml` as a second `--config` only when both
 `AGG_VICTORIAMETRICS_USER` and `AGG_VICTORIAMETRICS_PASSWORD` are set. An empty
 basicauth extension still sends `Authorization`.
 
-Do not point APM OTLP 4318 at this gateway. See `docs/adr/0009-rum-public-gateway.md`.
+Do not point APM OTLP 4318 at this gateway. See `docs/adr/0014-rum-public-gateway.md`.

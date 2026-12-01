@@ -13,13 +13,14 @@ from apps.operation_analysis.serializers.base_serializers import BaseFormatTimeS
 from apps.operation_analysis.serializers.data_connection_serializers import validate_datasource_connection_binding, validate_rest_headers
 from apps.operation_analysis.services.datasource_params.binding import validate_declared_params
 from apps.operation_analysis.services.datasource_preview.base import ConnectorError
+from apps.operation_analysis.services.transform.config import (
+    DISABLED_TRANSFORM_CONFIG,
+    TRANSFORM_ALLOWED_SOURCE_TYPES,
+    TransformConfigError,
+    prepare_transform_config,
+    transform_execution_signature,
+)
 from apps.operation_analysis.services.user_messages import oa_message
-
-TRANSFORM_ALLOWED_SOURCE_TYPES = {
-    DataSourceAPIModel.SOURCE_TYPE_REST_API,
-    DataSourceAPIModel.SOURCE_TYPE_EXCEL,
-}
-DISABLED_TRANSFORM_CONFIG = {"enabled": False, "language": "python", "script": ""}
 
 
 def _validate_elasticsearch_datasource(attrs, instance):
@@ -61,11 +62,12 @@ def _validate_elasticsearch_datasource(attrs, instance):
 
 
 def transform_config_for_source_type(source_type, transform_config):
+    """不允许转换的类型强制关闭。已保存的 REST/Excel 配置原样保留，避免无关编辑误伤残留 Python。"""
     if source_type not in TRANSFORM_ALLOWED_SOURCE_TYPES:
         return dict(DISABLED_TRANSFORM_CONFIG)
     if isinstance(transform_config, dict):
         return transform_config
-    return {}
+    return dict(DISABLED_TRANSFORM_CONFIG)
 
 
 def redact_sensitive_config(value):
@@ -251,30 +253,16 @@ class DataSourceAPIModelSerializer(BaseFormatTimeSerializer, AuthSerializer):
         return None
 
     def validate_transform_config(self, value):
-        if value in (None, ""):
-            return {}
-        if not isinstance(value, dict):
-            raise serializers.ValidationError(oa_message("messages.transform_config_object", "transform_config 必须为对象"))
         source_type = None
         initial_data = getattr(self, "initial_data", None)
         if isinstance(initial_data, dict):
             source_type = initial_data.get("source_type")
         if not source_type and self.instance:
             source_type = self.instance.source_type
-        if source_type not in TRANSFORM_ALLOWED_SOURCE_TYPES:
-            return dict(DISABLED_TRANSFORM_CONFIG)
-        enabled = bool(value.get("enabled"))
-        language = (value.get("language") or "python").lower()
-        script = value.get("script") or ""
-        if enabled and language != "python":
-            raise serializers.ValidationError(oa_message("messages.transform_language_python", "仅支持 language=python"))
-        if enabled and (not isinstance(script, str) or not script.strip()):
-            raise serializers.ValidationError(oa_message("messages.transform_script_required", "启用转换时 script 不能为空"))
-        return {
-            "enabled": enabled,
-            "language": "python",
-            "script": script if isinstance(script, str) else "",
-        }
+        try:
+            return prepare_transform_config(value, source_type)
+        except TransformConfigError as exc:
+            raise serializers.ValidationError(exc.message) from exc
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -353,9 +341,7 @@ class DataSourceAPIModelSerializer(BaseFormatTimeSerializer, AuthSerializer):
             return updated
 
         new_transform = updated.transform_config if isinstance(updated.transform_config, dict) else {}
-        transform_changed = bool(previous_transform.get("enabled")) != bool(new_transform.get("enabled")) or (
-            previous_transform.get("script") or ""
-        ) != (new_transform.get("script") or "")
+        transform_changed = transform_execution_signature(previous_transform) != transform_execution_signature(new_transform)
         if not transform_changed:
             return updated
 

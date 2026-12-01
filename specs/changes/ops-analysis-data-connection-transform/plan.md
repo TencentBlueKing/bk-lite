@@ -2,11 +2,13 @@
 
 Status: ready
 
+> 2026-11-30：REST/Excel 转换改为进程内只读查询。本计划里仍写着 Python 或独立 Runner 的段落是当时的实施记录，当前契约以 [`spec.md`](./spec.md) 第 4、5 节为准。不要再部署 Runner。
+
 产品契约：[`spec.md`](./spec.md)（本变更唯一需求真源）
 
 原始需求存档：[`references/original-requirement.md`](./references/original-requirement.md)（只读对照，不作为实施依据）
 
-Runner 运维上下文：[`runner-deployment-context.md`](./runner-deployment-context.md)（服务依赖、环境变量、安全边界与验收要求）
+执行上下文：[`runner-deployment-context.md`](./runner-deployment-context.md)（Runner 已移除；查询在 Server / 既有 Excel Worker 内执行）
 
 ## 1. 结论与交付边界
 
@@ -57,7 +59,7 @@ Runner 运维上下文：[`runner-deployment-context.md`](./runner-deployment-co
 - REST 禁止绝对 path、`//host`、跨源重定向凭据转发及绕过 Base URL 的路径。
 - 内联数据源提供“提取为数据连接”；服务端在一个事务中创建连接、校验组织范围并切换引用。
 - 数据库、REST、Excel 继续持久化 `chart_type=["table"]`；服务端也要拒绝越权图表类型。
-- 转换配置统一为 `transform_config = {enabled, language: "python", script}`，仅 REST/Excel 允许持久化。
+- 转换配置为 `transform_config = {enabled, query}`，仅 REST/Excel 允许保存查询。`script` 只识别残留 Python，不再作为可保存的执行入口。
 
 ### 2.3 Excel 成功/候选槽位
 
@@ -86,20 +88,16 @@ Runner 运维上下文：[`runner-deployment-context.md`](./runner-deployment-co
 
 预览、测连、组件运行、分享和报表链路均调用此接口，不各自合并 JSON。
 
-### 3.2 `TransformExecutor`
+### 3.2 只读行查询
 
-Server 侧只暴露 `execute(rows, params, script)` 一个执行接口，其适配器是独立 Runner：
+Server 与既有 Excel Worker 调用 `run_readonly_row_query(rows, query) -> list[dict]`。不调用 workflow 的 `run_data_transform`。
 
-- Server 完成 REST/Excel 取数，只将行数据、空 `params` 和脚本交给 Runner；不传递数据库凭据、REST Headers、Django 配置或用户 Token。
-- Runner 是独立容器/运行单元，不与 Server 共享 UID、文件系统、环境变量或业务网络权限。
-- Runner 非 root、只读根文件系统、禁止业务网和公网出站，并设置 CPU、内存、PID、临时空间和执行超时上限。
-- AST/import 白名单用于限制脚本能力，不宣称其为安全边界。V1 只允许 `json`、`math`、`datetime`、`collections`。
-- 脚本契约固定为 `transform(rows, params) -> list[dict]`；REST/Excel V1 的 `params` 均为空对象。
-- 输入和输出各最多 10,000 行，并分别受可配置的序列化字节上限保护；执行超时 5 秒。超限、超时、非法导入或非 `list[dict]` 返回均失败，不截断、不回退原始数据。
-- 组织并发限额在 Runner 执行入口统一兑现。V1 部署锁定单 Runner 副本与单 Web Worker（`--workers 1`），进程内计数即为全局上限；默认同组织 3 个，超出返回可区分的容量错误，不排队。多副本共享租约留待扩容前实现，扩容前不得水平扩展 Runner。
-- Runner 不可用不影响 Server 启动和无脚本数据源；有脚本 REST 明确失败，Excel 候选失败但保留旧成功结果。
-- Runner 不参与 `batch_init`，不在 Server Supervisor 中启动，不形成启动期循环依赖。
-- 脚本、输入行和结果不写入日志，不作为任务队列消息正文持久化；日志只保留请求 ID、组织、行数、耗时和错误码。
+- 每次调用在系统临时目录创建独立 SQLite 文件，把这一批行写入表 `rows`，在同一连接上完成写入后再打开 `query_only` 和授权器，执行一条查询，然后删除临时库。
+- 查询看不到业务库凭据、REST Header、环境变量或服务器文件。写入、ATTACH、扩展加载和文件函数一律拒绝。
+- 输入和输出各最多 10,000 行；REST/Excel 的 2 MiB 上限保持不变。查询超时 5 秒。失败不截断、不回退未转换宽表。
+- 关闭转换时直接返回原行。已启用且只有 Python 脚本、没有可用查询时，REST 立即失败；Excel 读取仍用上次成功物化。
+- 不新增服务，不参与 `batch_init`，没有 URL、Token 或 8 秒 HTTP 超时。
+- 查询文本、输入行和结果不写入日志，也不作为队列消息正文。日志只保留行数和错误码。
 
 ### 3.3 `ExcelMaterializer`
 
@@ -108,7 +106,7 @@ Server 侧只暴露 `execute(rows, params, script)` 一个执行接口，其适�
 - 候选生成由运行期 Celery 任务触发，异步失败不得阻断 Server 启动。
 - 任务读取候选绑定的原文件，探测第 10,001 条数据；超过 10,000 行明确失败，不得使用 `nrows=10000` 静默截断。
 - V1 保持现有 `.xlsx` 与 2MB 文件上限；文件大小与行数分别校验。
-- 无脚本时直接物化解析结果；有脚本时通过 `TransformExecutor` 转换。
+- 关闭转换时直接物化解析结果；开启转换时用候选槽上的查询快照做只读查询。
 - 切换时重新确认候选仍是最新候选，再在事务中更新当前成功槽位、字段定义和状态。
 - 只对基础设施短暂不可用做有限重试；脚本错误、格式错误和超限不重试。具体次数与退避时间是运行配置，不写死在产品契约。
 

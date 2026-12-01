@@ -67,31 +67,54 @@ def _preview_with_optional_transform(
     transform_config: dict[str, Any] | None,
     org_id: str | int | None,
     imported_fields: list | None = None,
+    param_specs: list | None = None,
+    resolved_params: dict | None = None,
 ) -> PreviewResult:
+    """先转换完整原表，再套用声明参数。参数不进入查询。"""
     safe_limit = min(max(int(limit or 100), 1), MAX_EXCEL_ROWS)
     raw_limited = items[:safe_limit]
     raw_fields = imported_fields if isinstance(imported_fields, list) and imported_fields else infer_fields(raw_limited)
     enabled = bool(isinstance(transform_config, dict) and transform_config.get("enabled"))
     if not enabled:
-        return PreviewResult(items=raw_limited, count=len(items), fields=raw_fields)
+        filtered = filter_excel_rows(items, param_specs, resolved_params, transform_enabled=False)
+        limited = filtered[:safe_limit]
+        fields = imported_fields if isinstance(imported_fields, list) and imported_fields else infer_fields(limited)
+        return PreviewResult(items=limited, count=len(filtered), fields=fields)
 
     try:
         transformed = maybe_apply_transform(items, transform_config, org_id=org_id)
     except ConnectorError as exc:
         return PreviewResult(
-            items=raw_limited,
-            count=len(items),
-            fields=raw_fields,
+            items=[],
+            count=0,
+            fields=[],
             raw_items=raw_limited,
             raw_count=len(items),
             raw_fields=raw_fields,
             transform_error={"code": exc.code, "message": exc.message},
         )
 
-    limited_rows = transformed[:safe_limit]
+    try:
+        filtered = filter_excel_rows(transformed, param_specs, resolved_params, transform_enabled=True)
+    except ConnectorError as exc:
+        if exc.code != "excel_filter_field_missing":
+            raise
+        # 查询已经成功。缺筛选列只说明参数套不上去，转换结果仍要留给预览。
+        limited_rows = transformed[:safe_limit]
+        return PreviewResult(
+            items=limited_rows,
+            count=len(transformed),
+            fields=infer_fields(limited_rows),
+            raw_items=raw_limited,
+            raw_count=len(items),
+            raw_fields=raw_fields,
+            filter_error={"code": exc.code, "message": exc.message},
+        )
+
+    limited_rows = filtered[:safe_limit]
     return PreviewResult(
         items=limited_rows,
-        count=len(transformed),
+        count=len(filtered),
         fields=infer_fields(limited_rows),
         raw_items=raw_limited,
         raw_count=len(items),
@@ -142,13 +165,14 @@ class ExcelConnectorExecutor(BaseConnectorExecutor):
                 max_rows=MAX_EXCEL_ROWS,
             )
 
-        items = filter_excel_rows(items, kwargs.get("param_specs"), kwargs.get("resolved_params"))
         return _preview_with_optional_transform(
             items,
             limit=limit,
             transform_config=effective_transform,
             org_id=org_id,
             imported_fields=imported_fields if isinstance(imported_fields, list) else None,
+            param_specs=kwargs.get("param_specs"),
+            resolved_params=kwargs.get("resolved_params"),
         )
 
 
@@ -189,10 +213,11 @@ def preview_excel_from_saved_source(
             handle.name = source_slot.source_filename or "source.xlsx"
         items = read_excel_rows_for_materialize(handle, sheet_name=sheet_name)
 
-    items = filter_excel_rows(items, param_specs, resolved_params)
     return _preview_with_optional_transform(
         items,
         limit=limit,
         transform_config=transform_config if isinstance(transform_config, dict) else {},
         org_id=org_id if org_id is not None else ((datasource.groups or ["default"])[0] if datasource.groups else "default"),
+        param_specs=param_specs,
+        resolved_params=resolved_params,
     )

@@ -5,13 +5,7 @@ from datetime import timedelta
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.node_mgmt.models import (
-    CloudRegion,
-    Collector,
-    Node,
-    NodeCollectorInstallStatus,
-    NodeComponentVersion,
-)
+from apps.node_mgmt.models import CloudRegion, Collector, Node, NodeCollectorInstallStatus, NodeComponentVersion
 from apps.node_mgmt.services.node_status_filter import ACTIVE_WINDOW_SECONDS, hosted_collectors_for_filter
 
 
@@ -223,6 +217,8 @@ def install_controller(*, team, user_info, cloud_region_id, work_node, package_i
     data = serializer.validated_data
 
     def action():
+        organization_ids = actor["organization_ids"]
+        organization_id = organization_ids[0] if len(organization_ids) == 1 else None
         task_id = InstallerService.install_controller(
             data["cloud_region_id"],
             data["work_node"],
@@ -231,6 +227,7 @@ def install_controller(*, team, user_info, cloud_region_id, work_node, package_i
             data["cpu_architecture"],
             actor["username"],
             actor["domain"],
+            organization_id=organization_id,
         )
         install_controller_task.delay(task_id)
         return {"task_id": task_id}

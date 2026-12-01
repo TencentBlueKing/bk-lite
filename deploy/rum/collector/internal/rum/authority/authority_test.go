@@ -1,6 +1,9 @@
 package authority
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestIdentityKeyIsTenantAndPurposeSeparated(t *testing.T) {
 	const secret = "test-rum-identity-hmac-secret-at-least-32-bytes"
@@ -39,5 +42,28 @@ func TestAnonymousUserIdentityIsSessionScoped(t *testing.T) {
 	}
 	if got := UserIdentityMaterial("", ""); got != "" {
 		t.Fatalf("missing identities must remain empty: %q", got)
+	}
+}
+
+func TestLoginIdentityMaterialAllowsEmailAndDropsSecrets(t *testing.T) {
+	if got := LoginIdentityMaterial("  admin@example.com  "); got != "admin@example.com" {
+		t.Fatalf("email login = %q", got)
+	}
+	if got := LoginIdentityMaterial("user-42"); got != "user-42" {
+		t.Fatalf("plain login = %q", got)
+	}
+	long := strings.Repeat("a", 130)
+	if got := LoginIdentityMaterial(long); got != strings.Repeat("a", 128) {
+		t.Fatalf("truncated login length = %d", len(got))
+	}
+	jwt := "eyJhbGciOiJIUzI1NiJ9.payload.signature"
+	if got := LoginIdentityMaterial(jwt); got != "" {
+		t.Fatalf("jwt login = %q", got)
+	}
+	if got := LoginIdentityMaterial("password=hunter2"); got != "" {
+		t.Fatalf("secret login = %q", got)
+	}
+	if got := LoginIdentityMaterial("   "); got != "" {
+		t.Fatalf("blank login = %q", got)
 	}
 }

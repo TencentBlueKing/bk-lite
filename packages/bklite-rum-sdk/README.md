@@ -7,8 +7,12 @@ does not require a Grafana backend.
 
 ## Install
 
+The package is not on the public npm registry. Each BK-Lite console serves the
+tarball for its own version; copy the exact command from the console's RUM setup
+page (NPM tab):
+
 ```sh
-bun add --exact bklite-rum-sdk@0.1.0 @grafana/faro-web-sdk@2.8.2
+npm install https://<console>/rum/bklite-rum-sdk-0.1.0.tgz @grafana/faro-web-sdk@2.8.2
 ```
 
 Faro's published manifest uses a compatible range for `@grafana/faro-core`.

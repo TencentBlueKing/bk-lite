@@ -17,9 +17,10 @@ import (
 	"testing"
 	"time"
 
-	faro "github.com/grafana/faro/pkg/go"
+	"github.com/bk-lite/rum-collector/internal/rum/authority"
 	"github.com/bk-lite/rum-collector/internal/rum/ingress"
 	"github.com/bk-lite/rum-collector/internal/rumprivacy"
+	faro "github.com/grafana/faro/pkg/go"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/consumer/consumertest"
@@ -285,6 +286,34 @@ func TestCollectAddsServerAcceptedAtAndErasureKeys(t *testing.T) {
 	require.Equal(t, "a1d9afadac79412aba5fda15c64a1ff6d3ccf412b5fe0152d7b05823e99c8f4d", mustStringAttribute(t, attrs, "rum.user.id"))
 	require.Equal(t, "97060f42ec713d31159721df0b7a3d01297eb91b69dfe89ce53764f60fba4445", mustStringAttribute(t, attrs, "rum.erasure.session_key"))
 	require.NotContains(t, mustStringAttribute(t, attrs, "rum.user.id"), "user-42")
+	require.Equal(t, "user-42", mustStringAttribute(t, attrs, "rum.user.login"))
+}
+
+func TestCollectKeepsEmailLoginAndDropsSecretLogin(t *testing.T) {
+	r, logsSink, _ := newTestReceiver(t)
+	emailBody := []byte(`{
+		"meta":{"app":{"name":"storefront"},"session":{"id":"session-1"},"user":{"id":"admin@example.com"}},
+		"events":[{"name":"session_start","timestamp":"2026-07-15T10:00:00Z"}]
+	}`)
+	response := performCollect(r, emailBody, validHeaders())
+	require.Equal(t, http.StatusAccepted, response.Code)
+	attrs := logsSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	require.Equal(t, "admin@example.com", mustStringAttribute(t, attrs, "rum.user.login"))
+	require.Equal(t, authority.DeriveIdentityKey(testIdentityHMACSecret, "user", testTenantID, "admin@example.com"), mustStringAttribute(t, attrs, "rum.user.id"))
+	require.Equal(t, mustStringAttribute(t, attrs, "rum.user.id"), mustStringAttribute(t, attrs, "rum.erasure.user_key"))
+	require.NotContains(t, mustStringAttribute(t, attrs, "rum.user.id"), "@")
+
+	secretBody := []byte(`{
+		"meta":{"app":{"name":"storefront"},"session":{"id":"session-2"},"user":{"id":"eyJhbGciOiJIUzI1NiJ9.payload.signature"}},
+		"events":[{"name":"session_start","timestamp":"2026-07-15T10:00:00Z"}]
+	}`)
+	response = performCollect(r, secretBody, validHeaders())
+	require.Equal(t, http.StatusAccepted, response.Code)
+	secretAttrs := logsSink.AllLogs()[1].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	_, hasLogin := secretAttrs.Get("rum.user.login")
+	require.False(t, hasLogin)
+	_, hasUser := secretAttrs.Get("rum.user.id")
+	require.False(t, hasUser)
 }
 
 func TestCollectClampsUntrustedTimestamp(t *testing.T) {
@@ -578,7 +607,13 @@ func TestCollectHashesFreeTextAndURLPathInsteadOfPersistingPII(t *testing.T) {
 	}
 	require.Contains(t, snapshot, "https://shop.example.test/users/:id")
 	require.Contains(t, snapshot, "message:")
-	require.Contains(t, snapshot, "label:")
+	require.NotContains(t, snapshot, "label:")
+	records := logsSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords()
+	require.Equal(t, 2, records.Len())
+	for index := 0; index < records.Len(); index++ {
+		require.Equal(t, "/users/:id", mustStringAttribute(t, records.At(index).Attributes(), "rum.view.name"))
+		require.Equal(t, "/users/:id", mustStringAttribute(t, records.At(index).Attributes(), "rum.context.route"))
+	}
 }
 
 func TestSanitizeValuesDropsNonFiniteAndSensitiveMeasurements(t *testing.T) {
@@ -590,6 +625,29 @@ func TestSanitizeValuesDropsNonFiniteAndSensitiveMeasurements(t *testing.T) {
 	}, 8)
 
 	require.Equal(t, map[string]float64{"lcp": 123.4}, values)
+}
+
+func TestCollectRecordsEdgeClientIPAndReadableActionNames(t *testing.T) {
+	r, logsSink, _ := newTestReceiver(t)
+	body := []byte(`{
+		"meta":{"app":{"name":"storefront"},"browser":{"ip":"198.51.100.1"}},
+		"events":[{"name":"faro.user.action","action":{"id":"a-1","name":"保存 buyer@example.com token=abc"}}]
+	}`)
+	headers := validHeaders()
+	headers["X-Forwarded-For"] = "198.51.100.1, 203.0.113.9"
+	response := performCollect(r, body, headers)
+	require.Equal(t, http.StatusAccepted, response.Code)
+	attrs := logsSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	require.Equal(t, "203.0.113.9", mustStringAttribute(t, attrs, "rum.client.ip"))
+	require.Equal(t, "保存 [redacted] token=[redacted]", mustStringAttribute(t, attrs, "rum.action.name"))
+	require.NotContains(t, attrs.AsRaw(), "198.51.100.1")
+	require.NotContains(t, attrs.AsRaw(), "buyer@example.com")
+
+	peer, peerSink, _ := newTestReceiver(t)
+	peerResponse := performCollect(peer, []byte(`{"meta":{"app":{"name":"storefront"}},"events":[{"name":"session_start"}]}`), validHeaders())
+	require.Equal(t, http.StatusAccepted, peerResponse.Code)
+	peerAttrs := peerSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	require.Equal(t, "192.0.2.1", mustStringAttribute(t, peerAttrs, "rum.client.ip"))
 }
 
 func TestCollectMapsOfficialFaroResourceFieldsWithoutTrustingClientMethod(t *testing.T) {
@@ -729,6 +787,104 @@ func TestCollectPromotesExactFaroViewAndNavigationFieldsForClickHouse(t *testing
 		"https://shop.example.test/checkout/:id",
 		mustStringAttribute(t, navigationAttrs, "rum.context.toUrl"),
 	)
+}
+
+func TestResolveRouteKeepsPathsAndASCIINames(t *testing.T) {
+	page := "http://console.example.test/system/dept?x=1#frag"
+	require.Equal(t, "/system/dept", resolveRoute(sanitizeRoute("部门管理"), page))
+	require.Equal(t, "/orders/:id", resolveRoute(sanitizeRoute("部门管理"), "http://console.example.test/orders/42?x=1"))
+	require.Equal(t, "", resolveRoute(sanitizeRoute("部门管理"), ""))
+	require.Equal(t, "", resolveRoute("", ""))
+	require.Equal(t, "checkout", resolveRoute(sanitizeRoute("checkout"), page))
+	require.Equal(t, "/customers/:id", resolveRoute(sanitizeRoute("/customers/42"), page))
+	require.Equal(t, "/orders/:id/items/:id", resolveRoute(
+		sanitizeRoute("/orders/550e8400-e29b-41d4-a716-446655440000/items/42"),
+		page,
+	))
+	require.NotContains(t, resolveRoute(sanitizeRoute("部门管理"), page), "label:")
+	require.NotContains(t, resolveRoute(sanitizeRoute("部门管理"), page), "x=1")
+}
+
+func TestCollectUsesPagePathWhenViewNameIsFreeText(t *testing.T) {
+	r, logsSink, _ := newTestReceiver(t)
+	body := []byte(`{
+		"meta":{
+			"app":{"name":"storefront"},
+			"view":{"name":"部门管理"},
+			"page":{"url":"http://console.example.test/system/dept?x=1"}
+		},
+		"events":[{"name":"view_changed","attributes":{"toView":"部门管理"}}]
+	}`)
+
+	response := performCollect(r, body, validHeaders())
+	require.Equal(t, http.StatusAccepted, response.Code)
+	attrs := logsSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	require.Equal(t, "/system/dept", mustStringAttribute(t, attrs, "rum.view.name"))
+	require.Equal(t, "/system/dept", mustStringAttribute(t, attrs, "rum.context.route"))
+	require.Equal(t, "/system/dept", mustStringAttribute(t, attrs, "rum.context.toView"))
+	encoded, err := (&plog.JSONMarshaler{}).MarshalLogs(logsSink.AllLogs()[0])
+	require.NoError(t, err)
+	snapshot := string(encoded)
+	require.NotContains(t, snapshot, "部门管理")
+	require.NotContains(t, snapshot, "label:")
+	require.NotContains(t, snapshot, "x=1")
+}
+
+func TestCollectOmitsRouteWhenViewAndPageAreMissing(t *testing.T) {
+	r, logsSink, _ := newTestReceiver(t)
+	body := []byte(`{
+		"meta":{"app":{"name":"storefront"},"view":{"name":"部门管理"}},
+		"events":[{"name":"view_changed","attributes":{"toView":"部门管理"}}]
+	}`)
+
+	response := performCollect(r, body, validHeaders())
+	require.Equal(t, http.StatusAccepted, response.Code)
+	attrs := logsSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	_, hasView := attrs.Get("rum.view.name")
+	_, hasRoute := attrs.Get("rum.context.route")
+	_, hasToView := attrs.Get("rum.context.toView")
+	require.False(t, hasView)
+	require.False(t, hasRoute)
+	require.False(t, hasToView)
+	encoded, err := (&plog.JSONMarshaler{}).MarshalLogs(logsSink.AllLogs()[0])
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "label:")
+	require.NotContains(t, string(encoded), "部门管理")
+}
+
+func TestCollectOmitsRouteWhenViewAndPageAreAbsent(t *testing.T) {
+	r, logsSink, _ := newTestReceiver(t)
+	body := []byte(`{"meta":{"app":{"name":"storefront"}},"events":[{"name":"view_changed"}]}`)
+
+	response := performCollect(r, body, validHeaders())
+	require.Equal(t, http.StatusAccepted, response.Code)
+	attrs := logsSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	_, hasView := attrs.Get("rum.view.name")
+	_, hasRoute := attrs.Get("rum.context.route")
+	require.False(t, hasView)
+	require.False(t, hasRoute)
+	encoded, err := (&plog.JSONMarshaler{}).MarshalLogs(logsSink.AllLogs()[0])
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "label:")
+}
+
+func TestCollectKeepsASCIIViewNameWithoutPageFallback(t *testing.T) {
+	r, logsSink, _ := newTestReceiver(t)
+	body := []byte(`{
+		"meta":{
+			"app":{"name":"storefront"},
+			"view":{"name":"checkout"},
+			"page":{"url":"http://console.example.test/system/dept?x=1"}
+		},
+		"events":[{"name":"view_changed","attributes":{"toView":"checkout"}}]
+	}`)
+
+	response := performCollect(r, body, validHeaders())
+	require.Equal(t, http.StatusAccepted, response.Code)
+	attrs := logsSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	require.Equal(t, "checkout", mustStringAttribute(t, attrs, "rum.view.name"))
+	require.Equal(t, "checkout", mustStringAttribute(t, attrs, "rum.context.route"))
+	require.Equal(t, "checkout", mustStringAttribute(t, attrs, "rum.context.toView"))
 }
 
 func TestCollectKeepsStaticPageRouteReadable(t *testing.T) {
@@ -1308,7 +1464,7 @@ func canonicalLogSnapshot(t *testing.T, logs plog.Logs) []byte {
 	keys := []string{
 		"rum.accepted_at_unix_nano", "rum.application", "rum.environment",
 		"rum.erasure.key_version", "rum.erasure.session_key", "rum.erasure.user_key", "rum.event.id", "rum.event.type", "rum.page.url",
-		"rum.release", "rum.session.id", "rum.timestamp.clamped", "rum.user.id", "rum.view.name",
+		"rum.release", "rum.session.id", "rum.timestamp.clamped", "rum.user.id", "rum.user.login", "rum.view.name",
 	}
 	attrs := map[string]any{}
 	for _, key := range keys {

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bk-lite/rum-collector/internal/rum/authority"
 	"github.com/bk-lite/rum-collector/internal/rum/components/rumreplayprotocol"
 )
 
@@ -143,7 +144,7 @@ func validateEnvelope(envelope replayEnvelope, cfg *Config, observedAt time.Time
 			return time.Time{}, time.Time{}, fmt.Errorf("%w: invalid identity", ErrInvalidReplay)
 		}
 	}
-	if envelope.UserID != "" && !replayIDPattern.MatchString(envelope.UserID) {
+	if envelope.UserID != "" && authority.LoginIdentityMaterial(envelope.UserID) == "" {
 		return time.Time{}, time.Time{}, fmt.Errorf("%w: invalid user identity", ErrInvalidReplay)
 	}
 	if envelope.Sequence < 0 || envelope.Sequence > math.MaxUint32 {
