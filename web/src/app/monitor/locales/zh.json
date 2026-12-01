@@ -490,6 +490,8 @@
       "unfavoriteConfirm": "取消关注这个指标？",
       "favoriteLimit": "关注数量已达上限，请先取消部分关注",
       "favoriteFilterCleared": "所选指标包含未关注项，已自动取消「我关注的指标」筛选",
+      "favoriteNoneYet": "暂无已关注的指标，请先去关注指标",
+      "favoriteSelectionCleared": "已清空未关注的指标筛选，切换为我关注的指标",
       "quickSearch": "数据查询",
       "seriesTruncated": "序列过多，卡片仅展示 {limit} 条，其余请点右侧数据查询查看。",
       "seriesTruncatedShort": "仅展示 {limit} 条",

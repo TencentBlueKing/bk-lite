@@ -13,6 +13,7 @@ import {
   countEffectiveFavorites,
   favoriteFilterLabel,
   favoritesOnAfterCatalogChange,
+  metricNamesByIds,
   selectionIncludesUnfavorited,
 } from '../metricFavorites';
 import { useCatalogGate, useFavoriteDirectory } from '../useFavoriteDirectory';
@@ -81,12 +82,19 @@ function BootHarness(props: {
   instanceId?: string;
   habit: unknown;
   refreshToken?: number;
+  saveUserHabit?: (habitKey: string, habitValue: Record<string, unknown>) => Promise<unknown>;
 }) {
   const habitRef = useRef(props.habit);
   habitRef.current = props.habit;
+  const saveRef = useRef(props.saveUserHabit);
+  saveRef.current = props.saveUserHabit;
   const queried = useRef<string[]>([]);
   const getUserHabit = useCallback(() => Promise.resolve(habitRef.current), []);
-  const saveUserHabit = useCallback(async () => undefined, []);
+  const saveUserHabit = useCallback(async (habitKey: string, habitValue: Record<string, unknown>) => {
+    if (saveRef.current) {
+      return saveRef.current(habitKey, habitValue);
+    }
+  }, []);
   const directory = useFavoriteDirectory({
     favoriteObjectId: props.objectId ?? 'obj-1',
     pluginId: props.pluginId ?? 'plugin-1',
@@ -167,6 +175,12 @@ describe('关注目录初始默认', () => {
     expect(zh.monitor.views.favoriteFilterCleared).toBe('所选指标包含未关注项，已自动取消「我关注的指标」筛选');
     expect(en.monitor.views.favoriteFilterCleared).toBe(
       'Selected metrics include unfavorited items; cleared the "Favorite metrics" filter.',
+    );
+    expect(zh.monitor.views.favoriteNoneYet).toBe('暂无已关注的指标，请先去关注指标');
+    expect(en.monitor.views.favoriteNoneYet).toBe('No favorite metrics yet. Please favorite metrics first.');
+    expect(zh.monitor.views.favoriteSelectionCleared).toBe('已清空未关注的指标筛选，切换为我关注的指标');
+    expect(en.monitor.views.favoriteSelectionCleared).toBe(
+      'Cleared unfavorited metric selection and switched to favorite metrics.',
     );
     expect(selectionIncludesUnfavorited({
       pluginId: 'plugin-1',
@@ -440,6 +454,28 @@ describe('关注目录初始默认', () => {
     expect(info).not.toHaveBeenCalled();
     info.mockRestore();
   });
+
+  it('没有有效关注时勾选只提示，不勾上也不保存', async () => {
+    const save = vi.fn(async () => undefined);
+    const info = vi.spyOn(message, 'info').mockImplementation(() => ({}) as never);
+    render(
+      <BootHarness
+        groups={groupsOf(['mem'])}
+        catalogBusy={false}
+        habit={{ keys: ['plugin-1:cpu'], favoritesOn: false }}
+        saveUserHabit={save}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('phase').textContent).toBe('ready');
+    });
+    fireEvent.click(checkedBox((name) => name === '我关注的指标'));
+    expect(checkedBox((name) => name === '我关注的指标').checked).toBe(false);
+    expect(screen.getByTestId('visible').textContent).toBe('mem');
+    expect(save).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledWith('暂无已关注的指标，请先去关注指标');
+    info.mockRestore();
+  });
 });
 
 function CountHarness() {
@@ -467,6 +503,75 @@ function CountHarness() {
       <span data-testid="count">{directory.effectiveFavoriteCount}</span>
       <span data-testid="shown">{shown.join(',')}</span>
       <button type="button" onClick={() => setPicked(['mem'])}>pick-mem</button>
+    </div>
+  );
+}
+
+function SelectionHarness() {
+  const full = groupsOf(['cpu', 'mem']);
+  const [metricIds, setMetricIds] = useState<number[]>([]);
+  const [shownGroups, setShownGroups] = useState(full);
+  const getUserHabit = useCallback(
+    () => Promise.resolve({ keys: ['plugin-1:cpu'], favoritesOn: false }),
+    [],
+  );
+  const saveUserHabit = useCallback(async () => undefined, []);
+  const directory = useFavoriteDirectory({
+    favoriteObjectId: 'obj-1',
+    pluginId: 'plugin-1',
+    groups: full,
+    catalogBusy: false,
+    instanceId: 'linux',
+    getUserHabit,
+    saveUserHabit,
+  });
+  const names = directory.queriesReady
+    ? selectDirectoryGroups({
+      groups: shownGroups,
+      metricIds,
+      favoritesOn: directory.favoritesOn,
+      favoriteKeys: directory.favoriteKeySet,
+      pluginId: 'plugin-1',
+      hideEmpty: false,
+      painted: false,
+      outcomes: new Map(),
+    }).flatMap((group) => group.child || []).map((item) => item.name).join(',')
+    : '';
+  const checkFavorites = () => {
+    const selectedNames = metricNamesByIds(full, metricIds);
+    if (directory.handleFavoritesSwitch(true, selectedNames)) {
+      setMetricIds([]);
+      setShownGroups(full);
+    }
+  };
+  return (
+    <div>
+      <div data-testid="phase">{directory.queriesReady ? 'ready' : 'held'}</div>
+      <div data-testid="ids">{metricIds.join(',')}</div>
+      <div data-testid="visible">{names}</div>
+      <button
+        type="button"
+        onClick={() => {
+          directory.releaseFavoritesIfSelectionLeaves(['mem']);
+          setMetricIds([2]);
+          setShownGroups(full.map((group) => ({
+            ...group,
+            child: (group.child || []).filter((item) => item.name === 'mem'),
+          })));
+        }}
+      >
+        pick-mem
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          directory.handleFavoritesSwitch(false);
+          setMetricIds([1]);
+        }}
+      >
+        uncheck-keep-cpu
+      </button>
+      <button type="button" onClick={checkFavorites}>check-favorites</button>
     </div>
   );
 }
@@ -504,6 +609,39 @@ describe('搜索下拉与关注计数', () => {
     });
     const found = searched.flatMap((group) => (group.options || []) as Array<{ name: string }>);
     expect(found.map((item) => item.name)).toEqual(['mem']);
+  });
+
+  it('已选未关注指标后再勾选，会清空已选并展示全部已关注', async () => {
+    const info = vi.spyOn(message, 'info').mockImplementation(() => ({}) as never);
+    render(<SelectionHarness />);
+    await waitFor(() => {
+      expect(screen.getByTestId('phase').textContent).toBe('ready');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'pick-mem' }));
+    expect(screen.getByTestId('ids').textContent).toBe('2');
+    expect(screen.getByTestId('visible').textContent).toBe('mem');
+    info.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'check-favorites' }));
+    expect(screen.getByTestId('ids').textContent).toBe('');
+    expect(screen.getByTestId('visible').textContent).toBe('cpu');
+    expect(info).toHaveBeenCalledWith('已清空未关注的指标筛选，切换为我关注的指标');
+    info.mockRestore();
+  });
+
+  it('已选指标全都已关注时，再勾选保留左侧已选', async () => {
+    const info = vi.spyOn(message, 'info').mockImplementation(() => ({}) as never);
+    render(<SelectionHarness />);
+    await waitFor(() => {
+      expect(screen.getByTestId('phase').textContent).toBe('ready');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'uncheck-keep-cpu' }));
+    expect(screen.getByTestId('ids').textContent).toBe('1');
+    info.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'check-favorites' }));
+    expect(screen.getByTestId('ids').textContent).toBe('1');
+    expect(screen.getByTestId('visible').textContent).toBe('cpu');
+    expect(info).not.toHaveBeenCalled();
+    info.mockRestore();
   });
 });
 

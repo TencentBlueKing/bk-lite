@@ -1318,7 +1318,12 @@ const MetricViews: React.FC<ViewDetailProps> = ({
         favoritesDisabled={!queriesReady || favoritesLoadFailed || !favoriteObjectId}
         favoriteCount={effectiveFavoriteCount}
         hideEmpty={hideEmpty}
-        onFavoritesChange={handleFavoritesSwitch}
+        onFavoritesChange={(on) => {
+          const selectedNames = metricNamesByIds(originMetricData, metricIds);
+          if (handleFavoritesSwitch(on, selectedNames)) {
+            handleMetricIdChange([]);
+          }
+        }}
         onHideEmptyChange={(next) => {
           if (next) {
             cancelAllRequests();
