@@ -240,4 +240,4 @@ PATH=/path/to/node-v24/bin:$PATH pnpm lint
 PATH=/path/to/node-v24/bin:$PATH pnpm type-check
 ```
 
-随后按 [真实验证 Runbook](../validation/incident-feishu-group-runbook.md) 完成 12 场景，将每行 Not Run 替换为真实结果和脱敏证据。只有自动化门禁与 12 场景全部 Pass、无阻断缺陷且清理完成后，最终结论才可改为 `Pass`。
+随后按 [真实验证 Runbook](../../../../../docs/validation/incident-feishu-group-runbook.md) 完成 12 场景，将每行 Not Run 替换为真实结果和脱敏证据。只有自动化门禁与 12 场景全部 Pass、无阻断缺陷且清理完成后，最终结论才可改为 `Pass`。

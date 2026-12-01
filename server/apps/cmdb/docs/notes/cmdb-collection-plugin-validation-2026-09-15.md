@@ -129,7 +129,7 @@
 
 修复前 Stargazer 采集专项回归的 48 项失败中，40 项使用已移除的旧模块或 mock 路径（`core.task_queue`、`core.host_remote_callback`、`core.ansible_rpc` 等），需要按当前执行架构重写测试后再判断行为；其余 8 项是 PC 连接测试/脚本、Windows WMI 指标与主机回调断言不符。本次已单独修复 PC 连接测试超时及 WMI 维度测试；其余失败未在此阶段归并为采集可用。原始复测证据暂存 `/tmp/cmdb-stargazer-functional-20260915.xml` 与同名 `.log`。
 
-可复现测试：[服务端 118 项路径/116 项配置渲染](../enterprise/server/apps/cmdb_enterprise/tests/test_new_collect_objects_enterprise_boundary.py)、[Agent 120 个清单及执行分支](../agents/stargazer/tests/test_cmdb_manifest_deployability.py)、[18 项虚构成功](../agents/stargazer/tests/test_enterprise_placeholder_collectors.py)、[22 项通用 JOB 误发现](../agents/stargazer/tests/test_enterprise_generic_job_discovery.py)。后两组按已确认缺陷标记 xfail；修复对应采集器后再解除并补真实目标正向结果测试。需在有目标、部署、凭据管理真实实例、浏览器和回调环境后，对每行填写认证结果、对象/关系字段、失败/超时处理及任务更新后重新下发结果；凭据从环境注入，不写入文档。
+可复现测试：[服务端 118 项路径/116 项配置渲染](../../../../../enterprise/server/apps/cmdb_enterprise/tests/test_new_collect_objects_enterprise_boundary.py)、[Agent 120 个清单及执行分支](../../../../../agents/stargazer/tests/test_cmdb_manifest_deployability.py)、[18 项虚构成功](../../../../../agents/stargazer/tests/test_enterprise_placeholder_collectors.py)、[22 项通用 JOB 误发现](../../../../../agents/stargazer/tests/test_enterprise_generic_job_discovery.py)。后两组按已确认缺陷标记 xfail；修复对应采集器后再解除并补真实目标正向结果测试。需在有目标、部署、凭据管理真实实例、浏览器和回调环境后，对每行填写认证结果、对象/关系字段、失败/超时处理及任务更新后重新下发结果；凭据从环境注入，不写入文档。
 
 ## 问题归因与修复方案
 

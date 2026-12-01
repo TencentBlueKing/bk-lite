@@ -3,7 +3,7 @@
 > 范围：`server/apps/cmdb`、`server/apps/cmdb_enterprise`、`agents/stargazer` 与 CMDB Web 控制台。
 > 当前边界：一个 PC 只配置在一个采集任务中；不处理多个任务并发采集同一 PC。
 > 长期有效的产品边界与验收规则以
-> [`specs/capabilities/cmdb-pc-collection.md`](../specs/capabilities/cmdb-pc-collection.md)
+> [`specs/capabilities/cmdb-pc-collection.md`](../../../../../specs/capabilities/cmdb-pc-collection.md)
 > 为准；本文只维护当前实现链路、图模型和故障处理细节。
 >
 > 文档状态：已实现，最近核对 2026-07-29。
@@ -76,7 +76,7 @@ flowchart LR
 | 本次简化变更和已移除设计 | `specs/changes/cmdb-pc-collection-simplification/spec.md` |
 | 用户如何配置和排障 | `server/apps/cmdb/support-files/plugins_doc/pc.md` |
 | 实现链路、数据模型和开发入口 | 本文 |
-| 商业版 ignored 文件如何交付 | `docs/reviews/cmdb-pc-discovery-2026-07-22/05-enterprise-sync-manifest.md` |
+| 商业版 ignored 文件如何交付 | `cmdb-pc-discovery-2026-07-22/05-enterprise-sync-manifest.md` |
 
 ## 1. 全景链路
 
