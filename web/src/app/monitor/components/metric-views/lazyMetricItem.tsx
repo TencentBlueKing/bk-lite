@@ -118,8 +118,10 @@ const LazyMetricItem: React.FC<LazyMetricItemProps> = ({
   return (
     <div
       ref={ref}
-      className={`w-[49%] border border-[var(--color-border-1)] p-[10px] mb-[10px] ${
-        starred ? 'shadow-[inset_3px_0_0_#2563eb]' : ''
+      className={`w-[49%] border p-[10px] mb-[10px] ${
+        starred
+          ? 'border-[#93c5fd] shadow-[0_1px_4px_rgba(37,99,235,0.08)]'
+          : 'border-[var(--color-border-1)]'
       }`}
     >
       <div className="relative z-20 flex justify-between items-center gap-[8px]">

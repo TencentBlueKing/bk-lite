@@ -278,7 +278,7 @@ describe('指标卡星标与我关注的指标', () => {
     expect(group?.className).toContain('shrink-0');
   });
 
-  it('方案 D：标题纯左对齐，放大镜左侧是胶囊，已关注带左蓝边', () => {
+  it('方案 D：标题纯左对齐，放大镜左侧是胶囊，已关注是浅蓝细边', () => {
     const item = metric(1, 'cpu_usage_total');
     item.display_name = 'CPU 使用率';
     const parentEvent = vi.fn();
@@ -305,7 +305,9 @@ describe('指标卡星标与我关注的指标', () => {
     expect(capsule.className).toContain('text-[var(--color-text-3)]');
     expect(capsule.textContent).toContain('关注');
     expect(capsule.getAttribute('aria-label')).toBe('关注');
-    expect(card.className).not.toContain('shadow-[inset_3px_0_0_#2563eb]');
+    expect(card.className).toContain('border-[var(--color-border-1)]');
+    expect(card.className).not.toContain('border-[#93c5fd]');
+    expect(card.className).not.toContain('shadow-[0_1px_4px_rgba(37,99,235,0.08)]');
     fireEvent.pointerDown(capsule);
     fireEvent.click(capsule);
     expect(parentEvent).not.toHaveBeenCalled();
@@ -322,7 +324,10 @@ describe('指标卡星标与我关注的指标', () => {
     expect(starredCapsule.className).toContain('border-[#bfdbfe]');
     expect(starredCapsule.className).toContain('text-[#2563eb]');
     expect(starredCapsule.textContent).toContain('已关注');
-    expect(starredCard.className).toContain('shadow-[inset_3px_0_0_#2563eb]');
+    expect(starredCard.className).toContain('border-[#93c5fd]');
+    expect(starredCard.className).toContain('shadow-[0_1px_4px_rgba(37,99,235,0.08)]');
+    expect(starredCard.className).not.toContain('border-[var(--color-border-1)]');
+    expect(starredCard.className).not.toContain('shadow-[inset_3px_0_0_#2563eb]');
   });
 
   it('勾选框数量：0 不带括号，大于 0 带数量', () => {
