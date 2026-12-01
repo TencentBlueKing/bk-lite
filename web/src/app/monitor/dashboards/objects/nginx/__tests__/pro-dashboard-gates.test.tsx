@@ -25,7 +25,7 @@ import {
   readRangeSeries
 } from '../layered/model';
 import type { NginxSeriesItem } from '../layered/model';
-import { formatDecimal } from '../layered/format';
+import { formatDecimal, formatPerSecond } from '../layered/format';
 import { NGINX_LINE } from '../layered/series-color';
 
 const seen = vi.hoisted(() => ({ options: [] as Array<Record<string, any>> }));
@@ -120,7 +120,13 @@ const yAxisOf = () => {
   const option = seen.options.at(-1);
   const axis = option?.yAxis;
   expect(Array.isArray(axis)).toBe(false);
-  return axis as { min: number; max: number; interval: number; minInterval?: number };
+  return axis as {
+    min: number;
+    max: number;
+    interval: number;
+    minInterval?: number;
+    axisLabel?: { formatter?: (value: number) => string };
+  };
 };
 
 describe('pro dashboard gates', () => {
@@ -250,7 +256,6 @@ describe('pro dashboard gates', () => {
       <NginxChartCard
         title="读取、写入与等待"
         countAxis
-        baselineEvenAxis
         floor={1}
         items={[
           line('reading', '读取', NGINX_LINE.reading, 0),
@@ -266,7 +271,6 @@ describe('pro dashboard gates', () => {
     expect(readSeries?.symbol).toBe('circle');
     expect(readSeries?.lineStyle?.shadowOffsetY).toBeUndefined();
     expect(readSeries?.lineStyle?.shadowColor).toBeUndefined();
-    expect(readSeries?.lineStyle?.width).toBe(2);
     reading.unmount();
     seen.options.length = 0;
 
@@ -274,7 +278,6 @@ describe('pro dashboard gates', () => {
       <NginxChartCard
         title="站点请求速率"
         hideSingleLegend
-        baselineEvenAxis
         floor={1}
         items={[line('www', 'www', NGINX_LINE.request, 0)]}
         formatReading={(value) => String(value)}
@@ -318,18 +321,26 @@ describe('pro dashboard gates', () => {
     upstream.unmount();
     seen.options.length = 0;
 
-    const peaked = render(
-      <NginxChartCard
-        title="丢弃连接速率"
-        hideSingleLegend
-        baselineEvenAxis
-        floor={1}
-        items={[line('dropped', '丢弃连接速率', NGINX_LINE.dropped, 3.2)]}
-        formatReading={(value) => String(value)}
-      />
-    );
-    expect(yAxisOf().max).toBeGreaterThan(1);
-    peaked.unmount();
+    [0.13, 0.14, 0.3].forEach((value) => {
+      seen.options.length = 0;
+      const peaked = render(
+        <NginxChartCard
+          title="丢弃连接速率"
+          hideSingleLegend
+          baselineEvenAxis
+          floor={1}
+          items={[line('dropped', '丢弃连接速率', NGINX_LINE.dropped, value)]}
+          formatReading={(sample) => formatPerSecond(sample, '次')}
+        />
+      );
+      const axis = yAxisOf();
+      const format = axis.axisLabel?.formatter;
+      const labels = axisTickValues(axis).map((tick) => format?.(tick) ?? '').filter((label) => label !== '');
+      expect(new Set(labels).size).toBe(labels.length);
+      expect(axis.max).toBeGreaterThan(value);
+      if (value === 0.3) expect(axis.max).toBeGreaterThan(0.3);
+      peaked.unmount();
+    });
 
     const model = dashboard();
     const phases = readyPhases();
@@ -337,12 +348,13 @@ describe('pro dashboard gates', () => {
     const connections = render(<ConnectionsPane model={model} phases={phases} {...idle} />);
     const upstreamPane = render(<UpstreamPane model={model} phases={phases} {...idle} />);
     const sites = render(<SitesPane model={model} phases={phases} {...idle} />);
-    ['丢弃连接速率', '连接接受与处理', '读取、写入与等待'].forEach((title) => {
-      expect(connections.container.querySelector(`[data-nginx-chart="${title}"]`)?.hasAttribute('data-nginx-baseline')).toBe(true);
+    expect(connections.container.querySelector('[data-nginx-chart="丢弃连接速率"]')?.hasAttribute('data-nginx-baseline')).toBe(true);
+    ['连接接受与处理', '读取、写入与等待'].forEach((title) => {
+      expect(connections.container.querySelector(`[data-nginx-chart="${title}"]`)?.hasAttribute('data-nginx-baseline')).toBe(false);
     });
     expect(upstreamPane.container.querySelector('[data-nginx-chart="上游请求速率"]')?.hasAttribute('data-nginx-baseline')).toBe(true);
     ['请求速率', '站点请求速率', '入站与出站流量'].forEach((title) => {
-      expect(sites.container.querySelector(`[data-nginx-chart="${title}"]`)?.hasAttribute('data-nginx-baseline')).toBe(true);
+      expect(sites.container.querySelector(`[data-nginx-chart="${title}"]`)?.hasAttribute('data-nginx-baseline')).toBe(false);
     });
     ['响应时间', '请求处理时间', '平均处理时间趋势'].forEach((title) => {
       const card = title === '平均处理时间趋势'

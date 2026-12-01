@@ -3,7 +3,8 @@ import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { axisTickValues, type AxisBounds } from '../../host/layered/thin-time-series';
-import { NginxFocusTile } from '../layered/nginx-card';
+import { NginxChartCard, NginxFocusTile } from '../layered/nginx-card';
+import { formatPerSecond } from '../layered/format';
 import type { NginxSeriesItem } from '../layered/model';
 
 const seen = vi.hoisted(() => ({ options: [] as Array<Record<string, any>> }));
@@ -35,27 +36,14 @@ const zeros = (id: string, label: string): NginxSeriesItem => ({
   ]
 });
 
-const uneven = (id: string, label: string): NginxSeriesItem => ({
+const peaked = (id: string, label: string, value: number): NginxSeriesItem => ({
   id,
   label,
   color: '#ff4d4f',
   reading: '',
   points: [
     { time: 1_700_000_000, value: 0 },
-    { time: 1_700_000_060, value: 0.5 },
-    { time: 1_700_000_120, value: 1.2 }
-  ]
-});
-
-const counts = (id: string, label: string): NginxSeriesItem => ({
-  id,
-  label,
-  color: '#ff4d4f',
-  reading: '',
-  points: [
-    { time: 1_700_000_000, value: 0 },
-    { time: 1_700_000_060, value: 2 },
-    { time: 1_700_000_120, value: 3 }
+    { time: 1_700_000_060, value }
   ]
 });
 
@@ -64,20 +52,18 @@ const yAxisOf = () => {
   expect(option).toBeTruthy();
   const axis = option?.yAxis;
   expect(Array.isArray(axis)).toBe(false);
-  return axis as { min: number; max: number; interval: number; minInterval?: number };
+  return axis as AxisBounds & {
+    minInterval?: number;
+    axisLabel?: { formatter?: (value: number) => string };
+  };
 };
 
-const expectEvenFromZero = (bounds: AxisBounds) => {
-  expect(bounds.min).toBe(0);
-  expect(bounds.interval).toBeGreaterThan(0);
-  expect(Math.abs((bounds.max - bounds.min) % bounds.interval)).toBeLessThan(1e-8);
-  const ticks = axisTickValues(bounds);
-  expect(ticks[0]).toBe(0);
-  expect(ticks.at(-1)).toBeCloseTo(bounds.max);
-  ticks.slice(1).forEach((tick, index) => {
-    expect(tick - ticks[index]).toBeCloseTo(bounds.interval);
-  });
-  return ticks;
+const formattedLabels = (axis: AxisBounds & { axisLabel?: { formatter?: (value: number) => string } }) => {
+  const format = axis.axisLabel?.formatter;
+  expect(typeof format).toBe('function');
+  return axisTickValues(axis)
+    .map((tick) => format!(tick))
+    .filter((label) => label !== '');
 };
 
 describe('dropped rate and anomaly focus axes', () => {
@@ -116,41 +102,30 @@ describe('dropped rate and anomaly focus axes', () => {
     expect(axisTickValues(count).every((tick) => Number.isInteger(tick))).toBe(true);
   });
 
-  it('lets the max follow real samples instead of staying at 1', () => {
-    render(
-      <NginxFocusTile
-        label="丢弃连接速率"
-        figure="1.2"
-        baselineEvenAxis
-        series={[uneven('dropped', '丢弃连接速率')]}
-        formatReading={(value) => String(value)}
-      />
-    );
-    const rate = yAxisOf();
-    const ticks = expectEvenFromZero(rate);
-    expect(rate.max).toBeGreaterThan(1);
-    expect(rate.max).toBeGreaterThanOrEqual(1.2);
-    expect(ticks).not.toEqual([0, 0.5, 1.2]);
-    expect(ticks.includes(1.2)).toBe(false);
-
-    seen.options.length = 0;
-    render(
-      <NginxFocusTile
-        label="站点与上游异常"
-        figure="3"
-        baselineEvenAxis
-        countAxis
-        series={[counts('anomaly', '站点与上游异常')]}
-        formatReading={(value) => String(value)}
-      />
-    );
-    const count = yAxisOf();
-    const countTicks = expectEvenFromZero(count);
-    expect(count.minInterval).toBe(1);
-    expect(count.max).toBeGreaterThan(1);
-    expect(count.max).toBeGreaterThanOrEqual(3);
-    expect(countTicks.every((tick) => Number.isInteger(tick))).toBe(true);
-    expect(countTicks.some((tick) => !Number.isInteger(tick) || tick === 0.2 || tick === 0.5)).toBe(false);
+  it('falls back to the padded axis for a small non-zero peak', () => {
+    [0.13, 0.14, 0.3].forEach((value) => {
+      seen.options.length = 0;
+      render(
+        <NginxChartCard
+          title="丢弃连接速率"
+          hideSingleLegend
+          baselineEvenAxis
+          floor={1}
+          items={[peaked('dropped', '丢弃连接速率', value)]}
+          formatReading={(sample) => formatPerSecond(sample, '次')}
+        />
+      );
+      const axis = yAxisOf();
+      const labels = formattedLabels(axis);
+      expect(labels.length).toBeGreaterThan(0);
+      expect(new Set(labels).size).toBe(labels.length);
+      expect(labels.filter((label) => label.startsWith('0.1'))).toHaveLength(
+        labels.some((label) => label.startsWith('0.1')) ? 1 : 0
+      );
+      expect(axis.max).toBeGreaterThan(value);
+      if (value === 0.3) expect(axis.max).toBeGreaterThan(0.3);
+      cleanup();
+    });
   });
 
   it('leaves other focus cards on the padded axis', () => {

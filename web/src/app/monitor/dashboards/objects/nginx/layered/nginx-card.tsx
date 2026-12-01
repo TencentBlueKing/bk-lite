@@ -356,7 +356,7 @@ export function NginxFocusTile({
       <ThinTimeSeries
         bare
         numericAxis
-        padValueAxis={!baselineEvenAxis}
+        padValueAxis
         baselineEvenAxis={baselineEvenAxis}
         axisNumbersOnly={countAxis}
         hideLegend
@@ -565,6 +565,7 @@ export function NginxChartCard({
             axisNumbersOnly={numbersOnly}
             pinAxisZero={!percent}
             axisFloor={percent ? undefined : floor}
+            padValueAxis={baselineEvenAxis}
             baselineEvenAxis={baselineEvenAxis}
             floorStrokeLiftPx={8}
             valueBounds={percent ? { min: 0, max: 100 } : undefined}
