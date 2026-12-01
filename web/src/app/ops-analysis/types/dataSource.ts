@@ -72,8 +72,10 @@ export interface DatasourceItem {
   query_config?: Record<string, any>;
   transform_config?: {
     enabled?: boolean;
-    language?: string;
+    query?: string;
+    /** 仅用于识别已保存的 Python 残留，保存成功后不再写回。 */
     script?: string;
+    language?: string;
   };
   excel_materialization?: {
     status?: string;
@@ -114,6 +116,7 @@ export interface DataSourcePreviewResult {
   raw_count?: number;
   raw_fields?: ResponseFieldDefinition[];
   transform_error?: { code?: string; message?: string } | null;
+  filter_error?: { code?: string; message?: string } | null;
 }
 
 export interface OperateModalProps {

@@ -14,6 +14,7 @@ interface PreviewPanelProps {
   previewData: DataSourcePreviewResult | null;
   rawPreviewData?: DataSourcePreviewResult | null;
   transformPreviewError?: string | null;
+  filterPreviewError?: string | null;
   previewActionError?: string | null;
   showTransformTabs?: boolean;
 }
@@ -75,6 +76,7 @@ const PreviewPanel: React.FC<PreviewPanelProps> = ({
   previewData,
   rawPreviewData = null,
   transformPreviewError = null,
+  filterPreviewError = null,
   previewActionError = null,
   showTransformTabs = false,
 }) => {
@@ -99,6 +101,11 @@ const PreviewPanel: React.FC<PreviewPanelProps> = ({
           {previewActionError
             ? formErrorText
             : `${t("dataSource.transform.previewFailed")}：${formErrorText}`}
+        </div>
+      ) : null}
+      {filterPreviewError ? (
+        <div className="mb-2 px-0.5 text-[12px] leading-5 text-[var(--color-fail)]">
+          {filterPreviewError}
         </div>
       ) : null}
       {showTransformTabs ? (

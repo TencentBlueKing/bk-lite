@@ -527,6 +527,7 @@ def test_transform_config_for_source_type_strips_python_transform_for_database()
     assert transform_config_for_source_type("nats", leftover) == DISABLED_TRANSFORM_CONFIG
     assert transform_config_for_source_type("rest_api", leftover) == leftover
     assert transform_config_for_source_type("excel", leftover) == leftover
+    assert DISABLED_TRANSFORM_CONFIG == {"enabled": False, "query": ""}
 
 
 @pytest.mark.django_db
