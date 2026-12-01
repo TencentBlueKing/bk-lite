@@ -95,7 +95,6 @@ class CollectorReleasePluginService:
         previous_fingerprint = ""
         try:
             with transaction.atomic():
-                # 先于指纹钉扎和插件写入拒绝撞名覆盖，避免 update_or_create / M2M 替换落地。
                 MonitorPluginService.reject_conflicting_pack_plugin(metrics)
                 existing = MonitorPlugin.objects.filter(name=plugin_name).only("pack_content_sha256", "pack_version").first()
                 previous_fingerprint = (existing.pack_content_sha256 or "") if existing else ""
@@ -109,7 +108,7 @@ class CollectorReleasePluginService:
                         applied_content_sha256=previous_fingerprint,
                         applied_pack_version="",
                     ).update(applied_pack_version=previous_version)
-                MonitorPluginService.import_monitor_plugin(metrics, reject_identity_conflict=True)
+                MonitorPluginService.import_monitor_plugin(metrics)
                 plugin = MonitorPlugin.objects.get(name=plugin_name)
                 plugin.pack_version = version
                 plugin.pack_content_sha256 = CollectorReleasePluginService.content_sha256(hash_metrics, ui, templates)
@@ -138,8 +137,6 @@ class CollectorReleasePluginService:
                         file_type=item.get("file_type") or "",
                         defaults={"content": content},
                     )
-        except BaseAppException:
-            raise
         except Exception as exc:
             logger.exception("collector release plugin import failed")
             raise BaseAppException(str(exc)) from exc
