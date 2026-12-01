@@ -66,6 +66,8 @@ describe('读取、写入与等待全 0 折线', () => {
     expect(reading?.showAllSymbol).not.toBe(true);
     expect(reading?.symbol).toBe('circle');
     expect(reading?.lineStyle?.width).toBe(2);
-    expect(reading?.lineStyle?.shadowOffsetY).toBe(-8);
+    expect(reading?.lineStyle?.shadowOffsetY).toBeUndefined();
+    expect(reading?.lineStyle?.shadowColor).toBeUndefined();
+    expect(reading?.lineStyle?.shadowBlur).toBeUndefined();
   });
 });

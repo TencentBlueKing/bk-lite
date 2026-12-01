@@ -165,10 +165,7 @@ export function NginxPlot({
             emphasis: { scale: true },
             lineStyle: {
               width: 2,
-              color,
-              shadowColor: color,
-              shadowBlur: 0,
-              shadowOffsetY: -8
+              color
             },
             data: linePoints
           };

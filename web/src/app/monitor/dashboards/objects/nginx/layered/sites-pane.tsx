@@ -313,6 +313,7 @@ export default function SitesPane({
                 reading: ''
               }] : []}
               floor={1}
+              baselineEvenAxis
               formatReading={(value) => formatPerSecond(value, '次')}
               phase={requestPhase}
               emptyText={emptyText}
@@ -328,6 +329,7 @@ export default function SitesPane({
               unit={scale.suffix}
               items={board.trafficSeries}
               floor={1}
+              baselineEvenAxis
               formatReading={(value) => formatBytesPerSecond(value, scale)}
               phase={trafficPhase}
               emptyText={emptyText}
@@ -366,6 +368,7 @@ export default function SitesPane({
               unit="次/秒"
               items={trend}
               floor={1}
+              baselineEvenAxis
               formatReading={(value) => formatPerSecond(value, '次')}
               phase={rankPhase}
               emptyText={emptyText}

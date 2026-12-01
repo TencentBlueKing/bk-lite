@@ -497,7 +497,8 @@ export function NginxChartCard({
   height = 280,
   countAxis = false,
   unfoldLegend = false,
-  hideSingleLegend = false
+  hideSingleLegend = false,
+  baselineEvenAxis = false
 }: {
   anchor?: string;
   title: string;
@@ -518,6 +519,8 @@ export function NginxChartCard({
   unfoldLegend?: boolean;
   /** 单条折线不画图例。不传时单线仍显示名称和读数。 */
   hideSingleLegend?: boolean;
+  /** 纵轴从 0 起均匀分档。缺省仍走原来的留白轴，不改其它图。 */
+  baselineEvenAxis?: boolean;
 }) {
   const hasPoints = items.some((item) => item.points.length > 0);
   const chartStatus: NginxQueryPhase | 'empty' | 'ready' = phase !== 'ready' ? phase : hasPoints ? 'ready' : 'empty';
@@ -539,6 +542,7 @@ export function NginxChartCard({
       style={{ height }}
       data-nginx-chart={title}
       data-nginx-count-axis={countAxis ? '' : undefined}
+      data-nginx-baseline={baselineEvenAxis ? '' : undefined}
       data-nginx-axis-numbers={numbersOnly ? '' : undefined}
       data-nginx-line-skin={sharedLine ? 'shared' : undefined}
       data-nginx-line-area={sharedLine ? String(NGINX_LINE_AREA) : undefined}
@@ -561,6 +565,7 @@ export function NginxChartCard({
             axisNumbersOnly={numbersOnly}
             pinAxisZero={!percent}
             axisFloor={percent ? undefined : floor}
+            baselineEvenAxis={baselineEvenAxis}
             floorStrokeLiftPx={8}
             valueBounds={percent ? { min: 0, max: 100 } : undefined}
             areaOpacity={NGINX_LINE_AREA}

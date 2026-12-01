@@ -1053,8 +1053,7 @@ export default function ThinTimeSeries({
           return itemSamples.length > 0 && itemSamples.every((value) => value === 0);
         });
         if (liftPx > 0 && flatZero && !domainLifted && (!stackId || chartAllZero)) {
-          // 只有 Nginx 传入 floorStrokeLiftPx。全 0 用抬起的实线，不画满屏圆点。
-          // 平时 showSymbol 关闭，悬浮仍用 circle 高亮当前点。
+          // 全 0 只画一条落在 y=0 的无点实线，盖住浅灰轴线。不用阴影，避免再叠出一条同色副本。
           return {
             type: 'line' as const,
             name: legends[index]?.title || legends[index]?.label || key,
@@ -1075,10 +1074,7 @@ export default function ThinTimeSeries({
             lineStyle: {
               width: 2,
               color,
-              type: dashed ? 'dashed' as const : 'solid' as const,
-              shadowColor: color,
-              shadowBlur: 0,
-              shadowOffsetY: -liftPx
+              type: dashed ? 'dashed' as const : 'solid' as const
             }
           };
         }

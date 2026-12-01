@@ -275,6 +275,7 @@ export default function UpstreamPane({
               unit="次/秒"
               items={board.upstreamGroupTrend}
               floor={1}
+              baselineEvenAxis
               formatReading={(value) => formatPerSecond(value, '次')}
               phase={trendPhase}
               emptyText={emptyText}
