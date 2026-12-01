@@ -4,6 +4,7 @@ import type { InterfaceTableItem } from '@/app/monitor/types/view';
 interface LazyMetricItemMemoProps {
   item: {
     id: number;
+    name?: string;
     viewData?: ChartData[] | InterfaceTableItem[];
     seriesBudget?: {
       truncated: boolean;
