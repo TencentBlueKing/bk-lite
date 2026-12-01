@@ -3,6 +3,7 @@ from django.db import InterfaceError, OperationalError
 
 from apps.core.constants import PASSWORD_CHANGED_ERROR_CODE, PASSWORD_CHANGED_TOKEN_MESSAGE
 from apps.core.utils.module_scope import module_apps_from_roles, overlay_module_permissions
+from apps.core.utils.request_stages import note_auth, stage
 from apps.system_mgmt.services.platform_roles import is_platform_admin, is_platform_auditor, view_permission_map
 from apps.system_mgmt.services.user_access import is_account_expired, is_user_access_disabled
 
@@ -146,22 +147,25 @@ def verify_token(token):
             return {"result": False, "message": "User is disabled"}
         if is_account_expired(user):
             return {"result": False, "message": "Account has expired"}
-        cached = get_cached_token_info(
-            user.username,
-            user.domain,
-            permission_version=permission_version,
-        )
-        if cached is not None:
-            return cached
+        with stage("auth"):
+            cached = get_cached_token_info(
+                user.username,
+                user.domain,
+                permission_version=permission_version,
+            )
+            if cached is not None:
+                note_auth(hit=True)
+                return cached
+            note_auth(hit=False)
 
-        result = {"result": True, "data": build_user_authorization_context(user)}
-        if set_cached_token_info(
-            user.username,
-            user.domain,
-            result,
-            permission_version=permission_version,
-        ):
-            return result
+            result = {"result": True, "data": build_user_authorization_context(user)}
+            if set_cached_token_info(
+                user.username,
+                user.domain,
+                result,
+                permission_version=permission_version,
+            ):
+                return result
 
     return {"result": False, "message": "User permissions changed during token verification"}
 

@@ -59,12 +59,11 @@
 - 形态：配置模板（K8s 清单 `bk-lite-{log,metric,resource}-collector.yaml`）。
 - 能力：接收外部 webhook/告警的 HTTP 端点；`bk-lite-resource-collector.yaml` 部署 kube-state-metrics 相关资源采集能力。
 
-## ops-analysis-transform-runner —— 运营分析脚本变换【已实现/已存在】
-- 独立薄 Runner：接收 `{script,rows,params,org_id}`，执行 `transform(rows, params) -> list[dict]`；不持有数据库凭据或用户 Token。
-- 契约：`POST /v1/transform`，服务间 Token；单副本单 worker；行数上限 10000；默认超时 5s。
-- 不参与 `batch_init`；不可用时脚本 REST 失败，不拖垮 Server 启动。
+## ops-analysis-transform-runner —— 已移除
+- REST/Excel 转换不再有独立服务。查询在 Server 进程和既有 Excel Celery Worker 内执行，见 `server/apps/operation_analysis/services/transform/row_query.py`。
+- 不再部署 Runner，不再配置 URL、Token 或 8 秒 HTTP 超时。
 
-> 证据来源：agents/ops-analysis-transform-runner/README.md:1-36　|　同步基线：61bace9f　|　【已实现】
+> 证据来源：server/apps/operation_analysis/services/transform/row_query.py　|　【已移除】
 
 ## 2026-07-01 Code-ARD 校准
 - `[agents#20260701-031]` 移除 Stargazer `ip_scan` NATS handler 已落地结论：当前 `service/nats_server.py` 注册列表与 `plugins/inputs/ip_discovery/` 目录均不匹配（grep `ip_scan` 无命中），`plugins/inputs/ip/` 下的 IP 发现扫描文件是否经 NATS handler 暴露尚待确认。

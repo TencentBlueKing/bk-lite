@@ -40,7 +40,7 @@ APM `:4318` 只在受信内网，不进入这条公网链路。
 7. **Edge**。公网只有 `/rum/v1/collect` 和 `/rum/v1/replay`，且优先于控制台总路由。这两条没有登录校验。SDK 脚本仍由 Web 返回。`:4319`、`:4320` 和 APM `:4318` 都不能从公网直接访问。
 8. **冒烟**。非法 Browser Key 或 Origin 被拒绝。合法 Origin 上报后，VictoriaLogs 能查到。应用页在 Controller 就绪后不再提示控制面不可用。
 
-ADR 0009（公网入口与 APM 分开）和 ADR 0010（启用 RUM 后 Redis 是运行期硬依赖）保持有效。
+ADR 0014（公网入口与 APM 分开）和 ADR 0015（启用 RUM 后 Redis 是运行期硬依赖）保持有效。
 
 ## 故障演练
 

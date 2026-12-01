@@ -162,6 +162,7 @@ class ImportExportErrorCode:
     IMPORT_UPDATE_NAME_TAKEN = "OA_IMPORT_UPDATE_NAME_TAKEN"
     IMPORT_UPDATE_BUILTIN = "OA_IMPORT_UPDATE_BUILTIN"
     IMPORT_UPDATE_TARGET_MISSING = "OA_IMPORT_UPDATE_TARGET_MISSING"
+    IMPORT_TRANSFORM_REJECTED = "OA_IMPORT_TRANSFORM_REJECTED"
 
 
 # 错误码对应的默认错误消息
@@ -183,6 +184,7 @@ ERROR_MESSAGES = {
     ImportExportErrorCode.IMPORT_UPDATE_NAME_TAKEN: "目标名称已被占用",
     ImportExportErrorCode.IMPORT_UPDATE_BUILTIN: "内置画布不允许导入更新",
     ImportExportErrorCode.IMPORT_UPDATE_TARGET_MISSING: "目标画布不存在",
+    ImportExportErrorCode.IMPORT_TRANSFORM_REJECTED: "数据源转换配置不再接受 Python，请改用查询语句",
 }
 
 

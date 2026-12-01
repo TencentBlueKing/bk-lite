@@ -85,6 +85,7 @@ docs/superpowers/
 .superdesign/
 
 # 本机开发底座与热同步脚本（不进入生产交付）
+/demo/
 /deploy/local/
 /scripts/
 /examples/
@@ -95,3 +96,8 @@ docs/superpowers/
 /server/installer-downloads/
 /server/:memory:
 *.local-before-pull
+
+# 本地运行结果与编辑备份
+/outputs/
+*.orig
+*.bak
