@@ -30,7 +30,8 @@ export function MongoIdentityLine({
   port,
   host,
   hostHref,
-  hostPending
+  hostPending,
+  address = ''
 }: {
   instanceName: string;
   instanceId: string;
@@ -43,6 +44,7 @@ export function MongoIdentityLine({
   host: LinkedHostCandidate | null;
   hostHref: string;
   hostPending: boolean;
+  address?: string;
 }) {
   const nameText = mongoIdentityText(instanceName, instanceId, ...idValues);
   const observed = mongoObservedRole(databaseRole, nodeType);
@@ -73,7 +75,7 @@ export function MongoIdentityLine({
         </span>
       ))}
       {facts.length || form || role ? <Sep /> : null}
-      <LinkedHostSegment host={host} href={hostHref} pending={hostPending} />
+      <LinkedHostSegment host={host} href={hostHref} pending={hostPending} address={address} />
     </span>
   );
 }

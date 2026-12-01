@@ -1,5 +1,9 @@
 {
   "monitor": {
+    "nginx": {
+      "noMatchingSites": "没有匹配的站点",
+      "upstreamMembers": "{count} 个成员"
+    },
     "events": {
       "duration": "持续时间",
       "conditionValidate": "条件不能为空",
@@ -54,6 +58,7 @@
       "new": "新",
       "basicInformation": "基本信息",
       "state": "状态",
+      "createdRangeTag": "时间范围：{start} 至 {end}",
       "effective": "是否生效",
       "minTitle": "表示选中时间范围内，所有维度数据中的最小值。\n min函数用于从多个时间序列中选取在同一时刻的最小值，适用于确定最低值或监控中的低点。",
       "monitoringTarget": "监控目标",
@@ -4112,6 +4117,8 @@
         "mysqlCategoryReadOnly": "只读",
         "mysqlCategoryHost": "所属主机",
         "mysqlCategoryHostUnlinked": "无所属主机",
+        "hostIdentityName": "主机名：",
+        "hostIdentityIp": "IP：",
         "mysqlCategoryViewHost": "查看",
         "mysqlCategoryCpu": "CPU",
         "mysqlCategoryMemory": "内存",
