@@ -71,9 +71,11 @@ describe('promql query input', () => {
     render(<SingleHarness />);
     const legend = screen.getByRole('textbox', { name: 'dashboard.promqlLegend' });
     const statement = legend.parentElement?.querySelector('textarea');
+    expect(screen.queryByRole('button', { name: 'dashboard.promqlDrag' })).toBeNull();
     expect(legend.parentElement?.querySelector('button')).toBeNull();
     expect(statement).toHaveProperty('rows', 2);
-    expect(statement?.getAttribute('placeholder')).toBe('dashboard.filterTokenHint');
+    expect(statement?.getAttribute('placeholder')).toBe('common.inputTip');
+    expect(screen.queryByText('dashboard.promqlHelp')).toBeNull();
     fireEvent.change(legend, { target: { value: '在线' } });
     expect(document.querySelector('output')?.textContent).toBe(
       JSON.stringify([{ legend: '在线', query: 'up' }]),
@@ -85,9 +87,12 @@ describe('promql query input', () => {
     const legend = screen.getAllByRole('textbox', { name: 'dashboard.promqlLegend' })[0];
     const row = legend.parentElement;
     const statement = row?.querySelector('textarea');
-    expect(row?.querySelectorAll('button').length).toBe(3);
+    expect(screen.getAllByRole('button', { name: 'dashboard.promqlDrag' })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'dashboard.promqlMoveUp' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'dashboard.promqlMoveDown' })).toBeNull();
+    expect(row?.querySelectorAll('button').length).toBe(2);
     expect(statement).toHaveProperty('rows', 2);
-    expect(statement?.getAttribute('placeholder')).toBe('dashboard.filterTokenHint');
-    expect(row?.textContent).not.toContain('dashboard.filterTokenHint');
+    expect(statement?.getAttribute('placeholder')).toBe('common.inputTip');
+    expect(row?.textContent).not.toContain('dashboard.promqlHelp');
   });
 });
