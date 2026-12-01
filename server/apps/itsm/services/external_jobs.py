@@ -6,6 +6,8 @@ from uuid import uuid4
 from django.db import connection, transaction
 from django.utils import timezone
 
+from apps.core.logger import itsm_logger as logger
+from apps.core.logger import safe_exception_info, safe_log_value
 from apps.itsm.flowable.client import FlowableError
 from apps.itsm.models import AutoExecution, DecisionTable, KnowledgeArticle, Ticket, TicketLog
 from apps.itsm.services.auto_runner import run_auto_action
@@ -86,11 +88,15 @@ def review_available(ticket, execution):
         return False
     if execution.status == "unknown":
         return True
-    return (
-        execution.status == "failed"
-        and not execution.detail.get("retryable")
-        and _external_effect(_job_node(ticket, execution.detail.get("node_id", "")))
-    )
+    node = _job_node(ticket, execution.detail.get("node_id", ""))
+    if (node.get("auto") or {}).get("kind") == "job_template":
+        rows = (execution.detail.get("job_template") or {}).get("rows") or []
+        return (
+            execution.status == "failed"
+            and not execution.detail.get("retryable")
+            and any(row.get("status") in {"failed", "timeout", "cancelled"} and not row.get("confirmed_success") for row in rows)
+        )
+    return execution.status == "failed" and not execution.detail.get("retryable") and _external_effect(node)
 
 
 def result_field(ticket, execution):
@@ -108,7 +114,13 @@ def reconcile_execution(ticket, execution_id, operator, payload):
     outcome = payload.get("outcome")
     if outcome not in ("executed", "not_executed"):
         raise ValueError("请指定核对结果")
-    if outcome == "executed":
+    node = _job_node(ticket, execution.detail.get("node_id", ""))
+    if (node.get("auto") or {}).get("kind") == "job_template":
+        from apps.itsm.services.job_template_delivery import review_failed_row
+
+        review_failed_row(ticket, execution, node["auto"], payload.get("row"), outcome)
+        execution.status = "queued"
+    elif outcome == "executed":
         field = result_field(ticket, execution)
         if field:
             if "result_value" not in payload:
@@ -121,17 +133,23 @@ def reconcile_execution(ticket, execution_id, operator, payload):
     execution.detail = {key: value for key, value in execution.detail.items() if key not in {"reason", "retryable"}}
     execution.detail["retry_requested"] = True
     execution.save(update_fields=["status", "detail", "updated_at"])
+    is_job_template = (node.get("auto") or {}).get("kind") == "job_template"
+    if is_job_template:
+        message = f"第 {payload['row']} 项作业已人工核对成功，等待继续处理" if outcome == "executed" else f"第 {payload['row']} 项作业确认未执行，已重新提交"
+    else:
+        message = "已核实外部动作成功，等待推进流程" if outcome == "executed" else "已核实外部动作未执行，等待重新执行"
     TicketLog.objects.create(
         ticket=ticket,
         domain=ticket.domain,
         operator=operator,
         action="auto_reconcile",
-        message="已核实外部动作成功，等待推进流程" if outcome == "executed" else "已核实外部动作未执行，等待重新执行",
+        message=message,
         detail={
             "node_id": execution.detail["node_id"],
             "execution_id": execution.pk,
             "job_id": execution.detail["job_id"],
             "outcome": outcome,
+            **({"row": payload["row"]} if is_job_template else {}),
             "opinion": opinion,
         },
         created_by=operator,
@@ -174,6 +192,21 @@ def _recover_interrupted_actions(limit):
                 reason = "执行中断，请核实下游动作的实际结果"
             execution.detail = {**execution.detail, "reason": reason, "retryable": False}
             execution.save(update_fields=["status", "detail", "updated_at"])
+            args = (
+                ticket.pk,
+                execution.pk,
+                safe_log_value(execution.detail.get("node_id", "-")),
+                safe_log_value(execution.detail.get("job_id", "-")),
+                safe_log_value(execution.detail.get("process_id", "-")),
+                execution.status,
+            )
+            transaction.on_commit(
+                lambda args=args: logger.warning(
+                    "event=itsm_auto_execution_transition ticket_id=%s execution_id=%s node_id=%s job_id=%s process_id=%s "
+                    "from_state=running to_state=%s failed_stage=stale_recovery",
+                    *args,
+                )
+            )
             recovered += 1
     return recovered
 
@@ -295,8 +328,31 @@ def _execute(ticket, execution, node, detail):
             "reason": str(exc) if isinstance(exc, ActionFailure) else f"自动动作执行失败（{type(exc).__name__}）",
             "retryable": retryable,
         }
-        AutoExecution.objects.filter(pk=execution.pk, status="running", detail__attempt=detail["attempt"]).update(
+        updated = AutoExecution.objects.filter(pk=execution.pk, status="running", detail__attempt=detail["attempt"]).update(
             status=execution.status, detail=execution.detail, updated_at=timezone.now()
+        )
+        if updated:
+            logger.warning(
+                "event=itsm_auto_execution_transition ticket_id=%s execution_id=%s node_id=%s job_id=%s process_id=%s "
+                "from_state=running to_state=%s failed_stage=execute error_type=%s retryable=%s",
+                ticket.pk,
+                execution.pk,
+                safe_log_value(detail["node_id"]),
+                safe_log_value(detail["job_id"]),
+                safe_log_value(detail["process_id"]),
+                execution.status,
+                type(exc).__name__,
+                retryable,
+            )
+    else:
+        logger.info(
+            "event=itsm_auto_execution_transition ticket_id=%s execution_id=%s node_id=%s job_id=%s process_id=%s "
+            "from_state=running to_state=executed",
+            ticket.pk,
+            execution.pk,
+            safe_log_value(detail["node_id"]),
+            safe_log_value(detail["job_id"]),
+            safe_log_value(detail["process_id"]),
         )
 
 
@@ -319,14 +375,34 @@ def _recover_acknowledgements(client, limit):
         if detail.get("job_id") and detail.get("process_id"):
             try:
                 confirmed = client.confirmed_external_job(detail["process_id"], *_ack_marker(execution))
-            except FlowableError:
-                pass
+            except FlowableError as exc:
+                logger.warning(
+                    "event=itsm_auto_ack_check_failed ticket_id=%s execution_id=%s node_id=%s job_id=%s process_id=%s "
+                    "failed_stage=ack_reconcile error_type=%s status_code=%s",
+                    execution.ticket_id,
+                    execution.pk,
+                    safe_log_value(detail.get("node_id", "-")),
+                    safe_log_value(detail["job_id"]),
+                    safe_log_value(detail["process_id"]),
+                    type(exc).__name__,
+                    exc.status,
+                )
         changes = {"updated_at": timezone.now()}
         if confirmed:
             changes.update(status="done", detail=_completed_detail(detail))
         updated = AutoExecution.objects.filter(pk=execution.pk, status="executed", updated_at=execution.updated_at).update(**changes)
         if confirmed:
             recovered += updated
+            if updated:
+                logger.info(
+                    "event=itsm_auto_ack_confirmed ticket_id=%s execution_id=%s node_id=%s job_id=%s process_id=%s "
+                    "from_state=executed to_state=done",
+                    execution.ticket_id,
+                    execution.pk,
+                    safe_log_value(detail.get("node_id", "-")),
+                    safe_log_value(detail.get("job_id", "-")),
+                    safe_log_value(detail.get("process_id", "-")),
+                )
     return recovered
 
 
@@ -344,13 +420,42 @@ def _ack(client, ticket, execution_id):
     variables[marker] = value
     try:
         client.complete_external_job(detail["job_id"], variables=variables)
-    except FlowableError:
+    except FlowableError as exc:
         execution.detail = {**detail, "reason": "动作已完成，流程推进结果待核对", "retry_requested": False}
         execution.save(update_fields=["detail", "updated_at"])
+        args = (
+            ticket.pk,
+            execution.pk,
+            safe_log_value(detail.get("node_id", "-")),
+            safe_log_value(detail["job_id"]),
+            safe_log_value(detail["process_id"]),
+            type(exc).__name__,
+            exc.status,
+        )
+        transaction.on_commit(
+            lambda: logger.warning(
+                "event=itsm_auto_ack_pending ticket_id=%s execution_id=%s node_id=%s job_id=%s process_id=%s "
+                "from_state=executed to_state=executed failed_stage=ack error_type=%s status_code=%s",
+                *args,
+            )
+        )
         return False
     execution.status = "done"
     execution.detail = _completed_detail(detail)
     execution.save(update_fields=["status", "detail", "updated_at"])
+    args = (
+        ticket.pk,
+        execution.pk,
+        safe_log_value(detail.get("node_id", "-")),
+        safe_log_value(detail["job_id"]),
+        safe_log_value(detail["process_id"]),
+    )
+    transaction.on_commit(
+        lambda: logger.info(
+            "event=itsm_auto_ack_confirmed ticket_id=%s execution_id=%s node_id=%s job_id=%s process_id=%s " "from_state=executed to_state=done",
+            *args,
+        )
+    )
     return True
 
 
@@ -387,12 +492,26 @@ def process_job(client, job):
             execution.detail = {**detail, **execution.detail}
             execution.save(update_fields=["detail", "updated_at"])
     if execution.status == "running":
-        if (node.get("auto") or {}).get("kind") == "job_template":
-            from apps.itsm.services.job_template_delivery import process_template
+        try:
+            if (node.get("auto") or {}).get("kind") == "job_template":
+                from apps.itsm.services.job_template_delivery import process_template
 
-            process_template(ticket, execution, node["auto"])
-        else:
-            _execute(ticket, execution, node, detail)
+                process_template(ticket, execution, node["auto"])
+            else:
+                _execute(ticket, execution, node, detail)
+        except Exception as exc:
+            logger.error(
+                "event=itsm_auto_worker_failed ticket_id=%s execution_id=%s node_id=%s job_id=%s process_id=%s "
+                "failed_stage=process_job error_type=%s",
+                ticket.pk,
+                execution.pk,
+                safe_log_value(detail["node_id"]),
+                safe_log_value(job_id),
+                safe_log_value(process_id),
+                type(exc).__name__,
+                exc_info=safe_exception_info(exc),
+            )
+            raise
         if execution.status != "executed":
             return False
     if not _ack(client, ticket, execution.id):
@@ -418,7 +537,14 @@ def reconcile_tickets(client, limit=100):
         try:
             service.sync_ticket(ticket)
             service.finish_if_ended(ticket)
-        except FlowableError:
+        except FlowableError as exc:
+            logger.warning(
+                "event=itsm_ticket_reconcile_failed ticket_id=%s process_id=%s failed_stage=ticket_sync error_type=%s status_code=%s",
+                ticket.pk,
+                safe_log_value(ticket.process_instance_id),
+                type(exc).__name__,
+                exc.status,
+            )
             continue
     cache.set(key, max(ids) if ids else 0, timeout=600)
     return len(ids)

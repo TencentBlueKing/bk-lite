@@ -1,5 +1,6 @@
 """自动节点 ACK 丢包后只核对引擎回执，不重新执行业务。"""
 
+import logging
 import os
 import time
 from datetime import timedelta
@@ -51,6 +52,31 @@ def test_ack_404_does_not_complete_without_exact_engine_receipt(workflow):
     assert receipt.status == "done" and not receipt.detail.get("reason")
     client.complete_external_job.assert_called_once()
     assert DataTableRow.objects.filter(table=table).count() == 1
+
+
+def test_ack_uncertainty_and_recovery_emit_correlated_events(workflow, caplog, django_capture_on_commit_callbacks):
+    DataTable.objects.create(key="result", name="结果", domain=workflow.domain)
+    ticket = Ticket.objects.create(
+        sn="ACK-LOG",
+        title="回执日志",
+        workflow=workflow,
+        workflow_version=workflow.current_version,
+        domain=workflow.domain,
+        process_instance_id="process-ack",
+    )
+    client = Mock()
+    client.complete_external_job.side_effect = FlowableError(503, "private-secret")
+    job = {"id": "job-ack", "processInstanceId": "process-ack", "elementId": "auto"}
+    with caplog.at_level(logging.INFO, logger="itsm"), django_capture_on_commit_callbacks(execute=True):
+        assert not external_jobs.process_job(client, job)
+        receipt = ticket.auto_executions.get()
+        AutoExecution.objects.filter(pk=receipt.pk).update(updated_at=timezone.now() - timedelta(minutes=10))
+        client.confirmed_external_job.return_value = True
+        assert external_jobs.reconcile_stale_executions(client) == 1
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(f"event=itsm_auto_ack_pending ticket_id={ticket.pk} execution_id={receipt.pk}" in message for message in messages)
+    assert any(f"event=itsm_auto_ack_confirmed ticket_id={ticket.pk} execution_id={receipt.pk}" in message for message in messages)
+    assert all("private-secret" not in message for message in messages)
 
 
 @pytest.mark.parametrize("mismatch", ["", "instance", "job", "attempt", "task_scope", "duplicate", "missing"])

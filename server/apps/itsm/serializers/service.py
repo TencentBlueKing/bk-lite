@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from apps.itsm.models import Service, ServiceCatalog, Workflow
+from apps.itsm.services.auto_action_policy import missing_platform_api, unsupported_action
 from apps.itsm.services.service_assignment import (
     LEGACY_PRESET_MESSAGE,
     handler_group_members,
@@ -110,6 +111,10 @@ class ServiceSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("请先发布服务流程，再启用服务")
         if enabled and version and has_legacy_preset_handlers(version):
             raise serializers.ValidationError(LEGACY_PRESET_MESSAGE)
+        if enabled and version and unsupported_action(version.design):
+            raise serializers.ValidationError("服务流程包含已停用的自动动作，请修改流程后重新发布")
+        if enabled and version and missing_platform_api(version.design):
+            raise serializers.ValidationError("服务表单绑定的平台查询接口已下线，请修改流程后重新发布")
         if (enabled and version and requires_handler_group(version.design)) or attrs.get("handler_group_id") is not None:
             if not group_id or not handler_group_members(group_id, domain):
                 raise serializers.ValidationError({"handler_group": "请选择本域包含有效成员的处理组"})

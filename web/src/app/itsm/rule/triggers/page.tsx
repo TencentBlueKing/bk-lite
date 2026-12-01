@@ -1,6 +1,7 @@
 'use client';
 
 import { Alert, App, Button, Switch } from 'antd';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 import { useCallback, useEffect, useState } from 'react';
 import { ItsmListEntry } from '@/app/itsm/components/list-entry';
 import { ItsmRowActions, ItsmListToolbar, ItsmCreateButton } from '@/app/itsm/components/list-controls';
@@ -50,7 +51,7 @@ export default function Page() {
       await updateResource('triggers', id, { is_enabled: isEnabled });
       await load();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('itsm.rule.triggerSaveFailed'));
+      showItsmError(error, t('itsm.rule.triggerSaveFailed'), message.error);
     } finally {
       setChanging(null);
     }

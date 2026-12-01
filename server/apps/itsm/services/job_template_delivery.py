@@ -1,5 +1,6 @@
 """将已审批节点按配置交给作业平台，按真实执行记录推进 Flowable。"""
 
+import shlex
 import unicodedata
 
 from django.db import transaction
@@ -7,6 +8,8 @@ from rest_framework.exceptions import ValidationError
 
 from apps.base.models import User
 from apps.core.backends import APISecretAuthBackend
+from apps.core.logger import itsm_logger as logger
+from apps.core.logger import safe_log_value
 from apps.itsm.models import AutoExecution, Ticket
 from apps.itsm.services.notify.recipients import active_users
 from apps.job_mgmt.constants import ExecutionStatus
@@ -201,11 +204,64 @@ def _poll_rows(ticket, rows):
     for row in rows:
         if row["job_id"] not in jobs:
             raise ValueError(f"第 {row['row']} 项的作业记录已不存在，请核对作业历史")
-        row["status"] = jobs[row["job_id"]]
+        row["status"] = ExecutionStatus.SUCCESS if row.get("confirmed_success") else jobs[row["job_id"]]
     if any(r["status"] not in ExecutionStatus.TERMINAL_STATES for r in rows):
         return "awaiting_job", ""
     failures = [str(r["row"]) for r in rows if r["status"] != ExecutionStatus.SUCCESS]
     return ("failed", f"第 {', '.join(failures)} 项作业未成功，请查看作业记录") if failures else ("executed", "")
+
+
+def review_failed_row(ticket, execution, config, row_number, outcome):
+    progress = execution.detail.get("job_template") or {}
+    rows = progress.get("rows") or []
+    if type(row_number) is not int:
+        raise ValueError("请选择待核对的作业行")
+    row = next((item for item in rows if item.get("row") == row_number), None)
+    if (
+        row is None
+        or row.get("confirmed_success")
+        or row.get("status") not in {ExecutionStatus.FAILED, ExecutionStatus.TIMEOUT, ExecutionStatus.CANCELLED}
+    ):
+        raise ValueError("作业行已变化，请刷新后重试")
+    job = JobExecution.objects.select_for_update().filter(domain=ticket.domain, pk=row.get("job_id")).first()
+    if not job or job.status not in ExecutionStatus.TERMINAL_STATES or (outcome == "not_executed" and job.status == ExecutionStatus.SUCCESS):
+        raise ValueError("作业结果已变化，请刷新后核对")
+    if outcome == "executed":
+        row["confirmed_success"] = True
+        row["status"] = ExecutionStatus.SUCCESS
+    else:
+        team, operator, script, target = _authorized_resources(ticket, config)
+        values = shlex.split(job.params)
+        definitions = script.params or []
+        if len(values) != len(definitions):
+            raise ValueError("原作业参数无法核对，请检查作业记录")
+        params = [
+            {"name": definition.get("name") or definition.get("key"), "value": value, "is_modified": True}
+            for definition, value in zip(definitions, values)
+        ]
+        attempts = row.get("attempts") or [job.pk]
+        data = {
+            "name": job.name,
+            "target_source": "manual",
+            "target_list": [{"target_id": target.pk}],
+            "script_id": script.pk,
+            "params": params,
+        }
+        replacement = ExecutionService.prepare_quick_execution(
+            data=data,
+            team=[team],
+            authorized_team_ids={team},
+            username=operator,
+            credential_actor=credential_actor(operator, ticket.domain, team),
+            timeout_explicit=False,
+            client_request_id=f"itsm-template-{execution.pk}-{row_number}-retry-{len(attempts)}",
+        )
+        ExecutionTimeoutService.arm_pending(replacement.pk)
+        transaction.on_commit(lambda job=replacement: ExecutionService._dispatch_or_raise(job), robust=True)
+        row["attempts"] = [*attempts, replacement.pk]
+        row["job_id"] = replacement.pk
+        row["status"] = replacement.status
+    execution.detail = {**execution.detail, "job_template": progress}
 
 
 @transaction.atomic
@@ -216,6 +272,8 @@ def process_template(ticket, execution, config):
         return
     progress = active.detail.get("job_template", {})
     rows = progress.get("rows", [])
+    previous_row_count = len(rows)
+    error_type = "-"
     try:
         if ticket.process_instance_id != active.detail["process_id"] or (
             ticket.status_id and ticket.status.key in {"finished", "cancelled", "terminated"}
@@ -232,14 +290,45 @@ def process_template(ticket, execution, config):
                 status = "awaiting_job"
     except (PermissionError, ValueError, ExecutionAuthorizationError) as exc:
         status, reason = "failed", str(exc)
-    except ValidationError:
+        error_type = type(exc).__name__
+    except ValidationError as exc:
         status, reason = "failed", "作业参数未通过模板的必填或选项校验"
+        error_type = type(exc).__name__
     active.detail = {
         **active.detail,
         "job_template": progress or {"rows": []},
         "reason": reason,
-        "retryable": status == "failed" and not progress.get("rows"),
+        "retryable": status == "failed"
+        and (
+            not progress.get("rows")
+            or bool(progress.get("pending_params"))
+            and all(row.get("status") == ExecutionStatus.SUCCESS for row in progress["rows"])
+        ),
     }
     active.status = status
     active.save(update_fields=["status", "detail", "updated_at"])
     execution.status, execution.detail = status, active.detail
+    row_count = len(progress.get("rows", []))
+    if status != "awaiting_job" or row_count != previous_row_count:
+        log = logger.warning if status == "failed" else logger.info
+        batch_size = progress.get("batch_size")
+        batch_index = (row_count - 1) // batch_size + 1 if row_count and type(batch_size) is int and batch_size > 0 else "-"
+        args = (
+            ticket.pk,
+            active.pk,
+            safe_log_value(active.detail.get("node_id", "-")),
+            safe_log_value(active.detail.get("process_id", "-")),
+            status,
+            row_count,
+            progress.get("total", "-"),
+            batch_index,
+            "dispatch_or_poll" if status == "failed" else "-",
+            error_type,
+        )
+        transaction.on_commit(
+            lambda: log(
+                "event=itsm_job_template_transition ticket_id=%s execution_id=%s node_id=%s process_id=%s "
+                "from_state=running to_state=%s row_count=%s total=%s batch_index=%s failed_stage=%s error_type=%s",
+                *args,
+            )
+        )

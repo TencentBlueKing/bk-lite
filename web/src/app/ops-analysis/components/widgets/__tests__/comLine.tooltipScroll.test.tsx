@@ -1,3 +1,4 @@
+import { resolveScrollableTooltipMaxHeight } from '@/components/echarts-tooltip-card';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -101,7 +102,8 @@ describe('ComLine multi-series tooltip', () => {
       { contentSize: [220, 420], viewSize: [480, 260] },
     );
 
-    expect(tooltipEl.style.maxHeight).toBe('156px');
+    expect(tooltipEl.style.maxHeight).toBe(`${resolveScrollableTooltipMaxHeight(260 - 10 - 24, 260)}px`);
+    expect(Number.parseFloat(tooltipEl.style.maxHeight)).toBe(156);
     expect(tooltipEl.style.overflowY).toBe('auto');
   });
 
@@ -155,6 +157,7 @@ describe('ComLine multi-series tooltip', () => {
     expect(first?.series?.[0]).toMatchObject({
       type: 'line',
       smooth: 0.36,
+      triggerEvent: 'line',
     });
     expect(first?.series?.[0]?.areaStyle).toBeTruthy();
     expect(chartSpy.notMerge).toBe(false);

@@ -1,6 +1,7 @@
 'use client';
 
 import { DownloadOutlined, PaperClipOutlined } from '@ant-design/icons';
+import { showItsmError, ItsmInputError } from '@/app/itsm/components/error-feedback';
 import { Alert, App, AutoComplete, Button, Input, Popconfirm, Select, Tag, Upload } from 'antd';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -161,7 +162,7 @@ export default function KnowledgePage() {
       setSavedForm(JSON.stringify(articleFormValue(next)));
       setDrawer(next);
     } catch (reason) {
-      if (!controller.signal.aborted) message.error(reason instanceof Error ? reason.message : t('itsm.knowledge.readFailed'));
+      if (!controller.signal.aborted) showItsmError(reason, t('itsm.knowledge.readFailed'), message.error);
     } finally {
       if (!controller.signal.aborted) setOpening(false);
     }
@@ -170,7 +171,7 @@ export default function KnowledgePage() {
   async function saveArticle() {
     if (!drawer || drawer.mode === 'read') return;
     const title = drawer.title.trim();
-    if (!title) throw new Error(t('itsm.knowledge.titleRequired'));
+    if (!title) throw new ItsmInputError(t('itsm.knowledge.titleRequired'));
     const payload = {
       title, content: drawer.content, category: drawer.category.trim(), content_format: drawer.format,
       ...(drawer.canLink ? { ticket_ids: drawer.tickets.map(ticket => ticket.id) } : {}),
@@ -202,9 +203,11 @@ export default function KnowledgePage() {
             attachments: [...current.attachments, saved],
             pendingFiles: current.pendingFiles.filter(file => file.key !== pendingFile.key),
           });
-        } catch (reason) {
-          const detail = reason instanceof Error ? reason.message : t('itsm.common.tryAgain');
-          throw new Error(t('itsm.knowledge.uploadFailedAfterSave', undefined, { name: pendingFile.file.name, detail }));
+        } catch {
+          throw new ItsmInputError(t('itsm.knowledge.uploadFailedAfterSave', undefined, {
+            name: pendingFile.file.name,
+            detail: t('itsm.knowledge.attachmentFailed'),
+          }));
         }
       }
       setDrawer(null);
@@ -228,7 +231,7 @@ export default function KnowledgePage() {
         message.success(t('itsm.knowledge.attachmentDeleted'));
       }
     } catch (reason) {
-      message.error(reason instanceof Error ? reason.message : t('itsm.knowledge.attachmentFailed'));
+      showItsmError(reason, t('itsm.knowledge.attachmentFailed'), message.error);
     } finally {
       setAttachmentPending(null);
     }
@@ -244,7 +247,7 @@ export default function KnowledgePage() {
       message.success(status === 'published' ? t('itsm.knowledge.articlePublished') : status === 'draft' ? t('itsm.knowledge.articleWithdrawn') : t('itsm.knowledge.articleRemoved'));
       reload();
     } catch (reason) {
-      message.error(reason instanceof Error ? reason.message : t('itsm.knowledge.operationFailed'));
+      showItsmError(reason, t('itsm.knowledge.operationFailed'), message.error);
     } finally {
       setPending(null);
     }

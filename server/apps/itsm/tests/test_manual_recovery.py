@@ -1,3 +1,4 @@
+import logging
 from unittest.mock import Mock
 
 import pytest
@@ -90,6 +91,34 @@ def test_unknown_response_blocks_competing_action_and_unauthorized_recovery(samp
     assert operation_recovery(request("post", username="owner", domain=ticket.domain), ticket.pk).status_code == 403
     assert not TicketLog.objects.filter(ticket=ticket, action="approve").exists()
     client.complete_task.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_manual_reconcile_failure_logs_operation_without_opinion(sample, caplog, django_capture_on_commit_callbacks):
+    from apps.itsm.services.ticket.manual_recovery import reconcile_manual_operations
+
+    ticket, task = sample
+    version = ticket.workflow_version
+    version.design["nodes"][1]["fallback"] = "handler"
+    version.save(update_fields=["design"])
+    task.flowable_task_id = "engine-task"
+    task.save(update_fields=["flowable_task_id"])
+    ticket.process_instance_id = "process"
+    ticket.save(update_fields=["process_instance_id"])
+    client = Mock()
+    client.complete_task.side_effect = FlowableError(0, "private-secret")
+    with django_capture_on_commit_callbacks(execute=True), pytest.raises(FlowableError):
+        TicketService(client).operate(ticket, task, "approve", {"opinion": "never-log-opinion"}, "handler")
+    operation = ticket.manual_operations.get()
+    client.confirmed_manual_action.side_effect = FlowableError(503, "private-secret")
+    with caplog.at_level(logging.WARNING, logger="itsm"):
+        assert reconcile_manual_operations(client) == 0
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        f"event=itsm_manual_reconcile_failed ticket_id={ticket.pk} operation_id={operation.pk}" in message and "error_type=FlowableError" in message
+        for message in messages
+    )
+    assert all("private-secret" not in message and "never-log-opinion" not in message for message in messages)
 
 
 def test_connect_timeout_is_safe_to_retry_but_read_timeout_is_ambiguous():

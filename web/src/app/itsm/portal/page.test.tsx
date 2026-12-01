@@ -48,7 +48,7 @@ it('编辑布局取消不会保存，发布提交新标题', async () => {
 it('加载失败显示重试，不保存空配置', async () => {
   api.portalLayout.mockRejectedValueOnce(new Error('配置读取失败'));
   render(<App><PortalPage /></App>);
-  await screen.findByText('配置读取失败');
+  await screen.findByText('加载失败');
   fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
   await screen.findByText('团队服务台');
   expect(api.savePortalLayout).not.toHaveBeenCalled();
@@ -86,8 +86,8 @@ it('工作台展示真实工单、公告与趋势，移除目录后仍能搜索�
   expect((await screen.findByRole('link', { name: /我的审批/ })).getAttribute('href')).toBe('/itsm/tickets/3');
   expect(screen.getByLabelText('工单统计').parentElement?.className).toContain('lg:col-span-6');
   expect(screen.getByRole('link', { name: /完成的申请/ }).getAttribute('href')).toBe('/itsm/tickets/4');
-  expect(screen.getAllByText('已完成').some(node => node.style.color === '#16A36A')).toBe(true);
-  expect(screen.getByText('未完成').style.color).toBe('#64748B');
+  expect(screen.getAllByText('已完成').some(node => node.closest('[data-tone="success"]'))).toBe(true);
+  expect(screen.getByText('未完成').closest('[data-tone="neutral"]')).toBeTruthy();
   expect(screen.getByRole('img', { name: '近十四天新建与完成工单趋势' })).toBeTruthy();
   fireEvent.click(screen.getByText('维护公告'));
   expect(screen.getByText('请提前保存工作')).toBeTruthy();

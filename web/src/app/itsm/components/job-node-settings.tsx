@@ -6,6 +6,7 @@ import { useItsmApi, type WorkflowJobOptions } from '../api/useItsmApi';
 import type { FormFieldSchema } from '../types';
 import { subformColumns } from './subform-columns';
 import { jobBindings, jobFormFields, jobMode, type Binding, type BindingSource, type Option } from './job-node-config';
+import { getItsmInlineError, useItsmErrorText } from './error-feedback';
 
 const tableTypes = new Set(['table', 'nestedTable', 'task', 'cab']);
 const collectionTypes = new Set([...tableTypes, 'checkbox', 'multiselect', 'user', 'group', 'attachment', 'multiUser',
@@ -23,6 +24,8 @@ export function JobNodeSettings({ config, fields, outputs = [], onChange }: {
   outputs?: Option[];
   onChange: (config: Record<string, unknown>) => void;
 }) {
+  const t = useItsmErrorText();
+  const loadFailed = t('itsm.design.jobOptionsLoadFailed', '无法加载作业和执行目标');
   const { ready, listJobOptions } = useItsmApi();
   const [options, setOptions] = useState<WorkflowJobOptions>();
   const [error, setError] = useState('');
@@ -33,10 +36,10 @@ export function JobNodeSettings({ config, fields, outputs = [], onChange }: {
     listJobOptions().then(result => {
       if (active) setOptions(result);
     }).catch(reason => {
-      if (active) setError(reason instanceof Error ? reason.message : '无法加载作业和执行目标');
+      if (active) setError(getItsmInlineError(reason, loadFailed) || '');
     });
     return () => { active = false; };
-  }, [ready, listJobOptions, attempt]);
+  }, [ready, listJobOptions, attempt, loadFailed]);
 
   const form = jobFormFields(fields);
   const fieldOptions = form.filter(field => !collectionTypes.has(field.type)).map(({ key, label }) => ({ value: key, label }));

@@ -7,7 +7,10 @@ import TicketDetailPage from './ticket-detail-page';
 const api = vi.hoisted(() => ({ ready: true, getTicket: vi.fn(), recoverStart: vi.fn(), recoverOperation: vi.fn(), operateTicket: vi.fn() }));
 vi.mock('next/navigation', () => ({ useParams: () => ({ id: '9' }), useRouter: () => ({}) }));
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => api }));
-vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('@/utils/i18n', () => {
+  const t = (key: string) => key === 'itsm.ticket.unavailable' ? '工单不存在或当前账号没有访问权限' : key;
+  return { useTranslation: () => ({ t }) };
+});
 vi.mock('../settings/runtime-settings', () => ({ useItsmRuntimeSettings: () => ({ settings: {} }) }));
 vi.mock('./ticket-social', () => ({ TicketHeaderSocial: () => null, TicketRelations: () => null }));
 vi.mock('./ticket-collaboration', () => ({ TicketCollaboration: () => null, formatTicketTime: () => '' }));

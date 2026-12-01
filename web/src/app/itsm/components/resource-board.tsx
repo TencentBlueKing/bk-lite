@@ -1,6 +1,7 @@
 'use client';
 
 import { ItsmListEntry } from '@/app/itsm/components/list-entry';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 
 import { ItsmRowActions, ItsmListToolbar, ItsmCreateButton } from '@/app/itsm/components/list-controls';
 
@@ -66,7 +67,7 @@ export function ResourceBoard({ title, kind, fields, actions = [], createLabel =
     if (!api.ready) {
       return;
     }
-    void load().catch((error: unknown) => message.error(error instanceof Error ? error.message : '加载失败'));
+    void load().catch((error: unknown) => showItsmError(error, '加载失败', message.error));
   }, [api.ready, load]);
 
   const readDraft = () => {
@@ -97,7 +98,7 @@ export function ResourceBoard({ title, kind, fields, actions = [], createLabel =
       message.success(editingId == null ? '已新建' : '已保存');
       await load();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '保存失败');
+      showItsmError(error, '保存失败', message.error);
     } finally {
       setSaving(false);
     }
@@ -145,7 +146,7 @@ export function ResourceBoard({ title, kind, fields, actions = [], createLabel =
                   void api.updateResource(kind, Number(item.id), { is_enabled: !item.is_enabled }).then(() => {
                     message.success(item.is_enabled ? '已停用' : '已启用');
                     return load();
-                  }).catch((error: unknown) => message.error(error instanceof Error ? error.message : '操作失败'));
+                  }).catch((error: unknown) => showItsmError(error, '操作失败', message.error));
                 }}] : []),
                 ...(actions.includes('delete') ? [{key: 'action-2', label: "删除", kind: 'delete' as const, danger: true, confirm: {title: "确定删除？", content: undefined }, onClick: () => {
                   void api.deleteResource(kind, Number(item.id)).then(() => {
@@ -155,7 +156,7 @@ export function ResourceBoard({ title, kind, fields, actions = [], createLabel =
                     }
                     message.success('已删除');
                     return load();
-                  }).catch((error: unknown) => message.error(error instanceof Error ? error.message : '删除失败'));
+                  }).catch((error: unknown) => showItsmError(error, '删除失败', message.error));
                 }}] : [])]} />,
             }] : []),
           ]}

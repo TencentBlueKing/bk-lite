@@ -1,3 +1,4 @@
+import logging
 from unittest.mock import Mock, patch
 
 import pytest
@@ -85,6 +86,60 @@ def test_unknown_external_failure_is_not_replayed(workflow):
         assert tickets.retry_auto_node(request("post", username="owner", permissions=allowed), ticket.id, execution.id).status_code == 409
         assert not external_jobs.process_job(Mock(), job)
         execute.assert_called_once()
+
+
+def test_unknown_external_failure_logs_ticket_and_execution_without_payload(workflow, caplog):
+    version = workflow.current_version
+    version.design["nodes"][0]["auto"] = {"kind": "http"}
+    version.save()
+    ticket = Ticket.objects.create(
+        sn="TRACE-UNKNOWN",
+        title="不确定",
+        domain=workflow.domain,
+        workflow=workflow,
+        workflow_version=version,
+        process_instance_id="process-1",
+        form_data={"password": "never-log-this"},
+    )
+    job = {"id": "job-1", "processInstanceId": "process-1", "elementId": "auto"}
+    with caplog.at_level(logging.INFO, logger="itsm"), patch.object(
+        external_jobs, "run_auto_action", return_value=("failed", {"error_type": "ReadTimeout"})
+    ):
+        assert not external_jobs.process_job(Mock(), job)
+    execution = ticket.auto_executions.get()
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        f"event=itsm_auto_execution_transition ticket_id={ticket.pk} execution_id={execution.pk}" in message
+        and "from_state=running to_state=unknown" in message
+        and "node_id=auto" in message
+        and "job_id=job-1" in message
+        for message in messages
+    )
+    assert all("never-log-this" not in message for message in messages)
+
+
+def test_unexpected_worker_error_logs_correlated_ids_and_propagates(workflow, caplog):
+    ticket = Ticket.objects.create(
+        sn="TRACE-UNEXPECTED",
+        title="异常",
+        domain=workflow.domain,
+        workflow=workflow,
+        workflow_version=workflow.current_version,
+        process_instance_id="process-2",
+    )
+    job = {"id": "job-2", "processInstanceId": "process-2", "elementId": "auto"}
+    with caplog.at_level(logging.ERROR, logger="itsm"), patch.object(external_jobs, "_execute", side_effect=RuntimeError("private-secret")):
+        with pytest.raises(RuntimeError, match="private-secret"):
+            external_jobs.process_job(Mock(), job)
+    execution = ticket.auto_executions.get()
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        f"event=itsm_auto_worker_failed ticket_id={ticket.pk} execution_id={execution.pk}" in message
+        and "job_id=job-2" in message
+        and "error_type=RuntimeError" in message
+        for message in messages
+    )
+    assert all("private-secret" not in message for message in messages)
 
 
 @pytest.mark.parametrize("outcome", ["executed", "not_executed"])

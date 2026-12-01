@@ -1,6 +1,7 @@
 'use client';
 
 import { App, Button, Empty, Input, Modal, Popconfirm, Tabs, Tag, Upload, type TabsProps } from 'antd';
+import { showItsmError, useItsmErrorText } from '@/app/itsm/components/error-feedback';
 import { PaperClipOutlined, PictureOutlined, DownloadOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useItsmApi } from '../api/useItsmApi';
@@ -9,6 +10,7 @@ import type { TicketAttachmentItem, TicketCommentItem } from '../types';
 export const formatTicketTime = (value?: string) => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—';
 
 export function TicketCollaboration({ ticketId, extraTabs = [], historyFirst = false }: { ticketId: number; extraTabs?: TabsProps['items']; historyFirst?: boolean }) {
+  const t = useItsmErrorText();
   const api = useItsmApi();
   const { message } = App.useApp();
   const [notes, setNotes] = useState<TicketCommentItem[]>([]);
@@ -20,7 +22,7 @@ export function TicketCollaboration({ ticketId, extraTabs = [], historyFirst = f
   const [publishing, setPublishing] = useState(false);
   const [preview, setPreview] = useState<{ name: string; url: string }>();
   const inFlight = useRef(0);
-  const failed = useCallback((error: unknown) => { message.error(error instanceof Error ? error.message : '操作失败，请重试'); }, [message]);
+  const failed = useCallback((error: unknown) => { showItsmError(error, t('itsm.common.operationFailed', '操作失败，请重试'), message.error); }, [message, t]);
   const refresh = useCallback(async () => {
     const [comments, attachments] = await Promise.all([
       api.listComments(ticketId) as Promise<{ items: TicketCommentItem[] }>,

@@ -1,6 +1,7 @@
 'use client';
 
 import { Input, Select, message } from 'antd';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 import { ItsmModal as OperateModal } from '@/app/itsm/components/interaction-surfaces';
 import ItsmListTable from '../../components/itsm-list-table';
 import { ItsmListToolbar, ItsmCreateButton } from '../../components/list-controls';
@@ -47,7 +48,7 @@ export default function ViewTemplatesPage() {
     if (!api.ready) {
       return;
     }
-    void load().catch((error: unknown) => message.error(error instanceof Error ? error.message : '加载失败'));
+    void load().catch((error: unknown) => showItsmError(error, '加载失败', message.error));
   }, [api.ready, load]);
 
   const save = async () => {
@@ -56,7 +57,7 @@ export default function ViewTemplatesPage() {
     try {
       await api.createViewTemplate({ form_id: formId, name: name.trim(), layout: { fields: fields.split(',').map(item => item.trim()).filter(Boolean) }, match_rules: matchStatus.trim() ? {status: matchStatus.trim()} : {} });
       setOpen(false); setName(''); await load();
-    } catch (error) { message.error(error instanceof Error ? error.message : '保存失败'); }
+    } catch (error) { showItsmError(error, '保存失败', message.error); }
     finally { setSaving(false); }
   };
   return <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">

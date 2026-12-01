@@ -33,7 +33,7 @@ it('表格及独立单选按首次目录结果初始化，无需打开下拉框'
   await waitFor(()=>expect(submit).toHaveBeenCalledWith(expect.objectContaining({
     network:'net-a', machines:[{size:0,network:'net-a',_field_receipts:{network:['proof']}},{size:20,network:'net-b',_field_receipts:{network:['proof']}}]
   })));
-  expect(fetchField).toHaveBeenCalledTimes(3);
+  expect(fetchField).toHaveBeenCalledTimes(2);
 });
 
 it('子表单的值、选项与回执按同行依赖独立，迟到的旧请求不会回写', async () => {
