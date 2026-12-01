@@ -2,11 +2,24 @@
 
 import React from 'react';
 import { Button, Input } from 'antd';
+import { DeleteOutlined, HolderOutlined } from '@ant-design/icons';
 import {
-  ArrowDownOutlined,
-  ArrowUpOutlined,
-  DeleteOutlined,
-} from '@ant-design/icons';
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 
 import { FilterTokenInput } from '@/app/ops-analysis/components/filterTokenInput';
 import { editorPromqlRows, type PromqlRow } from '@/app/ops-analysis/utils/promqlRows';
@@ -25,6 +38,98 @@ interface PromqlQueryInputProps {
   disabled?: boolean;
 }
 
+const rowId = (index: number) => String(index);
+
+const PromqlQueryRow: React.FC<{
+  id: string;
+  row: PromqlRow;
+  index: number;
+  multiple: boolean;
+  disabled: boolean;
+  fieldId?: string;
+  legendLabel: string;
+  dragLabel: string;
+  deleteLabel: string;
+  onLegendChange: (legend: string) => void;
+  onQueryChange: (query: string) => void;
+  onDelete: () => void;
+  t: PromqlTranslate;
+}> = ({
+  id,
+  row,
+  index,
+  multiple,
+  disabled,
+  fieldId,
+  legendLabel,
+  dragLabel,
+  deleteLabel,
+  onLegendChange,
+  onQueryChange,
+  onDelete,
+  t,
+}) => {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id,
+    disabled: disabled || !multiple,
+  });
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      className={`flex items-center gap-2 ${isDragging ? 'relative z-10 bg-(--color-fill-1)' : ''}`}
+    >
+      {multiple ? (
+        <button
+          type="button"
+          className="flex h-8 w-5 shrink-0 cursor-grab items-center justify-center border-0 bg-transparent p-0 text-(--color-text-3)"
+          disabled={disabled}
+          {...attributes}
+          {...listeners}
+          aria-label={dragLabel}
+        >
+          <HolderOutlined />
+        </button>
+      ) : null}
+      <Input
+        value={row.legend ?? ''}
+        disabled={disabled}
+        placeholder={legendLabel}
+        aria-label={legendLabel}
+        className="!w-32 shrink-0"
+        onChange={(event) => onLegendChange(event.target.value)}
+      />
+      <div className="min-w-0 flex-1">
+        <FilterTokenInput
+          t={t}
+          id={index === 0 ? fieldId : undefined}
+          multiline
+          rows={2}
+          value={row.query ?? ''}
+          onChange={onQueryChange}
+          placeholder={t('common.inputTip', '请输入')}
+          hint=""
+          className="w-full resize-y"
+          disabled={disabled}
+        />
+      </div>
+      {multiple ? (
+        <Button
+          type="text"
+          htmlType="button"
+          size="small"
+          className="!h-8 !w-7 shrink-0 !px-0 text-(--color-text-3)"
+          icon={<DeleteOutlined />}
+          aria-label={deleteLabel}
+          disabled={disabled}
+          onClick={onDelete}
+        />
+      ) : null}
+    </div>
+  );
+};
+
 export const PromqlQueryInput: React.FC<PromqlQueryInputProps> = ({
   t,
   value,
@@ -34,8 +139,11 @@ export const PromqlQueryInput: React.FC<PromqlQueryInputProps> = ({
 }) => {
   const rows = editorPromqlRows(value);
   const multiple = rows.length >= 2;
-  const queryPlaceholder = t('dashboard.filterTokenHint', '输入 $ 引用全局筛选变量');
   const legendLabel = t('dashboard.promqlLegend', '图例');
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   const writeRows = (next: PromqlRow[]) => {
     const kept = next.length ? next : [{ legend: '', query: '' }];
@@ -52,79 +160,43 @@ export const PromqlQueryInput: React.FC<PromqlQueryInputProps> = ({
     )));
   };
 
-  const moveRow = (index: number, offset: number) => {
-    const target = index + offset;
-    if (target < 0 || target >= rows.length) {
+  const onDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) {
       return;
     }
-    const next = [...rows];
-    const [row] = next.splice(index, 1);
-    next.splice(target, 0, row);
-    writeRows(next);
+    const from = rows.findIndex((_, index) => rowId(index) === String(active.id));
+    const to = rows.findIndex((_, index) => rowId(index) === String(over.id));
+    if (from < 0 || to < 0) {
+      return;
+    }
+    writeRows(arrayMove(rows, from, to));
   };
 
   return (
-    <div className="flex flex-col gap-2">
-      {rows.map((row, index) => (
-        <div key={index} className="flex items-center gap-2">
-          <Input
-            value={row.legend ?? ''}
-            disabled={disabled}
-            placeholder={legendLabel}
-            aria-label={legendLabel}
-            className="!w-32 shrink-0"
-            onChange={(event) => updateRow(index, { legend: event.target.value })}
-          />
-          <div className="min-w-0 flex-1">
-            <FilterTokenInput
-              t={t}
-              id={index === 0 ? id : undefined}
-              multiline
-              rows={2}
-              value={row.query ?? ''}
-              onChange={(next) => updateRow(index, { query: next })}
-              placeholder={queryPlaceholder}
-              hint=""
-              className="w-full resize-y"
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+      <SortableContext items={rows.map((_, index) => rowId(index))} strategy={verticalListSortingStrategy}>
+        <div className="flex flex-col gap-2">
+          {rows.map((row, index) => (
+            <PromqlQueryRow
+              key={rowId(index)}
+              id={rowId(index)}
+              row={row}
+              index={index}
+              multiple={multiple}
               disabled={disabled}
+              fieldId={id}
+              legendLabel={legendLabel}
+              dragLabel={t('dashboard.promqlDrag', '拖拽排序')}
+              deleteLabel={t('common.delete', '删除')}
+              t={t}
+              onLegendChange={(legend) => updateRow(index, { legend })}
+              onQueryChange={(query) => updateRow(index, { query })}
+              onDelete={() => writeRows(rows.filter((_, rowIndex) => rowIndex !== index))}
             />
-          </div>
-          {multiple ? (
-            <div className="flex shrink-0 items-center">
-              <Button
-                type="text"
-                htmlType="button"
-                size="small"
-                className="!h-8 !w-7 !px-0 text-(--color-text-3)"
-                icon={<ArrowUpOutlined />}
-                aria-label={t('dashboard.promqlMoveUp', '上移')}
-                disabled={disabled || index === 0}
-                onClick={() => moveRow(index, -1)}
-              />
-              <Button
-                type="text"
-                htmlType="button"
-                size="small"
-                className="!h-8 !w-7 !px-0 text-(--color-text-3)"
-                icon={<ArrowDownOutlined />}
-                aria-label={t('dashboard.promqlMoveDown', '下移')}
-                disabled={disabled || index === rows.length - 1}
-                onClick={() => moveRow(index, 1)}
-              />
-              <Button
-                type="text"
-                htmlType="button"
-                size="small"
-                className="!h-8 !w-7 !px-0 text-(--color-text-3)"
-                icon={<DeleteOutlined />}
-                aria-label={t('common.delete', '删除')}
-                disabled={disabled}
-                onClick={() => writeRows(rows.filter((_, rowIndex) => rowIndex !== index))}
-              />
-            </div>
-          ) : null}
+          ))}
         </div>
-      ))}
-    </div>
+      </SortableContext>
+    </DndContext>
   );
 };

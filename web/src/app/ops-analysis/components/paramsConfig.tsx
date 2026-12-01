@@ -409,6 +409,13 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
         const variableValue = isDataVariableRef(formParams?.[param.name]);
         const isPromqlQuery = isPrometheusQueryParam(param, selectedDataSource?.source_type)
           && !variableValue;
+        const promqlHelp = isPromqlQuery
+          ? t(
+            'dashboard.promqlHelp',
+            "用 $name$ 引用已声明参数或全局筛选。\n图例用 '{{标签名}}' 显示该序列的标签，例如 '{{instance}}'。",
+          )
+          : '';
+        const helpText = [promqlHelp, param.desc].filter(Boolean).join('\n');
         const showInputConfigButton =
           !isPromqlQuery &&
           onEditInputConfig &&
@@ -431,9 +438,14 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
                   >
                     {labelText}
                   </span>
-                  {param.desc ? (
-                    <Tooltip title={param.desc}>
-                      <QuestionCircleOutlined className="shrink-0 cursor-help text-sm text-(--color-text-3)" />
+                  {helpText ? (
+                    <Tooltip title={<span className="whitespace-pre-line">{helpText}</span>}>
+                      <QuestionCircleOutlined
+                        aria-label={isPromqlQuery
+                          ? t('dashboard.promqlHelpLabel', 'PromQL 说明')
+                          : param.desc}
+                        className="shrink-0 cursor-help text-sm text-(--color-text-3)"
+                      />
                     </Tooltip>
                   ) : null}
                 </span>
