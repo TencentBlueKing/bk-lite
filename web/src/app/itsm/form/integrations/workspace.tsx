@@ -15,19 +15,16 @@ import CustomTable from '../../components/itsm-list-table';
 import { JobCatalog } from './job-catalog';
 import { FieldRow } from '../../components/field-row';
 import { useItsmApi } from '../../api/useItsmApi';
-import { useTranslation } from '@/utils/i18n';
 import OpenApiDocsDetail from '@/app/system-manager/(pages)/settings/openapi-docs/OpenApiDocsDetail';
 import { flattenOpenApiCatalog, generateSamplePayload } from '@/app/system-manager/utils/openapiDocs';
 import type { OpenAPIDocsCatalog } from '@/app/system-manager/api/settings';
 import { parseInputs, PYTHON_EXAMPLE, readPythonFile, type IntegrationItem, type IntegrationKind, type IntegrationResult } from './helpers';
 
 type IntegrationTab = IntegrationKind | 'job';
-interface ActionReference { source: 'workflow' | 'form'; owner_id: number; owner_name: string; version_no: number; published: boolean; location: string; binding: string; can_open: boolean }
 
 const statuses: Record<string, string> = { running: '执行中', pending: '待投递', failed: '失败', unknown: '待核对', done: '成功', superseded: '已被新状态替代' };
 
 export default function IntegrationWorkspace({ integrationId, mode = "configure" }: { integrationId?: string; mode?: string }) {
-  const { t } = useTranslation();
   const router = useRouter();
   const [baseline,setBaseline]=useState('');
   const [pageError,setPageError]=useState('');
@@ -42,7 +39,6 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
   const [permissions, setPermissions] = useState({ can_add: false, can_edit: false });
   const [draft, setDraft] = useState<IntegrationItem>();
   const [selected, setSelected] = useState<IntegrationItem>();
-  const [references, setReferences] = useState<{ items: ActionReference[]; count: number; hidden_count: number }>();
   const [savedUrl, setSavedUrl] = useState<string>();
   const [historyQuery, setHistoryQuery] = useState<Record<string, string>>({});
   const historyRequest = useRef(0);
@@ -86,7 +82,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
   }, [api.listIntegrations]);
   useEffect(() => { if (api.ready) void load().catch(notifyError); }, [api.ready, load, notifyError]);
   useEffect(() => {
-    if (!api.ready || mode !== 'configure' || draft?.kind !== 'api') return;
+    if (!api.ready || mode === 'records' || draft?.kind !== 'api') return;
     let live = true;
     void api.integrationCatalog().then(value => { if (live) setCatalog(value as OpenAPIDocsCatalog); }).catch(error => { if (live) notifyError(error); });
     return () => { live = false; };
@@ -107,7 +103,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
   useEffect(()=>{
     if (!api.ready || !integrationId) return;
     let live=true;
-    setDraft(undefined);setSelected(undefined);setReferences(undefined);setPageError('');setHistoryQuery({});setHistoryLoading(false);
+    setDraft(undefined);setSelected(undefined);setPageError('');setHistoryQuery({});setHistoryLoading(false);
     if (integrationId.startsWith('new-')) {
       const newKind=integrationId.slice(4) as IntegrationKind;
       if (!['api','python','todo'].includes(newKind)) {setPageError('未知集成类型');return;}
@@ -117,11 +113,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
       void api.getIntegration(Number(integrationId)).then(async value=>{
         if (!live) return;
         const detail=value as IntegrationItem;
-        if (mode==='references') {
-          setSelected(detail);
-          const result = await api.integrationReferences(detail.id) as { items: ActionReference[]; count: number; hidden_count: number };
-          if (live) setReferences(result);
-        } else if (mode==='records') {
+        if (mode==='records') {
           setSelected(detail);setResult(undefined);
           const catalog=detail.kind === 'api' && detail.config.transport !== 'external' ? await api.integrationCatalog() as OpenAPIDocsCatalog : { services: [] };
           if(!live)return;
@@ -133,7 +125,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
       }).catch(error=>{if(live)setPageError(error instanceof Error?error.message:'加载失败');});
     }
     return ()=>{live=false;historyRequest.current++;};
-  },[api.ready,integrationId,mode,api.getIntegration,api.integrationCatalog,api.integrationReferences]);
+  },[api.ready,integrationId,mode,api.getIntegration,api.integrationCatalog]);
   const test = async () => {
     if (!selected) return;
     setBusy(true); setResult(undefined);
@@ -158,7 +150,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
 
   return <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
     {contextHolder}
-    {!integrationId && <><div className="mb-4"><h1 className="text-lg font-semibold">{t('itsm.integration.catalogTitle')}</h1><p className="mt-1 text-sm text-[var(--color-text-3)]">{t('itsm.integration.catalogHint')}</p></div><ItsmListToolbar leading={<ItsmListTabs activeKey={kind} onChange={value => {setKind(value as IntegrationTab);sessionStorage.setItem('itsm:integration:kind',value);}} items={[
+    {!integrationId && <><ItsmListToolbar leading={<ItsmListTabs activeKey={kind} onChange={value => {setKind(value as IntegrationTab);sessionStorage.setItem('itsm:integration:kind',value);}} items={[
       { key: 'api', label: <Space><ApiOutlined />API 集成</Space> },
       { key: 'python', label: <Space><CodeOutlined />Python 脚本</Space> },
       { key: 'job', label: <Space><ClusterOutlined aria-hidden="true" />作业平台</Space> },
@@ -174,18 +166,13 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
       { title: '状态', key: 'enabled', render: (_: unknown, item: IntegrationItem) => <Tag color={item.is_enabled ? 'green' : 'default'}>{item.is_enabled ? '启用' : '停用'}</Tag> },
       { title: '维护人', dataIndex: 'updated_by', key: 'owner' },
       { fixed: 'right' as const, width: 120, title: '操作', key: 'actions', render: (_: unknown, item: IntegrationItem) => <ItsmRowActions items={[{key: 'action-0', label: permissions.can_edit ? '配置' : '查看', kind: 'configure' as const, onClick: () => router.push(`/itsm/form/integrations/${item.id}/configure`)},
-        {key: 'action-2', label: t('itsm.integration.references'), kind: 'reference' as const, onClick: () => router.push(`/itsm/form/integrations/${item.id}/references`)},
         {key: 'action-1', label: permissions.can_edit ? '调试 / 记录' : '记录', kind: 'history' as const, onClick: () => router.push(`/itsm/form/integrations/${item.id}/records`)}]} /> },
     ]} />}
     </>}
     {integrationId && <>
       <div className="sticky top-0 z-10 mb-4 flex items-center justify-between border-b border-[var(--color-border)] bg-[var(--color-bg)] pb-3">
         <div className="flex items-center gap-3"><ItsmBackButton label="返回集成列表" disabled={busy} onClick={()=>leave(()=>router.push('/itsm/form/integrations'))} /><span className="text-base font-semibold">{draft?.name || selected?.name || (integrationId.startsWith('new-')?'新建集成':'集成配置')}</span></div>
-        <Space>{!integrationId.startsWith('new-') && <>
-          {mode !== 'configure' && <Button disabled={busy} onClick={()=>router.push(`/itsm/form/integrations/${integrationId}/configure`)}>配置</Button>}
-          {mode !== 'records' && <Button disabled={busy} onClick={()=>leave(()=>router.push(`/itsm/form/integrations/${integrationId}/records`))}>调试与记录</Button>}
-          {mode !== 'references' && <Button disabled={busy} onClick={()=>leave(()=>router.push(`/itsm/form/integrations/${integrationId}/references`))}>{t('itsm.integration.references')}</Button>}
-        </>}
+        <Space>{!integrationId.startsWith('new-') && <Button disabled={busy} onClick={()=>leave(()=>router.push(`/itsm/form/integrations/${integrationId}/${mode==='records'?'configure':'records'}`))}>{mode==='records'?'配置':'调试与记录'}</Button>}
         {draft && <Button type="primary" loading={busy} disabled={draft.id ? !permissions.can_edit : !permissions.can_add} onClick={()=>void save()}>保存</Button>}</Space>
       </div>
       {pageError && <Alert type="error" message={pageError} />}
@@ -229,20 +216,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
         </>}
       </div>}
     </section>
-    {mode === 'references' && selected && !references && !pageError && <div className="flex min-h-48 items-center justify-center"><Spin tip={t('itsm.integration.references')}><div className="h-16 w-40" /></Spin></div>}
-    {mode === 'references' && selected && references && <section aria-label={t('itsm.integration.referencesTitle')} className="mx-auto max-w-6xl">
-      <Alert type="info" showIcon className="mb-4" message={t('itsm.integration.referencesCount', undefined, { count: references?.count ?? 0 })}
-        description={t('itsm.integration.referencesHint')} />
-      {references?.hidden_count ? <Alert type="warning" showIcon className="mb-4" message={t('itsm.integration.hiddenReferences', undefined, { count: references.hidden_count })} /> : null}
-      <CustomTable rowKey={row => `${row.source}-${row.owner_id}-${row.version_no}-${row.binding}-${row.location}`} dataSource={references?.items || []} columns={[
-        { title: t('itsm.integration.type'), key: 'source', render: (_: unknown, row: ActionReference) => t(`itsm.integration.${row.source}`) },
-        { title: t('itsm.integration.name'), key: 'name', render: (_: unknown, row: ActionReference) => <ItsmListEntry allowed={row.can_open} href={row.source === 'workflow' ? `/itsm/workflow/designer/${row.owner_id}` : `/itsm/form/designer/${row.owner_id}`}>{row.owner_name}</ItsmListEntry> },
-        { title: t('itsm.integration.version'), key: 'version', render: (_: unknown, row: ActionReference) => t('itsm.integration.versionValue', undefined, { version: row.version_no, status: t(`itsm.integration.${row.published ? 'published' : 'draft'}`) }) },
-        { title: t('itsm.integration.location'), dataIndex: 'location', key: 'location' },
-        { title: t('itsm.integration.purpose'), key: 'binding', render: (_: unknown, row: ActionReference) => t(`itsm.integration.${row.binding}`) },
-      ]} />
-    </section>}
-    {mode === 'records' && selected && <section aria-label="调试与记录">
+    {selected && <section aria-label="调试与记录">
       <Tabs items={[
         { key: 'debug', label: '在线调试', children: <div className="flex flex-col gap-3">
           <Input.TextArea aria-label="调试参数" value={input} onChange={event => setInput(event.target.value)} rows={9} className="font-mono" />
