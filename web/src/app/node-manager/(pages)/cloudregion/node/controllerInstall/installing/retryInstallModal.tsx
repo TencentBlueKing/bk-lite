@@ -34,12 +34,18 @@ import type {
   RetryInstallFormValues,
   RetryInstallNode
 } from './retryInstallForm';
+import type { RetryInstallParams } from '@/app/node-manager/types/controller';
 import { syncWinrmPort, type WinrmScheme } from '@/app/node-manager/utils/winrm';
 
-const RetryInstallModal = forwardRef<ModalRef, ModalSuccess>(
-  ({ onSuccess }, ref) => {
+type RetryInstallModalProps = ModalSuccess & {
+  submitRetry?: (params: RetryInstallParams) => Promise<unknown>;
+};
+
+const RetryInstallModal = forwardRef<ModalRef, RetryInstallModalProps>(
+  ({ onSuccess, submitRetry }, ref) => {
     const { t } = useTranslation();
     const { retryInstallController } = useControllerApi();
+    const submit = submitRetry ?? retryInstallController;
     const [form] = Form.useForm<RetryInstallFormValues>();
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [visible, setVisible] = useState<boolean>(false);
@@ -102,9 +108,7 @@ const RetryInstallModal = forwardRef<ModalRef, ModalSuccess>(
       }
       try {
         setConfirmLoading(true);
-        await retryInstallController(
-          buildRetryInstallParams(nodeInfo, values, privateKey)
-        );
+        await submit(buildRetryInstallParams(nodeInfo, values, privateKey));
         message.success(t('node-manager.cloudregion.node.retrySuccess'));
         handleCancel();
         onSuccess?.();
