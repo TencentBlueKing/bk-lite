@@ -4106,6 +4106,8 @@
         "mysqlCategoryReadOnly": "Read-only",
         "mysqlCategoryHost": "Host",
         "mysqlCategoryHostUnlinked": "No host",
+        "hostIdentityName": "Hostname: ",
+        "hostIdentityIp": "IP: ",
         "mysqlCategoryViewHost": "View",
         "mysqlCategoryCpu": "CPU",
         "mysqlCategoryMemory": "Memory",
