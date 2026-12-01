@@ -297,6 +297,7 @@ export default function OverviewPane({
                   reading: ''
                 }]}
                 floor={1}
+                baselineEvenAxis
                 formatReading={rateText}
                 phase={requestPhase}
                 emptyText={emptyText}

@@ -76,6 +76,7 @@ export default function ConnectionsPane({
               ]}
               floor={1}
               countAxis
+              baselineEvenAxis
               formatReading={countText}
               phase={gaugePhase}
               emptyText={emptyText}
@@ -98,6 +99,7 @@ export default function ConnectionsPane({
                 { id: 'handled', label: '处理速率', color: NGINX_LINE.handled, points: model.handledPoints, reading: '' }
               ]}
               floor={1}
+              baselineEvenAxis
               formatReading={(value) => formatPerSecond(value, '次')}
               phase={acceptPhase}
               emptyText={emptyText}
@@ -113,6 +115,7 @@ export default function ConnectionsPane({
               unit="次/秒"
               items={[{ id: 'dropped', label: '丢弃连接速率', color: NGINX_LINE.dropped, points: model.droppedPoints, reading: '' }]}
               floor={1}
+              baselineEvenAxis
               formatReading={(value) => formatPerSecond(value, '次')}
               phase={dropPhase}
               emptyText={emptyText}
