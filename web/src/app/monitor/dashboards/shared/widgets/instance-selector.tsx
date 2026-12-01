@@ -33,8 +33,9 @@ export function InstanceOptionLines({
   return (
     <HostIdentityTooltip hostname={hostname} ip={address} placement="right">
       <span
-        className="block whitespace-normal break-words py-0.5"
+        className="box-border block w-full whitespace-normal break-words px-3 py-[5px]"
         data-instance-option=""
+        data-instance-tip-anchor="row"
         data-instance-lines={hostname ? '2' : '1'}
         data-instance-address={address || undefined}
       >
@@ -109,6 +110,11 @@ export function InstanceSelector({
         optionLabelProp="label"
         popupMatchSelectWidth={wide ? false : popupWidth}
         styles={wide ? { popup: { root: { minWidth: 320 } } } : undefined}
+        classNames={wide ? {
+          popup: {
+            root: 'instance-option-tip-dropdown [&_.ant-select-item]:p-0! [&_.ant-select-item-option-content]:overflow-visible! [&_.ant-select-item-option-content]:whitespace-normal!'
+          }
+        } : undefined}
         optionRender={wide ? (option) => {
           const data = byValue.get(String(option.value ?? '')) || (option.data as InstanceSelectorOption);
           const line = lineOf(data);
