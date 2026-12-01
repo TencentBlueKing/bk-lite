@@ -101,7 +101,7 @@
           "name": "data"
         },
         {
-          "title": "集成",
+          "title": "可复用动作目录",
           "url": "/itsm/form/integrations",
           "name": "data"
         },
@@ -218,7 +218,7 @@
         {"title": "Forms", "url": "/itsm/form", "name": "form"},
         {"title": "Dictionaries", "url": "/itsm/form/dictionaries", "name": "data"},
         {"title": "Tables", "url": "/itsm/form/tables", "name": "data"},
-        {"title": "Integrations", "url": "/itsm/form/integrations", "name": "data"},
+        {"title": "Reusable action catalog", "url": "/itsm/form/integrations", "name": "data"},
         {"title": "View templates", "url": "/itsm/form/view-templates", "name": "form", "isNotMenuItem": true}
       ]
     },
