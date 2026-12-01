@@ -56,7 +56,6 @@ export function useItsmApi() {
   const integrationJobCatalog = useCallback(() => get<WorkflowJobOptions & { can_execute: boolean }>('/itsm/api/integrations/job-catalog/', { suppressErrorNotification: true }), [get]);
   const integrationCatalog = useCallback(() => get('/itsm/api/integrations/catalog/'), [get]);
   const getIntegration = useCallback((id: number, filters?: Record<string, string>) => get(`/itsm/api/integrations/${id}/${filters ? `?${new URLSearchParams(filters)}` : ''}`), [get]);
-  const integrationReferences = useCallback((id: number) => get(`/itsm/api/integrations/${id}/references/`), [get]);
   const saveIntegration = useCallback((body: Record<string, unknown>, id?: number) => id ? put(`/itsm/api/integrations/${id}/`, body) : post('/itsm/api/integrations/', body), [post, put]);
   const testIntegration = useCallback((id: number, inputs: Record<string, unknown>) => post(`/itsm/api/integrations/${id}/test/`, { inputs }), [post]);
   const retryDelivery = useCallback((id: number, delivery: number) => post(`/itsm/api/integrations/${id}/deliveries/${delivery}/retry/`), [post]);
@@ -313,7 +312,7 @@ export function useItsmApi() {
 
   return {
     ready: !isLoading,
-    fetchField, fieldCatalog, bindFieldGateway, listIntegrations, integrationJobCatalog, integrationCatalog, getIntegration, integrationReferences, saveIntegration, testIntegration, retryDelivery, reconcileDelivery,
+    fetchField, fieldCatalog, bindFieldGateway, listIntegrations, integrationJobCatalog, integrationCatalog, getIntegration, saveIntegration, testIntegration, retryDelivery, reconcileDelivery,
     searchTicketTags, centerSettings, saveTicketColumns, saveTicketGroup, deleteTicketGroup, batchTickets, batchOptions,
     listForms,
     createForm,

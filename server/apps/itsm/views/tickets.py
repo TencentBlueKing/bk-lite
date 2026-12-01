@@ -403,6 +403,17 @@ def _ticket_detail(ticket, username="", privileged=False, can_operate=True, can_
         rule for rule in (schema or {}).get("rules", []) if rule.get("type") in {"required", "visible"} and rule.get("field") in visible_keys
     ]
 
+    stages = []
+    if ticket.workflow_id:
+        for stage in ticket.workflow.stages.order_by("order", "id"):
+            node_ids = stage.node_ids or []
+            if any(node_id in pending_ids for node_id in node_ids):
+                state = "current"
+            elif node_ids and set(node_ids).issubset(done_ids):
+                state = "done"
+            else:
+                state = "waiting"
+            stages.append({"key": stage.key, "name": stage.name, "state": state})
     from apps.itsm.models.extend import SpecialOperationRule
 
     extra_actions = []
@@ -441,9 +452,6 @@ def _ticket_detail(ticket, username="", privileged=False, can_operate=True, can_
                 row["job_id"] = execution.detail.get("job_id")
     failed_ids = {row["node_id"] for row in history if row.get("execution_id") in active_executions and row["state"] == "failed"}
     pending_ids.update(row["node_id"] for row in history if row.get("execution_id") in active_executions and row["state"] == "current")
-    from apps.itsm.services.workflow.stages import stage_progress
-
-    stages = stage_progress(ticket.workflow_version, ticket.workflow, pending_ids | failed_ids, done_ids) if ticket.workflow_id else []
     progress_history = history
     if round_start:
         from django.utils.dateparse import parse_datetime
