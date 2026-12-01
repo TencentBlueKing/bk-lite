@@ -1,0 +1,310 @@
+import React, { useCallback, useRef } from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { Modal } from 'antd';
+import { describe, expect, it, vi } from 'vitest';
+import type { IndexViewItem, MetricItem } from '@/app/monitor/types';
+import en from '@/app/monitor/locales/en.json';
+import zh from '@/app/monitor/locales/zh.json';
+import { DirectoryFilterChecks } from '../directoryFilterChecks';
+import { selectDirectoryGroups } from '../directoryQuery';
+import {
+  canQueryDirectoryMetrics,
+  countEffectiveFavorites,
+  favoriteFilterLabel,
+  favoritesOnAfterCatalogChange,
+} from '../metricFavorites';
+import { useCatalogGate, useFavoriteDirectory } from '../useFavoriteDirectory';
+
+vi.mock('@/utils/i18n', () => ({
+  useTranslation: () => ({
+    t: (_id: string, fallback?: string, values?: Record<string, unknown>) => {
+      const template = fallback || _id;
+      if (!values) return template;
+      return template.replace(/\{(\w+)\}/g, (match, key: string) => {
+        const value = values[key];
+        return value == null ? match : String(value);
+      });
+    },
+  }),
+}));
+
+function metric(id: number, name: string): MetricItem {
+  return {
+    id,
+    metric_group: 1,
+    metric_object: 1,
+    name,
+    display_name: name,
+    type: 'gauge',
+    dimensions: [],
+    viewData: [],
+  };
+}
+
+function groupsOf(names: string[]): IndexViewItem[] {
+  return [{
+    id: 1,
+    display_name: 'group',
+    child: names.map((name, index) => metric(index + 1, name)),
+  } as IndexViewItem];
+}
+
+function checkedBox(name: string | RegExp | ((value: string) => boolean)) {
+  return screen.getByRole('checkbox', { name }) as HTMLInputElement;
+}
+
+function visibleNames(input: {
+  groups: IndexViewItem[];
+  favoritesOn: boolean;
+  keys: Set<string>;
+  pluginId: string;
+}) {
+  return selectDirectoryGroups({
+    groups: input.groups,
+    metricIds: [],
+    favoritesOn: input.favoritesOn,
+    favoriteKeys: input.keys,
+    pluginId: input.pluginId,
+    hideEmpty: false,
+    painted: false,
+    outcomes: new Map(),
+  }).flatMap((group) => group.child || []).map((item) => item.name).join(',');
+}
+
+function BootHarness(props: {
+  objectId?: string;
+  pluginId?: string;
+  groups: IndexViewItem[];
+  catalogBusy: boolean;
+  entryKey?: string;
+  habit: unknown;
+  refreshToken?: number;
+}) {
+  const habitRef = useRef(props.habit);
+  habitRef.current = props.habit;
+  const queried = useRef<string[]>([]);
+  const getUserHabit = useCallback(() => Promise.resolve(habitRef.current), []);
+  const saveUserHabit = useCallback(async () => undefined, []);
+  const directory = useFavoriteDirectory({
+    favoriteObjectId: props.objectId ?? 'obj-1',
+    pluginId: props.pluginId ?? 'plugin-1',
+    groups: props.groups,
+    catalogBusy: props.catalogBusy,
+    entryKey: props.entryKey ?? 'inst-1',
+    getUserHabit,
+    saveUserHabit,
+  });
+  const names = directory.queriesReady
+    ? visibleNames({
+      groups: props.groups,
+      favoritesOn: directory.favoritesOn,
+      keys: directory.favoriteKeySet,
+      pluginId: props.pluginId ?? 'plugin-1',
+    })
+    : '';
+  if (directory.queriesReady) {
+    queried.current = queried.current.concat(names);
+  }
+
+  return (
+    <div>
+      <DirectoryFilterChecks
+        favoritesOn={directory.favoritesOn}
+        favoritesDisabled={!directory.queriesReady || directory.favoritesLoadFailed}
+        favoriteCount={directory.effectiveFavoriteCount}
+        hideEmpty={false}
+        onFavoritesChange={directory.handleFavoritesSwitch}
+        onHideEmptyChange={() => undefined}
+      />
+      <div data-testid="phase">{directory.queriesReady ? 'ready' : 'held'}</div>
+      <div data-testid="visible">{directory.queriesReady ? names : 'held'}</div>
+      <div data-testid="queried">{queried.current.filter(Boolean).join('|')}</div>
+      <div data-testid="refresh">{props.refreshToken ?? 0}</div>
+      {props.groups.flatMap((group) => group.child || []).map((item) => (
+        <button key={item.id} type="button" onClick={() => directory.handleToggleStar(item)}>
+          {`star-${item.name}`}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+describe('关注目录初始默认', () => {
+  it('有效关注数量按当前目录交集计算，0 不带括号', () => {
+    const keys = new Set(['plugin-1:cpu', 'plugin-1:gone', 'other:cpu']);
+    expect(countEffectiveFavorites({
+      groups: groupsOf(['cpu', 'mem']),
+      pluginId: 'plugin-1',
+      favoriteKeys: keys,
+    })).toBe(1);
+    expect(countEffectiveFavorites({
+      groups: groupsOf(['cpu']),
+      pluginId: '',
+      favoriteKeys: keys,
+    })).toBe(0);
+    expect(favoriteFilterLabel('我关注的指标', 0)).toBe('我关注的指标');
+    expect(favoriteFilterLabel('Favorite metrics', 3)).toBe('Favorite metrics (3)');
+    expect(favoritesOnAfterCatalogChange({ favoritesOn: true, effectiveCount: 0 })).toBe(false);
+    expect(favoritesOnAfterCatalogChange({ favoritesOn: true, effectiveCount: 2 })).toBe(true);
+    expect(canQueryDirectoryMetrics({
+      favoriteObjectId: 'obj-1',
+      favoritesReady: true,
+      bootstrapReady: false,
+    })).toBe(false);
+    expect(zh.monitor.views.favoriteMetricsCount).toBe('我关注的指标 ({count})');
+    expect(en.monitor.views.favoriteMetricsCount).toBe('Favorite metrics ({count})');
+    expect(zh.monitor.views.favorited).toBe('已关注');
+    expect(en.monitor.views.favorite).toBe('Favorite');
+  });
+
+  it('目录未落地前不查询，落地后有交集则默认只查关注', async () => {
+    const groups = groupsOf(['cpu', 'mem', 'disk']);
+    const { rerender } = render(
+      <BootHarness
+        groups={groups}
+        catalogBusy
+        habit={{ keys: ['plugin-1:cpu', 'plugin-1:mem'], favoritesOn: false }}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('phase').textContent).toBe('held');
+    });
+    expect(screen.getByTestId('visible').textContent).toBe('held');
+    expect(screen.getByTestId('queried').textContent).toBe('');
+
+    rerender(
+      <BootHarness
+        groups={groups}
+        catalogBusy={false}
+        habit={{ keys: ['plugin-1:cpu', 'plugin-1:mem'], favoritesOn: false }}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('phase').textContent).toBe('ready');
+    });
+    expect(screen.getByTestId('visible').textContent).toBe('cpu,mem');
+    expect(screen.getByTestId('queried').textContent?.split('|').every((item) => item === 'cpu,mem')).toBe(true);
+    expect(screen.getByTestId('queried').textContent).not.toContain('disk');
+    expect(checkedBox('我关注的指标 (2)').checked).toBe(true);
+  });
+
+  it('没有有效关注时保持全量，勾选框不带数字', async () => {
+    render(
+      <BootHarness
+        groups={groupsOf(['cpu', 'mem'])}
+        catalogBusy={false}
+        habit={{ keys: ['plugin-1:missing'], favoritesOn: true }}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('phase').textContent).toBe('ready');
+    });
+    expect(screen.getByTestId('visible').textContent).toBe('cpu,mem');
+    expect(checkedBox((name) => name === '我关注的指标').checked).toBe(false);
+  });
+
+  it('手动取消后，刷新、切目录和切实例都不会自动勾回', async () => {
+    const groups = groupsOf(['cpu', 'mem']);
+    const habit = { keys: ['plugin-1:cpu'], favoritesOn: false };
+    const { rerender } = render(
+      <BootHarness groups={groups} catalogBusy={false} entryKey="inst-1" habit={habit} refreshToken={0} />,
+    );
+    await waitFor(() => {
+      expect(checkedBox('我关注的指标 (1)').checked).toBe(true);
+    });
+    fireEvent.click(checkedBox('我关注的指标 (1)'));
+    expect(checkedBox('我关注的指标 (1)').checked).toBe(false);
+    expect(screen.getByTestId('visible').textContent).toBe('cpu,mem');
+
+    rerender(
+      <BootHarness groups={groupsOf(['cpu', 'mem'])} catalogBusy entryKey="inst-1" habit={habit} refreshToken={1} />,
+    );
+    rerender(
+      <BootHarness groups={groupsOf(['cpu', 'mem'])} catalogBusy={false} entryKey="inst-2" habit={habit} refreshToken={2} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('refresh').textContent).toBe('2');
+    });
+    expect(checkedBox('我关注的指标 (1)').checked).toBe(false);
+    expect(screen.getByTestId('visible').textContent).toBe('cpu,mem');
+  });
+
+  it('取消最后一个有效关注后回到全量', async () => {
+    const confirm = vi.spyOn(Modal, 'confirm').mockImplementation((config) => {
+      void config.onOk?.();
+      return { destroy: () => undefined, update: () => undefined };
+    });
+    render(
+      <BootHarness
+        groups={groupsOf(['cpu', 'mem'])}
+        catalogBusy={false}
+        habit={{ keys: ['plugin-1:cpu'], favoritesOn: false }}
+      />,
+    );
+    await waitFor(() => {
+      expect(checkedBox('我关注的指标 (1)').checked).toBe(true);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'star-cpu' }));
+    await waitFor(() => {
+      expect(checkedBox((name) => name === '我关注的指标').checked).toBe(false);
+    });
+    expect(screen.getByTestId('visible').textContent).toBe('cpu,mem');
+    expect(confirm).toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it('换对象类型后重新按新目录决定默认勾选', async () => {
+    const { rerender } = render(
+      <BootHarness
+        objectId="obj-1"
+        groups={groupsOf(['cpu'])}
+        catalogBusy={false}
+        habit={{ keys: ['plugin-1:cpu'], favoritesOn: false }}
+      />,
+    );
+    await waitFor(() => {
+      expect(checkedBox('我关注的指标 (1)').checked).toBe(true);
+    });
+    fireEvent.click(checkedBox('我关注的指标 (1)'));
+    rerender(
+      <BootHarness
+        objectId="obj-2"
+        groups={groupsOf(['cpu'])}
+        catalogBusy
+        habit={{ keys: ['plugin-1:cpu'], favoritesOn: false }}
+      />,
+    );
+    expect(screen.getByTestId('phase').textContent).toBe('held');
+    rerender(
+      <BootHarness
+        objectId="obj-2"
+        groups={groupsOf(['cpu'])}
+        catalogBusy={false}
+        habit={{ keys: ['plugin-1:cpu'], favoritesOn: false }}
+      />,
+    );
+    await waitFor(() => {
+      expect(checkedBox('我关注的指标 (1)').checked).toBe(true);
+    });
+  });
+});
+
+function GateHarness(props: { identity: string }) {
+  const gate = useCatalogGate(props.identity);
+  return (
+    <button type="button" onClick={() => gate.settleCatalog(props.identity)}>
+      {gate.catalogPending ? 'pending' : 'settled'}
+    </button>
+  );
+}
+
+describe('目录门闩', () => {
+  it('身份变化后要重新等待，settle 别的身份不算落地', () => {
+    const { rerender } = render(<GateHarness identity="obj:plugin:inst" />);
+    expect(screen.getByRole('button').textContent).toBe('pending');
+    fireEvent.click(screen.getByRole('button'));
+    expect(screen.getByRole('button').textContent).toBe('settled');
+    rerender(<GateHarness identity="obj:plugin:inst-2" />);
+    expect(screen.getByRole('button').textContent).toBe('pending');
+  });
+});

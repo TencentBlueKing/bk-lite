@@ -9,6 +9,7 @@ const checkClassName = '!m-0 !inline-flex !h-8 !items-center !leading-none';
 export function DirectoryFilterChecks(props: {
   favoritesOn: boolean;
   favoritesDisabled: boolean;
+  favoriteCount: number;
   hideEmpty: boolean;
   onFavoritesChange: (on: boolean) => void;
   onHideEmptyChange: (on: boolean) => void;
@@ -22,7 +23,9 @@ export function DirectoryFilterChecks(props: {
         disabled={props.favoritesDisabled}
         onChange={(event) => props.onFavoritesChange(event.target.checked)}
       >
-        {t('monitor.views.favoriteMetrics', '我关注的指标')}
+        {props.favoriteCount > 0
+          ? t('monitor.views.favoriteMetricsCount', '我关注的指标 ({count})', { count: props.favoriteCount })
+          : t('monitor.views.favoriteMetrics', '我关注的指标')}
       </Checkbox>
       <Checkbox
         className={checkClassName}

@@ -15,7 +15,14 @@ import {
 
 vi.mock('@/utils/i18n', () => ({
   useTranslation: () => ({
-    t: (_id: string, fallback?: string) => fallback || _id,
+    t: (_id: string, fallback?: string, values?: Record<string, unknown>) => {
+      const template = fallback || _id;
+      if (!values) return template;
+      return template.replace(/\{(\w+)\}/g, (match, key: string) => {
+        const value = values[key];
+        return value == null ? match : String(value);
+      });
+    },
   }),
 }));
 
@@ -102,6 +109,7 @@ function FavoriteHarness() {
       <DirectoryFilterChecks
         favoritesOn={favoritesOn}
         favoritesDisabled={false}
+        favoriteCount={keys.length}
         hideEmpty={false}
         onFavoritesChange={setFavoritesOn}
         onHideEmptyChange={() => undefined}
@@ -222,16 +230,16 @@ describe('指标卡星标与我关注的指标', () => {
     expect(screen.getByRole('list', { name: '可见指标' }).textContent).toContain('mem');
 
     fireEvent.click(screen.getAllByRole('button', { name: '关注' })[0]);
-    expect(screen.getAllByRole('button', { name: '取消关注' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: '已关注' })).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole('checkbox', { name: '我关注的指标' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '我关注的指标 (1)' }));
     expect(screen.getByRole('list', { name: '可见指标' }).textContent).toBe('cpu');
 
     const confirm = vi.spyOn(Modal, 'confirm').mockImplementation((config) => {
       void config.onOk?.();
       return { destroy: () => undefined, update: () => undefined };
     });
-    fireEvent.click(screen.getByRole('button', { name: '取消关注' }));
+    fireEvent.click(screen.getByRole('button', { name: '已关注' }));
     expect(confirm).toHaveBeenCalled();
     expect(screen.getByRole('list', { name: '可见指标' }).textContent).toBe('');
     expect(screen.getAllByRole('button', { name: '关注' })).toHaveLength(2);
@@ -258,6 +266,7 @@ describe('指标卡星标与我关注的指标', () => {
       <DirectoryFilterChecks
         favoritesOn={false}
         favoritesDisabled={false}
+        favoriteCount={0}
         hideEmpty={false}
         onFavoritesChange={() => undefined}
         onHideEmptyChange={() => undefined}
@@ -267,5 +276,77 @@ describe('指标卡星标与我关注的指标', () => {
     expect(group?.className).toContain('whitespace-nowrap');
     expect(group?.className).toContain('items-center');
     expect(group?.className).toContain('shrink-0');
+  });
+
+  it('方案 D：标题纯左对齐，放大镜左侧是胶囊，已关注带左蓝边', () => {
+    const item = metric(1, 'cpu_usage_total');
+    item.display_name = 'CPU 使用率';
+    const parentEvent = vi.fn();
+    const { container, rerender } = render(
+      <div onPointerDown={parentEvent} onClick={parentEvent}>
+        <LazyMetricItem {...cardProps} item={item} starred={false} onToggleStar={vi.fn()} />
+      </div>,
+    );
+    const card = container.querySelector('.w-\\[49\\%\\]') as HTMLElement;
+    const header = card.querySelector('.justify-between') as HTMLElement;
+    const title = header.firstElementChild as HTMLElement;
+    const actions = header.lastElementChild as HTMLElement;
+    expect(title.querySelector('button')).toBeNull();
+    expect(title.textContent).toContain('CPU 使用率');
+    expect(title.textContent).toContain('cpu_usage_total');
+    expect(title.querySelector('.items-center')?.firstElementChild?.textContent).toContain('CPU 使用率');
+
+    const capsule = actions.querySelector('button') as HTMLButtonElement;
+    expect(capsule.className).toContain('rounded-full');
+    expect(capsule.className).toContain('z-20');
+    expect(capsule.className).toContain('cursor-pointer');
+    expect(capsule.className).toContain('bg-[var(--color-fill-1)]');
+    expect(capsule.className).toContain('border-[var(--color-border-1)]');
+    expect(capsule.className).toContain('text-[var(--color-text-3)]');
+    expect(capsule.textContent).toContain('关注');
+    expect(capsule.getAttribute('aria-label')).toBe('关注');
+    expect(card.className).not.toContain('shadow-[inset_3px_0_0_#2563eb]');
+    fireEvent.pointerDown(capsule);
+    fireEvent.click(capsule);
+    expect(parentEvent).not.toHaveBeenCalled();
+
+    rerender(
+      <div onPointerDown={parentEvent} onClick={parentEvent}>
+        <LazyMetricItem {...cardProps} item={item} starred onToggleStar={vi.fn()} />
+      </div>,
+    );
+    const starredCard = container.querySelector('.w-\\[49\\%\\]') as HTMLElement;
+    const starredCapsule = screen.getByRole('button', { name: '已关注' });
+    expect(starredCapsule.className).toContain('rounded-full');
+    expect(starredCapsule.className).toContain('bg-[#eff6ff]');
+    expect(starredCapsule.className).toContain('border-[#bfdbfe]');
+    expect(starredCapsule.className).toContain('text-[#2563eb]');
+    expect(starredCapsule.textContent).toContain('已关注');
+    expect(starredCard.className).toContain('shadow-[inset_3px_0_0_#2563eb]');
+  });
+
+  it('勾选框数量：0 不带括号，大于 0 带数量', () => {
+    const { rerender } = render(
+      <DirectoryFilterChecks
+        favoritesOn={false}
+        favoritesDisabled={false}
+        favoriteCount={0}
+        hideEmpty={false}
+        onFavoritesChange={() => undefined}
+        onHideEmptyChange={() => undefined}
+      />,
+    );
+    expect(screen.getByRole('checkbox', { name: (name) => name === '我关注的指标' })).toBeTruthy();
+    rerender(
+      <DirectoryFilterChecks
+        favoritesOn
+        favoritesDisabled={false}
+        favoriteCount={3}
+        hideEmpty={false}
+        onFavoritesChange={() => undefined}
+        onHideEmptyChange={() => undefined}
+      />,
+    );
+    expect(screen.getByRole('checkbox', { name: '我关注的指标 (3)' })).toBeTruthy();
   });
 });

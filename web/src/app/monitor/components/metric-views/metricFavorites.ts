@@ -60,6 +60,64 @@ export function isFavoriteOverLimit(value: FavoriteHabit): boolean {
     || favoriteHabitBytes(value) > FAVORITE_VALUE_BYTE_LIMIT;
 }
 
+export function countEffectiveFavorites(input: {
+  groups: ReadonlyArray<{ child?: ReadonlyArray<{ name?: string }> | null }>;
+  pluginId: string;
+  favoriteKeys: ReadonlySet<string>;
+}): number {
+  if (!input.pluginId || input.pluginId === HOST_PROCESS_METRICS_TAB) {
+    return 0;
+  }
+  const matched = new Set<string>();
+  input.groups.forEach((group) => {
+    (group.child || []).forEach((item) => {
+      const name = String(item.name || '').trim();
+      if (!name) {
+        return;
+      }
+      const key = metricFavoriteKey(input.pluginId, name);
+      if (input.favoriteKeys.has(key)) {
+        matched.add(key);
+      }
+    });
+  });
+  return matched.size;
+}
+
+/** 数量为 0 时不带括号，避免空的「(0)」。 */
+export function favoriteFilterLabel(label: string, count: number): string {
+  if (count <= 0) {
+    return label;
+  }
+  return `${label} (${count})`;
+}
+
+/**
+ * 勾选状态下，当前目录里已经没有有效关注时关掉筛选，回到全量。
+ * 调用方仍在手动取消后的停留期内时，不要再把筛选自动勾回去。
+ */
+export function favoritesOnAfterCatalogChange(input: {
+  favoritesOn: boolean;
+  effectiveCount: number;
+}): boolean {
+  if (input.favoritesOn && input.effectiveCount <= 0) {
+    return false;
+  }
+  return input.favoritesOn;
+}
+
+/** 关注名单和目录都到齐之前，不能开始指标曲线查询。 */
+export function canQueryDirectoryMetrics(input: {
+  favoriteObjectId: string;
+  favoritesReady: boolean;
+  bootstrapReady: boolean;
+}): boolean {
+  if (!input.favoriteObjectId) {
+    return true;
+  }
+  return input.favoritesReady && input.bootstrapReady;
+}
+
 export type FavoriteToggleDecision =
   | { type: 'ignore' }
   | { type: 'over-limit' }
