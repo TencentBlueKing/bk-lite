@@ -11,11 +11,14 @@ export const ECHARTS_AXIS_TOOLTIP_ACTIVE_CLASS = 'is-axis-tooltip-active';
 export const ECHARTS_AXIS_TOOLTIP_FOCUS_ATTR = 'data-axis-tooltip-focus';
 export const ECHARTS_AXIS_TOOLTIP_CLASS = 'echarts-axis-tooltip-scroll';
 const ECHARTS_AXIS_TOOLTIP_MAX_HEIGHT_VAR = '--echarts-axis-tooltip-max-height';
+const ECHARTS_AXIS_TOOLTIP_MAX_WIDTH_VAR = '--echarts-axis-tooltip-max-width';
 
 const TOOLTIP_SCROLL_STYLE = `
 .${ECHARTS_AXIS_TOOLTIP_CLASS} {
   box-sizing: border-box !important;
   max-height: var(${ECHARTS_AXIS_TOOLTIP_MAX_HEIGHT_VAR}) !important;
+  max-width: var(${ECHARTS_AXIS_TOOLTIP_MAX_WIDTH_VAR}) !important;
+  overflow-x: hidden !important;
   overflow-y: auto !important;
   overscroll-behavior: contain;
 }
@@ -35,6 +38,16 @@ const TOOLTIP_SCROLL_STYLE = `
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+.${ECHARTS_AXIS_TOOLTIP_CLASS} [${ECHARTS_AXIS_TOOLTIP_SERIES_ATTR}] {
+  max-width: 100%;
+  min-width: 0;
+}
+.${ECHARTS_AXIS_TOOLTIP_CLASS} [${ECHARTS_AXIS_TOOLTIP_SERIES_ATTR}] > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .${ECHARTS_AXIS_TOOLTIP_CLASS} [${ECHARTS_AXIS_TOOLTIP_SERIES_ATTR}].${ECHARTS_AXIS_TOOLTIP_ACTIVE_CLASS} {
   background: color-mix(in srgb, var(--axis-tooltip-series, var(--color-primary)) 18%, transparent);
@@ -69,7 +82,20 @@ export interface EChartsAxisTooltipOffset {
   minComfortHeight?: number;
 }
 
-export const ECHARTS_AXIS_TOOLTIP_MAX_HEIGHT_RATIO = 0.6;
+export const ECHARTS_AXIS_TOOLTIP_MAX_HEIGHT_RATIO = 0.8;
+export const ECHARTS_AXIS_TOOLTIP_MAX_WIDTH_RATIO = 0.6;
+export const ECHARTS_AXIS_TOOLTIP_MAX_WIDTH_PX = 320;
+
+export function resolveTooltipMaxWidth(chartWidth: number): number {
+  const width = Math.max(0, Math.floor(chartWidth));
+  if (width <= 0) {
+    return 0;
+  }
+  return Math.min(
+    ECHARTS_AXIS_TOOLTIP_MAX_WIDTH_PX,
+    Math.floor(width * ECHARTS_AXIS_TOOLTIP_MAX_WIDTH_RATIO),
+  );
+}
 export const ECHARTS_AXIS_TOOLTIP_COMFORT_ROWS = 10;
 export const AXIS_TOOLTIP_FONT_PX = 12;
 export const AXIS_TOOLTIP_MARKER_PX = 10;
@@ -189,7 +215,7 @@ export function applyScrollableEChartsTooltip(
   viewHeight: number,
   offsetY = 0,
   availableHeight?: number,
-  comfort?: { height?: number; minHeight?: number; visibleHeight?: number },
+  comfort?: { height?: number; minHeight?: number; visibleHeight?: number; maxWidth?: number },
 ): void {
   if (!el) {
     return;
@@ -210,6 +236,10 @@ export function applyScrollableEChartsTooltip(
   ensureTooltipScrollStyle();
   const host = el.parentElement ?? el;
   host.style.setProperty(ECHARTS_AXIS_TOOLTIP_MAX_HEIGHT_VAR, `${maxHeight}px`);
+  if (comfort?.maxWidth != null && comfort.maxWidth > 0) {
+    host.style.setProperty(ECHARTS_AXIS_TOOLTIP_MAX_WIDTH_VAR, `${Math.floor(comfort.maxWidth)}px`);
+    el.style.maxWidth = `${Math.floor(comfort.maxWidth)}px`;
+  }
   el.classList.add(ECHARTS_AXIS_TOOLTIP_CLASS);
   el.style.boxSizing = 'border-box';
   el.style.maxHeight = `${maxHeight}px`;
@@ -409,6 +439,8 @@ export function placeEChartsAxisTooltip(
   const y = Math.max(offsetY, visible?.topInset ?? 0);
   const visibleBottom = visible ? visible.topInset + visible.height : viewHeight;
   const visibleHeight = visible?.height ?? viewHeight;
+  const chartWidth = size.viewSize[0] || 0;
+  const maxWidth = resolveTooltipMaxWidth(chartWidth);
   applyScrollableEChartsTooltip(
     el,
     viewHeight,
@@ -418,10 +450,12 @@ export function placeEChartsAxisTooltip(
       visibleHeight,
       height: offset?.comfortHeight,
       minHeight: offset?.minComfortHeight,
+      maxWidth,
     },
   );
-  const tooltipWidth = size.contentSize[0];
-  const chartWidth = size.viewSize[0];
+  const tooltipWidth = maxWidth > 0
+    ? Math.min(size.contentSize[0], maxWidth)
+    : size.contentSize[0];
   let x = point[0] + offsetX;
   if (x + tooltipWidth > chartWidth) {
     x = Math.max(0, point[0] - tooltipWidth - offsetX);

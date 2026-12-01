@@ -18,9 +18,12 @@ import type {
   ParamItem,
 } from '@/app/ops-analysis/types/dataSource';
 import CompactEmptyState from '@/components/compact-empty-state';
+import { FilterTokenInput } from '@/app/ops-analysis/components/filterTokenInput';
+import { PromqlQueryInput } from '@/app/ops-analysis/components/promqlQueryInput';
 import { ParamInputControl } from '@/app/ops-analysis/components/paramInputControl';
 import { normalizeInputConfig } from '@/app/ops-analysis/utils/paramInputConfigUtils';
 import { getDataSourceFormParamInitialValue } from '@/app/ops-analysis/utils/dataSourceFormParams';
+import { appendPromqlQuery } from '@/app/ops-analysis/utils/promqlRows';
 import { useDataVariableRuntime } from '@/app/ops-analysis/context/dataVariableRuntime';
 import {
   isDataVariableRef,
@@ -42,6 +45,9 @@ import {
   getTimeSelectorKey,
   type TimeValue,
 } from './paramsConfigTimeRange';
+
+const isPrometheusQueryParam = (param: ParamItem, sourceType?: string) =>
+  param.name === 'query' && sourceType === 'prometheus';
 
 const FormTimeSelector: React.FC<{
   value?: TimeValue | null;
@@ -295,9 +301,19 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
           );
         case 'string':
         default:
+          if (isPrometheusQueryParam(param, selectedDataSource?.source_type)) {
+            return (
+              <PromqlQueryInput
+                t={t}
+                disabled={isDisabled}
+              />
+            );
+          }
           if (param.name === 'query') {
             return (
-              <Input.TextArea
+              <FilterTokenInput
+                t={t}
+                multiline
                 rows={4}
                 placeholder={t('common.inputTip')}
                 className="w-full"
@@ -390,12 +406,15 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
         const isVeryLongText = labelText.length > 30;
         const isConditionFilter = param.type === 'conditionFilter'
           || param.inputConfig?.control === 'conditionFilter';
+        const variableValue = isDataVariableRef(formParams?.[param.name]);
+        const isPromqlQuery = isPrometheusQueryParam(param, selectedDataSource?.source_type)
+          && !variableValue;
         const showInputConfigButton =
+          !isPromqlQuery &&
           onEditInputConfig &&
           ((param.type || 'string') === 'string' || isConditionFilter) &&
           param.filterType !== 'fixed' &&
           !readonly;
-        const variableValue = isDataVariableRef(formParams?.[param.name]);
 
         return (
           <Form.Item
@@ -418,6 +437,19 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
                     </Tooltip>
                   ) : null}
                 </span>
+                {isPromqlQuery && !readonly ? (
+                  <button
+                    type="button"
+                    className="shrink-0 cursor-pointer border-0 bg-transparent p-0 text-sm leading-5 text-(--color-primary)"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      form.setFieldValue(fieldName, appendPromqlQuery(form.getFieldValue(fieldName)));
+                    }}
+                  >
+                    {t('dashboard.promqlAdd', '添加一条')}
+                  </button>
+                ) : null}
                 {showInputConfigButton && (
                   <button
                     type="button"
