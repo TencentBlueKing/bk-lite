@@ -71,6 +71,10 @@ automation/
 docs/ai-product-capabilities/
 docs/superpowers/
 
+# 编排中心本地验收报告（run_workflow_live_acceptance --report-path）
+# 曾误提交 workflow-health-closed-loops.json，目录只留本机
+/outputs/
+
 # 本机 IDE / agent 工作区（skills 仍由仓内跟踪）
 # Cloud Agents 读取仓库内 environment.json；其它 .cursor 文件仍只留本机
 .cursor/*
