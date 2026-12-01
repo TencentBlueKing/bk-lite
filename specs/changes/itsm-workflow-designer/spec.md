@@ -20,3 +20,7 @@ Status: done
 - 通知、决策、知识发布和自动派单等自动节点在引擎中通过外部作业推进。子流程使用调用活动。发布时校验设计引用；未发布的子流程不能作为可执行目标。
 
 **验收**　从模板建立草稿，把同一字段在提单设为可编辑、在审批设为只读，再调整审批按钮顺序和名称。逐节点预览后发布，用有权办理和仅可查看的账号分别检查工单详情。可见按钮、操作结果、字段值和流转日志须与版本内配置一致。[节点契约](../../../server/apps/itsm/tests/test_node_design_contract.py) · [按钮行为](../../../server/apps/itsm/tests/test_node_action_options.py) · [引擎节点用例](../../../server/apps/itsm/tests/test_remaining_nodes.py)
+
+## 流程阶段
+
+设计人可在草稿中配置最多 20 个有序阶段，为每个阶段命名并选择一个或多个非开始、结束节点。同一节点只能归属一个阶段；保存和发布均校验阶段引用。阶段配置随流程版本保存，工单详情按其绑定版本展示「当前、已完成、未到达」，运行中的自动节点仍算当前阶段。旧版本未保存阶段配置时，继续读取原有 `WorkflowStage` 数据。[阶段校验与版本快照](../../../server/apps/itsm/tests/test_workflow_stages.py) · [设计器交互](../../../web/src/app/itsm/components/workflow-stage-editor.test.tsx)
