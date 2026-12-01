@@ -1,16 +1,20 @@
 'use client';
 
 import { useMemo, useState, type ReactNode } from 'react';
+import dayjs from 'dayjs';
 import { ExclamationCircleOutlined } from '@ant-design/icons';
 import { CHART_COLORS } from '@/app/monitor/constants';
 import type { ChartData } from '@/app/monitor/types';
 import type { MetricUnit } from '../../../shared/types';
+import { integerCountAxis, formatIntegerTick } from '../../../shared/widgets/integer-count-axis';
 import { useECharts } from '../../../shared/widgets/useECharts';
 import { ProInfoHint } from '../../host/layered/alert-event-hint';
 import type { ScopeHintLine } from '../../host/layered/alert-event-hint';
 import { ProFocusCard, proChromeClass } from '../../host/layered/focus-card';
+import host from '../../host/layered/layered.module.scss';
 import ProDashLoading from '../../host/layered/pro-dash-loading';
-import ThinTimeSeries, { baselineEvenAxisBounds, layoutValueAxis } from '../../host/layered/thin-time-series';
+import { useProTimeWindow } from '../../host/layered/pro-time-window';
+import ThinTimeSeries, { baselineEvenAxisBounds } from '../../host/layered/thin-time-series';
 import type { CardPhase, RankRow } from './view';
 import { integerText, lastFinite } from './view';
 import type { NamedPoint } from './samples';
@@ -139,35 +143,47 @@ function LegendRow({
 
 function StepLines({
   items,
-  countAxis,
-  baselineEvenAxis
+  baselineEvenAxis,
+  formatReading
 }: {
   items: readonly DockerSeriesItem[];
-  countAxis: boolean;
   baselineEvenAxis: boolean;
+  formatReading: (value: number) => string;
 }) {
+  const proTime = useProTimeWindow();
+  const chartWindow = proTime?.window ?? null;
   const option = useMemo(() => {
+    if (proTime?.suspend) return null;
     const samples = items.flatMap((item) => item.points.flatMap((point) => (
       typeof point.value === 'number' ? [point.value] : []
     )));
-    const even = baselineEvenAxis ? baselineEvenAxisBounds(samples, countAxis) : null;
-    const laid = even ?? layoutValueAxis({
-      samples,
-      unit: countAxis ? 'counts' : 'none',
-      pinAxisZero: true,
-      numericAxis: countAxis
-    }) ?? { min: 0, max: 1, interval: countAxis ? 1 : 0.5 };
+    const even = baselineEvenAxis ? baselineEvenAxisBounds(samples, true) : null;
+    const laid = even ?? integerCountAxis(samples.length ? samples : [0]);
+    let minTime = chartWindow?.startSec ?? Number.POSITIVE_INFINITY;
+    let maxTime = chartWindow?.endSec ?? Number.NEGATIVE_INFINITY;
+    if (!chartWindow) {
+      items.forEach((item) => item.points.forEach((point) => {
+        if (!Number.isFinite(point.time)) return;
+        if (point.time < minTime) minTime = point.time;
+        if (point.time > maxTime) maxTime = point.time;
+      }));
+    }
+    const timeSpan = Number.isFinite(minTime) && Number.isFinite(maxTime) ? maxTime - minTime : 0;
+    const formatAxisTime = (value: number) => {
+      const stamp = dayjs(value * 1000);
+      if (!stamp.isValid()) return '';
+      return timeSpan <= 36 * 3600 ? stamp.format('HH:mm') : stamp.format('MM-DD');
+    };
     return {
       animation: false,
-      grid: { left: 36, right: 12, top: 12, bottom: 24 },
+      grid: { left: 8, right: 12, top: 16, bottom: 8, containLabel: true },
       xAxis: {
-        type: 'time' as const,
+        type: 'value' as const,
+        min: chartWindow ? chartWindow.startSec : undefined,
+        max: chartWindow ? chartWindow.endSec : undefined,
         axisLabel: {
-          formatter: (value: number) => {
-            const date = new Date(value);
-            const pad = (part: number) => String(part).padStart(2, '0');
-            return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-          }
+          hideOverlap: true,
+          formatter: (value: number) => formatAxisTime(value)
         }
       },
       yAxis: {
@@ -175,7 +191,35 @@ function StepLines({
         min: laid.min,
         max: laid.max,
         interval: laid.interval,
-        axisLabel: { formatter: (value: number) => String(value) }
+        minInterval: 1,
+        axisLabel: { formatter: (value: number) => formatIntegerTick(value) }
+      },
+      tooltip: {
+        show: true,
+        trigger: 'axis' as const,
+        confine: true,
+        backgroundColor: 'var(--color-bg)',
+        borderColor: 'var(--color-border)',
+        textStyle: { fontSize: 12, color: 'var(--color-text-1)' },
+        axisPointer: { type: 'line' as const },
+        formatter: (params: any) => {
+          const rowsIn = (Array.isArray(params) ? params : [params]) as Array<{
+            axisValue?: number;
+            seriesName?: string;
+            color?: string;
+            value?: unknown;
+          }>;
+          if (!rowsIn.length) return '';
+          const time = dayjs(Number(rowsIn[0].axisValue) * 1000).format('YYYY-MM-DD HH:mm:ss');
+          const rows = rowsIn.map((item) => {
+            const raw = Array.isArray(item.value) ? item.value[1] : item.value;
+            const numeric = typeof raw === 'number' ? raw : Number(raw);
+            const reading = Number.isFinite(numeric) ? formatReading(numeric) : '--';
+            const color = item.color || 'var(--color-text-1)';
+            return `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px"><span style="display:flex;align-items:center;gap:6px"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${color}"></span><span>${item.seriesName || ''}</span></span><span style="font-variant-numeric:tabular-nums;font-weight:600">${reading}</span></div>`;
+          }).join('');
+          return `<div style="min-width:160px"><div style="margin-bottom:6px;color:var(--color-text-3)">${time}</div>${rows}</div>`;
+        }
       },
       series: items.map((item) => ({
         type: 'line' as const,
@@ -186,13 +230,13 @@ function StepLines({
         symbol: 'circle' as const,
         smooth: false,
         connectNulls: false,
-        data: item.points.map((point) => [point.time * 1000, point.value]),
+        data: item.points.map((point) => [point.time, point.value]),
         lineStyle: { width: 2, color: item.color },
         itemStyle: { color: item.color },
         areaStyle: { color: item.color, opacity: LINE_AREA }
       }))
     };
-  }, [baselineEvenAxis, countAxis, items]);
+  }, [baselineEvenAxis, chartWindow, formatReading, items, proTime?.suspend]);
   const { containerRef } = useECharts(option);
   return <div ref={containerRef} className="h-full min-h-[160px] w-full" />;
 }
@@ -249,8 +293,6 @@ export function DockerChartCard({
             hideLegend
             axisNumbersOnly={countAxis || percent}
             pinAxisZero
-            floorStrokeLiftPx={8}
-            padValueAxis={baselineEvenAxis}
             baselineEvenAxis={baselineEvenAxis}
             areaOpacity={LINE_AREA}
             unit={unit}
@@ -262,7 +304,7 @@ export function DockerChartCard({
             className="flex h-full min-h-0 w-full flex-col"
           />
         ) : chartPhase === 'ready' ? (
-          <StepLines items={items} countAxis={countAxis} baselineEvenAxis={baselineEvenAxis} />
+          <StepLines items={items} baselineEvenAxis={baselineEvenAxis} formatReading={formatReading} />
         ) : (
           <CardStatus phase={chartPhase} emptyText={emptyText} onRetry={onRetry} />
         )}
@@ -353,10 +395,15 @@ export function DockerFocusCard({
   onOpen?: () => void;
 }) {
   const finite = points.some((point) => typeof point.value === 'number');
-  const allZero = finite && points.every((point) => point.value == null || point.value === 0);
   const item: DockerSeriesItem = { id: label, label, color, points };
   return (
-    <ProFocusCard className="h-[168px] w-full" data-docker-focus={label} data-docker-focus-layout="split">
+    <ProFocusCard
+      className={`${host.focusCard168} h-[168px] w-full`}
+      data-docker-focus={label}
+      data-docker-focus-layout="split"
+      data-docker-focus-height="168"
+      data-docker-width="1/2"
+    >
       <div className={proChromeClass.shortcutCopy} data-docker-focus-copy="">
         <div className="flex items-center gap-1 text-[14px] font-semibold text-[var(--color-text-1)]" data-docker-focus-title="">
           {label}
@@ -382,15 +429,13 @@ export function DockerFocusCard({
           </>
         ) : null}
       </div>
-      <div className={`${proChromeClass.focusChart} h-full min-h-0`}>
+      <div className={`${proChromeClass.focusChart} h-full min-h-0`} data-docker-focus-plot="">
         {phase === 'ready' && finite ? (
           <ThinTimeSeries
             bare
             hideLegend
-            numericAxis
             pinAxisZero
-            floorStrokeLiftPx={8}
-            padValueAxis={!allZero}
+            baselineEvenAxis
             areaOpacity={LINE_AREA}
             unit="percent"
             title=""

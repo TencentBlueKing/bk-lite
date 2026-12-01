@@ -10,7 +10,7 @@ import {
 export const DOCKER_ALERT_DRAWER_COPY = {
   footerHint: '所选时间范围内的告警。',
   emptyCopy: '所选时间范围内无告警',
-  emptyHint: '这台主机在所选时间范围内没有告警。'
+  emptyHint: '该实例在所选时间范围内没有告警'
 };
 
 /** 与顶栏同一窗口。告警数量、抽屉和告警中心链接都用这一段。 */

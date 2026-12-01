@@ -158,7 +158,7 @@ export default function DockerCategoryLayout({
           title={text('alertDrawerTitle')}
           footerHint={DOCKER_ALERT_DRAWER_COPY.footerHint}
           emptyCopy={DOCKER_ALERT_DRAWER_COPY.emptyCopy}
-          emptyHint={DOCKER_ALERT_DRAWER_COPY.emptyHint}
+          emptyHint={text('alertEmptyHint')}
           timeRange={alertWindow}
           allStatuses
         />

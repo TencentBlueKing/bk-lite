@@ -96,13 +96,14 @@ describe('linked host slot', () => {
     const slot = view.container.querySelector('[data-linked-host="unlinked"]');
     expect(slot?.textContent).toBe('无所属主机');
     expect(slot?.getAttribute('title')).toBeNull();
-    const tip = await hoverTip(slot as Element);
-    expect(tip.querySelector('[data-host-identity-field="hostname"]')).toBeNull();
-    expect(tip.querySelector('[data-host-identity-field="ip"]')?.textContent).toBe('IP：10.10.26.213');
+    expect(slot?.getAttribute('data-linked-host-tip')).toBe('none');
+    await userEvent.hover(slot as Element);
+    expect(document.querySelector('[data-host-identity-tip]')).toBeNull();
     expect(slot?.textContent).not.toContain('10.10.26.213');
+    expect(view.container.textContent).not.toContain('IP：');
   });
 
-  it('keeps an unlinked slot and still hovers the instance address', async () => {
+  it('keeps an unlinked slot without hovering the instance address', async () => {
     const view = render(
       <LinkedHostSegment host={null} href="" pending={false} address="192.0.2.8" />
     );
@@ -110,9 +111,11 @@ describe('linked host slot', () => {
     expect(slot?.textContent).toBe('无所属主机');
     expect(view.container.querySelector('a')).toBeNull();
     expect(slot?.getAttribute('title')).toBeNull();
-    const tip = await hoverTip(slot as Element);
-    expect(tip.querySelector('[data-host-identity-field="hostname"]')).toBeNull();
-    expect(tip.querySelector('[data-host-identity-field="ip"]')?.textContent).toBe('IP：192.0.2.8');
+    expect(slot?.getAttribute('data-linked-host-tip')).toBe('none');
+    await userEvent.hover(slot as Element);
+    expect(document.querySelector('[data-host-identity-tip]')).toBeNull();
+    expect(view.container.textContent).not.toContain('192.0.2.8');
+    expect(view.container.textContent).not.toContain('IP：');
   });
 
   it('uses the english hostname and IP labels', async () => {

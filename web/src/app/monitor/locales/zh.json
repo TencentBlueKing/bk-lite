@@ -4119,6 +4119,7 @@
         "mysqlCategoryHostUnlinked": "无所属主机",
         "hostIdentityName": "主机名：",
         "hostIdentityIp": "IP：",
+        "dockerCategoryAlertEmptyHint": "该实例在所选时间范围内没有告警",
         "mysqlCategoryViewHost": "查看",
         "mysqlCategoryCpu": "CPU",
         "mysqlCategoryMemory": "内存",

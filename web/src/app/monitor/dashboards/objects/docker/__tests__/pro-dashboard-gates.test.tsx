@@ -1,17 +1,22 @@
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { TimeValuesProps } from '@/app/monitor/types';
+import enMessages from '../../../../locales/en.json';
 import { InstanceOptionLines } from '../../../shared/widgets/instance-selector';
 import { LinkedHostSegment } from '../../../shared/widgets/linked-host-segment';
 import type { LinkedHostCandidate } from '../../../shared/linked-host';
 import { axisTickValues } from '../../host/layered/thin-time-series';
 import EventsRail, { type HostAlertRailEvent } from '../../host/layered/events-rail';
+import { ProTimeWindowProvider } from '../../host/layered/pro-time-window';
 import { DockerChartCard, dockerLegendLayout } from '../layered/docker-card';
 import type { DockerSeriesItem } from '../layered/docker-card';
 import { DockerInventory } from '../layered/docker-inventory';
 import OverviewPane from '../layered/overview-pane';
+import { dockerText } from '../layered/copy';
 import {
+  DOCKER_ALERT_DRAWER_COPY,
   dockerDrawerAlertParams,
   dockerOverviewAlertParams
 } from '../layered/docker-alert';
@@ -19,10 +24,12 @@ import { DOCKER_PRO_QUERY } from '../layered/queries';
 import { readNamedSeries, readPoints } from '../layered/samples';
 import {
   buildDockerProView,
+  cpuRankRows,
   emptyPoints,
   emptyProbe,
   emptySeries,
   lastFinite,
+  plottedCpuNames,
   showDockerContainersTab,
   type DockerProInput,
   type DockerProView
@@ -290,7 +297,130 @@ describe('docker pro dashboard gates', () => {
     const labels = axisTickValues(axis).map((tick) => format?.(tick) ?? String(tick));
     expect(new Set(labels).size).toBe(labels.length);
     expect(axis.max).toBeGreaterThan(0.3);
+    expect(axis.min).toBe(0);
     peaked.unmount();
+    seen.options.length = 0;
+
+    const traffic = render(
+      <DockerChartCard
+        title="网络收发 · 全部容器"
+        baselineEvenAxis
+        items={[line('rx', '接收', 50_000)]}
+        formatReading={(value) => String(value)}
+      />
+    );
+    expect(yAxisOf().min).toBe(0);
+    expect(axisTickValues(yAxisOf())[0]).toBe(0);
+    expect(seen.options.at(-1)?.series?.[0]?.lineStyle?.shadowOffsetY).toBeUndefined();
+    traffic.unmount();
+  });
+
+  it('draws the step count axis from zero and keeps the window prefix', () => {
+    const rising = render(
+      <DockerChartCard
+        title="运行与停止容器数"
+        kind="step"
+        countAxis
+        baselineEvenAxis
+        items={[{
+          id: 'running',
+          label: '运行',
+          color: '#2f6bff',
+          points: [6, 8, 10, 12].map((value, index) => ({ time: now + index * 60, value }))
+        }]}
+        formatReading={(value) => String(value)}
+      />
+    );
+    const risingAxis = yAxisOf() as { min: number; minInterval?: number };
+    expect(risingAxis.min).toBe(0);
+    expect(risingAxis.minInterval).toBe(1);
+    expect(axisTickValues(yAxisOf())[0]).toBe(0);
+    const tip = seen.options.at(-1)?.tooltip?.formatter?.([{
+      axisValue: now,
+      seriesName: '运行',
+      color: '#2f6bff',
+      value: [now, 12]
+    }]);
+    expect(tip).toContain('运行');
+    expect(tip).toContain('12');
+    expect(tip).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/);
+    expect(seen.options.at(-1)?.tooltip?.trigger).toBe('axis');
+    rising.unmount();
+    seen.options.length = 0;
+
+    const end = Date.parse('2026-11-30T00:00:00Z') / 1000;
+    const start = end - 7 * 24 * 3600;
+    const first = start + 3 * 24 * 3600;
+    render(
+      <ProTimeWindowProvider
+        timeValues={{ timeRange: [0, 0] } as TimeValuesProps}
+        queryTimeRange={{ startMs: start * 1000, endMs: end * 1000 }}
+      >
+        <DockerChartCard
+          title="运行与停止容器数"
+          kind="step"
+          countAxis
+          baselineEvenAxis
+          items={[{
+            id: 'running',
+            label: '运行',
+            color: '#2f6bff',
+            points: [{ time: first, value: 11 }, { time: end - 60, value: 11 }]
+          }]}
+          formatReading={(value) => String(value)}
+        />
+      </ProTimeWindowProvider>
+    );
+    const xAxis = seen.options.at(-1)?.xAxis;
+    expect(xAxis.min).toBe(start);
+    expect(xAxis.max).toBe(end);
+    expect(xAxis.axisLabel.formatter(start)).toMatch(/^\d{2}-\d{2}$/);
+    seen.options.length = 0;
+
+    const shortEnd = Date.parse('2026-11-30T08:15:00Z') / 1000;
+    const shortStart = shortEnd - 15 * 60;
+    render(
+      <ProTimeWindowProvider
+        timeValues={{ timeRange: [0, 0] } as TimeValuesProps}
+        queryTimeRange={{ startMs: shortStart * 1000, endMs: shortEnd * 1000 }}
+      >
+        <DockerChartCard
+          title="运行与停止容器数"
+          kind="step"
+          countAxis
+          baselineEvenAxis
+          items={[line('running', '运行', 4)]}
+          formatReading={(value) => String(value)}
+        />
+      </ProTimeWindowProvider>
+    );
+    expect(seen.options.at(-1)?.xAxis.axisLabel.formatter(shortStart)).toMatch(/^\d{2}:\d{2}$/);
+  });
+
+  it('gives focus cards a full-height split plot on a zero baseline', () => {
+    const view = render(
+      <OverviewPane
+        phase="ready"
+        view={viewOf()}
+        alertPhase="ready"
+        alertCount={0}
+        alertEvents={[]}
+        onOpenAlerts={() => undefined}
+        onOpenContainers={() => undefined}
+        onRetry={() => undefined}
+        onRetryAlerts={() => undefined}
+      />
+    );
+    const row = view.container.querySelector('[data-docker-focus-row]');
+    expect(row?.firstElementChild?.getAttribute('data-docker-focus-layout')).toBe('split');
+    expect(row?.querySelector('[data-docker-focus-height="168"]')).not.toBeNull();
+    expect(row?.querySelector('[data-docker-focus-plot]')).not.toBeNull();
+    expect(row?.querySelector('[data-docker-width="1/2"]')).not.toBeNull();
+    const focusOption = seen.options.filter((option) => option?.series?.length === 1).at(-1);
+    expect(focusOption?.grid?.containLabel).toBe(true);
+    expect(focusOption?.grid?.top).toBeGreaterThanOrEqual(8);
+    expect(focusOption?.yAxis?.min).toBe(0);
+    view.unmount();
   });
 
   it('sends the top-bar time range with alert queries', () => {
@@ -396,6 +526,18 @@ describe('docker pro dashboard gates', () => {
           restarts: 3,
           stale: false,
           sourceSec: now
+        }, {
+          name: 'pause',
+          cpu: 0,
+          memPercent: 0.7,
+          memBytes: 0,
+          netRx: 0,
+          netTx: 0,
+          diskRead: 0,
+          diskWrite: 0,
+          restarts: 0,
+          stale: false,
+          sourceSec: now
         }]}
       />
     );
@@ -407,8 +549,22 @@ describe('docker pro dashboard gates', () => {
     const cell = view.container.querySelector('td');
     expect(cell?.textContent ?? '').not.toMatch(/次\/秒|毫秒/);
     expect(text).toContain('另有 2 个已停止的容器');
+    expect(text).toContain('16.0');
+    expect(text).toContain('0.0');
     expect(text).toContain('3');
     expect(text).not.toMatch(/3\s*次/);
+    const note = view.container.querySelector('[data-summary-span="all"]');
+    expect(note?.textContent).toContain('另有 2 个已停止的容器');
+    expect(note?.closest('td')?.getAttribute('colspan')).toBe('9');
+    expect(text).toContain('内存使用量 (MiB)');
+    expect(text).toContain('网络收 (KiB/s)');
+    fireEvent.change(view.container.querySelector('input') as HTMLInputElement, {
+      target: { value: 'zzz-no-match' }
+    });
+    expect(view.container.textContent).toContain('没有匹配的容器');
+    expect(view.container.textContent).not.toContain('另有 2 个已停止的容器');
+    expect(view.container.textContent).toContain('内存使用量 (MiB)');
+    expect(view.container.textContent).toContain('网络收 (KiB/s)');
   });
 
   it('queries cpu without topk and rates with the rate window', () => {
@@ -457,6 +613,41 @@ describe('docker pro dashboard gates', () => {
     const linkedTip = document.querySelector('[data-host-identity-tip]') as HTMLElement;
     expect(linkedTip.querySelector('[data-host-identity-field="hostname"]')?.textContent).toBe('主机名：web-01');
     expect(linkedTip.querySelector('[data-host-identity-field="ip"]')?.textContent).toBe('IP：10.0.0.8');
+    linked.unmount();
+
+    const unlinked = render(
+      <LinkedHostSegment host={null} href="" pending={false} address="192.168.156.2" />
+    );
+    const slot = unlinked.container.querySelector('[data-linked-host="unlinked"]');
+    expect(slot?.textContent).toBe('无所属主机');
+    expect(slot?.getAttribute('data-linked-host-tip')).toBe('none');
+    await userEvent.hover(slot as Element);
+    expect(document.querySelector('[data-host-identity-tip]')).toBeNull();
+    expect(unlinked.container.textContent).not.toContain('192.168.156.2');
+    expect(unlinked.container.textContent).not.toContain('IP：');
+  });
+
+  it('picks the same top five containers for the cpu lines and the side rank', () => {
+    const series = [
+      { name: 'mock', points: [{ time: 1, value: 80 }, { time: 2, value: 0 }] },
+      { name: 'postgres', points: [{ time: 1, value: 1 }, { time: 2, value: 99.8 }] },
+      { name: 'conductor', points: [{ time: 2, value: 40 }] },
+      { name: 'nats', points: [{ time: 2, value: 30 }] },
+      { name: 'collector', points: [{ time: 2, value: 20 }] },
+      { name: 'vm', points: [{ time: 2, value: 10 }] }
+    ];
+    const lines = plottedCpuNames(series, new Set());
+    expect(lines).toEqual(['postgres', 'conductor', 'nats', 'collector', 'vm']);
+    expect(lines).not.toContain('mock');
+    expect(cpuRankRows(series).slice(0, 5).map((row) => row.name)).toEqual(lines);
+  });
+
+  it('names the alert drawer empty state for the instance', () => {
+    expect(DOCKER_ALERT_DRAWER_COPY.emptyHint).toBe('该实例在所选时间范围内没有告警');
+    expect(dockerText((_id, fallback) => fallback ?? '', 'alertEmptyHint')).toBe('该实例在所选时间范围内没有告警');
+    expect(enMessages.monitor.dashboards.text.dockerCategoryAlertEmptyHint).toBe(
+      'No alerts for this instance in the selected time range'
+    );
   });
 });
 

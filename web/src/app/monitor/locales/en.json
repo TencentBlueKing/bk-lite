@@ -4119,6 +4119,7 @@
         "mysqlCategoryHostUnlinked": "No host",
         "hostIdentityName": "Hostname: ",
         "hostIdentityIp": "IP: ",
+        "dockerCategoryAlertEmptyHint": "No alerts for this instance in the selected time range",
         "mysqlCategoryViewHost": "View",
         "mysqlCategoryCpu": "CPU",
         "mysqlCategoryMemory": "Memory",

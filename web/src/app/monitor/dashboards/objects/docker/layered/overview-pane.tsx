@@ -1,6 +1,7 @@
 'use client';
 
 import EventsRail, { type HostAlertRailEvent } from '../../host/layered/events-rail';
+import { proChromeClass } from '../../host/layered/focus-card';
 import { ProSection } from '../../host/layered/section-title';
 import { DOCKER_HINTS } from './copy';
 import { DockerChartCard, DockerFocusCard, DockerKpiTile, DockerPie } from './docker-card';
@@ -119,9 +120,8 @@ export default function DockerOverviewPane({
         </div>
       </ProSection>
       <ProSection title="重点关注">
-        <div className="grid grid-cols-1 gap-3 min-[1280px]:grid-cols-2" data-docker-focus-row="">
-          <div data-docker-width="1/2">
-            <DockerFocusCard
+        <div className={proChromeClass.shortcutGrid} data-docker-focus-row="">
+          <DockerFocusCard
               label="CPU 最高的容器"
               hint={DOCKER_HINTS.cpuFocus}
               figure={loading ? '' : view.focusCpu.figure}
@@ -134,9 +134,7 @@ export default function DockerOverviewPane({
               onRetry={onRetry}
               onOpen={onOpenContainers}
             />
-          </div>
-          <div data-docker-width="1/2">
-            <DockerFocusCard
+          <DockerFocusCard
               label="内存使用率最高的容器"
               hint={DOCKER_HINTS.memFocus}
               figure={loading ? '' : view.focusMem.figure}
@@ -149,7 +147,6 @@ export default function DockerOverviewPane({
               onRetry={onRetry}
               onOpen={onOpenContainers}
             />
-          </div>
         </div>
       </ProSection>
       <ProSection title="趋势">

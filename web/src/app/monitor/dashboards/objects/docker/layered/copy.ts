@@ -8,7 +8,8 @@ const textId = (suffix: string) => `monitor.dashboards.text.${suffix}`;
 export const DOCKER_COPY = {
   tabOverview: [textId('dockerCategoryTabOverview'), '概览'],
   tabContainers: [textId('dockerCategoryTabContainers'), '容器'],
-  alertDrawerTitle: [textId('dockerCategoryAlertDrawerTitle'), '告警']
+  alertDrawerTitle: [textId('dockerCategoryAlertDrawerTitle'), '告警'],
+  alertEmptyHint: [textId('dockerCategoryAlertEmptyHint'), '该实例在所选时间范围内没有告警']
 } as const;
 
 export type DockerCopyKey = keyof typeof DOCKER_COPY;
@@ -39,7 +40,7 @@ export const DOCKER_HINTS = {
   traffic: [line('网络收发', '所有运行中容器每秒接收、发送的网络数据量相加。')],
   cpu: [
     line('容器 CPU 占用率', '各容器占用的 CPU。按单核计，占满多个核时可以超过 100%。'),
-    line('图上的线', '默认画这段时间里最高值最大的 5 个容器，右侧可多选查看其他容器。')
+    line('图上的线', '默认画当前时间窗里最新读数最高的 5 个容器，和右侧排行的前 5 名一致。')
   ],
   memPercent: [
     line('内存使用率排行', '各容器已用内存占它可用上限的比例，从高到低。'),

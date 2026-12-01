@@ -162,6 +162,12 @@ export const percentNumber = (value: number): string => {
   return value.toFixed(1);
 };
 
+/** 清单 CPU 列始终一位小数，避免同一列里 0 和 0.0 混排。 */
+export const cpuPercentNumber = (value: number): string => {
+  if (!Number.isFinite(value)) return DOCKER_EMPTY;
+  return value.toFixed(1);
+};
+
 export const percentText = (value: number): string => {
   const text = percentNumber(value);
   return text === DOCKER_EMPTY ? text : `${text}%`;
@@ -219,22 +225,54 @@ export const showDockerContainersTab = (
   uncertain: boolean
 ) => phase !== 'ready' || uncertain || visible;
 
-export const topSeries = (series: readonly NamedSeries[], limit: number): NamedSeries[] => (
+/** 当前时间窗里时间最晚的一个非空点。点序不要求已排好。 */
+export const latestWindowValue = (points: readonly NamedPoint[]): number | null => {
+  let bestTime = Number.NEGATIVE_INFINITY;
+  let best: number | null = null;
+  points.forEach((point) => {
+    if (typeof point.value !== 'number' || !Number.isFinite(point.value)) return;
+    if (point.time >= bestTime) {
+      bestTime = point.time;
+      best = point.value;
+    }
+  });
+  return best;
+};
+
+/** 折线和右侧排行共用：按窗口最新非空值降序，没有读数的排到最后。 */
+export const rankCpuSeries = (series: readonly NamedSeries[]): NamedSeries[] => (
   [...series].sort((left, right) => {
-    const delta = (peakPoint(right.points)?.value ?? Number.NEGATIVE_INFINITY)
-      - (peakPoint(left.points)?.value ?? Number.NEGATIVE_INFINITY);
+    const leftValue = latestWindowValue(left.points);
+    const rightValue = latestWindowValue(right.points);
+    if ((leftValue == null) !== (rightValue == null)) return leftValue == null ? 1 : -1;
+    const delta = (rightValue ?? 0) - (leftValue ?? 0);
     if (delta !== 0) return delta;
     return left.name.localeCompare(right.name, 'zh');
-  }).slice(0, limit)
+  })
+);
+
+export const cpuRankRows = (series: readonly NamedSeries[]): RankRow[] => (
+  rankCpuSeries(series).map((item) => {
+    const latest = latestWindowValue(item.points);
+    return {
+      name: item.name,
+      primary: latest,
+      secondary: null,
+      text: latest == null ? '—' : percentText(latest),
+      stale: latest == null,
+      sourceSec: null
+    };
+  })
 );
 
 export const plottedCpuNames = (
   series: readonly NamedSeries[],
   selected: ReadonlySet<string>
 ): string[] => {
-  if (selected.size === 0) return topSeries(series, 5).map((item) => item.name);
+  const ranked = rankCpuSeries(series).filter((item) => latestWindowValue(item.points) != null);
+  if (selected.size === 0) return ranked.slice(0, 5).map((item) => item.name);
   const known = new Set(series.map((item) => item.name));
-  return series.map((item) => item.name).filter((name) => selected.has(name) && known.has(name));
+  return ranked.map((item) => item.name).filter((name) => selected.has(name) && known.has(name));
 };
 
 export const cpuUsesSideReadout = (count: number) => count > 3;
@@ -563,7 +601,7 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     netPhase: netPhase === 'error' ? 'error' : (netRx.length || netTx.length ? 'ready' : 'empty'),
     cpuSeries: input.cpuChart.kind === 'error' ? [] : [...input.cpuChart.series],
     cpuPhase: input.cpuChart.kind === 'error' ? 'error' : (input.cpuChart.series.length ? 'ready' : 'empty'),
-    cpuCandidates: byPrimary(cpuRows),
+    cpuCandidates: cpuRankRows(input.cpuChart.kind === 'error' ? [] : input.cpuChart.series),
     memPercentRank,
     memBytesRank,
     netRank,

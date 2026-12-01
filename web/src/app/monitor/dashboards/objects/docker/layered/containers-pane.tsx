@@ -37,14 +37,15 @@ export default function DockerContainersPane({
   const candidates = loading ? [] : view.cpuCandidates;
   const side = cpuUsesSideReadout(candidates.length);
   const plotted = loading ? [] : plottedCpuNames(view.cpuSeries, selected);
-  const cpuItems: DockerSeriesItem[] = (loading ? [] : view.cpuSeries)
-    .filter((item) => plotted.includes(item.name))
-    .map((item, index) => ({
-      id: item.name,
-      label: item.name,
+  const cpuItems: DockerSeriesItem[] = plotted.map((name, index) => {
+    const item = view?.cpuSeries.find((series) => series.name === name);
+    return {
+      id: name,
+      label: name,
       color: dockerSeriesColor(index),
-      points: item.points
-    }));
+      points: item?.points ?? []
+    };
+  });
   const visibleCandidates = candidates.filter((row) => (
     !needle.trim() || row.name.toLowerCase().includes(needle.trim().toLowerCase())
   ));
@@ -62,6 +63,7 @@ export default function DockerContainersPane({
               emptyText="暂无数据"
               onRetry={onRetry}
               percent
+              baselineEvenAxis
               unfoldLegend={cpuItems.length <= 5}
             />
             {side ? (

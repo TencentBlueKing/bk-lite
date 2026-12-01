@@ -7,6 +7,7 @@ import LayeredEntityTable, { type LayeredColumn } from '../../host/layered/entit
 import TableCsvExportButton from '../../host/layered/table-csv-export';
 import {
   byteScale,
+  cpuPercentNumber,
   hourMinute,
   integerText,
   percentNumber,
@@ -55,16 +56,16 @@ export function DockerInventory({
   const [query, setQuery] = useState('');
   const needle = query.trim().toLowerCase();
   const filtered = rows.filter((row) => !needle || row.name.toLowerCase().includes(needle));
-  const mem = byteScale(Math.max(0, ...filtered.map((row) => row.memBytes ?? 0)), false);
-  const rx = byteScale(Math.max(0, ...filtered.map((row) => row.netRx ?? 0)), true);
-  const tx = byteScale(Math.max(0, ...filtered.map((row) => row.netTx ?? 0)), true);
-  const read = byteScale(Math.max(0, ...filtered.map((row) => row.diskRead ?? 0)), true);
-  const write = byteScale(Math.max(0, ...filtered.map((row) => row.diskWrite ?? 0)), true);
+  const mem = byteScale(Math.max(0, ...rows.map((row) => row.memBytes ?? 0)), false);
+  const rx = byteScale(Math.max(0, ...rows.map((row) => row.netRx ?? 0)), true);
+  const tx = byteScale(Math.max(0, ...rows.map((row) => row.netTx ?? 0)), true);
+  const read = byteScale(Math.max(0, ...rows.map((row) => row.diskRead ?? 0)), true);
+  const write = byteScale(Math.max(0, ...rows.map((row) => row.diskWrite ?? 0)), true);
   const tableRows: EntityTableRow[] = filtered.map((row) => ({
     key: row.name,
     labels: {
       name: row.name,
-      cpu: cell(row.cpu, percentNumber(row.cpu ?? 0)),
+      cpu: cell(row.cpu, cpuPercentNumber(row.cpu ?? 0)),
       memPercent: cell(row.memPercent, percentNumber(row.memPercent ?? 0)),
       memBytes: cell(row.memBytes, mem.format(row.memBytes ?? 0)),
       netRx: cell(row.netRx, rx.format(row.netRx ?? 0)),
@@ -121,6 +122,7 @@ export function DockerInventory({
         onSelect={() => undefined}
         emptyText={empty}
         summaryRow={summary}
+        summaryFullWidth
         toolbar={(
           <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
             <Search
