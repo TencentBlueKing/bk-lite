@@ -79,6 +79,7 @@ import GuideEntryButton from './guideEntryButton';
 import { normalizePasswordFields } from '@/components/password/normalizePasswordWhitespace';
 import {
   buildCollectDetectFingerprint as buildCollectDetectFingerprintValue,
+  classifyCollectDetectCreateError,
   collectDetectAlertType,
   collectDetectMaxRetries,
   CollectDetectMode,
@@ -1286,32 +1287,21 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     } catch (error: any) {
       const status = error?.response?.status;
       const respMsg = error?.response?.data?.message || error?.message || '';
-      let warningType: 'no_permission' | 'rate_limit' | undefined;
-      if (
-        status === 429 ||
-        respMsg.includes('频繁') ||
-        respMsg.includes('throttle') ||
-        respMsg.includes('Throttled')
-      ) {
-        warningType = 'rate_limit';
-      } else if (
-        status === 403 ||
-        respMsg.includes('无权') ||
-        respMsg.includes('权限') ||
-        respMsg.includes('permission') ||
-        respMsg.includes('Unauthorized')
-      ) {
-        warningType = 'no_permission';
-      }
+      const failure = classifyCollectDetectCreateError(status, respMsg);
+      const warningType =
+        failure.kind === 'failed' ? undefined : failure.kind;
       updateCollectDetectState(rowKey, {
         status: warningType ? 'warning' : 'failed',
         fingerprint,
         warning_type: warningType,
-        error_message: warningType === 'rate_limit'
-          ? t('monitor.integrations.trialRunRateLimit', '调试过于频繁，请稍后重试')
-          : warningType === 'no_permission'
-            ? t('monitor.integrations.trialRunNoPermission', '当前账号无权调试该对象/节点')
-            : respMsg || t('common.operationFailed')
+        error_message:
+          failure.kind === 'rate_limit'
+            ? failure.preserveMessage
+              ? respMsg
+              : t('monitor.integrations.trialRunRateLimit', '调试过于频繁，请稍后重试')
+            : failure.kind === 'no_permission'
+              ? t('monitor.integrations.trialRunNoPermission', '当前账号无权调试该对象/节点')
+              : respMsg || t('common.operationFailed')
       });
     }
   };

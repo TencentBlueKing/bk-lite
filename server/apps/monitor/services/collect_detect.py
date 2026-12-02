@@ -1,13 +1,14 @@
 import hashlib
 import json
+import time
 import uuid
 from datetime import timedelta
 
 from django.conf import settings
 from django.core.cache import cache
 from django.utils import timezone
+from rest_framework.exceptions import Throttled
 
-from apps.core.exceptions.base_app_exception import ValidationAppException
 from apps.monitor.models import CollectDetectTask, MonitorPlugin, MonitorPluginConfigTemplate
 from apps.monitor.services.collect_detect_runtime import (
     build_telegraf_detect_execution,
@@ -38,7 +39,7 @@ from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.models import Node
 from apps.node_mgmt.services.package import PackageService
 from apps.rpc.exceptions import RpcTimeoutError
-from apps.rpc.executor import Executor
+from apps.rpc.executor import EXECUTE_LOCAL_RPC_TIMEOUT_GRACE_SECONDS, Executor
 from apps.rpc.node_mgmt import NodeMgmt
 
 SENSITIVE_KEYS = {
@@ -69,6 +70,9 @@ AUTH_REJECTED_MESSAGE = "探测请求被目标拒绝（鉴权失败），请检�
 EMPTY_METRICS_MESSAGE = "探测命令已执行，但未采集到有效指标。请检查认证信息、采集过滤条件，或确认目标当前存在可采集数据后重试。"
 NODE_DETECT_BUSY_MESSAGE = "同一采集节点同时进行的探测已达上限（2 个），请等待当前探测完成后再试，避免打满节点和 Stargazer。"
 LOCKED_REGION_ENV_KEY = "STARGAZER_URL"
+NODE_DETECT_LOCK_ATTEMPTS = 4
+NODE_DETECT_LOCK_RETRY_SECONDS = 0.05
+NODE_DETECT_LOCK_TTL_SECONDS = 15
 
 
 def probe_timeout_message(timeout) -> str:
@@ -79,8 +83,34 @@ def probe_timeout_message(timeout) -> str:
 SCRIPT_REQUIRED_RENDER_VARS = ("plugin_id", "instance_id", "instance_type", "config_id", "script", "interval")
 
 
+def _lock_retry_sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def _snapshot_timeout_seconds(task) -> int:
+    snapshot = getattr(task, "request_snapshot", None)
+    raw = snapshot.get("timeout") if isinstance(snapshot, dict) else None
+    try:
+        timeout = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_TIMEOUT_SECONDS
+    if timeout < 1:
+        return DEFAULT_TIMEOUT_SECONDS
+    return min(timeout, MAX_TIMEOUT_SECONDS)
+
+
+def inflight_task_is_live(task, now=None) -> bool:
+    """超时加 NATS 缓冲之后仍未结束的 pending/running 才占并发槽。"""
+    moment = now or timezone.now()
+    anchor = getattr(task, "started_at", None) or getattr(task, "created_at", None)
+    if anchor is None:
+        return True
+    window = timedelta(seconds=_snapshot_timeout_seconds(task) + EXECUTE_LOCAL_RPC_TIMEOUT_GRACE_SECONDS)
+    return moment < anchor + window
+
+
 class _NodeDetectLock:
-    """同一节点的探测创建临界区。缓存不可用时仍按 pending/running 计数兜底。"""
+    """同一节点的探测创建临界区。锁争用或缓存不可用时退回无锁计数，不把抢锁当成已满。"""
 
     def __init__(self, node_id: str):
         self.node_id = str(node_id or "")
@@ -90,24 +120,29 @@ class _NodeDetectLock:
     def __enter__(self):
         if not self.key:
             return self
-        try:
-            self.acquired = bool(cache.add(self.key, "1", timeout=15))
-        except Exception:
-            self.acquired = False
-            return self
-        if not self.acquired:
-            raise ValidationAppException(NODE_DETECT_BUSY_MESSAGE)
+        for attempt in range(NODE_DETECT_LOCK_ATTEMPTS):
+            try:
+                acquired = bool(cache.add(self.key, "1", timeout=NODE_DETECT_LOCK_TTL_SECONDS))
+            except Exception:
+                self.acquired = False
+                return self
+            if acquired:
+                self.acquired = True
+                return self
+            if attempt + 1 < NODE_DETECT_LOCK_ATTEMPTS:
+                _lock_retry_sleep(NODE_DETECT_LOCK_RETRY_SECONDS)
+        self.acquired = False
         return self
 
     def assert_capacity(self):
         if not self.node_id:
             return
-        inflight = CollectDetectTask.objects.filter(
-            node_id=self.node_id,
-            status__in=INFLIGHT_DETECT_STATUSES,
-        ).count()
+        inflight = 0
+        for task in CollectDetectTask.objects.filter(node_id=self.node_id, status__in=INFLIGHT_DETECT_STATUSES):
+            if inflight_task_is_live(task):
+                inflight += 1
         if inflight >= MAX_INFLIGHT_DETECTS_PER_NODE:
-            raise ValidationAppException(NODE_DETECT_BUSY_MESSAGE)
+            raise Throttled(detail=NODE_DETECT_BUSY_MESSAGE)
 
     def __exit__(self, exc_type, exc, tb):
         if self.acquired:
@@ -193,6 +228,7 @@ class CollectDetectService:
                     "instance_key": payload.get("instance_key"),
                     "instance": cls._sanitize_mapping(instance),
                     "env": cls._sanitize_mapping(env),
+                    "timeout": runtime_timeout,
                     **({"credential_id": credential_id} if credential_id else {}),
                 },
             )
@@ -595,8 +631,6 @@ class CollectDetectService:
                 add(value)
         secret_keys = set(region_env or {}) - set(public_env or {})
         for key in secret_keys:
-            if not env_name_is_sensitive(key):
-                continue
             value = (region_env or {}).get(key)
             if region_secret_should_redact(value):
                 add(value)
@@ -631,7 +665,7 @@ class CollectDetectService:
             raw_stdout = "" if raw_result is None else raw_result
             raw_stderr = ""
         has_metrics = stdout_has_influx_metrics(raw_stdout)
-        auth_failure = output_indicates_auth_failure(raw_stdout, raw_stderr)
+        auth_failure = bool(uses_stargazer) and output_indicates_auth_failure(raw_stdout, raw_stderr)
         unreachable = bool(uses_stargazer) and output_indicates_unreachable(raw_stdout, raw_stderr)
         timed_out = execution_result_timed_out(raw_result)
         result["has_metrics"] = bool(has_metrics)
