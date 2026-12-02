@@ -1,0 +1,44 @@
+name: Monitor Collect Detect Gate
+
+# 社区监控插件采集探测契约。只跑标准库脚本和本目录单测，
+# 不安装 Django / PyYAML，也不改动其他模块的 workflow。
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - 'server/apps/monitor/support-files/plugins/**'
+      - 'server/scripts/check_plugin_collect_detect.py'
+      - 'server/scripts/collect_detect_exemptions.json'
+      - 'server/scripts/tests/test_check_plugin_collect_detect.py'
+      - 'server/scripts/pytest.ini'
+      - '.github/workflows/monitor-collect-detect-gate.yml'
+  push:
+    paths:
+      - 'server/apps/monitor/support-files/plugins/**'
+      - 'server/scripts/check_plugin_collect_detect.py'
+      - 'server/scripts/collect_detect_exemptions.json'
+      - 'server/scripts/tests/test_check_plugin_collect_detect.py'
+      - 'server/scripts/pytest.ini'
+      - '.github/workflows/monitor-collect-detect-gate.yml'
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Collect detect contract gate
+        run: python server/scripts/check_plugin_collect_detect.py
+
+      - name: Collect detect gate unit tests
+        run: python -m unittest discover -s server/scripts/tests -p 'test_*.py' -v

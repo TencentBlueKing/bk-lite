@@ -24,14 +24,12 @@ monitor_object_metric:
         Long uptime may require a restart to free memory and clean up resources.
     sqlserver_database_io_read_latency_ms:
       name: Database Read Latency
-      desc: Average latency time for database file read operations, reflecting storage
-        subsystem performance. High latency may indicate storage bottlenecks, network
-        issues, or insufficient hardware performance.
+      desc: Average time a database file spends on one read, reflecting storage read
+        performance. A sustained high value usually means the storage read path is slow.
     sqlserver_database_io_write_latency_ms:
       name: Database Write Latency
-      desc: Average latency time for database file write operations, directly impacting
-        transaction performance and application response times. High latency may affect
-        data write speed and system throughput.
+      desc: Average time a database file spends on one write. A sustained high value
+        slows transactions and usually means the storage write path is under pressure.
     sqlserver_database_io_reads_rate:
       name: Database Read Rate
       desc: Rate of database file read operations, indicating data retrieval load
@@ -93,9 +91,8 @@ monitor_object_metric:
       desc: Rate of transaction-log flushes. Interpret it with database write latency to identify write-intensive workloads and log I/O pressure.
     sqlserver_page_life_expectancy:
       name: Page Life Expectancy
-      desc: Average time data pages stay in the buffer pool, reflecting memory pressure.
-        Low values suggest insufficient memory, potentially causing frequent physical
-        I/O and impacting performance.
+      desc: How long data pages are expected to stay in the buffer pool. When that
+        time stays short, queries read more from disk.
     sqlserver_buffer_cache_hit_ratio:
       name: Buffer Cache Hit Ratio
       desc: Percentage of data page reads satisfied from the buffer pool, reflecting
@@ -155,10 +152,9 @@ monitor_object_metric:
       desc: Rate of cumulative wait time for various wait types in SQL Server, a key
         metric for performance tuning that helps identify system bottlenecks.
     sqlserver_waitstats_waiting_tasks_count:
-      name: Waiting Tasks Count
-      desc: Number of SQL Server tasks currently waiting, reflecting the system's
-        concurrent wait situation. High waiting tasks count may indicate resource
-        contention in the system.
+      name: Waiting Tasks Rate
+      desc: How often SQL Server tasks enter a wait, per second. A sustained high
+        rate usually means heavier resource contention.
     sqlserver_volume_space_available_space_bytes:
       name: Volume Available Space
       desc: Available space on storage volumes, monitoring disk space usage. Insufficient

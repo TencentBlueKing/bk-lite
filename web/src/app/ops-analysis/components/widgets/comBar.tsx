@@ -12,6 +12,7 @@ import {
 import { withChartLinkPoints } from '@/app/ops-analysis/utils/interactionLink';
 import {
   resolveDataLinkTooltipTheme,
+  shouldShowDataLinkHint,
   wrapDataLinkTooltipFormatter,
 } from '@/app/ops-analysis/utils/interactionLinkHint';
 import {
@@ -42,7 +43,7 @@ import {
   scaleScreenMetric,
   scaleScreenMetricFloat,
 } from './shared/screenMetrics';
-import { placeEChartsAxisTooltip, useChartTooltipWheelScrollRef } from '@/components/echarts-tooltip-card';
+import { AXIS_TOOLTIP_FONT_PX, AXIS_TOOLTIP_HEADER_GAP_PX, AXIS_TOOLTIP_MARKER_PX, AXIS_TOOLTIP_PADDING_Y_PX, AXIS_TOOLTIP_ROW_GAP_PX, ECHARTS_AXIS_TOOLTIP_BODY_ATTR, ECHARTS_AXIS_TOOLTIP_HEADER_ATTR, ECHARTS_AXIS_TOOLTIP_SERIES_ATTR, axisTooltipComfortForScale, axisTooltipLinkHintHeight, axisTooltipSeriesColorStyle, bindAxisTooltipSeriesFocus, placeEChartsAxisTooltip, useChartTooltipWheelScrollRef } from '@/components/echarts-tooltip-card';
 import {
   formatLineBarAxisTick,
   formatVisibleChartValue,
@@ -115,6 +116,7 @@ const BarChart: React.FC<BarChartProps> = ({
   const isDataReady = chartData.categories.length > 0;
   const openTrendRef = useRef<(offsetX: number, offsetY: number) => void>(() => {});
   const unbindTrendClickRef = useRef<(() => void) | null>(null);
+  const unbindSeriesFocusRef = useRef<(() => void) | null>(null);
   openTrendRef.current = (offsetX, offsetY) => {
     const chart = chartRef.current?.getEchartsInstance?.() as TrendGridChart | undefined;
     if (!chart) return;
@@ -136,14 +138,19 @@ const BarChart: React.FC<BarChartProps> = ({
   const handleChartReady = useCallback((chart: TrendGridChart) => {
     unbindTrendClickRef.current?.();
     unbindTrendClickRef.current = null;
-    if (!chart?.getZr) return;
-    unbindTrendClickRef.current = bindTrendGridClick(chart, (offsetX, offsetY) => {
-      openTrendRef.current(offsetX, offsetY);
-    });
+    unbindSeriesFocusRef.current?.();
+    unbindSeriesFocusRef.current = null;
+    if (chart?.getZr) {
+      unbindTrendClickRef.current = bindTrendGridClick(chart, (offsetX, offsetY) => {
+        openTrendRef.current(offsetX, offsetY);
+      });
+    }
+    unbindSeriesFocusRef.current = bindAxisTooltipSeriesFocus(chart);
   }, []);
 
   useEffect(() => () => {
     unbindTrendClickRef.current?.();
+    unbindSeriesFocusRef.current?.();
   }, []);
 
   useEffect(() => {
@@ -170,10 +177,17 @@ const BarChart: React.FC<BarChartProps> = ({
         enterable: true,
         confine: true,
         hideDelay: 300,
+        transitionDuration: 0,
         position: function (point: number[], _params: any, el: HTMLElement, _rect: any, size: any) {
           return placeEChartsAxisTooltip(point, size, el, {
             x: scaleScreenMetric(40, screenRenderContext),
             y: scaleScreenMetric(10, screenRenderContext),
+            ...axisTooltipComfortForScale(
+              (value) => scaleScreenMetric(value, screenRenderContext),
+              shouldShowDataLinkHint(surface, link)
+                ? axisTooltipLinkHintHeight(scaleScreenMetric(AXIS_TOOLTIP_FONT_PX, screenRenderContext))
+                : 0,
+            ),
           });
         },
         backgroundColor: chartTheme.tooltipBackgroundColor,
@@ -181,22 +195,22 @@ const BarChart: React.FC<BarChartProps> = ({
         borderColor: chartTheme.tooltipBorderColor,
         extraCssText: `box-shadow: ${chartTheme.tooltipShadow};`,
         textStyle: {
-          fontSize: scaleScreenMetric(12, screenRenderContext),
+          fontSize: scaleScreenMetric(AXIS_TOOLTIP_FONT_PX, screenRenderContext),
           color: chartTheme.tooltipTextColor,
         },
         formatter: wrapDataLinkTooltipFormatter(function (params: any) {
           if (!params || params.length === 0) return '';
-          const tooltipPaddingY = scaleScreenMetric(4, screenRenderContext);
+          const tooltipPaddingY = scaleScreenMetric(AXIS_TOOLTIP_PADDING_Y_PX, screenRenderContext);
           const tooltipPaddingX = scaleScreenMetric(8, screenRenderContext);
-          const tooltipGap = scaleScreenMetric(4, screenRenderContext);
-          const markerSize = scaleScreenMetric(10, screenRenderContext);
+          const tooltipGap = scaleScreenMetric(AXIS_TOOLTIP_HEADER_GAP_PX, screenRenderContext);
+          const markerSize = scaleScreenMetric(AXIS_TOOLTIP_MARKER_PX, screenRenderContext);
           const markerGap = scaleScreenMetric(6, screenRenderContext);
-          let content = `<div style="padding: ${tooltipPaddingY}px ${tooltipPaddingX}px;">
-            <div style="position: sticky; top: 0; z-index: 1; margin-bottom: ${tooltipGap}px; font-weight: bold; background: ${chartTheme.tooltipBackgroundColor};">${params[0].axisValueLabel}</div>`;
+          let content = `<div ${ECHARTS_AXIS_TOOLTIP_HEADER_ATTR} style="padding: ${tooltipPaddingY}px ${tooltipPaddingX}px 0; font-weight: bold;">${params[0].axisValueLabel}</div>`;
+          content += `<div ${ECHARTS_AXIS_TOOLTIP_BODY_ATTR} style="padding: ${tooltipGap}px ${tooltipPaddingX}px ${tooltipPaddingY}px;">`;
 
           params.forEach((param: any) => {
             content += `
-              <div style="display: flex; align-items: center; margin-bottom: ${scaleScreenMetric(2, screenRenderContext)}px;">
+              <div ${ECHARTS_AXIS_TOOLTIP_SERIES_ATTR}="${Number.isInteger(param.seriesIndex) ? param.seriesIndex : ''}" style="${axisTooltipSeriesColorStyle(param.color)}display: flex; align-items: center; margin-bottom: ${scaleScreenMetric(AXIS_TOOLTIP_ROW_GAP_PX, screenRenderContext)}px;">
                 <span style="display: inline-block; width: ${markerSize}px; height: ${markerSize}px; background-color: ${param.color}; border-radius: ${scaleScreenMetric(2, screenRenderContext)}px; margin-right: ${markerGap}px;"></span>
                 <span>${param.seriesName}: ${formatVisibleChartValue(param.value, config)}</span>
               </div>`;
@@ -392,7 +406,7 @@ const BarChart: React.FC<BarChartProps> = ({
   }
 
   return (
-    <div className="mt-2 h-full flex flex-row">
+    <div className="flex h-full min-h-0 flex-row pt-2">
       {/* 图表区域 */}
       <div ref={chartPaneRef} className="flex-1 min-h-0">
         <ReactEcharts

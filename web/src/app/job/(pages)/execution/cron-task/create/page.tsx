@@ -26,7 +26,8 @@ import dayjs from 'dayjs';
 import HostSelectionModal, { HostItem, TargetSourceType } from '@/app/job/components/jobHostSelectionModalRuntime';
 import { AddTargetHostButton, TargetSourceSelector } from '@/app/job/components/target-selection-controls';
 import { createDefaultExecutionName } from '@/app/job/utils/execution-name';
-import { buildScheduledTaskTemplatePayload, buildTemplateParamsPayload, resolveScheduledTaskConcurrencyPolicy } from '@/app/job/utils/scheduledTaskPayload';
+import { buildScheduledTaskTemplatePayload, buildTemplateParamsPayload, resolveScheduledTaskConcurrencyPolicy, toSingleScheduledTeam } from '@/app/job/utils/scheduledTaskPayload';
+import ScheduledTaskTeamField from '@/app/job/components/scheduled-task-team-field';
 import { TemplateParamFields } from '@/app/job/components/template-param-fields';
 import { useUserInfoContext } from '@/context/userInfo';
 import Permission from '@/components/permission';
@@ -46,6 +47,7 @@ const CreateCronTaskPage = () => {
     getCrontabPreview,
   } = useJobApi();
   const { selectedGroup } = useUserInfoContext();
+  const teamTouchedRef = useRef(false);
 
   const [form] = Form.useForm();
   const [defaultTaskName] = useState(() => createDefaultExecutionName(t('job.scheduledTask')));
@@ -107,6 +109,13 @@ const CreateCronTaskPage = () => {
       fetchPlaybooks();
     }
   }, [isApiReady]);
+
+  useEffect(() => {
+    if (teamTouchedRef.current || !selectedGroup?.id) return;
+    const nextTeam = Number(selectedGroup.id);
+    if (form.getFieldValue('team') === nextTeam) return;
+    form.setFieldValue('team', nextTeam);
+  }, [form, selectedGroup]);
 
   useEffect(() => {
     const templateId = templateType === 'script' ? selectedScriptId : selectedPlaybookId;
@@ -198,6 +207,11 @@ const CreateCronTaskPage = () => {
   const handleSubmit = async (enableAfterSave: boolean = false) => {
     try {
       const values = await form.validateFields();
+      const team = toSingleScheduledTeam(values.team);
+      if (!team) {
+        form.setFields([{ name: 'team', errors: [t('job.scheduledTaskSingleTeamRequired')] }]);
+        return;
+      }
       setSubmitting(true);
 
       let scheduleData: { cron_expression?: string; scheduled_time?: string; schedule_type: ScheduleType };
@@ -242,7 +256,7 @@ const CreateCronTaskPage = () => {
         params: buildTemplateParamsPayload(templateParams, values, editedTemplateParams),
         is_enabled: enableAfterSave,
         concurrency_policy: resolveScheduledTaskConcurrencyPolicy(values.concurrency_policy),
-        team: selectedGroup ? [Number(selectedGroup.id)] : [],
+        team,
       };
 
       await createScheduledTask(formData);
@@ -328,6 +342,8 @@ const CreateCronTaskPage = () => {
               placeholder={t('job.descriptionPlaceholder')}
             />
           </Form.Item>
+
+          <ScheduledTaskTeamField onUserChange={() => { teamTouchedRef.current = true; }} />
 
           <Form.Item label={t('job.targetSource')} required>
             <TargetSourceSelector

@@ -2,19 +2,21 @@
 
 from rest_framework import serializers
 
+from apps.core.utils.serializers import TeamNameSerializerMixin
 from apps.job_mgmt.models import JobExecution, Playbook, Script
 from apps.job_mgmt.services.script_normalize import normalize_script_line_endings
 from apps.job_mgmt.services.script_params_service import ScriptParamsService
 from apps.job_mgmt.utils.i18n import choice_message, localize_execution_name, serializer_message
 
 
-class JobExecutionListSerializer(serializers.ModelSerializer):
+class JobExecutionListSerializer(TeamNameSerializerMixin, serializers.ModelSerializer):
     """作业执行列表序列化器"""
 
     job_type_display = serializers.SerializerMethodField()
     trigger_source_display = serializers.SerializerMethodField()
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     duration = serializers.SerializerMethodField(help_text="耗时（秒）")
+    team_name = serializers.SerializerMethodField()
 
     class Meta:
         model = JobExecution
@@ -34,6 +36,8 @@ class JobExecutionListSerializer(serializers.ModelSerializer):
             "finished_at",
             "duration",
             "executor_user",
+            "team",
+            "team_name",
             "created_by",
             "created_at",
         ]
@@ -57,7 +61,7 @@ class JobExecutionListSerializer(serializers.ModelSerializer):
         return data
 
 
-class JobExecutionDetailSerializer(serializers.ModelSerializer):
+class JobExecutionDetailSerializer(TeamNameSerializerMixin, serializers.ModelSerializer):
     """作业执行详情序列化器"""
 
     job_type_display = serializers.SerializerMethodField()
@@ -65,6 +69,7 @@ class JobExecutionDetailSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     script_type_display = serializers.CharField(source="get_script_type_display", read_only=True)
     duration = serializers.SerializerMethodField(help_text="耗时（秒）")
+    team_name = serializers.SerializerMethodField()
 
     class Meta:
         model = JobExecution
@@ -95,6 +100,7 @@ class JobExecutionDetailSerializer(serializers.ModelSerializer):
             "failed_count",
             "executor_user",
             "team",
+            "team_name",
             "target_source",
             "target_list",
             "execution_results",
@@ -185,10 +191,14 @@ class QuickExecuteSerializer(serializers.Serializer):
         mode_count = sum(modes)
 
         if mode_count == 0:
-            raise serializers.ValidationError({"script_id": serializer_message(self, "error.execution_source_required", "必须提供 script_id、playbook_id 或 script_content 其中之一")})
+            raise serializers.ValidationError(
+                {"script_id": serializer_message(self, "error.execution_source_required", "必须提供 script_id、playbook_id 或 script_content 其中之一")}
+            )
 
         if mode_count > 1:
-            raise serializers.ValidationError({"script_id": serializer_message(self, "error.execution_source_exclusive", "script_id、playbook_id、script_content 只能提供其中之一")})
+            raise serializers.ValidationError(
+                {"script_id": serializer_message(self, "error.execution_source_exclusive", "script_id、playbook_id、script_content 只能提供其中之一")}
+            )
 
         # 验证临时输入模式必须指定脚本类型
         if script_content and not attrs.get("script_type"):

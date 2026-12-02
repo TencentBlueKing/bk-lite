@@ -65,16 +65,57 @@ export function bulkCommandIncludesNodeIp(command: string): boolean {
   return command.includes('--node_ip');
 }
 
+export function bulkCommandAvailable(os: string, cpuArchitecture = ''): boolean {
+  return os === 'linux' || (os === 'windows' && cpuArchitecture === 'x86_64');
+}
+
+export function installMethodForPlatform(current: string, os: string, cpuArchitecture: string): string {
+  if (current === BULK_INSTALL_METHOD && !bulkCommandAvailable(os, cpuArchitecture)) {
+    return 'remoteInstall';
+  }
+  return current;
+}
+
 export function installWaysForOs<T extends { value: string }>(
   ways: T[],
   os: string,
-  bulkWay: T
+  bulkWay: T,
+  cpuArchitecture = ''
 ): T[] {
   const base = ways.filter((item) => item.value !== bulkWay.value);
-  if (os === 'linux') {
+  if (bulkCommandAvailable(os, cpuArchitecture)) {
     return [...base, bulkWay];
   }
   return base;
+}
+
+export function saveBlobAsFile(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function copyBulkCommand(options: {
+  requestCopy: () => Promise<{ command?: string | null }>;
+  writeClipboard: (command: string) => void;
+}): Promise<boolean> {
+  let payload: { command?: string | null };
+  try {
+    payload = await options.requestCopy();
+  } catch {
+    return false;
+  }
+  const command = payload?.command ?? '';
+  if (!bulkCommandIncludesNodeIp(command)) {
+    return false;
+  }
+  options.writeClipboard(command);
+  return true;
 }
 
 export function bulkAttemptStatusLabelKey(status: string): string {

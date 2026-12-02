@@ -2,7 +2,7 @@
 
 import asyncio
 import contextlib
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 
 import django
 from asgiref.sync import sync_to_async
@@ -38,13 +38,19 @@ async def _watch_client_disconnect(receive, disconnect: asyncio.Event) -> None:
 
 async def _stop_on_disconnect(iterator, disconnect: asyncio.Event):
     """客户端断开后停止异步流。uvicorn 的 send() 在断开后直接返回，不会打断生成器。"""
+    stream_context = copy_context()
+
+    async def call_iterator(method):
+        return await method()
+
     pending_next = None
     pending_wait = None
     try:
         while True:
             if disconnect.is_set():
                 return
-            pending_next = asyncio.ensure_future(iterator.__anext__())
+            # 同一生成器跨 yield 保留 ContextVar，结束或断开时也在原上下文清理。
+            pending_next = asyncio.create_task(call_iterator(iterator.__anext__), context=stream_context)
             pending_wait = asyncio.ensure_future(disconnect.wait())
             done, _pending = await asyncio.wait(
                 {pending_next, pending_wait},
@@ -74,7 +80,18 @@ async def _stop_on_disconnect(iterator, disconnect: asyncio.Event):
         aclose = getattr(iterator, "aclose", None)
         if aclose is not None:
             with contextlib.suppress(RuntimeError):
-                await aclose()
+                await asyncio.create_task(call_iterator(aclose), context=stream_context)
+
+
+def _should_stop_on_client_disconnect(response, receive) -> bool:
+    """只有显式标记的异步流才监听断开。
+
+    长连接异步流必须显式设置 stop_on_client_disconnect=True。
+    对话事件流除外，断开后仍要跑完，结束事件才能发出。
+    """
+    if receive is None or not response.streaming or not getattr(response, "is_async", False):
+        return False
+    return bool(getattr(response, "stop_on_client_disconnect", False))
 
 
 async def _finish_disconnect_watch(watch_task: asyncio.Task | None) -> None:
@@ -141,8 +158,7 @@ class ResponseCleanupASGIHandler(ASGIHandler):
         watch_task = None
         try:
             receive = _asgi_receive.get()
-            # 只包异步流。同步文件下载保持原路径，短请求也不再读下一条 ASGI 消息。
-            if response.streaming and getattr(response, "is_async", False) and receive is not None:
+            if _should_stop_on_client_disconnect(response, receive):
                 disconnect = asyncio.Event()
                 response.streaming_content = _stop_on_disconnect(response._iterator, disconnect)
                 watch_task = asyncio.create_task(

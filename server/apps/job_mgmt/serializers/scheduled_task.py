@@ -3,6 +3,7 @@
 from django.db import transaction
 from rest_framework import serializers
 
+from apps.core.utils.serializers import TeamNameSerializerMixin
 from apps.job_mgmt.constants import TargetSource
 from apps.job_mgmt.models import ScheduledTask
 from apps.job_mgmt.serializers.validators import validate_scheduled_task_payload
@@ -22,12 +23,15 @@ def _schedule_failure_message(serializer, key: str, default: str, exc: BaseExcep
     return serializer_message(serializer, key, default, detail=detail)
 
 
-class ScheduledTaskListSerializer(serializers.ModelSerializer):
+class ScheduledTaskListSerializer(TeamNameSerializerMixin, serializers.ModelSerializer):
     """定时任务列表序列化器"""
 
     job_type_display = serializers.SerializerMethodField()
     schedule_type_display = serializers.CharField(source="get_schedule_type_display", read_only=True)
     target_count = serializers.SerializerMethodField()
+    team_name = serializers.SerializerMethodField()
+    last_execution_status = serializers.SerializerMethodField()
+    last_execution_at = serializers.SerializerMethodField()
 
     class Meta:
         model = ScheduledTask
@@ -44,8 +48,12 @@ class ScheduledTaskListSerializer(serializers.ModelSerializer):
             "is_enabled",
             "concurrency_policy",
             "last_run_at",
+            "last_execution_at",
+            "last_execution_status",
             "run_count",
             "target_count",
+            "team",
+            "team_name",
             "created_by",
             "created_at",
         ]
@@ -58,13 +66,20 @@ class ScheduledTaskListSerializer(serializers.ModelSerializer):
     def get_job_type_display(self, obj):
         return choice_message(self, "job_type", obj.job_type, obj.get_job_type_display())
 
+    def get_last_execution_status(self, obj):
+        return getattr(obj, "last_execution_status", None)
 
-class ScheduledTaskDetailSerializer(serializers.ModelSerializer):
+    def get_last_execution_at(self, obj):
+        return getattr(obj, "last_execution_at", None)
+
+
+class ScheduledTaskDetailSerializer(TeamNameSerializerMixin, serializers.ModelSerializer):
     """定时任务详情序列化器"""
 
     job_type_display = serializers.SerializerMethodField()
     schedule_type_display = serializers.CharField(source="get_schedule_type_display", read_only=True)
     script_type_display = serializers.CharField(source="get_script_type_display", read_only=True)
+    team_name = serializers.SerializerMethodField()
     script_name = serializers.CharField(source="script.name", read_only=True, default=None)
     playbook_name = serializers.CharField(source="playbook.name", read_only=True, default=None)
 
@@ -99,6 +114,7 @@ class ScheduledTaskDetailSerializer(serializers.ModelSerializer):
             "last_run_at",
             "run_count",
             "team",
+            "team_name",
             "created_by",
             "created_at",
             "updated_by",

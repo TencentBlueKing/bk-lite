@@ -54,6 +54,7 @@ def test_sql_missing_placeholder_is_rejected():
         apply_sql_bindings("select 1", [{"name": "status", "type": "string"}], {"status": "paid"})
 
     assert caught.value.code == "param_placeholder_missing"
+    assert caught.value.message == "查询没有引用这些参数：:status"
 
 
 def test_sql_placeholder_without_a_value_is_rejected():
@@ -157,7 +158,22 @@ def test_excel_missing_column_is_rejected():
             {"window": ["2026-07-17T00:00:00Z", "2026-07-17T06:00:00Z"]},
         )
 
-    assert caught.value.code == "param_placeholder_missing"
+    assert caught.value.code == "excel_filter_field_missing"
+    assert caught.value.message == "数据里没有这些筛选字段：window"
+
+
+def test_excel_missing_column_after_transform_uses_result_wording():
+    with pytest.raises(ConnectorError) as caught:
+        filter_excel_rows(
+            [{"city": "shanghai", "status": "paid", "amount": 10}],
+            [{"name": "city", "type": "string"}, {"name": "created_at", "type": "timeRange"}],
+            {"city": "shanghai", "created_at": ["2026-07-01T00:00:00Z", "2026-07-08T00:00:00Z"]},
+            transform_enabled=True,
+        )
+
+    assert caught.value.code == "excel_filter_field_missing"
+    assert caught.value.message == "转换结果里没有这些筛选字段：created_at"
+    assert "查询没有引用这些参数" not in caught.value.message
 
 
 def test_excel_blank_cell_drops_only_that_row():

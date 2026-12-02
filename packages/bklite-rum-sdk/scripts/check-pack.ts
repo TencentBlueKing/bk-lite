@@ -11,6 +11,7 @@ const expectedFiles = [
   'dist/replay.d.ts',
   'dist/retry.d.ts',
   'dist/transport.d.ts',
+  'dist/user-action.d.ts',
   'package.json',
   'sbom.cdx.json',
 ];

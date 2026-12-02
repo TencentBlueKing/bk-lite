@@ -4,9 +4,12 @@
 """
 import time
 
-from apps.core.logger import logger
 from django.conf import settings
+from django.db import connection
 from django.utils.deprecation import MiddlewareMixin
+
+from apps.core.logger import logger
+from apps.core.utils.request_stages import begin_stages, end_stages, record_query, server_timing_header, stage_log_text, stage_timing_enabled
 
 
 class RequestTimingMiddleware(MiddlewareMixin):
@@ -40,11 +43,17 @@ class RequestTimingMiddleware(MiddlewareMixin):
     def process_request(self, request):
         """记录请求开始时间"""
         request._start_time = time.time()
+        if stage_timing_enabled():
+            request._stage_token = begin_stages()
+            request._stage_db_wrapper = _db_execute_wrapper
+            connection.execute_wrappers.append(request._stage_db_wrapper)
         return None
 
     def process_response(self, request, response):
         """计算并记录请求耗时"""
+        self._clear_stage_wrapper(request)
         if not hasattr(request, "_start_time"):
+            self._end_stages(request)
             return response
 
         # 计算耗时（毫秒）
@@ -52,16 +61,45 @@ class RequestTimingMiddleware(MiddlewareMixin):
 
         # 检查是否需要排除
         if self._should_exclude(request.path):
+            self._end_stages(request)
             return response
 
         # 添加响应头（可选）
         if self.ADD_TIMING_HEADER:
             response["X-Request-Time"] = f"{elapsed_time:.2f}ms"
+        if getattr(request, "_stage_token", None) is not None:
+            header = server_timing_header()
+            if header:
+                response["Server-Timing"] = header
 
         # 记录日志
         self._log_request(request, response, elapsed_time)
+        self._end_stages(request)
 
         return response
+
+    def process_exception(self, request, exception):
+        self._clear_stage_wrapper(request)
+        return None
+
+    @staticmethod
+    def _clear_stage_wrapper(request):
+        wrapper = getattr(request, "_stage_db_wrapper", None)
+        if wrapper is None:
+            return
+        try:
+            connection.execute_wrappers.remove(wrapper)
+        except ValueError:
+            pass
+        request._stage_db_wrapper = None
+
+    @staticmethod
+    def _end_stages(request):
+        token = getattr(request, "_stage_token", None)
+        if token is None:
+            return
+        end_stages(token)
+        request._stage_token = None
 
     def _should_exclude(self, path):
         """判断是否应该排除此路径"""
@@ -85,7 +123,16 @@ class RequestTimingMiddleware(MiddlewareMixin):
 
         # 根据耗时和状态码选择日志级别
         if elapsed_time_ms > self.SLOW_REQUEST_THRESHOLD_MS:
-            logger.warning("Slow %s (threshold: %sms)", log_message, self.SLOW_REQUEST_THRESHOLD_MS)
+            stages = stage_log_text() if getattr(request, "_stage_token", None) is not None else ""
+            if stages:
+                logger.warning(
+                    "Slow %s (threshold: %sms) stages=%s",
+                    log_message,
+                    self.SLOW_REQUEST_THRESHOLD_MS,
+                    stages,
+                )
+            else:
+                logger.warning("Slow %s (threshold: %sms)", log_message, self.SLOW_REQUEST_THRESHOLD_MS)
         elif status_code >= 500:
             logger.error(log_message)
         elif status_code >= 400:
@@ -95,3 +142,11 @@ class RequestTimingMiddleware(MiddlewareMixin):
             return
         else:
             logger.info(log_message)
+
+
+def _db_execute_wrapper(execute, sql, params, many, context):
+    started = time.perf_counter()
+    try:
+        return execute(sql, params, many, context)
+    finally:
+        record_query(time.perf_counter() - started)

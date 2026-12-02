@@ -1,7 +1,6 @@
 import os
 
 import nats_client
-
 from apps.mlops.models.anomaly_detection import (
     AnomalyDetectionDataset,
     AnomalyDetectionDatasetRelease,
@@ -292,7 +291,7 @@ def get_mlops_module_data(
 
     model, team_lookup = entry
     queryset = model.objects.filter(**{f"{team_lookup}__contains": group_id})
-    if child_module == "timeseries_predict_serving":
+    if child_module in {"timeseries_predict_serving", "log_clustering_serving"}:
         from apps.mlops.services.builtin_timeseries import exclude_hidden_builtin
 
         queryset = exclude_hidden_builtin(queryset)

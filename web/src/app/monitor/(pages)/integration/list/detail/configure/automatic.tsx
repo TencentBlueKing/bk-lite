@@ -79,11 +79,19 @@ import GuideEntryButton from './guideEntryButton';
 import { normalizePasswordFields } from '@/components/password/normalizePasswordWhitespace';
 import {
   buildCollectDetectFingerprint as buildCollectDetectFingerprintValue,
+  classifyCollectDetectCreateError,
+  collectDetectAlertType,
+  collectDetectMaxRetries,
   CollectDetectMode,
+  defaultCollectDetectTimeoutSeconds,
+  getCollectDetectOutputBlocks as buildCollectDetectOutputBlocks,
   getCollectDetectResultPresentation,
   getRowsForBatchCollectDetect,
+  isEmptyCollectDetectMetrics,
+  runWithLimitedConcurrency,
   shouldAcceptCollectDetectResult,
-  shouldAutoShowCollectDetectResultOnComplete
+  shouldAutoShowCollectDetectResultOnComplete,
+  summarizeCollectDetectError
 } from './automaticCollectDetect';
 import {
   collectDependencyFieldNames,
@@ -1005,18 +1013,13 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
       instance: buildDetectInstance(record)
     });
 
-  const getCollectDetectOutputBlocks = (task: CollectDetectState) => {
-    const result = task.result || {};
-    return [
-      { label: 'stdout', value: result.stdout },
-      { label: 'stderr', value: result.stderr || task.error_message }
-    ].filter((item) => item.value);
-  };
-
   const showCollectDetectResult = (task: CollectDetectState) => {
     const presentation = getCollectDetectResultPresentation(task);
     const result = task.result || {};
-    const outputBlocks = getCollectDetectOutputBlocks(task);
+    const outputBlocks = buildCollectDetectOutputBlocks(task);
+    const alertType = task.error_message
+      ? collectDetectAlertType(presentation.tone)
+      : null;
     const icon =
       presentation.tone === 'success' ? (
         <CheckCircleOutlined className="text-[#52c41a]" />
@@ -1062,6 +1065,14 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
               </div>
             </div>
           </div>
+          {alertType ? (
+            <Alert
+              className="mt-[12px]"
+              showIcon
+              type={alertType}
+              message={task.error_message}
+            />
+          ) : null}
           <div className="mt-[12px] space-y-[10px]">
             {result.request_url && (
               <div className="overflow-hidden rounded-[6px] border border-[var(--color-border)]">
@@ -1241,7 +1252,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     activeCollectDetectFingerprintRef.current[rowKey] = fingerprint;
     const debugTimeout = isScriptTemplate
       ? scriptTimeoutFromInterval(form.getFieldValue('interval'))
-      : 60;
+      : defaultCollectDetectTimeoutSeconds(currentConfig?.collect_type);
     const maxRetries = isScriptTemplate
       ? Math.max(
         1,
@@ -1249,7 +1260,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           ((debugTimeout + SCRIPT_DETECT_TIMEOUT_MARGIN_SECONDS) * 1000) / 2000
         ) + 2
       )
-      : 60;
+      : collectDetectMaxRetries(debugTimeout);
     updateCollectDetectState(rowKey, {
       status: 'running',
       fingerprint,
@@ -1276,32 +1287,21 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     } catch (error: any) {
       const status = error?.response?.status;
       const respMsg = error?.response?.data?.message || error?.message || '';
-      let warningType: 'no_permission' | 'rate_limit' | undefined;
-      if (
-        status === 429 ||
-        respMsg.includes('频繁') ||
-        respMsg.includes('throttle') ||
-        respMsg.includes('Throttled')
-      ) {
-        warningType = 'rate_limit';
-      } else if (
-        status === 403 ||
-        respMsg.includes('无权') ||
-        respMsg.includes('权限') ||
-        respMsg.includes('permission') ||
-        respMsg.includes('Unauthorized')
-      ) {
-        warningType = 'no_permission';
-      }
+      const failure = classifyCollectDetectCreateError(status, respMsg);
+      const warningType =
+        failure.kind === 'failed' ? undefined : failure.kind;
       updateCollectDetectState(rowKey, {
         status: warningType ? 'warning' : 'failed',
         fingerprint,
         warning_type: warningType,
-        error_message: warningType === 'rate_limit'
-          ? t('monitor.integrations.trialRunRateLimit', '调试过于频繁，请稍后重试')
-          : warningType === 'no_permission'
-            ? t('monitor.integrations.trialRunNoPermission', '当前账号无权调试该对象/节点')
-            : respMsg || t('common.operationFailed')
+        error_message:
+          failure.kind === 'rate_limit'
+            ? failure.preserveMessage
+              ? respMsg
+              : t('monitor.integrations.trialRunRateLimit', '调试过于频繁，请稍后重试')
+            : failure.kind === 'no_permission'
+              ? t('monitor.integrations.trialRunNoPermission', '当前账号无权调试该对象/节点')
+              : respMsg || t('common.operationFailed')
       });
     }
   };
@@ -1327,8 +1327,8 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
         count: runnableRows.length
       })
     );
-    await Promise.all(
-      runnableRows.map((row) => handleCollectDetect(row, 'batch'))
+    await runWithLimitedConcurrency(runnableRows, (row) =>
+      handleCollectDetect(row, 'batch')
     );
   };
 
@@ -1344,18 +1344,22 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
       );
     }
     const clickableClassName = 'cursor-pointer';
+    const openResult = () => {
+      setActiveTrialRowKey(record.key as string);
+      if (!isScriptTemplate) showCollectDetectResult(task);
+    };
+    const withStatusTooltip = (node: React.ReactElement, enabled: boolean) => {
+      if (!enabled) return node;
+      const summary = summarizeCollectDetectError(task.error_message);
+      if (!summary) return node;
+      return <Tooltip title={summary}>{node}</Tooltip>;
+    };
     if (task.status === 'warning') {
-      return (
-        <Tag
-          color="warning"
-          className={clickableClassName}
-          onClick={() => {
-            setActiveTrialRowKey(record.key as string);
-            if (!isScriptTemplate) showCollectDetectResult(task);
-          }}
-        >
+      return withStatusTooltip(
+        <Tag color="warning" className={clickableClassName} onClick={openResult}>
           {t('monitor.integrations.trialRunWarning', '警告')}
-        </Tag>
+        </Tag>,
+        true
       );
     }
     if (['pending', 'running'].includes(task.status)) {
@@ -1363,10 +1367,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
         <Tag
           color="processing"
           className={clickableClassName}
-          onClick={() => {
-            setActiveTrialRowKey(record.key as string);
-            if (!isScriptTemplate) showCollectDetectResult(task);
-          }}
+          onClick={openResult}
         >
           {isScriptTemplate
             ? t('monitor.integrations.scriptCollectRunning', '调试中')
@@ -1374,28 +1375,26 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
         </Tag>
       );
     }
-    return task.status === 'success' ? (
-      <Tag
-        color="success"
-        className={clickableClassName}
-        onClick={() => {
-          setActiveTrialRowKey(record.key as string);
-          if (!isScriptTemplate) showCollectDetectResult(task);
-        }}
-      >
-        {t('monitor.integrations.collectDetectSuccess')}
-      </Tag>
-    ) : (
-      <Tag
-        color="error"
-        className={clickableClassName}
-        onClick={() => {
-          setActiveTrialRowKey(record.key as string);
-          if (!isScriptTemplate) showCollectDetectResult(task);
-        }}
-      >
+    if (isEmptyCollectDetectMetrics(task)) {
+      return withStatusTooltip(
+        <Tag color="warning" className={clickableClassName} onClick={openResult}>
+          {t('monitor.integrations.collectDetectEmptyMetrics', '未采到指标')}
+        </Tag>,
+        true
+      );
+    }
+    if (task.status === 'success') {
+      return (
+        <Tag color="success" className={clickableClassName} onClick={openResult}>
+          {t('monitor.integrations.collectDetectSuccess')}
+        </Tag>
+      );
+    }
+    return withStatusTooltip(
+      <Tag color="error" className={clickableClassName} onClick={openResult}>
         {t('monitor.integrations.collectDetectFailed')}
-      </Tag>
+      </Tag>,
+      true
     );
   };
 

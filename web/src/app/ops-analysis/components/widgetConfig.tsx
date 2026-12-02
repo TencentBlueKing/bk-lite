@@ -721,8 +721,12 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
         requestParams.namespace_id = effectiveNamespaceId;
       }
 
-      const { data } = await getSourceDataByApiId(resolvedId, requestParams);
+      const loaded = await getSourceDataByApiId(resolvedId, requestParams);
       if (!isCurrentInteractionSample(sampleReadRef.current, ticket)) return;
+      if (loaded.warnings?.length) {
+        message.warning(loaded.warnings.join('\n'));
+      }
+      const data = loaded.data;
       setPreviewRawData(data);
       if (previewOpen) {
         setSuppliedPreviewRawData(data);

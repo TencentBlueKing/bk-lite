@@ -8,7 +8,7 @@ type SearchFilters = Record<
 interface FieldConfig {
   name: string; // 字段名，如 'operating_system', 'ip'
   label: string; // 显示标签
-  lookup_expr: 'in' | 'icontains' | 'bool' | string; // 查询类型，支持扩展
+  lookup_expr: 'in' | 'icontains' | 'bool' | 'eq' | 'exact' | 'range' | string; // 查询类型，支持扩展
   value?: string[] | string | boolean; // 默认值，in类型是数组，icontains是字符串，boolean是布尔
   options?: Array<{ id: string; name: string }>; // in类型才有options
 }

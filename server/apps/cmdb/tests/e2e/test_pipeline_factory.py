@@ -28,28 +28,28 @@ def _read(rel_path: str):
 # 注:每个对象的 port 字段名可能不同(influxdb/redis 用 "port",nginx stargazer raw 用 "listen_port")
 # 用 (model_id, port_field_name) 元组描述差异
 FACTORY_COVERED_MODEL_IDS = [
-    "influxdb",   # port="18086" from stargazer raw["port"]
-    "mysql",      # port="13306"
-    "nginx",      # port from stargazer raw["listen_port"]
-    "redis",      # port="16379" from stargazer raw["port"]
-    "kafka",      # port="9092" from stargazer raw["port"](middleware runner)
-    "tomcat",     # port="8080" from stargazer raw["port"](middleware runner,extra_payload_keys={"result": True})
-    "elasticsearch", # port="9200",db 平铺;fixture 目录用 elasticsearch,task 内部用 model_id="es"(plugin supported_model_id).PipelineFactory 会映射到 "es"。
-    "postgresql",   # port="15432",db 平铺;plugin inst_name 短名 "pg" 而非 model_id(apps/cmdb/collection/plugins/community/db/postgresql.py)
-    "mongodb",    # port="27017",db 平铺(形态 B,raw_stdout 自身即平铺 dict),plugin=apps/cmdb/collection/plugins/community/db/mongodb.py
-    "haproxy",    # port="80&8404" 多端口拼接字符串(middleware runner,extra_payload_keys={"result": True});raw_stdout 走公共契约 raw_stdout_envelope_b 形态(无 bk_inst_name/bk_obj_id);plugin=apps/cmdb/collection/plugins/community/middleware/haproxy.py
+    "influxdb",  # port="18086" from stargazer raw["port"]
+    "mysql",  # port="13306"
+    "nginx",  # port from stargazer raw["listen_port"]
+    "redis",  # port="16379" from stargazer raw["port"]
+    "kafka",  # port="9092" from stargazer raw["port"](middleware runner)
+    "tomcat",  # port="8080" from stargazer raw["port"](middleware runner,extra_payload_keys={"result": True})
+    "elasticsearch",  # port="9200",db 平铺;fixture 目录用 elasticsearch,task 内部用 model_id="es"(plugin supported_model_id).PipelineFactory 会映射到 "es"。
+    "postgresql",  # port="15432",db 平铺;plugin inst_name 短名 "pg" 而非 model_id(apps/cmdb/collection/plugins/community/db/postgresql.py)
+    "mongodb",  # port="27017",db 平铺(形态 B,raw_stdout 自身即平铺 dict),plugin=apps/cmdb/collection/plugins/community/db/mongodb.py
+    "haproxy",  # port="80&8404" 多端口拼接字符串(...);plugin=haproxy.py  # noqa: E501
     "zookeeper",  # port="2181",middleware runner result=True;plugin 字段集对齐 ZookeeperCollectionPlugin.field_mapping
-    "rabbitmq",   # port="5672",middleware runner result=True;raw_stdout 是形态 B(平铺);plugin=apps/cmdb/collection/plugins/community/middleware/rabbitmq.py
-    "consul",     # port="8500",middleware runner result=True;raw_stdout 形态 B(平铺);plugin=apps/cmdb/collection/plugins/community/middleware/consul.py
-    "minio",      # port="9000",middleware runner result=True;raw_stdout 形态 A(含 bk_inst_name/bk_obj_id);plugin=apps/cmdb/collection/plugins/community/middleware/minio.py
-    "apache",     # port="80",middleware runner result=True;raw_stdout 形态 B(平铺);plugin=apps/cmdb/collection/plugins/community/middleware/apache.py
-    "openresty",  # port="80" from stargazer raw["listen_port"](middleware runner,extra_payload_keys={"result": True});raw_stdout 形态 B(平铺);stargazer 源 G3.6 placeholder 由脚本格式推导;plugin 字段集对齐 OpenrestyCollectionPlugin.field_mapping(含 openresty_path/doc_root,与 nginx 高度对称但 openresty_path 替 nginx_path)
-    "activemq",   # port="61616",middleware runner result=True;raw_stdout 形态 B(平铺);plugin=apps/cmdb/collection/plugins/community/middleware/activemq.py;fixture 字段 bin_path/config 对应 plugin install_path/conf_path(未对齐,expected 子集只断言 ip_addr/port/version/inst_name)
-    "keepalived", # 不映射 port,用 virtual_router_id="51"(G4.8 placeholder);middleware runner result=True;_extract_port fallback 到 virtual_router_id
-    "rocketmq",   # port="10911"(G4.9 placeholder,JVM 启动阻塞),middleware runner result=True;raw_stdout 形态 B(平铺,无 success/result);field_mapping 含 configfile=partial(pick_value, keys=("configfile","conf_path","config_file"));discover 脚本 plugins/inputs/rocketmq/rocketmq_default_discover.sh L48 port 默认 10911
-    "etcd",       # port="2379",middleware runner result=True;raw_stdout 是 list-of-dict 形态(4 项同 IP/port 不同探测路径);plugin=apps/cmdb/collection/plugins/community/middleware/etcd.py
-    "memcached",  # port="11211",middleware runner result=True;raw_stdout 是 list-of-dict 形态(3 项同 IP,仅首项含有效 port);plugin=apps/cmdb/collection/plugins/community/middleware/memcached.py(MemcachedCollectionPlugin);field_mapping 含 inst_name/ip_addr/port/version/install_path/maxconn/cachesize/user_name
-    "squid",      # port="instead."(G5.2.x stargazer 端采集器对 ubuntu 容器内 squid 解析异常,真实落盘的占位符),middleware runner result=True;raw_stdout 形态 B(平铺,含 bk_inst_name/bk_obj_id);plugin=apps/cmdb/collection/plugins/community/middleware/squid.py,field_mapping 含 install_path/config_file_path/cache_dir/access_log/error_log/visible_hostname;version 字段为空字符串由 pick_value 兜底
+    "rabbitmq",  # port="5672",middleware runner result=True;raw_stdout 是形态 B(平铺);plugin=apps/cmdb/collection/plugins/community/middleware/rabbitmq.py
+    "consul",  # port="8500",middleware runner result=True;raw_stdout 形态 B(平铺);plugin=apps/cmdb/collection/plugins/community/middleware/consul.py
+    "minio",  # port="9000",middleware runner result=True;raw_stdout 形态 A;plugin=minio.py
+    "apache",  # port="80",middleware runner result=True;raw_stdout 形态 B(平铺);plugin=apps/cmdb/collection/plugins/community/middleware/apache.py
+    "openresty",  # port from listen_port; plugin=openresty.py
+    "activemq",  # port="61616"; plugin=activemq.py
+    "keepalived",  # 不映射 port,用 virtual_router_id="51"(G4.8 placeholder);middleware runner result=True;_extract_port fallback 到 virtual_router_id
+    "rocketmq",  # port="10911"; plugin=rocketmq.py
+    "etcd",  # port="2379"; plugin=etcd.py
+    "memcached",  # port="11211"; plugin=memcached.py
+    "squid",  # port placeholder; plugin=squid.py
 ]
 
 
@@ -118,6 +118,7 @@ def test_pipeline_fixture_driven_via_factory(monkeypatch, model_id, runner_plugi
 
     # 2) 流水线层
     from apps.cmdb.tests.e2e import pipeline
+
     run = pipeline.run_full_pipeline_generic(
         raw_items=raw_items,
         runner_cls=runner_cls,
@@ -135,19 +136,15 @@ def test_pipeline_fixture_driven_via_factory(monkeypatch, model_id, runner_plugi
     inst = instances[0]
     jsonschema.validate(inst, inst_schema)
     expected_subset_key = (
-        "expected_instance_subset_fixture_driven"
-        if "expected_instance_subset_fixture_driven" in expected_doc
-        else "expected_instance_subset"
+        "expected_instance_subset_fixture_driven" if "expected_instance_subset_fixture_driven" in expected_doc else "expected_instance_subset"
     )
     expected_subset = expected_doc[expected_subset_key]
     for field, want in expected_subset.items():
         got = inst.get(field)
         assert got == want, f"{model_id} 字段 {field}：期望 {want!r}，实际 {got!r}"
 
-    # inst_name 规则 {ip}-{name_token}-{port} 兜底校验
-    # name_token 优先取 expected_doc.inst_name_alias(plugin 自定义短名,如 postgresql→"pg");
-    # 未声明则用 pipeline_model_id(plugin supported_model_id,如 elasticsearch→"es")。
+    # inst_name 规则默认 {ip}-{name_token}-{port}。
+    # Nginx 一类进程型中间件声明 inst_name_omits_port，只用 {ip}-{name_token}。
     name_token = expected_doc.get("inst_name_alias", pipeline_model_id)
-    assert inst["inst_name"] == f"{ip_addr}-{name_token}-{port}", (
-        f"{model_id} inst_name 规则违反：{inst['inst_name']!r} != {ip_addr}-{name_token}-{port}"
-    )
+    expected_inst_name = f"{ip_addr}-{name_token}" if expected_doc.get("inst_name_omits_port") else f"{ip_addr}-{name_token}-{port}"
+    assert inst["inst_name"] == expected_inst_name, f"{model_id} inst_name 规则违反：{inst['inst_name']!r} != {expected_inst_name}"

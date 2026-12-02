@@ -3202,6 +3202,7 @@ def test_get_install_command_view_passes_cpu_architecture(monkeypatch):
 
 @pytest.mark.django_db
 def test_controller_manual_install_includes_normalized_cpu_architecture(monkeypatch):
+    CloudRegion.objects.get_or_create(id=1, defaults={"name": "manual-arch-region"})
     factory = APIRequestFactory()
     view = InstallerViewSet.as_view({"post": "controller_manual_install"})
     monkeypatch.setattr(

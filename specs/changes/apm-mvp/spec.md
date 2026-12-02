@@ -571,6 +571,6 @@ RUN_APM_CONTAINER_CONTRACT=1 pytest tests/test_data_plane_contract.py -v
 
 ## Further Notes
 
-- 本规格覆盖并修正 `spec/requirements/APM` 中“接入列表按服务键聚合”“接入页不签发凭证”“Service 表同时保存接入方式与实例状态”等旧口径；过期 Storybook/PRD 只能作为视觉参考，不构成第二份契约。
+- 本规格覆盖并修正原 `spec/requirements/APM`（现为 `specs/capabilities/legacy-requirements-apm-*`）中“接入列表按服务键聚合”“接入页不签发凭证”“Service 表同时保存接入方式与实例状态”等旧口径；过期 Storybook/PRD 只能作为视觉参考，不构成第二份契约。
 - 默认 VictoriaMetrics 当前部署保留期为 30 天；VictoriaTraces、Collector 和 edge 已有部署资产，但必须按 Slice 2 在当前 worktree 隔离启动并完成真实数据验证。
 - 本设计遵守 Server 启动约束：所有遥测目录对账、通知渠道投递和外部健康检查都属于运行期、可重试、非启动硬门禁。

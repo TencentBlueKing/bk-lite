@@ -7,6 +7,7 @@ import {
 
 import { sanitizeReplayEvent } from './replay-privacy';
 import { CoreRumTransport } from './transport';
+import { installNamedClicks, withoutFaroUserAction } from './user-action';
 
 /**
  * CDN onboarding facade. `initCoreRum` wires the platform-owned defaults for
@@ -62,7 +63,7 @@ export function initCoreRum(config: InitCoreRumConfig): Faro {
     ? (config.replay && config.replay.samplingRate) || 0.1
     : 0;
 
-  const instrumentations: Instrumentation[] = [...getWebInstrumentations()];
+  const instrumentations: Instrumentation[] = withoutFaroUserAction(getWebInstrumentations());
 
   if (replayEnabled && window.__coreRumReplay) {
     const replay = window.__coreRumReplay;
@@ -102,6 +103,8 @@ export function initCoreRum(config: InitCoreRumConfig): Faro {
     ],
     instrumentations,
   });
+
+  installNamedClicks(faro);
 
   // Default view = pathname; pages produce page views out of the box.
   function syncViewFromLocation() {

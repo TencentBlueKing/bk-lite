@@ -138,6 +138,13 @@ function buildTimeline(data: RumSessionJourney): TimelineItem[] {
   return items.filter((i) => Number.isFinite(i.at)).sort((a, b) => a.at - b.at);
 }
 
+function formatNetworkDuration(value: unknown): string {
+  const text = String(value ?? '').trim();
+  if (!text) return '';
+  if (/^\d+(\.\d+)?$/.test(text)) return `${Math.round(Number(text))}ms`;
+  return text;
+}
+
 function formatEventTime(at: number): string {
   return new Date(at).toLocaleTimeString(undefined, {
     hour: '2-digit',
@@ -458,7 +465,7 @@ export default function SessionDetailPage() {
           <RumMetricGrid
             cells={[
               {
-                label: t('rum.sessions.viewsCount', '浏览'),
+                label: t('rum.sessions.viewsCount', '打开次数'),
                 value: String(session.viewCount),
                 tone: session.viewCount > 0 ? 'info' : 'neutral',
               },
@@ -501,6 +508,13 @@ export default function SessionDetailPage() {
                       </Tag>
                     ) : null}
                   </div>
+                  {journey?.truncated ? (
+                    <span className="text-xs text-[var(--color-text-3)]">
+                      {t('rum.sessions.timelineTruncated', '只显示前 {n} 条', {
+                        n: journey.eventLimit || 0,
+                      })}
+                    </span>
+                  ) : null}
                   <Segmented
                     size="small"
                     value={tab}
@@ -764,6 +778,11 @@ export default function SessionDetailPage() {
                                     <span className="break-all font-mono text-[var(--color-text-3)]">
                                       {String(item.raw.url || '')}
                                     </span>
+                                    {formatNetworkDuration(item.raw.duration) ? (
+                                      <span className="font-mono tabular-nums text-[var(--color-text-3)]">
+                                        {formatNetworkDuration(item.raw.duration)}
+                                      </span>
+                                    ) : null}
                                   </div>
                                 ) : null}
                                 {item.kind === 'console' && item.raw ? (
@@ -850,7 +869,7 @@ export default function SessionDetailPage() {
                     value={
                       session.userId
                         ? session.userId
-                        : t('rum.sessions.anonymous', '匿名访客')
+                        : t('rum.sessions.anonymous', '匿名')
                     }
                   />
                   <SessionMetaRow
@@ -886,9 +905,16 @@ export default function SessionDetailPage() {
                     value={session.application || app}
                   />
                   <SessionMetaRow
+                    label={t('rum.sessions.clientIp', '客户端 IP')}
+                    mono
+                    title={session.clientIp || undefined}
+                    copyText={session.clientIp || undefined}
+                    value={session.clientIp || '—'}
+                  />
+                  <SessionMetaRow
                     label={t('rum.sessions.environment', '环境')}
                     mono
-                    value={session.environment || 'production'}
+                    value={session.environment || '—'}
                   />
                   <SessionMetaRow
                     label={t('rum.sessions.release', '版本')}

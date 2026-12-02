@@ -14,17 +14,18 @@ const SEGMENTS: { key: keyof RumViewDist; label: string; cls: string }[] = [
 
 export default function DistributionBar({ dist }: { dist: RumViewDist }) {
   const { t } = useTranslation();
-  const total = dist.good + dist.needsImprove + dist.poor + dist.missing;
+  const rated = dist.good + dist.needsImprove + dist.poor;
+  const total = rated + dist.missing;
   if (total <= 0) return <span className="text-xs text-[var(--color-text-3)]">—</span>;
-  const goodPct = Math.round((dist.good / total) * 100);
+  const goodPct = rated > 0 ? Math.round((dist.good / rated) * 100) : null;
 
   const tooltip = (
     <div className="flex flex-col gap-1 py-0.5 text-xs">
-      <div className="font-medium">{t('rum.views.dist.label', 'CWV 分布')}</div>
+      <div className="font-medium">{t('rum.views.dist.label', 'LCP 分布')}</div>
       {SEGMENTS.map((seg) => {
         const n = dist[seg.key] || 0;
         if (n <= 0) return null;
-        const pct = Math.round((n / total) * 100);
+        const pct = seg.key === 'missing' || rated <= 0 ? null : Math.round((n / rated) * 100);
         return (
           <div key={seg.key} className="flex items-center justify-between gap-4">
             <span className="inline-flex items-center gap-1.5">
@@ -32,7 +33,9 @@ export default function DistributionBar({ dist }: { dist: RumViewDist }) {
               {t(`rum.views.dist.${seg.label}`)}
             </span>
             <span className="font-mono tabular-nums">
-              {pct}% ({n})
+              {seg.key === 'missing'
+                ? t('rum.views.dist.missingCount', '缺失 {n}', { n })
+                : `${pct}% (${n})`}
             </span>
           </div>
         );
@@ -51,7 +54,7 @@ export default function DistributionBar({ dist }: { dist: RumViewDist }) {
           })}
         </div>
         <span className="w-7 shrink-0 text-right text-[11px] font-medium tabular-nums text-[var(--color-text-3)]">
-          {goodPct}%
+          {goodPct == null ? '—' : `${goodPct}%`}
         </span>
       </div>
     </Tooltip>

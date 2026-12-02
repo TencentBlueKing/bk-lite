@@ -3,7 +3,7 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from apps.rum.constants import DEFAULT_BUDGETS, SUBJECT_APPLICATION_GET
+from apps.rum.constants import BKLITE_RUM_SDK_VERSION, DEFAULT_BUDGETS, FARO_WEB_SDK_VERSION, GRAFANA_RRWEB_VERSION, SUBJECT_APPLICATION_GET
 from apps.rum.models import RumApplication
 from apps.rum.services.analytics import UnavailableAnalytics
 from apps.rum.services.applications import ApplicationsService
@@ -137,6 +137,7 @@ def _snippet_body(**extra):
         "collectUrl": "https://telemetry.example.test/rum/v1/collect",
         "replayUrl": "https://telemetry.example.test/rum/v1/replay",
         "sdkCdnUrl": "https://cdn.example.test/rum/bklite-rum-sdk.js",
+        "sdkPackageUrl": f"https://console.example.test/rum/bklite-rum-sdk-{BKLITE_RUM_SDK_VERSION}.tgz",
         "replay": {"enabled": False},
     }
     body.update(extra)
@@ -144,29 +145,79 @@ def _snippet_body(**extra):
 
 
 _SDK_CDN = "https://cdn.example.test/rum/bklite-rum-sdk.js"
+_SDK_PACKAGE = f"https://console.example.test/rum/bklite-rum-sdk-{BKLITE_RUM_SDK_VERSION}.tgz"
+
+
+def _install_line(*packages: str) -> str:
+    return "// npm install " + " ".join((_SDK_PACKAGE, *packages))
 
 
 def test_snippets_use_bklite_rum_sdk():
     set_ = build_snippet(_snippet_body(), _SDK_CDN)
     npm = set_["npm"]
     advanced = set_["advanced"]["npm"]
+    faro_sdk = f"@grafana/faro-web-sdk@{FARO_WEB_SDK_VERSION}"
+    faro_tracing = f"@grafana/faro-web-tracing@{FARO_WEB_SDK_VERSION}"
+    assert npm.splitlines()[0] == _install_line(faro_sdk, faro_tracing)
+    assert set_["react"].splitlines()[0] == _install_line(
+        faro_sdk,
+        faro_tracing,
+        f"@grafana/faro-react@{FARO_WEB_SDK_VERSION}",
+    )
+    assert set_["generic"] == npm
     assert "from 'bklite-rum-sdk'" in npm
-    assert "bklite-rum-sdk@0.1.0" not in npm
-    assert "bklite-rum-sdk@0.1.0" in advanced
+    assert f"bklite-rum-sdk@{BKLITE_RUM_SDK_VERSION}" not in npm
+    assert f"bklite-rum-sdk@{BKLITE_RUM_SDK_VERSION}" not in advanced
+    assert "bun add" not in npm
+    assert "bun add" not in advanced
+    assert "npm install" not in advanced
+    assert "cdn.example.test" not in npm.splitlines()[0]
     assert "initCoreRum" in set_["cdn"]
     assert "bklite-rum-sdk.js" in set_["cdn"]
-    assert "logicalViewNameForPathname" not in npm
-    assert "bun add --exact" not in npm
+    assert set_["advanced"]["cdn"] == ""
+    assert "syncViewFromLocation()" in npm
+    assert "pushState" in npm
+    assert "replaceState" in npm
+    assert "popstate" in npm
+    assert "setView({ name: logicalViewNameForPathname(location.pathname) })" in npm
+    assert "faro.api.setUser({ id: username })" in npm
+    assert "cookie or localStorage" in npm
+    assert "faro.api.setUser({ id: username })" in set_["cdn"]
+    assert "return pathname || '/'" in npm
+    for typescript_only in ("pathname: string", " as History", "History['pushState']", "): string"):
+        assert typescript_only not in npm
     assert "package.json overrides" not in npm
-    assert "logicalViewNameForPathname" in advanced
-    assert "pushState" in advanced
     assert "package.json overrides" in advanced
+    assert '"overrides"' in advanced
+    assert "logicalViewNameForPathname" in advanced
+    assert "route template" in advanced
+    assert "pushState" not in advanced
+    assert "syncViewFromLocation" not in advanced
     assert "apiKey: 'browser-key-abcdefgh'" in npm
     assert "collectUrl: 'https://telemetry.example.test/rum/v1/collect'" in npm
-    assert "FaroRouteView" not in set_["react"]
-    assert "logicalViewNameForPathname" not in set_["react"]
-    assert "FaroRouteView" in set_["advanced"]["react"]
+    assert "FaroRouteView" in set_["react"]
+    assert "logicalViewNameForPathname" in set_["react"]
+    assert "FaroRouteView" not in set_["advanced"]["react"]
     assert "logicalViewNameForPathname" in set_["advanced"]["react"]
+    assert f"'@grafana/faro-react': '{FARO_WEB_SDK_VERSION}'" in set_["advanced"]["react"]
+
+    replayed = build_snippet(_snippet_body(replay={"enabled": True, "samplingRate": 0.25}), _SDK_CDN)
+    replay_line = replayed["npm"].splitlines()[0]
+    assert replay_line == _install_line(
+        faro_sdk,
+        faro_tracing,
+        f"@grafana/faro-instrumentation-replay@{FARO_WEB_SDK_VERSION}",
+        f"@grafana/rrweb@{GRAFANA_RRWEB_VERSION}",
+    )
+    assert f"'@grafana/faro-instrumentation-replay': '{FARO_WEB_SDK_VERSION}'" in replayed["advanced"]["npm"]
+    assert "pushState" not in replayed["advanced"]["npm"]
+
+
+def test_snippet_rejects_missing_sdk_package_url():
+    body = _snippet_body()
+    body["sdkPackageUrl"] = "bklite-rum-sdk@0.1.0"
+    with pytest.raises(ValidationError, match="sdkPackageUrl must be an absolute http"):
+        build_snippet(body, _SDK_CDN)
 
 
 def test_snippet_session_sampling_rate():

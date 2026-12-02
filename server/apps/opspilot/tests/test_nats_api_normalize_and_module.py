@@ -52,7 +52,7 @@ def test_trigger_workflow_by_nats_missing_workflow_and_engine_success():
         "result": False,
         "message": "message is required",
     }
-    bot = Bot.objects.create(name="nats-bot", team=[1])
+    bot = Bot.objects.create(name="nats-bot", team=[1], online=True)
     assert trigger_workflow_by_nats("hello", 1, ["u1"], bot.id, "start") == {
         "result": False,
         "message": "Bot workflow not found",
@@ -87,7 +87,7 @@ def test_nats_flow_locale_uses_the_first_user_with_a_language():
     blank = _locale_user("blank-locale", "")
     english = _locale_user("english-user", "en")
     chinese = _locale_user("chinese-user", "zh-CN")
-    bot = Bot.objects.create(name="nats-locale", team=[1])
+    bot = Bot.objects.create(name="nats-locale", team=[1], online=True)
     BotWorkFlow.objects.create(bot=bot, flow_json={}, web_json={})
     captured = {}
 

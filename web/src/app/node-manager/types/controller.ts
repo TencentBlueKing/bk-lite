@@ -248,6 +248,11 @@ export interface BulkInstallAttempt {
   attempt_count: number;
 }
 
+export interface BulkInstallDownload {
+  filename: string;
+  url: string;
+}
+
 export interface BulkInstallBatch {
   batch_id: number;
   status: string;
@@ -256,7 +261,114 @@ export interface BulkInstallBatch {
   failure_count: number;
   expires_at: string;
   command: string;
+  download?: BulkInstallDownload | null;
   items: BulkInstallAttempt[];
+}
+
+export interface BulkInstallCopyResult {
+  command: string;
+  download?: BulkInstallDownload | null;
+}
+
+export interface InstallPageListParams {
+  cloud_region_id: number;
+  page?: number;
+  page_size?: number;
+  ip?: string;
+  type?: string;
+  os?: string;
+  package_version?: string;
+  cpu_architecture?: string;
+  status?: string;
+  created_from?: string;
+  created_to?: string;
+  expires_from?: string;
+  expires_to?: string;
+}
+
+export interface InstallPagePayload<T> {
+  count: number;
+  page: number;
+  page_size: number;
+  items: T[];
+}
+
+export interface InstallPageRemoteTask {
+  id: number;
+  created_at: string;
+  created_by: string;
+  type: string;
+  os: string;
+  package_version: string;
+  success_count: number;
+  failure_count: number;
+  running_count: number;
+}
+
+export interface InstallPageRemoteNode {
+  task_node_id: number;
+  ip: string;
+  node_name: string;
+  node_id: string;
+  os: string;
+  status: string;
+  username: string;
+  port: number;
+  winrm_scheme?: 'http' | 'https';
+  winrm_transport?: 'ntlm';
+  winrm_cert_validation?: boolean;
+  result?: Record<string, unknown> | null;
+}
+
+export interface InstallPageManualRecord {
+  id: number;
+  created_at: string;
+  created_by: string;
+  os: string;
+  cpu_architecture: string;
+  package_version: string;
+  package_version_id: number;
+  host_count: number;
+  waiting_count: number;
+  installed_count: number;
+  incomplete_count: number;
+}
+
+export interface InstallPageManualHost {
+  id: number;
+  ip: string;
+  node_name: string;
+  node_id: string;
+  status: string;
+}
+
+export interface InstallPageBulkBatch {
+  id: number;
+  created_at: string;
+  created_by: string;
+  os: string;
+  package_version: string;
+  package_version_id: number;
+  accepted_count: number;
+  max_success_count: number;
+  expires_at: string;
+  status: string;
+}
+
+export interface InstallPageBulkAttempt {
+  id: number;
+  ip: string;
+  node_name: string;
+  cpu_architecture: string;
+  status: string;
+  message: string;
+}
+
+export interface InstallPageAdjustParams {
+  cloud_region_id: number;
+  expires_in_days: number;
+  max_success_count: number;
+  package_id: number;
 }
 
 export interface CreateBulkInstallParams {

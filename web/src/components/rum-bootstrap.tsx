@@ -17,7 +17,7 @@ declare global {
       app: { name: string; environment?: string };
       endpoint: string;
       apiKey: string;
-      replay?: false;
+      replay?: false | { samplingRate?: number };
     }) => RumFaro;
     __bkliteRum?: RumFaro;
   }
@@ -43,20 +43,28 @@ const ensureRum = () => {
         app: { name: config.app, environment: config.environment },
         endpoint: config.endpoint,
         apiKey: config.apiKey,
-        replay: false,
+        replay: config.replay ? { samplingRate: config.replaySamplingRate } : false,
       });
       resolve(window.__bkliteRum);
     };
+    const load = (src: string) =>
+      new Promise<void>((done, fail) => {
+        const script = document.createElement('script');
+        script.src = src;
+        script.async = true;
+        script.onload = () => done();
+        script.onerror = () => fail();
+        document.head.appendChild(script);
+      });
     if (window.initCoreRum) {
       start();
       return;
     }
-    const script = document.createElement('script');
-    script.src = '/rum/bklite-rum-sdk.js';
-    script.async = true;
-    script.onload = start;
-    script.onerror = () => resolve(undefined);
-    document.head.appendChild(script);
+    const assets = config.replay ? ['/rum/bklite-rum-replay.js', '/rum/bklite-rum-sdk.js'] : ['/rum/bklite-rum-sdk.js'];
+    void assets
+      .reduce((chain, src) => chain.then(() => load(src)), Promise.resolve())
+      .then(start)
+      .catch(() => resolve(undefined));
   });
   return starting;
 };

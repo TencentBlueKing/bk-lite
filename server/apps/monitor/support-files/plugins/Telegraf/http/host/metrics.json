@@ -1,6 +1,7 @@
 {
   "plugin": "Host Remote",
   "plugin_desc": "Remote host metrics collection via SSH/WinRM through Ansible Executor. Supports CPU, memory, disk, and network metrics without agent installation on target hosts.",
+  "support_collect_detect": true,
   "status_query": "any({instance_type='os', collect_type='http', config_type='host'}) by (instance_id)",
   "instance_fact_bindings": [
     {
