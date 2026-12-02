@@ -12,11 +12,11 @@ from apps.system_mgmt.models import App, Menu, Role
 @pytest.mark.django_db
 def test_initialized_designer_can_edit_drafts_without_running_or_publishing():
     config = json.loads(Path("support-files/system_mgmt/menus/itsm.json").read_text())
-    app = App.objects.create(name="itsd", display_name="IT ServiceDesk")
+    app = App.objects.create(name="itsp", display_name="IT SERVICE PORTAL")
     for _ in range(2):
         create_resource(app, config["menus"])
         create_default_roles(app, config["roles"])
-    role = Role.objects.get(app="itsd", name="designer")
+    role = Role.objects.get(app="itsp", name="designer")
     grants = set(Menu.objects.filter(id__in=role.menu_list).values_list("name", flat=True))
     assert grants == {"workflow-View", "workflow-Add", "workflow-Draft", "form-View", "form-Add", "form-Edit"}
 

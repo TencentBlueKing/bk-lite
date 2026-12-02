@@ -42,7 +42,7 @@ export default function FormListPage() {
       return;
     }
     const created = await api.createForm({ name: name.trim(), key: `form_${Date.now()}` }) as { id: number };
-    router.push(`/itsd/form/designer/${created.id}`);
+    router.push(`/itsp/form/designer/${created.id}`);
   };
 
   return (
@@ -56,14 +56,14 @@ export default function FormListPage() {
           dataSource={items.filter((item) => !keyword.trim() || `${item.name} ${item.key}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
           locale={{ emptyText: t('itsm.admin.emptyForm') }}
           columns={[
-            { title: t('itsm.portal.name'), dataIndex: 'name', key: 'name', render: (value: string, item: NamedItem) => <ItsmListEntry href={`/itsd/form/designer/${item.id}`}>{value}</ItsmListEntry> },
+            { title: t('itsm.portal.name'), dataIndex: 'name', key: 'name', render: (value: string, item: NamedItem) => <ItsmListEntry href={`/itsp/form/designer/${item.id}`}>{value}</ItsmListEntry> },
             { title: t('itsm.admin.key'), dataIndex: 'key', key: 'key' },
             {
               title: t('itsm.ticket.action'),
               key: 'action',
               fixed: 'right', width: 120,
               render: (_value, record: NamedItem) => <ItsmRowActions items={[
-                {key: 'design', label: t('itsm.admin.designForm'), kind: 'edit', onClick: () => router.push(`/itsd/form/designer/${record.id}`)},
+                {key: 'design', label: t('itsm.admin.designForm'), kind: 'edit', onClick: () => router.push(`/itsp/form/designer/${record.id}`)},
               ]} />,
             },
           ]}

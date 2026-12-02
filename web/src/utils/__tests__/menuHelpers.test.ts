@@ -432,8 +432,8 @@ describe('findSectionMenuChildren', () => {
 });
 
 it('ITSM 详情选中最近的列表页签，避免短前缀抢占', () => {
-  const items = [menu({url:'/itsd/form',name:'form'}), menu({url:'/itsd/form/tables',name:'data'}), menu({url:'/itsd/form/integrations',name:'data'})];
-  expect(resolveSegmentedSelectedUrl('/itsd/form/tables/3', items)).toBe('/itsd/form/tables');
-  expect(resolveSegmentedSelectedUrl('/itsd/form/integrations/13/configure', items)).toBe('/itsd/form/integrations');
-  expect(resolveSegmentedSelectedUrl('/itsd/form/tables-extra', items)).toBe('/itsd/form');
+  const items = [menu({url:'/itsp/form',name:'form'}), menu({url:'/itsp/form/tables',name:'data'}), menu({url:'/itsp/form/integrations',name:'data'})];
+  expect(resolveSegmentedSelectedUrl('/itsp/form/tables/3', items)).toBe('/itsp/form/tables');
+  expect(resolveSegmentedSelectedUrl('/itsp/form/integrations/13/configure', items)).toBe('/itsp/form/integrations');
+  expect(resolveSegmentedSelectedUrl('/itsp/form/tables-extra', items)).toBe('/itsp/form');
 });

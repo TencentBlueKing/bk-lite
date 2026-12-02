@@ -5,7 +5,7 @@ from apps.itsm.models import ItsmSetting
 
 BASIC_SETTINGS_DEFAULTS = {
     "product_name": "IT服务台",
-    "tab_title": "IT ServiceDesk",
+    "tab_title": "IT服务台",
     "attachment_types": "",
     "show_process_log": True,
     "user_display": "display_name",

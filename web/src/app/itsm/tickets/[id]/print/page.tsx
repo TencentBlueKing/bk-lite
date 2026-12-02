@@ -44,7 +44,7 @@ export default function Page() {
 
   return <section className="mx-auto flex w-full flex-col gap-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
     <header className="flex flex-wrap items-center gap-3 border-b border-[var(--color-border)] pb-3">
-      <ItsmBackButton label={t('itsm.print.backToDetail')} href={`/itsd/tickets/${id}${fromTicketCenter ? '?from=tickets' : ''}`} />
+      <ItsmBackButton label={t('itsm.print.backToDetail')} href={`/itsp/tickets/${id}${fromTicketCenter ? '?from=tickets' : ''}`} />
       <h1 className="text-base font-semibold">{t('itsm.print.title')}</h1>
       <Button type="primary" icon={<PrinterOutlined aria-hidden />} className="ml-auto" disabled={preview.status !== 'ready' || !canPrint}
         onClick={() => frame.current?.contentWindow?.print()}>{t('itsm.print.action')}</Button>
