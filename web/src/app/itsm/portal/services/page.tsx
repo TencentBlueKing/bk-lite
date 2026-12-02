@@ -3,12 +3,13 @@
 import { ItsmListEntry } from '@/app/itsm/components/list-entry';
 import { showItsmError } from '@/app/itsm/components/error-feedback';
 
-import { PlusOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 
 import { ItsmRowActions, ItsmListToolbar, ItsmCreateButton } from '@/app/itsm/components/list-controls';
 
-import { Alert, Button, Input, Select, Switch, message } from 'antd';
+import { Alert, Button, Input, Popconfirm, Select, Switch, Tooltip, message } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
+import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { UserSelector } from '../../components/user-selector';
 import { ItsmDrawer as OperateModal, ItsmModal } from '@/app/itsm/components/interaction-surfaces';
 import CustomTable from '@/app/itsm/components/itsm-list-table';
@@ -167,50 +168,74 @@ export default function ServiceManagePage() {
   });
 
   if (canManage === false) return <Alert type="warning" message="你没有服务目录管理权限" />;
-  if (canManage === undefined) return null;
+  if (canManage === undefined) {
+    return <div role="status" aria-busy="true" aria-label="服务管理加载中" className="flex h-full min-h-0 gap-4">
+      <div aria-hidden="true" className="h-full w-64 shrink-0 rounded-md bg-[var(--color-bg)]" />
+      <div aria-hidden="true" className="h-full min-w-0 flex-1 rounded-md bg-[var(--color-bg)] px-4 pt-3">
+        <div className="mb-4 ml-auto h-8 w-60 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)] motion-reduce:animate-none" />
+        <div className="h-40 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)] motion-reduce:animate-none" />
+      </div>
+    </div>;
+  }
+
+  const catalogRow = (selected: boolean) => `group flex min-w-0 cursor-pointer items-center gap-1 rounded-md pr-1 ${selected ? 'bg-[var(--color-primary-bg-active)]' : 'hover:bg-[var(--color-fill-1)]'}`;
 
   return (
-    <div className="flex min-h-0 gap-4">
-      <div className="flex w-64 shrink-0 flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
-        <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-2">
-          <span className="text-sm font-medium text-[var(--color-text-1)]">{t('itsm.portal.catalog')}</span>
-          <Button type="text" size="small" icon={<PlusOutlined />} onClick={() => startCatalog()}>{t('itsm.common.create')}</Button>
+    <div className="flex h-full min-h-0 min-w-0 gap-4">
+      <aside className="flex h-full w-64 shrink-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2">
+          <span className="truncate text-sm font-medium text-[var(--color-text-1)]">{t('itsm.portal.catalog')}</span>
+          <Tooltip title={t('itsm.portal.newCatalog')}>
+            <Button type="text" size="small" aria-label={t('itsm.portal.newCatalog')} icon={<PlusOutlined />} onClick={() => startCatalog()} />
+          </Tooltip>
         </div>
-        <button
-          type="button"
-          className={`px-3 py-2 text-left text-sm ${catalogId === null ? 'bg-[var(--color-fill-1)] text-[var(--color-primary)]' : 'text-[var(--color-text-1)]'}`}
-          onClick={() => setCatalogId(null)}
-        >
-          {t('itsm.portal.allServices')}
-        </button>
-        {catalogs.map((item) => (
-          <div key={item.id} className={`flex items-center justify-between px-3 py-2 ${catalogId === item.id ? 'bg-[var(--color-fill-1)]' : ''}`}>
-            <button type="button" className="min-w-0 flex-1 truncate text-left text-sm" onClick={() => setCatalogId(item.id)}>
-              {item.parent_id ? '└ ' : ''}{item.name}
-            </button>
-            <ItsmRowActions items={[
-              {key:'edit',label:t('itsm.common.edit'),kind:'edit',onClick:()=>startCatalog(item)},
-              {key:'delete',label:t('itsm.common.delete'),kind:'delete',danger:true,confirm:{title:t('itsm.portal.deleteCatalog')},onClick:()=>api.deleteCatalog(item.id).then(load).catch((error:unknown)=>showItsmError(error, t('itsm.portal.deleteFailed'), message.error))},
-            ]} />
-          </div>
-        ))}
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-4">
-        <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+        <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto pb-3">
+          <button
+            type="button"
+            aria-current={catalogId === null ? 'true' : undefined}
+            className={`${catalogRow(catalogId === null)} cursor-pointer px-2 py-2 text-left text-sm ${catalogId === null ? 'font-medium text-[var(--color-primary)]' : 'text-[var(--color-text-1)]'}`}
+            onClick={() => setCatalogId(null)}
+          >
+            <span className="block truncate">{t('itsm.portal.allServices')}</span>
+          </button>
+          {catalogs.map((item) => {
+            const selected = catalogId === item.id;
+            return <div key={item.id} className={`${catalogRow(selected)} ${item.parent_id ? 'pl-6' : 'pl-2'}`}>
+              <button type="button" aria-current={selected ? 'true' : undefined} className={`min-w-0 flex-1 cursor-pointer truncate py-2 text-left text-sm ${selected ? 'font-medium text-[var(--color-primary)]' : 'text-[var(--color-text-1)]'}`} onClick={() => setCatalogId(item.id)}>
+                {item.name}
+              </button>
+              <span className="flex shrink-0 items-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+                <Tooltip title={t('itsm.common.edit')}>
+                  <Button type="text" size="small" aria-label={t('itsm.common.edit')} icon={<EditOutlined />} onClick={() => startCatalog(item)} />
+                </Tooltip>
+                <Tooltip title={t('itsm.common.delete')}>
+                  <span>
+                    <Popconfirm title={t('itsm.portal.deleteCatalog')} onConfirm={() => api.deleteCatalog(item.id).then(load).catch((error: unknown) => showItsmError(error, t('itsm.portal.deleteFailed'), message.error))}>
+                      <Button type="text" size="small" danger aria-label={t('itsm.common.delete')} icon={<DeleteOutlined />} />
+                    </Popconfirm>
+                  </span>
+                </Tooltip>
+              </span>
+            </div>;
+          })}
+        </nav>
+      </aside>
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
           <ItsmListToolbar search={{value:keyword,onChange:setKeyword,placeholder:t('itsm.portal.searchService')}}
             actions={<ItsmCreateButton onClick={() => startService()} />} />
-          <CustomTable queryKey={`${catalogId}:${keyword}`}
+          <CustomTable fill queryKey={`${catalogId}:${keyword}`}
             rowKey="id"
             dataSource={shown}
             locale={{ emptyText: t('itsm.portal.emptyServices') }}
             columns={[
-              { title: t('itsm.portal.name'), dataIndex: 'name', key: 'name', render: (value: string, item: ServiceItem) => <ItsmListEntry onClick={() => startService(item)}>{value}</ItsmListEntry> },
-              { title: t('itsm.ticket.flow'), dataIndex: 'workflow_name', key: 'workflow_name', render: (value: string) => value || '—' },
-              { title: t('itsm.portal.description'), dataIndex: 'description', key: 'description', render: (value: string) => value || '—' },
+              { title: t('itsm.portal.name'), dataIndex: 'name', key: 'name', ellipsis: true, render: (value: string, item: ServiceItem) => <ItsmListEntry onClick={() => startService(item)}>{value}</ItsmListEntry> },
+              { title: t('itsm.ticket.flow'), dataIndex: 'workflow_name', key: 'workflow_name', width: 180, ellipsis: true, render: (value: string) => <EllipsisWithTooltip className="w-full truncate" text={value || '—'} /> },
+              { title: t('itsm.portal.description'), dataIndex: 'description', key: 'description', ellipsis: true, render: (value: string) => <EllipsisWithTooltip className="w-full truncate" text={value || '—'} /> },
               {
                 title: t('itsm.portal.hot'),
                 dataIndex: 'is_hot',
                 key: 'is_hot',
+                width: 100,
                 render: (value: boolean, item: ServiceItem) => (
                   <Switch checked={value} onChange={(checked) => { void api.createService({ id: item.id, is_hot: checked }).then(load); }} />
                 ),
@@ -219,6 +244,7 @@ export default function ServiceManagePage() {
                 title: t('itsm.portal.enabled'),
                 dataIndex: 'is_enabled',
                 key: 'is_enabled',
+                width: 88,
                 render: (value: boolean, item: ServiceItem) => (
                   <Switch aria-label={t('itsm.portal.toggleService', undefined, { name: item.name })} checked={value} onChange={checked => {
                     if (checked && item.requires_handler_group) {
@@ -230,7 +256,7 @@ export default function ServiceManagePage() {
                   }} />
                 ),
               },
-              { fixed: 'right' as const, width: 120,
+              { fixed: 'right' as const, width: 160,
                 title: t('itsm.ticket.action'),
                 key: 'actions',
                 render: (_value: unknown, item: ServiceItem) => <ItsmRowActions items={[{key: 'action-0', label: t('itsm.common.edit'), kind: 'edit' as const, onClick: () => startService(item)},
@@ -238,10 +264,9 @@ export default function ServiceManagePage() {
               },
             ]}
           />
-        </div>
       </div>
       <ItsmModal formValue={{catalogName,parentId}} title={editingCatalog ? t('itsm.portal.editCatalog') : t('itsm.portal.newCatalog')} open={catalogOpen} onCancel={() => setCatalogOpen(false)} onOk={saveCatalog}>
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-6">
           <FieldRow label={t('itsm.portal.name')}>
             <Input placeholder={t('itsm.portal.catalogName')} value={catalogName} onChange={(event) => setCatalogName(event.target.value)} />
           </FieldRow>
@@ -258,7 +283,7 @@ export default function ServiceManagePage() {
         </div>
       </ItsmModal>
       <OperateModal formValue={{serviceName,serviceCatalogId,workflowId,description,isHot,isEnabled,handlerGroup,visibility,visibleUsers,visibleGroups}} okButtonProps={{ disabled: missingGroup }} title={editingService ? t('itsm.common.edit') : t('itsm.portal.newService')} open={serviceOpen} onCancel={() => setServiceOpen(false)} onOk={saveService}>
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-6">
           <FieldRow label={t('itsm.portal.name')}>
             <Input placeholder={t('itsm.portal.serviceName')} value={serviceName} onChange={(event) => setServiceName(event.target.value)} />
           </FieldRow>

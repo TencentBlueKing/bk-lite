@@ -1,6 +1,6 @@
 'use client';
 import { cloneElement, useEffect, useRef, useState, type ReactElement } from 'react';
-import { Button, Form, Spin } from 'antd';
+import { Button, Form } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useItsmApi } from '../api/useItsmApi';
 import type { FormChoice, FieldFetchBinding, FormFieldSchema, FormSchema } from '../types';
@@ -217,14 +217,16 @@ export function ScopedFetchControl({ field, context, children, value, onChange, 
   if (['select', 'multiselect'].includes(field.type)) Object.assign(props, {
     showSearch: true, filterOption: false, loading, onSearch: (text: string) => { setQuery(text); setPage(1); },
   });
-  return <div className="flex flex-col gap-1">
-    {cloneElement(children as ReactElement<Record<string, unknown>>, props)}
-    <div className="flex items-center gap-2 text-xs text-[var(--color-text-3)]">
-      {loading && <Spin size="small" />}
-      <Button size="small" type="text" icon={<ReloadOutlined />} aria-label="刷新取数" title="刷新取数" disabled={loading || missing} onClick={() => refreshCurrent(1)} />
-      {result?.has_more && <Button size="small" type="link" disabled={loading} onClick={() => refreshCurrent(page + 1)}>加载更多</Button>}
+  const notice = awaitingRefresh || error || result?.has_more;
+  return <div className="flex min-w-0 flex-col gap-1">
+    <div className="flex min-w-0 items-start gap-1">
+      <div className="min-w-0 flex-1">{cloneElement(children as ReactElement<Record<string, unknown>>, props)}</div>
+      <Button type="text" className="shrink-0" icon={<ReloadOutlined />} loading={loading} aria-label="刷新取数" title="刷新取数" disabled={loading || missing} onClick={() => refreshCurrent(1)} />
+    </div>
+    {notice ? <div className="flex items-center gap-2 text-xs text-[var(--color-text-3)]">
+      {result?.has_more && <Button size="small" type="link" className="!px-0" disabled={loading} onClick={() => refreshCurrent(page + 1)}>加载更多</Button>}
       {awaitingRefresh && !loading && <span>依赖已变化，请刷新取数</span>}
       {error && <span role="alert" className="text-[var(--color-fail)]">{error}</span>}
-    </div>
+    </div> : null}
   </div>;
 }

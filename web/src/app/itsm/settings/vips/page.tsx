@@ -39,10 +39,10 @@ export default function Page() {
   }, [api.ready, load]);
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
+      <div className="flex min-h-0 flex-1 flex-col">
         <ItsmListToolbar search={{value:keyword,onChange:setKeyword,placeholder:'搜索用户'}} actions={<ItsmCreateButton onClick={() => setOpen(true)} />} />
-        <CustomTable queryKey={keyword}
+        <CustomTable fill queryKey={keyword}
           rowKey="id"
           dataSource={items.filter(item => `${item.username}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
           locale={{ emptyText: t('itsm.admin.emptyVip') }}

@@ -496,11 +496,14 @@ main.main-content:has(.itsm-portal) {
 }
 
 .itsm-portal .portal-fav-on {
-  color: var(--color-warning);
+  color: var(--color-text-1);
   font-size: 16px;
 }
 
-.itsm-portal .portal-catalog-filter .ant-select-selection-placeholder,
+.itsm-portal .portal-catalog-filter .ant-select-selection-placeholder {
+  color: var(--color-text-4);
+}
+
 .itsm-portal .portal-catalog-filter .ant-select-selection-item {
   color: var(--color-text-1);
 }
@@ -665,6 +668,25 @@ main.main-content:has(.itsm-portal) {
 
 .portal-catalog-dropdown .ant-select-tree-list-holder-inner {
   height: auto !important;
+  align-items: stretch;
+}
+
+.portal-catalog-dropdown .ant-select-tree-treenode {
+  align-items: center;
+}
+
+.portal-catalog-dropdown .ant-select-tree-switcher {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  line-height: 28px;
+}
+
+.portal-catalog-dropdown .ant-select-tree-node-content-wrapper {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
 }
 
 html.dark .itsm-portal.is-plain::before {

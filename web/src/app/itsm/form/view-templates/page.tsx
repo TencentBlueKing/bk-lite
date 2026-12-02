@@ -60,15 +60,15 @@ export default function ViewTemplatesPage() {
     } catch (error) { showItsmError(error, '保存失败', message.error); }
     finally { setSaving(false); }
   };
-  return <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+  return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
     <ItsmListToolbar search={{value:keyword,onChange:setKeyword,placeholder:'搜索模板名称'}} actions={<ItsmCreateButton onClick={() => setOpen(true)} />} />
-    <ItsmListTable queryKey={keyword} rowKey="id" dataSource={items.filter(item => item.name.toLowerCase().includes(keyword.trim().toLowerCase()))} columns={[
+    <ItsmListTable fill queryKey={keyword} rowKey="id" dataSource={items.filter(item => item.name.toLowerCase().includes(keyword.trim().toLowerCase()))} columns={[
       {title:'名称',dataIndex:'name',key:'name'},
       {title:'表单',key:'form',render:(_,item:TemplateItem)=>forms.find(form=>form.id===item.form_id)?.name || item.form_id},
       {title:'字段顺序',key:'fields',render:(_,item:TemplateItem)=>(item.layout?.fields || []).join('、') || '未指定顺序'},
     ]} />
     <OperateModal formValue={{ formId, name, fields, matchStatus }} title="新建视图模板" open={open} onCancel={() => setOpen(false)} onOk={() => void save()} confirmLoading={saving}>
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-6">
         <FieldRow label="表单"><Select className="w-full" showSearch optionFilterProp="label" value={formId} options={forms.map(item=>({value:item.id,label:item.name}))} onChange={setFormId} /></FieldRow>
         <FieldRow label="名称"><Input value={name} onChange={event=>setName(event.target.value)} /></FieldRow>
         <FieldRow label="字段顺序"><Input placeholder="字段标识，逗号分隔" value={fields} onChange={event=>setFields(event.target.value)} /></FieldRow>

@@ -19,8 +19,9 @@ it('导入只有全局入口，操作使用有名称的图标按钮，展示业�
   expect(screen.queryByText('导入为新流程')).toBeNull();
   expect(screen.getByText('V2')).toBeTruthy();
   expect(screen.getByRole('button',{name:'设计'})).toBeTruthy();
-  fireEvent.click(screen.getByRole('button',{name:'更多操作'}));
-  expect(await screen.findByRole('menuitem',{name:'export 导出'})).toBeTruthy();
+  expect(screen.getByRole('button',{name:'版本管理'})).toBeTruthy();
+  expect(screen.getByRole('button',{name:'导出'})).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'更多操作'})).toBeNull();
 });
 it('版本弹窗区分草稿与历史，切换后刷新当前状态', async () => {
   api.enableWorkflowVersion.mockImplementation(async () => { api.listWorkflowVersions.mockResolvedValue({items:[{id:98,version_no:1,is_published:true,is_current:true,ticket_count:2}]}); });
@@ -62,10 +63,15 @@ it.each([[true,true,3,true],[true,false,3,false],[false,true,3,false],[true,true
     api.listWorkflows.mockResolvedValue({can_add:add,can_edit:edit,items:[{id:1,name:'采购流程',key:'purchase',current_version_no:1,published_version_no:version}]});
     api.duplicateWorkflow.mockResolvedValue({id:17});
     render(<Page />);
-    fireEvent.click(await screen.findByRole('button',{name:'更多操作'}));
-    await screen.findByRole('menuitem',{name:/导出/});
-    const item = screen.queryByRole('menuitem',{name:/复制为新流程/});
-    if (!visible) { expect(item).toBeNull(); return; }
+    await screen.findByRole('button',{name:'版本管理'});
+    const more = screen.queryByRole('button',{name:'更多操作'});
+    if (!visible) {
+      expect(more).toBeNull();
+      expect(screen.queryByRole('button',{name:'复制为新流程'})).toBeNull();
+      return;
+    }
+    fireEvent.click(more!);
+    const item = await screen.findByRole('menuitem',{name:/复制为新流程/});
     fireEvent.click(item!);
     await waitFor(() => expect(api.push).toHaveBeenCalledWith('/itsp/workflow/designer/17'));
     expect(api.duplicateWorkflow).toHaveBeenCalledWith(1,3);

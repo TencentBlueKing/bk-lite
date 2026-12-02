@@ -9,7 +9,7 @@ import CustomTable from '@/app/itsm/components/itsm-list-table';
 import { useItsmApi } from '../../api/useItsmApi';
 import { FieldRow } from '../../components/field-row';
 import { UserSelector } from '../../components/user-selector';
-import { showItsmError, ItsmInputError } from '../../components/error-feedback';
+import { showItsmError } from '../../components/error-feedback';
 
 interface PolicyDraft {
   name: string;
@@ -44,6 +44,7 @@ export default function SlaRulePage() {
   const [workflows, setWorkflows] = useState<NamedItem[]>([]);
   const [canEdit, setCanEdit] = useState(false);
   const [draft, setDraft] = useState<PolicyDraft>();
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [editingId, setEditingId] = useState<number>();
   const load = useCallback(async () => {
     const result = await listSla() as { policies: PolicyItem[]; calendars: NamedItem[]; can_edit: boolean };
@@ -68,23 +69,33 @@ export default function SlaRulePage() {
 
   const edit = (item?: PolicyItem) => {
     setEditingId(item?.id);
+    setFieldErrors({});
     setDraft(item || EMPTY_DRAFT);
   };
-  const change = (values: Partial<PolicyDraft>) => setDraft(current => current ? { ...current, ...values } : current);
+  const change = (values: Partial<PolicyDraft>) => {
+    setFieldErrors({});
+    setDraft(current => current ? { ...current, ...values } : current);
+  };
 
   const save = async () => {
     if (!draft) return;
-    if (!draft.name.trim() || !draft.workflow_id || !draft.calendar_id) throw new ItsmInputError('请填写策略名称，选择流程和服务窗口');
-    if (draft.warning_minutes >= draft.minutes) throw new ItsmInputError('预警提前量必须小于时限');
+    const errors: Record<string, string> = {
+      ...(draft.name.trim() ? {} : { name: '请填写策略名称' }),
+      ...(draft.workflow_id ? {} : { workflow: '请选择流程' }),
+      ...(draft.calendar_id ? {} : { calendar: '请选择服务窗口' }),
+      ...(draft.warning_minutes >= draft.minutes ? { warning: '预警提前量必须小于时限' } : {}),
+    };
+    setFieldErrors(errors);
+    if (Object.keys(errors).length) return;
     await saveSla({ ...draft, kind: 'policy', policy_id: editingId, name: draft.name.trim() });
     setDraft(undefined);
     await load();
   };
 
-  return <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+  return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
     <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: '搜索策略或流程' }}
       actions={canEdit ? <ItsmCreateButton onClick={() => edit()} /> : null} />
-    <CustomTable queryKey={keyword} rowKey="id"
+    <CustomTable fill queryKey={keyword} rowKey="id"
       dataSource={policies.filter(item => `${item.name} ${item.workflow_name} ${item.category}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
       locale={{ emptyText: '暂无 SLA 策略' }}
       columns={[
@@ -100,22 +111,22 @@ export default function SlaRulePage() {
             void saveSla({ policy_id: item.id, is_enabled: checked }).then(load).catch((error: unknown) => showItsmError(error, '保存失败', message.error));
           }} />
           : <Tag color={item.workflow_id && value ? 'success' : 'default'}>{item.workflow_id && value ? '已启用' : '未启用'}</Tag> },
-        ...(canEdit ? [{ title: '操作', key: 'actions', width: 80, render: (_value: unknown, item: PolicyItem) => <ItsmRowActions items={[
+        ...(canEdit ? [{ title: '操作', key: 'actions', width: 120, render: (_value: unknown, item: PolicyItem) => <ItsmRowActions items={[
           { key: 'edit', kind: 'edit', label: '编辑策略', onClick: () => edit(item) },
         ]} /> }] : []),
       ]} />
     {draft && <ItsmDrawer open title={editingId ? '编辑 SLA 策略' : '新建 SLA 策略'} formValue={draft}
       onCancel={() => setDraft(undefined)} onOk={save}>
-      <div className="flex flex-col gap-4">
-        <FieldRow label="策略名称"><Input aria-label="策略名称" maxLength={128} value={draft.name} onChange={e => change({ name: e.target.value })} /></FieldRow>
-        <FieldRow label="适用流程"><Select aria-label="适用流程" className="w-full" showSearch optionFilterProp="label" value={draft.workflow_id} options={workflows.map(item => ({ value: item.id, label: item.name }))} onChange={workflow_id => change({ workflow_id })} /></FieldRow>
+      <div className="flex flex-col gap-6">
+        <FieldRow label="策略名称" required error={fieldErrors.name}><Input aria-label="策略名称" status={fieldErrors.name ? 'error' : undefined} maxLength={128} value={draft.name} onChange={e => change({ name: e.target.value })} /></FieldRow>
+        <FieldRow label="适用流程" required error={fieldErrors.workflow}><Select aria-label="适用流程" status={fieldErrors.workflow ? 'error' : undefined} className="w-full" showSearch optionFilterProp="label" value={draft.workflow_id} options={workflows.map(item => ({ value: item.id, label: item.name }))} onChange={workflow_id => change({ workflow_id })} /></FieldRow>
         <FieldRow label="策略类别"><Select aria-label="策略类别" className="w-full" value={draft.category} options={CATEGORIES} onChange={category => change({ category })} /></FieldRow>
         <FieldRow label="计时目标"><Select aria-label="计时目标" className="w-full" value={draft.target} options={TARGETS} onChange={target => change({ target })} /></FieldRow>
-        <FieldRow label="服务窗口"><Select aria-label="服务窗口" className="w-full" showSearch optionFilterProp="label" value={draft.calendar_id} options={calendars.map(item => ({ value: item.id, label: item.name }))} onChange={calendar_id => change({ calendar_id })} /></FieldRow>
+        <FieldRow label="服务窗口" required error={fieldErrors.calendar}><Select aria-label="服务窗口" status={fieldErrors.calendar ? 'error' : undefined} className="w-full" showSearch optionFilterProp="label" value={draft.calendar_id} options={calendars.map(item => ({ value: item.id, label: item.name }))} onChange={calendar_id => change({ calendar_id })} /></FieldRow>
         <FieldRow label="时限（分钟）"><InputNumber aria-label="时限（分钟）" className="w-full" min={1} max={525600} precision={0} value={draft.minutes} onChange={value => change({ minutes: value ?? 1 })} /></FieldRow>
-        <FieldRow label="提前预警（分钟）" align="start">
+        <FieldRow label="提前预警（分钟）" align="start" error={fieldErrors.warning}>
           <div className="flex flex-col gap-2">
-            <InputNumber aria-label="提前预警（分钟）" className="w-full" min={0} precision={0} value={draft.warning_minutes} onChange={value => change({ warning_minutes: value ?? 0 })} />
+            <InputNumber aria-label="提前预警（分钟）" status={fieldErrors.warning ? 'error' : undefined} className="w-full" min={0} precision={0} value={draft.warning_minutes} onChange={value => change({ warning_minutes: value ?? 0 })} />
             <span className="text-xs text-[var(--color-text-3)]">按服务窗口提前通知当前处理人，填 0 关闭预警。</span>
           </div>
         </FieldRow>

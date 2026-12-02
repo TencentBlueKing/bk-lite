@@ -69,12 +69,12 @@ export default function Page() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
+      <div className="flex min-h-0 flex-1 flex-col">
         <ItsmListToolbar leading={<ItsmListTabs activeKey={status} onChange={setStatus} items={[
           {key:'all',label:'全部'}, {key:'enabled',label:'启用'}, {key:'disabled',label:'停用'},
         ]} />} search={{ value: keyword, onChange: setKeyword, placeholder: '搜索公告标题' }} actions={<ItsmCreateButton onClick={() => start()} />} />
-        <CustomTable queryKey={`${status}:${keyword}`}
+        <CustomTable fill queryKey={`${status}:${keyword}`}
           rowKey="id"
           dataSource={items.filter(item => (status === 'all' || (status === 'enabled' ? item.is_enabled : !item.is_enabled)) && item.title.toLowerCase().includes(keyword.trim().toLowerCase()))}
           locale={{ emptyText: t('itsm.admin.emptyNotice') }}
@@ -82,7 +82,7 @@ export default function Page() {
             { title: t('itsm.admin.noticeTitle'), dataIndex: 'title', key: 'title', render: (value: string, item: NoticeItem) => <ItsmListEntry onClick={() => start(item)}>{value}</ItsmListEntry> },
             { title: t('itsm.admin.content'), dataIndex: 'content', key: 'content', ellipsis: true },
             { title: t('itsm.admin.state'), key: 'enabled', render: (_value: unknown, item: NoticeItem) => (item.is_enabled ? t('itsm.admin.enable') : t('itsm.admin.disable')) },
-            { fixed: 'right' as const, width: 120,
+            { fixed: 'right' as const, width: 200,
               title: t('itsm.ticket.action'),
               key: 'actions',
               render: (_value: unknown, item: NoticeItem) => <ItsmRowActions items={[{key: 'action-0', label: t('itsm.common.edit'), kind: 'edit' as const, onClick: () => start(item)},
@@ -95,7 +95,7 @@ export default function Page() {
         />
       </div>
       <OperateModal formValue={{title,content}} title={editing ? t('itsm.admin.editNotice') : t('itsm.admin.newNotice')} open={open} onCancel={() => setOpen(false)} onOk={save}>
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-6">
           <FieldRow label={t('itsm.admin.noticeTitle')}>
             <Input placeholder={t('itsm.admin.noticeTitle')} value={title} onChange={(event) => setTitle(event.target.value)} />
           </FieldRow>

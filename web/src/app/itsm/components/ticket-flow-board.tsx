@@ -140,8 +140,10 @@ function FlowNavigation({ nodes, focusIds }: { nodes: TicketProgressNode[]; focu
   </div>;
 }
 
-export function TicketFlowBoard({ nodes, edges }: { nodes: TicketProgressNode[]; edges: TicketProgressEdge[] }) {
-  const [open, setOpen] = useState(false);
+export function TicketFlowBoard({ nodes, edges, open: openProp, onOpenChange }: { nodes: TicketProgressNode[]; edges: TicketProgressEdge[]; open?: boolean; onOpenChange?: (open: boolean) => void }) {
+  const [innerOpen, setInnerOpen] = useState(false);
+  const open = openProp ?? innerOpen;
+  const setOpen = (next: boolean) => { onOpenChange?.(next); if (openProp === undefined) setInnerOpen(next); };
   const [fullscreen, setFullscreen] = useState(false);
   const prepared = useMemo(() => withPassedGateways(nodes, edges), [nodes, edges]);
   const current = prepared.filter((node) => node.state === 'current' || node.state === 'failed');
@@ -164,11 +166,13 @@ export function TicketFlowBoard({ nodes, edges }: { nodes: TicketProgressNode[];
     nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} proOptions={{ hideAttribution: true }}
   ><Background /><Controls showFitView={false} showInteractive={false} /><MiniMap pannable zoomable nodeColor="var(--color-primary)" maskColor="var(--color-fill-2)" bgColor="var(--color-bg)" /></ReactFlow></div></div></ReactFlowProvider>;
   return (
-    <div className="relative">
-      <Button onClick={() => setOpen(!open)} size="small" aria-label="流程图" aria-expanded={open} className="!absolute !-top-7 !left-1/2 !z-30 !flex !-translate-x-1/2 !items-center !gap-1 !bg-[var(--color-bg)]">
-        流程图 {open ? <DownOutlined /> : <UpOutlined />}
-      </Button>
-      {open ? <section aria-label="工单流程图" className="relative rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-3">
+    <div>
+      {openProp === undefined ? <div className="mb-3 flex justify-center">
+        <Button type="text" className="cursor-pointer" onClick={() => setOpen(!open)} aria-label={open ? '收起流程图' : '展开流程图'} aria-expanded={open}>
+          {open ? '收起流程图' : '展开流程图'} {open ? <UpOutlined /> : <DownOutlined />}
+        </Button>
+      </div> : null}
+      {open ? <section aria-label="工单流程图" className="relative rounded-md bg-[var(--color-bg)] p-4">
         <div className="absolute left-3 top-3 z-10 flex flex-wrap gap-3 text-xs text-[var(--color-text-3)]" aria-label="节点状态图例">
           {(['waiting', 'passed', 'accepted', 'rejected', 'current', 'failed'] as const).map((state) => <span key={state} className="flex items-center gap-1"><span className={`h-3 w-4 rounded-sm p-[1.5px] ${FRAME_CLASS} ${STATE_CLASS[state]}`}><span className="block h-full w-full rounded-[1px] bg-[var(--color-bg)]" /></span>{STATE_LABEL[state]}</span>)}
         </div>

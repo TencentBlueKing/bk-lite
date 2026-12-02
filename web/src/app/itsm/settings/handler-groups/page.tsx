@@ -69,10 +69,10 @@ export default function HandlerGroupsPage() {
   const shown = items.filter((item) => !keyword.trim() || item.name.includes(keyword.trim()));
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
+      <div className="flex min-h-0 flex-1 flex-col">
         <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: t('itsm.admin.searchGroup') }} actions={canEdit && <ItsmCreateButton onClick={() => start()} />} />
-        <CustomTable queryKey={keyword}
+        <CustomTable fill queryKey={keyword}
           rowKey="id"
           dataSource={shown}
           locale={{ emptyText: t('itsm.admin.emptyGroup') }}
@@ -80,7 +80,7 @@ export default function HandlerGroupsPage() {
             { title: t('itsm.portal.name'), dataIndex: 'name', key: 'name', render: (value: string, item: HandlerGroupItem) => canEdit ? <ItsmListEntry onClick={() => start(item)}>{value}</ItsmListEntry> : value },
             { title: t('itsm.admin.leader'), dataIndex: 'leaders', key: 'leaders', render: (leaders: string[]) => leaders?.length ? leaders.map((user) => <Tag key={user}>{user}</Tag>) : '—' },
             { title: t('itsm.admin.members'), dataIndex: 'members', key: 'members', render: (value: string[]) => value?.join('、') || '—' },
-            ...(canEdit ? [{ fixed: 'right' as const, width: 120,
+            ...(canEdit ? [{ fixed: 'right' as const, width: 160,
               title: t('itsm.ticket.action'),
               key: 'actions',
               render: (_value: unknown, item: HandlerGroupItem) => <ItsmRowActions items={[{key: 'action-0', label: t('itsm.common.edit'), kind: 'edit' as const, onClick: () => start(item)},
@@ -90,7 +90,7 @@ export default function HandlerGroupsPage() {
         />
       </div>
       <OperateModal formValue={{ name, members, leaders }} title={editing ? t('itsm.admin.editGroup') : t('itsm.admin.newGroup')} open={open} onCancel={() => setOpen(false)} onOk={save}>
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-6">
           <FieldRow label={t('itsm.portal.name')}>
             <Input placeholder={t('itsm.admin.groupName')} value={name} onChange={(event) => setName(event.target.value)} />
           </FieldRow>

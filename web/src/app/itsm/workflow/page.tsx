@@ -88,8 +88,8 @@ export default function WorkflowListPage() {
     try { await api.enableWorkflowVersion(record.id,version.id); message.success('版本已启用'); await load(); if (requestId.current === token) await loadVersions(record); }
     catch(error) { report(error); } finally { setSwitching(undefined); }
   };
-  return <div className="flex min-h-0 flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
-    {loadError && <Alert type="error" showIcon className="mb-3" message={loadError} action={<Button onClick={() => void load()}>{t('itsm.common.retry')}</Button>} />}
+  return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
+    {loadError && <Alert type="error" showIcon className="mb-3 shrink-0" message={loadError} action={<Button onClick={() => void load()}>{t('itsm.common.retry')}</Button>} />}
     <ItsmListToolbar leading={<ItsmListTabs activeKey={status} onChange={setStatus} items={[
       {key:'all',label:'全部'}, {key:'published',label:'已发布'}, {key:'unpublished',label:'未发布'},
     ]} />} search={{value: keyword, onChange: setKeyword, label: '搜索流程', placeholder: '搜索名称或标识'}} actions={<>
@@ -98,10 +98,10 @@ export default function WorkflowListPage() {
   <ItsmCreateButton aria-label="新建流程" loading={busy} onClick={() => void create()} />
 </>}
 </>} />
-    <CustomTable queryKey={`${status}:${keyword}`} rowKey="id" dataSource={(data.items || []).filter(item=>(status === 'all' || (status === 'published' ? !!item.current_version_id : !item.current_version_id)) && `${item.name} ${item.key}`.toLowerCase().includes(keyword.trim().toLowerCase()))} columns={[
+    <CustomTable fill queryKey={`${status}:${keyword}`} rowKey="id" dataSource={(data.items || []).filter(item=>(status === 'all' || (status === 'published' ? !!item.current_version_id : !item.current_version_id)) && `${item.name} ${item.key}`.toLowerCase().includes(keyword.trim().toLowerCase()))} columns={[
       {title:'流程名称',dataIndex:'name',key:'name',render:(value:string,row:WorkflowListItem)=><ItsmListEntry allowed={Boolean(data.can_edit)} href={`/itsp/workflow/designer/${row.id}`}>{value}</ItsmListEntry>}, {title:'标识',dataIndex:'key',key:'key'},
       {title:'当前版本',key:'status',render:(_,row:WorkflowListItem)=><Tag color={row.current_version_id?'processing':'default'}>{row.current_version_id?`V${row.current_version_no}`:'未发布'}</Tag>},
-      {title:'操作',key:'action',fixed:'right',width:120,render:(_,row:WorkflowListItem)=><ItsmRowActions items={[
+      {title:'操作',key:'action',fixed:'right',width:200,render:(_,row:WorkflowListItem)=><ItsmRowActions items={[
         {key:'design',label:'设计',kind:'edit',hidden:!data.can_edit,onClick:()=>router.push(`/itsp/workflow/designer/${row.id}`)},
         {key:'versions',label:'版本管理',kind:'history',onClick:()=>void loadVersions(row)},
         {key:'copy',label:t('itsm.design.copyFlow'),icon:<CopyOutlined />,more:true,hidden:!data.can_add || !data.can_edit || !row.published_version_no,disabled:busy,onClick:()=>void duplicate(row)},

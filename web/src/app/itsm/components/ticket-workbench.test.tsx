@@ -6,8 +6,8 @@ import { TicketWorkbench } from './ticket-workbench';
 const tableProps = vi.hoisted(() => ({ current: {} as { columns: { key: string }[]; pagination: { pageSizeOptions: number[]; onChange: (page: number, size: number) => void } } }));
 const api = vi.hoisted(() => ({ ready: true, searchUsers: vi.fn(), searchTicketTags: vi.fn(), ticketFilterWorkflows: vi.fn(), ticketFilterFields: vi.fn(), ticketExportFields: vi.fn(), exportTickets: vi.fn(), listTicketExports: vi.fn(), downloadTicketExport: vi.fn(), retryTicketExport: vi.fn(), listTickets: vi.fn(), centerSettings: vi.fn(), saveTicketColumns: vi.fn(), saveTicketGroup: vi.fn(), deleteTicketGroup: vi.fn(), batchOptions: vi.fn(), batchTickets: vi.fn(), portal: vi.fn(), portalAll: vi.fn(), toggleFavorite: vi.fn() }));
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => api }));
-vi.mock('next/link', () => ({ default: ({ children, href, onNavigate }: { children: React.ReactNode; href: string; onNavigate?: () => void }) => <a href={href} onClick={event => { event.preventDefault(); onNavigate?.(); }}>{children}</a> }));
-vi.mock('@/components/custom-table', () => ({ default: (props: { columns: { key: string }[]; pagination: { pageSizeOptions: number[]; onChange: (page: number, size: number) => void }; rowSelection?: { onChange: (keys: number[]) => void }; dataSource: { id: number; title: string }[] }) => { const { rowSelection, dataSource } = props; if (!rowSelection) return <div>{dataSource.length} 条记录</div>; tableProps.current = props; return <div className="ant-table-body">{dataSource.map(item => <button key={item.id} onClick={() => rowSelection.onChange([item.id])}>{item.title}</button>)}</div>; } }));
+vi.mock('next/link', () => ({ default: ({ children, href, onNavigate, ...rest }: { children: React.ReactNode; href: string; onNavigate?: () => void }) => <a href={href} {...rest} onClick={event => { event.preventDefault(); onNavigate?.(); }}>{children}</a> }));
+vi.mock('@/components/custom-table', () => ({ default: (props: { columns: { key: string }[]; pagination: { pageSizeOptions: number[]; onChange: (page: number, size: number) => void }; rowSelection?: { onChange: (keys: number[]) => void }; dataSource: { id: number; title: string }[]; onSettingClick?: () => void; settingLabel?: string }) => { const { rowSelection, dataSource, onSettingClick, settingLabel } = props; const setting = onSettingClick ? <button type="button" aria-label={settingLabel} onClick={onSettingClick} /> : null; if (!rowSelection) return <div>{setting}{dataSource.length} 条记录</div>; tableProps.current = props; return <div className="ant-table-body">{setting}{dataSource.map(item => <button key={item.id} onClick={() => rowSelection.onChange([item.id])}>{item.title}</button>)}</div>; } }));
 Object.defineProperty(window, 'matchMedia', { writable: true, value: vi.fn().mockImplementation(() => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn() })) });
 // 列配置加载后还会触发防抖查询，给并行运行时的真实异步渲染留出时间。
 configure({ asyncUtilTimeout: 3000 });
@@ -39,11 +39,11 @@ beforeEach(() => {
 it('读取个人列并按需查询，切换历史分组清空选择', async () => {
   render(<TicketWorkbench />);
   fireEvent.click(await screen.findByRole('button', { name: '测试工单' }));
-  await screen.findByText('已选 1 项');
+  await waitFor(() => expect((screen.getByRole('button', { name: '批量处理' }) as HTMLButtonElement).disabled).toBe(false));
   await waitFor(() => expect(api.listTickets).toHaveBeenCalledWith(expect.objectContaining({ fields: 'sn,title' })));
   fireEvent.click(screen.getByRole('tab', { name: '我的历史' }));
   await waitFor(() => expect(api.listTickets).toHaveBeenCalledWith(expect.objectContaining({ tab: 'history' })));
-  expect(screen.queryByText('已选 1 项')).toBeNull();
+  expect((screen.getByRole('button', { name: '批量处理' }) as HTMLButtonElement).disabled).toBe(true);
 });
 it('恢复默认列保存到服务端', async () => {
   render(<TicketWorkbench />);
@@ -57,6 +57,7 @@ it('批量操作先确认并显示每单失败原因', async () => {
   fireEvent.click(await screen.findByRole('button', { name: '测试工单' }));
   await waitFor(() => expect((screen.getByRole('button', { name: '批量处理' }) as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByRole('button', { name: '批量处理' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: '关注' }));
   expect(api.batchTickets).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole('button', { name: '确认执行' }));
   await screen.findByText('当前节点不支持');
@@ -123,8 +124,11 @@ it('混选节点仅显示服务端允许操作并提示原因', async () => {
   render(<TicketWorkbench />);
   fireEvent.click(await screen.findByRole('button', { name: '测试工单' }));
   await screen.findByText('请选择相同节点');
-  fireEvent.mouseDown(screen.getByRole('combobox', { name: '批量操作类型' }));
-  expect(screen.queryByText('审批通过')).toBeNull();
+  await waitFor(() => expect((screen.getByRole('button', { name: '批量处理' }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('button', { name: '批量处理' }));
+  expect(await screen.findByRole('menuitem', { name: '关注' })).toBeTruthy();
+  expect(screen.getByRole('menuitem', { name: '取消关注' })).toBeTruthy();
+  expect(screen.queryByRole('menuitem', { name: '审批通过' })).toBeNull();
   expect(api.batchOptions).toHaveBeenCalledWith([1]);
 });
 
@@ -137,7 +141,7 @@ it('支持四档分页，切换条数回到首页并清空勾选', async () => {
   await waitFor(() => expect(api.listTickets).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, page_size: 20 })));
   act(() => tableProps.current.pagination.onChange(2, 100));
   await waitFor(() => expect(api.listTickets).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, page_size: 100 })));
-  expect(screen.queryByText('已选 1 项')).toBeNull();
+  expect((screen.getByRole('button', { name: '批量处理' }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 it('分组使用加号入口，操作搜索栏不展示重复统计', async () => {
@@ -200,6 +204,8 @@ it('仅向具备导出权限的账号显示导出入口', async () => {
   api.listTickets.mockResolvedValue({ items: [{ id: 1, title: '测试工单' }], count: 1, can_export: true });
   fireEvent.click(screen.getByRole('button', { name: '刷新列表' }));
   await screen.findByRole('button', { name: '导出' });
+  fireEvent.click(screen.getByRole('button', { name: '导出记录' }));
+  await screen.findByText('导出记录', { selector: '.ant-drawer-title span' });
 });
 
 it('快速提单按权限显示，打开后可筛选目录、搜索、收藏和重用服务', async () => {
@@ -334,6 +340,7 @@ it('提供批量审批所需的意见后才允许执行', async () => {
   const open = screen.getByRole('button', { name: '批量处理' });
   await waitFor(() => expect(open).toHaveProperty('disabled', false));
   fireEvent.click(open);
+  fireEvent.click(await screen.findByRole('menuitem', { name: '审批通过' }));
   const confirm = await screen.findByRole('button', { name: '确认执行' });
   expect(confirm).toHaveProperty('disabled', true);
   const opinion = screen.getByRole('textbox', { name: '批量操作意见' });

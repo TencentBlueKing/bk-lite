@@ -46,9 +46,9 @@ export default function WorkflowVariablesPage() {
   }, [api.ready, load]);
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
       <ItsmListToolbar search={{value:keyword,onChange:setKeyword,placeholder:'搜索变量名称或标识'}} leading={<Select aria-label="流程" className="w-60 max-w-full" showSearch optionFilterProp="label" value={workflowId} options={workflows.map(item=>({value:item.id,label:item.name}))} onChange={value=>void load(value)} />} />
-      <ItsmListTable queryKey={`${workflowId}:${keyword}`} rowKey="id" dataSource={variables.filter(item=>`${item.key} ${item.name}`.toLowerCase().includes(keyword.trim().toLowerCase()))} columns={[{title:'标识',dataIndex:'key',key:'key'},{title:'名称',dataIndex:'name',key:'name'}]} />
+      <ItsmListTable fill queryKey={`${workflowId}:${keyword}`} rowKey="id" dataSource={variables.filter(item=>`${item.key} ${item.name}`.toLowerCase().includes(keyword.trim().toLowerCase()))} columns={[{title:'标识',dataIndex:'key',key:'key'},{title:'名称',dataIndex:'name',key:'name'}]} />
       <div className="flex flex-wrap gap-2">
         <Input className="w-40" placeholder="变量 key" value={keyName} onChange={(event) => setKeyName(event.target.value)} />
         <Input className="w-64" placeholder="表单值，如 title=服务器" value={sample} onChange={(event) => setSample(event.target.value)} />
