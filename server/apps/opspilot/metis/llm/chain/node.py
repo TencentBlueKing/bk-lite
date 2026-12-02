@@ -120,6 +120,7 @@ from apps.opspilot.metis.llm.middleware.planned_execution_limits import (
     LIMIT_RESUME_NOTE,
     ask_limit_continue,
     detect_limit_kind,
+    records_planned_model_calls,
     scrub_exhausted_limit_claims,
 )
 from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_user_choice
@@ -133,6 +134,14 @@ from apps.opspilot.metis.llm.middleware.tool_runtime import (
 
 # from apps.opspilot.metis.llm.rag.naive_rag.pgvector.pgvector_rag import PgvectorRag  # 暂时禁用,master 合并后文件被删除
 from apps.opspilot.metis.llm.tools.tools_loader import ToolsLoader
+from apps.opspilot.services.conversation_skill_package import (
+    PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL,
+    skill_package_context_window,
+    skill_package_output_room,
+    skill_package_rewrite_notice,
+    skill_package_rewrite_nudge,
+    skill_package_rewrite_pending,
+)
 from apps.opspilot.services.job_output_text import model_visible_text
 from apps.opspilot.services.python_sandbox.result_backend import build_result_backend
 from apps.opspilot.utils.pending_question import (
@@ -160,8 +169,8 @@ from apps.opspilot.services.ppt_master_runtime import (
     current_ppt_run,
     discard_ppt_run,
     inspect_ppt_run,
-    packages_include_ppt_master,
     settle_ppt_export,
+    turn_uses_ppt,
 )
 
 MISSING_PARAMS_NUDGE_LOG = "event=deepagent_missing_params_nudge objective=%s error_type=%s failed_stage=%s thread_id=%s"
@@ -893,10 +902,7 @@ class ToolsNodes(
     @staticmethod
     def _is_k8s_tool_server(tool_server) -> bool:
         tool_url = (getattr(tool_server, "url", "") or "").strip().lower()
-        return tool_url in {
-            "langchain:kubernetes",
-            "langchain:kubernetes_data_collection",
-        }
+        return tool_url == "langchain:kubernetes"
 
     def _should_apply_first_turn_greeting_filter(self, request) -> bool:
         tool_servers = list(getattr(request, "tools_servers", []) or [])
@@ -2541,6 +2547,7 @@ class ToolsNodes(
             # 惰性导入：避免 apps.opspilot.metis.llm.agent.__init__ → deep_agent → node 循环依赖
             from apps.opspilot.metis.llm.agent.tool_execution_planner import (
                 DECLARED_CMDB_MODEL_KEY,
+                GENERATE_ATTACHMENT_FILE_TOOL_NAME,
                 MISSING_PARAMS_CHOICE_HINT,
                 PLANNER_LLM_MAX_RETRIES,
                 PLANNER_LLM_TIMEOUT_SECONDS,
@@ -2655,15 +2662,15 @@ class ToolsNodes(
                     if isinstance(message, HumanMessage):
                         planning_question = str(message.content or "").strip()
                         break
-            # 短确认要回写 matched，解析、物化、工作目录和执行说明才能用同一包列表。
-            matched_for_ppt = apply_ppt_continuation_packages(
+            apply_ppt_continuation_packages(
                 getattr(graph_request, "extra_config", None),
                 planning_question,
                 model=getattr(self, "_extra_config", None),
             )
             skill_packages = self._resolve_skill_packages(graph_request)
             has_skill_packages = bool(skill_packages)
-            ppt_authoring = packages_include_ppt_master(matched_for_ppt)
+            matched_for_ppt = skill_packages
+            ppt_authoring = turn_uses_ppt(skill_packages)
 
             resumed_messages: list = []
             extra_config = getattr(graph_request, "extra_config", None) or {}
@@ -2730,7 +2737,7 @@ class ToolsNodes(
                 )
 
             if attachments:
-                final_system_prompt += "\n" + ATTACHMENT_README.format(workspace=python_sandbox.workspace)
+                final_system_prompt += "\n" + ATTACHMENT_README
             # 紧急关闭：回退全量 Schema + 单次 DeepAgent 调用
             if not is_progressive_tools_enabled():
                 backend, skill_sources, sandbox_dir = await asyncio.to_thread(
@@ -2911,7 +2918,7 @@ class ToolsNodes(
                 ],
             )
 
-            # 空计划（含已启用技能包的寒暄）：跳过 DeepAgent/FS，轻量直答。
+            # 空计划才轻量直答。点名技能的请求已在规划器补上技能步骤。
             if self._should_use_lightweight_after_empty_plan(plan):
                 await _emit_planned_execution_status("idle", reason="empty_plan")
                 business_tool_names = self._business_tool_names(registered_tools)
@@ -2970,6 +2977,7 @@ class ToolsNodes(
                 graph_request=graph_request,
                 token_usage_accumulator=token_usage_accumulator,
                 ppt_authoring=ppt_authoring,
+                readable_skill_ids=self._authored_readable_skill_ids(skill_packages),
             )
             attachment_finish = AttachmentStepFinishMiddleware()
             runtime_middleware.insert(0, attachment_finish)
@@ -3063,6 +3071,15 @@ class ToolsNodes(
                     "python_sandbox": python_sandbox,
                 },
             }
+
+            if any(GENERATE_ATTACHMENT_FILE_TOOL_NAME in (step.tools or []) for step in plan.steps) and not any(
+                getattr(tool, "name", "") == GENERATE_ATTACHMENT_FILE_TOOL_NAME for tool in tools
+            ):
+                # 技能没勾选附件工具时，文件产物仍要能上传。只在计划已经要求交付时装入。
+                from apps.opspilot.metis.llm.tools.attachment.generate_attachment import generate_attachment_file
+
+                tools.append(generate_attachment_file)
+                registered_tools = list(tools)
 
             tool_by_name = {str(getattr(tool, "name", "") or ""): tool for tool in tools if str(getattr(tool, "name", "") or "")}
 
@@ -3164,6 +3181,7 @@ class ToolsNodes(
             replan_count = 0
             summary_ran = False
             choice_stopped = False
+            rewrite_blocked = False
             run_started = monotonic_ms()
             try:
                 pending_steps = list(plan.steps)
@@ -3176,10 +3194,12 @@ class ToolsNodes(
 
                 while pending_steps:
                     step = pending_steps.pop(0)
+                    limit_middleware.record_model_calls = records_planned_model_calls(step.tools)
                     step_index = len(completed_steps) + 1
                     missing_params_nudged = False
                     attachment_call_nudged = False
                     skill_call_nudged = False
+                    rewrite_nudged = False
                     ppt_write_nudged = 0
                     ppt_recursion_nudged = False
                     attachment_finish.enabled = step.tools == ["generate_attachment_file"]
@@ -3244,9 +3264,14 @@ class ToolsNodes(
                         )
                     if "alerts_list_alerts" in step.tools:
                         step_guidance += "\n查询活跃或未关闭的告警，调用 alerts_list_alerts 时明确传 status='active'。" "空参数查询会包含已恢复与关闭的工单，其 count 不能作为活跃数。按查询返回的数据汇总。"
+                    if PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL in (step.tools or []):
+                        step_guidance += (
+                            "\n【技能包】如果工具要求用 Python 重写，必须在本步内把重写后的 Python 全文放进 python_script，依赖全文放进 requirements，"
+                            "再次调用该工具。不要用说明代替脚本，不要把源码贴给用户，也不要停下来追问。"
+                        )
                     step_guidance += auto_instruction
                     if attachments:
-                        step_guidance += "\n" + ATTACHMENT_README.format(workspace=python_sandbox.workspace)
+                        step_guidance += "\n" + ATTACHMENT_README
                     if python_sandbox is not None and python_sandbox.files():
                         step_guidance += "\n本任务工作区中的工具结果文件：" + ", ".join("/large_tool_results/" + Path(path).name for path in python_sandbox.files())
                     finish_rule = "只完成本步骤；取得足够证据后立即结束，不要处理后续步骤。"
@@ -3363,23 +3388,46 @@ class ToolsNodes(
 
                     while not step_finished:
                         try:
-                            step_payload["messages"] = await self._prepare_messages_for_llm(
-                                list(step_payload.get("messages") or []),
-                                graph_request,
-                                tools=active_tools,
-                            )
-                            step_started = monotonic_ms()
                             restore_max_tokens = False
                             saved_max_tokens = getattr(llm, "max_tokens", None)
-                            if "generate_attachment_file" in (step.tools or []):
-                                try:
-                                    current_limit = int(saved_max_tokens or 0)
-                                except (TypeError, ValueError):
-                                    current_limit = 0
-                                if current_limit < 8000:
-                                    llm.max_tokens = 8000
-                                    restore_max_tokens = True
+                            saved_request_max_tokens = getattr(graph_request, "max_output_tokens", None)
+                            saved_single_message = None
+                            trim_config = getattr(graph_request, "message_trim_config", None)
+                            if PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL in (step.tools or []) and trim_config is not None:
+                                saved_single_message = getattr(trim_config, "max_single_message_tokens", None)
+                                window = skill_package_context_window(graph_request)
+                                if int(saved_single_message or 0) < window:
+                                    trim_config.max_single_message_tokens = window
                             try:
+                                step_started = monotonic_ms()
+                                step_payload["messages"] = await self._prepare_messages_for_llm(
+                                    list(step_payload.get("messages") or []),
+                                    graph_request,
+                                    tools=active_tools,
+                                )
+                                long_output = 0
+                                if "generate_attachment_file" in (step.tools or []):
+                                    long_output = 8000
+                                if PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL in (step.tools or []):
+                                    long_output = max(
+                                        long_output,
+                                        skill_package_output_room(graph_request, step_payload.get("messages")),
+                                    )
+                                if long_output:
+                                    try:
+                                        current_limit = int(saved_max_tokens or 0)
+                                    except (TypeError, ValueError):
+                                        current_limit = 0
+                                    if current_limit < long_output:
+                                        llm.max_tokens = long_output
+                                        restore_max_tokens = True
+                                    try:
+                                        request_limit = int(saved_request_max_tokens or 0)
+                                    except (TypeError, ValueError):
+                                        request_limit = 0
+                                    if request_limit < long_output:
+                                        graph_request.max_output_tokens = long_output
+                                        restore_max_tokens = True
                                 with bind_planned_step_index(step_index, config), isolated_child_callback_context():
                                     step_result = await deep_agent.ainvoke(
                                         step_payload,
@@ -3388,6 +3436,9 @@ class ToolsNodes(
                             finally:
                                 if restore_max_tokens:
                                     llm.max_tokens = saved_max_tokens
+                                    graph_request.max_output_tokens = saved_request_max_tokens
+                                if saved_single_message is not None:
+                                    trim_config.max_single_message_tokens = saved_single_message
                                 log_stage_timing(
                                     "plan_step",
                                     elapsed_ms(step_started),
@@ -3490,6 +3541,17 @@ class ToolsNodes(
                         result_messages = list(step_result.get("messages") or [])
                         step_messages = result_messages[len(step_payload["messages"]) :]
                         remember_planned_tool_steps(config, step_index, step_messages)
+                        if skill_package_rewrite_pending(graph_request):
+                            if not rewrite_nudged:
+                                rewrite_nudged = True
+                                agent_state = step_result
+                                step_payload = {
+                                    **agent_state,
+                                    "messages": list(agent_state.get("messages") or []) + [_internal_message(skill_package_rewrite_nudge())],
+                                }
+                                continue
+                            rewrite_blocked = True
+                            step_messages = [*step_messages, AIMessage(content=skill_package_rewrite_notice())]
                         if not one_way_reply and messages_include_terminal_choice(step_messages):
                             _collect_output_messages(step_messages)
                             pending_steps.clear()
@@ -3741,7 +3803,7 @@ class ToolsNodes(
                                 step_payload = {
                                     **agent_state,
                                     "messages": list(agent_state.get("messages") or [])
-                                    + [_internal_message("本步还没有调用技能。立刻读取技能包 SKILL.md 并执行它要求的脚本，导出 pptx。" "不要只回复即将读取或即将执行。")],
+                                    + [_internal_message("本步还没有调用技能。立刻用 read_file 读取目录中给出的 SKILL.md，再按正文执行。不要把工具调用写进正文。")],
                                 }
                                 continue
                         _collect_output_messages(step_messages)
@@ -3809,7 +3871,14 @@ class ToolsNodes(
                 limit_middleware.enforce_limits = False
                 if not ppt_authoring:
                     self._set_hide_planned_step_text(graph_request, False)
-                if choice_stopped:
+                if rewrite_blocked:
+                    notice = skill_package_rewrite_notice()
+                    self._set_planned_final_text(graph_request, notice)
+                    if not any(str(getattr(message, "content", "") or "") == notice for message in collected_output_messages):
+                        _collect_output_messages([AIMessage(content=notice)])
+                    result = {"messages": list(agent_state.get("messages") or [])}
+                    final_message = None
+                elif choice_stopped:
                     result = {"messages": list(agent_state.get("messages") or [])}
                 elif ppt_authoring:
                     if sandbox_dir:

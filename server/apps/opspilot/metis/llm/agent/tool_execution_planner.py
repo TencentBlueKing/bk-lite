@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import json
 import re
 from dataclasses import dataclass
@@ -37,6 +38,7 @@ from apps.opspilot.metis.llm.common.tool_failure import (  # noqa: F401
 )
 from apps.opspilot.services.conversation_skill_package import PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL, user_requested_skill_package
 from apps.opspilot.services.ppt_master_runtime import packages_include_ppt_master
+from apps.opspilot.services.skill_package.runtime import select_skill_packages_for_message
 from apps.opspilot.utils.pending_question import KIND_USER_CHOICE, is_answer_after_choice_prompt
 
 
@@ -367,8 +369,8 @@ _ATTACHMENT_CATALOG_HINT = (
 _FILE_GENERATION_INTENT_RE = re.compile(
     r"(?:(?:^|[，,。；;！!\s]|并|并且|然后|再)(?:请|请帮我|帮我)?制作|生成|导出|保存|写入|写成|输出成|做成|整理成|产出|写一份|写个|写一个|出一份|另存为|下载成)"
     r".{0,24}"
-    r"(?:文件|文档|报告|月报|附件|表格|txt|md\b|pdf|docx|xlsx|csv|html|markdown|\.md)"
-    r"|(?:write|export|save|generate).{0,24}(?:file|report|document|attachment|\.md\b|markdown|pdf|docx|xlsx|csv|html)",
+    r"(?:文件|文档|报告|月报|附件|表格|txt|md\b|pdf|docx|xlsx|csv|html|markdown|\.md|gif|png|jpe?g|webp|svg|zip)"
+    r"|(?:write|export|save|generate).{0,24}(?:file|report|document|attachment|\.md\b|markdown|pdf|docx|xlsx|csv|html|gif|png|jpe?g|webp|svg|zip)",
     re.IGNORECASE,
 )
 _ATTACHMENT_CHITCHAT_RE = re.compile(
@@ -389,7 +391,7 @@ _ATTACHMENT_FOLLOWUP_EDIT_RE = re.compile(
     r"字体|排版|配色|字号|幻灯片|润色|重点介绍|写详细|写具体|再改|改一版|这一版|新版本" r"|调整.{0,16}(?:字体|内容|结构|章节|标题|排版|正文)" r"|(?:字体|内容|结构|章节|标题|排版|正文).{0,16}调整",
 )
 _GENERATED_ATTACHMENT_NAME_RE = re.compile(
-    r"[\w\u4e00-\u9fff][\w\u4e00-\u9fff ._-]{0,80}\.(?:docx|xlsx|pptx|pdf|csv|txt|md|html)\b",
+    r"[\w\u4e00-\u9fff][\w\u4e00-\u9fff ._-]{0,80}\.(?:docx|xlsx|pptx|pdf|csv|txt|md|html|gif|png|jpe?g|webp|svg|zip)\b",
     re.IGNORECASE,
 )
 _ASSISTANT_GENERATED_ROLES = frozenset({"ai", "aimessage", "assistant", "bot"})
@@ -456,11 +458,42 @@ def extract_llm_upstream_request_id(exc: BaseException | str) -> str:
     return match.group(1)[:80]
 
 
+_LLM_ERROR_MESSAGE_RE = re.compile(
+    r"""['"]message['"]\s*:\s*['"]([^'"]{1,500})['"]""",
+    re.IGNORECASE,
+)
+
+
+def _llm_upstream_error_message(exc: BaseException | str) -> str:
+    """取出上游 error.message。没有该字段时返回空字符串。"""
+    text = str(exc or "")
+    start = text.find("{")
+    if start >= 0:
+        try:
+            payload = ast.literal_eval(text[start:])
+        except (SyntaxError, ValueError):
+            payload = None
+        if isinstance(payload, dict):
+            error = payload.get("error", payload)
+            if isinstance(error, dict):
+                message = error.get("message")
+                if isinstance(message, str) and message.strip():
+                    return " ".join(message.split())[:500]
+    match = _LLM_ERROR_MESSAGE_RE.search(text)
+    if not match:
+        return ""
+    return " ".join(match.group(1).split())[:500]
+
+
 def llm_upstream_user_message(exc: BaseException | str) -> str:
+    detail = _llm_upstream_error_message(exc)
+    if detail:
+        return detail
     request_id = extract_llm_upstream_request_id(exc)
+    text = "模型服务暂时不可用（上游请求失败），不是本地工具或沙箱命令被拦截。请稍后重试。"
     if request_id:
-        return f"模型服务暂时不可用（上游请求失败），不是本地工具或沙箱命令被拦截。请稍后重试。request_id={request_id}"
-    return "模型服务暂时不可用（上游请求失败），不是本地工具或沙箱命令被拦截。请稍后重试。"
+        return f"{text} request_id={request_id}"
+    return text
 
 
 def _coerce_positive_int(value: Any) -> int | None:
@@ -1878,6 +1911,84 @@ def enforce_prepare_conversation_skill_package(
     return ToolExecutionPlan(goal=plan.goal or "整理技能包成稿", steps=steps)
 
 
+_NAMED_SKILL_REQUEST_RE = re.compile(r"(?:使用|调用|采用|按|用).{0,40}(?:技能包|技能)")
+
+
+def ensure_named_skill_runtime_step(
+    plan: ToolExecutionPlan,
+    *,
+    skill_packages: Sequence[Any] = (),
+    user_message: str = "",
+    conversation_messages: Sequence[Any] | None = None,
+) -> ToolExecutionPlan:
+    """点名技能做事时，空计划也要进入技能运行时。寒暄和无关问题保持空计划。"""
+    if plan.steps or not skill_packages:
+        return plan
+    if user_requested_skill_package(user_message, conversation_messages):
+        return plan
+    text = " ".join(str(user_message or "").split())
+    if not text or _ATTACHMENT_CHITCHAT_RE.match(text):
+        return plan
+    named = _NAMED_SKILL_REQUEST_RE.search(text) is not None
+    matched = bool(select_skill_packages_for_message(skill_packages, text))
+    if not named and not matched:
+        return plan
+    logger.info("event=skill_runtime_step_forced")
+    return ToolExecutionPlan(
+        goal=plan.goal or "按技能包完成用户要求",
+        steps=[ToolExecutionStep(objective="读取技能包并完成用户要求", tools=[USE_SKILLS_TOOL_NAME])],
+    )
+
+
+def deliver_skill_file_product(
+    plan: ToolExecutionPlan,
+    *,
+    skill_packages: Sequence[Any] = (),
+    user_message: str = "",
+    conversation_messages: Sequence[Any] | None = None,
+) -> ToolExecutionPlan:
+    """技能要交出 gif、图片或 zip 时，同一步调用附件工具，把沙箱原文件上传。"""
+    text = " ".join(str(user_message or "").split())
+    if not text or not looks_like_attachment_file_task(text, conversation_messages=conversation_messages):
+        return plan
+    if not re.search(r"(?:gif|png|jpe?g|webp|svg|zip)\b", text, re.IGNORECASE):
+        return plan
+    if user_requested_skill_package(user_message, conversation_messages):
+        return plan
+    named = _NAMED_SKILL_REQUEST_RE.search(text) is not None
+    matched = bool(skill_packages) and bool(select_skill_packages_for_message(skill_packages, text))
+    has_skill_step = any(USE_SKILLS_TOOL_NAME in (step.tools or []) for step in plan.steps or [])
+    if not named and not matched and not has_skill_step:
+        return plan
+    kept: list[ToolExecutionStep] = []
+    for step in plan.steps or []:
+        tools = [str(name) for name in (step.tools or []) if str(name)]
+        if tools == [GENERATE_ATTACHMENT_FILE_TOOL_NAME]:
+            continue
+        kept.append(step)
+    if not any(USE_SKILLS_TOOL_NAME in (step.tools or []) for step in kept):
+        kept.append(ToolExecutionStep(objective="读取技能包并生成文件", tools=[USE_SKILLS_TOOL_NAME]))
+    merged: list[ToolExecutionStep] = []
+    placed = False
+    for step in kept:
+        tools = [str(name) for name in (step.tools or []) if str(name)]
+        if not placed and USE_SKILLS_TOOL_NAME in tools:
+            if GENERATE_ATTACHMENT_FILE_TOOL_NAME not in tools:
+                tools.append(GENERATE_ATTACHMENT_FILE_TOOL_NAME)
+            merged.append(
+                ToolExecutionStep(
+                    objective=step.objective or "读取技能包并生成可下载文件",
+                    tools=tools,
+                    needs_lookup_result=step.needs_lookup_result,
+                )
+            )
+            placed = True
+            continue
+        merged.append(step)
+    logger.info("event=skill_file_delivery_planned")
+    return ToolExecutionPlan(goal=plan.goal or "按技能包生成可下载文件", steps=merged)
+
+
 def _looks_like_empty_message_reply(raw_text: str) -> bool:
     text = " ".join((raw_text or "").split())
     if not text:
@@ -2646,6 +2757,18 @@ class ToolExecutionPlanner:
                     step.lookup_source = source
                     plan.steps = plan.steps[: i + 1]
                     break
+            plan = ensure_named_skill_runtime_step(
+                plan,
+                skill_packages=packages,
+                user_message=user_message,
+                conversation_messages=conversation_messages,
+            )
+            plan = deliver_skill_file_product(
+                plan,
+                skill_packages=packages,
+                user_message=user_message,
+                conversation_messages=conversation_messages,
+            )
             log_stage_timing(
                 "planning",
                 elapsed_ms(started),

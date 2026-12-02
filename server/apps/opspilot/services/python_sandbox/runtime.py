@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -15,7 +16,7 @@ import sys
 import tempfile
 import threading
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 
 class SandboxUnavailable(RuntimeError):
@@ -97,12 +98,21 @@ class PythonSandbox:
 
     def _file_path(self, path: str) -> Path:
         root = Path(self.workspace)
-        if not isinstance(path, str):
+        if not isinstance(path, str) or not path.strip():
             raise ValueError("文件路径必须位于当前任务工作目录")
-        target = Path(path)
-        if not target.is_absolute() or ".." in target.parts or target == root or not target.is_relative_to(root):
+        text = path.replace("\\", "/")
+        if ".." in PurePosixPath(text).parts:
             raise ValueError("文件路径必须位于当前任务工作目录")
-        if not target.resolve().is_relative_to(root) or target.is_symlink():
+        if text.startswith("/") and not re.match(r"^[A-Za-z]:", text):
+            relative = text[1:]
+            target = root if not relative else root.joinpath(*PurePosixPath(relative).parts)
+        else:
+            target = Path(path)
+            if not target.is_absolute():
+                target = root / target
+        if target == root or not target.is_relative_to(root):
+            raise ValueError("文件路径必须位于当前任务工作目录")
+        if not target.resolve().is_relative_to(root.resolve()) or target.is_symlink():
             raise ValueError("文件路径不能通过链接离开当前任务工作目录")
         return target
 

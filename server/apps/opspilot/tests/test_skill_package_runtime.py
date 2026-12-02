@@ -196,6 +196,38 @@ def test_skill_package_runtime_lists_all_enabled_packages():
     assert "缺少依赖工具" not in prompt
 
 
+def test_skill_catalog_uses_package_id_directory_not_display_name():
+    from apps.opspilot.services.skill_package.runtime import append_matching_skill_packages_to_prompt
+
+    prompt = append_matching_skill_packages_to_prompt(
+        base_prompt="你是运维助手。",
+        skill_packages=[
+            {
+                "name": "cowsay-python",
+                "package_id": "692cc3bd247c4432a05c65e40e591e35",
+                "description": "字符画",
+                "triggers": ["cowsay-python"],
+                "skill_markdown": "调用 say。",
+            }
+        ],
+        user_message="请用 cowsay-python 技能",
+        available_tool_names=set(),
+    )
+
+    assert "/skills/692cc3bd247c4432a05c65e40e591e35/SKILL.md" in prompt
+    assert "/skills/cowsay-python/SKILL.md" not in prompt
+    assert "/skills/<name>/" not in prompt
+
+
+def test_short_package_token_matches_without_full_name():
+    from apps.opspilot.services.skill_package.runtime import select_skill_packages_for_message
+
+    packages = [{"package_id": "slack-gif-creator", "name": "slack-gif-creator", "triggers": ["slack-gif-creator"]}]
+    matched = select_skill_packages_for_message(packages, "用 slack 生成一个转圈的 gif")
+    assert [item["package_id"] for item in matched] == ["slack-gif-creator"]
+    assert select_skill_packages_for_message(packages, "生成一份月报") == []
+
+
 def test_skill_package_runtime_marks_missing_required_tools():
     from apps.opspilot.services.skill_package.runtime import append_matching_skill_packages_to_prompt
 
