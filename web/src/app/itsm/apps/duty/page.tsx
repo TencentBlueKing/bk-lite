@@ -6,6 +6,7 @@ import { useContext, useState } from 'react';
 import { UserInfoContext } from '@/context/userInfo';
 import { FieldRow } from '../../components/field-row';
 import { ItsmListTabs } from '../../components/list-controls';
+import { UserNames } from '../../components/user-names';
 import { UserSelector } from '../../components/user-selector';
 import { WorkScheduleBoard } from '../../components/work-schedule-board';
 import { DutyCalendar, memberNames, type DutyShift } from './duty-calendar';
@@ -19,8 +20,8 @@ export default function Page() {
 
   return <WorkScheduleBoard kind="duties" title="值班排班" columns={[
     { title: '值班日期', dataIndex: 'day', key: 'day', render: (day: string | null) => day || '—' },
-    { title: '值班人员', dataIndex: 'members', key: 'members', ellipsis: true,
-      render: (members: unknown) => memberNames(members).join('、') || '—' },
+    { title: '值班人员', dataIndex: 'members', key: 'members',
+      render: (members: unknown) => <UserNames names={memberNames(members)} /> },
   ]} view={{
     key: scope,
     leading: <ItsmListTabs activeKey={scope} onChange={setScope} items={[

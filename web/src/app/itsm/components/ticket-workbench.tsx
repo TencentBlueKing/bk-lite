@@ -14,6 +14,7 @@ import type { TableColumnsType } from 'antd';
 import { CloseOutlined, DownOutlined, DownloadOutlined, FilterOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import CustomTable from '@/components/custom-table';
+import { UserNames } from './user-names';
 import { UserSelector } from './user-selector';
 import { TicketTagSelector } from './ticket-tag-selector';
 import { TicketFormFilters, completeFormConditions } from './ticket-form-filters';
@@ -236,18 +237,15 @@ export function TicketWorkbench({ initialTab = 'all', restoreView = false }: { i
     title: FIELD_LABELS[key], key, dataIndex: key, width: key === 'title' ? 260 : key === 'sn' ? 230 : key.endsWith('_at') ? 180 : 150,
     className: key.endsWith('_at') || key === 'sla' ? 'tabular-nums' : undefined,
     sorter: sortable.has(key), sortOrder: query.ordering.replace('-', '') === key ? query.ordering.startsWith('-') ? 'descend' : 'ascend' : null,
-    ellipsis: true,
     render: (value: unknown, record: TicketListItem) => {
-      if (key === 'sn' || key === 'title') return <ItsmListEntry href={`/itsp/tickets/${record.id}?from=tickets`} onNavigate={saveReturnView}>{String(value || '—')}</ItsmListEntry>;
-      if (key === 'status') { const status = STATUS.find(item => item.value === value); return <Tag color={status?.color}>{status?.label || String(value || '—')}</Tag>; }
-      if (key === 'node') return <EllipsisWithTooltip text={(record.tasks ?? []).map(task => task.node_name || task.node_id).filter(Boolean).join('、') || '—'} />;
-      if (key === 'assignees') {
-        const names = [...new Set((record.tasks ?? []).flatMap(task => task.assignee ? [task.assignee] : []))].join('、');
-        return <EllipsisWithTooltip text={names || '—'} />;
-      }
-      if (key.endsWith('_at')) return value ? dayjs(String(value)).format('YYYY-MM-DD HH:mm') : '—';
-      if (key === 'sla') return record.sla_due_at ? <Tag color={record.sla_breached ? 'error' : 'default'}>{dayjs(record.sla_due_at).format('MM-DD HH:mm')}{record.sla_breached ? ' 已超时' : ''}</Tag> : '—';
-      return <EllipsisWithTooltip text={String(value || '—')} />;
+      if (key === 'sn' || key === 'title') return <ItsmListEntry href={`/itsp/tickets/${record.id}?from=tickets`} onNavigate={saveReturnView}>{String(value || '--')}</ItsmListEntry>;
+      if (key === 'status') { const status = STATUS.find(item => item.value === value); return <Tag color={status?.color}>{status?.label || String(value || '--')}</Tag>; }
+      if (key === 'creator') return <UserNames names={typeof value === 'string' && value ? [value] : []} />;
+      if (key === 'node') return <EllipsisWithTooltip text={(record.tasks ?? []).map(task => task.node_name || task.node_id).filter(Boolean).join('、') || '--'} />;
+      if (key === 'assignees') return <UserNames names={[...new Set((record.tasks ?? []).flatMap(task => task.assignee ? [task.assignee] : []))]} />;
+      if (key.endsWith('_at')) return value ? dayjs(String(value)).format('YYYY-MM-DD HH:mm') : '--';
+      if (key === 'sla') return record.sla_due_at ? <Tag color={record.sla_breached ? 'error' : 'default'}>{dayjs(record.sla_due_at).format('MM-DD HH:mm')}{record.sla_breached ? ' 已超时' : ''}</Tag> : '--';
+      return <EllipsisWithTooltip text={String(value || '--')} />;
     },
   }));
 

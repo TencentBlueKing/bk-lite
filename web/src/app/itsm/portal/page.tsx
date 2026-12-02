@@ -46,6 +46,7 @@ export default function PortalPage() {
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [titleError, setTitleError] = useState('');
   const [favoriteBusy, setFavoriteBusy] = useState<number>();
   const [dragged, setDragged] = useState<number>();
   const [dropIndex, setDropIndex] = useState<number>();
@@ -65,7 +66,8 @@ export default function PortalPage() {
     try { await api.toggleFavorite(id); setPortal(await api.portal() as PortalData); } catch (reason) { fail(reason); } finally { setFavoriteBusy(undefined); }
   };
   const save = async () => {
-    if (!draft?.title.trim()) { message.warning('请填写门户标题'); return; }
+    if (!draft?.title.trim()) { setTitleError('请填写门户标题'); return; }
+    setTitleError('');
     setBusy(true);
     try { setLayout(await api.savePortalLayout(draft) as PortalLayout); setDraft(undefined); message.success('门户布局已发布'); } catch (reason) { fail(reason); } finally { setBusy(false); }
   };
@@ -174,7 +176,7 @@ export default function PortalPage() {
     {draft && <section aria-label="门户配置" className="portal-card p-5">
       <p className="portal-desc mb-4">调整组件顺序和宽度，发布后对当前域用户生效。可拖动组件，或使用上下箭头排序。</p>
       <div className="grid gap-4 md:grid-cols-3">
-        <label className="portal-desc flex flex-col gap-2">门户标题<Input aria-label="门户标题" maxLength={60} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
+        <label className="portal-desc flex flex-col gap-2"><span><span className="mr-1 text-[var(--color-fail)]" aria-hidden="true">*</span>门户标题</span><Input aria-label="门户标题" status={titleError ? 'error' : undefined} maxLength={60} value={draft.title} onChange={event => { setTitleError(''); setDraft({ ...draft, title: event.target.value }); }} />{titleError && <p role="alert" className="m-0 text-xs leading-5 text-[var(--color-fail)]">{titleError}</p>}</label>
         <label className="portal-desc flex flex-col gap-2">欢迎文案<Input aria-label="欢迎文案" maxLength={160} value={draft.subtitle} onChange={event => setDraft({ ...draft, subtitle: event.target.value })} /></label>
         <div className="flex min-w-0 flex-col gap-2"><span className="portal-desc">背景</span><div className="flex gap-2"><Select aria-label="背景样式" className="min-w-0 flex-1" value={isImage ? 'custom' : draft.background} options={[{ value: '', label: '无背景' }, { value: 'blue', label: '晴空蓝' }, { value: 'violet', label: '浅紫' }, { value: 'mint', label: '薄荷' }, ...(isImage ? [{ value: 'custom', label: '自定义图片' }] : [])]} onChange={value => setDraft({ ...draft, background: value === 'custom' ? draft.background : value })} /><label className="portal-name flex shrink-0 cursor-pointer items-center rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg-1)] px-3 focus-within:ring-2 focus-within:ring-[var(--color-primary)]">上传图片<input aria-label="上传背景图" type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={event => { upload(event.target.files?.[0]); event.target.value = ''; }} /></label></div><span className="portal-meta">PNG / JPEG / WebP，最大 1 MB</span></div>
       </div>

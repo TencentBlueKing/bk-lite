@@ -32,6 +32,8 @@ export default function ViewTemplatesPage() {
   const [name, setName] = useState('');
   const [fields, setFields] = useState('title');
   const [matchStatus, setMatchStatus] = useState('');
+  const [formError, setFormError] = useState('');
+  const [nameError, setNameError] = useState('');
 
   const load = useCallback(async () => {
     const [formData, templateData] = await Promise.all([
@@ -52,7 +54,11 @@ export default function ViewTemplatesPage() {
   }, [api.ready, load]);
 
   const save = async () => {
-    if (!formId || !name.trim()) { message.warning('请选择表单并填写模板名称'); return; }
+    const nextForm = formId ? '' : '请选择表单';
+    const nextName = name.trim() ? '' : '请填写模板名称';
+    setFormError(nextForm);
+    setNameError(nextName);
+    if (nextForm || nextName) return;
     setSaving(true);
     try {
       await api.createViewTemplate({ form_id: formId, name: name.trim(), layout: { fields: fields.split(',').map(item => item.trim()).filter(Boolean) }, match_rules: matchStatus.trim() ? {status: matchStatus.trim()} : {} });
@@ -61,7 +67,7 @@ export default function ViewTemplatesPage() {
     finally { setSaving(false); }
   };
   return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
-    <ItsmListToolbar search={{value:keyword,onChange:setKeyword,placeholder:'搜索模板名称'}} actions={<ItsmCreateButton onClick={() => setOpen(true)} />} />
+    <ItsmListToolbar search={{value:keyword,onChange:setKeyword,placeholder:'搜索模板名称'}} actions={<ItsmCreateButton onClick={() => { setFormError(''); setNameError(''); setOpen(true); }} />} />
     <ItsmListTable fill queryKey={keyword} rowKey="id" dataSource={items.filter(item => item.name.toLowerCase().includes(keyword.trim().toLowerCase()))} columns={[
       {title:'名称',dataIndex:'name',key:'name'},
       {title:'表单',key:'form',render:(_,item:TemplateItem)=>forms.find(form=>form.id===item.form_id)?.name || item.form_id},
@@ -69,8 +75,8 @@ export default function ViewTemplatesPage() {
     ]} />
     <OperateModal formValue={{ formId, name, fields, matchStatus }} title="新建视图模板" open={open} onCancel={() => setOpen(false)} onOk={() => void save()} confirmLoading={saving}>
       <div className="flex flex-col gap-6">
-        <FieldRow label="表单"><Select className="w-full" showSearch optionFilterProp="label" value={formId} options={forms.map(item=>({value:item.id,label:item.name}))} onChange={setFormId} /></FieldRow>
-        <FieldRow label="名称"><Input value={name} onChange={event=>setName(event.target.value)} /></FieldRow>
+        <FieldRow label="表单" required error={formError}><Select className="w-full" status={formError ? 'error' : undefined} showSearch optionFilterProp="label" value={formId} options={forms.map(item=>({value:item.id,label:item.name}))} onChange={value => { setFormId(value); setFormError(''); }} /></FieldRow>
+        <FieldRow label="名称" required error={nameError}><Input status={nameError ? 'error' : undefined} value={name} onChange={event=>{ setName(event.target.value); setNameError(''); }} /></FieldRow>
         <FieldRow label="字段顺序"><Input placeholder="字段标识，逗号分隔" value={fields} onChange={event=>setFields(event.target.value)} /></FieldRow>
         <FieldRow label="匹配状态"><Input value={matchStatus} onChange={event=>setMatchStatus(event.target.value)} /></FieldRow>
       </div>
