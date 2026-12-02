@@ -282,6 +282,7 @@ app_name:
   apm: APM
   playground: Playground
   workflow: Workflow
+  it_service_desk: IT ServiceDesk
   itsm: ITSM
 app:
   ops-analysis: Integrate operation and maintenance data, analyze potential risks
@@ -320,6 +321,7 @@ app:
     maintenance to continuously reduce security risks.
   workflow: Design visual workflows, automate execution, manage human
     approvals, and track cross-system operations in one place.
+  it_service_desk: Request services, approve workflows, and handle tickets.
   itsm: Request services, approve workflows, and handle tickets.
 action_type:
   create: Create

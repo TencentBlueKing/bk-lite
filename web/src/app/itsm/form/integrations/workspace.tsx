@@ -212,7 +212,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
         {draft.kind === 'todo' && <>
           <FieldRow label="接收地址"><Input aria-label="待办接收地址" value={draft.config.url} placeholder="https://example.com/todo/events" onChange={event => patchConfig({ url: event.target.value })} /></FieldRow>
           <FieldRow label="Bearer Token"><Input.Password aria-label="待办认证令牌" autoComplete="new-password" value={draft.config.token} placeholder={tokenHint || '接收方要求认证时填写'} onChange={event => patchConfig({ token: event.target.value })} /></FieldRow>
-          <Alert type="info" showIcon message="推送 ITSM 待办到外部系统" description="同步 create / update / close 事件、处理人和工单链接。接收方按 task_id 更新待办、使用 event_id 去重，并返回 2xx；失败可在记录中重试。测试工单不会向外推送。" />
+          <Alert type="info" showIcon message="推送 IT服务台待办到外部系统" description="同步 create / update / close 事件、处理人和工单链接。接收方按 task_id 更新待办、使用 event_id 去重，并返回 2xx；失败可在记录中重试。测试工单不会向外推送。" />
         </>}
       </div>}
     </section>

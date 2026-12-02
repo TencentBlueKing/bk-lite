@@ -77,7 +77,9 @@ def test_real_todo_create_transfer_close_and_retry(sample):
         deliver(row.id)
         assert len(received) == 1
         checked = reconcile_delivery(
-            request("post", {"received": False, "attempts": row.attempts}, permissions=["data-Edit"], domain=row.domain), row.integration_id, row.pk,
+            request("post", {"received": False, "attempts": row.attempts}, permissions=["data-Edit"], domain=row.domain),
+            row.integration_id,
+            row.pk,
         )
         assert checked.status_code == 200
         deliver(row.id)
@@ -144,7 +146,7 @@ def test_real_field_api_python_mapping_and_submit(sample):
     version = WorkflowVersion.objects.create(
         workflow=workflow, version_no=1, design={"form_schema": schema, "nodes": [{"id": "submit", "type": "submit"}]}
     )
-    identity = CallerIdentity("owner", "domain.com", "jwt", team_ids=[1], permission={"itsm": {"ticket-View"}})
+    identity = CallerIdentity("owner", "domain.com", "jwt", team_ids=[1], permission={"it_service_desk": {"ticket-View"}})
     result = fetch_field(schema, "related", {}, identity, context=f"version:{version.id}")
     assert result["options"] == [{"value": str(ticket.id), "label": f"{ticket.sn} · {ticket.title}"}]
     created = TicketService(identity=identity).create(

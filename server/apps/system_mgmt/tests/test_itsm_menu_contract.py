@@ -15,12 +15,13 @@ def _permission_names(payload):
 
 def test_itsm_menu_matches_design_roles():
     payload = json.loads(Path("support-files/system_mgmt/menus/itsm.json").read_text(encoding="utf-8"))
-    assert payload["client_id"] == "itsm"
+    assert payload["client_id"] == "it_service_desk"
+    assert payload["name"] == "IT ServiceDesk"
     assert payload["url"] == "/itsm/portal"
-    assert payload["description"] == "app.itsm"
+    assert payload["description"] == "app.it_service_desk"
     permissions = _permission_names(payload)
     roles = {role["name"]: role for role in payload["roles"]}
-    assert roles["admin"]["role_name"] == "itsm--admin"
+    assert roles["admin"]["role_name"] == "it_service_desk--admin"
     assert roles["admin"]["menus"] == permissions
     assert "manager" not in roles
     assert set(roles["handler"]["menus"]) == {"ticket-View", "ticket-Operate", "knowledge-View"}
@@ -42,9 +43,9 @@ def test_itsm_system_mgmt_language_covers_app_detail():
     clear_language_cache(app="system_mgmt", lang="en")
     zh = LanguageLoader(app="system_mgmt", default_lang="zh-Hans")
     en = LanguageLoader(app="system_mgmt", default_lang="en")
-    assert zh.get("app_name.itsm") == "ITSM"
-    assert en.get("app_name.itsm") == "ITSM"
-    assert zh.get("app.itsm")
-    assert en.get("app.itsm")
+    assert zh.get("app_name.it_service_desk") == "IT服务台"
+    assert en.get("app_name.it_service_desk") == "IT ServiceDesk"
+    assert zh.get("app.it_service_desk")
+    assert en.get("app.it_service_desk")
     assert zh.get("tag.itsm_portal")
     assert en.get("tag.itsm_portal")

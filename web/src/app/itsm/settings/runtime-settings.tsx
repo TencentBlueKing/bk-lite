@@ -13,8 +13,8 @@ export interface BasicSettings {
 }
 
 export const defaultBasicSettings: BasicSettings = {
-  product_name: 'ITSM',
-  tab_title: 'ITSM',
+  product_name: 'IT服务台',
+  tab_title: 'IT ServiceDesk',
   attachment_types: '',
   show_process_log: true,
   user_display: 'display_name',
@@ -51,7 +51,6 @@ export function ItsmRuntimeSettingsProvider({ children }: { children: React.Reac
 
   useEffect(() => {
     const title = settings.tab_title;
-    if (title === defaultBasicSettings.tab_title) return;
     const previousTitle = document.title;
     document.title = title;
     return () => {
