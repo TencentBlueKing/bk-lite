@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { defaultBasicSettings, ItsmRuntimeSettingsProvider, useItsmRuntimeSettings } from './runtime-settings';
 
 const get = vi.hoisted(() => vi.fn());
-vi.mock('next/navigation', () => ({ usePathname: () => '/itsd/portal' }));
+vi.mock('next/navigation', () => ({ usePathname: () => '/itsp/portal' }));
 vi.mock('@/utils/request', () => ({ default: () => ({ get, isLoading: false }) }));
 
 function RuntimeConsumer() {
@@ -14,11 +14,11 @@ function RuntimeConsumer() {
 }
 
 describe('IT服务台基础设置运行时', () => {
-  it('默认使用 IT ServiceDesk 作为浏览器页签标题', async () => {
+  it('默认使用中文页签标题和 BlueKing Lite 后缀', async () => {
     document.title = 'BlueKing Lite';
     get.mockResolvedValue(defaultBasicSettings);
     const view = render(<ItsmRuntimeSettingsProvider><RuntimeConsumer /></ItsmRuntimeSettingsProvider>);
-    await waitFor(() => expect(document.title).toBe('IT ServiceDesk'));
+    await waitFor(() => expect(document.title).toBe('IT服务台 - BlueKing Lite'));
     view.unmount();
     expect(document.title).toBe('BlueKing Lite');
   });
@@ -28,9 +28,9 @@ describe('IT服务台基础设置运行时', () => {
     get.mockResolvedValue({ ...defaultBasicSettings, product_name: '研发服务台', tab_title: '研发工作台' });
     const view = render(<ItsmRuntimeSettingsProvider><RuntimeConsumer /></ItsmRuntimeSettingsProvider>);
     expect(await screen.findByText('研发服务台')).toBeTruthy();
-    await waitFor(() => expect(document.title).toBe('研发工作台'));
+    await waitFor(() => expect(document.title).toBe('研发工作台 - BlueKing Lite'));
     fireEvent.click(screen.getByRole('button', { name: '应用已保存的设置' }));
-    await waitFor(() => expect(document.title).toBe('运维工作台'));
+    await waitFor(() => expect(document.title).toBe('运维工作台 - BlueKing Lite'));
     expect(screen.getByText('运维服务台')).toBeTruthy();
     view.unmount();
     expect(document.title).toBe('BlueKing Lite');

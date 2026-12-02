@@ -27,7 +27,7 @@ const BUILTIN_APP_IDS = new Set([
   'rum',
   'playground',
   'workflow',
-  'itsd',
+  'itsp',
 ]);
 
 const isBuiltinApp = (app: AppDisplaySource): app is AppDisplaySource & { name: string } =>

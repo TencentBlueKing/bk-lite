@@ -48,11 +48,11 @@ def _notify(record, ticket, kind, now):
             with transaction.atomic():
                 for offset in range(0, len(recipients), 20):
                     notification = create_targeted_notification(
-                        app_module="itsd",
+                        app_module="itsp",
                         source="itsm",
                         recipient_domain=ticket.domain,
                         content=f"SLA {title}\n{ticket.sn} · {ticket.title}（{target}时限）",
-                        target_url=f"/itsd/tickets/{ticket.id}",
+                        target_url=f"/itsp/tickets/{ticket.id}",
                         event_key=f"itsm-sla-{record.id}-{kind}-{offset // 20}",
                         recipient_usernames=recipients[offset : offset + 20],
                     )

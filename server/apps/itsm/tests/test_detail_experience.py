@@ -219,10 +219,10 @@ def test_itsm_init_creates_default_menu_idempotently():
 
     from apps.system_mgmt.models import CustomMenuGroup
 
-    CustomMenuGroup.objects.filter(app="itsd").delete()
+    CustomMenuGroup.objects.filter(app="itsp").delete()
     call_command("init_itsm", verbosity=0)
     call_command("init_itsm", verbosity=0)
-    group = CustomMenuGroup.objects.get(app="itsd")
+    group = CustomMenuGroup.objects.get(app="itsp")
     assert group.is_enabled and group.is_build_in
     assert group.menus == []
 
@@ -232,11 +232,11 @@ def test_itsm_init_preserves_custom_menu():
 
     from apps.system_mgmt.models import CustomMenuGroup
 
-    CustomMenuGroup.objects.filter(app="itsd").delete()
-    group = CustomMenuGroup.objects.create(app="itsd", display_name="我的菜单", is_enabled=True, menus=[{"name": "ticket"}])
+    CustomMenuGroup.objects.filter(app="itsp").delete()
+    group = CustomMenuGroup.objects.create(app="itsp", display_name="我的菜单", is_enabled=True, menus=[{"name": "ticket"}])
     call_command("init_itsm", verbosity=0)
     group.refresh_from_db()
-    assert CustomMenuGroup.objects.filter(app="itsd").count() == 1
+    assert CustomMenuGroup.objects.filter(app="itsp").count() == 1
     assert group.is_enabled and not group.is_build_in
     assert group.menus == [{"name": "ticket"}]
 
