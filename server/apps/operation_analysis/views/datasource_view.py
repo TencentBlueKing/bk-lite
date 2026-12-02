@@ -132,6 +132,19 @@ def _normalize_transform_config_payload(value):
     return {}
 
 
+def _resolve_submitted_transform_config(raw, *, stored, source_type):
+    """`{}` 视为未传，沿用已保存配置。显式 enabled: false 不会被当成省略。"""
+    from apps.operation_analysis.services.transform.config import TransformConfigError, prepare_transform_config
+
+    parsed = _normalize_transform_config_payload(raw)
+    if not parsed:
+        parsed = stored if isinstance(stored, dict) else {}
+    try:
+        return prepare_transform_config(parsed, source_type)
+    except TransformConfigError as exc:
+        raise ValueError(exc.message) from exc
+
+
 def _request_flag_true(data, key: str, *, default: bool = False) -> bool:
     """Parse multipart/form or JSON boolean-ish flags."""
     if not isinstance(data, dict) and data is not None:
@@ -1183,9 +1196,14 @@ class DataSourceAPIModelViewSet(AuthViewSet):
         if not uploaded:
             return _build_error_response(oa_message("messages.excel_file_required", "请上传 Excel 文件"), status.HTTP_400_BAD_REQUEST)
 
-        transform_config = _normalize_transform_config_payload(request.data.get("transform_config"))
-        if not transform_config:
-            transform_config = instance.transform_config or {}
+        try:
+            transform_config = _resolve_submitted_transform_config(
+                request.data.get("transform_config"),
+                stored=instance.transform_config or {},
+                source_type=instance.source_type,
+            )
+        except ValueError as exc:
+            return _build_error_response(str(exc), status.HTTP_400_BAD_REQUEST)
         sheet_name = request.data.get("sheet_name") or None
         # V1 上传主路径默认同步；显式 sync=0 仍可只落候选交给 Celery（兼容补扫）。
         sync = _request_flag_true(request.data, "sync", default=True)
@@ -1294,9 +1312,14 @@ class DataSourceAPIModelViewSet(AuthViewSet):
                 status.HTTP_400_BAD_REQUEST,
             )
 
-        transform_config = _normalize_transform_config_payload(request.data.get("transform_config"))
-        if not transform_config:
-            transform_config = instance.transform_config or {}
+        try:
+            transform_config = _resolve_submitted_transform_config(
+                request.data.get("transform_config"),
+                stored=instance.transform_config or {},
+                source_type=instance.source_type,
+            )
+        except ValueError as exc:
+            return _build_error_response(str(exc), status.HTTP_400_BAD_REQUEST)
         sync = _request_flag_true(request.data, "sync", default=True)
 
         try:

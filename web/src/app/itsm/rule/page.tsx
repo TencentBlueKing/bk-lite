@@ -6,7 +6,7 @@ import { useEffect } from 'react';
 export default function RulePage() {
   const router = useRouter();
   useEffect(() => {
-    router.replace('/itsm/rule/status');
+    router.replace('/itsp/rule/status');
   }, [router]);
   return null;
 }

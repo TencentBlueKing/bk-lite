@@ -1,9 +1,11 @@
 """详情协作、节点操作及流转信息的行为回归。"""
 import json
+from types import SimpleNamespace
 
 import pytest
+from django.utils import timezone
 
-from apps.itsm.models import TicketAttachment, TicketComment
+from apps.itsm.models import TicketAttachment, TicketComment, TicketStatus
 from apps.itsm.services.ticket.service import TicketService
 from apps.itsm.tests import test_review_regressions as review
 from apps.itsm.tests.test_review_regressions import request
@@ -74,6 +76,47 @@ def test_flow_history_has_real_step_and_time(sample):
     assert step["name"] == "主管审批"
     assert step["operator"] == "handler"
     assert step["finished_at"]
+
+
+def test_finished_ticket_history_shows_end_node_once(sample):
+    ticket, task = sample
+    version = ticket.workflow_version
+    version.design["nodes"].append({"id": "end", "type": "end", "name": "结束"})
+    version.save(update_fields=["design"])
+    before = json.loads(ticket_detail(request(username="owner"), ticket.id).content)["data"]
+    assert not any(item["node_id"] == "end" for item in before["history"])
+
+    task.status = "done"
+    task.save(update_fields=["status"])
+    ticket.status = TicketStatus.objects.get(key="finished")
+    ticket.finished_at = timezone.now()
+    ticket.save(update_fields=["status", "finished_at"])
+    for _ in range(2):
+        data = json.loads(ticket_detail(request(username="owner"), ticket.id).content)["data"]
+        ended = [item for item in data["history"] if item["node_id"] == "end"]
+        assert len(ended) == 1
+        assert ended[0]["name"] == "结束"
+        assert ended[0]["state"] == "done"
+        assert ended[0]["finished_at"] == ticket.finished_at.isoformat()
+
+
+def test_natural_completion_records_end_transition(sample):
+    ticket, task = sample
+    version = ticket.workflow_version
+    version.design["nodes"].append({"id": "end", "type": "end", "name": "结束"})
+    version.save(update_fields=["design"])
+    task.status = "done"
+    task.save(update_fields=["status"])
+    ticket.process_instance_id = "ended-process"
+    ticket.save(update_fields=["process_instance_id"])
+    client = SimpleNamespace(_request=lambda method, path: {"id": "ended-process", "endTime": "2026-12-01T09:00:00Z"})
+
+    TicketService(client=client).finish_if_ended(ticket)
+    TicketService(client=client).finish_if_ended(ticket)
+
+    assert ticket.logs.filter(action="end").count() == 1
+    data = json.loads(ticket_detail(request(username="owner"), ticket.id).content)["data"]
+    assert len([item for item in data["history"] if item["node_id"] == "end"]) == 1
 
 
 def test_other_uploader_cannot_delete_attachment(sample):
@@ -176,10 +219,10 @@ def test_itsm_init_creates_default_menu_idempotently():
 
     from apps.system_mgmt.models import CustomMenuGroup
 
-    CustomMenuGroup.objects.filter(app="itsm").delete()
+    CustomMenuGroup.objects.filter(app="itsp").delete()
     call_command("init_itsm", verbosity=0)
     call_command("init_itsm", verbosity=0)
-    group = CustomMenuGroup.objects.get(app="itsm")
+    group = CustomMenuGroup.objects.get(app="itsp")
     assert group.is_enabled and group.is_build_in
     assert group.menus == []
 
@@ -189,11 +232,11 @@ def test_itsm_init_preserves_custom_menu():
 
     from apps.system_mgmt.models import CustomMenuGroup
 
-    CustomMenuGroup.objects.filter(app="itsm").delete()
-    group = CustomMenuGroup.objects.create(app="itsm", display_name="我的菜单", is_enabled=True, menus=[{"name": "ticket"}])
+    CustomMenuGroup.objects.filter(app="itsp").delete()
+    group = CustomMenuGroup.objects.create(app="itsp", display_name="我的菜单", is_enabled=True, menus=[{"name": "ticket"}])
     call_command("init_itsm", verbosity=0)
     group.refresh_from_db()
-    assert CustomMenuGroup.objects.filter(app="itsm").count() == 1
+    assert CustomMenuGroup.objects.filter(app="itsp").count() == 1
     assert group.is_enabled and not group.is_build_in
     assert group.menus == [{"name": "ticket"}]
 

@@ -3,6 +3,7 @@ import shlex
 from asgiref.sync import async_to_sync
 from django.db import transaction
 from django.db.models import Q
+from nats.js.errors import ObjectNotFoundError
 
 from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
 from apps.core.utils.crypto.aes_crypto import AESCryptor
@@ -12,6 +13,7 @@ from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.constants.package import PackageConstants
 from apps.node_mgmt.models import Node, PackageVersion, SidecarEnv
 from apps.node_mgmt.models.installer import CollectorTask, CollectorTaskNode, ControllerTask, ControllerTaskNode
+from apps.node_mgmt.models.node_version import NodeComponentVersion
 from apps.node_mgmt.services.install_token import InstallTokenService
 from apps.node_mgmt.services.installer_session import InstallerSessionService
 from apps.node_mgmt.services.node_identity import assert_cloud_ips_available
@@ -20,6 +22,35 @@ from apps.node_mgmt.utils.architecture import normalize_cpu_architecture
 from apps.node_mgmt.utils.permission import normalize_orgs
 from apps.node_mgmt.utils.s3 import download_file_by_s3
 from apps.node_mgmt.utils.task_result_schema import normalize_task_result_for_read
+
+_UNKNOWN_CONTROLLER_VERSION = "unknown"
+_CONTROLLER_VERSION_LIMIT = 500
+
+
+def _fit_controller_versions(versions: list[str]) -> str:
+    chosen: list[str] = []
+    for version in versions:
+        candidate = ",".join([*chosen, version])
+        if len(candidate) > _CONTROLLER_VERSION_LIMIT:
+            break
+        chosen.append(version)
+    return ",".join(chosen)
+
+
+def _controller_versions_for_nodes(node_ids: list[str]) -> dict[str, str]:
+    wanted = [node_id for node_id in dict.fromkeys(node_ids) if node_id]
+    if not wanted:
+        return {}
+    grouped: dict[str, list[str]] = {}
+    rows = NodeComponentVersion.objects.filter(node_id__in=wanted, component_type="controller").order_by("id").values_list("node_id", "version")
+    for node_id, version in rows:
+        text = str(version or "").strip()
+        if not text or text == _UNKNOWN_CONTROLLER_VERSION:
+            continue
+        bucket = grouped.setdefault(str(node_id), [])
+        if text not in bucket:
+            bucket.append(text)
+    return {node_id: _fit_controller_versions(versions) for node_id, versions in grouped.items()}
 
 
 class InstallerService:
@@ -37,9 +68,7 @@ class InstallerService:
             # that would route the batch through the wrong operating-system path.
             return None
         if package_obj.os != target_os:
-            raise BaseAppException(
-                f"Controller package operating system mismatch: package={package_obj.os}, target={target_os}"
-            )
+            raise BaseAppException(f"Controller package operating system mismatch: package={package_obj.os}, target={target_os}")
         return package_obj
 
     @staticmethod
@@ -111,9 +140,7 @@ class InstallerService:
         if target_os == NodeConstants.WINDOWS_OS and normalized_arch != NodeConstants.X86_64_ARCH:
             raise ValidationAppException(f"Unsupported CPU architecture for os={target_os}: {normalized_arch}")
         if package_obj.os != target_os:
-            raise ValidationAppException(
-                f"Collector package operating system mismatch: package={package_obj.os}, target={target_os}"
-            )
+            raise ValidationAppException(f"Collector package operating system mismatch: package={package_obj.os}, target={target_os}")
 
         resolved = PackageService.resolve_package_by_architecture(package_obj.id, normalized_arch)
         if resolved is None or resolved.os != target_os:
@@ -265,6 +292,7 @@ class InstallerService:
         cpu_architecture: str,
         created_by: str = "",
         domain: str = "domain.com",
+        organization_id: int | None = None,
     ):
         """安装控制器"""
         node_operating_systems = {node.get("os") or NodeConstants.LINUX_OS for node in nodes}
@@ -278,6 +306,7 @@ class InstallerService:
             package_version_id=package_version_id,
             type="install",
             status="waiting",
+            organization_id=organization_id,
             created_by=created_by,
             updated_by=created_by,
             domain=domain,
@@ -325,7 +354,7 @@ class InstallerService:
     def get_manual_install_status(nodes):
         """获取手动安装节点状态"""
         exists_id = Node.objects.filter(id__in=nodes).values("id")
-        exists_id_set = set([item["id"] for item in exists_id])
+        exists_id_set = {item["id"] for item in exists_id}
         result = []
         for node_id in nodes:
             info = {"node_id": node_id, "status": ""}
@@ -345,6 +374,7 @@ class InstallerService:
         nodes,
         created_by: str = "",
         domain: str = "domain.com",
+        organization_id: int | None = None,
     ):
         """卸载控制器"""
         task_obj = ControllerTask.objects.create(
@@ -352,6 +382,7 @@ class InstallerService:
             work_node=work_node,
             type="uninstall",
             status="waiting",
+            organization_id=organization_id,
             created_by=created_by,
             updated_by=created_by,
             domain=domain,
@@ -359,6 +390,7 @@ class InstallerService:
         )
         creates = []
         aes_obj = AESCryptor()
+        versions = _controller_versions_for_nodes([str(node.get("node_id") or "") for node in nodes])
         for node in nodes:
             # 加密密码（如果有）
             password = aes_obj.encode(node["password"]) if node.get("password") else ""
@@ -366,11 +398,12 @@ class InstallerService:
             private_key = aes_obj.encode(node["private_key"]) if node.get("private_key") else ""
             # 加密密码短语（如果有）
             passphrase = aes_obj.encode(node["passphrase"]) if node.get("passphrase") else ""
+            node_id = str(node.get("node_id") or "")
 
             creates.append(
                 ControllerTaskNode(
                     task_id=task_obj.id,
-                    node_id=node.get("node_id", ""),
+                    node_id=node_id,
                     ip=node["ip"],
                     node_name=node.get("node_name", ""),
                     os=node["os"],
@@ -384,6 +417,7 @@ class InstallerService:
                     winrm_scheme=node.get("winrm_scheme", "https"),
                     winrm_transport=node.get("winrm_transport", "ntlm"),
                     winrm_cert_validation=node.get("winrm_cert_validation", False),
+                    controller_version=versions.get(node_id, ""),
                     status="waiting",
                 )
             )
@@ -401,15 +435,8 @@ class InstallerService:
         if scope is None:
             return linked_nodes
 
-        snapshot_node_ids = {
-            str(node_id)
-            for node_id in task_nodes.values_list("node_id", flat=True)
-            if node_id
-        }
-        existing_node_ids = {
-            str(node_id)
-            for node_id in Node.objects.filter(id__in=snapshot_node_ids).values_list("id", flat=True)
-        }
+        snapshot_node_ids = {str(node_id) for node_id in task_nodes.values_list("node_id", flat=True) if node_id}
+        existing_node_ids = {str(node_id) for node_id in Node.objects.filter(id__in=snapshot_node_ids).values_list("id", flat=True)}
         data_team_ids = set(scope.data_team_ids)
         historical_nodes = []
         for item in task_nodes:
@@ -449,14 +476,9 @@ class InstallerService:
         username = getattr(request_user, "username", "") if request_user is not None else ""
         domain = getattr(request_user, "domain", "") if request_user is not None else ""
         snapshot_node_ids = {str(task_node.node_id) for task_node in scoped_task_nodes if task_node.node_id}
-        existing_node_ids = {
-            str(node_id)
-            for node_id in Node.objects.filter(id__in=snapshot_node_ids).values_list("id", flat=True)
-        }
+        existing_node_ids = {str(node_id) for node_id in Node.objects.filter(id__in=snapshot_node_ids).values_list("id", flat=True)}
         historical_task_node_ids = [
-            task_node.id
-            for task_node in scoped_task_nodes
-            if not task_node.node_id or str(task_node.node_id) not in existing_node_ids
+            task_node.id for task_node in scoped_task_nodes if not task_node.node_id or str(task_node.node_id) not in existing_node_ids
         ]
         historical_node_filter = Q(pk__in=historical_task_node_ids)
         historical_owner_filter = Q(pk__in=[])
@@ -486,12 +508,8 @@ class InstallerService:
             task_result = (task_node.result or {}).copy()
             if task_node.connectivity_observed_at:
                 task_result[InstallerConstants.CONNECTIVITY_OBSERVED_KEY] = True
-                task_result[InstallerConstants.CONNECTIVITY_OBSERVED_NODE_ID_KEY] = (
-                    task_node.connectivity_observed_node_id
-                )
-                task_result[InstallerConstants.CONNECTIVITY_OBSERVED_AT_KEY] = (
-                    task_node.connectivity_observed_at.isoformat()
-                )
+                task_result[InstallerConstants.CONNECTIVITY_OBSERVED_NODE_ID_KEY] = task_node.connectivity_observed_node_id
+                task_result[InstallerConstants.CONNECTIVITY_OBSERVED_AT_KEY] = task_node.connectivity_observed_at.isoformat()
             result.append(
                 dict(
                     task_node_id=task_node.id,
@@ -557,6 +575,14 @@ class InstallerService:
     def download_windows_installer(cpu_architecture: str = ""):
         installer = InstallerSessionService.installer_artifact(NodeConstants.WINDOWS_OS, cpu_architecture)
         return async_to_sync(download_file_by_s3)(installer["object_key"])
+
+    @staticmethod
+    def download_windows_bootstrap():
+        object_key = InstallerConstants.build_latest_bootstrap_path(NodeConstants.WINDOWS_OS, NodeConstants.X86_64_ARCH)
+        try:
+            return async_to_sync(download_file_by_s3)(object_key)
+        except ObjectNotFoundError as exc:
+            raise ValidationAppException("没有匹配的引导程序") from exc
 
     @staticmethod
     def download_linux_installer(cpu_architecture: str = ""):

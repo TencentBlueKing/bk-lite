@@ -1,6 +1,7 @@
 {
   "plugin": "OceanBase OCP",
   "plugin_desc": "Collect a compressed official OceanBase OCP set: 33 Excel-recommended alarms plus Realtime Metrics and zip-valued resource gauges for clusters, tenants, hosts, observers, units and OBProxy.",
+  "support_collect_detect": true,
   "status_query": "any({instance_type='oceanbase_ocp', collect_type='http'}) by (instance_id)",
   "instance_fact_bindings": [
     {

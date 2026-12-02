@@ -45,6 +45,7 @@ import { resolveAppDisplayName } from '@/utils/appDisplayName';
 import { isSessionExpiredState } from '@/utils/sessionExpiry';
 import { isModuleLinkRoute } from '@/utils/route';
 import { useUserInfoContext } from '@/context/userInfo';
+import { OrgScopeContent } from '@/app/(core)/OrgScopeContent';
 import { RouteScopedLayout } from '@/app/routeScopedLayout';
 import RumBootstrap from '@/components/rum-bootstrap';
 import dynamic from 'next/dynamic';
@@ -163,6 +164,7 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
     username,
     displayName,
     loading: userInfoLoading,
+    scopeKey,
   } = useUserInfoContext();
   const { portalName, watermarkEnabled, watermarkText } = usePortalBranding();
   const router = useRouter();
@@ -388,10 +390,16 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
                   layoutType="segmented"
                   menuLevel={1}
                 >
-                  {children}
+                  <OrgScopeContent scopeKey={scopeKey}>
+                    {children}
+                  </OrgScopeContent>
                 </WithSideMenuLayout>
               ) : (
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                  <OrgScopeContent scopeKey={scopeKey}>
+                    {children}
+                  </OrgScopeContent>
+                </div>
               )}
             </div>
           ) : shouldRenderMenu ? (
@@ -399,17 +407,23 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
               layoutType="segmented"
               menuLevel={1}
             >
-              {children}
+              <OrgScopeContent scopeKey={scopeKey}>
+                {children}
+              </OrgScopeContent>
             </WithSideMenuLayout>
           ) : screenMode ? (
             <div
               data-console-screen-workspace="true"
               className="flex h-full min-h-0 min-w-0 w-full flex-col overflow-auto"
             >
-              {children}
+              <OrgScopeContent scopeKey={scopeKey}>
+                {children}
+              </OrgScopeContent>
             </div>
           ) : (
-            children
+            <OrgScopeContent scopeKey={scopeKey}>
+              {children}
+            </OrgScopeContent>
           )}
         </main>
       </div>

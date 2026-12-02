@@ -59,7 +59,7 @@ def ensure_builtin_dictionary(key, actor):
 
 
 class Command(BaseCommand):
-    help = "写入 ITSM 内置状态、流转、字典和通知模板"
+    help = "写入 IT服务台内置状态、流转、字典和通知模板"
 
     def handle(self, *args, **options):
         actor = {
@@ -68,10 +68,10 @@ class Command(BaseCommand):
             "domain": DEFAULT_MAINTAINER_DOMAIN,
             "updated_by_domain": DEFAULT_MAINTAINER_DOMAIN,
         }
-        # 单独初始化 ITSM 时也补齐菜单组；不覆盖管理员已有的启用或停用配置。
-        if not CustomMenuGroup.objects.filter(app="itsm").exists():
+        # 单独初始化服务台时也补齐菜单组；不覆盖管理员已有的启用或停用配置。
+        if not CustomMenuGroup.objects.filter(app="itsp").exists():
             CustomMenuGroup.objects.get_or_create(
-                app="itsm",
+                app="itsp",
                 display_name="默认菜单",
                 defaults={"is_enabled": True, "is_build_in": True, "menus": [], **actor},
             )

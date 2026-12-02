@@ -157,7 +157,7 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
   if (serviceId && draft.error) return <Alert type="error" message={draft.error} action={<Button onClick={() => void draft.load()}>重试</Button>} />;
 
   if (loadError && !serviceId) return <Alert type="error" message={loadError} action={<div className="flex gap-2">
-    <ItsmBackButton href={fromTicketCenter ? TICKET_LIST_RETURN : '/itsm/tickets'} label="返回工单列表" />
+    <ItsmBackButton href={fromTicketCenter ? TICKET_LIST_RETURN : '/itsp/tickets'} label="返回工单列表" />
     <Button onClick={() => { selectedTaskId.current = undefined; void load(); }}>重试</Button>
   </div>} />;
 
@@ -178,7 +178,7 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
       <header className="sticky top-0 z-20 shrink-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-5 py-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
-            <ItsmBackButton href={backToPortal ? "/itsm/portal" : fromTicketCenter ? TICKET_LIST_RETURN : "/itsm/tickets"} label={t(backToPortal ? "itsm.ticket.backToPortal" : "itsm.ticket.backToList")} />
+            <ItsmBackButton href={backToPortal ? "/itsp/portal" : fromTicketCenter ? TICKET_LIST_RETURN : "/itsp/tickets"} label={t(backToPortal ? "itsm.ticket.backToPortal" : "itsm.ticket.backToList")} />
             <Tag color={status?.color || 'default'}>{serviceId ? '待提单' : status ? t(status.id) : ticket.status}</Tag>
             <span className="shrink-0 text-sm font-semibold text-[var(--color-text-2)]">{ticket.sn}</span>
             {(serviceId ? draftTitleEditable : ticket.can_rename) ? (
@@ -195,7 +195,7 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
             ) : <h1 title={ticket.title} className="!m-0 truncate !text-sm !font-semibold text-[var(--color-text-1)]">{ticket.title}</h1>}
             {!serviceId && <TicketHeaderSocial ticketId={ticketId} sn={ticket.sn} />}
           </div>
-          <div className="flex flex-wrap items-center gap-2">{serviceId ? <><TicketFormTemplates serviceId={serviceId} form={form} fields={ticket.fields} disabled={busy} /><Button disabled={busy} onClick={() => void draft.save(false)}>保存草稿</Button><Button type="primary" loading={busy} onClick={() => void draft.save(true)}>提交申请</Button></> : <><Button type="text" icon={<ReloadOutlined />} disabled={busy} onClick={() => { void load().catch((error: unknown) => showItsmError(error, t('itsm.common.refreshFailed'), message.error)); }}>刷新</Button><Button type="text" icon={<PrinterOutlined />} onClick={() => router.push(`/itsm/tickets/${ticketId}/print${fromTicketCenter ? "?from=tickets" : ""}`)}>{t("itsm.print.action")}</Button><TicketActions ticket={ticket} busy={busy || Boolean(ticket.engine_pending || ticket.manual_recovery || ticket.start_recovery)} operate={operate} onTaskChange={taskId => void load(taskId)} /></>}</div>
+          <div className="flex flex-wrap items-center gap-2">{serviceId ? <><TicketFormTemplates serviceId={serviceId} form={form} fields={ticket.fields} disabled={busy} /><Button disabled={busy} onClick={() => void draft.save(false)}>保存草稿</Button><Button type="primary" loading={busy} onClick={() => void draft.save(true)}>提交申请</Button></> : <><Button type="text" icon={<ReloadOutlined />} disabled={busy} onClick={() => { void load().catch((error: unknown) => showItsmError(error, t('itsm.common.refreshFailed'), message.error)); }}>刷新</Button><Button type="text" icon={<PrinterOutlined />} onClick={() => router.push(`/itsp/tickets/${ticketId}/print${fromTicketCenter ? "?from=tickets" : ""}`)}>{t("itsm.print.action")}</Button><TicketActions ticket={ticket} busy={busy || Boolean(ticket.engine_pending || ticket.manual_recovery || ticket.start_recovery)} operate={operate} onTaskChange={taskId => void load(taskId)} /></>}</div>
         </div>
         <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-xs text-[var(--color-text-3)]">
           <span>提单人：<span className="text-[var(--color-text-1)]">{ticket.creator}</span></span>

@@ -26,7 +26,7 @@ def test_settings_runtime_is_read_only_tenant_projection():
     assert "can_edit" not in runtime
     assert basic_settings(request(permissions=["portal-View"])).status_code == 403
     other = settings_data(basic_settings(request(payload={"runtime": "1"}, permissions=["ticket-View"], domain="other.example")))
-    assert other["product_name"] == "ITSM"
+    assert other["product_name"] == "IT服务台"
     assert not ItsmSetting.objects.filter(domain="other.example", key="basic").exists()
 
 

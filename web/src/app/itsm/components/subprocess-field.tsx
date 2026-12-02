@@ -42,7 +42,7 @@ export function SubProcessField({ field, value = [], onChange, disabled = false 
   };
   return <div className="flex flex-col gap-2 rounded border border-[var(--color-border)] p-3">
     {rows.map((row, index) => <div key={row.ticket_id || index} className="flex items-center justify-between gap-2">
-      {row.ticket_id ? <Link href={`/itsm/tickets/${row.ticket_id}`}>{row.sn} · {String(row.form_data?.title || '子单')}</Link> : <span>{String(row.form_data?.title || `子申请 ${index + 1}`)} · 待提交</span>}
+      {row.ticket_id ? <Link href={`/itsp/tickets/${row.ticket_id}`}>{row.sn} · {String(row.form_data?.title || '子单')}</Link> : <span>{String(row.form_data?.title || `子申请 ${index + 1}`)} · 待提交</span>}
       {!disabled && !row.ticket_id && <Button type="link" danger onClick={() => onChange?.(rows.filter((_, i) => i !== index))}>移除</Button>}
     </div>)}
     {!disabled && <Button disabled={!versionId || rows.length >= 20} onClick={() => { void add(); }}>新增子申请</Button>}

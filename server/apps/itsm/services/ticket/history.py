@@ -27,6 +27,7 @@ ACTION_LABELS = {
     "auto": "自动处理",
     "auto_reconcile": "人工核对",
     "auto_retry": "请求重试",
+    "end": "结束",
 }
 
 
@@ -82,7 +83,7 @@ def ticket_history(ticket, tasks, design):
                 "name": (task.node_name or nodes.get(node_id, {}).get("name") or node_id) if task else nodes.get(node_id, {}).get("name") or label,
                 "action_label": label,
                 "action": log.action,
-                "operator": log.operator,
+                "operator": "系统" if log.action == "end" else log.operator,
                 "state": "done",
                 "started_at": task.created_at.isoformat() if task else log.created_at.isoformat(),
                 "finished_at": log.created_at.isoformat(),
@@ -109,6 +110,22 @@ def ticket_history(ticket, tasks, design):
                 "execution_id": execution.id,
                 **({"job_template": True} if "job_template" in execution.detail else {}),
                 **job_execution_progress(execution.detail.get("job_template") or {}),
+            }
+        )
+    end_node = next((node for node in nodes.values() if node.get("type") == "end"), None)
+    if end_node and ticket.status_id and ticket.status.key == "finished" and ticket.finished_at and not any(row["action"] == "end" for row in rows):
+        rows.append(
+            {
+                "id": f"end-{ticket.id}",
+                "node_id": end_node["id"],
+                "name": end_node.get("name") or "结束",
+                "action_label": "结束",
+                "action": "end",
+                "operator": "系统",
+                "state": "done",
+                "started_at": ticket.finished_at.isoformat(),
+                "finished_at": ticket.finished_at.isoformat(),
+                "message": "",
             }
         )
     rows.sort(key=lambda row: row["finished_at"] or row["started_at"])

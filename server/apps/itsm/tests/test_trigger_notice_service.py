@@ -213,10 +213,10 @@ def test_sends_selected_template_and_recipient_union_only_on_selected_im(fixture
     assert channel_id == fixture["selected"].pk
     assert title == "验收消息 采购核对"
     assert content.startswith("NOTICE-001 采购流程 采购审核")
-    assert content.endswith(f"/itsm/tickets/{ticket.pk}")
+    assert content.endswith(f"/itsp/tickets/{ticket.pk}")
     assert set(user_ids) == set(fixture["recipient_ids"])
     assert sender.call_args.kwargs == {"channel_type": "im_notification"}
-    assert not Notification.objects.filter(target_url=f"/itsm/tickets/{ticket.pk}").exists()
+    assert not Notification.objects.filter(target_url=f"/itsp/tickets/{ticket.pk}").exists()
     log = TriggerLog.objects.get(ticket_id=ticket.pk)
     assert log.status == "success" and "测试飞书一" in log.message and "5 人" in log.message
 
@@ -239,7 +239,7 @@ def test_custom_content_renders_variables_on_each_selected_channel(fixture, sett
         rpc.return_value.send_msg_with_channel.return_value = {"result": True}
         fire_triggers(ticket, "save", "owner")
 
-    relative_link = f"/itsm/tickets/{ticket.pk}"
+    relative_link = f"/itsp/tickets/{ticket.pk}"
     expected = "\n".join(
         (
             f"验收消息 | NOTICE-001 | 采购流程 | 采购审核 | creator | 动作投递 | https://workbench.example{relative_link}",
@@ -276,7 +276,7 @@ def test_test_ticket_never_sends_selected_im_or_falls_back_to_site(fixture, djan
     with patch("apps.itsm.services.notify.service.SystemMgmt") as rpc, django_capture_on_commit_callbacks(execute=True):
         fire_triggers(ticket, "save", "owner")
     rpc.assert_not_called()
-    assert not Notification.objects.filter(target_url=f"/itsm/tickets/{ticket.pk}").exists()
+    assert not Notification.objects.filter(target_url=f"/itsp/tickets/{ticket.pk}").exists()
     assert "测试工单" in TriggerLog.objects.get(ticket_id=ticket.pk).message
 
 
@@ -301,7 +301,7 @@ def test_activity_enter_uses_live_tasks_instead_of_stale_task_projection(fixture
         django_capture_on_commit_callbacks(execute=True),
     ):
         TicketService(engine).sync_ticket(ticket)
-    sent = list(Notification.objects.filter(target_url=f"/itsm/tickets/{ticket.pk}"))
+    sent = list(Notification.objects.filter(target_url=f"/itsp/tickets/{ticket.pk}"))
     assert len(sent) == 2
     assert all(set(message.recipient_usernames) == {"pending", "member"} for message in sent)
     assert all("验收消息 站内确认" in message.content for message in sent)
@@ -432,7 +432,7 @@ def test_recovery_does_not_resend_unknown_im_and_completes_other_routes(fixture,
     assert "投递结果未知，请核对" in log.message
     assert "测试飞书二 已发送 5 人" in log.message
     assert [entry.args[0] for entry in sender.call_args_list] == [fixture["selected"].pk, fixture["other"].pk]
-    assert Notification.objects.filter(target_url=f"/itsm/tickets/{ticket.pk}").count() == 1
+    assert Notification.objects.filter(target_url=f"/itsp/tickets/{ticket.pk}").count() == 1
 
 
 def test_retry_after_result_write_failure_reuses_confirmed_receipts(fixture, django_capture_on_commit_callbacks, monkeypatch, caplog):

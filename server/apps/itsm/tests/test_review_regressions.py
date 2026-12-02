@@ -65,7 +65,7 @@ def request(method="get", payload=None, username="outsider", permissions=None, d
         domain=domain,
         is_superuser=False,
         locale="zh-Hans",
-        permission={"itsm": set(permissions or ["ticket-View", "ticket-Operate"])},
+        permission={"itsp": set(permissions or ["ticket-View", "ticket-Operate"])},
     )
     return req
 

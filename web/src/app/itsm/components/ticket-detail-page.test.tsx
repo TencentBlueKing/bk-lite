@@ -35,7 +35,7 @@ it('读取无权工单后可返回或重试，切换并行任务后仅提交对�
   api.operateTicket.mockResolvedValue({});
   render(<App><TicketDetailPage /></App>);
   await screen.findByText('工单不存在或当前账号没有访问权限');
-  expect(screen.getByRole('link', { name: '返回工单列表' }).getAttribute('href')).toBe('/itsm/tickets');
+  expect(screen.getByRole('link', { name: '返回工单列表' }).getAttribute('href')).toBe('/itsp/tickets');
   fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
   await screen.findByLabelText('节点字段1');
   fireEvent.mouseDown(screen.getByRole('combobox', { name: '处理任务' }));

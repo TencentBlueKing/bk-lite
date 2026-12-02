@@ -34,7 +34,7 @@ it('提交校验后创建并跳转真实详情，重复提交不重复建单', a
   await waitFor(() => expect(result.current.ticket).not.toBeNull());
   await act(() => result.current.save(true));
   expect(api.createTicket).toHaveBeenCalledWith({ creation_key: expect.any(String), service_id: 1, workflow_version_id: 2, form_data: { title: '申请', amount: 30 } });
-  expect(router.replace).toHaveBeenCalledWith('/itsm/tickets/90');
+  expect(router.replace).toHaveBeenCalledWith('/itsp/tickets/90');
   await act(() => result.current.save(true));
   expect(api.createTicket).toHaveBeenCalledTimes(1);
 });
@@ -57,7 +57,7 @@ it('工单中心快速提单后保留返回列表的来源', async () => {
   const { result } = renderHook(() => useServiceDraft(1, form as unknown as FormInstance, true), { wrapper });
   await waitFor(() => expect(result.current.ticket).not.toBeNull());
   await act(() => result.current.save(true));
-  expect(router.replace).toHaveBeenCalledWith('/itsm/tickets/90?from=tickets');
+  expect(router.replace).toHaveBeenCalledWith('/itsp/tickets/90?from=tickets');
 });
 
 it('引擎响应丢失后刷新再次提交，沿用同一申请标识', async () => {

@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import { StarFilled } from '@ant-design/icons';
 import type { DefaultOptionType } from 'antd/es/select';
 import type { IndexViewItem, MetricItem } from '@/app/monitor/types';
+import { metricFavoriteKey } from '@/app/monitor/components/metric-views/metricFavorites';
 import './metricSelectOptions.scss';
 
 export type MetricSelectGroup = Pick<IndexViewItem, 'name' | 'display_name'> & {
@@ -34,6 +36,7 @@ const metricMatchesSearch = (metric: MetricItem, query: string): boolean => {
 export const buildGroupedMetricSelectOptions = (
   groups: MetricSelectGroup[],
   search = '',
+  favorite?: { pluginId: string; keys: ReadonlySet<string> },
 ): DefaultOptionType[] => {
   const query = search.trim().toLowerCase();
   return groups
@@ -42,14 +45,23 @@ export const buildGroupedMetricSelectOptions = (
         .filter((metric) => metricMatchesSearch(metric, query))
         .map((metric): MetricSelectLeafOption => {
           const displayLabel = metric.display_name || metric.name || '--';
+          const favorited = Boolean(
+            favorite?.pluginId
+            && favorite.keys.has(metricFavoriteKey(favorite.pluginId, metric.name || '')),
+          );
           return {
             value: metric.id,
             name: metric.name,
             displayLabel,
             label: (
               <div className="flex flex-col gap-[2px] py-[2px] leading-[18px]">
-                <span className="text-[13px] text-[var(--color-text-1)]">
-                  {displayLabel}
+                <span className="flex items-center gap-[4px] text-[13px] text-[var(--color-text-1)]">
+                  <span>{displayLabel}</span>
+                  {favorited ? (
+                    <span data-favorite-mark="true" className="inline-flex text-[12px] text-[#2563eb]" aria-hidden="true">
+                      <StarFilled />
+                    </span>
+                  ) : null}
                 </span>
                 <span className="text-[12px] text-[var(--color-text-3)]">
                   {metric.name}
@@ -103,12 +115,22 @@ export const filterMetricGroupsByIds = (
 };
 
 /** 指标筛选 Select：管理搜索词并生成已过滤 options（单选/多选均可）。 */
-export const useMetricSelectOptions = (groups: MetricSelectGroup[]) => {
+export const useMetricSelectOptions = (
+  groups: MetricSelectGroup[],
+  favorite?: { pluginId: string; keys: readonly string[] },
+) => {
   const [search, setSearch] = useState('');
-  const options = useMemo(
-    () => buildGroupedMetricSelectOptions(groups, search),
-    [groups, search],
-  );
+  const favoriteSignature = favorite ? `${favorite.pluginId}\0${favorite.keys.join('\0')}` : '';
+  const options = useMemo(() => {
+    if (!favoriteSignature) {
+      return buildGroupedMetricSelectOptions(groups, search);
+    }
+    const [pluginId = '', ...keys] = favoriteSignature.split('\0');
+    return buildGroupedMetricSelectOptions(groups, search, {
+      pluginId,
+      keys: new Set(keys),
+    });
+  }, [groups, search, favoriteSignature]);
 
   return {
     options,

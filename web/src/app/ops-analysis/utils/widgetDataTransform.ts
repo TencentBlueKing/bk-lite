@@ -5,6 +5,7 @@ import type {
 } from '@/app/ops-analysis/types/dashBoard';
 import type { InputOption, ParamItem } from '@/app/ops-analysis/types/dataSource';
 import { isTransportCanceled } from '@/utils/requestCancellation';
+import { isPromqlRowList, promqlRequestValue } from '@/app/ops-analysis/utils/promqlRows';
 import { supportsComponentSwitch } from '@/app/ops-analysis/utils/componentParamSwitch';
 import { formatOpsRequestTime } from '@/app/ops-analysis/utils/dateTime';
 import { buildTableQueryParams } from '@/app/ops-analysis/utils/tablePagination';
@@ -1080,6 +1081,15 @@ export const processDataSourceParams = ({
     multiple: boolean,
   ) => {
     // 仅字符串侧按 multiple 规范形状；timeRange/dateRange 等保持原协议
+    if (name === 'query' && isPromqlRowList(value)) {
+      const promqlValue = promqlRequestValue(value);
+      if (promqlValue === undefined) {
+        delete processedParams[name];
+        return;
+      }
+      setProcessedParam(name, type, promqlValue);
+      return;
+    }
     if (type === 'string' && !(preserveArrayNames?.has(name) && Array.isArray(value))) {
       const shaped = coerceRequestValueForMultiple(value, multiple);
       if (shaped === null) {

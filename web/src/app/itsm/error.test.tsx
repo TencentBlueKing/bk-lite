@@ -15,5 +15,5 @@ it('渲染异常只显示安全文案，并可重新尝试或返回', () => {
   fireEvent.click(screen.getByRole('button', { name: 'itsm.common.tryAgain' }));
   expect(reset).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'itsm.common.back' }));
-  expect(push).toHaveBeenCalledWith('/itsm/tickets');
+  expect(push).toHaveBeenCalledWith('/itsp/tickets');
 });

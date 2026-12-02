@@ -21,8 +21,8 @@ import PipelineDegradedBanner, { RumDegradedEmpty } from '@/app/rum/components/p
 import ExportButton from '@/app/rum/components/export-button';
 import { RumTableSkeleton, rumSkeletonColumns } from '@/app/rum/components/rum-skeleton';
 import TrafficScopeControl from '@/app/rum/components/traffic-scope';
-import Sparkline from '@/app/apm/components/home/sparkline';
 import { toneSemanticPalette, type CwvTone } from '@/app/rum/lib/cwv';
+import { truncateMiddle } from '@/app/rum/lib/format';
 import SemanticBadge from '@/components/semantic-badge';
 import { degradationBanners, listEmptyUsesAnalyticsCopy } from '@/app/rum/lib/degradation';
 import { useRumSearchParams } from '@/app/rum/lib/search-params';
@@ -82,7 +82,7 @@ export default function RumErrorsPage() {
     try {
       setPage(await listErrors(query));
     } catch {
-      setPage(null);
+      setPage({ issues: [], analyticsUnavailable: true });
     } finally {
       setPending(false);
     }
@@ -97,7 +97,7 @@ export default function RumErrorsPage() {
           if (!isCancelled()) setPage(next);
         })
         .catch(() => {
-          if (!isCancelled()) setPage(null);
+          if (!isCancelled()) setPage({ issues: [], analyticsUnavailable: true });
         })
         .finally(() => {
           if (!isCancelled()) setPending(false);
@@ -170,7 +170,6 @@ export default function RumErrorsPage() {
     {
       title: t('rum.errors.message', '错误'),
       key: 'message',
-      ellipsis: true,
       render: (_, issue) => {
         const raw = issue.sampleMessage || issue.normalizedMessage || '';
         const protectedMessage = isProtectedRumMessage(raw);
@@ -178,6 +177,7 @@ export default function RumErrorsPage() {
         const title = protectedMessage
           ? issue.errorType || t('rum.errors.untitled', '异常错误')
           : raw || issue.errorType || '—';
+        const shown = protectedMessage ? title : truncateMiddle(title, 96);
         const subtitleParts = [
           protectedMessage ? t('rum.errors.privateMessage', '消息已隐私化') : null,
           !protectedMessage && issue.errorType && issue.errorType !== title ? issue.errorType : null,
@@ -189,11 +189,11 @@ export default function RumErrorsPage() {
             <div className="flex min-w-0 items-center gap-1.5">
               <Link
                 href={detailHref}
-                className="truncate transition-colors hover:text-[var(--color-primary)] hover:underline group-hover:text-[var(--color-primary)]"
+                className="break-all transition-colors hover:text-[var(--color-primary)] hover:underline group-hover:text-[var(--color-primary)]"
                 title={title}
                 onClick={(e) => e.stopPropagation()}
               >
-                {title}
+                {shown}
               </Link>
               {issue.signals?.includes('new') ? (
                 <SemanticBadge label={t('rum.errors.signal.new', '新增')} {...toneSemanticPalette('info')} />
@@ -204,6 +204,27 @@ export default function RumErrorsPage() {
             </div>
             {subtitleParts.length > 0 ? (
               <div className="truncate text-xs text-[var(--color-text-3)]">{subtitleParts.join(' · ')}</div>
+            ) : null}
+          </div>
+        );
+      },
+    },
+    {
+      title: t('rum.errors.page', '页面'),
+      key: 'page',
+      width: 220,
+      render: (_, issue) => {
+        const page = (issue.page || '').trim();
+        const others = Number(issue.otherPages || 0);
+        return (
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="truncate font-mono text-xs" title={page || undefined}>
+              {page || '—'}
+            </span>
+            {others > 0 ? (
+              <span className="truncate text-xs text-[var(--color-text-3)]">
+                {t('rum.errors.otherPages', '另有 {n} 个页面', { n: others })}
+              </span>
             ) : null}
           </div>
         );
@@ -234,17 +255,6 @@ export default function RumErrorsPage() {
       key: 'count',
       width: 72,
       render: (_, issue) => <span className="tabular-nums">{issue.count}</span>,
-    },
-    {
-      title: t('rum.common.trend', '趋势'),
-      key: 'trend',
-      width: 96,
-      render: (_, issue) =>
-        issue.sparkline?.length ? (
-          <Sparkline data={issue.sparkline} width={56} height={14} color="var(--color-text-3)" fit="fixed" />
-        ) : (
-          <span className="text-[var(--color-text-4)]">—</span>
-        ),
     },
     {
       title: t('rum.errors.lastSeen', '最近出现'),

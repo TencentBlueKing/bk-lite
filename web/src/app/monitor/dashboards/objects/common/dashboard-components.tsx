@@ -857,6 +857,7 @@ export const DashboardShell = ({
               host={linkedHost.host}
               href={linkedHost.href}
               pending={dashboard.instanceLoading || linkedHost.pending}
+              address={dashboard.linkedIp}
             />
           ]
           : [])

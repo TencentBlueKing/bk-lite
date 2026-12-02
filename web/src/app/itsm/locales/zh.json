@@ -596,7 +596,7 @@
       "triggerNotifyCurrentAssigneesHint": "事件发生时没有待处理任务，该角色不会匹配到收件人。",
       "triggerNotifyUsers": "指定人员",
       "triggerNotifyGroups": "用户组",
-      "triggerNotifyGroupsPlaceholder": "搜索 ITSM 处理组",
+      "triggerNotifyGroupsPlaceholder": "搜索 IT服务台处理组",
       "triggerNotifyPersonFields": "表单人员字段",
       "triggerNotifyPersonFieldsPlaceholder": "搜索单人或多人字段",
       "triggerNotifyNoPersonFields": "生效范围内没有可选人员字段",

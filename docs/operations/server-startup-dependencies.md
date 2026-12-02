@@ -232,9 +232,9 @@ OpsPilot 的 `batch_init` 只调用 `init_skill_templates` 播种可移植模板
 
 ## 图表
 
-- [项目服务与依赖拓扑](../project-service-dependency.png)
-- [Server 启动顺序、初始化边界与禁止依赖](../server-startup-dependency.png)
-- [两页可编辑 Draw.io 源文件](../project-service-dependency.drawio)
+- [项目服务与依赖拓扑](assets/project-service-dependency.png)
+- [Server 启动顺序、初始化边界与禁止依赖](assets/server-startup-dependency.png)
+- [两页可编辑 Draw.io 源文件](assets/project-service-dependency.drawio)
 ### Stargazer 采集运行时的 Redis 例外
 
 Stargazer 的 Redis 运行状态不是可延后声明的外部资源：任务重入、租约心跳、fencing 和跨 Pod 回调抢占都依赖它保证同一任务不会并发产生副作用。因此启动时的 `PING` 失败会主动阻止 Stargazer 就绪；这属于采集安全的关键依赖，而不是用同步等待掩盖 Supervisor 内部启动顺序。ARQ 队列及其 worker 依赖已移除。

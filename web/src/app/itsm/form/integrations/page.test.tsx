@@ -33,16 +33,16 @@ it('只读用户不能新增或执行', async () => {
   api.listIntegrations.mockResolvedValue({ items: [item], can_add: false, can_edit: false });
   render(<Page />); await screen.findByText('查询工单');
   expect(screen.queryByRole('button', { name: '新建' })).toBeNull();
-  expect(screen.getByRole('link', { name: '查询工单' }).getAttribute('href')).toBe('/itsm/form/integrations/1/configure');
+  expect(screen.getByRole('link', { name: '查询工单' }).getAttribute('href')).toBe('/itsp/form/integrations/1/configure');
   fireEvent.click(screen.getByRole('button', { name: '记录' }));
-  expect(router.push).toHaveBeenCalledWith('/itsm/form/integrations/1/records');cleanup();render(<Workspace integrationId="1" mode="records" />);
+  expect(router.push).toHaveBeenCalledWith('/itsp/form/integrations/1/records');cleanup();render(<Workspace integrationId="1" mode="records" />);
   const run = await screen.findByRole('button', { name: /执行测试/ });
   expect((run as HTMLButtonElement).disabled).toBe(true);
 });
 it('调试提交 JSON 参数并显示结果', async () => {
   render(<Page />); await screen.findByText('查询工单');
   fireEvent.click(screen.getByRole('button', { name: '调试 / 记录' }));
-  expect(router.push).toHaveBeenCalledWith('/itsm/form/integrations/1/records');cleanup();render(<Workspace integrationId="1" mode="records" />);
+  expect(router.push).toHaveBeenCalledWith('/itsp/form/integrations/1/records');cleanup();render(<Workspace integrationId="1" mode="records" />);
   const input = await screen.findByRole('textbox', { name: '调试参数' });
   fireEvent.change(input, { target: { value: '{"q":"申请"}' } });
   fireEvent.click(screen.getByRole('button', { name: /执行测试/ }));
@@ -53,7 +53,7 @@ it('调试提交 JSON 参数并显示结果', async () => {
 it('外部 API 配置入口与平台网关分开', async () => {
   render(<Page />); await screen.findByText('查询工单');
   fireEvent.click(screen.getByRole('button', { name: '新建' }));
-  expect(router.push).toHaveBeenCalledWith('/itsm/form/integrations/new-api/configure');cleanup();render(<Workspace integrationId="new-api" />);
+  expect(router.push).toHaveBeenCalledWith('/itsp/form/integrations/new-api/configure');cleanup();render(<Workspace integrationId="new-api" />);
   fireEvent.mouseDown(screen.getByRole('combobox', { name: 'API 来源' }));
   fireEvent.click(await screen.findByText('外部 API', { selector: '.ant-select-item-option-content' }));
   fireEvent.change(screen.getByRole('textbox', { name: '集成名称' }), { target: { value: '外部查询' } });

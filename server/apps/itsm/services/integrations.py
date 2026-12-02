@@ -10,8 +10,8 @@ from apps.core.openapi.identity import CallerIdentity
 from apps.core.openapi.registry import default_registry
 from apps.core.utils.ssrf_validator import SSRFValidator
 from apps.itsm.models.integration import Integration, IntegrationRun
+from apps.itsm.services.transform_executor import get_transform_executor
 from apps.operation_analysis.services.transform.errors import TransformError
-from apps.operation_analysis.services.transform.executor import get_transform_executor
 
 MAX_BYTES = 100000
 
@@ -92,7 +92,7 @@ def live_identity(item, actor=None, *, permission=None):
     teams = sorted(_normalize_group_ids(account.group_list))
     APISecretAuthBackend()._populate_user_permissions(user, teams[0] if teams else 0)
     permission = permission or ("workflow-Edit" if actor is not None else "data-Edit")
-    if not user.is_superuser and permission not in (user.permission or {}).get("itsm", []):
+    if not user.is_superuser and permission not in (user.permission or {}).get("itsp", []):
         raise PermissionError("集成维护人权限已收回")
     return CallerIdentity(
         user=name,

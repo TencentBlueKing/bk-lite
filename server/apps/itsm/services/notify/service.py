@@ -18,7 +18,7 @@ template_environment = SandboxedEnvironment()
 
 
 def ticket_notice_variables(ticket: Ticket, *, link_to_ticket: bool = False) -> dict[str, str]:
-    path = f"/itsm/tickets/{ticket.pk}"
+    path = f"/itsp/tickets/{ticket.pk}"
     variables = {"ticket_title": ticket.title, "sn": ticket.sn, "workflow": ticket.workflow.name, "ticket_path": path}
     if link_to_ticket:
         variables["url"] = path
@@ -53,7 +53,7 @@ def send_site_notification(content: str, receivers: list[str], domain: str, url:
         for offset in range(0, len(receivers), 20):
             suffix = f":{offset // 20}" if offset else ""
             create_targeted_notification(
-                app_module="itsm",
+                app_module="itsp",
                 source="itsm",
                 content=content,
                 recipient_domain=domain,

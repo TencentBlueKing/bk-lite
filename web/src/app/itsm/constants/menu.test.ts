@@ -4,10 +4,10 @@ import menu from './menu.json';
 it.each(['zh', 'en'] as const)('%s 应用菜单仅显示保留的业务入口', locale => {
   const applications = menu[locale].find(item => item.name === 'knowledge');
   expect(applications?.children?.map(item => item.url)).toEqual([
-    '/itsm/apps/knowledge',
-    '/itsm/apps/duty',
-    '/itsm/apps/change',
-    '/itsm/apps/handover',
+    '/itsp/apps/knowledge',
+    '/itsp/apps/duty',
+    '/itsp/apps/change',
+    '/itsp/apps/handover',
   ]);
 });
 
@@ -19,8 +19,8 @@ it.each([
   const templateMenus = settings?.children?.filter(item => ['survey', 'print'].includes(item.name));
 
   expect(templateMenus).toEqual([
-    { title: surveyTitle, url: '/itsm/settings/survey-templates', name: 'survey' },
-    { title: printTitle, url: '/itsm/settings/print-templates', name: 'print' },
+    { title: surveyTitle, url: '/itsp/settings/survey-templates', name: 'survey' },
+    { title: printTitle, url: '/itsp/settings/print-templates', name: 'print' },
   ]);
 });
 
@@ -34,10 +34,10 @@ it.each([
 
 it.each(['zh', 'en'] as const)('%s 跨权限分组使用目录，首个可访问入口为可见业务页', locale => {
   const cases = [
-    ['knowledge', 'duty', '/itsm/apps/duty'],
-    ['form', 'data', '/itsm/form/dictionaries'],
-    ['rule', 'status_stage', '/itsm/rule/status'],
-    ['setting', 'print', '/itsm/settings/print-templates'],
+    ['knowledge', 'duty', '/itsp/apps/duty'],
+    ['form', 'data', '/itsp/form/dictionaries'],
+    ['rule', 'status_stage', '/itsp/rule/status'],
+    ['setting', 'print', '/itsp/settings/print-templates'],
   ];
   for (const [groupName, permission, destination] of cases) {
     const group = menu[locale].find(item => item.name === groupName);

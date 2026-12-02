@@ -97,7 +97,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
       const saved = await api.saveIntegration({ name: draft.name.trim(), kind: draft.kind, config: draft.config, is_enabled: draft.is_enabled }, draft.id || undefined);
       const updated = saved as IntegrationItem;
       setSavedUrl(updated.config?.url); setDraft(updated); setBaseline(JSON.stringify(updated)); await load(); message.success('已保存');
-      if (!draft.id) router.replace(`/itsm/form/integrations/${(saved as {id:number}).id}/configure`);
+      if (!draft.id) router.replace(`/itsp/form/integrations/${(saved as {id:number}).id}/configure`);
     } catch (error) { notifyError(error); } finally { setBusy(false); }
   };
   useEffect(()=>{
@@ -158,21 +158,21 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
     ]} />} search={{value: keyword, onChange: value=>{setKeyword(value);sessionStorage.setItem('itsm:integration:search',value);}, label: kind === 'job' ? '搜索作业' : '搜索集成', placeholder: '搜索名称或标识'}} actions={<>
 {kind === 'api' && <Button href="/system-manager/settings/openapi-docs" target="_blank">平台 API 文档</Button>}
 {kind === 'job' && <><Button href="/job/template/script-library" target="_blank" rel="noopener noreferrer">脚本库</Button><Button href="/job/execution/job-record" target="_blank" rel="noopener noreferrer">执行记录</Button></>}
-{kind !== 'job' && permissions.can_add && <ItsmCreateButton onClick={() => router.push(`/itsm/form/integrations/new-${kind}/configure`)}>新建</ItsmCreateButton>}
+{kind !== 'job' && permissions.can_add && <ItsmCreateButton onClick={() => router.push(`/itsp/form/integrations/new-${kind}/configure`)}>新建</ItsmCreateButton>}
 </>} />
     {kind === 'job' ? <JobCatalog keyword={keyword} /> : <CustomTable storageKey="itsm:integration:position" queryKey={`${kind}:${keyword}`} rowKey="id" dataSource={items.filter(item => item.kind === kind && `${item.name} ${item.config.path || ''}`.toLowerCase().includes(keyword.trim().toLowerCase()))} columns={[
-      { title: '名称', dataIndex: 'name', key: 'name', render: (value: string, item: IntegrationItem) => <ItsmListEntry href={`/itsm/form/integrations/${item.id}/configure`}>{value}</ItsmListEntry> },
+      { title: '名称', dataIndex: 'name', key: 'name', render: (value: string, item: IntegrationItem) => <ItsmListEntry href={`/itsp/form/integrations/${item.id}/configure`}>{value}</ItsmListEntry> },
       { title: kind === 'api' ? '接口地址' : kind === 'python' ? '文件' : '接收地址', key: 'target', render: (_: unknown, item: IntegrationItem) => item.config.path ? <span className="font-mono text-xs">{item.config.method} {item.config.path}</span> : item.config.filename || item.config.url },
       { title: '状态', key: 'enabled', render: (_: unknown, item: IntegrationItem) => <Tag color={item.is_enabled ? 'green' : 'default'}>{item.is_enabled ? '启用' : '停用'}</Tag> },
       { title: '维护人', dataIndex: 'updated_by', key: 'owner' },
-      { fixed: 'right' as const, width: 120, title: '操作', key: 'actions', render: (_: unknown, item: IntegrationItem) => <ItsmRowActions items={[{key: 'action-0', label: permissions.can_edit ? '配置' : '查看', kind: 'configure' as const, onClick: () => router.push(`/itsm/form/integrations/${item.id}/configure`)},
-        {key: 'action-1', label: permissions.can_edit ? '调试 / 记录' : '记录', kind: 'history' as const, onClick: () => router.push(`/itsm/form/integrations/${item.id}/records`)}]} /> },
+      { fixed: 'right' as const, width: 120, title: '操作', key: 'actions', render: (_: unknown, item: IntegrationItem) => <ItsmRowActions items={[{key: 'action-0', label: permissions.can_edit ? '配置' : '查看', kind: 'configure' as const, onClick: () => router.push(`/itsp/form/integrations/${item.id}/configure`)},
+        {key: 'action-1', label: permissions.can_edit ? '调试 / 记录' : '记录', kind: 'history' as const, onClick: () => router.push(`/itsp/form/integrations/${item.id}/records`)}]} /> },
     ]} />}
     </>}
     {integrationId && <>
       <div className="sticky top-0 z-10 mb-4 flex items-center justify-between border-b border-[var(--color-border)] bg-[var(--color-bg)] pb-3">
-        <div className="flex items-center gap-3"><ItsmBackButton label="返回集成列表" disabled={busy} onClick={()=>leave(()=>router.push('/itsm/form/integrations'))} /><span className="text-base font-semibold">{draft?.name || selected?.name || (integrationId.startsWith('new-')?'新建集成':'集成配置')}</span></div>
-        <Space>{!integrationId.startsWith('new-') && <Button disabled={busy} onClick={()=>leave(()=>router.push(`/itsm/form/integrations/${integrationId}/${mode==='records'?'configure':'records'}`))}>{mode==='records'?'配置':'调试与记录'}</Button>}
+        <div className="flex items-center gap-3"><ItsmBackButton label="返回集成列表" disabled={busy} onClick={()=>leave(()=>router.push('/itsp/form/integrations'))} /><span className="text-base font-semibold">{draft?.name || selected?.name || (integrationId.startsWith('new-')?'新建集成':'集成配置')}</span></div>
+        <Space>{!integrationId.startsWith('new-') && <Button disabled={busy} onClick={()=>leave(()=>router.push(`/itsp/form/integrations/${integrationId}/${mode==='records'?'configure':'records'}`))}>{mode==='records'?'配置':'调试与记录'}</Button>}
         {draft && <Button type="primary" loading={busy} disabled={draft.id ? !permissions.can_edit : !permissions.can_add} onClick={()=>void save()}>保存</Button>}</Space>
       </div>
       {pageError && <Alert type="error" message={pageError} />}
@@ -212,7 +212,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
         {draft.kind === 'todo' && <>
           <FieldRow label="接收地址"><Input aria-label="待办接收地址" value={draft.config.url} placeholder="https://example.com/todo/events" onChange={event => patchConfig({ url: event.target.value })} /></FieldRow>
           <FieldRow label="Bearer Token"><Input.Password aria-label="待办认证令牌" autoComplete="new-password" value={draft.config.token} placeholder={tokenHint || '接收方要求认证时填写'} onChange={event => patchConfig({ token: event.target.value })} /></FieldRow>
-          <Alert type="info" showIcon message="推送 ITSM 待办到外部系统" description="同步 create / update / close 事件、处理人和工单链接。接收方按 task_id 更新待办、使用 event_id 去重，并返回 2xx；失败可在记录中重试。测试工单不会向外推送。" />
+          <Alert type="info" showIcon message="推送 IT服务台待办到外部系统" description="同步 create / update / close 事件、处理人和工单链接。接收方按 task_id 更新待办、使用 event_id 去重，并返回 2xx；失败可在记录中重试。测试工单不会向外推送。" />
         </>}
       </div>}
     </section>

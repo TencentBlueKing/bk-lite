@@ -88,7 +88,7 @@ export function ServiceListRows({ items, portal, onFavorite, pending, fromTicket
   return <ul className="m-0 flex list-none flex-col p-0">{items.map(item => <li key={item.id} className={`portal-row flex gap-3 ${variant === 'memory' ? 'portal-row-memory' : ''} ${variant === 'browse' ? 'items-start' : 'items-center'}`}>
     <ServiceGlyph portal={portal} item={item} unified />
     <div className="min-w-0 flex-1">
-      {portal.can_apply ? <Link href={`/itsm/tickets/new?service_id=${item.id}${fromTicketCenter ? '&from=tickets' : ''}`} onNavigate={onNavigate} className="block min-w-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]"><EllipsisWithTooltip text={item.name} className="portal-name truncate" /></Link> : <EllipsisWithTooltip text={item.name} className="portal-name truncate" />}
+      {portal.can_apply ? <Link href={`/itsp/tickets/new?service_id=${item.id}${fromTicketCenter ? '&from=tickets' : ''}`} onNavigate={onNavigate} className="block min-w-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]"><EllipsisWithTooltip text={item.name} className="portal-name truncate" /></Link> : <EllipsisWithTooltip text={item.name} className="portal-name truncate" />}
       {variant === 'browse' ? <p className="portal-desc mb-0 mt-1 truncate">{item.description || item.workflow_name || t('itsm.serviceBrowser.description')}</p> : null}
     </div>
     {favoriteBtn(t, favorites, item, onFavorite, pending)}
@@ -114,7 +114,7 @@ export function QuickEntries({ items, portal, onFavorite, pending, fromTicketCen
     return <div key={item.id} className="portal-tile portal-quick">
       <ServiceGlyph portal={portal} item={item} unified />
       {portal.can_apply
-        ? <Link href={`/itsm/tickets/new?service_id=${item.id}${fromTicketCenter ? '&from=tickets' : ''}`} onNavigate={onNavigate} className="portal-quick-copy block min-w-0 flex-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]">{text}</Link>
+        ? <Link href={`/itsp/tickets/new?service_id=${item.id}${fromTicketCenter ? '&from=tickets' : ''}`} onNavigate={onNavigate} className="portal-quick-copy block min-w-0 flex-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]">{text}</Link>
         : <span className="block min-w-0 flex-1">{text}</span>}
       {favoriteBtn(t, favorites, item, onFavorite, pending)}
     </div>;
@@ -132,7 +132,7 @@ export function ServiceCards({ items, portal, onFavorite, pending, fromTicketCen
     {(paginate ? items.slice((current - 1) * pageSize, current * pageSize) : items).map(item => <div key={item.id} className="group flex gap-3 rounded-md bg-[var(--color-fill-1)]/35 p-3 transition-colors hover:bg-[var(--color-fill-2)]">
       <ServiceGlyph portal={portal} item={item} large />
       <div className="min-w-0 flex-1">
-        {portal.can_apply ? <Link href={`/itsm/tickets/new?service_id=${item.id}${fromTicketCenter ? '&from=tickets' : ''}`} onNavigate={onNavigate} className="font-medium text-[var(--color-text-1)] hover:text-[var(--color-primary)] focus-visible:text-[var(--color-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]">{item.name}<ArrowRightOutlined aria-hidden className="ml-2 text-xs opacity-0 group-hover:opacity-100" /></Link> : <span className="font-medium text-[var(--color-text-1)]">{item.name}</span>}
+        {portal.can_apply ? <Link href={`/itsp/tickets/new?service_id=${item.id}${fromTicketCenter ? '&from=tickets' : ''}`} onNavigate={onNavigate} className="font-medium text-[var(--color-text-1)] hover:text-[var(--color-primary)] focus-visible:text-[var(--color-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]">{item.name}<ArrowRightOutlined aria-hidden className="ml-2 text-xs opacity-0 group-hover:opacity-100" /></Link> : <span className="font-medium text-[var(--color-text-1)]">{item.name}</span>}
         <p className="mb-0 mt-1 line-clamp-2 text-xs leading-5 text-[var(--color-text-2)]">{item.description || item.workflow_name || t('itsm.serviceBrowser.description')}</p>
       </div>
       {favoriteBtn(t, favorites, item, onFavorite, pending)}
@@ -239,7 +239,7 @@ export function PortalStatsGrid({ stats, half }: { stats: PortalDashboard['stats
 
 export function TicketRows({ items, allowed }: { items: PortalTicket[]; allowed?: boolean }) {
   if (!items.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={allowed === false ? '暂无工单查看权限' : '暂无工单'} />;
-  return <div className="flex min-w-0 flex-col">{items.map(item => <Link key={item.id} href={`/itsm/tickets/${item.id}`} className="portal-row group flex min-w-0 items-center gap-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+  return <div className="flex min-w-0 flex-col">{items.map(item => <Link key={item.id} href={`/itsp/tickets/${item.id}`} className="portal-row group flex min-w-0 items-center gap-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
     <span className="min-w-0 flex-1">
       <EllipsisWithTooltip text={item.title} className="portal-name truncate group-hover:text-[var(--color-primary)]" />
       <span className="portal-meta mt-1 block tabular-nums">{item.sn}</span>

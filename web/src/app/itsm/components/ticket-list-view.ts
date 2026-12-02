@@ -2,7 +2,7 @@ import type { TicketCenterFilters } from '../types';
 
 const VIEW_KEY = 'itsm.ticketListView';
 
-export const TICKET_LIST_RETURN = '/itsm/tickets?restore=1';
+export const TICKET_LIST_RETURN = '/itsp/tickets?restore=1';
 
 export interface TicketListView {
   tab: string;

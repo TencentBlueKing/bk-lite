@@ -687,6 +687,7 @@ export default function MysqlDashboardPage() {
         host={linkedHost.host}
         hostHref={linkedHost.href}
         hostPending={hostPending}
+        address={currentInstanceOption?.ip || ''}
       />
     ]
     : [

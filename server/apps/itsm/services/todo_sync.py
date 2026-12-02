@@ -72,7 +72,7 @@ def sync_todos(ticket_id):
             "node": task.node_name or task.node_id,
             "assignees": [task.assignee] if task.assignee else [],
             "status": "pending" if active else "finished",
-            "url": f"/itsm/tickets/{ticket.id}",
+            "url": f"/itsp/tickets/{ticket.id}",
         }
         for item in integrations:
             last = latest.get((item.id, task.id))

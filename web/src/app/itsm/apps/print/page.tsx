@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
 
 export default function PrintPage() {
-  redirect('/itsm/settings/print-templates');
+  redirect('/itsp/settings/print-templates');
 }

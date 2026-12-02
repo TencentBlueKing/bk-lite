@@ -2,10 +2,11 @@ import os
 from functools import wraps
 from typing import Any, Callable, List, Set, Union
 
+from django.views.generic.base import View
+
 from apps.core.logger import logger
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.web_utils import WebUtils
-from django.views.generic.base import View
 
 
 def _get_loader(request) -> LanguageLoader:
@@ -107,6 +108,7 @@ class HasPermission(object):
             "operation_analysis": "ops-analysis",
             "job_mgmt": "job",
             "patch_mgmt": "patch",
+            "itsm": "itsp",
         }
         if not self.app_name:
             app_name = app_name_map.get(app_name, app_name)
