@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertOutlined, AppstoreOutlined, ArrowRightOutlined, CheckCircleOutlined, ClockCircleOutlined, ClusterOutlined, FileAddOutlined, FileTextOutlined, StarFilled, StarOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { AlertOutlined, AppstoreOutlined, CheckCircleOutlined, ClockCircleOutlined, ClusterOutlined, FileAddOutlined, FileTextOutlined, StarFilled, StarOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { Button, Empty, Pagination, TreeSelect } from 'antd';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import Link from 'next/link';
@@ -10,12 +10,13 @@ import { useItsmApi } from '../api/useItsmApi';
 import { useTranslation } from '@/utils/i18n';
 import type { PortalData, PortalService } from '../types';
 import type { PortalDashboard, PortalTicket } from './workbench-types';
+import './portal.css';
 
 export function matchesServiceSearch(item: PortalService, search: string) {
   return `${item.name} ${item.description || ''} ${item.workflow_name || ''}`.toLowerCase().includes(search.trim().toLowerCase());
 }
 
-export const SERVICE_GRID_CLASS = 'grid grid-cols-[repeat(auto-fill,minmax(240px,280px))] gap-3';
+export const SERVICE_GRID_CLASS = 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,200px),1fr))] gap-3';
 
 function matchGlyph(label: string) {
   if (/问题/.test(label)) return { icon: <ClusterOutlined />, hue: 'var(--color-count)' };
@@ -128,16 +129,29 @@ export function ServiceCards({ items, portal, onFavorite, pending, fromTicketCen
   const [pageSize, setPageSize] = useState(10);
   const current = Math.min(page, Math.max(1, Math.ceil(items.length / pageSize)));
   if (!items.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('itsm.serviceBrowser.emptyCards')} />;
-  return <><div className={SERVICE_GRID_CLASS}>
-    {(paginate ? items.slice((current - 1) * pageSize, current * pageSize) : items).map(item => <div key={item.id} className="group flex gap-3 rounded-md bg-[var(--color-fill-1)]/35 p-3 transition-colors hover:bg-[var(--color-fill-2)]">
-      <ServiceGlyph portal={portal} item={item} large />
-      <div className="min-w-0 flex-1">
-        {portal.can_apply ? <Link href={`/itsp/tickets/new?service_id=${item.id}${fromTicketCenter ? '&from=tickets' : ''}`} onNavigate={onNavigate} className="font-medium text-[var(--color-text-1)] hover:text-[var(--color-primary)] focus-visible:text-[var(--color-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]">{item.name}<ArrowRightOutlined aria-hidden className="ml-2 text-xs opacity-0 group-hover:opacity-100" /></Link> : <span className="font-medium text-[var(--color-text-1)]">{item.name}</span>}
-        <p className="mb-0 mt-1 line-clamp-2 text-xs leading-5 text-[var(--color-text-2)]">{item.description || item.workflow_name || t('itsm.serviceBrowser.description')}</p>
-      </div>
-      {favoriteBtn(t, favorites, item, onFavorite, pending)}
-    </div>)}
-  </div>{paginate && items.length > 10 && <Pagination className="mt-4 flex justify-end" current={current} pageSize={pageSize} total={items.length} showSizeChanger pageSizeOptions={[10, 20, 50, 100]} onChange={(next, size) => { setPage(size === pageSize ? next : 1); setPageSize(size); }} />}</>;
+  const grid = <div className={SERVICE_GRID_CLASS}>
+    {(paginate ? items.slice((current - 1) * pageSize, current * pageSize) : items).map(item => {
+      const href = `/itsp/tickets/new?service_id=${item.id}${fromTicketCenter ? '&from=tickets' : ''}`;
+      const body = <>
+        <ServiceGlyph portal={portal} item={item} large />
+        <div className="min-w-0 flex-1">
+          <span className="font-medium text-[var(--color-text-1)] group-hover:text-[var(--color-primary)]">{item.name}</span>
+          <p className="mb-0 mt-1 line-clamp-2 text-xs leading-5 text-[var(--color-text-2)]">{item.description || item.workflow_name || t('itsm.serviceBrowser.description')}</p>
+        </div>
+      </>;
+      return <div key={item.id} className="group flex cursor-pointer gap-3 rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg)] p-3 transition-colors hover:border-[var(--color-primary)] hover:bg-[var(--color-fill-1)]">
+        {portal.can_apply
+          ? <Link href={href} aria-label={item.name} onNavigate={onNavigate} className="flex min-w-0 flex-1 cursor-pointer gap-3 text-inherit no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]">{body}</Link>
+          : <div className="flex min-w-0 flex-1 gap-3">{body}</div>}
+        {favoriteBtn(t, favorites, item, onFavorite, pending)}
+      </div>;
+    })}
+  </div>;
+  if (!paginate) return grid;
+  return <div className="flex h-full min-h-0 flex-col">
+    <div className="min-h-0 flex-1 overflow-y-auto">{grid}</div>
+    {items.length > 10 && <Pagination className="mt-3 flex shrink-0 justify-end" current={current} pageSize={pageSize} total={items.length} showSizeChanger pageSizeOptions={[10, 20, 50, 100]} onChange={(next, size) => { setPage(size === pageSize ? next : 1); setPageSize(size); }} />}
+  </div>;
 }
 
 const skeletonBar = 'animate-neutral-pulse motion-reduce:animate-none rounded-md bg-[var(--color-fill-2)]';
@@ -207,7 +221,7 @@ export function ServiceBrowser({ portal, search, onFavorite, pending, fromTicket
   const listProps = { portal, onFavorite, pending, fromTicketCenter, onNavigate };
   return <div className="portal-directory">
     {tiles && shown.length && promptSlot ? createPortal(<p className="portal-head-note portal-desc mb-0 text-xs text-[var(--color-text-2)]">{t('itsm.serviceBrowser.prompt')}</p>, promptSlot) : null}
-    {tiles ? placedFilter : <div className={hideInlineFilter ? 'mb-3' : 'mb-3 flex items-center justify-between gap-3'}>
+    {tiles ? placedFilter : <div className={hideInlineFilter ? 'mb-3 shrink-0' : 'mb-3 flex shrink-0 items-center justify-between gap-3'}>
       <span className="portal-desc text-xs text-[var(--color-text-2)]">{t('itsm.serviceBrowser.prompt')}</span>
       {placedFilter}
     </div>}

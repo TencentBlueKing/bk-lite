@@ -109,16 +109,16 @@ export default function Page() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
+      <div className="flex min-h-0 flex-1 flex-col">
         <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: '搜索名称或标识' }} actions={<ItsmCreateButton onClick={() => start()} />} />
-        <CustomTable queryKey={keyword}
+        <CustomTable fill queryKey={keyword}
           rowKey="id"
           dataSource={items.filter(item => `${item.name}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
           locale={{ emptyText: t('itsm.rule.emptyDecision') }}
           columns={[
             { title: t('itsm.portal.name'), dataIndex: 'name', key: 'name', render: (value: string, item: DecisionItem) => <ItsmListEntry onClick={() => start(item)}>{value}</ItsmListEntry> },
-            { fixed: 'right' as const, width: 120,
+            { fixed: 'right' as const, width: 220,
               title: t('itsm.ticket.action'),
               key: 'actions',
               render: (_value: unknown, item: DecisionItem) => <ItsmRowActions items={[{key: 'action-0', label: t('itsm.common.edit'), kind: 'edit' as const, onClick: () => start(item)},

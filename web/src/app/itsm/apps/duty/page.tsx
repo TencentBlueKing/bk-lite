@@ -1,10 +1,9 @@
 'use client';
 
-import { Input, Segmented } from 'antd';
+import { DatePicker, Segmented } from 'antd';
 import dayjs from 'dayjs';
 import { useContext, useState } from 'react';
 import { UserInfoContext } from '@/context/userInfo';
-import { ItsmInputError } from '@/app/itsm/components/error-feedback';
 import { FieldRow } from '../../components/field-row';
 import { ItsmListTabs } from '../../components/list-controls';
 import { UserSelector } from '../../components/user-selector';
@@ -38,16 +37,17 @@ export default function Page() {
     render: view === 'calendar' ? options => <DutyCalendar {...options} date={date} onChange={setDate} /> : undefined,
   }}
     toDraft={(row?: DutyShift) => ({ name: row?.name ?? '', day: row?.day ?? '', members: memberNames(row?.members) })}
-    toPayload={draft => {
-      if (!draft.day) throw new ItsmInputError('请选择值班日期');
-      if (!draft.members.length) throw new ItsmInputError('请至少选择一名值班人员');
-      return draft;
-    }}
+    validateFields={draft => ({
+      ...(draft.day ? {} : { day: '请选择值班日期' }),
+      ...(draft.members.length ? {} : { members: '请至少选择一名值班人员' }),
+    })}
+    toPayload={draft => draft}
     searchValues={row => [row.day ?? '', ...memberNames(row.members)]}
-    renderFields={(draft, setDraft) => <>
-      <FieldRow label="值班日期"><Input type="date" required aria-label="值班日期" value={draft.day}
-        onChange={event => setDraft({ ...draft, day: event.target.value })} /></FieldRow>
-      <FieldRow label="值班人员"><UserSelector ariaLabel="值班人员" value={draft.members}
+    renderFields={(draft, setDraft, errors) => <>
+      <FieldRow label="值班日期" required error={errors.day}><DatePicker aria-label="值班日期" status={errors.day ? 'error' : undefined} className="w-full" value={draft.day ? dayjs(draft.day) : null}
+        styles={{ popup: { root: { zIndex: 1350 } } }}
+        onChange={value => setDraft({ ...draft, day: value ? value.format('YYYY-MM-DD') : '' })} /></FieldRow>
+      <FieldRow label="值班人员" required error={errors.members}><UserSelector ariaLabel="值班人员" status={errors.members ? 'error' : undefined} value={draft.members}
         onChange={members => setDraft({ ...draft, members })} /></FieldRow>
     </>} />;
 }

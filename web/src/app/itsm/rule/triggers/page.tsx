@@ -64,13 +64,13 @@ export default function Page() {
   const query = keyword.trim().toLowerCase();
   const canOperate = list.can_edit || list.can_delete;
 
-  return <div className="flex flex-col gap-4">
-    <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+  return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
+    <div className="flex min-h-0 flex-1 flex-col">
       <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: t('itsm.rule.triggerSearch') }}
         actions={list.can_add && <ItsmCreateButton onClick={() => setEditing('new')} />} />
       {loadError && <Alert className="mb-4" type="error" showIcon message={t('itsm.ticket.loadFailed')}
         action={<Button size="small" onClick={() => void load()}>{t('common.retry')}</Button>} />}
-      <ItsmListTable<TriggerItem>
+      <ItsmListTable<TriggerItem> fill
         queryKey={keyword}
         loading={loading}
         rowKey="id"
@@ -88,7 +88,7 @@ export default function Page() {
             render: (enabled, item) => <Switch aria-label={item.name} checked={enabled} loading={changing === item.id}
               disabled={!list.can_edit || changing !== null} onChange={checked => void toggle(item.id, checked)} /> },
           ...(canOperate ? [{
-            fixed: 'right' as const, width: 120, title: t('itsm.ticket.action'), key: 'operations',
+            fixed: 'right' as const, width: 160, title: t('itsm.ticket.action'), key: 'operations',
             render: (_: unknown, item: TriggerItem) => <ItsmRowActions items={[
               { key: 'edit', label: t('itsm.common.edit'), kind: 'edit', hidden: !list.can_edit, onClick: () => setEditing(item) },
               { key: 'delete', label: t('itsm.common.delete'), kind: 'delete', hidden: !list.can_delete, danger: true,

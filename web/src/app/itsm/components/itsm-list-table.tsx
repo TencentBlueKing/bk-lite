@@ -8,17 +8,21 @@ type ListTableProps<T extends object> = Omit<ComponentProps<typeof CustomTable<T
   queryKey?: string;
   storageKey?: string;
   serverPagination?: Exclude<ComponentProps<typeof CustomTable<T>>['pagination'], false | undefined>;
+  /** 父级已有确定高度时填满剩余区域，不再按视口估算表体。 */
+  fill?: boolean;
 };
 
+const viewportScroll = { y: 'calc(100vh - 320px)' };
+
 /** 已完整加载的管理列表共用 BK-Lite 表格分页；工单中心使用服务端分页。 */
-export default function ItsmListTable<T extends object>({ serverPagination, queryKey, storageKey, ...props }: ListTableProps<T>) {
+export default function ItsmListTable<T extends object>({ serverPagination, queryKey, storageKey, fill = false, ...props }: ListTableProps<T>) {
   if (serverPagination) {
-    return <CustomTable<T> scroll={{ y: 'calc(100vh - 320px)' }} {...props} pagination={{ showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100], ...serverPagination }} />;
+    return <CustomTable<T> {...props} scroll={props.scroll ?? (fill ? undefined : viewportScroll)} pagination={{ showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100], ...serverPagination }} />;
   }
-  return <LocalListTable<T> {...props} queryKey={queryKey} storageKey={storageKey} />;
+  return <LocalListTable<T> {...props} fill={fill} queryKey={queryKey} storageKey={storageKey} />;
 }
 
-function LocalListTable<T extends object>({ dataSource = [], queryKey = '', storageKey, ...props }: ListTableProps<T>) {
+function LocalListTable<T extends object>({ dataSource = [], queryKey = '', storageKey, fill = false, ...props }: ListTableProps<T>) {
   const container=useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ page: 1, queryKey });
   const [pageSize, setPageSize] = useState(20);
@@ -33,6 +37,6 @@ function LocalListTable<T extends object>({ dataSource = [], queryKey = '', stor
   if (position.queryKey !== queryKey) setPosition({ page: 1, queryKey });
   const page = position.queryKey === queryKey ? position.page : 1;
   const current = Math.min(page, Math.max(1, Math.ceil(dataSource.length / pageSize)));
-  return <div ref={container} onScrollCapture={event=>{if(storageKey && (event.target as HTMLElement).classList.contains('ant-table-body'))sessionStorage.setItem(storageKey+':scroll',JSON.stringify({queryKey,top:(event.target as HTMLElement).scrollTop}));}}><CustomTable<T> scroll={{ y: 'calc(100vh - 320px)' }} {...props} dataSource={dataSource.slice((current - 1) * pageSize, current * pageSize)}
+  return <div ref={container} className={fill ? 'h-full min-h-0 min-w-0 flex-1 overflow-hidden [&_.ant-table-body]:overflow-y-auto' : undefined} onScrollCapture={event=>{if(storageKey && (event.target as HTMLElement).classList.contains('ant-table-body'))sessionStorage.setItem(storageKey+':scroll',JSON.stringify({queryKey,top:(event.target as HTMLElement).scrollTop}));}}><CustomTable<T> {...props} scroll={props.scroll ?? (fill ? undefined : viewportScroll)} dataSource={dataSource.slice((current - 1) * pageSize, current * pageSize)}
     pagination={{ current, pageSize, total: dataSource.length, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100], onChange: (next, size) => { setPosition({ page: size === pageSize ? next : 1, queryKey }); setPageSize(size); if(storageKey)sessionStorage.setItem(storageKey,JSON.stringify({page:size===pageSize?next:1,pageSize:size,queryKey})); } }} /></div>;
 }
