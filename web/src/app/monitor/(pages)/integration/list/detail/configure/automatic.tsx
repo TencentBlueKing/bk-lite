@@ -85,7 +85,7 @@ import {
   collectDetectAlertType,
   collectDetectMaxRetries,
   CollectDetectMode,
-  defaultCollectDetectTimeoutSeconds,
+  resolveCollectDetectTimeoutSeconds,
   getCollectDetectOutputBlocks as buildCollectDetectOutputBlocks,
   getCollectDetectResultPresentation,
   getRowsForBatchCollectDetect,
@@ -1261,9 +1261,13 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
       cancelInFlightCollectDetectExcept(rowKey);
     }
     activeCollectDetectFingerprintRef.current[rowKey] = fingerprint;
+    const detectInstance = buildDetectInstance(record);
     const debugTimeout = isScriptTemplate
       ? scriptTimeoutFromInterval(form.getFieldValue('interval'))
-      : defaultCollectDetectTimeoutSeconds(currentConfig?.collect_type);
+      : resolveCollectDetectTimeoutSeconds(
+        currentConfig?.collect_type,
+        detectInstance
+      );
     const maxRetries = isScriptTemplate
       ? Math.max(
         1,
@@ -1283,7 +1287,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
         monitor_object_id: Number(objectId),
         node_id: nodeId,
         instance_key: record.instance_id || record.instance_name || rowKey,
-        instance: buildDetectInstance(record),
+        instance: detectInstance,
         ...(isScriptTemplate ? {} : { timeout: debugTimeout })
       })) as { task_id: React.Key };
       pollCollectDetectTask(

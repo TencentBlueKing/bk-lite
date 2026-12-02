@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 import re
 import time
 import uuid
@@ -58,6 +59,8 @@ SENSITIVE_KEYS = {
 DEFAULT_TIMEOUT_SECONDS = 60
 HTTP_DEFAULT_TIMEOUT_SECONDS = 120
 MAX_TIMEOUT_SECONDS = 600
+MIN_FORM_DETECT_TIMEOUT_SECONDS = 15
+FORM_DETECT_TIMEOUT_MARGIN_SECONDS = 10
 DEFAULT_DETECT_INTERVAL_SECONDS = 60
 MAX_INFLIGHT_DETECTS_PER_NODE = 2
 DEFAULT_TERMINAL_TTL_SECONDS = 30 * 24 * 60 * 60
@@ -83,6 +86,10 @@ def probe_timeout_message(timeout) -> str:
 _STARGAZER_MONITOR_METRICS_URL = re.compile(r"\$\{STARGAZER_URL\}/api/(?:enterprise/)?monitor/[^\"']*?/metrics")
 _COLLECT_DETECT_HEADER_KEY = "X-Collect-Detect"
 _TOML_HEADER_NAME = re.compile(r"[A-Za-z0-9_.\-]+")
+_DURATION_SECONDS_RE = re.compile(
+    r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:\s*([sm]))?\s*$",
+    re.IGNORECASE,
+)
 
 
 def inject_stargazer_collect_detect_header(config_content: str) -> str:
@@ -422,6 +429,8 @@ class CollectDetectService:
             instance = vault_plan["public_instance"]
         elif plugin.collect_type == "web":
             instance = normalize_website_request_config(instance)
+        # 注入会把缺失的 interval 补成 60s。超时要先读原始表单，避免 http 无周期时被错当成 60s。
+        form_instance = instance
         instance = cls._inject_formal_config_vars(plugin, instance)
         cls._ensure_script_run_as(plugin, instance)
         if cls._is_script_plugin(plugin):
@@ -430,7 +439,7 @@ class CollectDetectService:
             timeout_seconds = default_script_timeout_seconds(interval_seconds)
             runtime_timeout = timeout_seconds + SCRIPT_DETECT_TIMEOUT_MARGIN
         else:
-            runtime_timeout = cls._normalize_timeout(payload.get("timeout"), plugin)
+            runtime_timeout = cls._resolve_nonscript_runtime_timeout(payload.get("timeout"), form_instance, plugin)
         env = payload.get("env") or {}
         credential_id = ""
         if vault_plan is not None:
@@ -493,6 +502,7 @@ class CollectDetectService:
         detect_timeout = DEFAULT_TIMEOUT_SECONDS
         try:
             plugin = cls._get_supported_plugin(task.monitor_plugin_id)
+            # create_task 写入的就是最终 runtime_timeout。这里只夹紧显式值，不再按表单 timeout 加一次余量。
             detect_timeout = cls._normalize_timeout(runtime_payload.get("timeout"), plugin)
             instance = dict(runtime_payload.get("instance") or {})
             explicit_env = runtime_payload.get("env") or {}
@@ -821,6 +831,55 @@ class CollectDetectService:
         if normalized < 1:
             return default
         return min(normalized, MAX_TIMEOUT_SECONDS)
+
+    @staticmethod
+    def _parse_positive_duration_seconds(value):
+        """正数秒。接受 int/float、数字字符串，以及带 s/m 后缀的时长；无效或非正数返回 None。"""
+        if isinstance(value, bool) or value is None:
+            return None
+        multiplier = 1.0
+        if isinstance(value, (int, float)):
+            number = float(value)
+        elif isinstance(value, str):
+            matched = _DURATION_SECONDS_RE.fullmatch(value)
+            if matched is None:
+                return None
+            try:
+                number = float(matched.group(1))
+            except ValueError:
+                return None
+            if (matched.group(2) or "").lower() == "m":
+                multiplier = 60.0
+        else:
+            return None
+        seconds = number * multiplier
+        if not math.isfinite(seconds) or seconds <= 0:
+            return None
+        return seconds
+
+    @staticmethod
+    def _clamp_form_detect_timeout(seconds: float) -> int:
+        if seconds < MIN_FORM_DETECT_TIMEOUT_SECONDS:
+            return MIN_FORM_DETECT_TIMEOUT_SECONDS
+        if seconds > MAX_TIMEOUT_SECONDS:
+            return MAX_TIMEOUT_SECONDS
+        return int(seconds)
+
+    @classmethod
+    def _resolve_nonscript_runtime_timeout(cls, explicit_timeout, instance, plugin) -> int:
+        """非脚本探测超时。显式 payload timeout 仍走原归一化，否则复用表单 timeout 或 http interval。"""
+        if explicit_timeout not in (None, ""):
+            return cls._normalize_timeout(explicit_timeout, plugin)
+        source = instance if isinstance(instance, dict) else {}
+        form_timeout = cls._parse_positive_duration_seconds(source.get("timeout"))
+        if form_timeout is not None:
+            return cls._clamp_form_detect_timeout(form_timeout + FORM_DETECT_TIMEOUT_MARGIN_SECONDS)
+        collect_type = str(getattr(plugin, "collect_type", "") or "").strip().lower()
+        if collect_type == "http":
+            interval = cls._parse_positive_duration_seconds(source.get("interval"))
+            if interval is not None:
+                return cls._clamp_form_detect_timeout(interval)
+        return cls._default_timeout_seconds(plugin)
 
     @staticmethod
     def _interval_missing(value) -> bool:
