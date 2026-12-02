@@ -15,7 +15,8 @@ import {
   Popconfirm,
   message,
   Input,
-  Space
+  Space,
+  Tabs
 } from 'antd';
 import {
   RightOutlined,
@@ -44,6 +45,7 @@ import useNodeManagerApi from '@/app/node-manager/api';
 import useCloudId from '@/app/node-manager/hooks/useCloudRegionId';
 import CustomTable from '@/components/custom-table';
 import ConfigModal from './configModal';
+import ProbeLogPanel from '@/app/node-manager/components/probe-error-log/ProbeLogPanel';
 import PermissionWrapper from '@/components/permission';
 import { useUserInfoContext } from '@/context/userInfo';
 import { useClientData } from '@/context/client';
@@ -106,10 +108,12 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
     });
     const [searchKeyword, setSearchKeyword] = useState<string>('');
     const [inputValue, setInputValue] = useState<string>('');
+    const [detailTab, setDetailTab] = useState<'config' | 'log'>('config');
 
     useImperativeHandle(ref, () => ({
       showModal: ({ row, focusCollectorName }) => {
         setVisible(true);
+        setDetailTab('config');
         const filteredCollectors: TableDataItem[] = listNodeHostedCollectors(
           row
         ).map((collector) => {
@@ -301,6 +305,7 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
       subConfigAbortControllerRef.current?.abort();
       selectedCollectorRef.current = null;
       setVisible(false);
+      setDetailTab('config');
       setCollectors([]);
       setSelectedCollector(null);
       setForm({});
@@ -576,10 +581,18 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
           open={visible}
           width={800}
           destroyOnHidden
+          styles={{
+            body: {
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden'
+            }
+          }}
           onClose={handleCancel}
         >
+          <div className="flex h-full min-h-0 flex-col overflow-hidden">
           {soldPushTargets.length > 0 && (
-            <div className="mb-4 rounded border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-3">
+            <div className="mb-4 shrink-0 rounded border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-3">
               <div className="mb-2 font-medium text-[14px]">
                 {t('node-manager.cloudregion.node.moduleLinkage')}
               </div>
@@ -652,8 +665,8 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
               </div>
             </div>
           )}
-          <div className="flex h-full">
-            <div className="w-1/3 pr-4 border-r border-gray-200">
+          <div className="flex min-h-0 flex-1">
+            <div className="w-1/3 overflow-y-auto pr-4 border-r border-gray-200">
               <div className="flex items-center mb-2">
                 <b className="mr-2">
                   {t('node-manager.cloudregion.node.hostedProgramList')}
@@ -733,11 +746,10 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                 })}
               </div>
             </div>
-            <div className="w-2/3 pl-4 flex flex-col overflow-y-auto">
+            <div className="flex min-h-0 w-2/3 flex-col overflow-hidden pl-4">
               {selectedCollector ? (
-                <div className="space-y-4 flex flex-col h-full">
-                  {/* 采集器名称 */}
-                  <div className="flex items-center gap-2 flex-shrink-0">
+                <div className="flex h-full min-h-0 flex-col">
+                  <div className="mb-3 flex shrink-0 items-center gap-2">
                     <span className="text-sm text-[var(--color-text-2)]">
                       {selectedCollector.collector_name}
                     </span>
@@ -750,9 +762,8 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                       </Tag>
                     ) : null}
                   </div>
-                  {/* 状态信息 */}
-                  <div className="py-3 px-4 bg-[var(--color-fill-1)] rounded flex-shrink-0">
-                    <div className="flex items-center justify-between mb-2">
+                  <div className="mb-3 shrink-0 rounded bg-[var(--color-fill-1)] px-4 py-3">
+                    <div className="mb-2 flex items-center justify-between">
                       <span className="text-sm">
                         {t('node-manager.cloudregion.node.runningStatus')}
                       </span>
@@ -797,77 +808,102 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                       </p>
                     </div>
                   </div>
-
-                  <Spin spinning={mainConfigLoading}>
-                    {/* 主配置 */}
-                    <div className="py-3 px-4 mb-4 bg-[var(--color-fill-1)] rounded flex-shrink-0">
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-semibold">
-                          {t(
-                            'node-manager.cloudregion.Configuration.mainConfiguration'
-                          )}
-                        </span>
-                        <PermissionWrapper
-                          requiredPermissions={['EditMainConfiguration']}
-                        >
-                          <Button
-                            type="primary"
-                            size="small"
-                            icon={<EditOutlined />}
-                            disabled={!mainConfig?.key}
-                            onClick={handleMainConfigEdit}
-                          >
-                            {t('common.edit')}
-                          </Button>
-                        </PermissionWrapper>
-                      </div>
-                    </div>
-                    {/* 子配置 */}
-                    {mainConfig && (
-                      <div className="flex-1 flex flex-col">
-                        <div className="bg-[var(--color-fill-2)] rounded-t flex items-center justify-between p-[10px] flex-shrink-0">
-                          <span className="text-sm font-bold">
-                            {t(
-                              'node-manager.cloudregion.Configuration.subconfiguration'
-                            )}
-                          </span>
-                          <Input.Search
-                            placeholder={t(
-                              'node-manager.cloudregion.Configuration.searchPlaceholder'
-                            )}
-                            value={inputValue}
-                            onChange={(e) => setInputValue(e.target.value)}
-                            onSearch={handleSearch}
-                            onClear={handleClearSearch}
-                            allowClear
-                            className="w-[250px]"
+                  <Tabs
+                    className="flex h-full min-h-0 flex-1 flex-col [&_.ant-tabs-content]:h-full [&_.ant-tabs-content-holder]:flex [&_.ant-tabs-content-holder]:min-h-0 [&_.ant-tabs-content-holder]:flex-1 [&_.ant-tabs-content-holder]:flex-col [&_.ant-tabs-nav]:shrink-0 [&_.ant-tabs-tabpane]:h-full"
+                    activeKey={detailTab}
+                    onChange={(key) => setDetailTab(key as 'config' | 'log')}
+                    items={[
+                      {
+                        key: 'config',
+                        label: t('node-manager.cloudregion.node.config'),
+                        children: (
+                          <div className="h-full overflow-y-auto">
+                            <Spin spinning={mainConfigLoading}>
+                              <div className="mb-4 flex-shrink-0 rounded bg-[var(--color-fill-1)] px-4 py-3">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-sm font-semibold">
+                                    {t(
+                                      'node-manager.cloudregion.Configuration.mainConfiguration'
+                                    )}
+                                  </span>
+                                  <PermissionWrapper
+                                    requiredPermissions={['EditMainConfiguration']}
+                                  >
+                                    <Button
+                                      type="primary"
+                                      size="small"
+                                      icon={<EditOutlined />}
+                                      disabled={!mainConfig?.key}
+                                      onClick={handleMainConfigEdit}
+                                    >
+                                      {t('common.edit')}
+                                    </Button>
+                                  </PermissionWrapper>
+                                </div>
+                              </div>
+                              {mainConfig && (
+                                <div className="flex flex-1 flex-col">
+                                  <div className="flex flex-shrink-0 items-center justify-between rounded-t bg-[var(--color-fill-2)] p-[10px]">
+                                    <span className="text-sm font-bold">
+                                      {t(
+                                        'node-manager.cloudregion.Configuration.subconfiguration'
+                                      )}
+                                    </span>
+                                    <Input.Search
+                                      placeholder={t(
+                                        'node-manager.cloudregion.Configuration.searchPlaceholder'
+                                      )}
+                                      value={inputValue}
+                                      onChange={(e) => setInputValue(e.target.value)}
+                                      onSearch={handleSearch}
+                                      onClear={handleClearSearch}
+                                      allowClear
+                                      className="w-[250px]"
+                                    />
+                                  </div>
+                                  <div className="flex-1">
+                                    <CustomTable
+                                      scroll={{
+                                        y: !subConfigs?.length
+                                          ? 'auto'
+                                          : 'calc(100vh - 560px)',
+                                        x: 'max-content'
+                                      }}
+                                      columns={subConfigColumns}
+                                      dataSource={subConfigs}
+                                      loading={subConfigLoading}
+                                      rowKey="id"
+                                      pagination={subConfigPagination}
+                                      size="small"
+                                      onChange={handleSubConfigTableChange}
+                                    />
+                                  </div>
+                                </div>
+                              )}
+                            </Spin>
+                          </div>
+                        )
+                      },
+                      {
+                        key: 'log',
+                        label: t('node-manager.cloudregion.node.probeLogTab'),
+                        children: (
+                          <ProbeLogPanel
+                            nodeId={String(form.id || '')}
+                            collectorId={String(selectedCollector.collector_id || '')}
+                            collectorName={String(selectedCollector.collector_name || '')}
+                            active={visible && detailTab === 'log'}
                           />
-                        </div>
-                        <div className="flex-1">
-                          <CustomTable
-                            scroll={{
-                              y: !subConfigs?.length
-                                ? 'auto'
-                                : 'calc(100vh - 482px)',
-                              x: 'max-content'
-                            }}
-                            columns={subConfigColumns}
-                            dataSource={subConfigs}
-                            loading={subConfigLoading}
-                            rowKey="id"
-                            pagination={subConfigPagination}
-                            size="small"
-                            onChange={handleSubConfigTableChange}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </Spin>
+                        )
+                      }
+                    ]}
+                  />
                 </div>
               ) : (
                 <CompactEmptyState description={t('common.noData')} />
               )}
             </div>
+          </div>
           </div>
         </OperateDrawer>
         {/* 配置编辑弹窗 */}
