@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { defaultBasicSettings, ItsmRuntimeSettingsProvider, useItsmRuntimeSettings } from './runtime-settings';
 
 const get = vi.hoisted(() => vi.fn());
-vi.mock('next/navigation', () => ({ usePathname: () => '/itsm/portal' }));
+vi.mock('next/navigation', () => ({ usePathname: () => '/itsd/portal' }));
 vi.mock('@/utils/request', () => ({ default: () => ({ get, isLoading: false }) }));
 
 function RuntimeConsumer() {

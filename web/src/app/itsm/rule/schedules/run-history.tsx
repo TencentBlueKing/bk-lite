@@ -65,7 +65,7 @@ export function ScheduleRunHistory({ target, onClose }: { target: ScheduleHistor
         { title: '计划时间', dataIndex: 'due_at', render: formatTicketTime },
         { title: '完成时间', dataIndex: 'finished_at', render: value => value ? formatTicketTime(value) : '—' },
         { title: '状态', dataIndex: 'status', render: (_value, row) => <Tag color={STATUS[row.status].color}>{STATUS[row.status].label}</Tag> },
-        { title: '工单', dataIndex: 'ticket_id', render: (_value, row) => row.ticket_id ? <Link href={`/itsm/tickets/${row.ticket_id}`}>查看工单</Link> : '—' },
+        { title: '工单', dataIndex: 'ticket_id', render: (_value, row) => row.ticket_id ? <Link href={`/itsd/tickets/${row.ticket_id}`}>查看工单</Link> : '—' },
         { title: '执行说明', dataIndex: 'message', render: value => value || '—' },
       ]}
     />

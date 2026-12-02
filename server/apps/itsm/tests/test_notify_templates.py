@@ -151,9 +151,9 @@ def test_new_task_renders_ticket_fields_in_im_without_changing_the_site_link(dja
     with patch("apps.itsm.services.notify.service._send_im_if_configured") as send_im, django_capture_on_commit_callbacks(execute=True):
         TicketService(client).sync_ticket(ticket)
     send_im.assert_called_once_with(
-        "工单待办 REQ-NOTICE-1", f"更换设备 · 服务申请流程 · 部门审批 · /itsm/tickets/{ticket.id}", ["handler"], domain=ticket.domain, im_sender=ANY
+        "工单待办 REQ-NOTICE-1", f"更换设备 · 服务申请流程 · 部门审批 · /itsd/tickets/{ticket.id}", ["handler"], domain=ticket.domain, im_sender=ANY
     )
-    assert Notification.objects.get().target_url == f"/itsm/tickets/{ticket.id}"
+    assert Notification.objects.get().target_url == f"/itsd/tickets/{ticket.id}"
 
 
 def test_ticket_event_uses_sender_domain():

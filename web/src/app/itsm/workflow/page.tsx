@@ -53,7 +53,7 @@ export default function WorkflowListPage() {
   };
   const create = async () => {
     setBusy(true);
-    try { const created = await api.createWorkflow({name:'新建流程',key:`flow_${Date.now()}`}) as {id:number}; router.push(`/itsm/workflow/designer/${created.id}`); }
+    try { const created = await api.createWorkflow({name:'新建流程',key:`flow_${Date.now()}`}) as {id:number}; router.push(`/itsd/workflow/designer/${created.id}`); }
     catch(error) { report(error); } finally { setBusy(false); }
   };
   const duplicate = async (record: WorkflowListItem) => {
@@ -61,7 +61,7 @@ export default function WorkflowListPage() {
     setBusy(true);
     try {
       const copy = await api.duplicateWorkflow(record.id, record.published_version_no) as { id: number };
-      router.push(`/itsm/workflow/designer/${copy.id}`);
+      router.push(`/itsd/workflow/designer/${copy.id}`);
     } catch (error) { report(error); } finally { setBusy(false); }
   };
   const importFile = async (file: File) => {
@@ -99,10 +99,10 @@ export default function WorkflowListPage() {
 </>}
 </>} />
     <CustomTable queryKey={`${status}:${keyword}`} rowKey="id" dataSource={(data.items || []).filter(item=>(status === 'all' || (status === 'published' ? !!item.current_version_id : !item.current_version_id)) && `${item.name} ${item.key}`.toLowerCase().includes(keyword.trim().toLowerCase()))} columns={[
-      {title:'流程名称',dataIndex:'name',key:'name',render:(value:string,row:WorkflowListItem)=><ItsmListEntry allowed={Boolean(data.can_edit)} href={`/itsm/workflow/designer/${row.id}`}>{value}</ItsmListEntry>}, {title:'标识',dataIndex:'key',key:'key'},
+      {title:'流程名称',dataIndex:'name',key:'name',render:(value:string,row:WorkflowListItem)=><ItsmListEntry allowed={Boolean(data.can_edit)} href={`/itsd/workflow/designer/${row.id}`}>{value}</ItsmListEntry>}, {title:'标识',dataIndex:'key',key:'key'},
       {title:'当前版本',key:'status',render:(_,row:WorkflowListItem)=><Tag color={row.current_version_id?'processing':'default'}>{row.current_version_id?`V${row.current_version_no}`:'未发布'}</Tag>},
       {title:'操作',key:'action',fixed:'right',width:120,render:(_,row:WorkflowListItem)=><ItsmRowActions items={[
-        {key:'design',label:'设计',kind:'edit',hidden:!data.can_edit,onClick:()=>router.push(`/itsm/workflow/designer/${row.id}`)},
+        {key:'design',label:'设计',kind:'edit',hidden:!data.can_edit,onClick:()=>router.push(`/itsd/workflow/designer/${row.id}`)},
         {key:'versions',label:'版本管理',kind:'history',onClick:()=>void loadVersions(row)},
         {key:'copy',label:t('itsm.design.copyFlow'),icon:<CopyOutlined />,more:true,hidden:!data.can_add || !data.can_edit || !row.published_version_no,disabled:busy,onClick:()=>void duplicate(row)},
         {key:'export',label:'导出',kind:'export',more:true,onClick:()=>void exportFile(row)},
