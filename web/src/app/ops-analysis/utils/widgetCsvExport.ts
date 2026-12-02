@@ -33,6 +33,11 @@ import {
   presentRanking,
   readChartDisplay,
 } from '@/app/ops-analysis/utils/chartDisplay';
+import {
+  buildComposedLineBarCsv,
+  isComposedLineBarRuntimeData,
+} from '@/app/ops-analysis/composedLineBar/option';
+import { parseComposedLineBarConfig } from '@/app/ops-analysis/composedLineBar/config';
 
 /**
  * 非 NATS 取数把 page_size 钳到 1000（`_normalize_preview_limit`）。
@@ -49,6 +54,7 @@ const CSV_EXPORT_CHART_TYPES = new Set([
   'topN',
   'radar',
   'multiValue',
+  'composedLineBar',
 ]);
 
 export const supportsWidgetCsvExport = (chartType?: string): boolean =>
@@ -549,6 +555,21 @@ const buildChartTable = (
 ): CsvTable => {
   const schema = runtime.dataSource?.field_schema;
   switch (runtime.chartType) {
+    case 'composedLineBar': {
+      const parsed = parseComposedLineBarConfig(runtime.config);
+      if (!parsed || !isComposedLineBarRuntimeData(runtime.rawData)) {
+        return { headers: [], rows: [] };
+      }
+      return buildComposedLineBarCsv({
+        config: parsed,
+        payloads: runtime.rawData.payloads,
+        palette: [],
+        singleSeriesName: labels.seriesValue,
+        otherName: labels.other,
+        labels: { dimension: labels.dimension, time: labels.time },
+        schemas: [schema, schema],
+      }) ?? { headers: [], rows: [] };
+    }
     case 'line':
     case 'bar':
       return buildLineBarCsvTable(

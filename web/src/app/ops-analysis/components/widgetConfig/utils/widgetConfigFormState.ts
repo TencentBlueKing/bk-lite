@@ -14,6 +14,7 @@ import {
 import { isSceneWidgetType } from '@/app/ops-analysis/types/sceneWidgetCapability';
 import { resolveApplication3DWallConfig } from '@/app/ops-analysis/utils/application3DWallConfig';
 import { hydrateRoom3DConfig } from '@/app/ops-analysis/utils/room3DConfig';
+import { parseComposedLineBarConfig } from '@/app/ops-analysis/composedLineBar/config';
 import type { OpsAnalysisWidgetSurface } from '@/app/ops-analysis/utils/chartTypeSurface';
 import { canEnableCompare } from '@/app/ops-analysis/utils/compareQuery';
 import {
@@ -121,6 +122,7 @@ export const buildDataFetchSignature = (
   return JSON.stringify({
     dataSource: config.dataSource,
     chartType: config.chartType,
+    sources: config.chartType === 'composedLineBar' ? config.sources : undefined,
     sceneWidgetType: config.sceneWidgetType,
     compare: Boolean(config.compare),
     compareMode: config.compareMode,
@@ -140,6 +142,55 @@ export const buildDataFetchSignature = (
       : undefined,
   });
 };
+
+const isRecord = (value: unknown): value is Record<string, unknown> => (
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+);
+
+/**
+ * validateFields 只交回注册过的表单项。合成图的位置尺寸和 chartType
+ * 在表单仓库里，确定和预览都要先并回来再组装。
+ */
+export function completeComposedDraft(
+  values: WidgetConfigFormValues,
+  activeChartType: string,
+  stored?: {
+    sources?: unknown;
+  },
+): WidgetConfigFormValues {
+  if (activeChartType !== 'composedLineBar' && values.chartType !== 'composedLineBar') {
+    return values;
+  }
+  const incoming = Array.isArray(values.sources) ? values.sources : [];
+  const storedSources = Array.isArray(stored?.sources) ? stored.sources : [];
+  const count = Math.max(incoming.length, storedSources.length, 2);
+  const sources = Array.from({ length: count }, (_, index) => ({
+    ...(isRecord(storedSources[index]) ? storedSources[index] : {}),
+    ...(isRecord(incoming[index]) ? incoming[index] : {}),
+  }));
+  return {
+    ...values,
+    chartType: 'composedLineBar',
+    sources,
+  };
+}
+
+/** 表单里的 params 对象写成提交用的 dataSourceParams 数组。 */
+export function rewriteComposedSourceParams(
+  source: Record<string, unknown>,
+  resolveParams: (dataSource: unknown, formParams: Record<string, unknown>) => unknown,
+): Record<string, unknown> {
+  const formParams = source.params && typeof source.params === 'object' && !Array.isArray(source.params)
+    ? source.params as Record<string, unknown>
+    : undefined;
+  const resolved = formParams ? resolveParams(source.dataSource, formParams) : undefined;
+  const processed = formParams
+    ? (resolved ?? Object.entries(formParams).map(([name, value]) => ({ name, value })))
+    : source.dataSourceParams;
+  const rest = { ...source };
+  delete rest.params;
+  return processed ? { ...rest, dataSourceParams: processed } : rest;
+}
 
 export const computePreviewDefinitions = (
   existingDefinitions: UnifiedFilterDefinition[],
@@ -359,6 +410,16 @@ export function applyOpenedValueConfigToFormValues(
   valueConfig: ValueConfig | undefined,
   targetDataSource: DatasourceItem | undefined,
 ): WidgetConfigFormValues {
+  const composed = parseComposedLineBarConfig(valueConfig);
+  if (composed) {
+    formValues.sources = composed.sources.map((source) => {
+      const params: Record<string, unknown> = {};
+      (source.dataSourceParams || []).forEach((param) => {
+        if (param?.name) params[param.name] = param.value;
+      });
+      return { ...source, params };
+    });
+  }
   if (valueConfig?.selectedFields) {
     formValues.selectedFields = valueConfig.selectedFields;
   } else {

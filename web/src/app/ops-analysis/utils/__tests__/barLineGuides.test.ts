@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { describe, it } from 'vitest';
 import { referenceLineColor } from '../chartDisplay';
 import {
   applyBarLineGuides,
@@ -277,4 +278,138 @@ test('switches off do not walk the points', () => {
   assert.equal('markLine' in (option.series[0] || {}), false);
   assert.equal('min' in option.yAxis, false);
   assert.equal('max' in option.yAxis, false);
+});
+
+const guideMarks = (option: BarLineGuideOption, id: string) => {
+  const guide = option.series.find((series) => series.id === id);
+  return guide?.markLine as {
+    data: Array<{
+      yAxis: number;
+      label: { formatter: string; position: string; color: string };
+      lineStyle: { color: string };
+    }>;
+  } | undefined;
+};
+
+describe('composed bar line guides', () => {
+  it('stacks only the named groups and leaves a line unstacked', () => {
+    const option = paint({
+      series: [
+        { type: 'bar', data: [2] },
+        { type: 'bar', data: [3] },
+        { type: 'line', data: [5], stack: 'total' },
+        { type: 'bar', data: [4] },
+      ],
+      yAxis: {},
+      yAxes: [{}, {}],
+    }, {
+      ...baseInput,
+      chart: 'bar',
+      display: {},
+      data: { categories: ['a'] },
+      seriesStack: ['composed-stack-0', 'composed-stack-0', undefined, 'composed-stack-1'],
+      axisReferenceLines: [{
+        yAxisIndex: 0,
+        lines: [{ name: 'above', value: 6 }],
+      }],
+    });
+    assert.equal(option.series[0]?.stack, 'composed-stack-0');
+    assert.equal(option.series[1]?.stack, 'composed-stack-0');
+    assert.equal('stack' in (option.series[2] || {}), false);
+    assert.equal(option.series[3]?.stack, 'composed-stack-1');
+    assert.equal(option.series.some((series) => series.stack === 'total'), false);
+    assert.equal(option.yAxes?.[0]?.max, 6);
+    assert.equal('min' in (option.yAxes?.[0] || {}), false);
+  });
+
+  it('draws one silent guide series per value axis and suffixes colliding names', () => {
+    const left = {};
+    const right = {};
+    const option = paint({
+      series: [
+        { type: 'bar', data: [4], yAxisIndex: 0 },
+        { type: 'line', data: [8], yAxisIndex: 1 },
+      ],
+      yAxis: left,
+      yAxes: [left, right],
+    }, {
+      ...baseInput,
+      chart: 'line',
+      display: {},
+      data: { categories: ['a'] },
+      seriesStack: [undefined, undefined],
+      axisReferenceLines: [
+        {
+          yAxisIndex: 0,
+          mergeTitle: '延迟',
+          lines: [
+            { name: '警戒', value: 3, color: '#dc2626' },
+            { name: '基线', value: 1 },
+          ],
+        },
+        {
+          yAxisIndex: 1,
+          mergeTitle: '流量',
+          lines: [{ name: '警戒', value: 9, color: '#2563eb' }],
+        },
+      ],
+    });
+    const leftGuide = option.series.find((series) => series.id === REFERENCE_GUIDE_SERIES_ID);
+    const rightGuide = option.series.find((series) => series.id === `${REFERENCE_GUIDE_SERIES_ID}:1`);
+    assert.equal(leftGuide?.silent, true);
+    assert.equal(leftGuide?.name, '');
+    assert.equal(leftGuide?.yAxisIndex, 0);
+    assert.deepEqual(leftGuide?.tooltip, { show: false });
+    assert.deepEqual(leftGuide?.data, []);
+    assert.equal(rightGuide?.silent, true);
+    assert.equal(rightGuide?.yAxisIndex, 1);
+    assert.equal(rightGuide?.name, '');
+    const leftMark = guideMarks(option, REFERENCE_GUIDE_SERIES_ID)?.data[0];
+    const rightMark = guideMarks(option, `${REFERENCE_GUIDE_SERIES_ID}:1`)?.data[0];
+    assert.equal(leftMark?.label.formatter, '警戒 (延迟)');
+    assert.equal(leftMark?.lineStyle.color, '#dc2626');
+    assert.equal(guideMarks(option, REFERENCE_GUIDE_SERIES_ID)?.data[1]?.label.formatter, '基线');
+    assert.equal(rightMark?.label.formatter, '警戒 (流量)');
+    assert.equal(rightMark?.lineStyle.color, '#2563eb');
+    assert.deepEqual(
+      withoutReferenceGuideSeries(option.series).map((series) => series.type),
+      ['bar', 'line'],
+    );
+  });
+
+  it('staggers reference labels that sit within 2% of the axis extent', () => {
+    const option = paint({
+      series: [{ type: 'bar', data: [0, 100] }],
+      yAxis: {},
+    }, {
+      ...baseInput,
+      chart: 'bar',
+      display: {},
+      data: { categories: ['a', 'b'] },
+      seriesStack: [undefined],
+      axisReferenceLines: [{
+        lines: [
+          { name: 'low', value: 50 },
+          { name: 'near', value: 51 },
+          { name: 'far', value: 80 },
+        ],
+      }],
+    });
+    const marks = guideMarks(option, REFERENCE_GUIDE_SERIES_ID)?.data ?? [];
+    assert.deepEqual(marks.map((mark) => mark.label.formatter), ['low', 'near', 'far']);
+    assert.equal(marks[0]?.label.position, 'insideEndTop');
+    assert.equal(marks[1]?.label.position, 'insideEndBottom');
+    assert.equal(marks[2]?.label.position, 'insideEndTop');
+    assert.equal('max' in option.yAxis, false);
+  });
+
+  it('drops a guide id and a prefixed guide id', () => {
+    const kept = withoutReferenceGuideSeries([
+      { id: REFERENCE_GUIDE_SERIES_ID, name: 'left-guide' },
+      { id: `${REFERENCE_GUIDE_SERIES_ID}:1`, name: 'right-guide' },
+      { id: `${REFERENCE_GUIDE_SERIES_ID}-extra`, name: 'keep' },
+      { name: 'bars' },
+    ]);
+    assert.deepEqual(kept.map((series) => series.name), ['keep', 'bars']);
+  });
 });
