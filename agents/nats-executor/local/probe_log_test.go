@@ -47,7 +47,7 @@ func TestReadProbeLogRejectsInvalidRequests(t *testing.T) {
 	cases := []string{
 		`{"args":[{"collector":"Filebeat","configuration_ids":["cfg"],"minutes":15}],"kwargs":{}}`,
 		`{"args":[{"collector":"telegraf","configuration_ids":["cfg"],"minutes":15}],"kwargs":{}}`,
-		`{"args":[{"collector":"Telegraf","configuration_ids":["cfg"],"minutes":10}],"kwargs":{}}`,
+		`{"args":[{"collector":"Telegraf","configuration_ids":["cfg"],"minutes":61}],"kwargs":{}}`,
 		`{"args":[{"collector":"Telegraf","configuration_ids":["cfg"],"minutes":0}],"kwargs":{}}`,
 		`{"args":[{"collector":"Telegraf","configuration_ids":[],"minutes":15}],"kwargs":{}}`,
 		`{"args":[{"collector":"Telegraf","configuration_ids":["a","b","c","d","e","f"],"minutes":15}],"kwargs":{}}`,
@@ -67,6 +67,17 @@ func TestReadProbeLogRejectsInvalidRequests(t *testing.T) {
 		}
 		if strings.Contains(string(raw), `"result"`) {
 			t.Fatalf("invalid response includes result: %s", raw)
+		}
+	}
+}
+
+func TestReadProbeLogAcceptsMinuteRange(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
+	for _, minutes := range []int{1, 10, 60} {
+		resp, _ := callProbeLog(t, dir, probeRequest([]string{"cfg"}, minutes), now)
+		if resp.Code != probeLogCodeNoFile {
+			t.Fatalf("minutes %d => %+v", minutes, resp)
 		}
 	}
 }

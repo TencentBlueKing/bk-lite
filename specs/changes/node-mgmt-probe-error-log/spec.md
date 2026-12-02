@@ -1,6 +1,6 @@
 # 节点管理采集器抽屉：按探针查看最近错误和警告
 
-Status: implemented（2026-12-02，未提交）
+Status: implemented（2026-12-02）
 
 ## Problem Statement
 
@@ -94,7 +94,7 @@ Status: implemented（2026-12-02，未提交）
 ### NATS Executor（`agents/nats-executor`）
 
 - 新增订阅 `local.read_probe_log.{instance_id}`，与 `local.execute` 并列，进程启动时一起订阅。
-- 请求校验：`collector` 必须为 `Telegraf`；`minutes` 只能是 5、15、30、60；`configuration_ids` 为 1 到 5 个，每个匹配 `^[A-Za-z0-9_-]{1,100}$`。请求对象用 `DisallowUnknownFields` 解码，多出字段或校验失败都返回 `invalid_request`。
+- 请求校验：`collector` 必须为 `Telegraf`；`minutes` 只能是 1 到 60 的整数；`configuration_ids` 为 1 到 5 个，每个匹配 `^[A-Za-z0-9_-]{1,100}$`。请求对象用 `DisallowUnknownFields` 解码，多出字段或校验失败都返回 `invalid_request`。
 - 日志目录按 `runtime.GOOS` 取编译进程序的常量，不读请求或环境变量。
 - 每个配置 ID 读取 `Telegraf-{id}_stderr.log`，以及同前缀中修改时间最新的一份 `Telegraf-{id}_stderr-*.log`。只读普通文件，用 `Lstat` 跳过符号链接和其他类型。所有配置都没有当前文件时，返回 `no_file`。
 - 每份文件从末尾最多读 256KiB；没有从文件开头读时，丢掉第一行（可能只读到半行）。读完立即关闭，Windows 上不要长时间占用句柄，以免妨碍 lumberjack 改名。兼容 `\r\n`。
@@ -106,7 +106,7 @@ Status: implemented（2026-12-02，未提交）
 ### 服务端（`server/apps/node_mgmt`）
 
 - `NodeViewSet` 新增详情动作 `probe_log`（GET），权限为 `@HasPermission("cloud_region_node-View")`。节点从 `get_catalog_node_queryset(request, get_node_permission(request))` 中查找，不在可见范围内时返回 404，与节点不存在相同。
-- `minutes` 不在 5/15/30/60 内，或 `collector_id` 为空、不存在，返回 400。
+- `minutes` 不是 1 到 60 的整数，或 `collector_id` 为空、不存在，返回 400。
 - 按状态表的顺序判定，前四种不发起 NATS 请求。配置 ID 由服务端从 `CollectorConfiguration.objects.filter(nodes=node, collector_id=collector_id)` 中取，不接受页面传入。一个都没有时返回 `not_configured`。超过 5 个时返回 `read_failed`，不截断后继续读。
 - 响应带 `Cache-Control: no-store`。这是实时读取，刷新不能命中缓存。
 - `apps/rpc/executor.py` 的 `Executor` 增加 `read_probe_log(collector, configuration_ids, minutes, timeout=15)`，命名空间为 `local.read_probe_log`。
@@ -119,7 +119,7 @@ Status: implemented（2026-12-02，未提交）
 ### 页面（`web/src/app/node-manager`）
 
 - 入口、页签、固定高度和「切换探针时保留当前页签」沿用 `collectorDetail/index.tsx` 中已有的实现。
-- `ProbeLogPanel` 改为调用新接口，传入节点 ID、采集器 ID 和名称，以及日志页签是否打开。只在日志页签打开时请求；切换探针、改分钟数、点刷新时重新请求。用请求序号丢弃过期响应，读取中禁用刷新。采集器名不是 Telegraf 时直接显示 `unsupported`，不请求。
+- `ProbeLogPanel` 改为调用新接口，传入节点 ID、采集器 ID 和名称，以及日志页签是否打开。只在日志页签打开时请求；切换探针、改分钟数、点刷新时重新请求。用请求序号丢弃过期响应，读取中禁用刷新。采集器名不是 Telegraf 时直接显示 `unsupported`，不请求。分钟框提交时，大于 60 的整数按 60 请求；小于 1、空或不是整数时保持上一次有效分钟。
 - 列表直接渲染服务端返回的 `groups`，前端不再解析日志行。「全部 / 错误 / 警告」只筛选已返回的组。时间用 `convertToLocalizedTime` 显示。
 - `covered_from` 晚于 `window_start` 时提示：「只覆盖 HH:mm 之后。探针重启过，或日志较多没有读完。」`truncated` 时提示：「只列出最近 50 种」。
 - 卡片里写死的中文移到 `locales/{zh,en}.json`。去掉原型说明 `probeLogPrototype`。原型的解析工具 `probeErrorLog.ts`、示例日志 `probeErrorLog.sample.ts` 及其测试删除，Storybook 改用固定的分组数据展示各状态。

@@ -131,7 +131,7 @@ const ProbeErrorLogCard: React.FC<ProbeErrorLogCardProps> = ({
 
       <div className={fill ? 'flex min-h-0 flex-1 flex-col overflow-y-auto' : ''}>
         {status === 'loading' ? (
-          <div className="space-y-2 p-3">
+          <div className={plain ? 'space-y-2' : 'space-y-2 p-3'}>
             <p className="m-0 text-xs text-[var(--color-text-3)]">{t(`${MESSAGE_PREFIX}.loading`)}</p>
             {[0, 1, 2].map((row) => (
               <div key={row} className="h-12 animate-pulse rounded-md bg-[var(--color-fill-2)]" />
@@ -146,19 +146,19 @@ const ProbeErrorLogCard: React.FC<ProbeErrorLogCardProps> = ({
         ) : null}
 
         {status === 'ready' && ready ? (
-          <div className="p-3">
-            <p className="m-0 mb-2 text-[11px] leading-5 text-[var(--color-text-3)]">
+          <div className={plain ? '' : 'p-3'}>
+            <p className="m-0 mb-2 text-xs leading-5 text-[var(--color-text-3)]">
               {t(`${MESSAGE_PREFIX}.readAt`, undefined, {
                 time: convertToLocalizedTime(ready.readAt),
               })}
             </p>
             {showCovered ? (
-              <p className="m-0 mb-2 text-[11px] leading-5 text-[var(--color-text-3)]">
+              <p className="m-0 mb-2 text-xs leading-5 text-[var(--color-text-3)]">
                 {t(`${MESSAGE_PREFIX}.covered`, undefined, { time: coveredTime })}
               </p>
             ) : null}
             {ready.truncated ? (
-              <p className="m-0 mb-2 text-[11px] leading-5 text-[var(--color-text-3)]">
+              <p className="m-0 mb-2 text-xs leading-5 text-[var(--color-text-3)]">
                 {t(`${MESSAGE_PREFIX}.truncated`)}
               </p>
             ) : null}
@@ -167,25 +167,35 @@ const ProbeErrorLogCard: React.FC<ProbeErrorLogCardProps> = ({
             ) : visible.length === 0 ? (
               <CompactEmptyState description={t(`${MESSAGE_PREFIX}.filterEmpty`)} />
             ) : (
-              <div className="space-y-2">
+              <div
+                className={
+                  plain
+                    ? 'max-h-[max(240px,calc(100vh-560px))] space-y-2 overflow-y-auto overscroll-y-contain pr-1'
+                    : 'space-y-2'
+                }
+              >
                 {visible.map((group) => {
                   const tone = group.level === 'E' ? 'var(--color-fail)' : 'var(--color-warning)';
+                  const occurrence = t(`${MESSAGE_PREFIX}.occurrence`, undefined, {
+                    count: group.count,
+                    first: convertToLocalizedTime(group.first_at),
+                    last: convertToLocalizedTime(group.last_at),
+                  });
                   return (
                     <div
                       key={`${group.level}-${group.plugin}-${group.message}`}
-                      className="rounded-md bg-[var(--color-fill-1)]/35 px-3 py-2"
+                      className="rounded border border-[var(--color-border-1)] border-l-4 bg-[var(--color-bg-1)] px-3 py-2.5"
+                      style={{ borderLeftColor: tone }}
                     >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-semibold" style={{ color: tone }}>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="shrink-0 font-mono text-xs font-semibold" style={{ color: tone }}>
                           {group.level}!
                         </span>
-                        <span className="font-mono text-xs text-[var(--color-text-2)]">[{group.plugin}]</span>
-                        <span className="ml-auto text-[11px] tabular-nums text-[var(--color-text-3)]">
-                          {t(`${MESSAGE_PREFIX}.occurrence`, undefined, {
-                            count: group.count,
-                            first: convertToLocalizedTime(group.first_at),
-                            last: convertToLocalizedTime(group.last_at),
-                          })}
+                        <span className="shrink-0 font-mono text-xs text-[var(--color-text-2)]">
+                          [{group.plugin}]
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-right text-xs text-[var(--color-text-3)]" title={occurrence}>
+                          {occurrence}
                         </span>
                       </div>
                       <p className="mb-0 mt-1 break-words text-xs leading-5 text-[var(--color-text-1)]">{group.message}</p>

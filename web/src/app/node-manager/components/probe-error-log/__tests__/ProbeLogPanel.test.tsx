@@ -1,5 +1,6 @@
 import React from 'react';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'react-intl';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import zh from '@/app/node-manager/locales/zh.json';
@@ -196,6 +197,22 @@ describe('ProbeLogPanel', () => {
     expect(await screen.findByText('write failed')).toBeTruthy();
     expect(screen.queryByText(/只覆盖/)).toBeNull();
     expect(screen.queryByText('只列出最近 50 种')).toBeNull();
+  });
+
+  it('treats a minute value above 60 as 60', async () => {
+    request.get.mockResolvedValue(ready());
+    renderPanel();
+    expect(await screen.findByText('write failed')).toBeTruthy();
+    const input = screen.getByRole('spinbutton', { name: '分钟' });
+    const user = userEvent.setup();
+    await user.clear(input);
+    await user.type(input, '99{Enter}');
+    await waitFor(() => {
+      expect(request.get).toHaveBeenCalledWith(
+        '/node_mgmt/api/node/node-1/probe_log/?collector_id=telegraf_linux&minutes=60'
+      );
+    });
+    expect((input as HTMLInputElement).value).toBe('60');
   });
 
   it('disables refresh while a read is in flight', async () => {

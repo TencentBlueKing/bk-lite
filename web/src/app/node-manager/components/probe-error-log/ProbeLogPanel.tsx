@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, Segmented } from 'antd';
+import { Button, InputNumber, Segmented } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import useNodeApi from '@/app/node-manager/api/useNodeApi';
 import { useTranslation } from '@/utils/i18n';
@@ -12,7 +12,8 @@ import ProbeErrorLogCard, {
   type ProbeLogReadyView,
 } from './ProbeErrorLogCard';
 
-const WINDOWS = [5, 15, 30, 60];
+const MIN_MINUTES = 1;
+const MAX_MINUTES = 60;
 const MESSAGE_PREFIX = 'node-manager.cloudregion.node.probeLog';
 const KNOWN_STATUSES = new Set<ProbeLogCardStatus>([
   'unsupported',
@@ -69,6 +70,8 @@ const ProbeLogPanel: React.FC<ProbeLogPanelProps> = ({
   getProbeLogRef.current = getProbeLog;
   const requestSeq = useRef(0);
   const [minutes, setMinutes] = useState(15);
+  const [minuteDraft, setMinuteDraft] = useState<number | null>(15);
+  const minuteDraftRef = useRef<number | null>(15);
   const [level, setLevel] = useState<ProbeErrorLogLevelFilter>('all');
   const [refreshTick, setRefreshTick] = useState(0);
   const queryKey = active
@@ -138,41 +141,75 @@ const ProbeLogPanel: React.FC<ProbeLogPanelProps> = ({
     return null;
   }
 
+  const commitMinutes = () => {
+    const value = minuteDraftRef.current;
+    if (value == null || !Number.isInteger(value) || value < MIN_MINUTES) {
+      minuteDraftRef.current = minutes;
+      setMinuteDraft(minutes);
+      return;
+    }
+    const next = Math.min(value, MAX_MINUTES);
+    minuteDraftRef.current = next;
+    setMinuteDraft(next);
+    setMinutes(next);
+  };
+
   const groups = ready?.groups ?? [];
   const errorCount = groups.filter((group) => group.level === 'E').length;
   const warningCount = groups.filter((group) => group.level === 'W').length;
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-[var(--color-text-2)]">
-        <span>{t(`${MESSAGE_PREFIX}.recent`)}</span>
-        <Segmented
+      <div className="mb-3 flex items-center gap-2 rounded bg-[var(--color-fill-1)] px-3 py-2">
+        <span className="shrink-0 text-xs text-[var(--color-text-2)]">{t(`${MESSAGE_PREFIX}.recent`)}</span>
+        <InputNumber
           size="small"
-          value={String(minutes)}
-          options={WINDOWS.map(String)}
-          onChange={(value) => setMinutes(Number(value))}
+          precision={0}
+          controls={false}
+          value={minuteDraft}
+          aria-label={t(`${MESSAGE_PREFIX}.minutes`)}
+          className="w-12 [&_.ant-input-number-input]:px-1 [&_.ant-input-number-input]:text-center [&_.ant-input-number-input]:text-xs"
+          onChange={(value) => {
+            if (typeof value !== 'number' || !Number.isInteger(value)) {
+              minuteDraftRef.current = null;
+              setMinuteDraft(null);
+              return;
+            }
+            if (value > MAX_MINUTES) {
+              minuteDraftRef.current = MAX_MINUTES;
+              setMinuteDraft(MAX_MINUTES);
+              setMinutes(MAX_MINUTES);
+              return;
+            }
+            minuteDraftRef.current = value;
+            setMinuteDraft(value);
+          }}
+          onBlur={() => commitMinutes()}
+          onPressEnter={() => commitMinutes()}
         />
-        <span>{t(`${MESSAGE_PREFIX}.minutes`)}</span>
-        <Segmented
-          className="ml-auto"
-          size="small"
-          value={level}
-          disabled={status !== 'ready'}
-          onChange={(value) => setLevel(value as ProbeErrorLogLevelFilter)}
-          options={[
-            { label: t(`${MESSAGE_PREFIX}.all`), value: 'all' },
-            { label: t(`${MESSAGE_PREFIX}.error`, undefined, { count: errorCount }), value: 'E' },
-            { label: t(`${MESSAGE_PREFIX}.warning`, undefined, { count: warningCount }), value: 'W' },
-          ]}
-        />
-        <Button
-          size="small"
-          icon={<ReloadOutlined />}
-          disabled={status === 'loading'}
-          onClick={() => setRefreshTick((current) => current + 1)}
-        >
-          {t(`${MESSAGE_PREFIX}.refresh`)}
-        </Button>
+        <span className="shrink-0 text-xs text-[var(--color-text-2)]">{t(`${MESSAGE_PREFIX}.minutes`)}</span>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <Segmented
+            size="small"
+            value={level}
+            disabled={status !== 'ready'}
+            onChange={(value) => setLevel(value as ProbeErrorLogLevelFilter)}
+            options={[
+              { label: t(`${MESSAGE_PREFIX}.all`), value: 'all' },
+              { label: t(`${MESSAGE_PREFIX}.error`, undefined, { count: errorCount }), value: 'E' },
+              { label: t(`${MESSAGE_PREFIX}.warning`, undefined, { count: warningCount }), value: 'W' },
+            ]}
+          />
+          <Button
+            type="text"
+            size="small"
+            aria-label={t(`${MESSAGE_PREFIX}.refresh`)}
+            title={t(`${MESSAGE_PREFIX}.refresh`)}
+            icon={<ReloadOutlined />}
+            disabled={status === 'loading'}
+            onClick={() => setRefreshTick((current) => current + 1)}
+          />
+        </div>
       </div>
       <ProbeErrorLogCard
         plain

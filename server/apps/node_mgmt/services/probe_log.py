@@ -13,7 +13,8 @@ from apps.rpc.exceptions import RpcTimeoutError
 from apps.rpc.executor import Executor
 from apps.rpc.sensitive import sanitize_sensitive_data
 
-PROBE_LOG_MINUTES = frozenset({5, 15, 30, 60})
+PROBE_LOG_MIN_MINUTES = 1
+PROBE_LOG_MAX_MINUTES = 60
 PROBE_LOG_COLLECTOR = "Telegraf"
 PROBE_LOG_OFFLINE_SECONDS = 60
 PROBE_LOG_MAX_CONFIGS = 5
@@ -31,7 +32,7 @@ def parse_probe_log_minutes(raw):
     if not text.isdigit():
         return None
     minutes = int(text)
-    if minutes not in PROBE_LOG_MINUTES:
+    if minutes < PROBE_LOG_MIN_MINUTES or minutes > PROBE_LOG_MAX_MINUTES:
         return None
     return minutes
 

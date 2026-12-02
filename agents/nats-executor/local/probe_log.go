@@ -175,9 +175,7 @@ func decodeProbeLogRequest(data []byte) (probeLogRequest, bool) {
 	if req.Collector != probeLogCollector {
 		return probeLogRequest{}, false
 	}
-	switch req.Minutes {
-	case 5, 15, 30, 60:
-	default:
+	if req.Minutes < 1 || req.Minutes > 60 {
 		return probeLogRequest{}, false
 	}
 	if len(req.ConfigurationIDs) < 1 || len(req.ConfigurationIDs) > 5 {

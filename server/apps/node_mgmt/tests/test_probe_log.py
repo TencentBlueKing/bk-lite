@@ -202,13 +202,20 @@ def test_invalid_query_returns_400_without_executor(monkeypatch):
     _reset_recorder()
 
     missing_collector, body = _call("node-a", team_a.id, collector_id="", minutes=15)
-    bad_minutes, _ = _call("node-a", team_a.id, collector_id="telegraf_linux", minutes=10)
+    bad_minutes, _ = _call("node-a", team_a.id, collector_id="telegraf_linux", minutes=0)
+    bad_over, _ = _call("node-a", team_a.id, collector_id="telegraf_linux", minutes=61)
     unknown, _ = _call("node-a", team_a.id, collector_id="missing", minutes=15)
 
-    assert missing_collector.status_code == bad_minutes.status_code == unknown.status_code == 400
+    assert missing_collector.status_code == bad_minutes.status_code == bad_over.status_code == unknown.status_code == 400
     assert body["result"] is False
     assert missing_collector["Cache-Control"] == "no-store"
     assert _Recorder.calls == []
+
+    _reset_recorder(payload=_ready_raw())
+    accepted, accepted_body = _call("node-a", team_a.id, collector_id="telegraf_linux", minutes=10)
+    assert accepted.status_code == 200
+    assert accepted_body["data"]["status"] == "ready"
+    assert _reads()[0]["minutes"] == 10
 
 
 @pytest.mark.parametrize(
