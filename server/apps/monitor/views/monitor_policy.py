@@ -10,7 +10,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
-from apps.core.exceptions.base_app_exception import BaseAppException, UnauthorizedException
+from apps.core.exceptions.base_app_exception import BaseAppException, ForbiddenException, UnauthorizedException
 from apps.core.utils.current_team_scope import resolve_current_team_data_scope, scope_permission_queryset, validate_assignable_organizations
 from apps.core.utils.module_scope import client_id_from_request
 from apps.core.utils.permission_utils import get_permission_rules
@@ -151,6 +151,33 @@ class MonitorPolicyViewSet(viewsets.ModelViewSet):
         current_team = str(self._get_data_scope().current_team)
         if current_team not in {str(item) for item in permission.get("team", [])}:
             raise BaseAppException("当前项目无策略模板操作权限")
+
+    @action(methods=["get"], detail=True, url_path="scan_instances")
+    def scan_instances(self, request, pk=None):
+        """覆盖实例和卡点。组内规则也能打开，不走会排除组规则的 get_object。"""
+        policy = MonitorPolicy.objects.filter(pk=pk).first()
+        if policy is None:
+            raise BaseAppException("策略不存在")
+        scope = self._get_data_scope()
+        permission = self._get_effective_permission(policy.monitor_object_id)
+        if not self._scope_queryset(MonitorPolicy.objects.filter(pk=policy.pk), permission, scope).exists():
+            raise ForbiddenException("无权限访问该策略")
+        from apps.monitor.services.chain_diagnose import scan_instance_page
+        from apps.monitor.views.monitor_instance import _monitor_catalog_queryset
+
+        instance_permission = (
+            {"team": list(scope.data_team_ids), "instance": []}
+            if request.user.is_superuser
+            else get_permission_rules(
+                request.user,
+                scope.current_team,
+                "monitor",
+                f"{PermissionConstants.INSTANCE_MODULE}.{policy.monitor_object_id}",
+                include_children=scope.include_children,
+            )
+        )
+        queryset = _monitor_catalog_queryset(request, instance_permission, scope)
+        return WebUtils.response_success(scan_instance_page(policy, queryset))
 
     def list(self, request, *args, **kwargs):
         permission = self._get_effective_permission(request.query_params.get("monitor_object_id", None))

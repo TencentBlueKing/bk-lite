@@ -1,9 +1,11 @@
 """监控策略扫描执行器 - 主流程编排"""
 
 from apps.core.logger import celery_logger as logger
+from apps.core.logger import safe_exception_info
 from apps.monitor.constants.alert_policy import AlertConstants
 from apps.monitor.models import MonitorAlert, MonitorInstance, MonitorInstanceOrganization, PolicyInstanceBaseline
 from apps.monitor.services.policy_baseline import PolicyBaselineService
+from apps.monitor.services.policy_scan_record import classify_scan_result, stage_for_step
 from apps.monitor.tasks.services.policy_scan.alert_detector import AlertDetector
 from apps.monitor.tasks.services.policy_scan.event_alert_manager import EventAlertManager
 from apps.monitor.tasks.services.policy_scan.metric_query import MetricQueryService
@@ -27,6 +29,7 @@ class MonitorPolicyScan:
         self.baselines_map = self._build_baselines_map()
         self.active_alerts = self._get_active_alerts()
 
+        self.failed_stage = "pre_check"
         self.metric_query_service = MetricQueryService(policy, self.instances_map)
         self.alert_detector = AlertDetector(
             policy,
@@ -158,13 +161,17 @@ class MonitorPolicyScan:
             result = func(*args, **kwargs)
             logger.info(f"{step_name} completed for policy {self.policy.id}")
             return True, result
-        except Exception as e:
-            logger.error(
-                f"Failed to {step_name.lower()} for policy {self.policy.id}: {e}",
-                exc_info=True,
-            )
+        except Exception as exc:
+            self.failed_stage = stage_for_step(step_name, exc)
             if critical:
                 raise
+            logger.error(
+                "event=policy_scan_step_failed policy_id=%s failed_stage=%s error_type=%s",
+                self.policy.id,
+                self.failed_stage,
+                type(exc).__name__,
+                exc_info=safe_exception_info(exc),
+            )
             return False, None
 
     def _process_threshold_alerts(self):
@@ -214,9 +221,17 @@ class MonitorPolicyScan:
             )
 
     def run(self):
-        """执行监控策略扫描主流程"""
+        """执行监控策略扫描主流程，返回本窗口的扫描结果。"""
+        self.failed_stage = "pre_check"
         if not self._pre_check():
-            return
+            return {
+                "result": "no_instance",
+                "covered": 0,
+                "hit": 0,
+                "new_alerts": 0,
+                "stage": "pre_check",
+                "reason_code": "no_instance",
+            }
 
         alert_events, info_events, hold_events, no_data_events, recovered_events = self._collect_events()
 
@@ -225,7 +240,7 @@ class MonitorPolicyScan:
         events = alert_events + no_data_events
         result = self._create_events_alerts_and_notify(events)
         if result[0] is None:
-            return
+            return None
         event_objs, new_alerts = result
 
         self._record_snapshots(
@@ -233,6 +248,19 @@ class MonitorPolicyScan:
             list(event_objs or []) + recovered_events,
             new_alerts,
         )
+        hit = len(alert_events or []) + len(info_events or []) + len(hold_events or [])
+        alert_event_count = len(alert_events or []) + len(no_data_events or [])
+        return {
+            "result": classify_scan_result(
+                covered=len(self.instances_map),
+                hit=hit,
+                alert_events=alert_event_count,
+            ),
+            "covered": len(self.instances_map),
+            "hit": hit,
+            "new_alerts": len(new_alerts or []),
+            "stage": "detect",
+        }
 
     def _sync_baselines(self):
         """用本轮存在性查询增量同步基准表（只增不删）。"""

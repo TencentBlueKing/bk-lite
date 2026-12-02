@@ -117,6 +117,61 @@ interface BuildReportTimeColumnOptions {
   sortOrder?: 'ascend' | 'descend' | null;
 }
 
+export const CHAIN_COLUMN_KEYS = [
+  'chain_report_status',
+  'chain_collect_status',
+  'chain_blocker'
+];
+
+export const buildChainStatusColumns = ({
+  t,
+  onOpen
+}: {
+  t: (key: string) => string;
+  onOpen: (record: TableDataItem) => void;
+}): ColumnItem[] => {
+  const statusText = (value: unknown) => {
+    if (value === 'normal') return t('monitor.views.chainNormal');
+    if (value === 'lost') return t('monitor.views.chainLost');
+    return '—';
+  };
+  return [
+    {
+      title: t('monitor.views.reportStatus'),
+      dataIndex: 'report_status',
+      key: 'chain_report_status',
+      width: 110,
+      render: (_, record) => <>{statusText(record.report_status)}</>
+    },
+    {
+      title: t('monitor.views.collectStatus'),
+      dataIndex: 'collect_status',
+      key: 'chain_collect_status',
+      width: 110,
+      render: (_, record) => <>{statusText(record.collect_status)}</>
+    },
+    {
+      title: t('monitor.views.chainBlocker'),
+      dataIndex: 'blocker',
+      key: 'chain_blocker',
+      width: 220,
+      render: (_, record) => {
+        const label = record.blocker?.label;
+        if (!label) return <>{'—'}</>;
+        return (
+          <button
+            type="button"
+            className="cursor-pointer border-0 bg-transparent p-0 text-left text-[var(--color-primary)]"
+            onClick={() => onOpen(record)}
+          >
+            {label}
+          </button>
+        );
+      }
+    }
+  ];
+};
+
 export const buildReportTimeColumn = ({
   t,
   convertToLocalizedTime,

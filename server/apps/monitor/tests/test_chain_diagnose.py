@@ -1,0 +1,441 @@
+"""链路排查：PromQL 带 agent_id、数据步三种结论、5 分钟缓存、扫描和通知、越权 403。"""
+
+import json
+
+import pytest
+from django.core.cache.backends.locmem import LocMemCache
+
+from apps.core.exceptions.base_app_exception import ForbiddenException
+from apps.core.utils.current_team_scope import CurrentTeamDataScope
+from apps.monitor.models.monitor_object import MonitorInstance, MonitorInstanceOrganization, MonitorObject
+from apps.monitor.models.monitor_policy import MonitorAlert, MonitorPolicy, PolicyGroup, PolicyGroupRule, PolicyOrganization
+from apps.monitor.models.plugin import MonitorPlugin
+from apps.monitor.services.chain_diagnose import agent_instance_count_query, chain_payload, covering_policies
+from apps.monitor.views import monitor_instance as monitor_instance_view
+from apps.monitor.views.monitor_policy import MonitorPolicyViewSet
+
+pytestmark = pytest.mark.django_db
+
+
+def test_agent_count_query_puts_agent_id_in_the_selector_and_counts_instance_id():
+    query = agent_instance_count_query(
+        "any({instance_type='mssql', collect_type='database'}) by (instance_id)",
+        "10.0.0.8-3",
+    )
+    assert query.startswith("count by (instance_id) (")
+    assert 'agent_id="10.0.0.8-3"' in query
+    assert query.endswith("[10m])")
+    assert "by (instance_id)" not in query[len("count by (instance_id)") :]
+
+    bare = agent_instance_count_query("up", "10.0.0.9-1")
+    assert bare == 'count by (instance_id) (up{agent_id="10.0.0.9-1"}[10m])'
+
+
+def _object():
+    return MonitorObject.objects.create(name="DiagHost", instance_id_keys=["instance_id"], default_metric="up")
+
+
+def _instance(monitor_object, name):
+    return MonitorInstance.objects.create(id=f"('{name}',)", name=name, monitor_object=monitor_object)
+
+
+def _policy(monitor_object, name, source, **extra):
+    policy = MonitorPolicy.objects.create(
+        monitor_object=monitor_object,
+        name=name,
+        algorithm="max",
+        query_condition={"type": "pmq", "query": "up"},
+        source=source,
+        enable=extra.pop("enable", True),
+        **extra,
+    )
+    PolicyOrganization.objects.create(policy=policy, organization=1)
+    return policy
+
+
+def test_open_leaves_later_hops_pending_and_stop_blocks_diagnose(monkeypatch):
+    monitor_object = _object()
+    instance = _instance(monitor_object, "blocked")
+    from apps.monitor.models.collect_config import CollectConfig
+
+    CollectConfig.objects.create(
+        id="collect-blocked",
+        monitor_instance=instance,
+        collector="Telegraf",
+        collect_type="cpu",
+        config_type="toml",
+        file_type="toml",
+        executor_node_removed=True,
+    )
+
+    def explode(*args, **kwargs):
+        raise AssertionError("stopped chain must not query metrics")
+
+    monkeypatch.setattr("apps.monitor.services.chain_diagnose._metric_facts", explode)
+    opened = chain_payload(instance, diagnose=False)
+    diagnosed = chain_payload(instance, diagnose=True)
+
+    assert [hop["state"] for hop in opened["hops"]] == ["stop", "unchecked", "pending", "pending", "pending"]
+    assert opened["diagnosed_at"] is None
+    assert [hop["state"] for hop in diagnosed["hops"]] == ["stop", "unchecked", "unchecked", "unchecked", "unchecked"]
+    assert diagnosed["diagnosed_at"]
+
+
+def test_entry_from_alert_or_policy_shows_the_source_hop_before_diagnose(monkeypatch):
+    monitor_object = _object()
+    instance = _instance(monitor_object, "from-source")
+
+    def explode(*args, **kwargs):
+        raise AssertionError("opening the tab must not query metrics")
+
+    monkeypatch.setattr("apps.monitor.services.chain_diagnose._metric_facts", explode)
+
+    notice_open = chain_payload(instance, diagnose=False, focus="notice")
+    scan_open = chain_payload(instance, diagnose=False, focus="scan")
+    plain_open = chain_payload(instance, diagnose=False, focus="data")
+
+    assert [hop["state"] for hop in notice_open["hops"]][2:] == ["pending", "pending", "na"]
+    assert notice_open["hops"][4]["summary"] == "近 24 小时无告警"
+    assert [hop["state"] for hop in scan_open["hops"]][2:] == ["pending", "stop", "pending"]
+    assert scan_open["hops"][3]["summary"] == "没有策略覆盖"
+    assert [hop["state"] for hop in plain_open["hops"]][2:] == ["pending", "pending", "pending"]
+
+
+def test_identity_mismatch_beats_an_empty_plugin_and_uses_agent_id(monkeypatch):
+    monitor_object = _object()
+    instance = _instance(monitor_object, "10.0.0.8")
+    plugin = MonitorPlugin.objects.create(
+        name="diag-cpu",
+        display_name="CPU",
+        status_query="any({instance_type='os'}) by (instance_id)",
+    )
+    plugin.monitor_object.add(monitor_object)
+    from apps.monitor.models.collect_config import CollectConfig
+
+    def allow(target):
+        from apps.monitor.services.chain_diagnose import _hop
+
+        return _hop("access", "pass", "配置已在节点上"), _hop("collector", "pass", "节点在线，Telegraf 正常"), False
+
+    monkeypatch.setattr("apps.monitor.services.chain_diagnose._access_hops", allow)
+    CollectConfig.objects.create(
+        id="collect-identity",
+        monitor_instance=instance,
+        monitor_plugin=plugin,
+        collector="Telegraf",
+        collect_type="cpu",
+        config_type="toml",
+        file_type="toml",
+        is_child=False,
+    )
+    monkeypatch.setattr(
+        "apps.monitor.services.chain_diagnose._metric_facts",
+        lambda instances: {
+            "available": True,
+            "by_instance": {
+                instance.id: {
+                    "report_status": "lost",
+                    "collect_status": "lost",
+                    "lost_plugins": ["CPU"],
+                    "last_sample_at": None,
+                }
+            },
+        },
+    )
+    monkeypatch.setattr(
+        "apps.monitor.services.chain_diagnose._bound_nodes",
+        lambda instance: [type("Node", (), {"id": "n1", "name": "node-a", "ip": "10.1.1.8", "cloud_region_id": 7})()],
+    )
+    seen = []
+
+    def fake_query(promql, timeout=None):
+        assert timeout is not None and 0 < timeout <= 10
+        seen.append(promql)
+        if len(seen) == 1:
+            return {"data": {"result": [{"metric": {"instance_id": "('10.9.9.9',)"}}]}}
+        return {"data": {"result": []}}
+
+    monkeypatch.setattr("apps.monitor.services.chain_diagnose.query_promql", fake_query)
+    empty = MonitorPlugin.objects.create(name="diag-mem", display_name="内存", status_query="mem_used")
+    empty.monitor_object.add(monitor_object)
+    CollectConfig.objects.create(
+        id="collect-identity-mem",
+        monitor_instance=instance,
+        monitor_plugin=empty,
+        collector="Telegraf",
+        collect_type="mem",
+        config_type="toml",
+        file_type="toml",
+        is_child=False,
+    )
+
+    hop = next(item for item in chain_payload(instance, diagnose=True)["hops"] if item["key"] == "data")
+
+    assert hop["state"] == "stop"
+    assert hop["summary"] == "身份不一致：节点上报的是 ('10.9.9.9',)，本实例是 ('10.0.0.8',)"
+    assert seen
+    assert all('agent_id="10.1.1.8-7"' in query and query.startswith("count by (instance_id) (") for query in seen)
+
+
+def test_identity_found_on_the_node_is_not_reported_as_missing_data(monkeypatch):
+    monitor_object = _object()
+    instance = _instance(monitor_object, "10.0.0.9")
+    plugin = MonitorPlugin.objects.create(name="diag-found", display_name="CPU", status_query="cpu_usage")
+    plugin.monitor_object.add(monitor_object)
+    from apps.monitor.models.collect_config import CollectConfig
+    from apps.monitor.services.chain_diagnose import _hop
+
+    CollectConfig.objects.create(
+        id="collect-found",
+        monitor_instance=instance,
+        monitor_plugin=plugin,
+        collector="Telegraf",
+        collect_type="cpu",
+        config_type="toml",
+        file_type="toml",
+    )
+    monkeypatch.setattr(
+        "apps.monitor.services.chain_diagnose._access_hops",
+        lambda target: (_hop("access", "pass", "ok"), _hop("collector", "pass", "ok"), False),
+    )
+    monkeypatch.setattr(
+        "apps.monitor.services.chain_diagnose._metric_facts",
+        lambda instances: {
+            "available": True,
+            "by_instance": {instance.id: {"report_status": "lost", "collect_status": "lost", "lost_plugins": ["CPU"]}},
+        },
+    )
+    monkeypatch.setattr(
+        "apps.monitor.services.chain_diagnose._bound_nodes",
+        lambda target: [type("Node", (), {"id": "n1", "name": "node-a", "ip": "10.1.1.9", "cloud_region_id": 7})()],
+    )
+    monkeypatch.setattr(
+        "apps.monitor.services.chain_diagnose.query_promql",
+        lambda promql, timeout=None: {"data": {"result": [{"metric": {"instance_id": "10.0.0.9"}}]}},
+    )
+
+    hop = next(item for item in chain_payload(instance, diagnose=True)["hops"] if item["key"] == "data")
+
+    assert hop["state"] == "warn"
+    assert hop["summary"] == "节点近 10 分钟有本实例数据，上报状态可能刚恢复"
+
+    cache_key_instance = _instance(monitor_object, "10.0.0.10")
+    CollectConfig.objects.create(
+        id="collect-empty",
+        monitor_instance=cache_key_instance,
+        monitor_plugin=plugin,
+        collector="Telegraf",
+        collect_type="cpu",
+        config_type="toml",
+        file_type="toml",
+    )
+    monkeypatch.setattr(
+        "apps.monitor.services.chain_diagnose._metric_facts",
+        lambda instances: {
+            "available": True,
+            "by_instance": {cache_key_instance.id: {"report_status": "lost", "collect_status": "lost", "lost_plugins": ["CPU"]}},
+        },
+    )
+    monkeypatch.setattr(
+        "apps.monitor.services.chain_diagnose.query_promql",
+        lambda promql, timeout=None: {"data": {"result": []}},
+    )
+
+    empty_hop = next(item for item in chain_payload(cache_key_instance, diagnose=True)["hops"] if item["key"] == "data")
+
+    assert empty_hop["state"] == "stop"
+    assert empty_hop["summary"] == "节点 node-a 近 10 分钟没有CPU的数据"
+
+
+def test_data_hop_is_cached_for_five_minutes(monkeypatch):
+    monitor_object = _object()
+    instance = _instance(monitor_object, "cached")
+    local = LocMemCache("chain-diagnose", {})
+    monkeypatch.setattr("apps.monitor.services.chain_diagnose.cache", local)
+    calls = {"metrics": 0}
+
+    def metrics(instances):
+        calls["metrics"] += 1
+        return {
+            "available": True,
+            "by_instance": {
+                instance.id: {
+                    "report_status": "normal",
+                    "collect_status": "normal",
+                    "lost_plugins": [],
+                    "last_sample_at": "2026-12-02T07:15:00+00:00",
+                }
+            },
+        }
+
+    monkeypatch.setattr("apps.monitor.services.chain_diagnose._metric_facts", metrics)
+    first = chain_payload(instance, diagnose=True)
+    second = chain_payload(instance, diagnose=True)
+    data_hop = next(item for item in second["hops"] if item["key"] == "data")
+
+    assert calls["metrics"] == 1
+    assert first["data_cached_at"] == second["data_cached_at"]
+    assert data_hop["state"] == "pass"
+    assert data_hop["summary"].startswith("最近样本 ")
+
+
+def test_lost_instance_without_a_node_stops_at_no_data(monkeypatch):
+    monitor_object = _object()
+    instance = _instance(monitor_object, "manual")
+    monkeypatch.setattr(
+        "apps.monitor.services.chain_diagnose._metric_facts",
+        lambda instances: {
+            "available": True,
+            "by_instance": {
+                instance.id: {
+                    "report_status": "lost",
+                    "collect_status": "lost",
+                    "lost_plugins": [],
+                    "last_sample_at": None,
+                }
+            },
+        },
+    )
+    hop = next(item for item in chain_payload(instance, diagnose=True)["hops"] if item["key"] == "data")
+    assert hop["summary"] == "近 10 分钟无本实例数据"
+    assert hop["next_step"] == "检查推送方和实例标识"
+
+
+def test_scan_and_notice_hops_follow_the_latest_records():
+    monitor_object = _object()
+    instance = _instance(monitor_object, "covered")
+    MonitorInstanceOrganization.objects.create(monitor_instance=instance, organization=8)
+    failed = _policy(
+        monitor_object,
+        "磁盘",
+        {"type": "instance", "values": [instance.id]},
+        last_scan_result="failed",
+        last_scan_detail={"stage": "query", "reason_code": "query_timeout"},
+    )
+    _policy(monitor_object, "关掉的", {"type": "instance", "values": [instance.id]}, enable=False, last_scan_result="failed")
+    org_policy = _policy(monitor_object, "组织策略", {"type": "organization", "values": [8]}, last_scan_result="ok")
+    group = PolicyGroup.objects.create(organization=1, monitor_object=monitor_object, name="默认组")
+    plugin = MonitorPlugin.objects.create(name="diag-group-plugin")
+    rule_policy = _policy(
+        monitor_object,
+        "组规则",
+        {"type": "instance", "values": [instance.id]},
+        last_scan_result="locked",
+        last_scan_detail={"locked_rounds": 2},
+    )
+    PolicyGroupRule.objects.create(group=group, plugin=plugin, policy=rule_policy, name="组规则")
+    from apps.system_mgmt.models.channel import Channel
+
+    wecom = Channel.objects.create(name="企业微信", channel_type="enterprise_wechat", description="企业微信")
+    MonitorAlert.objects.create(
+        policy_id=failed.id,
+        monitor_instance_id=instance.id,
+        monitor_instance_name=instance.name,
+        status="new",
+        level="warning",
+        notice_state="all_failed",
+        notice_logs=[{"channel_id": wecom.id, "channel_name": "企业微信", "success": False, "error": "invalid"}],
+    )
+
+    hops = {hop["key"]: hop for hop in chain_payload(instance, diagnose=True)["hops"]}
+
+    assert {policy.id for policy in covering_policies(instance)} == {failed.id, org_policy.id, rule_policy.id}
+    assert hops["scan"]["state"] == "warn"
+    assert "磁盘：失败" in hops["scan"]["summary"]
+    assert "组规则：被锁跳过，已连续跳过 2 轮" in hops["scan"]["summary"]
+    assert hops["notice"]["state"] == "warn"
+    assert hops["notice"]["evidence"]["alerts"][0]["notice_result"]["failed_channels"] == ["企业微信"]
+
+    MonitorAlert.objects.filter(monitor_instance_id=instance.id).delete()
+    quiet = {hop["key"]: hop for hop in chain_payload(instance, diagnose=True)["hops"]}
+    assert quiet["notice"]["state"] == "na"
+    assert quiet["notice"]["summary"] == "近 24 小时无告警"
+
+
+@pytest.mark.parametrize(
+    "states, expected",
+    [
+        (["disabled", "all_success"], ("pass", "通知全部成功")),
+        (["disabled", "disabled"], ("na", "未开通知")),
+        (["pending", "disabled"], ("warn", "有通知待发送或等待重试")),
+    ],
+)
+def test_notice_hop_ignores_disabled_alerts_and_never_reuses_pending(monkeypatch, states, expected):
+    from apps.monitor.services.chain_diagnose import _notice_hop
+
+    monitor_object = _object()
+    instance = _instance(monitor_object, "notice-mix")
+    for _ in states:
+        MonitorAlert.objects.create(policy_id=0, monitor_instance_id=instance.id, level="warning", status="new")
+    rolled = iter(states)
+    monkeypatch.setattr(
+        "apps.monitor.services.chain_diagnose.notice_result_for_alert",
+        lambda alert, include_channels: {"state": next(rolled)},
+    )
+
+    hop = _notice_hop(instance)
+
+    assert (hop["state"], hop["summary"]) == expected
+
+
+def test_chain_diagnose_rejects_another_teams_instance(monkeypatch):
+    monitor_object = _object()
+    instance = _instance(monitor_object, "secret")
+    MonitorInstanceOrganization.objects.create(monitor_instance=instance, organization=1)
+    monkeypatch.setattr(
+        monitor_instance_view,
+        "resolve_current_team_data_scope",
+        lambda request: CurrentTeamDataScope(2, frozenset({2}), False, "tester", "default", False),
+    )
+    monkeypatch.setattr(
+        monitor_instance_view,
+        "get_permission_rules",
+        lambda *args, **kwargs: {"team": [2], "instance": []},
+    )
+    request = type("Request", (), {})()
+    request.GET = {"instance_id": instance.id}
+    request.data = {"instance_id": instance.id}
+    request.user = type("User", (), {"is_superuser": False, "id": 2, "group_list": []})()
+    view = monitor_instance_view.MonitorInstanceViewSet()
+
+    with pytest.raises(ForbiddenException):
+        view.chain(request, str(monitor_object.id))
+    with pytest.raises(ForbiddenException):
+        view.chain_diagnose(request, str(monitor_object.id))
+
+
+def test_scan_instances_lists_blockers_for_a_group_rule(monkeypatch):
+    monitor_object = _object()
+    visible = _instance(monitor_object, "visible")
+    hidden = _instance(monitor_object, "hidden")
+    MonitorInstanceOrganization.objects.create(monitor_instance=visible, organization=1)
+    MonitorInstanceOrganization.objects.create(monitor_instance=hidden, organization=2)
+    policy = _policy(monitor_object, "组规则列表", {"type": "instance", "values": ["visible", hidden.id]}, last_scan_result="zero_hit")
+    group = PolicyGroup.objects.create(organization=1, monitor_object=monitor_object, name="组")
+    plugin = MonitorPlugin.objects.create(name="diag-rule-plugin")
+    PolicyGroupRule.objects.create(group=group, plugin=plugin, policy=policy, name="规则")
+    monkeypatch.setattr(
+        "apps.monitor.views.monitor_policy.resolve_current_team_data_scope",
+        lambda request: CurrentTeamDataScope(1, frozenset({1}), False, "tester", "default", False),
+    )
+    monkeypatch.setattr(
+        "apps.monitor.views.monitor_policy.get_permission_rules",
+        lambda *args, **kwargs: {"team": [1], "instance": []},
+    )
+    request = type("Request", (), {})()
+    request.user = type("User", (), {"is_superuser": False, "id": 1, "group_list": []})()
+    request.GET = {}
+    request.query_params = {}
+    request.COOKIES = {"current_team": "1", "include_children": "0"}
+    view = MonitorPolicyViewSet()
+    view.request = request
+    view.action = "scan_instances"
+    view.kwargs = {"pk": policy.id}
+
+    response = view.scan_instances(request, pk=policy.id)
+    payload = json.loads(response.content)["data"]
+
+    assert payload["total"] == 1
+    assert payload["results"][0]["instance_id"] == visible.id
+    assert payload["results"][0]["instance_name"] == "visible"
+    assert payload["results"][0]["blocker"]["code"] != "ok"
