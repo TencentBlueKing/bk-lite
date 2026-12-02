@@ -37,7 +37,7 @@ def collect_source_targets_for_alerts(alert_ids):
         try:
             parsed_id = int(event.external_id)
         except (TypeError, ValueError):
-            logger.debug(
+            logger.warning(
                 "skip non-integer source external_id event_id=%s push_source_id=%s",
                 event.event_id,
                 event.push_source_id,

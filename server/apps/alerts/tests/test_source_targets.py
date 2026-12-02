@@ -1,5 +1,6 @@
 """中心告警收集源域 ID：仅 lite-monitor / lite-log 的 CREATED 事件，去重后稳定顺序。"""
 
+import logging
 from datetime import timedelta
 
 import pytest
@@ -9,6 +10,7 @@ from apps.alerts.constants.constants import EventAction
 from apps.alerts.models.alert_source import AlertSource
 from apps.alerts.models.models import Alert, Event
 from apps.alerts.service.source_targets import collect_source_targets, collect_source_targets_for_alerts
+from apps.core.logger import alert_logger
 
 pytestmark = pytest.mark.django_db
 
@@ -90,3 +92,14 @@ def test_collect_source_targets_prometheus_only_is_empty(source):
     prom = _make_event(source, "e1", external_id="33", push_source_id="prometheus")
     alert.events.add(prom)
     assert collect_source_targets(alert) == {"monitor_ids": [], "log_ids": []}
+
+
+def test_collect_source_targets_warns_on_non_integer_external_id(source, caplog):
+    alert = Alert.objects.create(alert_id="A1", level="0", title="t", content="c", fingerprint="fp")
+    bad = _make_event(source, "e5", external_id="x", push_source_id="lite-monitor")
+    alert.events.add(bad)
+    with caplog.at_level(logging.WARNING, logger=alert_logger.name):
+        assert collect_source_targets(alert) == {"monitor_ids": [], "log_ids": []}
+    messages = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("e5" in m and "lite-monitor" in m for m in messages)
+    assert all("external_id=x" not in m for m in messages)
