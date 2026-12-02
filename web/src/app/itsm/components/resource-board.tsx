@@ -7,6 +7,7 @@ import { ItsmRowActions, ItsmListToolbar, ItsmCreateButton } from '@/app/itsm/co
 
 import { Input, message } from 'antd';
 import { ItsmModal as OperateModal } from '@/app/itsm/components/interaction-surfaces';
+import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { FieldRow } from './field-row';
 import CustomTable from '@/app/itsm/components/itsm-list-table';
 import { useCallback, useEffect, useState } from 'react';
@@ -131,10 +132,10 @@ export function ResourceBoard({ title, kind, fields, actions = [], createLabel =
               title: labelOf(field),
               dataIndex: field,
               key: field,
-              ellipsis: true,
               render: (value: unknown, item: Record<string, unknown>) => {
-                const text = value == null || value === '' ? '—' : typeof value === 'string' ? value : JSON.stringify(value);
-                return (field === 'name' || field === 'title') && actions.includes('edit') ? <ItsmListEntry onClick={() => startEdit(item)}>{text}</ItsmListEntry> : text;
+                const text = value == null || value === '' ? '--' : typeof value === 'string' ? value : JSON.stringify(value);
+                const body = <EllipsisWithTooltip className="w-full truncate" text={text} />;
+                return (field === 'name' || field === 'title') && actions.includes('edit') ? <ItsmListEntry onClick={() => startEdit(item)}>{body}</ItsmListEntry> : body;
               },
             })),
             ...(actions.length ? [{ fixed: 'right' as const, width: 200,

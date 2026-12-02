@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ItsmModal as OperateModal } from '@/app/itsm/components/interaction-surfaces';
 import CustomTable from '@/app/itsm/components/itsm-list-table';
 import { useItsmApi } from '../../api/useItsmApi';
+import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { FieldRow } from '../../components/field-row';
 import { useTranslation } from '@/utils/i18n';
 
@@ -80,7 +81,7 @@ export default function Page() {
           locale={{ emptyText: t('itsm.admin.emptyNotice') }}
           columns={[
             { title: t('itsm.admin.noticeTitle'), dataIndex: 'title', key: 'title', render: (value: string, item: NoticeItem) => <ItsmListEntry onClick={() => start(item)}>{value}</ItsmListEntry> },
-            { title: t('itsm.admin.content'), dataIndex: 'content', key: 'content', ellipsis: true },
+            { title: t('itsm.admin.content'), dataIndex: 'content', key: 'content', render: (value: string) => <EllipsisWithTooltip className="w-full truncate" text={value || '--'} /> },
             { title: t('itsm.admin.state'), key: 'enabled', render: (_value: unknown, item: NoticeItem) => (item.is_enabled ? t('itsm.admin.enable') : t('itsm.admin.disable')) },
             { fixed: 'right' as const, width: 200,
               title: t('itsm.ticket.action'),

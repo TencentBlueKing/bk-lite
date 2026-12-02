@@ -46,6 +46,7 @@ export default function Page() {
   const [color, setColor] = useState('#1677ff');
   const [description, setDescription] = useState('');
   const [target, setTarget] = useState<number>();
+  const [nameError, setNameError] = useState('');
 
   const load = useCallback(async () => {
     const [statusData, transitionData] = await Promise.all([
@@ -70,12 +71,13 @@ export default function Page() {
     setColor(item?.color || '#1677ff');
     setDescription(item?.description || '');
     setTarget(undefined);
+    setNameError('');
     setOpen(true);
   };
 
   const save = async () => {
     if (!name.trim()) {
-      message.warning(t('itsm.rule.needStatus'));
+      setNameError(t('itsm.rule.needStatus'));
       return;
     }
     if (editing) {
@@ -117,8 +119,8 @@ export default function Page() {
       </div>
       <OperateModal formValue={{name,key,color,description}} title={editing ? t('itsm.rule.editStatus') : t('itsm.rule.newStatus')} open={open} onCancel={() => setOpen(false)} onOk={save}>
         <div className="flex flex-col gap-6 text-sm">
-          <FieldRow label={t('itsm.rule.statusName')}>
-            <Input value={name} onChange={(event) => setName(event.target.value)} />
+          <FieldRow label={t('itsm.rule.statusName')} required error={nameError}>
+            <Input status={nameError ? 'error' : undefined} value={name} onChange={(event) => { setName(event.target.value); setNameError(''); }} />
           </FieldRow>
           <FieldRow label={t('itsm.rule.keyword')}>
             <Input value={key} disabled />
