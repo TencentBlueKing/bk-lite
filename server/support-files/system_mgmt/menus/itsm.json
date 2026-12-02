@@ -1,7 +1,7 @@
 {
   "client_id": "it_service_desk",
   "name": "IT ServiceDesk",
-  "url": "/itsm/portal",
+  "url": "/itsd/portal",
   "icon": "itsm",
   "tags": [
     "tag.itsm_portal",

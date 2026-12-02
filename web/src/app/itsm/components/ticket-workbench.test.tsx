@@ -230,7 +230,7 @@ it('快速提单按权限显示，打开后可筛选目录、搜索、收藏和�
   expect(drawer.getByText('快速提单')).toBeTruthy();
   await drawer.findByRole('link', { name: '电脑申请' });
   fireEvent.click(drawer.getByRole('button', { name: /办公服务/ }));
-  expect(drawer.getByRole('link', { name: '电脑申请' }).getAttribute('href')).toBe('/itsm/tickets/new?service_id=21&from=tickets');
+  expect(drawer.getByRole('link', { name: '电脑申请' }).getAttribute('href')).toBe('/itsd/tickets/new?service_id=21&from=tickets');
   expect(drawer.queryByRole('link', { name: '网络申请' })).toBeNull();
   fireEvent.change(drawer.getByRole('textbox', { name: '搜索服务' }), { target: { value: '网络申请' } });
   expect(drawer.getByRole('link', { name: '网络申请' })).toBeTruthy();
@@ -251,7 +251,7 @@ it('快速提单按权限显示，打开后可筛选目录、搜索、收藏和�
   fireEvent.change(search, { target: { value: '不存在' } });
   expect(drawer.queryByRole('link', { name: '网络申请' })).toBeNull();
   fireEvent.change(search, { target: { value: '接入审核' } });
-  expect(drawer.getByRole('link', { name: '网络申请' }).getAttribute('href')).toBe('/itsm/tickets/new?service_id=22&from=tickets');
+  expect(drawer.getByRole('link', { name: '网络申请' }).getAttribute('href')).toBe('/itsd/tickets/new?service_id=22&from=tickets');
 });
 
 it('快速提单弹窗不分页，分类中可展开全部服务并从搜索直接找到末尾服务', async () => {
@@ -280,7 +280,7 @@ it('快速提单弹窗不分页，分类中可展开全部服务并从搜索直�
   fireEvent.click(dialog.getByRole('button', { name: /收起/ }));
   expect(dialog.queryByRole('link', { name: '设备申请 15' })).toBeNull();
   fireEvent.change(dialog.getByRole('textbox', { name: '搜索服务' }), { target: { value: '设备申请 15' } });
-  expect(dialog.getByRole('link', { name: '设备申请 15' }).getAttribute('href')).toBe('/itsm/tickets/new?service_id=15&from=tickets');
+  expect(dialog.getByRole('link', { name: '设备申请 15' }).getAttribute('href')).toBe('/itsd/tickets/new?service_id=15&from=tickets');
 });
 
 it('快速提单的服务加载失败后可以重试，并遵循当前提单权限', async () => {

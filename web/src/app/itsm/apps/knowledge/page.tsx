@@ -300,7 +300,7 @@ export default function KnowledgePage() {
             <h3 className="text-sm font-medium">{t('itsm.knowledge.relatedTickets')}</h3>
             <ul className="m-0 flex list-none flex-col gap-1 p-0">
               {drawer.tickets.map(ticket => <li key={ticket.id}><Link className="break-words text-[var(--color-primary)]"
-                href={`/itsm/tickets/${ticket.id}`}>{ticket.title}（{ticket.sn}）</Link></li>)}
+                href={`/itsd/tickets/${ticket.id}`}>{ticket.title}（{ticket.sn}）</Link></li>)}
             </ul>
           </section>}
         </> : <>

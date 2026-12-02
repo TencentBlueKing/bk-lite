@@ -5,9 +5,9 @@ import { ItsmListEntry } from './list-entry';
 afterEach(cleanup);
 it('页面入口保留链接目标且不触发行选择', () => {
   const rowClick = vi.fn();
-  render(<div onClick={rowClick}><ItsmListEntry href="/itsm/form/designer/3">表单甲</ItsmListEntry></div>);
+  render(<div onClick={rowClick}><ItsmListEntry href="/itsd/form/designer/3">表单甲</ItsmListEntry></div>);
   const link = screen.getByRole('link', { name: '表单甲' });
-  expect(link.getAttribute('href')).toBe('/itsm/form/designer/3');
+  expect(link.getAttribute('href')).toBe('/itsd/form/designer/3');
   fireEvent.click(link, { ctrlKey: true });
   expect(rowClick).not.toHaveBeenCalled();
 });

@@ -63,6 +63,15 @@ const nextConfig = withBundleAnalyzer({
       },
     ];
   },
+  async redirects() {
+    return [
+      { source: '/itsm', destination: '/itsd', permanent: false },
+      { source: '/itsm/:path*', destination: '/itsd/:path*', permanent: false },
+    ];
+  },
+  async rewrites() {
+    return [{ source: '/itsd/:path*', destination: '/itsm/:path*' }];
+  },
   experimental: {
     externalDir: true,
     // 16.0.x 稳定版仅允许 Dev 缓存；ForBuild 需 canary / ≥16.3 才可显式开启

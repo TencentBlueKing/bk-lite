@@ -17,7 +17,7 @@ def test_itsm_menu_matches_design_roles():
     payload = json.loads(Path("support-files/system_mgmt/menus/itsm.json").read_text(encoding="utf-8"))
     assert payload["client_id"] == "it_service_desk"
     assert payload["name"] == "IT ServiceDesk"
-    assert payload["url"] == "/itsm/portal"
+    assert payload["url"] == "/itsd/portal"
     assert payload["description"] == "app.it_service_desk"
     permissions = _permission_names(payload)
     roles = {role["name"]: role for role in payload["roles"]}

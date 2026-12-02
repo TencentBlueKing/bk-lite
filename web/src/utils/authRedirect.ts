@@ -135,7 +135,7 @@ export function getLegacyThirdLoginCode(callbackUrl?: string, currentOrigin?: st
       return undefined;
     }
 
-    // Same-origin apps (e.g. ITSM at /itsm/?third_login_code=bklite) reuse this
+    // Same-origin apps (e.g. ITSM at /itsd/?third_login_code=bklite) reuse this
     // query name but are in-site returns, not the bklite.ai playground flow.
     if (isSameOriginUrl(callbackUrl, currentOrigin)) {
       return undefined;

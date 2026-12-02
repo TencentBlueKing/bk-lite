@@ -164,13 +164,13 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
     }
   };
 
-  if (!ready) return <DesignerLoadStatus error={error} retry={load} href="/itsm/workflow" label="返回流程列表" />;
+  if (!ready) return <DesignerLoadStatus error={error} retry={load} href="/itsd/workflow" label="返回流程列表" />;
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 overflow-hidden">
       <div className="sticky top-0 z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] px-4 py-2 shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
         <div className="flex items-center gap-3">
-          <ItsmBackButton href="/itsm/workflow" label="返回流程列表" />
+          <ItsmBackButton href="/itsd/workflow" label="返回流程列表" />
           <div className="h-4 w-px bg-[var(--color-border)]" />
           <div className="flex items-center gap-2.5">
             <EditableDesignerName name={name} label="流程名称" fallback={t('itsm.design.flowFallback')} disabled={busy}

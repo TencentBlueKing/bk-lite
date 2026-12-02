@@ -52,7 +52,7 @@ def _notify(record, ticket, kind, now):
                         source="itsm",
                         recipient_domain=ticket.domain,
                         content=f"SLA {title}\n{ticket.sn} · {ticket.title}（{target}时限）",
-                        target_url=f"/itsm/tickets/{ticket.id}",
+                        target_url=f"/itsd/tickets/{ticket.id}",
                         event_key=f"itsm-sla-{record.id}-{kind}-{offset // 20}",
                         recipient_usernames=recipients[offset : offset + 20],
                     )
