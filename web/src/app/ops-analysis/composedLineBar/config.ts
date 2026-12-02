@@ -337,3 +337,26 @@ export const parseComposedLineBarConfig = (
   });
   return saved.ok ? saved.valueConfig : null;
 };
+
+/** 标题栏上要画的标题链接。两路地址、打开方式和名称都相同的时候只留一个。 */
+export const readComposedTitleLinks = (value: unknown): WidgetInteractionLink[] => {
+  const parsed = parseComposedLineBarConfig(value);
+  if (!parsed) return [];
+  const links = parsed.sources.flatMap((source) => (
+    source.interaction?.kind === 'title' ? [source.interaction] : []
+  ));
+  if (
+    links.length === 2
+    && links[0].url === links[1].url
+    && links[0].openMode === links[1].openMode
+    && links[0].name === links[1].name
+  ) {
+    return [links[0]];
+  }
+  return parsed.sources.flatMap((source) => {
+    const link = source.interaction;
+    if (link?.kind !== 'title') return [];
+    const name = link.name.trim() || source.mergeTitle;
+    return [{ ...link, name }];
+  });
+};

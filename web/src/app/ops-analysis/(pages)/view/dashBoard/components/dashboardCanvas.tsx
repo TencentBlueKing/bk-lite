@@ -18,6 +18,10 @@ import type {
 
 import { useFilterTemplateText } from '@/app/ops-analysis/context/filterTemplate';
 import InteractionTitleIcon from '@/app/ops-analysis/components/interactionTitleIcon';
+import {
+  COMPOSED_LINE_BAR_CHART_TYPE,
+  readComposedTitleLinks,
+} from '@/app/ops-analysis/composedLineBar/config';
 import { useTranslation } from '@/utils/i18n';
 import type {
   DashboardLayoutItem,
@@ -264,7 +268,14 @@ const DashboardWidgetCard = React.memo(function DashboardWidgetCard({
                   onClick={exportCsv}
                 />
               )}
-              <InteractionTitleIcon config={item.valueConfig} />
+              {chartType === COMPOSED_LINE_BAR_CHART_TYPE
+                ? readComposedTitleLinks(item.valueConfig).map((link, index) => (
+                  <InteractionTitleIcon
+                    key={`${link.url}:${link.openMode}:${index}`}
+                    config={{ interaction: link }}
+                  />
+                ))
+                : <InteractionTitleIcon config={item.valueConfig} />}
               {menuItems.length > 0 && (
                 <div data-export-hidden="true" className="no-drag shrink-0">
                   <MoreActionsDropdown

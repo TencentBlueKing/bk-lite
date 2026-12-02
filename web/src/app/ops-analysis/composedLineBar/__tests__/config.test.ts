@@ -17,8 +17,9 @@ import * as lineBarFieldMapping from '@/app/ops-analysis/utils/lineBarFieldMappi
 import {
   COMPOSED_LINE_BAR_CHART_TYPE,
   parseComposedLineBarConfig,
+  readComposedTitleLinks,
   toComposedValueConfig,
-} from '@/app/ops-analysis/composedLineBar';
+} from '@/app/ops-analysis/composedLineBar/config';
 
 const lineSource = {
   chartType: 'line' as const,
@@ -330,5 +331,42 @@ describe('composed line/bar config', () => {
     });
     expect(submitted.error).toBe('composedLineBarInvalid');
     expect(submitted.config).toBeUndefined();
+  });
+
+  it('shows one title link when both sources share it, and both when they differ', () => {
+    const shared = {
+      kind: 'title' as const,
+      name: '详情',
+      url: 'https://example.com/detail',
+      openMode: 'sameTab' as const,
+    };
+    const same = toComposedValueConfig({
+      sources: [
+        { ...lineSource, interaction: shared },
+        { ...barSource, interaction: shared },
+      ],
+    });
+    expect(same.ok).toBe(true);
+    if (!same.ok) return;
+    expect(readComposedTitleLinks(same.valueConfig)).toEqual([shared]);
+
+    const other = {
+      kind: 'title' as const,
+      name: '',
+      url: 'https://example.com/other',
+      openMode: 'newTab' as const,
+    };
+    const different = toComposedValueConfig({
+      sources: [
+        { ...lineSource, interaction: shared },
+        { ...barSource, interaction: other },
+      ],
+    });
+    expect(different.ok).toBe(true);
+    if (!different.ok) return;
+    expect(readComposedTitleLinks(different.valueConfig)).toEqual([
+      shared,
+      { ...other, name: barSource.mergeTitle },
+    ]);
   });
 });

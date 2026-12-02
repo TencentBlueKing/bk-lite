@@ -136,9 +136,9 @@ describe('alignComposedCategories', () => {
     });
     expect(firstKept.kind).toBe('aligned');
     if (firstKept.kind !== 'aligned') return;
-    expect(firstKept.categories).toEqual(['a', 'b', 'c', 'd']);
-    expect(firstKept.initiator.values).toEqual([1, null, null, null]);
-    expect(firstKept.partner.values).toEqual([7, null, 8, 9]);
+    expect(firstKept.categories).toEqual(['a', 'c', 'd']);
+    expect(firstKept.initiator.values).toEqual([1, null, null]);
+    expect(firstKept.partner.values).toEqual([7, 8, 9]);
   });
 
   it('skips the bar limit when that source is a time axis', () => {

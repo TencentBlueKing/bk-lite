@@ -201,6 +201,28 @@ describe('composeLineBarOption', () => {
     expect(draw.kind).toBe('no-overlap');
     expect(draw.option).toBeUndefined();
   });
+
+  it('uses each source schema title for series and export names', () => {
+    const schemas = [
+      [
+        { key: 'cpu', title: '处理器', value_type: 'number' as const },
+        { key: 'mem', title: '内存', value_type: 'number' as const },
+      ],
+      [
+        { key: 'cpu', title: '处理器', value_type: 'number' as const },
+        { key: 'disk', title: '磁盘', value_type: 'number' as const },
+      ],
+    ] as const;
+    const draw = composeLineBarOption(input({ schemas: [schemas[0], schemas[1]] }));
+    expect(draw.kind).toBe('chart');
+    if (draw.kind !== 'chart' || !draw.option) return;
+    const drawn = draw.option.series.filter((series) => !isReferenceGuideSeriesId(series.id));
+    expect(drawn.map((series) => series.name)).toEqual(['处理器', '内存', '处理器 (流量)', '磁盘']);
+    expect(buildComposedLineBarCsv({
+      ...input({ schemas: [schemas[0], schemas[1]] }),
+      labels: { dimension: '分类', time: '时间' },
+    })?.headers).toEqual(['分类', '处理器', '内存', '处理器 (流量)', '磁盘']);
+  });
 });
 
 describe('buildComposedLineBarCsv', () => {

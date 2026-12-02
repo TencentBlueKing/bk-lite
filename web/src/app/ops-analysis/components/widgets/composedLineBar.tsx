@@ -16,6 +16,7 @@ import { randomColorForLegend } from '@/app/ops-analysis/utils/randomColorForCha
 import {
   composeLineBarOption,
   isComposedLineBarRuntimeData,
+  type ComposeLineBarOptionInput,
 } from '@/app/ops-analysis/composedLineBar/option';
 import {
   estimateComposedPlotWidth,
@@ -38,6 +39,7 @@ interface ComposedLineBarProps {
   rawData?: unknown;
   loading?: boolean;
   config?: ValueConfig;
+  sourceSchemas?: ComposeLineBarOptionInput['schemas'];
   screenRenderContext?: ScreenRenderContext;
   onReady?: (ready?: boolean) => void;
 }
@@ -46,6 +48,7 @@ const ComposedLineBar: React.FC<ComposedLineBarProps> = ({
   rawData,
   loading = false,
   config,
+  sourceSchemas,
   screenRenderContext,
   onReady,
 }) => {
@@ -87,6 +90,7 @@ const ComposedLineBar: React.FC<ComposedLineBarProps> = ({
     return composeLineBarOption({
       config: parsed,
       payloads: runtime.payloads,
+      schemas: sourceSchemas,
       palette,
       singleSeriesName: t('topology.treeValueTitle'),
       otherName: t('dashboard.chartOther'),
@@ -117,6 +121,7 @@ const ComposedLineBar: React.FC<ComposedLineBarProps> = ({
     palette,
     parsed,
     plotWidth,
+    sourceSchemas,
     runtime,
     screenRenderContext,
     t,

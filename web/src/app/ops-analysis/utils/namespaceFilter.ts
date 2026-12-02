@@ -1,5 +1,6 @@
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import type { LayoutItem } from '@/app/ops-analysis/types/dashBoard';
+import { readWidgetQuerySources } from '@/app/ops-analysis/composedLineBar/querySources';
 
 export interface NamespaceOption {
   label: string;
@@ -30,12 +31,14 @@ export const collectNamespaceIdsFromLayout = (
   const namespaceIds = new Set<number>();
 
   layout.forEach((item) => {
-    const dsId = item.valueConfig?.dataSource;
-    const normalizedId = typeof dsId === 'string' ? parseInt(dsId, 10) : dsId;
-    const ds = dataSources.find((d) => d.id === normalizedId);
-    if (ds?.namespaces) {
-      ds.namespaces.forEach((id) => namespaceIds.add(id));
-    }
+    readWidgetQuerySources(item.valueConfig).forEach((source) => {
+      const dsId = source.dataSource;
+      const normalizedId = typeof dsId === 'string' ? parseInt(dsId, 10) : dsId;
+      const ds = dataSources.find((d) => d.id === normalizedId);
+      if (ds?.namespaces) {
+        ds.namespaces.forEach((id) => namespaceIds.add(id));
+      }
+    });
   });
 
   return namespaceIds;

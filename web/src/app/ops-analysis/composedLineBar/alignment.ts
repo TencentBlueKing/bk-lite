@@ -70,6 +70,37 @@ const hasOverlap = (left: readonly string[], right: readonly string[]): boolean 
   return right.some((label) => names.has(label));
 };
 
+/**
+ * null 表示这一路的类目都留在轴上。
+ * 有条数限制的柱状图只贡献名额内的类目；名额外、且只属于这一路的类目稍后丢掉。
+ */
+const keptLabels = (
+  chart: LineBarChartData,
+  role: 'line' | 'bar',
+  display: ChartDisplay | undefined,
+): Set<string> | null => {
+  const kept = keptCategoryIndexes(chart, role, display);
+  if (!kept) return null;
+  const labels = new Set<string>();
+  chart.categories.forEach((label, index) => {
+    if (kept.has(index)) labels.add(label);
+  });
+  return labels;
+};
+
+const staysOnAxis = (
+  label: string,
+  onInitiator: boolean,
+  onPartner: boolean,
+  initiatorKept: Set<string> | null,
+  partnerKept: Set<string> | null,
+): boolean => {
+  if (onInitiator && onPartner) return true;
+  if (onInitiator) return initiatorKept === null || initiatorKept.has(label);
+  if (onPartner) return partnerKept === null || partnerKept.has(label);
+  return false;
+};
+
 const orderCategories = (initiator: readonly string[], partner: readonly string[]): string[] => {
   const initiatorLabels = uniqueLabels(initiator);
   const partnerLabels = uniqueLabels(partner);
@@ -174,7 +205,21 @@ export const alignComposedCategories = (
   if (!hasOverlap(initiatorLabels, partnerLabels)) {
     return { kind: 'no-overlap' };
   }
-  const categories = orderCategories(initiatorLabels, partnerLabels);
+  const initiatorKept = keptLabels(
+    input.initiator.data,
+    input.initiator.role,
+    input.initiator.display,
+  );
+  const partnerKept = keptLabels(
+    input.partner.data,
+    input.partner.role,
+    input.partner.display,
+  );
+  const initiatorHas = new Set(initiatorLabels);
+  const partnerHas = new Set(partnerLabels);
+  const categories = orderCategories(initiatorLabels, partnerLabels).filter((label) => (
+    staysOnAxis(label, initiatorHas.has(label), partnerHas.has(label), initiatorKept, partnerKept)
+  ));
   return {
     kind: 'aligned',
     categories,
