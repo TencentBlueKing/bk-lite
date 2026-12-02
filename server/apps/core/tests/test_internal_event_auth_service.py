@@ -202,3 +202,67 @@ def test_workflow_can_sign_notification_dispatch(monkeypatch):
         caller,
         now=1_700_000_000,
     )
+
+
+def test_sign_internal_event_accepts_lite_alerts(monkeypatch):
+    from apps.core.utils.internal_event_auth import (
+        build_internal_event_payload,
+        sign_internal_event,
+        verify_internal_event,
+    )
+
+    monkeypatch.setenv("ALERTS_INTERNAL_EVENT_AUTH_LITE_ALERTS_KEY", "k")
+    payload = build_internal_event_payload(
+        "monitor.query_active_alerts_from_alert_center",
+        {"alert_ids": [1, 2], "noise": "ignored"},
+    )
+    auth = sign_internal_event(
+        "monitor.query_active_alerts_from_alert_center",
+        payload,
+        caller="lite-alerts",
+    )
+    assert auth["caller"] == "lite-alerts"
+    assert verify_internal_event(
+        "monitor.query_active_alerts_from_alert_center",
+        payload,
+        auth,
+        caller="lite-alerts",
+    )
+
+
+@pytest.mark.parametrize(
+    "scope, values, expected",
+    [
+        (
+            "monitor.query_active_alerts_from_alert_center",
+            {"alert_ids": [1, 2], "noise": "ignored"},
+            {"alert_ids": [1, 2]},
+        ),
+        (
+            "monitor.close_alerts_from_alert_center",
+            {"alert_ids": [1], "operator": "admin", "reason": "closed", "noise": "ignored"},
+            {"alert_ids": [1], "operator": "admin", "reason": "closed"},
+        ),
+        (
+            "log.query_active_alerts_from_alert_center",
+            {"alert_ids": [3, 4], "noise": "ignored"},
+            {"alert_ids": [3, 4]},
+        ),
+        (
+            "log.close_alerts_from_alert_center",
+            {"alert_ids": [5], "operator": "ops", "reason": "ack", "noise": "ignored"},
+            {"alert_ids": [5], "operator": "ops", "reason": "ack"},
+        ),
+    ],
+)
+def test_build_internal_event_payload_for_alert_center_scopes(scope, values, expected):
+    from apps.core.utils.internal_event_auth import build_internal_event_payload
+
+    assert build_internal_event_payload(scope, values) == expected
+
+
+def test_sign_internal_event_rejects_unknown_caller():
+    from apps.core.utils.internal_event_auth import sign_internal_event
+
+    with pytest.raises(ValueError, match="caller is not trusted"):
+        sign_internal_event("alerts.receive_alert_events", {}, caller="not-a-caller")
