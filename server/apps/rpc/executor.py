@@ -1,10 +1,20 @@
 from apps.rpc.base import RpcClient
 
 RPC_TIMEOUT_GRACE_SECONDS = 1
+# 本地执行的 NATS 等待要比子进程 execute_timeout 多留一段，避免 telegraf 还在跑时 RPC 先超时。
+# 只加在 execute_local 上，其它已经使用 _resolve_rpc_timeout 的路径仍保持 1 秒。
+EXECUTE_LOCAL_RPC_TIMEOUT_GRACE_SECONDS = 8
 
 
-def _resolve_rpc_timeout(timeout):
-    return timeout + RPC_TIMEOUT_GRACE_SECONDS
+def _resolve_rpc_timeout(timeout, grace=None):
+    extra = RPC_TIMEOUT_GRACE_SECONDS if grace is None else grace
+    try:
+        base = int(timeout)
+    except (TypeError, ValueError):
+        base = 0
+    if base < 0:
+        base = 0
+    return base + extra
 
 
 class ExecutorRpcClient(RpcClient):
@@ -50,7 +60,11 @@ class Executor(object):
             request_data["shell"] = shell
         if env:
             request_data["env"] = env
-        return_data = self.local_client.run(self.instance_id, request_data, _timeout=timeout)
+        return_data = self.local_client.run(
+            self.instance_id,
+            request_data,
+            _timeout=_resolve_rpc_timeout(timeout, EXECUTE_LOCAL_RPC_TIMEOUT_GRACE_SECONDS),
+        )
         return return_data
 
     def execute_local_stream(self, command, timeout=60, shell=None, execution_id=None, stream_log_topic=None, env=None, bat_args=None):
