@@ -9,7 +9,7 @@ import {
   presentBar,
   readChartDisplay,
 } from '@/app/ops-analysis/utils/chartDisplay';
-import { withChartLinkPoints } from '@/app/ops-analysis/utils/interactionLink';
+import { buildLineBarSeries } from '@/app/ops-analysis/utils/lineBarSeries';
 import {
   resolveDataLinkTooltipTheme,
   shouldShowDataLinkHint,
@@ -300,65 +300,26 @@ const BarChart: React.FC<BarChartProps> = ({
       },
     };
 
-    // 根据数据类型设置 series
-    if (chartData && chartData.series) {
-      built.series = chartData.series.map((item: any) => ({
-        name: item.name,
-        type: 'bar',
-        data: withChartLinkPoints(item.data, item.points),
-        barMaxWidth: scaleScreenMetric(40, screenRenderContext),
-        itemStyle: {
-          borderRadius: usesScreenChartTheme
-            ? [
-              scaleScreenMetric(4, screenRenderContext),
-              scaleScreenMetric(4, screenRenderContext),
-              0,
-              0,
-            ]
-            : [2, 2, 0, 0],
-          shadowBlur: usesScreenChartTheme
-            ? scaleScreenMetric(chartTheme.barShadowBlur, screenRenderContext)
-            : 0,
-          shadowColor: usesScreenChartTheme
-            ? chartTheme.barShadowColor
-            : 'transparent',
-        },
-        emphasis: {
-          focus: 'series',
-        },
-      }));
-    } else {
-      built.series = [
-        {
-          name: t('topology.treeValueTitle'),
-          type: 'bar',
-          data: withChartLinkPoints(
-            chartData && chartData.values ? chartData.values : [],
-            chartData?.points,
-          ),
-          barMaxWidth: scaleScreenMetric(40, screenRenderContext),
-          itemStyle: {
-            borderRadius: usesScreenChartTheme
-              ? [
-                scaleScreenMetric(4, screenRenderContext),
-                scaleScreenMetric(4, screenRenderContext),
-                0,
-                0,
-              ]
-              : [2, 2, 0, 0],
-            shadowBlur: usesScreenChartTheme
-              ? scaleScreenMetric(chartTheme.barShadowBlur, screenRenderContext)
-              : 0,
-            shadowColor: usesScreenChartTheme
-              ? chartTheme.barShadowColor
-              : 'transparent',
-          },
-          emphasis: {
-            focus: 'series',
-          },
-        },
-      ];
-    }
+    built.series = buildLineBarSeries({
+      data: chartData?.series
+        ? chartData
+        : { ...chartData, values: chartData?.values ?? [] },
+      role: 'bar',
+      palette: chartColors,
+      singleSeriesName: t('topology.treeValueTitle'),
+      style: {
+        scale: (px: number) => scaleScreenMetric(px, screenRenderContext),
+        scaleFloat: (px: number) => scaleScreenMetricFloat(px, screenRenderContext),
+        usesScreenChartTheme,
+        lineWidth: chartTheme.lineWidth,
+        lineOpacity: chartTheme.lineOpacity,
+        lineShadowBlur: chartTheme.lineShadowBlur,
+        lineShadowColor: chartTheme.lineShadowColor,
+        panelBg: chartTheme.panelBg,
+        barShadowBlur: chartTheme.barShadowBlur,
+        barShadowColor: chartTheme.barShadowColor,
+      },
+    });
 
     applyBarLineGuides(built, {
       chart: 'bar',

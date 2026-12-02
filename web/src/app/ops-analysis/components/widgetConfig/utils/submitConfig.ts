@@ -40,6 +40,7 @@ import {
   type Application3DWallConfig,
 } from '@/app/ops-analysis/utils/application3DWallConfig';
 import { applyChartDisplay } from '@/app/ops-analysis/utils/chartDisplay';
+import { toComposedValueConfig } from '@/app/ops-analysis/composedLineBar/config';
 import { persistLineBarFormFields } from '@/app/ops-analysis/utils/lineBarFieldMapping';
 import {
   persistSingleValueStyle,
@@ -127,6 +128,7 @@ export interface WidgetConfigFormValues {
     openMode: 'sameTab' | 'newTab';
   };
   appearance?: ValueConfig['appearance'];
+  sources?: Array<Record<string, unknown>>;
 }
 
 type SubmitDisplayColumn = TableColumnConfigItem & {
@@ -155,7 +157,8 @@ export type WidgetSubmitError =
   | 'relatedTopologyModelIdRequired'
   | 'applicationTopologyInstUuidRequired'
   | 'applicationTopologyModelIdRequired'
-  | 'applicationTopologyModelUnsupported';
+  | 'applicationTopologyModelUnsupported'
+  | 'composedLineBarInvalid';
 
 export interface BuildWidgetSubmitConfigInput {
   values: WidgetConfigFormValues;
@@ -531,6 +534,11 @@ export const omitForeignChartTypeFields = <T extends object>(
       delete next.valueMappings;
     }
   }
+  // 折线/柱状保存按字段合并，未列出的键会留下来。切回单图时删掉合成图的一对来源。
+  if (chartType === 'line' || chartType === 'bar') {
+    delete next.sources;
+    delete next.seriesVisibility;
+  }
   return stripUnsetOptionalNumericDisplayFields(next);
 };
 
@@ -847,6 +855,26 @@ export const buildWidgetSubmitConfig = ({
 
   if (VALUE_FORMAT_CHART_TYPES.has(chartType)) {
     applyValueFormatFields(result, values);
+  }
+
+  if (chartType === 'composedLineBar') {
+    const saved = toComposedValueConfig({
+      interaction: values.interaction,
+      sources: values.sources,
+    });
+    if (!saved.ok) {
+      return { error: 'composedLineBarInvalid' };
+    }
+    result.chartType = saved.valueConfig.chartType;
+    result.sources = saved.valueConfig.sources;
+    delete (result as WidgetConfig & { seriesVisibility?: unknown }).seriesVisibility;
+    if (saved.valueConfig.interaction) {
+      result.interaction = saved.valueConfig.interaction;
+    } else {
+      delete result.interaction;
+    }
+    delete result.dataSource;
+    delete result.dataSourceParams;
   }
 
   if (chartType === 'line' || chartType === 'bar') {
