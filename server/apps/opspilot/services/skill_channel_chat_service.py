@@ -40,11 +40,10 @@ from apps.opspilot.services.ppt_master_runtime import remove_conversation_worksp
 from apps.opspilot.services.skill_channel_aibot import append_short_connection_file_links
 from apps.opspilot.services.skill_channel_service import channel_allows_team, resolve_ops_pilot_guest_id
 from apps.opspilot.services.skill_channel_tool_organization import (
-    TOOL_ACTOR_KEY,
     OrganizationChoiceRequired,
     append_binding_notice,
+    attach_server_tool_actor,
     begin_im_turn,
-    tool_actor_stamp,
 )
 from apps.opspilot.services.skill_memory_service import (
     annotate_pending_memory_rounds,
@@ -193,6 +192,20 @@ def saas_external_user_id(user) -> str:
     if owner.domain:
         return f"{owner.username}@{owner.domain}"
     return owner.username or ""
+
+
+def owned_conversation(channel, external_user_id: str, conversation_id: int | None) -> SkillConversation | None:
+    """重跑只读同一渠道、同一外部用户的会话。"""
+    if type(conversation_id) is not int or conversation_id <= 0:
+        return None
+    channel_id = getattr(channel, "id", None)
+    if not channel_id:
+        return None
+    return SkillConversation.objects.filter(
+        pk=conversation_id,
+        channel_id=channel_id,
+        external_user_id=external_user_id or "",
+    ).first()
 
 
 def get_or_create_conversation(channel: SkillChannel, external_user_id: str, session_id: str | None = None) -> SkillConversation:
@@ -1544,7 +1557,7 @@ def execute_skill_channel_im_sync(
     history = None
     target = conversation
     if decision.action == "replay":
-        found = SkillConversation.objects.filter(pk=decision.replay_conversation_id).first()
+        found = owned_conversation(channel, external_user_id, decision.replay_conversation_id)
         if found is not None:
             target = found
         prompt, history = history_before_last_user_message(target, skill.conversation_window_size or 10)
@@ -1566,9 +1579,7 @@ def execute_skill_channel_im_sync(
     params["chat_history"] = history
     params["skill_session_id"] = target.session_id
     if actor is not None:
-        stamp = tool_actor_stamp(channel.id, actor.id, target.id)
-        if stamp is not None:
-            params[TOOL_ACTOR_KEY] = stamp
+        attach_server_tool_actor(params, channel_id=channel.id, user_id=actor.id, conversation_id=target.id)
     from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY, issue_attachment_grant
 
     params[ATTACHMENT_GRANT_KEY] = issue_attachment_grant(owner_key=external_user_id, team_id="", conversation=target)

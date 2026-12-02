@@ -6,17 +6,15 @@ import asyncio
 import uuid
 
 from apps.core.logger import opspilot_logger as logger
-from apps.opspilot.models import SkillConversation
 from apps.opspilot.models.bot_mgmt import WorkflowAttachmentAsset
 from apps.opspilot.services import skill_channel_chat_service
 from apps.opspilot.services.skill_channel_aibot_long_connection import AnswerRequest, visible_answer_delta
 from apps.opspilot.services.skill_channel_aibot_long_connection_media import attachment_from_tool_result, generated_file_from_agui_event
 from apps.opspilot.services.skill_channel_tool_organization import (
-    TOOL_ACTOR_KEY,
     OrganizationChoiceRequired,
     append_binding_notice,
+    attach_server_tool_actor,
     begin_im_turn,
-    tool_actor_stamp,
 )
 from apps.opspilot.services.workflow_attachment_service import resolve_signed_attachment_token
 
@@ -125,7 +123,7 @@ def _resume_turn(channel, actor, request, conversation, skill):
     history = None
     target = conversation
     if decision.action == "replay":
-        found = SkillConversation.objects.filter(pk=decision.replay_conversation_id).first()
+        found = skill_channel_chat_service.owned_conversation(channel, request.external_user_id or "", decision.replay_conversation_id)
         if found is not None:
             target = found
         prompt, history = skill_channel_chat_service.history_before_last_user_message(target, skill.conversation_window_size or 10)
@@ -222,9 +220,7 @@ def _run(request: AnswerRequest) -> None:
     params["chat_history"] = history
     params["skill_session_id"] = target.session_id
     if actor is not None and getattr(target, "id", None):
-        stamp = tool_actor_stamp(channel.id, actor.id, target.id)
-        if stamp is not None:
-            params[TOOL_ACTOR_KEY] = stamp
+        attach_server_tool_actor(params, channel_id=channel.id, user_id=actor.id, conversation_id=target.id)
     params["show_think"] = False
     final_stats = {
         "content": [],

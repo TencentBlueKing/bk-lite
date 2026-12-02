@@ -181,22 +181,21 @@ def _scene(channel_type, groups, *, linked=True, sender=SENDER, provider="feishu
     return SimpleNamespace(channel=channel, user=user, sender=sender)
 
 
-def _ask(scene, text, probe):
+def _ask(scene, text, probe, session_id=SESSION):
     with executing(probe):
         return execute_skill_channel_im_sync(
             channel=scene.channel,
             user_message=text,
             external_user_id=scene.sender,
-            session_id=SESSION,
+            session_id=session_id,
         )
 
 
-def _user_lines(channel):
-    return list(
-        SkillConversationMessage.objects.filter(conversation__channel=channel, role=SkillConversationMessage.ROLE_USER)
-        .order_by("id")
-        .values_list("content", flat=True)
-    )
+def _user_lines(channel, external_user_id=None):
+    query = SkillConversationMessage.objects.filter(conversation__channel=channel, role=SkillConversationMessage.ROLE_USER)
+    if external_user_id is not None:
+        query = query.filter(conversation__external_user_id=external_user_id)
+    return list(query.order_by("id").values_list("content", flat=True))
 
 
 def _binding(channel, user):
@@ -906,12 +905,13 @@ def test_feishu_matches_switch_and_cancel_with_a_space_after_the_slash():
     assert probe.model == 0
     assert _user_lines(single.channel) == []
 
-    first_leaf, first_path = _leaf(suffix, "分部", "二线")
-    second_leaf, second_path = _leaf(suffix, "总部", "一线")
+    many_suffix = uuid.uuid4().hex[:6]
+    first_leaf, first_path = _leaf(many_suffix, "分部", "二线")
+    second_leaf, second_path = _leaf(many_suffix, "总部", "一线")
     many = _scene(SkillChannelChoices.FEISHU, [first_leaf, second_leaf])
     waiting = Probe()
-    _ask(many, "查告警", waiting)
-    assert _ask(many, "/\u3000取消", waiting) == "已取消"
+    _ask(many, "查告警", waiting, session_id="desk-many")
+    assert _ask(many, "/\u3000取消", waiting, session_id="desk-many") == "已取消"
     assert _user_lines(many.channel) == ["查告警"]
 
     lane_scene = _scene(SkillChannelChoices.FEISHU, [only])
@@ -953,7 +953,8 @@ def test_resume_ignores_another_sender_and_another_channel():
     assert probe.prompts[-1] == "查告警"
     assert "别人的告警" not in probe.prompts
     assert resumed == f"{MODEL_TEXT}\n{_notice(paths[0])}"
-    assert _user_lines(scene.channel) == ["查告警"]
+    assert _user_lines(scene.channel, scene.sender) == ["查告警"]
+    assert _user_lines(scene.channel, "other-sender") == ["别人的告警"]
     assert _binding(scene.channel, scene.user).team_id == ordered[0][1]
 
     long_scene = _scene(SkillChannelChoices.ENTERPRISE_WECHAT_AIBOT, [first_leaf, second_leaf], sender=WECOM_USER, provider="wecom")
