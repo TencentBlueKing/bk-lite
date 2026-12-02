@@ -1,7 +1,7 @@
 'use client';
 
 import { ItsmListEntry } from '@/app/itsm/components/list-entry';
-import { showItsmError, ItsmInputError } from '@/app/itsm/components/error-feedback';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 
 import { ItsmRowActions, ItsmListToolbar, ItsmCreateButton } from '@/app/itsm/components/list-controls';
 
@@ -68,6 +68,7 @@ export default function Page() {
   const [workflowId, setWorkflowId] = useState<number>();
   const [notify, setNotify] = useState(false);
   const [formData, setFormData] = useState('{}');
+  const [fieldErrors, setFieldErrors] = useState<{ workflow?: string; form?: string }>({});
   const [history, setHistory] = useState<ScheduleHistoryTarget>();
   const [permissions, setPermissions] = useState({ can_add: false, can_edit: false, can_delete: false });
 
@@ -95,6 +96,7 @@ export default function Page() {
     setWorkflowId(config?.workflow_id);
     setNotify(Boolean(config?.notify));
     setFormData(JSON.stringify(config?.form_data || {}, null, 2));
+    setFieldErrors({});
     setOpen(true);
   };
 
@@ -110,19 +112,19 @@ export default function Page() {
   }, [open, task, api.listTicketWorkflows]);
 
   const save = async () => {
-    if (task === 'create_ticket' && !workflowId) {
-      message.warning(t('itsm.rule.needWorkflow'));
-      return;
-    }
+    const errors: { workflow?: string; form?: string } = {};
     let values = {};
     if (task === 'create_ticket') {
+      if (!workflowId) errors.workflow = t('itsm.rule.needWorkflow');
       try {
         values = JSON.parse(formData);
-        if (!values || Array.isArray(values) || typeof values !== 'object') throw new Error();
+        if (!values || Array.isArray(values) || typeof values !== 'object') errors.form = '表单参数需填写为 JSON 对象';
       } catch {
-        throw new ItsmInputError('表单参数需填写为 JSON 对象');
+        errors.form = '表单参数需填写为 JSON 对象';
       }
     }
+    setFieldErrors(errors);
+    if (errors.workflow || errors.form) return;
     const body = {
       name,
       cron: mode === 'cron' ? cron : '',
@@ -139,13 +141,13 @@ export default function Page() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
+      <div className="flex min-h-0 flex-1 flex-col">
         <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: '搜索任务名称' }} actions={<>
           <Button onClick={() => setHistory({})}>执行记录</Button>
           {permissions.can_add && <ItsmCreateButton onClick={() => start()} />}
         </>} />
-        <CustomTable queryKey={keyword}
+        <CustomTable fill queryKey={keyword}
           rowKey="id"
           dataSource={items.filter(item => `${item.name}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
           locale={{ emptyText: t('itsm.rule.emptySchedule') }}
@@ -166,7 +168,7 @@ export default function Page() {
                 }} />
               ),
             },
-            { fixed: 'right' as const, width: 120,
+            { fixed: 'right' as const, width: 240,
               title: t('itsm.ticket.action'),
               key: 'actions',
               render: (_value: unknown, item: ScheduleItem) => <ItsmRowActions items={[
@@ -180,7 +182,7 @@ export default function Page() {
       </div>
       {history && <ScheduleRunHistory target={history} onClose={() => { setHistory(undefined); void load().catch(() => undefined); }} />}
       <OperateModal formValue={{name,mode,cron,onceAt,task,workflowId,notify,formData}} title={editing ? t('itsm.rule.editSchedule') : t('itsm.rule.newSchedule')} open={open} onCancel={() => setOpen(false)} onOk={save}>
-        <div className="flex flex-col gap-3 text-sm">
+        <div className="flex flex-col gap-6 text-sm">
           <FieldRow label={t('itsm.portal.name')}>
             <Input aria-label="任务名称" maxLength={128} value={name} onChange={(event) => setName(event.target.value)} />
           </FieldRow>
@@ -203,12 +205,12 @@ export default function Page() {
             <Select className="w-full" value={task} options={[{ value: 'create_ticket', label: t('itsm.rule.createTicket') }, { value: 'remind', label: t('itsm.rule.remind') }]} onChange={setTask} />
           </FieldRow>
           {task === 'create_ticket' && <>
-            <FieldRow label={t('itsm.ticket.flow')}>
-              <Select aria-label="目标流程" showSearch optionFilterProp="label" className="w-full" placeholder={t('itsm.rule.pickWorkflow')} value={workflowId} options={workflows.map((item) => ({ value: item.id, label: item.name }))} onChange={setWorkflowId} />
+            <FieldRow label={t('itsm.ticket.flow')} required error={fieldErrors.workflow}>
+              <Select aria-label="目标流程" status={fieldErrors.workflow ? 'error' : undefined} showSearch optionFilterProp="label" className="w-full" placeholder={t('itsm.rule.pickWorkflow')} value={workflowId} options={workflows.map((item) => ({ value: item.id, label: item.name }))} onChange={value => { setFieldErrors(current => ({ ...current, workflow: undefined })); setWorkflowId(value); }} />
             </FieldRow>
-            <FieldRow label="提单参数" align="start">
+            <FieldRow label="提单参数" required align="start" error={fieldErrors.form}>
               <div className="flex flex-col gap-2">
-                <Input.TextArea aria-label="提单参数" rows={4} value={formData} onChange={event => setFormData(event.target.value)} />
+                <Input.TextArea aria-label="提单参数" status={fieldErrors.form ? 'error' : undefined} rows={4} value={formData} onChange={event => { setFieldErrors(current => ({ ...current, form: undefined })); setFormData(event.target.value); }} />
                 <span className="text-xs text-[var(--color-text-3)]">使用字段标识填写 JSON，例如 {'{"title":"例行巡检","priority":"normal"}'}。需填写目标流程的必填字段，未填写标题时使用任务名称。</span>
               </div>
             </FieldRow>

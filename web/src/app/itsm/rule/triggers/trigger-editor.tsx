@@ -82,6 +82,7 @@ export function TriggerEditor({ item, getOptions, onCancel, onSave }: TriggerEdi
   const { t } = useTranslation();
   const readOnly = !onSave;
   const [draft, setDraft] = useState(() => readTriggerDraft(item));
+  const [nameError, setNameError] = useState('');
   const [choices, setChoices] = useState<TriggerOptions | null>(null);
   const [choicesError, setChoicesError] = useState(false);
   const [loadingChoices, setLoadingChoices] = useState(true);
@@ -110,6 +111,11 @@ export function TriggerEditor({ item, getOptions, onCancel, onSave }: TriggerEdi
   const patch = (changes: Partial<TriggerDraft>) => setDraft(current => ({ ...current, ...changes }));
 
   const save = async () => {
+    if (!draft.name.trim()) {
+      setNameError(t('itsm.rule.triggerNameRequired'));
+      return;
+    }
+    setNameError('');
     const payload = (() => {
       try {
         return buildTriggerPayload(draft);
@@ -128,9 +134,13 @@ export function TriggerEditor({ item, getOptions, onCancel, onSave }: TriggerEdi
     <div className="space-y-5">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="min-w-0 space-y-1">
-          <span className="text-sm font-medium">{t('itsm.portal.name')}</span>
-          <Input aria-label={t('itsm.portal.name')} value={draft.name} maxLength={128}
-            onChange={event => patch({ name: event.target.value })} />
+          <span className="text-sm font-medium">
+            <span className="mr-1 text-[var(--color-fail)]" aria-hidden="true">*</span>
+            {t('itsm.portal.name')}
+          </span>
+          <Input aria-label={t('itsm.portal.name')} status={nameError ? 'error' : undefined} value={draft.name} maxLength={128}
+            onChange={event => { setNameError(''); patch({ name: event.target.value }); }} />
+          {nameError && <p role="alert" className="m-0 text-xs leading-5 text-[var(--color-fail)]">{nameError}</p>}
         </div>
         <div className="min-w-0 space-y-1">
           <span className="text-sm font-medium">{t('itsm.rule.event')}</span>

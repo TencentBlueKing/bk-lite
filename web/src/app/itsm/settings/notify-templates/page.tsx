@@ -91,10 +91,10 @@ export default function NotifyTemplatesPage() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
+      <div className="flex min-h-0 flex-1 flex-col">
         <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: '搜索名称或标识' }} actions={canEdit && <ItsmCreateButton onClick={() => start()} />} />
-        <CustomTable queryKey={keyword}
+        <CustomTable fill queryKey={keyword}
           rowKey="id"
           dataSource={items.filter(item => `${item.event} ${item.title_tpl}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
           locale={{ emptyText: t('itsm.admin.emptyNotify') }}
@@ -102,7 +102,7 @@ export default function NotifyTemplatesPage() {
             { title: t('itsm.admin.event'), dataIndex: 'event', key: 'event', render: (value: string) => <Tag>{value}</Tag> },
             { title: '通知渠道', dataIndex: 'channel_type', key: 'channel_type', render: (value: string) => channels.find(item => item.value === value)?.label || value },
             { title: t('itsm.admin.noticeTitle'), dataIndex: 'title_tpl', key: 'title_tpl', render: (value: string, item: TemplateItem) => canEdit ? <ItsmListEntry onClick={() => start(item)}>{value}</ItsmListEntry> : value },
-            ...(canEdit ? [{ fixed: 'right' as const, width: 120,
+            ...(canEdit ? [{ fixed: 'right' as const, width: 160,
               title: t('itsm.ticket.action'),
               key: 'actions',
               render: (_value: unknown, item: TemplateItem) => <ItsmRowActions items={[{key: 'action-0', label: t('itsm.common.edit'), kind: 'edit' as const, onClick: () => start(item)},
@@ -112,7 +112,7 @@ export default function NotifyTemplatesPage() {
         />
       </div>
       <OperateModal formValue={{event,channel,title,content}} title={editing ? t('itsm.admin.editNotify') : t('itsm.admin.newNotify')} open={open} onCancel={() => setOpen(false)} confirmLoading={saving} onOk={save}>
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-6">
           <FieldRow label={t('itsm.admin.event')}>
             <Input aria-label="事件标识" disabled={editing?.is_builtin} placeholder={t('itsm.admin.eventKey')} value={event} onChange={(input) => setEvent(input.target.value)} />
           </FieldRow>

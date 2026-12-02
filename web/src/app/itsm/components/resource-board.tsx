@@ -116,11 +116,11 @@ export function ResourceBoard({ title, kind, fields, actions = [], createLabel =
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
+      <div className="flex min-h-0 flex-1 flex-col">
         <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: `搜索${title}` }}
           actions={<ItsmCreateButton onClick={() => { setDraft({}); setEditingId(null); setOpen(true); }} />} />
-        <CustomTable queryKey={keyword}
+        <CustomTable fill queryKey={keyword}
           rowKey="id"
           size="middle"
           loading={loading}
@@ -137,7 +137,7 @@ export function ResourceBoard({ title, kind, fields, actions = [], createLabel =
                 return (field === 'name' || field === 'title') && actions.includes('edit') ? <ItsmListEntry onClick={() => startEdit(item)}>{text}</ItsmListEntry> : text;
               },
             })),
-            ...(actions.length ? [{ fixed: 'right' as const, width: 120,
+            ...(actions.length ? [{ fixed: 'right' as const, width: 200,
               title: '操作',
               key: 'actions',
 
@@ -164,7 +164,7 @@ export function ResourceBoard({ title, kind, fields, actions = [], createLabel =
       </div>
       <OperateModal formValue={draft} title={editingId == null ? `${createLabel}${title}` : `编辑${title}`} open={open}
         confirmLoading={saving} onCancel={() => setOpen(false)} onOk={save}>
-        <div className="flex flex-col gap-4">{fields.map(field => <FieldRow key={field} label={labelOf(field)}>
+        <div className="flex flex-col gap-6">{fields.map(field => <FieldRow key={field} label={labelOf(field)}>
           {['content', 'body', 'prompt'].includes(field)
             ? <Input.TextArea aria-label={labelOf(field)} rows={4} value={draft[field] || ''} onChange={event => setDraft(current => ({ ...current, [field]: event.target.value }))} />
             : <Input aria-label={labelOf(field)} value={draft[field] || ''} onChange={event => setDraft(current => ({ ...current, [field]: event.target.value }))} />}

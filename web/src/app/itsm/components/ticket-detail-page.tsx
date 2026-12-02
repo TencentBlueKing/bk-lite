@@ -5,7 +5,7 @@ import { showItsmError } from '@/app/itsm/components/error-feedback';
 import { EditableDesignerName } from './editable-designer-name';
 import { ItsmBackButton } from './back-button';
 import { TICKET_LIST_RETURN } from './ticket-list-view';
-import { LeftOutlined, RightOutlined, ReloadOutlined, FileTextOutlined, PrinterOutlined } from '@ant-design/icons';
+import { DownOutlined, LeftOutlined, RightOutlined, ReloadOutlined, FileTextOutlined, PrinterOutlined, UpOutlined } from '@ant-design/icons';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useItsmApi } from '../api/useItsmApi';
@@ -58,6 +58,7 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
   const [loading, setLoading] = useState(false);
   const busy = operationBusy || draft.busy || loading;
   const [logsOpen, setLogsOpen] = useState(true);
+  const [flowOpen, setFlowOpen] = useState(false);
 
   const sequence = useRef(0);
   const selectedTaskId = useRef<number>(undefined);
@@ -162,7 +163,7 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
   </div>} />;
 
   if (!ticket) {
-    return <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-8 text-center text-sm text-[var(--color-text-3)]">{t('itsm.ticket.detailLoading')}</div>;
+    return <div className="rounded-md bg-[var(--color-bg)] p-8 text-center text-sm text-[var(--color-text-3)]">{t('itsm.ticket.detailLoading')}</div>;
   }
 
   const selectedTask = ticket.tasks.find(task => task.id === ticket.selected_task_id && task.can_operate);
@@ -175,7 +176,7 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden">
-      <header className="sticky top-0 z-20 shrink-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-5 py-4 shadow-sm">
+      <header className="shrink-0 rounded-md bg-[var(--color-bg)] px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
             <ItsmBackButton href={backToPortal ? "/itsp/portal" : fromTicketCenter ? TICKET_LIST_RETURN : "/itsp/tickets"} label={t(backToPortal ? "itsm.ticket.backToPortal" : "itsm.ticket.backToList")} />
@@ -195,7 +196,7 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
             ) : <h1 title={ticket.title} className="!m-0 truncate !text-sm !font-semibold text-[var(--color-text-1)]">{ticket.title}</h1>}
             {!serviceId && <TicketHeaderSocial ticketId={ticketId} sn={ticket.sn} />}
           </div>
-          <div className="flex flex-wrap items-center gap-2">{serviceId ? <><TicketFormTemplates serviceId={serviceId} form={form} fields={ticket.fields} disabled={busy} /><Button disabled={busy} onClick={() => void draft.save(false)}>保存草稿</Button><Button type="primary" loading={busy} onClick={() => void draft.save(true)}>提交申请</Button></> : <><Button type="text" icon={<ReloadOutlined />} disabled={busy} onClick={() => { void load().catch((error: unknown) => showItsmError(error, t('itsm.common.refreshFailed'), message.error)); }}>刷新</Button><Button type="text" icon={<PrinterOutlined />} onClick={() => router.push(`/itsp/tickets/${ticketId}/print${fromTicketCenter ? "?from=tickets" : ""}`)}>{t("itsm.print.action")}</Button><TicketActions ticket={ticket} busy={busy || Boolean(ticket.engine_pending || ticket.manual_recovery || ticket.start_recovery)} operate={operate} onTaskChange={taskId => void load(taskId)} /></>}</div>
+          <div className="flex flex-wrap items-center gap-2">{ticket.nodes.length ? <button type="button" aria-expanded={flowOpen} aria-label={flowOpen ? '收起流程图' : '展开流程图'} className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-sm ${flowOpen ? 'bg-[color-mix(in_srgb,var(--color-primary)_12%,var(--color-bg))] font-medium text-[var(--color-primary)]' : 'bg-[var(--color-fill-1)] text-[var(--color-text-2)] hover:bg-[var(--color-fill-2)] hover:text-[var(--color-text-1)]'}`} onClick={() => setFlowOpen(value => !value)}>{flowOpen ? '收起流程图' : '展开流程图'}{flowOpen ? <UpOutlined className="text-xs" /> : <DownOutlined className="text-xs" />}</button> : null}{serviceId ? <><TicketFormTemplates serviceId={serviceId} form={form} fields={ticket.fields} disabled={busy} /><Button disabled={busy} onClick={() => void draft.save(false)}>保存草稿</Button><Button type="primary" loading={busy} onClick={() => void draft.save(true)}>提交申请</Button></> : <><Button type="text" icon={<ReloadOutlined />} disabled={busy} onClick={() => { void load().catch((error: unknown) => showItsmError(error, t('itsm.common.refreshFailed'), message.error)); }}>刷新</Button><Button type="text" icon={<PrinterOutlined />} onClick={() => router.push(`/itsp/tickets/${ticketId}/print${fromTicketCenter ? "?from=tickets" : ""}`)}>{t("itsm.print.action")}</Button><TicketActions ticket={ticket} busy={busy || Boolean(ticket.engine_pending || ticket.manual_recovery || ticket.start_recovery)} operate={operate} onTaskChange={taskId => void load(taskId)} /></>}</div>
         </div>
         <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-xs text-[var(--color-text-3)]">
           <span>提单人：<span className="text-[var(--color-text-1)]">{ticket.creator}</span></span>
@@ -210,19 +211,19 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
       {!serviceId && (ticket.engine_pending || ticket.manual_recovery || ticket.start_recovery) && <TicketEngineRecovery
         key={ticket.start_recovery ? `${ticket.start_recovery.id}-${ticket.start_recovery.sent_at}` : ticket.manual_recovery?.token || 'operation'}
         ticket={ticket} refresh={() => { selectedTaskId.current = undefined; return load(); }} />}
-      {ticket.nodes.length ? <div className="shrink-0"><TicketFlowBoard nodes={ticket.nodes} edges={ticket.edges || []} /></div> : null}
+      {ticket.nodes.length && flowOpen ? <div className="shrink-0"><TicketFlowBoard open nodes={ticket.nodes} edges={ticket.edges || []} /></div> : null}
 
-      <div className={`grid min-h-0 flex-1 grid-cols-1 gap-0 overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] ${logsOpen ? 'grid-rows-2 xl:grid-rows-1 xl:grid-cols-[minmax(0,1fr)_400px]' : 'grid-rows-[minmax(0,1fr)_48px] xl:grid-rows-1 xl:grid-cols-[minmax(0,1fr)_48px]'}`}>
-        <div role="region" aria-label="工单表单" tabIndex={0} className="h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain p-5">
+      <div className={`grid min-h-0 flex-1 grid-cols-1 gap-0 overflow-hidden rounded-md bg-[var(--color-bg)] ${logsOpen ? 'grid-rows-2 xl:grid-rows-1 xl:grid-cols-[minmax(0,1fr)_400px]' : 'grid-rows-[minmax(0,1fr)_48px] xl:grid-rows-1 xl:grid-cols-[minmax(0,1fr)_48px]'}`}>
+        <div role="region" aria-label="工单表单" tabIndex={0} className="h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain p-4">
           <div className="mb-3 text-sm font-medium text-[var(--color-text-1)]">{t('itsm.ticket.form')}</div>
           <div className="mb-3 flex flex-wrap gap-3 text-xs text-[var(--color-text-3)]">{ticket.sla?.map((item) => <span key={item.target}>{item.target === 'response' ? '响应期限' : '解决期限'}：{formatTicketTime(item.due_at)}{item.paused ? ' · 已暂停' : item.breached ? ' · 已超时' : item.finished_at ? ' · 已达标' : ''}</span>)}</div>
           <FormRenderer fetchContext={serviceId ? { service_id: serviceId } : { ticket_id: ticketId, task_id: selectedTask?.id }} form={form} schema={{ version: 1, fields: ticket.fields, rules: ticket.form_rules }} initialValues={ticket.form_data} fieldPerm={serviceId ? draft.fieldPerm : selectedTask?.field_perm} readOnly={!serviceId && (!selectedTask || loading)} hideSubmit onSubmit={() => undefined} />
         </div>
 
         <aside aria-label="工单协作" className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-l border-[var(--color-border)]">
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border)] p-3">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border-1)] px-4 py-3">
             {logsOpen ? <span className="flex items-center gap-2 text-sm font-medium"><FileTextOutlined />工单协作</span> : null}
-            <Button size="small" type="text" aria-label={logsOpen ? '收起协作侧栏' : '展开协作侧栏'} icon={logsOpen ? <RightOutlined /> : <LeftOutlined />} onClick={() => setLogsOpen(!logsOpen)} />
+            <Button size="small" type="text" className="cursor-pointer" aria-label={logsOpen ? '收起协作侧栏' : '展开协作侧栏'} icon={logsOpen ? <RightOutlined /> : <LeftOutlined />} onClick={() => setLogsOpen(!logsOpen)} />
           </div>
           <div className={`${logsOpen ? '' : 'hidden'} min-h-0 flex-1 overflow-hidden px-4 pb-4`}>
         <>{serviceId ? <Empty className="mt-10" image={Empty.PRESENTED_IMAGE_SIMPLE} description="提交后可查看流转记录、评论和附件" /> : <TicketCollaboration ticketId={ticketId} historyFirst extraTabs={[

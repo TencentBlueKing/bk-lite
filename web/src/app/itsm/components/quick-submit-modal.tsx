@@ -85,8 +85,8 @@ function QuickServiceCatalog({ portal, search, onSearchClear, onFavorite, pendin
 
   function catalogButton(id: number | null, name: string, count: number) {
     return <button key={id ?? 'all'} type="button" aria-current={activeCatalog === id ? 'page' : undefined}
-      className={`mb-1 flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm ${activeCatalog === id ? 'bg-[var(--color-fill-2)] font-medium text-[var(--color-primary)]' : 'text-[var(--color-text-2)] hover:bg-[var(--color-fill-2)]'}`}
-      onClick={() => { setCatalog(id); onSearchClear(); }}><span className="truncate">{name}</span><span className="shrink-0 text-xs text-[var(--color-text-3)]">{count}</span></button>;
+      className={`mb-1 flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm ${activeCatalog === id ? 'bg-[var(--color-fill-2)] font-medium text-[var(--color-primary)]' : 'text-[var(--color-text-2)] hover:bg-[var(--color-fill-2)]'}`}
+      onClick={() => { setCatalog(id); onSearchClear(); }}><span className="truncate">{name}</span>{count > 0 ? <span className={`inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full px-1.5 text-xs font-semibold tabular-nums ${activeCatalog === id ? 'bg-[color-mix(in_srgb,var(--color-primary)_12%,var(--color-bg))] text-[var(--color-primary)]' : 'bg-[var(--color-fill-3)] text-[var(--color-text-3)]'}`}>{count}</span> : null}</button>;
   }
 
   return <div className="flex h-[min(54vh,520px)] min-h-[280px] min-w-0 flex-col gap-3 md:flex-row md:gap-5">
@@ -98,7 +98,6 @@ function QuickServiceCatalog({ portal, search, onSearchClear, onFavorite, pendin
       {countFor(0) > 0 && catalogButton(0, t('itsm.serviceBrowser.uncategorized'), countFor(0))}
     </nav>
     <div className="min-h-0 min-w-0 flex-1 overflow-y-auto pr-1" aria-live="polite">
-      <div className="mb-3 text-xs text-[var(--color-text-3)]">{t('itsm.quickSubmit.results', undefined, { count: selected.length })}</div>
       {groups.length ? groups.map(group => {
         const showAll = Boolean(search.trim()) || expanded[group.id];
         const shown = showAll ? group.services : group.services.slice(0, COLLAPSED_COUNT);
@@ -170,7 +169,7 @@ export function QuickSubmitModal({ onClose, onNavigate }: { onClose: () => void;
     {portal?.can_apply && <>
       <Input aria-label={t('itsm.portal.searchService')} allowClear prefix={<SearchOutlined />} placeholder={t('itsm.quickSubmit.searchPlaceholder')}
         value={search} onChange={event => setSearch(event.target.value)} />
-      <Tabs className="mt-2" items={[
+      <Tabs className="mt-2 [&_.ant-tabs-tab]:cursor-pointer" items={[
         { key: 'all', label: t('itsm.portal.allServices'), children: <QuickServiceCatalog portal={portal} search={search} onSearchClear={() => setSearch('')} onFavorite={favorite} pending={pending} onNavigate={onNavigate} /> },
         ...personalTabs.map(tab => {
           const items = portal[tab.key].filter(item => matchesServiceSearch(item, search));
