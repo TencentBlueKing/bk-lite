@@ -67,7 +67,7 @@ def has_permission(request, permission):
     if getattr(request.user, "is_superuser", False):
         return True
     permissions = getattr(request.user, "permission", {})
-    return permission in (permissions.get("it_service_desk", set()) if isinstance(permissions, dict) else permissions)
+    return permission in (permissions.get("itsd", set()) if isinstance(permissions, dict) else permissions)
 
 
 def method_permission(read, write):

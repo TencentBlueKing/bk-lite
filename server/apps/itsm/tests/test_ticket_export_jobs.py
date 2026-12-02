@@ -21,7 +21,7 @@ EXPORT = ["ticket-View", "ticket-Export"]
 @pytest.fixture(autouse=True)
 def identity(monkeypatch):
     def live(task, **kwargs):
-        return SimpleNamespace(user=task.username, domain=task.domain, is_superuser=False, permission={"it_service_desk": EXPORT})
+        return SimpleNamespace(user=task.username, domain=task.domain, is_superuser=False, permission={"itsd": EXPORT})
 
     from apps.itsm.services.ticket import export_jobs
 
