@@ -18,7 +18,7 @@ template_environment = SandboxedEnvironment()
 
 
 def ticket_notice_variables(ticket: Ticket, *, link_to_ticket: bool = False) -> dict[str, str]:
-    path = f"/itsm/tickets/{ticket.pk}"
+    path = f"/itsd/tickets/{ticket.pk}"
     variables = {"ticket_title": ticket.title, "sn": ticket.sn, "workflow": ticket.workflow.name, "ticket_path": path}
     if link_to_ticket:
         variables["url"] = path

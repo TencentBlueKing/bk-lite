@@ -20,7 +20,7 @@ beforeEach(() => {
 it('点击数据进入独立页面，并允许只读查看', async () => {
   render(<Page />);
   fireEvent.click(await screen.findByRole('button', { name: 'itsm.admin.data' }));
-  expect(router.push).toHaveBeenCalledWith('/itsm/form/tables/1');cleanup();render(<Workspace tableId={1} />);
+  expect(router.push).toHaveBeenCalledWith('/itsd/form/tables/1');cleanup();render(<Workspace tableId={1} />);
   const dialog = await screen.findByRole('region',{name:'数据表数据'});
   expect(await within(dialog).findByText('服务器一')).toBeTruthy();
   expect(within(dialog).queryByRole('button', { name: 'itsm.common.delete' })).toBeNull();

@@ -165,7 +165,7 @@ export default function PortalPage() {
         </div>
         <div className="portal-hero-actions">
           {!draft && <Tooltip title="刷新门户"><Button aria-label="刷新门户" icon={<ReloadOutlined />} onClick={() => void load()} /></Tooltip>}
-          {portal.can_manage && !draft && <><Link href="/itsm/portal/services"><Button icon={<SettingOutlined />}>管理服务</Button></Link><Button className="portal-hero-edit" icon={<EditOutlined />} onClick={() => { setSearch(''); setDraft(structuredClone(layout)); }}>编排门户</Button></>}
+          {portal.can_manage && !draft && <><Link href="/itsd/portal/services"><Button icon={<SettingOutlined />}>管理服务</Button></Link><Button className="portal-hero-edit" icon={<EditOutlined />} onClick={() => { setSearch(''); setDraft(structuredClone(layout)); }}>编排门户</Button></>}
           {draft && <><Button disabled={busy} onClick={() => setDraft(undefined)}>取消编辑</Button><Button type="primary" loading={busy} onClick={() => void save()}>发布布局</Button></>}
         </div>
       </div>
@@ -200,7 +200,7 @@ export default function PortalPage() {
             </div> : <h2 className="portal-card-title flex min-w-0 items-center"><span className="portal-title-icon" aria-hidden>{titleIcons[item.type]}</span><span className="truncate">{widgetNames[item.type]}</span></h2>}
             <div className="flex shrink-0 items-center gap-1">
               {item.type === 'services' ? <div ref={setServiceFilterSlot} /> : null}
-              {layoutOps ?? ((item.type === 'todo' || item.type === 'tickets') && dashboard.can_view_tickets ? <Link className="portal-link inline-flex items-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]" href={item.type === 'todo' ? '/itsm/tickets?tab=mine' : '/itsm/tickets'}>查看全部</Link> : null)}
+              {layoutOps ?? ((item.type === 'todo' || item.type === 'tickets') && dashboard.can_view_tickets ? <Link className="portal-link inline-flex items-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]" href={item.type === 'todo' ? '/itsd/tickets?tab=mine' : '/itsd/tickets'}>查看全部</Link> : null)}
             </div>
           </div>
           <div className="portal-body flex min-h-0 flex-1 flex-col">{widget(item.type, half)}</div>
