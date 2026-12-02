@@ -4,8 +4,8 @@ from pathlib import PurePath
 from apps.itsm.models import ItsmSetting
 
 BASIC_SETTINGS_DEFAULTS = {
-    "product_name": "ITSM",
-    "tab_title": "ITSM",
+    "product_name": "IT服务台",
+    "tab_title": "IT ServiceDesk",
     "attachment_types": "",
     "show_process_log": True,
     "user_display": "display_name",

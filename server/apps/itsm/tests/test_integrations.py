@@ -198,7 +198,7 @@ def test_live_identity_refuses_disabled_or_revoked_maintainer():
         with pytest.raises(PermissionError):
             live_identity(item)
     account = SimpleNamespace(group_list=[1])
-    user = SimpleNamespace(is_superuser=False, permission={"itsm": set()}, roles=[])
+    user = SimpleNamespace(is_superuser=False, permission={"it_service_desk": set()}, roles=[])
     with (
         patch("apps.system_mgmt.models.User.objects.filter") as accounts,
         patch("apps.base.models.user.User.objects.filter") as users,
@@ -209,7 +209,7 @@ def test_live_identity_refuses_disabled_or_revoked_maintainer():
         users.return_value.first.return_value = user
         with pytest.raises(PermissionError):
             live_identity(item)
-        user.permission = {"itsm": {"data-Edit"}}
+        user.permission = {"it_service_desk": {"data-Edit"}}
         assert live_identity(item).user == "owner"
 
 
