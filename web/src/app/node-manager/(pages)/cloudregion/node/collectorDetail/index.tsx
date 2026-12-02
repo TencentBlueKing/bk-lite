@@ -583,16 +583,14 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
           destroyOnHidden
           styles={{
             body: {
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden'
+              overflowX: 'hidden',
+              overflowY: 'auto'
             }
           }}
           onClose={handleCancel}
         >
-          <div className="flex h-full min-h-0 flex-col overflow-hidden">
           {soldPushTargets.length > 0 && (
-            <div className="mb-4 shrink-0 rounded border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-3">
+            <div className="mb-4 rounded border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-3">
               <div className="mb-2 font-medium text-[14px]">
                 {t('node-manager.cloudregion.node.moduleLinkage')}
               </div>
@@ -665,8 +663,8 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
               </div>
             </div>
           )}
-          <div className="flex min-h-0 flex-1">
-            <div className="w-1/3 overflow-y-auto pr-4 border-r border-gray-200">
+          <div className="flex">
+            <div className="w-1/3 border-r border-gray-200 pr-4">
               <div className="flex items-center mb-2">
                 <b className="mr-2">
                   {t('node-manager.cloudregion.node.hostedProgramList')}
@@ -746,10 +744,10 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                 })}
               </div>
             </div>
-            <div className="flex min-h-0 w-2/3 flex-col overflow-hidden pl-4">
+            <div className="w-2/3 pl-4">
               {selectedCollector ? (
-                <div className="flex h-full min-h-0 flex-col">
-                  <div className="mb-3 flex shrink-0 items-center gap-2">
+                <div className="flex flex-col space-y-4">
+                  <div className="flex shrink-0 items-center gap-2">
                     <span className="text-sm text-[var(--color-text-2)]">
                       {selectedCollector.collector_name}
                     </span>
@@ -762,7 +760,7 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                       </Tag>
                     ) : null}
                   </div>
-                  <div className="mb-3 shrink-0 rounded bg-[var(--color-fill-1)] px-4 py-3">
+                  <div className="shrink-0 rounded bg-[var(--color-fill-1)] px-4 py-3">
                     <div className="mb-2 flex items-center justify-between">
                       <span className="text-sm">
                         {t('node-manager.cloudregion.node.runningStatus')}
@@ -809,7 +807,8 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                     </div>
                   </div>
                   <Tabs
-                    className="flex h-full min-h-0 flex-1 flex-col [&_.ant-tabs-content]:h-full [&_.ant-tabs-content-holder]:flex [&_.ant-tabs-content-holder]:min-h-0 [&_.ant-tabs-content-holder]:flex-1 [&_.ant-tabs-content-holder]:flex-col [&_.ant-tabs-nav]:shrink-0 [&_.ant-tabs-tabpane]:h-full"
+                    size="small"
+                    className="[&_.ant-tabs-nav]:mb-0"
                     activeKey={detailTab}
                     onChange={(key) => setDetailTab(key as 'config' | 'log')}
                     items={[
@@ -817,8 +816,7 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                         key: 'config',
                         label: t('node-manager.cloudregion.node.config'),
                         children: (
-                          <div className="h-full overflow-y-auto">
-                            <Spin spinning={mainConfigLoading}>
+                          <Spin spinning={mainConfigLoading}>
                               <div className="mb-4 flex-shrink-0 rounded bg-[var(--color-fill-1)] px-4 py-3">
                                 <div className="flex items-center justify-between">
                                   <span className="text-sm font-semibold">
@@ -866,7 +864,7 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                                       scroll={{
                                         y: !subConfigs?.length
                                           ? 'auto'
-                                          : 'calc(100vh - 560px)',
+                                          : 'calc(100vh - 482px)',
                                         x: 'max-content'
                                       }}
                                       columns={subConfigColumns}
@@ -880,8 +878,7 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                                   </div>
                                 </div>
                               )}
-                            </Spin>
-                          </div>
+                          </Spin>
                         )
                       },
                       {
@@ -903,7 +900,6 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                 <CompactEmptyState description={t('common.noData')} />
               )}
             </div>
-          </div>
           </div>
         </OperateDrawer>
         {/* 配置编辑弹窗 */}

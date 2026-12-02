@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Segmented } from 'antd';
+import { Button, Segmented } from 'antd';
+import { ReloadOutlined } from '@ant-design/icons';
 import useNodeApi from '@/app/node-manager/api/useNodeApi';
 import { useTranslation } from '@/utils/i18n';
 import ProbeErrorLogCard, {
@@ -137,9 +138,13 @@ const ProbeLogPanel: React.FC<ProbeLogPanelProps> = ({
     return null;
   }
 
+  const groups = ready?.groups ?? [];
+  const errorCount = groups.filter((group) => group.level === 'E').length;
+  const warningCount = groups.filter((group) => group.level === 'W').length;
+
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="mb-3 flex shrink-0 items-center gap-2 text-sm text-[var(--color-text-2)]">
+    <div>
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-[var(--color-text-2)]">
         <span>{t(`${MESSAGE_PREFIX}.recent`)}</span>
         <Segmented
           size="small"
@@ -148,17 +153,34 @@ const ProbeLogPanel: React.FC<ProbeLogPanelProps> = ({
           onChange={(value) => setMinutes(Number(value))}
         />
         <span>{t(`${MESSAGE_PREFIX}.minutes`)}</span>
-      </div>
-      <div className="min-h-0 flex-1">
-        <ProbeErrorLogCard
-          fill
-          status={status}
-          ready={ready}
-          level={level}
-          onLevelChange={setLevel}
-          onRefresh={() => setRefreshTick((current) => current + 1)}
+        <Segmented
+          className="ml-auto"
+          size="small"
+          value={level}
+          disabled={status !== 'ready'}
+          onChange={(value) => setLevel(value as ProbeErrorLogLevelFilter)}
+          options={[
+            { label: t(`${MESSAGE_PREFIX}.all`), value: 'all' },
+            { label: t(`${MESSAGE_PREFIX}.error`, undefined, { count: errorCount }), value: 'E' },
+            { label: t(`${MESSAGE_PREFIX}.warning`, undefined, { count: warningCount }), value: 'W' },
+          ]}
         />
+        <Button
+          size="small"
+          icon={<ReloadOutlined />}
+          disabled={status === 'loading'}
+          onClick={() => setRefreshTick((current) => current + 1)}
+        >
+          {t(`${MESSAGE_PREFIX}.refresh`)}
+        </Button>
       </div>
+      <ProbeErrorLogCard
+        plain
+        status={status}
+        ready={ready}
+        level={level}
+        onLevelChange={setLevel}
+      />
     </div>
   );
 };

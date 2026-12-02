@@ -46,6 +46,7 @@ interface ProbeErrorLogCardProps {
   ready?: ProbeLogReadyView | null;
   level: ProbeErrorLogLevelFilter;
   fill?: boolean;
+  plain?: boolean;
   onLevelChange?: (level: ProbeErrorLogLevelFilter) => void;
   onRefresh?: () => void;
 }
@@ -72,6 +73,7 @@ const ProbeErrorLogCard: React.FC<ProbeErrorLogCardProps> = ({
   ready = null,
   level,
   fill = false,
+  plain = false,
   onLevelChange,
   onRefresh,
 }) => {
@@ -87,10 +89,15 @@ const ProbeErrorLogCard: React.FC<ProbeErrorLogCardProps> = ({
 
   return (
     <section
-      className={`overflow-hidden rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] shadow-[0_1px_3px_rgba(0,0,0,0.03)] ${
-        fill ? 'flex h-full flex-col' : ''
-      }`}
+      className={
+        plain
+          ? ''
+          : `overflow-hidden rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] shadow-[0_1px_3px_rgba(0,0,0,0.03)] ${
+            fill ? 'flex h-full flex-col' : ''
+          }`
+      }
     >
+      {plain ? null : (
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-1)] bg-[var(--color-fill-1)]/35 px-4 py-2.5">
         <div className="flex items-center gap-2">
           <WarningOutlined className="text-sm text-[var(--color-warning)]" />
@@ -120,6 +127,7 @@ const ProbeErrorLogCard: React.FC<ProbeErrorLogCardProps> = ({
           </Button>
         </div>
       </div>
+      )}
 
       <div className={fill ? 'flex min-h-0 flex-1 flex-col overflow-y-auto' : ''}>
         {status === 'loading' ? (
