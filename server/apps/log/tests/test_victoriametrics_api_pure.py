@@ -1,9 +1,10 @@
+import logging
+
 import pydantic.root_model  # noqa
-
 import pytest
+import requests
 
-from apps.log.utils.query_log import VictoriaMetricsAPI
-
+from apps.log.utils.query_log import LogScanTimeout, LogTimeRangeRejected, VictoriaMetricsAPI
 
 # ----------------------- _normalize_logsql_query -----------------------
 
@@ -150,14 +151,14 @@ def test_query_parses_valid_lines_and_skips_blank(mocker):
     args, kwargs = post.call_args
     assert args[0] == "http://vm:9428/select/logsql/query"
     assert kwargs["params"] == {"query": "level:error", "start": "s", "end": "e", "limit": 5}
-    assert kwargs["timeout"] == VictoriaMetricsAPI.REQUEST_TIMEOUT
+    assert kwargs["timeout"] == VictoriaMetricsAPI.SCAN_TIMEOUT
 
 
 def test_query_clamps_limit_above_max(mocker):
     api = _api(mocker)
     resp = _FakeResponse([])
     post = mocker.patch("apps.log.utils.query_log.requests.post", return_value=resp)
-    api.query("q", "s", "e", limit=10 ** 9)
+    api.query("q", "s", "e", limit=10**9)
     assert post.call_args.kwargs["params"]["limit"] == 1000  # QUERY_LIMIT_MAX
 
 
@@ -212,6 +213,75 @@ def test_hits_aggregates_response_json(mocker):
     assert out == {"hits": []}
     assert post.call_args.args[0] == "http://vm:9428/select/logsql/hits"
     assert post.call_args.kwargs["params"]["step"] == "1m"
+    assert post.call_args.kwargs["params"]["field"] == "host"
+    assert post.call_args.kwargs["timeout"] == VictoriaMetricsAPI.SCAN_TIMEOUT
+
+
+def test_hits_without_field_counts_totals_only(mocker):
+    api = _api(mocker)
+    resp = _FakeResponse([], json_data={"hits": []})
+    post = mocker.patch("apps.log.utils.query_log.requests.post", return_value=resp)
+    api.hits("q", "s", "e", "")
+    params = post.call_args.kwargs["params"]
+    assert params["step"] == "5m"
+    assert "field" not in params
+    assert "fields_limit" not in params
+    assert post.call_args.kwargs["timeout"] == VictoriaMetricsAPI.SCAN_TIMEOUT
+
+
+_SCAN_TIMEOUT_LOG = "event=victorialogs_scan_timeout failed_stage=%s error_type=Timeout"
+_TIME_RANGE_LOG = "event=victorialogs_time_range_rejected failed_stage=%s error_type=HTTPError status=%s"
+_SCAN_SECRET = "scan-query-sentinel"
+
+
+def test_hits_timeout_logs_stage_without_query_or_traceback(mocker, caplog):
+    api = _api(mocker)
+    mocker.patch("apps.log.utils.query_log.requests.post", side_effect=requests.Timeout("slow"))
+    caplog.set_level(logging.WARNING, logger="log")
+
+    with pytest.raises(LogScanTimeout):
+        api.hits(f'message:"{_SCAN_SECRET}"', "s", "e", "")
+
+    records = [record for record in caplog.records if record.name == "log" and record.msg == _SCAN_TIMEOUT_LOG]
+    assert len(records) == 1
+    record = records[0]
+    assert record.levelno == logging.WARNING
+    assert record.args == ("hits",)
+    assert record.exc_info in (None, (None, None, None))
+    assert record.getMessage() == "event=victorialogs_scan_timeout failed_stage=hits error_type=Timeout"
+    formatted = logging.Formatter().format(record)
+    for text in (record.getMessage(), formatted, caplog.text):
+        assert _SCAN_SECRET not in text
+        assert "Traceback" not in text
+
+
+def test_hits_time_range_rejection_logs_status_without_body(mocker, caplog):
+    api = _api(mocker)
+
+    class _Rejected:
+        status_code = 400
+        text = f"too big time range selected {_SCAN_SECRET}"
+
+        def raise_for_status(self):
+            raise requests.HTTPError("bad")
+
+    mocker.patch("apps.log.utils.query_log.requests.post", return_value=_Rejected())
+    caplog.set_level(logging.WARNING, logger="log")
+
+    with pytest.raises(LogTimeRangeRejected):
+        api.hits(f'message:"{_SCAN_SECRET}"', "s", "e", "")
+
+    records = [record for record in caplog.records if record.name == "log" and record.msg == _TIME_RANGE_LOG]
+    assert len(records) == 1
+    record = records[0]
+    assert record.levelno == logging.WARNING
+    assert record.args == ("hits", 400)
+    assert record.exc_info in (None, (None, None, None))
+    assert record.getMessage() == ("event=victorialogs_time_range_rejected failed_stage=hits error_type=HTTPError status=400")
+    formatted = logging.Formatter().format(record)
+    for text in (record.getMessage(), formatted, caplog.text):
+        assert _SCAN_SECRET not in text
+        assert "Traceback" not in text
 
 
 # ----------------------- get_disk_usage -----------------------
@@ -226,7 +296,7 @@ def test_get_disk_usage_sums_storage_and_indexdb(mocker):
     assert out["indexdb_bytes"] == 536870912
     assert out["used_bytes"] == 1073741824 + 536870912
     assert out["unit"] == "GB"
-    assert out["used_gb"] == round((1073741824 + 536870912) / (1024 ** 3), 2)
+    assert out["used_gb"] == round((1073741824 + 536870912) / (1024**3), 2)
 
 
 def test_get_disk_usage_raises_on_request_error(mocker):

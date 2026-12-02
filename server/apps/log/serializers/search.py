@@ -58,6 +58,9 @@ class LogHitsSerializer(QueryTimeWindowSerializer):
     field = serializers.RegexField(
         regex=r"^[A-Za-z_@][A-Za-z0-9_.@/-]*$",
         max_length=200,
+        required=False,
+        allow_blank=True,
+        default="",
         error_messages={"invalid": "field 参数格式非法"},
     )
     fields_limit = serializers.IntegerField(
