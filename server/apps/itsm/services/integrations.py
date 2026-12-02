@@ -92,7 +92,7 @@ def live_identity(item, actor=None, *, permission=None):
     teams = sorted(_normalize_group_ids(account.group_list))
     APISecretAuthBackend()._populate_user_permissions(user, teams[0] if teams else 0)
     permission = permission or ("workflow-Edit" if actor is not None else "data-Edit")
-    if not user.is_superuser and permission not in (user.permission or {}).get("it_service_desk", []):
+    if not user.is_superuser and permission not in (user.permission or {}).get("itsd", []):
         raise PermissionError("集成维护人权限已收回")
     return CallerIdentity(
         user=name,

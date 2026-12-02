@@ -53,7 +53,7 @@ def send_site_notification(content: str, receivers: list[str], domain: str, url:
         for offset in range(0, len(receivers), 20):
             suffix = f":{offset // 20}" if offset else ""
             create_targeted_notification(
-                app_module="it_service_desk",
+                app_module="itsd",
                 source="itsm",
                 content=content,
                 recipient_domain=domain,
