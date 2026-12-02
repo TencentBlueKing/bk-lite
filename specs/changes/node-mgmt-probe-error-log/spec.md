@@ -143,7 +143,7 @@ Status: implemented（2026-12-02）
 
 - 宿主机 shell、`tail` / `grep` / `awk` / `python`，以及任意路径读取。
 - 在 sidecar 心跳里携带日志正文。
-- Filebeat、OTel、Vector 等其他探针的日志格式。
+- Filebeat、Auditbeat、Packetbeat、Winlogbeat、Vector 的日志格式见 `specs/changes/node-mgmt-probe-log-beats-vector/spec.md`。OTel、Exporter、Ansible-Executor、NATS-Executor 仍不在范围内。
 - 自定义安装目录。
 - 作业中心代读、日志下载、全文检索、实时滚动。
 - 重启前被 sidecar 清空的日志的找回。
