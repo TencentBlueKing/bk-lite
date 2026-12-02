@@ -1100,6 +1100,7 @@
       "collectDetectUntested": "未测试",
       "collectDetectRunning": "测试中",
       "collectDetectSuccess": "成功",
+      "collectDetectEmptyMetrics": "未采到指标",
       "collectDetectFailed": "失败",
       "collectDetectExitCode": "退出码",
       "collectDetectRequestUrl": "最终请求 URL",

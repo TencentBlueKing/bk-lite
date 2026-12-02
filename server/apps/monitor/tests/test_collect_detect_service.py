@@ -2,16 +2,58 @@ import pytest
 from django.test import RequestFactory
 from django.utils import timezone
 
+from apps.core.exceptions.base_app_exception import ValidationAppException
 from apps.monitor.models import CollectDetectTask, MonitorObject, MonitorPlugin, MonitorPluginConfigTemplate
 from apps.monitor.serializers.plugin import MonitorPluginSerializer
-from apps.monitor.services.collect_detect import CollectDetectService
-from apps.monitor.services.plugin import MonitorPluginService
+from apps.monitor.services.collect_detect import (
+    AUTH_REJECTED_MESSAGE,
+    EMPTY_METRICS_MESSAGE,
+    HTTP_DEFAULT_TIMEOUT_SECONDS,
+    MISSING_STARGAZER_URL_MESSAGE,
+    NODE_DETECT_BUSY_MESSAGE,
+    REGION_ENV_UNAVAILABLE_MESSAGE,
+    STARGAZER_UNREACHABLE_MESSAGE,
+    CollectDetectService,
+    probe_timeout_message,
+)
 from apps.monitor.services.collect_detect_runtime import (
     build_telegraf_detect_execution,
     render_preflight_telegraf_config,
     sanitize_execution_result,
+    stdout_has_influx_metrics,
 )
+from apps.monitor.services.plugin import MonitorPluginService
 from apps.node_mgmt.models import CloudRegion, Collector, Node
+from apps.rpc.exceptions import RpcTimeoutError
+
+
+class _RegionEnvState:
+    def __init__(self):
+        self.region = {}
+        self.public = {}
+        self.calls = []
+        self.error = None
+
+
+@pytest.fixture(autouse=True)
+def collect_detect_region_env(monkeypatch):
+    state = _RegionEnvState()
+
+    class FakeNodeMgmt:
+        def get_cloud_region_envconfig(self, cloud_region_id):
+            state.calls.append(("env", cloud_region_id))
+            if state.error is not None:
+                raise state.error
+            return dict(state.region)
+
+        def get_cloud_region_public_config(self, cloud_region_id):
+            state.calls.append(("public", cloud_region_id))
+            if state.error is not None:
+                raise state.error
+            return dict(state.public)
+
+    monkeypatch.setattr("apps.monitor.services.collect_detect.NodeMgmt", FakeNodeMgmt)
+    return state
 
 
 def create_collect_detect_node(
@@ -630,7 +672,19 @@ def test_run_collect_detect_task_rejects_missing_or_unsupported_node(
 def test_collect_detect_viewset_create_returns_task(monkeypatch):
     from apps.monitor.views.collect_detect import CollectDetectViewSet
 
-    created = type("Task", (), {"id": 9, "status": "pending"})()
+    created = type(
+        "Task",
+        (),
+        {
+            "id": 9,
+            "status": "pending",
+            "monitor_plugin_id": 1,
+            "monitor_object_id": 2,
+            "collector": "Telegraf",
+            "collect_type": "cpu",
+            "node_id": "node-1",
+        },
+    )()
     calls = []
 
     def ensure_access(request, payload):
@@ -658,6 +712,7 @@ def test_collect_detect_viewset_create_returns_task(monkeypatch):
     request.user = type("User", (), {"username": "admin", "domain": "default", "is_superuser": True, "group_list": []})()
     request.COOKIES["current_team"] = "3"
     monkeypatch.setattr("apps.monitor.views.collect_detect.WebUtils.response_success", staticmethod(lambda data=None: data))
+    monkeypatch.setattr("apps.monitor.views.collect_detect.log_operation", lambda *args, **kwargs: None)
 
     response = CollectDetectViewSet().create(request)
 
@@ -842,3 +897,549 @@ def test_purge_can_be_disabled(settings):
 
     assert deleted == 0
     assert CollectDetectTask.objects.filter(id=task.id).exists()
+
+
+def test_stdout_has_influx_metrics_skips_comments_and_accepts_windows_counters():
+    assert stdout_has_influx_metrics("") is False
+    assert stdout_has_influx_metrics("\n# comment\n\n") is False
+    assert stdout_has_influx_metrics("not a metric line") is False
+    assert stdout_has_influx_metrics("cpu,host=node usage_idle=99.1 1710000000") is True
+    assert stdout_has_influx_metrics("ping,url=down result_code=4i,average_response_ms=0") is True
+    assert stdout_has_influx_metrics("procstat,process_name=nginx running=0i") is True
+    windows = r"win_perf_counters,objectname=Network\ Interface Bytes\ Received/sec=12i"
+    assert stdout_has_influx_metrics(windows) is True
+
+
+def test_inject_formal_config_vars_sets_node_id_and_default_interval():
+    class _Objects:
+        def all(self):
+            return self
+
+        def order_by(self, *_args):
+            return self
+
+        def first(self):
+            return None
+
+    plugin = type(
+        "Plugin",
+        (),
+        {
+            "id": 7,
+            "template_id": "",
+            "template_type": "builtin",
+            "collect_type": "http",
+            "collector": "Telegraf",
+            "monitor_object": _Objects(),
+        },
+    )()
+    node = type("Node", (), {"id": "node-9", "operating_system": "linux"})()
+
+    context = CollectDetectService._inject_formal_config_vars(plugin, {"host": "10.0.0.8"}, node=node)
+
+    assert context["node_id"] == "node-9"
+    assert context["interval"] == 60
+
+
+class _FakeExecutor:
+    def __init__(self, node_id, executed, result=None, error=None):
+        executed["node_id"] = node_id
+        self._executed = executed
+        self._result = result
+        self._error = error
+
+    def execute_local(self, command, timeout=60, shell=None, env=None):
+        self._executed.update(command=command, timeout=timeout, shell=shell, env=env, called=True)
+        if self._error is not None:
+            raise self._error
+        return self._result
+
+
+def _bind_executor(monkeypatch, executed, result=None, error=None):
+    def factory(node_id):
+        return _FakeExecutor(node_id, executed, result=result, error=error)
+
+    monkeypatch.setattr("apps.monitor.services.collect_detect.Executor", factory)
+
+
+def _prepare_detect_task(*, node_id, plugin_name, collect_type, templates, task_fingerprint):
+    create_collect_detect_node(
+        node_id=node_id,
+        operating_system="linux",
+        executable_path="/opt/fusion-collectors/bin/telegraf",
+    )
+    plugin = MonitorPlugin.objects.create(
+        name=plugin_name,
+        collector="Telegraf",
+        collect_type=collect_type,
+        support_collect_detect=True,
+    )
+    for config_type, content in templates:
+        MonitorPluginConfigTemplate.objects.create(
+            plugin=plugin,
+            type=config_type,
+            config_type=config_type,
+            file_type="toml",
+            content=content,
+        )
+    task = CollectDetectTask.objects.create(
+        status="pending",
+        phase="validate",
+        monitor_plugin_id=plugin.id,
+        monitor_object_id=1,
+        collector="Telegraf",
+        collect_type=collect_type,
+        node_id=node_id,
+        request_fingerprint=task_fingerprint,
+        created_by="admin",
+        organization=3,
+        request_snapshot={"env": {}, "instance": {}},
+    )
+    return plugin, task
+
+
+@pytest.mark.django_db
+def test_collect_detect_injects_only_referenced_region_env_and_redacts_secrets(monkeypatch, collect_detect_region_env):
+    collect_detect_region_env.region = {
+        "STARGAZER_URL": "http://stargazer.internal",
+        "SECRET_TOKEN": "region-secret-xyz",
+        "REGION_NAME": "ap-guangzhou",
+        "FLAG": "1",
+        "NODE_SERVER_URL": "http://public.example",
+        "NULLY": "bad\x00value",
+    }
+    collect_detect_region_env.public = {
+        "NODE_SERVER_URL": "http://public.example",
+        "REGION_NAME": "ap-guangzhou",
+        "FLAG": "1",
+    }
+    _plugin, task = _prepare_detect_task(
+        node_id="node-region",
+        plugin_name="HostRemote",
+        collect_type="http",
+        templates=[
+            (
+                "host",
+                '[[inputs.prometheus]]\n  urls = ["${STARGAZER_URL}/api"]\n  token = "${SECRET_TOKEN}"\n  flag = "${FLAG}"\n  broken = "${NULLY}"\n',
+            )
+        ],
+        task_fingerprint="fp-region",
+    )
+    executed = {"called": False}
+    stdout = "up,region=ap-guangzhou value=1\nnote region-secret-xyz http://public.example"
+    _bind_executor(monkeypatch, executed, result={"success": True, "result": stdout, "error": ""})
+
+    result = CollectDetectService.run_task(
+        task.id,
+        {
+            "instance": {"config_id": "detect"},
+            "env": {
+                "STARGAZER_URL": "http://evil.example",
+                "FLAG": "from-request",
+                "CUSTOM": "kept",
+            },
+            "timeout": 30,
+        },
+    )
+
+    task.refresh_from_db()
+    assert executed["called"] is True
+    assert executed["env"]["STARGAZER_URL"] == "http://stargazer.internal"
+    assert executed["env"]["FLAG"] == "1"
+    assert executed["env"]["SECRET_TOKEN"] == "region-secret-xyz"
+    assert executed["env"]["CUSTOM"] == "kept"
+    assert "NULLY" not in executed["env"]
+    assert "REGION_NAME" not in executed["env"]
+    assert "NODE_SERVER_URL" not in executed["env"]
+    assert "region-secret-xyz" not in result["stdout"]
+    assert "ap-guangzhou" in result["stdout"]
+    assert "value=1" in result["stdout"]
+    assert "http://public.example" in result["stdout"]
+    assert result["has_metrics"] is True
+    assert "warning_code" not in result
+    assert "region-secret-xyz" not in str(task.request_snapshot)
+    assert "http://stargazer.internal" not in str(task.request_snapshot)
+    assert collect_detect_region_env.calls
+
+
+@pytest.mark.django_db
+def test_collect_detect_blocks_missing_stargazer_before_execute(monkeypatch, collect_detect_region_env):
+    collect_detect_region_env.region = {"FLAG": "1"}
+    collect_detect_region_env.public = {"FLAG": "1"}
+    _plugin, task = _prepare_detect_task(
+        node_id="node-missing-sg",
+        plugin_name="NeedsStargazer",
+        collect_type="http",
+        templates=[("host", 'urls = ["${STARGAZER_URL}/metrics"]\n')],
+        task_fingerprint="fp-missing-sg",
+    )
+    executed = {"called": False}
+    _bind_executor(monkeypatch, executed, result={"success": True, "result": "up value=1", "error": ""})
+
+    result = CollectDetectService.run_task(
+        task.id,
+        {"instance": {"config_id": "detect"}, "env": {"STARGAZER_URL": "http://evil.example"}, "timeout": 30},
+    )
+
+    task.refresh_from_db()
+    assert executed["called"] is False
+    assert result["success"] is False
+    assert task.status == "failed"
+    assert task.error_message == MISSING_STARGAZER_URL_MESSAGE
+
+
+@pytest.mark.django_db
+def test_collect_detect_blocks_when_region_env_cannot_be_read(monkeypatch, collect_detect_region_env):
+    collect_detect_region_env.error = RuntimeError("nats down region-secret-xyz")
+    _plugin, task = _prepare_detect_task(
+        node_id="node-region-down",
+        plugin_name="RegionDown",
+        collect_type="http",
+        templates=[("host", 'urls = ["${STARGAZER_URL}/metrics"]\n')],
+        task_fingerprint="fp-region-down",
+    )
+    executed = {"called": False}
+    _bind_executor(monkeypatch, executed)
+
+    result = CollectDetectService.run_task(task.id, {"instance": {}, "env": {}, "timeout": 30})
+
+    assert executed["called"] is False
+    assert result["stderr"] == REGION_ENV_UNAVAILABLE_MESSAGE
+    assert "region-secret-xyz" not in result["stderr"]
+
+
+@pytest.mark.django_db
+def test_collect_detect_except_branch_redacts_region_and_instance_secrets(monkeypatch, collect_detect_region_env):
+    collect_detect_region_env.region = {
+        "STARGAZER_URL": "http://stargazer.internal",
+        "SECRET_TOKEN": "region-secret-xyz",
+    }
+    collect_detect_region_env.public = {}
+    _plugin, task = _prepare_detect_task(
+        node_id="node-except",
+        plugin_name="ExceptRedact",
+        collect_type="http",
+        templates=[("host", 'urls = ["${STARGAZER_URL}"]\n  token = "${SECRET_TOKEN}"\n')],
+        task_fingerprint="fp-except",
+    )
+    executed = {"called": False}
+    _bind_executor(
+        monkeypatch,
+        executed,
+        error=RuntimeError("boom region-secret-xyz and top-secret"),
+    )
+
+    result = CollectDetectService.run_task(
+        task.id,
+        {
+            "instance": {"config_id": "detect", "password": "top-secret"},
+            "env": {},
+            "timeout": 30,
+        },
+    )
+
+    task.refresh_from_db()
+    assert executed["called"] is True
+    assert "region-secret-xyz" not in result["stderr"]
+    assert "top-secret" not in result["stderr"]
+    assert "region-secret-xyz" not in task.error_message
+    assert "top-secret" not in task.error_message
+    assert task.status == "failed"
+
+
+@pytest.mark.django_db
+def test_collect_detect_passes_all_env_prefix_fields_and_redacts_sensitive_ones(monkeypatch, collect_detect_region_env):
+    collect_detect_region_env.region = {}
+    collect_detect_region_env.public = {}
+    _plugin, task = _prepare_detect_task(
+        node_id="node-env",
+        plugin_name="EnvPass",
+        collect_type="cpu",
+        templates=[("cpu", '[[inputs.cpu]]\n  interval = "{{ interval }}s"\n')],
+        task_fingerprint="fp-env",
+    )
+    executed = {"called": False}
+    _bind_executor(
+        monkeypatch,
+        executed,
+        result={
+            "success": True,
+            "result": "cpu,region=ap-guangzhou usage=1",
+            "error": "leak ak-secret-value community-secret",
+        },
+    )
+
+    result = CollectDetectService.run_task(
+        task.id,
+        {
+            "instance": {
+                "config_id": "detect",
+                "ENV_API_KEY": "ak-secret-value",
+                "ENV_REGION": "ap-guangzhou",
+                "ENV_COMMUNITY": "community-secret",
+            },
+            "env": {},
+            "timeout": 30,
+        },
+    )
+
+    assert executed["env"]["API_KEY__detect"] == "ak-secret-value"
+    assert executed["env"]["REGION__detect"] == "ap-guangzhou"
+    assert executed["env"]["COMMUNITY__detect"] == "community-secret"
+    assert "ak-secret-value" not in result["stderr"]
+    assert "community-secret" not in result["stderr"]
+    assert "ap-guangzhou" in result["stdout"]
+    assert 'interval = "60s"' in executed["command"]
+    assert 'interval = "s"' not in executed["command"]
+
+
+@pytest.mark.django_db
+def test_collect_detect_renders_every_selected_metric_type(monkeypatch):
+    _plugin, task = _prepare_detect_task(
+        node_id="node-metrics",
+        plugin_name="MultiMetric",
+        collect_type="host",
+        templates=[
+            ("cpu", "[[inputs.cpu]]\n"),
+            ("mem", "[[inputs.mem]]\n"),
+            ("disk", "[[inputs.disk]]\n"),
+        ],
+        task_fingerprint="fp-metrics",
+    )
+    executed = {"called": False}
+    _bind_executor(
+        monkeypatch,
+        executed,
+        result={"success": True, "result": "cpu value=1\nmem value=1", "error": ""},
+    )
+
+    CollectDetectService.run_task(
+        task.id,
+        {"instance": {"config_id": "detect", "metric_type": ["cpu", "mem"]}, "env": {}},
+    )
+
+    assert "[[inputs.cpu]]" in executed["command"]
+    assert "[[inputs.mem]]" in executed["command"]
+    assert "[[inputs.disk]]" not in executed["command"]
+    assert 'ansible_node_id = "node-metrics"' not in executed["command"]
+
+
+@pytest.mark.django_db
+def test_collect_detect_node_id_and_probe_metrics_stay_success(monkeypatch, collect_detect_region_env):
+    collect_detect_region_env.region = {"STARGAZER_URL": "http://stargazer.internal"}
+    collect_detect_region_env.public = {}
+    _plugin, task = _prepare_detect_task(
+        node_id="node-remote",
+        plugin_name="RemoteHost",
+        collect_type="http",
+        templates=[
+            (
+                "host",
+                '[[inputs.prometheus]]\n  urls = ["${STARGAZER_URL}/api"]\n  ansible_node_id = "{{ node_id }}"\n',
+            )
+        ],
+        task_fingerprint="fp-node",
+    )
+    executed = {"called": False}
+    _bind_executor(
+        monkeypatch,
+        executed,
+        result={"success": True, "result": "ping,url=down result_code=4i", "error": ""},
+    )
+
+    result = CollectDetectService.run_task(task.id, {"instance": {"config_id": "detect"}, "env": {}, "timeout": 30})
+
+    task.refresh_from_db()
+    assert 'ansible_node_id = "node-remote"' in executed["command"]
+    assert result["has_metrics"] is True
+    assert task.status == "success"
+    assert task.error_message == ""
+    assert "warning_code" not in result
+
+
+@pytest.mark.django_db
+def test_collect_detect_empty_metrics_stays_success_with_warning(monkeypatch):
+    _plugin, task = _prepare_detect_task(
+        node_id="node-empty",
+        plugin_name="EmptyMetrics",
+        collect_type="cpu",
+        templates=[("cpu", "[[inputs.cpu]]\n")],
+        task_fingerprint="fp-empty",
+    )
+    executed = {"called": False}
+    _bind_executor(monkeypatch, executed, result={"success": True, "result": "\n# no metrics\n", "error": "", "exit_code": 0})
+
+    result = CollectDetectService.run_task(task.id, {"instance": {}, "env": {}, "timeout": 30})
+
+    task.refresh_from_db()
+    assert task.status == "success"
+    assert result["has_metrics"] is False
+    assert result["warning_code"] == "empty_metrics"
+    assert task.error_message == EMPTY_METRICS_MESSAGE
+    windows_task = CollectDetectTask.objects.create(
+        status="pending",
+        phase="validate",
+        monitor_plugin_id=task.monitor_plugin_id,
+        monitor_object_id=1,
+        collector="Telegraf",
+        collect_type="cpu",
+        node_id="node-empty",
+        request_fingerprint="fp-win",
+        created_by="admin",
+        organization=3,
+    )
+    windows_line = "win_perf_counters,objectname=Network\\ Interface Bytes\\ Received/sec=12i"
+    _bind_executor(monkeypatch, executed, result={"success": True, "result": windows_line, "error": ""})
+    windows_result = CollectDetectService.run_task(windows_task.id, {"instance": {}, "env": {}, "timeout": 30})
+    assert windows_result["has_metrics"] is True
+    assert "warning_code" not in windows_result
+
+
+@pytest.mark.django_db
+def test_collect_detect_maps_auth_unreachable_and_nats_timeout(monkeypatch, collect_detect_region_env):
+    collect_detect_region_env.region = {"STARGAZER_URL": "http://stargazer.internal"}
+    _plugin, auth_task = _prepare_detect_task(
+        node_id="node-auth",
+        plugin_name="AuthHttp",
+        collect_type="http",
+        templates=[("host", 'urls = ["${STARGAZER_URL}/metrics"]\n')],
+        task_fingerprint="fp-auth",
+    )
+    executed = {"called": False}
+    _bind_executor(
+        monkeypatch,
+        executed,
+        result={"success": False, "result": "", "error": "HTTP/1.1 401 Unauthorized", "exit_code": 1},
+    )
+    auth_result = CollectDetectService.run_task(auth_task.id, {"instance": {}, "env": {}, "timeout": 45})
+    auth_task.refresh_from_db()
+    assert auth_task.status == "failed"
+    assert auth_result["stderr"]
+    assert auth_task.error_message == AUTH_REJECTED_MESSAGE
+
+    unreachable_task = CollectDetectTask.objects.create(
+        status="pending",
+        phase="validate",
+        monitor_plugin_id=auth_task.monitor_plugin_id,
+        monitor_object_id=1,
+        collector="Telegraf",
+        collect_type="http",
+        node_id="node-auth",
+        request_fingerprint="fp-unreachable",
+        created_by="admin",
+        organization=3,
+    )
+    _bind_executor(
+        monkeypatch,
+        executed,
+        result={"success": False, "result": "", "error": "dial tcp 10.0.0.8:443: connection refused", "exit_code": 1},
+    )
+    CollectDetectService.run_task(unreachable_task.id, {"instance": {}, "env": {}, "timeout": 45})
+    unreachable_task.refresh_from_db()
+    assert unreachable_task.error_message == STARGAZER_UNREACHABLE_MESSAGE
+    assert unreachable_task.status == "failed"
+
+    timeout_task = CollectDetectTask.objects.create(
+        status="pending",
+        phase="validate",
+        monitor_plugin_id=auth_task.monitor_plugin_id,
+        monitor_object_id=1,
+        collector="Telegraf",
+        collect_type="http",
+        node_id="node-auth",
+        request_fingerprint="fp-timeout",
+        created_by="admin",
+        organization=3,
+    )
+    _bind_executor(monkeypatch, executed, error=RpcTimeoutError("local.execute", "execute", 45))
+    timeout_result = CollectDetectService.run_task(timeout_task.id, {"instance": {}, "env": {}, "timeout": 45})
+    timeout_task.refresh_from_db()
+    assert timeout_task.status == "failed"
+    assert timeout_task.error_message == probe_timeout_message(45)
+    assert timeout_result["stderr"] == probe_timeout_message(45)
+    assert "rpc.request_timeout" not in timeout_result["stderr"]
+
+
+@pytest.mark.django_db
+def test_create_collect_detect_task_limits_inflight_per_node(monkeypatch):
+    plugin = MonitorPlugin.objects.create(
+        name="BusyNode",
+        collector="Telegraf",
+        collect_type="cpu",
+        support_collect_detect=True,
+    )
+    monkeypatch.setattr(
+        "apps.monitor.tasks.collect_detect.run_collect_detect_task.delay",
+        lambda task_id, runtime_payload: None,
+    )
+    for index in range(2):
+        CollectDetectTask.objects.create(
+            status="running" if index else "pending",
+            phase="execute_once",
+            monitor_plugin_id=plugin.id,
+            monitor_object_id=1,
+            collector="Telegraf",
+            collect_type="cpu",
+            node_id="node-busy",
+            request_fingerprint=f"fp-busy-{index}",
+            created_by="admin",
+            organization=3,
+        )
+
+    with pytest.raises(ValidationAppException, match="2 个"):
+        CollectDetectService.create_task(
+            {
+                "monitor_plugin_id": plugin.id,
+                "monitor_object_id": 1,
+                "node_id": "node-busy",
+                "instance": {"host": "127.0.0.1"},
+            },
+            user=type("User", (), {"username": "admin"})(),
+            organization=3,
+        )
+    assert NODE_DETECT_BUSY_MESSAGE
+
+
+@pytest.mark.django_db
+def test_http_collect_detect_defaults_to_120_seconds(monkeypatch):
+    http_plugin = MonitorPlugin.objects.create(
+        name="HttpCloud",
+        collector="Telegraf",
+        collect_type="http",
+        support_collect_detect=True,
+    )
+    cpu_plugin = MonitorPlugin.objects.create(
+        name="CpuLocal",
+        collector="Telegraf",
+        collect_type="cpu",
+        support_collect_detect=True,
+    )
+    dispatched = []
+    monkeypatch.setattr(
+        "apps.monitor.tasks.collect_detect.run_collect_detect_task.delay",
+        lambda task_id, runtime_payload: dispatched.append(runtime_payload["timeout"]),
+    )
+    user = type("User", (), {"username": "admin"})()
+    CollectDetectService.create_task(
+        {"monitor_plugin_id": http_plugin.id, "monitor_object_id": 1, "node_id": "node-http", "instance": {"host": "10.0.0.1"}},
+        user=user,
+        organization=3,
+    )
+    CollectDetectService.create_task(
+        {"monitor_plugin_id": cpu_plugin.id, "monitor_object_id": 1, "node_id": "node-cpu", "instance": {"host": "10.0.0.2"}},
+        user=user,
+        organization=3,
+    )
+    CollectDetectService.create_task(
+        {
+            "monitor_plugin_id": http_plugin.id,
+            "monitor_object_id": 1,
+            "node_id": "node-http-cap",
+            "timeout": 9999,
+            "instance": {"host": "10.0.0.3"},
+        },
+        user=user,
+        organization=3,
+    )
+
+    assert dispatched == [HTTP_DEFAULT_TIMEOUT_SECONDS, 60, 600]

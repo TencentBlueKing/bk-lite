@@ -8,6 +8,146 @@ export interface CollectDetectFingerprintInput {
 export interface CollectDetectTaskLike {
   status: 'pending' | 'running' | 'success' | 'failed' | 'warning' | 'stopped';
   warning_type?: 'no_permission' | 'rate_limit';
+  error_message?: string;
+  result?: {
+    warning_code?: string;
+    has_metrics?: boolean;
+    stdout?: unknown;
+    stderr?: unknown;
+    exit_code?: number;
+    request_url?: unknown;
+  } | null;
+}
+
+export const DEFAULT_COLLECT_DETECT_TIMEOUT_SECONDS = 60;
+export const HTTP_COLLECT_DETECT_TIMEOUT_SECONDS = 120;
+export const COLLECT_DETECT_POLL_INTERVAL_MS = 2000;
+export const COLLECT_DETECT_POLL_MARGIN_SECONDS = 20;
+/** 批量创建必须低于后端 2/second，并发 1 再留启动间隔。 */
+export const COLLECT_DETECT_BATCH_CONCURRENCY = 1;
+export const COLLECT_DETECT_BATCH_START_GAP_MS = 600;
+
+export const defaultCollectDetectTimeoutSeconds = (collectType?: string | null) =>
+  String(collectType || '')
+    .trim()
+    .toLowerCase() === 'http'
+    ? HTTP_COLLECT_DETECT_TIMEOUT_SECONDS
+    : DEFAULT_COLLECT_DETECT_TIMEOUT_SECONDS;
+
+export const collectDetectMaxRetries = (
+  debugTimeoutSeconds: number,
+  marginSeconds = COLLECT_DETECT_POLL_MARGIN_SECONDS
+) => {
+  const timeout = Number(debugTimeoutSeconds);
+  const safe =
+    Number.isFinite(timeout) && timeout > 0
+      ? timeout
+      : DEFAULT_COLLECT_DETECT_TIMEOUT_SECONDS;
+  return Math.max(
+    1,
+    Math.ceil(
+      ((safe + marginSeconds) * 1000) / COLLECT_DETECT_POLL_INTERVAL_MS
+    ) + 2
+  );
+};
+
+export const isEmptyCollectDetectMetrics = (task: {
+  result?: { warning_code?: string } | null;
+}) => task?.result?.warning_code === 'empty_metrics';
+
+export const summarizeCollectDetectError = (message?: string, limit = 80) => {
+  const text = String(message || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text) return '';
+  if (text.length <= limit) return text;
+  return `${text.slice(0, limit)}…`;
+};
+
+export interface CollectDetectOutputBlock {
+  label: 'stdout' | 'stderr';
+  value: string;
+}
+
+export const getCollectDetectOutputBlocks = (task: {
+  result?: { stdout?: unknown; stderr?: unknown } | null;
+}): CollectDetectOutputBlock[] => {
+  const result = task.result || {};
+  const blocks: CollectDetectOutputBlock[] = [];
+  if (
+    result.stdout !== undefined &&
+    result.stdout !== null &&
+    String(result.stdout) !== ''
+  ) {
+    blocks.push({ label: 'stdout', value: String(result.stdout) });
+  }
+  if (
+    result.stderr !== undefined &&
+    result.stderr !== null &&
+    String(result.stderr) !== ''
+  ) {
+    blocks.push({ label: 'stderr', value: String(result.stderr) });
+  }
+  return blocks;
+};
+
+export const collectDetectAlertType = (
+  tone: CollectDetectPresentationTone
+): 'error' | 'warning' | null => {
+  if (tone === 'error') return 'error';
+  if (tone === 'warning') return 'warning';
+  return null;
+};
+
+const defaultSleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+export async function runWithLimitedConcurrency<T>(
+  items: readonly T[],
+  worker: (item: T) => Promise<unknown>,
+  options?: {
+    concurrency?: number;
+    gapMs?: number;
+    sleep?: (ms: number) => Promise<void>;
+  }
+): Promise<void> {
+  const concurrency = Math.max(
+    1,
+    Math.min(2, options?.concurrency ?? COLLECT_DETECT_BATCH_CONCURRENCY)
+  );
+  const gapMs = options?.gapMs ?? COLLECT_DETECT_BATCH_START_GAP_MS;
+  const sleep = options?.sleep ?? defaultSleep;
+  if (!items.length) return;
+  const queue = [...items];
+  let startedCount = 0;
+  let gate: Promise<void> = Promise.resolve();
+  const waitForTurn = () => {
+    const run = gate.then(async () => {
+      if (startedCount > 0 && gapMs > 0) {
+        await sleep(gapMs);
+      }
+      startedCount += 1;
+    });
+    gate = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  };
+  const runners = Array.from(
+    { length: Math.min(concurrency, queue.length) },
+    async () => {
+      while (queue.length) {
+        const item = queue.shift();
+        if (item === undefined) return;
+        await waitForTurn();
+        await worker(item);
+      }
+    }
+  );
+  await Promise.all(runners);
 }
 
 export type CollectDetectPresentationTone = 'processing' | 'success' | 'error' | 'warning';
@@ -58,6 +198,12 @@ export const getCollectDetectResultPresentation = (
     return {
       tone: 'warning',
       titleKey: 'monitor.integrations.trialRunWarning',
+    };
+  }
+  if (isEmptyCollectDetectMetrics(task)) {
+    return {
+      tone: 'warning',
+      titleKey: 'monitor.integrations.collectDetectEmptyMetrics',
     };
   }
   if (task.status === 'success') {
