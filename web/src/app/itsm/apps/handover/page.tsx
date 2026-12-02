@@ -8,6 +8,7 @@ import { showItsmError } from '../../components/error-feedback';
 import { ItsmModal } from '../../components/interaction-surfaces';
 import ItsmListTable from '../../components/itsm-list-table';
 import { ItsmCreateButton, ItsmListToolbar, ItsmRowActions } from '../../components/list-controls';
+import { UserNames } from '../../components/user-names';
 import type { HandoverRecord, HandoverResult, HandoverResultStatus } from '../../types';
 import { HandoverForm } from './handover-form';
 
@@ -106,11 +107,11 @@ export default function Page() {
   }, [ready, listHandovers, refresh]);
 
   const columns: TableColumnsType<HandoverRecord> = [
-    { title: '交出人', dataIndex: 'from_user' },
-    { title: '接收人', dataIndex: 'to_user' },
-    { title: '工单数', render: (_, row) => Array.isArray(row.ticket_ids) ? row.ticket_ids.length : '—' },
+    { title: '交出人', dataIndex: 'from_user', render: (value: string) => <UserNames names={value ? [value] : []} /> },
+    { title: '接收人', dataIndex: 'to_user', render: (value: string) => <UserNames names={value ? [value] : []} /> },
+    { title: '工单数', render: (_, row) => Array.isArray(row.ticket_ids) ? row.ticket_ids.length : '--' },
     { title: '执行结果', render: (_, row) => <Summary results={row.results} /> },
-    { title: '创建时间', dataIndex: 'created_at', width: 180, render: value => value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '—' },
+    { title: '创建时间', dataIndex: 'created_at', width: 180, className: 'tabular-nums', render: value => value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--' },
     { title: '操作', width: 160, render: (_, row) => <ItsmRowActions items={[
       { key: 'result', label: '查看交接结果', kind: 'history', onClick: () => setResultId(row.id) },
     ]} /> },

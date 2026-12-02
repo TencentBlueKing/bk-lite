@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from 'react';
 import CustomTable from '@/app/itsm/components/itsm-list-table';
 import { useItsmApi } from '../../api/useItsmApi';
 import { useTranslation } from '@/utils/i18n';
+import { UserNames } from '../../components/user-names';
 import { UserSelector } from '../../components/user-selector';
 
 interface VipItem {
@@ -25,6 +26,7 @@ export default function Page() {
   const [saving,setSaving] = useState(false);
   const [items, setItems] = useState<VipItem[]>([]);
   const [username, setUsername] = useState<string[]>([]);
+  const [userError, setUserError] = useState('');
 
   const load = useCallback(async () => {
     const data = await api.listResources('vips') as { items?: VipItem[] };
@@ -41,13 +43,13 @@ export default function Page() {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
       <div className="flex min-h-0 flex-1 flex-col">
-        <ItsmListToolbar search={{value:keyword,onChange:setKeyword,placeholder:'搜索用户'}} actions={<ItsmCreateButton onClick={() => setOpen(true)} />} />
+        <ItsmListToolbar search={{value:keyword,onChange:setKeyword,placeholder:'搜索用户'}} actions={<ItsmCreateButton onClick={() => { setUserError(''); setOpen(true); }} />} />
         <CustomTable fill queryKey={keyword}
           rowKey="id"
           dataSource={items.filter(item => `${item.username}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
           locale={{ emptyText: t('itsm.admin.emptyVip') }}
           columns={[
-            { title: t('itsm.admin.username'), dataIndex: 'username', key: 'username' },
+            { title: t('itsm.admin.username'), dataIndex: 'username', key: 'username', render: (value: string) => <UserNames names={value ? [value] : []} /> },
             { fixed: 'right' as const, width: 120,
               title: t('itsm.ticket.action'),
               key: 'actions',
@@ -57,10 +59,10 @@ export default function Page() {
         />
       </div>
       <OperateModal formValue={username} title="新建" open={open} onCancel={() => setOpen(false)} confirmLoading={saving} onOk={async () => {
-        if (!username[0]) { message.warning('请选择用户'); return; }
+        if (!username[0]) { setUserError('请选择用户'); return; }
         setSaving(true);
         try { await api.createResource('vips',{username:username[0]}); setOpen(false);setUsername([]);await load(); } catch(error) { showItsmError(error, t('itsm.common.saveFailed'), message.error); } finally { setSaving(false); }
-      }}><div className="flex flex-col gap-4"><FieldRow label={t('itsm.admin.username')}><UserSelector multiple={false} value={username} onChange={setUsername} /></FieldRow></div></OperateModal>
+      }}><div className="flex flex-col gap-4"><FieldRow label={t('itsm.admin.username')} required error={userError}><UserSelector ariaLabel={t('itsm.admin.username')} status={userError ? 'error' : undefined} multiple={false} value={username} onChange={value => { setUsername(value); setUserError(''); }} /></FieldRow></div></OperateModal>
     </div>
   );
 }

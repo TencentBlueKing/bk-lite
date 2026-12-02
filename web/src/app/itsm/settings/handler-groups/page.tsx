@@ -5,12 +5,13 @@ import { showItsmError } from '@/app/itsm/components/error-feedback';
 
 import { ItsmRowActions, ItsmListToolbar, ItsmCreateButton } from '@/app/itsm/components/list-controls';
 
-import { Input, Select, Tag, message } from 'antd';
+import { Input, Select, message } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { ItsmModal as OperateModal } from '@/app/itsm/components/interaction-surfaces';
 import CustomTable from '@/app/itsm/components/itsm-list-table';
 import { useItsmApi } from '../../api/useItsmApi';
 import { useTranslation } from '@/utils/i18n';
+import { UserNames } from '../../components/user-names';
 import { UserSelector } from '../../components/user-selector';
 import { FieldRow } from '../../components/field-row';
 
@@ -32,6 +33,7 @@ export default function HandlerGroupsPage() {
   const [members, setMembers] = useState<string[]>([]);
   const [leaders, setLeaders] = useState<string[]>([]);
   const [canEdit, setCanEdit] = useState(false);
+  const [nameError, setNameError] = useState('');
 
   const load = useCallback(async () => {
     const data = await api.listHandlerGroups() as { items?: HandlerGroupItem[]; can_edit?: boolean };
@@ -51,13 +53,14 @@ export default function HandlerGroupsPage() {
     setName(item?.name || '');
     setMembers(item?.members || []);
     setLeaders(item?.leaders || []);
+    setNameError('');
     setOpen(true);
   };
 
   const save = async () => {
     if (!canEdit) return;
     if (!name.trim()) {
-      message.warning(t('itsm.admin.needGroup'));
+      setNameError(t('itsm.admin.needGroup'));
       return;
     }
     await api.createHandlerGroup({ id: editing?.id, name: name.trim(), members, leaders });
@@ -78,8 +81,8 @@ export default function HandlerGroupsPage() {
           locale={{ emptyText: t('itsm.admin.emptyGroup') }}
           columns={[
             { title: t('itsm.portal.name'), dataIndex: 'name', key: 'name', render: (value: string, item: HandlerGroupItem) => canEdit ? <ItsmListEntry onClick={() => start(item)}>{value}</ItsmListEntry> : value },
-            { title: t('itsm.admin.leader'), dataIndex: 'leaders', key: 'leaders', render: (leaders: string[]) => leaders?.length ? leaders.map((user) => <Tag key={user}>{user}</Tag>) : '—' },
-            { title: t('itsm.admin.members'), dataIndex: 'members', key: 'members', render: (value: string[]) => value?.join('、') || '—' },
+            { title: t('itsm.admin.leader'), dataIndex: 'leaders', key: 'leaders', render: (value: string[]) => <UserNames names={value || []} /> },
+            { title: t('itsm.admin.members'), dataIndex: 'members', key: 'members', render: (value: string[]) => <UserNames names={value || []} /> },
             ...(canEdit ? [{ fixed: 'right' as const, width: 160,
               title: t('itsm.ticket.action'),
               key: 'actions',
@@ -91,8 +94,8 @@ export default function HandlerGroupsPage() {
       </div>
       <OperateModal formValue={{ name, members, leaders }} title={editing ? t('itsm.admin.editGroup') : t('itsm.admin.newGroup')} open={open} onCancel={() => setOpen(false)} onOk={save}>
         <div className="flex flex-col gap-6">
-          <FieldRow label={t('itsm.portal.name')}>
-            <Input placeholder={t('itsm.admin.groupName')} value={name} onChange={(event) => setName(event.target.value)} />
+          <FieldRow label={t('itsm.portal.name')} required error={nameError}>
+            <Input status={nameError ? 'error' : undefined} placeholder={t('itsm.admin.groupName')} value={name} onChange={(event) => { setName(event.target.value); setNameError(''); }} />
           </FieldRow>
           <FieldRow label={t('itsm.admin.members')}>
             <UserSelector ariaLabel={t('itsm.admin.members')} value={members} onChange={next => {

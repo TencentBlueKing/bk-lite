@@ -37,6 +37,7 @@ export default function CalendarsPage() {
   const [start, setStart] = useState('09:00');
   const [zone, setZone] = useState('Asia/Shanghai');
   const [end, setEnd] = useState('18:00');
+  const [nameError, setNameError] = useState('');
 
   const load = useCallback(async () => {
     const data = await api.listSla() as { calendars?: CalendarItem[] };
@@ -57,12 +58,13 @@ export default function CalendarsPage() {
     setStart(item?.work_start || '09:00');
     setZone(item?.timezone || 'Asia/Shanghai');
     setEnd(item?.work_end || '18:00');
+    setNameError('');
     setOpen(true);
   };
 
   const save = async () => {
     if (!name.trim()) {
-      message.warning(t('itsm.rule.needCalendar'));
+      setNameError(t('itsm.rule.needCalendar'));
       return;
     }
     await api.saveSla({ kind: 'calendar', id: editing?.id, name: name.trim(), work_days: days, work_start: start, work_end: end, timezone: zone.trim() });
@@ -89,8 +91,8 @@ export default function CalendarsPage() {
       </div>
       <OperateModal formValue={{name,days,start,end,zone}} title={editing ? t('itsm.rule.editCalendar') : t('itsm.rule.newCalendar')} open={open} onCancel={() => setOpen(false)} onOk={save}>
         <div className="flex flex-col gap-6 text-sm">
-          <FieldRow label={t('itsm.portal.name')}>
-            <Input placeholder={t('itsm.rule.windowName')} value={name} onChange={(event) => setName(event.target.value)} />
+          <FieldRow label={t('itsm.portal.name')} required error={nameError}>
+            <Input status={nameError ? 'error' : undefined} placeholder={t('itsm.rule.windowName')} value={name} onChange={(event) => { setName(event.target.value); setNameError(''); }} />
           </FieldRow>
           <FieldRow label={t('itsm.rule.workdays')} align="start">
             <Checkbox.Group options={daysOptions} value={days} onChange={(value) => setDays(value as number[])} />
