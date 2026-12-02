@@ -99,7 +99,7 @@ export default function DataTablesWorkspace({ tableId }: { tableId?: number }) {
     try{
       if(!file.name.toLowerCase().endsWith('.xlsx')||file.size>20*1024*1024)throw new ItsmInputError('请选择20MB以内的 xlsx 文件');
       const content=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||'').split(',')[1]||'');reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file);});
-      const created=await api.importDataTable(content,file.name) as TableItem;await load();router.push(`/itsm/form/tables/${created.id}`);message.success(`已导入：${created.name}`);return true;
+      const created=await api.importDataTable(content,file.name) as TableItem;await load();router.push(`/itsd/form/tables/${created.id}`);message.success(`已导入：${created.name}`);return true;
     }catch(error){notify(error);return false;}finally{setBusy(false);}
   };
   const beginRow=(row?:RowItem)=>{
@@ -112,14 +112,14 @@ export default function DataTablesWorkspace({ tableId }: { tableId?: number }) {
 {permissions.can_add&&<><ImportDialog accept=".xlsx" onImport={upload} /><ItsmCreateButton onClick={()=>{setFormError('');setBaseline(JSON.stringify({name:'',key:'',fields:[{key:'name',label:'名称',type:'string'}],fixedKeys:[]}));setDraft({name:'',key:'',fields:[{key:'name',label:'名称',type:'string'}],fixedKeys:[]});}}>新建</ItsmCreateButton></>}
 </>} />
     <CustomTable storageKey="itsm:tables:position" queryKey={keyword} rowKey="id" dataSource={items.filter(i=>`${i.name} ${i.key}`.toLowerCase().includes(keyword.trim().toLowerCase()))} columns={[
-      {title:'名称',dataIndex:'name',key:'name',render:(value:string,item:TableItem)=><ItsmListEntry href={`/itsm/form/tables/${item.id}`}>{value}</ItsmListEntry>},{title:'标识',dataIndex:'key',key:'key'},
-      { fixed: 'right' as const, width: 120,title:'操作',key:'actions',render:(_:unknown,item:TableItem)=><ItsmRowActions items={[{key: 'action-0', label: t('itsm.admin.data'), kind: 'data' as const, onClick: ()=>router.push(`/itsm/form/tables/${item.id}`)},
+      {title:'名称',dataIndex:'name',key:'name',render:(value:string,item:TableItem)=><ItsmListEntry href={`/itsd/form/tables/${item.id}`}>{value}</ItsmListEntry>},{title:'标识',dataIndex:'key',key:'key'},
+      { fixed: 'right' as const, width: 120,title:'操作',key:'actions',render:(_:unknown,item:TableItem)=><ItsmRowActions items={[{key: 'action-0', label: t('itsm.admin.data'), kind: 'data' as const, onClick: ()=>router.push(`/itsd/form/tables/${item.id}`)},
         ...(permissions.can_edit ? [{key: 'action-1', label: "字段配置", kind: 'configure' as const, onClick: ()=>void editFields(item)}] : []),
         {key: 'action-2', label: "导出", kind: 'export' as const, onClick: ()=>void download(item.id), more: true}]} />},
     ]}/>
     </>}
     {tableId && <section aria-label="数据表数据">
-      <div className="mb-4 flex items-center gap-3"><ItsmBackButton label="返回数据表列表" onClick={()=>leave(()=>router.push('/itsm/form/tables'))} /><span className="text-base font-semibold">{active?.name || '数据表'} · 数据</span><span className="text-xs text-[var(--color-text-3)]">{active?.key}</span></div>
+      <div className="mb-4 flex items-center gap-3"><ItsmBackButton label="返回数据表列表" onClick={()=>leave(()=>router.push('/itsd/form/tables'))} /><span className="text-base font-semibold">{active?.name || '数据表'} · 数据</span><span className="text-xs text-[var(--color-text-3)]">{active?.key}</span></div>
       {rowsError?<Alert type="error" message={rowsError} action={<Button onClick={()=>{if(active)void openRows(active);else if(tableId)void api.getDataTable(tableId).then(value=>openRows(value as TableItem)).catch(notify);}}>重试</Button>}/>:<>
         {canEditRows&&<ItsmListToolbar actions={<ItsmCreateButton onClick={()=>beginRow()}>新增数据</ItsmCreateButton>} />}
         <CustomTable serverPagination={{ ...rowPage, onChange: (page, size) => { if (active) void openRows(active, size === rowPage.pageSize ? page : 1, size); } }} rowKey="id" loading={rowsLoading} dataSource={rows} scroll={{x:'max-content',y:'40vh'}} columns={[

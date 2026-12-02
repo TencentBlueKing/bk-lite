@@ -67,7 +67,7 @@ it.each([[true,true,3,true],[true,false,3,false],[false,true,3,false],[true,true
     const item = screen.queryByRole('menuitem',{name:/复制为新流程/});
     if (!visible) { expect(item).toBeNull(); return; }
     fireEvent.click(item!);
-    await waitFor(() => expect(api.push).toHaveBeenCalledWith('/itsm/workflow/designer/17'));
+    await waitFor(() => expect(api.push).toHaveBeenCalledWith('/itsd/workflow/designer/17'));
     expect(api.duplicateWorkflow).toHaveBeenCalledWith(1,3);
   }
 );

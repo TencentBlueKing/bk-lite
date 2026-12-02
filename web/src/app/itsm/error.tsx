@@ -11,7 +11,7 @@ export default function ItsmError({ reset }: { error: Error & { digest?: string 
     <Alert type="error" showIcon message={t('itsm.ticket.loadFailed')}
       action={<div className="flex gap-2">
         <Button onClick={reset}>{t('itsm.common.tryAgain')}</Button>
-        <Button onClick={() => router.push('/itsm/tickets')}>{t('itsm.common.back')}</Button>
+        <Button onClick={() => router.push('/itsd/tickets')}>{t('itsm.common.back')}</Button>
       </div>} />
   </div>;
 }

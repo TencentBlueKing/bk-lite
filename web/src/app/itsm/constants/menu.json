@@ -3,23 +3,23 @@
     {
       "title": "服务门户",
       "icon": "home",
-      "url": "/itsm/portal",
+      "url": "/itsd/portal",
       "name": "portal",
       "children": [
         {
           "title": "服务目录",
-          "url": "/itsm/portal",
+          "url": "/itsd/portal",
           "name": "portal"
         },
         {
           "title": "服务管理",
-          "url": "/itsm/portal/services",
+          "url": "/itsd/portal/services",
           "name": "portal",
           "isNotMenuItem": true
         },
         {
           "title": "提单",
-          "url": "/itsm/portal/apply",
+          "url": "/itsd/portal/apply",
           "name": "portal",
           "isNotMenuItem": true
         }
@@ -28,17 +28,17 @@
     {
       "title": "工单中心",
       "icon": "renwu",
-      "url": "/itsm/tickets",
+      "url": "/itsd/tickets",
       "name": "ticket",
       "children": [
         {
           "title": "工单列表",
-          "url": "/itsm/tickets",
+          "url": "/itsd/tickets",
           "name": "ticket"
         },
         {
           "title": "工单详情",
-          "url": "/itsm/tickets/detail",
+          "url": "/itsd/tickets/detail",
           "name": "ticket",
           "isNotMenuItem": true
         }
@@ -49,32 +49,32 @@
       "icon": "zuzhiguanli",
       "name": "knowledge",
       "children": [
-        {"title": "知识库", "url": "/itsm/apps/knowledge", "name": "knowledge"},
-        {"title": "值班", "url": "/itsm/apps/duty", "name": "duty"},
-        {"title": "变更", "url": "/itsm/apps/change", "name": "change"},
-        {"title": "交接", "url": "/itsm/apps/handover", "name": "handover"}
+        {"title": "知识库", "url": "/itsd/apps/knowledge", "name": "knowledge"},
+        {"title": "值班", "url": "/itsd/apps/duty", "name": "duty"},
+        {"title": "变更", "url": "/itsd/apps/change", "name": "change"},
+        {"title": "交接", "url": "/itsd/apps/handover", "name": "handover"}
       ]
     },
     {
       "title": "流程设计",
       "icon": "jiqiren2",
-      "url": "/itsm/workflow",
+      "url": "/itsd/workflow",
       "name": "workflow",
       "children": [
         {
           "title": "流程设计",
-          "url": "/itsm/workflow",
+          "url": "/itsd/workflow",
           "name": "workflow"
         },
         {
           "title": "流程类型",
-          "url": "/itsm/workflow/types",
+          "url": "/itsd/workflow/types",
           "name": "workflow",
           "isNotMenuItem": true
         },
         {
           "title": "流程变量",
-          "url": "/itsm/workflow/variables",
+          "url": "/itsd/workflow/variables",
           "name": "workflow",
           "isNotMenuItem": true
         }
@@ -87,27 +87,27 @@
       "children": [
         {
           "title": "表单模型",
-          "url": "/itsm/form",
+          "url": "/itsd/form",
           "name": "form"
         },
         {
           "title": "数据字典",
-          "url": "/itsm/form/dictionaries",
+          "url": "/itsd/form/dictionaries",
           "name": "data"
         },
         {
           "title": "数据表",
-          "url": "/itsm/form/tables",
+          "url": "/itsd/form/tables",
           "name": "data"
         },
         {
           "title": "集成",
-          "url": "/itsm/form/integrations",
+          "url": "/itsd/form/integrations",
           "name": "data"
         },
         {
           "title": "视图模板",
-          "url": "/itsm/form/view-templates",
+          "url": "/itsd/form/view-templates",
           "name": "form",
           "isNotMenuItem": true
         }
@@ -120,32 +120,32 @@
       "children": [
         {
           "title": "SLA",
-          "url": "/itsm/rule/sla",
+          "url": "/itsd/rule/sla",
           "name": "rule"
         },
         {
           "title": "服务日历",
-          "url": "/itsm/rule/calendars",
+          "url": "/itsd/rule/calendars",
           "name": "rule"
         },
         {
           "title": "触发器",
-          "url": "/itsm/rule/triggers",
+          "url": "/itsd/rule/triggers",
           "name": "rule"
         },
         {
           "title": "定时任务",
-          "url": "/itsm/rule/schedules",
+          "url": "/itsd/rule/schedules",
           "name": "rule"
         },
         {
           "title": "决策表",
-          "url": "/itsm/rule/decisions",
+          "url": "/itsd/rule/decisions",
           "name": "rule"
         },
         {
           "title": "状态管理",
-          "url": "/itsm/rule/status",
+          "url": "/itsd/rule/status",
           "name": "status_stage"
         }
       ]
@@ -155,14 +155,14 @@
       "icon": "settings-fill",
       "name": "setting",
       "children": [
-        {"title": "处理组", "url": "/itsm/settings/handler-groups", "name": "org"},
-        {"title": "代理", "url": "/itsm/settings/proxies", "name": "org"},
-        {"title": "VIP", "url": "/itsm/settings/vips", "name": "org"},
-        {"title": "通知模板", "url": "/itsm/settings/notify-templates", "name": "notify"},
-        {"title": "满意度模板", "url": "/itsm/settings/survey-templates", "name": "survey"},
-        {"title": "打印预览", "url": "/itsm/settings/print-templates", "name": "print"},
-        {"title": "公告", "url": "/itsm/settings/announcements", "name": "notify"},
-        {"title": "基础配置", "url": "/itsm/settings", "name": "setting"}
+        {"title": "处理组", "url": "/itsd/settings/handler-groups", "name": "org"},
+        {"title": "代理", "url": "/itsd/settings/proxies", "name": "org"},
+        {"title": "VIP", "url": "/itsd/settings/vips", "name": "org"},
+        {"title": "通知模板", "url": "/itsd/settings/notify-templates", "name": "notify"},
+        {"title": "满意度模板", "url": "/itsd/settings/survey-templates", "name": "survey"},
+        {"title": "打印预览", "url": "/itsd/settings/print-templates", "name": "print"},
+        {"title": "公告", "url": "/itsd/settings/announcements", "name": "notify"},
+        {"title": "基础配置", "url": "/itsd/settings", "name": "setting"}
       ]
     }
   ],
@@ -170,22 +170,22 @@
     {
       "title": "Service portal",
       "icon": "home",
-      "url": "/itsm/portal",
+      "url": "/itsd/portal",
       "name": "portal",
       "children": [
-        {"title": "Catalog", "url": "/itsm/portal", "name": "portal"},
-        {"title": "Services", "url": "/itsm/portal/services", "name": "portal", "isNotMenuItem": true},
-        {"title": "Apply", "url": "/itsm/portal/apply", "name": "portal", "isNotMenuItem": true}
+        {"title": "Catalog", "url": "/itsd/portal", "name": "portal"},
+        {"title": "Services", "url": "/itsd/portal/services", "name": "portal", "isNotMenuItem": true},
+        {"title": "Apply", "url": "/itsd/portal/apply", "name": "portal", "isNotMenuItem": true}
       ]
     },
     {
       "title": "Ticket center",
       "icon": "renwu",
-      "url": "/itsm/tickets",
+      "url": "/itsd/tickets",
       "name": "ticket",
       "children": [
-        {"title": "Ticket list", "url": "/itsm/tickets", "name": "ticket"},
-        {"title": "Ticket detail", "url": "/itsm/tickets/detail", "name": "ticket", "isNotMenuItem": true}
+        {"title": "Ticket list", "url": "/itsd/tickets", "name": "ticket"},
+        {"title": "Ticket detail", "url": "/itsd/tickets/detail", "name": "ticket", "isNotMenuItem": true}
       ]
     },
     {
@@ -193,21 +193,21 @@
       "icon": "zuzhiguanli",
       "name": "knowledge",
       "children": [
-        {"title": "Knowledge base", "url": "/itsm/apps/knowledge", "name": "knowledge"},
-        {"title": "Duty", "url": "/itsm/apps/duty", "name": "duty"},
-        {"title": "Change", "url": "/itsm/apps/change", "name": "change"},
-        {"title": "Handover", "url": "/itsm/apps/handover", "name": "handover"}
+        {"title": "Knowledge base", "url": "/itsd/apps/knowledge", "name": "knowledge"},
+        {"title": "Duty", "url": "/itsd/apps/duty", "name": "duty"},
+        {"title": "Change", "url": "/itsd/apps/change", "name": "change"},
+        {"title": "Handover", "url": "/itsd/apps/handover", "name": "handover"}
       ]
     },
     {
       "title": "Workflow design",
       "icon": "jiqiren2",
-      "url": "/itsm/workflow",
+      "url": "/itsd/workflow",
       "name": "workflow",
       "children": [
-        {"title": "Designer", "url": "/itsm/workflow", "name": "workflow"},
-        {"title": "Types", "url": "/itsm/workflow/types", "name": "workflow", "isNotMenuItem": true},
-        {"title": "Variables", "url": "/itsm/workflow/variables", "name": "workflow", "isNotMenuItem": true}
+        {"title": "Designer", "url": "/itsd/workflow", "name": "workflow"},
+        {"title": "Types", "url": "/itsd/workflow/types", "name": "workflow", "isNotMenuItem": true},
+        {"title": "Variables", "url": "/itsd/workflow/variables", "name": "workflow", "isNotMenuItem": true}
       ]
     },
     {
@@ -215,11 +215,11 @@
       "icon": "weihuzuoyemoban",
       "name": "form",
       "children": [
-        {"title": "Forms", "url": "/itsm/form", "name": "form"},
-        {"title": "Dictionaries", "url": "/itsm/form/dictionaries", "name": "data"},
-        {"title": "Tables", "url": "/itsm/form/tables", "name": "data"},
-        {"title": "Integrations", "url": "/itsm/form/integrations", "name": "data"},
-        {"title": "View templates", "url": "/itsm/form/view-templates", "name": "form", "isNotMenuItem": true}
+        {"title": "Forms", "url": "/itsd/form", "name": "form"},
+        {"title": "Dictionaries", "url": "/itsd/form/dictionaries", "name": "data"},
+        {"title": "Tables", "url": "/itsd/form/tables", "name": "data"},
+        {"title": "Integrations", "url": "/itsd/form/integrations", "name": "data"},
+        {"title": "View templates", "url": "/itsd/form/view-templates", "name": "form", "isNotMenuItem": true}
       ]
     },
     {
@@ -227,12 +227,12 @@
       "icon": "mubiaoguanli",
       "name": "rule",
       "children": [
-        {"title": "SLA", "url": "/itsm/rule/sla", "name": "rule"},
-        {"title": "Calendars", "url": "/itsm/rule/calendars", "name": "rule"},
-        {"title": "Triggers", "url": "/itsm/rule/triggers", "name": "rule"},
-        {"title": "Schedules", "url": "/itsm/rule/schedules", "name": "rule"},
-        {"title": "Decisions", "url": "/itsm/rule/decisions", "name": "rule"},
-        {"title": "Status", "url": "/itsm/rule/status", "name": "status_stage"}
+        {"title": "SLA", "url": "/itsd/rule/sla", "name": "rule"},
+        {"title": "Calendars", "url": "/itsd/rule/calendars", "name": "rule"},
+        {"title": "Triggers", "url": "/itsd/rule/triggers", "name": "rule"},
+        {"title": "Schedules", "url": "/itsd/rule/schedules", "name": "rule"},
+        {"title": "Decisions", "url": "/itsd/rule/decisions", "name": "rule"},
+        {"title": "Status", "url": "/itsd/rule/status", "name": "status_stage"}
       ]
     },
     {
@@ -240,14 +240,14 @@
       "icon": "settings-fill",
       "name": "setting",
       "children": [
-        {"title": "Handler groups", "url": "/itsm/settings/handler-groups", "name": "org"},
-        {"title": "Proxies", "url": "/itsm/settings/proxies", "name": "org"},
-        {"title": "VIP", "url": "/itsm/settings/vips", "name": "org"},
-        {"title": "Notification templates", "url": "/itsm/settings/notify-templates", "name": "notify"},
-        {"title": "Satisfaction templates", "url": "/itsm/settings/survey-templates", "name": "survey"},
-        {"title": "Print preview", "url": "/itsm/settings/print-templates", "name": "print"},
-        {"title": "Announcements", "url": "/itsm/settings/announcements", "name": "notify"},
-        {"title": "System settings", "url": "/itsm/settings", "name": "setting"}
+        {"title": "Handler groups", "url": "/itsd/settings/handler-groups", "name": "org"},
+        {"title": "Proxies", "url": "/itsd/settings/proxies", "name": "org"},
+        {"title": "VIP", "url": "/itsd/settings/vips", "name": "org"},
+        {"title": "Notification templates", "url": "/itsd/settings/notify-templates", "name": "notify"},
+        {"title": "Satisfaction templates", "url": "/itsd/settings/survey-templates", "name": "survey"},
+        {"title": "Print preview", "url": "/itsd/settings/print-templates", "name": "print"},
+        {"title": "Announcements", "url": "/itsd/settings/announcements", "name": "notify"},
+        {"title": "System settings", "url": "/itsd/settings", "name": "setting"}
       ]
     }
   ]
