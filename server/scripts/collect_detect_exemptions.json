@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "exemptions": [
+    {
+      "category": "windows_win_perf_counters",
+      "plugin": "IIS",
+      "path": "Telegraf/host/iis",
+      "reason": "Windows 本机 win_perf_counters（IIS）。计数器只在 IIS 主机上可读，C0 接入前探测不覆盖该采集面。"
+    },
+    {
+      "category": "windows_win_perf_counters",
+      "plugin": "Exchange",
+      "path": "Telegraf/host/exchange",
+      "reason": "Windows 本机 win_perf_counters（Exchange）。计数器只在 Exchange 主机上可读，C0 接入前探测不覆盖该采集面。"
+    },
+    {
+      "category": "windows_win_perf_counters",
+      "plugin": "Active Directory",
+      "path": "Telegraf/host/active_directory",
+      "reason": "Windows 本机 win_perf_counters（Active Directory）。计数器只在域控主机上可读，C0 接入前探测不覆盖该采集面。"
+    },
+    {
+      "category": "phase2_standalone_process",
+      "plugin": "JVM",
+      "path": "JVM-JMX/jmx/jvm",
+      "reason": "Phase 2 独立进程（JVM）。child 模板依赖 ${LISTEN_PORT__{{ config_id }}}，该端口由 JMX exporter 进程注入，C0 探测不会启动该进程。"
+    },
+    {
+      "category": "phase2_standalone_process",
+      "plugin": "Kafka-Exporter",
+      "path": "Kafka-Exporter/exporter/kafka",
+      "reason": "Phase 2 独立进程（Kafka）。child 模板依赖 ${LISTEN_PORT__{{ config_id }}}，该端口由 Kafka exporter 进程注入，C0 探测不会启动该进程。"
+    },
+    {
+      "category": "phase2_standalone_process",
+      "plugin": "Oracle-Exporter",
+      "path": "Oracle-Exporter/exporter/oracle",
+      "reason": "Phase 2 独立进程（Oracle）。child 模板依赖 ${LISTEN_PORT__{{ config_id }}}，该端口由 Oracle exporter 进程注入，C0 探测不会启动该进程。"
+    },
+    {
+      "category": "permanent_exclusion",
+      "plugin": "Firewall Flow NetFlow",
+      "path": "Telegraf/netflow/firewall",
+      "reason": "永久排除。防火墙 NetFlow 流量采样不走 Telegraf child 接入前探测。"
+    },
+    {
+      "category": "permanent_exclusion",
+      "plugin": "Loadbalance Flow NetFlow",
+      "path": "Telegraf/netflow/loadbalance",
+      "reason": "永久排除。负载均衡 NetFlow 流量采样不走 Telegraf child 接入前探测。"
+    },
+    {
+      "category": "permanent_exclusion",
+      "plugin": "Router Flow NetFlow",
+      "path": "Telegraf/netflow/router",
+      "reason": "永久排除。路由器 NetFlow 流量采样不走 Telegraf child 接入前探测。"
+    },
+    {
+      "category": "permanent_exclusion",
+      "plugin": "Switch Flow NetFlow",
+      "path": "Telegraf/netflow/switch",
+      "reason": "永久排除。交换机 NetFlow 流量采样不走 Telegraf child 接入前探测。"
+    },
+    {
+      "category": "permanent_exclusion",
+      "plugin": "Firewall Flow sFlow",
+      "path": "Telegraf/sflow/firewall",
+      "reason": "永久排除。防火墙 sFlow 流量采样不走 Telegraf child 接入前探测。"
+    },
+    {
+      "category": "permanent_exclusion",
+      "plugin": "Loadbalance Flow sFlow",
+      "path": "Telegraf/sflow/loadbalance",
+      "reason": "永久排除。负载均衡 sFlow 流量采样不走 Telegraf child 接入前探测。"
+    },
+    {
+      "category": "permanent_exclusion",
+      "plugin": "Router Flow sFlow",
+      "path": "Telegraf/sflow/router",
+      "reason": "永久排除。路由器 sFlow 流量采样不走 Telegraf child 接入前探测。"
+    },
+    {
+      "category": "permanent_exclusion",
+      "plugin": "Switch Flow sFlow",
+      "path": "Telegraf/sflow/switch",
+      "reason": "永久排除。交换机 sFlow 流量采样不走 Telegraf child 接入前探测。"
+    },
+    {
+      "category": "permanent_exclusion",
+      "plugin": "K8S",
+      "path": "unknown/k8s/k8s",
+      "reason": "永久排除。K8S 为集群对象，不走 Telegraf child 接入前探测。"
+    },
+    {
+      "category": "permanent_exclusion",
+      "plugin": "K3S",
+      "path": "unknown/k3s/k3s",
+      "reason": "永久排除。K3S 为集群对象，不走 Telegraf child 接入前探测。"
+    }
+  ]
+}
