@@ -1,7 +1,7 @@
 'use client';
 
 import { Alert, Button, Input, message, type TableColumnsType } from 'antd';
-import { showItsmError, ItsmInputError } from '@/app/itsm/components/error-feedback';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from '@/utils/i18n';
 import { useItsmApi } from '../api/useItsmApi';
@@ -22,7 +22,8 @@ interface WorkScheduleBoardProps<Row extends ScheduleRow, Draft extends { name: 
   columns: TableColumnsType<Row>;
   toDraft: (row?: Row) => Draft;
   toPayload: (draft: Draft) => Record<string, unknown>;
-  renderFields: (draft: Draft, setDraft: (draft: Draft) => void) => ReactNode;
+  validateFields?: (draft: Draft) => Record<string, string>;
+  renderFields: (draft: Draft, setDraft: (draft: Draft) => void, errors: Record<string, string>) => ReactNode;
   searchValues: (row: Row) => string[];
   view?: {
     key: string;
@@ -52,7 +53,7 @@ interface ScheduleList<Row> {
 }
 
 export function WorkScheduleBoard<Row extends ScheduleRow, Draft extends { name: string }>({
-  kind, title, columns, toDraft, toPayload, renderFields, searchValues, view,
+  kind, title, columns, toDraft, toPayload, validateFields, renderFields, searchValues, view,
 }: WorkScheduleBoardProps<Row, Draft>) {
   const api = useItsmApi();
   const { t } = useTranslation();
@@ -61,6 +62,7 @@ export function WorkScheduleBoard<Row extends ScheduleRow, Draft extends { name:
   const list = state.status === 'ready' ? state.list : { items: [] } satisfies ScheduleList<Row>;
   const [keyword, setKeyword] = useState('');
   const [draft, setDraft] = useState<Draft>();
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [editingId, setEditingId] = useState<number>();
 
   const load = useCallback(async () => {
@@ -79,14 +81,26 @@ export function WorkScheduleBoard<Row extends ScheduleRow, Draft extends { name:
 
   const open = (row?: Row) => {
     setEditingId(row?.id);
+    setFieldErrors({});
     setDraft(row ? toDraft(row) : { ...toDraft(), ...view?.newDraft });
+  };
+
+  const editDraft = (next: Draft) => {
+    setFieldErrors({});
+    setDraft(next);
   };
 
   const save = async () => {
     if (!draft) return;
     const name = draft.name.trim();
-    if (!name) throw new ItsmInputError('请输入名称');
-    const payload = toPayload({ ...draft, name });
+    const next = { ...draft, name };
+    const errors = {
+      ...(name ? {} : { name: '请输入名称' }),
+      ...validateFields?.(next),
+    };
+    setFieldErrors(errors);
+    if (Object.values(errors).some(Boolean)) return;
+    const payload = toPayload(next);
     if (editingId === undefined) {
       await api.createResource(kind, payload);
     } else {
@@ -116,7 +130,7 @@ export function WorkScheduleBoard<Row extends ScheduleRow, Draft extends { name:
   ];
   if (list.can_edit || list.can_delete) {
     tableColumns.push({
-      title: '操作', key: 'actions', width: 120, fixed: 'right',
+      title: '操作', key: 'actions', width: 160, fixed: 'right',
       render: (_, row) => <ItsmRowActions items={[
         { key: 'edit', kind: 'edit', label: '编辑', hidden: !list.can_edit, onClick: () => open(row) },
         { key: 'delete', kind: 'delete', label: '删除', hidden: !list.can_delete, danger: true,
@@ -133,7 +147,7 @@ export function WorkScheduleBoard<Row extends ScheduleRow, Draft extends { name:
     ? <Alert type="error" showIcon message={state.message} action={<Button onClick={() => void load()}>{t('itsm.common.retry')}</Button>} />
     : view?.render
       ? view.render({ rows: filtered, loading, create, edit: list.can_edit ? open : undefined })
-      : <ItsmListTable<Row> rowKey="id" queryKey={view ? `${view.key}:${keyword}` : keyword}
+      : <ItsmListTable<Row> fill rowKey="id" queryKey={view ? `${view.key}:${keyword}` : keyword}
           dataSource={filtered} columns={tableColumns} locale={{ emptyText: loading
             ? <div role="status" aria-label={t('itsm.common.loading')} className="space-y-3 py-2">
               {Array.from({ length: 3 }, (_, row) => <div key={row} className="flex gap-4" aria-hidden="true">
@@ -141,17 +155,17 @@ export function WorkScheduleBoard<Row extends ScheduleRow, Draft extends { name:
               </div>)}
             </div> : `暂无${title}` }} />;
 
-  return <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+  return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
     <ItsmListToolbar leading={view?.leading} filters={view?.filters}
       search={{ value: keyword, onChange: setKeyword, placeholder: `搜索${title}` }}
       actions={create && <ItsmCreateButton onClick={create}>{`新建${title}`}</ItsmCreateButton>} />
-    {content}
+    <div className={view?.render ? 'min-h-0 flex-1 overflow-auto' : 'min-h-0 flex-1 overflow-hidden'}>{content}</div>
     <ItsmModal title={`${editingId === undefined ? '新建' : '编辑'}${title}`} open={!!draft} formValue={draft}
       onOk={save} onCancel={() => setDraft(undefined)}>
-      {draft && <div className="flex flex-col gap-4">
-        <FieldRow label="名称"><Input aria-label="名称" required maxLength={128} value={draft.name}
-          onChange={event => setDraft({ ...draft, name: event.target.value })} /></FieldRow>
-        {renderFields(draft, setDraft)}
+      {draft && <div className="flex flex-col gap-6">
+        <FieldRow label="名称" required error={fieldErrors.name}><Input aria-label="名称" status={fieldErrors.name ? 'error' : undefined} maxLength={128} value={draft.name}
+          onChange={event => editDraft({ ...draft, name: event.target.value })} /></FieldRow>
+        {renderFields(draft, editDraft, fieldErrors)}
       </div>}
     </ItsmModal>
   </div>;

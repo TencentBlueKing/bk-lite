@@ -2,6 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen, cleanup, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Modal } from 'antd';
+import { HandledRequestError } from '@/utils/request';
 import { ItsmModal, ItsmDrawer } from './interaction-surfaces';
 import { IntlProvider } from 'react-intl';
 const wrapper = ({ children }: { children: React.ReactNode }) => <IntlProvider locale="zh" messages={{ 'itsm.ticket.operateFailed': '操作失败', 'itsm.common.save': '保存', 'itsm.common.cancel': '取消' }}>{children}</IntlProvider>;
@@ -31,4 +32,15 @@ it('容器保存失败时隐藏原始异常，展示可理解文案', async () =
   fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
   expect(await screen.findByText('操作失败')).toBeTruthy();
   expect(screen.queryByText('internal secret')).toBeNull();
+});
+it('接口已经提示过的失败不再插进弹窗', async () => {
+  let fail: (error: unknown) => void = () => undefined;
+  render(<ItsmModal title="编辑" open onOk={() => new Promise((_, reject) => { fail = reject; })}>内容</ItsmModal>, { wrapper });
+  fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+  await waitFor(() => expect((screen.getByRole('button', { name: /取\s*消/ }) as HTMLButtonElement).disabled).toBe(true));
+  fail(new HandledRequestError('变更窗口冲突', { status: 409 }));
+  await waitFor(() => expect((screen.getByRole('button', { name: /取\s*消/ }) as HTMLButtonElement).disabled).toBe(false));
+  expect(screen.queryByText('操作失败')).toBeNull();
+  expect(screen.queryByText('变更窗口冲突')).toBeNull();
+  expect(screen.getByText('内容')).toBeTruthy();
 });

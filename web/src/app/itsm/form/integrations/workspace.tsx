@@ -148,7 +148,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
     return null;
   };
 
-  return <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+  return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
     {contextHolder}
     {!integrationId && <><ItsmListToolbar leading={<ItsmListTabs activeKey={kind} onChange={value => {setKind(value as IntegrationTab);sessionStorage.setItem('itsm:integration:kind',value);}} items={[
       { key: 'api', label: <Space><ApiOutlined />API 集成</Space> },
@@ -160,12 +160,12 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
 {kind === 'job' && <><Button href="/job/template/script-library" target="_blank" rel="noopener noreferrer">脚本库</Button><Button href="/job/execution/job-record" target="_blank" rel="noopener noreferrer">执行记录</Button></>}
 {kind !== 'job' && permissions.can_add && <ItsmCreateButton onClick={() => router.push(`/itsp/form/integrations/new-${kind}/configure`)}>新建</ItsmCreateButton>}
 </>} />
-    {kind === 'job' ? <JobCatalog keyword={keyword} /> : <CustomTable storageKey="itsm:integration:position" queryKey={`${kind}:${keyword}`} rowKey="id" dataSource={items.filter(item => item.kind === kind && `${item.name} ${item.config.path || ''}`.toLowerCase().includes(keyword.trim().toLowerCase()))} columns={[
+    {kind === 'job' ? <JobCatalog keyword={keyword} /> : <CustomTable fill storageKey="itsm:integration:position" queryKey={`${kind}:${keyword}`} rowKey="id" dataSource={items.filter(item => item.kind === kind && `${item.name} ${item.config.path || ''}`.toLowerCase().includes(keyword.trim().toLowerCase()))} columns={[
       { title: '名称', dataIndex: 'name', key: 'name', render: (value: string, item: IntegrationItem) => <ItsmListEntry href={`/itsp/form/integrations/${item.id}/configure`}>{value}</ItsmListEntry> },
       { title: kind === 'api' ? '接口地址' : kind === 'python' ? '文件' : '接收地址', key: 'target', render: (_: unknown, item: IntegrationItem) => item.config.path ? <span className="font-mono text-xs">{item.config.method} {item.config.path}</span> : item.config.filename || item.config.url },
       { title: '状态', key: 'enabled', render: (_: unknown, item: IntegrationItem) => <Tag color={item.is_enabled ? 'green' : 'default'}>{item.is_enabled ? '启用' : '停用'}</Tag> },
       { title: '维护人', dataIndex: 'updated_by', key: 'owner' },
-      { fixed: 'right' as const, width: 120, title: '操作', key: 'actions', render: (_: unknown, item: IntegrationItem) => <ItsmRowActions items={[{key: 'action-0', label: permissions.can_edit ? '配置' : '查看', kind: 'configure' as const, onClick: () => router.push(`/itsp/form/integrations/${item.id}/configure`)},
+      { fixed: 'right' as const, width: 200, title: '操作', key: 'actions', render: (_: unknown, item: IntegrationItem) => <ItsmRowActions items={[{key: 'action-0', label: permissions.can_edit ? '配置' : '查看', kind: 'configure' as const, onClick: () => router.push(`/itsp/form/integrations/${item.id}/configure`)},
         {key: 'action-1', label: permissions.can_edit ? '调试 / 记录' : '记录', kind: 'history' as const, onClick: () => router.push(`/itsp/form/integrations/${item.id}/records`)}]} /> },
     ]} />}
     </>}
@@ -178,7 +178,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
       {pageError && <Alert type="error" message={pageError} />}
       {!draft && !selected && !pageError && <div className="flex min-h-48 items-center justify-center"><Spin tip="加载集成"><div className="h-16 w-40" /></Spin></div>}
       <section aria-label="集成配置" className="mx-auto max-w-6xl">
-      {draft && <div className="flex flex-col gap-4 py-3">
+      {draft && <div className="flex flex-col gap-6 py-3">
         <FieldRow label="名称"><Input aria-label="集成名称" value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} maxLength={128} /></FieldRow>
         {draft.id > 0 && <FieldRow label="启用"><Switch checked={draft.is_enabled} onChange={is_enabled => setDraft({ ...draft, is_enabled })} /></FieldRow>}
         {draft.kind === 'api' && <>
@@ -231,7 +231,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
           { title: '任务', dataIndex: 'task_id', key: 'task' }, { title: '状态', key: 'status', render: (_: unknown, row: { status: string; code: string }) => `${statuses[row.status] || row.status} ${row.code}` },
           { title: '事件标识', key: 'event', render: (_, row) => <Typography.Text copyable={{ text: row.event_key }}>{row.event_key.slice(0, 12)}…</Typography.Text> },
           { title: '次数', dataIndex: 'attempts', key: 'attempts' },
-          { fixed: 'right' as const, width: 120, title: '操作', key: 'action', render: (_, row) => deliveryActions(row) },
+          { fixed: 'right' as const, width: 420, title: '操作', key: 'action', render: (_, row) => deliveryActions(row) },
         ]} /></> }] : []),
       ]} />
     </section>}

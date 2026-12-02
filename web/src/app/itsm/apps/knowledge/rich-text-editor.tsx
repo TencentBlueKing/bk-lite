@@ -62,5 +62,5 @@ export default function RichTextEditor({ editorRef, value, onChange, disabled }:
     editorRef.current?.changeTheme(mode === 'dark' ? 'dark' : 'light');
   }, [mode, editorRef]);
 
-  return <div ref={host} className="h-80 min-w-0 rounded-md border border-[var(--color-border)]" />;
+  return <div ref={host} className="h-80 min-w-0 [&_.aie-container]:overflow-hidden [&_.aie-container]:rounded-md [&.aie-theme-light]:[--aie-border-color:var(--color-border)]" />;
 }

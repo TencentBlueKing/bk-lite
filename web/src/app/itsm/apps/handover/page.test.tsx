@@ -1,6 +1,8 @@
 import React from 'react';
+import { message } from 'antd';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { HandledRequestError } from '@/utils/request';
 import Page from './page';
 
 const api = vi.hoisted(() => ({
@@ -78,6 +80,20 @@ it('只有重试权限时可按原编号重试失败项，待核对项始终保�
   const dialog = await screen.findByRole('dialog');
   expect(within(dialog).queryByRole('button', { name: '重试失败或待处理项' })).toBeNull();
   expect(within(dialog).getByText('待核对')).toBeTruthy();
+});
+
+it('重试失败不把异常原文贴进结果弹窗', async () => {
+  const notify = vi.spyOn(message, 'error').mockImplementation(() => ({}) as never);
+  api.listHandovers.mockResolvedValue({ items: [{ ...record, results }], can_add: false, can_retry: true });
+  api.retryHandover.mockRejectedValueOnce(new HandledRequestError('交接冲突', { status: 409 }));
+  render(<Page />);
+  fireEvent.click(await screen.findByRole('button', { name: '查看交接结果' }));
+  fireEvent.click(await screen.findByRole('button', { name: '重试失败或待处理项' }));
+  await waitFor(() => expect(api.retryHandover).toHaveBeenCalledOnce());
+  await waitFor(() => expect((screen.getByRole('button', { name: '关闭结果' }) as HTMLButtonElement).disabled).toBe(false));
+  expect(screen.queryByText('交接冲突')).toBeNull();
+  expect(notify).not.toHaveBeenCalled();
+  notify.mockRestore();
 });
 
 it('只读用户可以看旧记录和结果，但没有新建或重试入口', async () => {

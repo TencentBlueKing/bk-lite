@@ -1,7 +1,7 @@
 'use client';
 
 import { DownloadOutlined, PaperClipOutlined } from '@ant-design/icons';
-import { showItsmError, ItsmInputError } from '@/app/itsm/components/error-feedback';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 import { Alert, App, AutoComplete, Button, Input, Popconfirm, Select, Tag, Upload } from 'antd';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -45,6 +45,7 @@ interface ArticleAttachment {
 interface PendingAttachment {
   key: string;
   file: File;
+  failed?: boolean;
 }
 
 interface ArticlePage {
@@ -103,6 +104,7 @@ export default function KnowledgePage() {
   const openingRequest = useRef<AbortController | null>(null);
   const [pending, setPending] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const [titleError, setTitleError] = useState('');
   const [attachmentPending, setAttachmentPending] = useState<number | null>(null);
   const drawerBusy = saving || attachmentPending !== null;
 
@@ -142,6 +144,7 @@ export default function KnowledgePage() {
       tickets: [], attachments: [], pendingFiles: [], canLink: data.can_link_tickets === true, canUpload: true,
     };
     setSavedForm(JSON.stringify(articleFormValue(next)));
+    setTitleError('');
     setDrawer(next);
   }
 
@@ -160,6 +163,7 @@ export default function KnowledgePage() {
         canUpload: detail.can_upload === true,
       };
       setSavedForm(JSON.stringify(articleFormValue(next)));
+      setTitleError('');
       setDrawer(next);
     } catch (reason) {
       if (!controller.signal.aborted) showItsmError(reason, t('itsm.knowledge.readFailed'), message.error);
@@ -168,10 +172,47 @@ export default function KnowledgePage() {
     }
   }
 
+  async function uploadPendingFile(articleId: number, pendingFile: PendingAttachment) {
+    const form = new FormData();
+    form.append('file', pendingFile.file);
+    const saved = await post<ArticleAttachment>(`/itsm/api/knowledge/${articleId}/attachments`, form, {
+      suppressErrorNotification: true,
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    setDrawer(current => current && {
+      ...current,
+      attachments: [...current.attachments, saved],
+      pendingFiles: current.pendingFiles.filter(file => file.key !== pendingFile.key),
+    });
+  }
+
+  function markPendingFailed(key: string) {
+    setDrawer(current => current && {
+      ...current,
+      pendingFiles: current.pendingFiles.map(file => file.key === key ? { ...file, failed: true } : file),
+    });
+  }
+
+  async function retryPending(pendingFile: PendingAttachment) {
+    if (!drawer || drawer.id === undefined || drawerBusy) return;
+    setSaving(true);
+    try {
+      await uploadPendingFile(drawer.id, pendingFile);
+    } catch {
+      markPendingFailed(pendingFile.key);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function saveArticle() {
     if (!drawer || drawer.mode === 'read') return;
     const title = drawer.title.trim();
-    if (!title) throw new ItsmInputError(t('itsm.knowledge.titleRequired'));
+    if (!title) {
+      setTitleError(t('itsm.knowledge.titleRequired'));
+      return;
+    }
+    setTitleError('');
     const payload = {
       title, content: drawer.content, category: drawer.category.trim(), content_format: drawer.format,
       ...(drawer.canLink ? { ticket_ids: drawer.tickets.map(ticket => ticket.id) } : {}),
@@ -180,38 +221,33 @@ export default function KnowledgePage() {
     setSaving(true);
     try {
       let articleId = drawer.id;
+      let articlePersisted = false;
       if (articleId === undefined) {
         const saved = await post<ArticleDetail>(articlesPath, payload, request);
         articleId = saved.id;
         editDrawer({ id: articleId });
+        articlePersisted = true;
         reload();
       } else if (drawer.mode === 'edit' || data.can_edit) {
         await put(`${articlesPath}/${articleId}`, payload, request);
+        articlePersisted = true;
         reload();
       }
       setSavedForm(JSON.stringify(articleFormValue(drawer)));
 
+      let uploadFailed = false;
       for (const pendingFile of drawer.pendingFiles) {
-        const form = new FormData();
-        form.append('file', pendingFile.file);
         try {
-          const saved = await post<ArticleAttachment>(`/itsm/api/knowledge/${articleId}/attachments`, form, {
-            ...request, headers: { 'Content-Type': 'multipart/form-data' },
-          });
-          setDrawer(current => current && {
-            ...current,
-            attachments: [...current.attachments, saved],
-            pendingFiles: current.pendingFiles.filter(file => file.key !== pendingFile.key),
-          });
+          await uploadPendingFile(articleId, pendingFile);
         } catch {
-          throw new ItsmInputError(t('itsm.knowledge.uploadFailedAfterSave', undefined, {
-            name: pendingFile.file.name,
-            detail: t('itsm.knowledge.attachmentFailed'),
-          }));
+          uploadFailed = true;
+          markPendingFailed(pendingFile.key);
         }
       }
-      setDrawer(null);
-      message.success(drawer.mode === 'create' ? t('itsm.knowledge.draftSaved') : t('itsm.knowledge.articleSaved'));
+      if (articlePersisted || !uploadFailed) {
+        message.success(drawer.mode === 'create' ? t('itsm.knowledge.draftSaved') : t('itsm.knowledge.articleSaved'));
+      }
+      if (!uploadFailed) setDrawer(null);
     } finally {
       setSaving(false);
     }
@@ -257,7 +293,7 @@ export default function KnowledgePage() {
   const formDirty = drawer && drawer.mode !== 'read' && (drawer.pendingFiles.length > 0 || JSON.stringify(articleFormValue(drawer)) !== savedForm);
   const editorDisabled = drawerBusy || (drawer?.mode === 'create' && drawer.id !== undefined && !data.can_edit);
 
-  return <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+  return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
     <ItsmListToolbar
       leading={(data.can_add || data.can_edit || data.can_delete) && <ItsmListTabs activeKey={query.status}
         onChange={status => setQuery(current => ({ ...current, status: status as Filter, page: 1 }))}
@@ -269,7 +305,7 @@ export default function KnowledgePage() {
       actions={data.can_add && <ItsmCreateButton onClick={createDrawer}>{t('itsm.common.create')}</ItsmCreateButton>}
     />
     {error ? <Alert className="mb-3" showIcon type="error" message={error} action={<Button onClick={reload}>{t('itsm.common.retry')}</Button>} />
-    : <CustomTable<Article> rowKey="id" dataSource={data.items} loading={loading || opening} scroll={{ y: 'calc(100vh - 320px)' }}
+    : <div className="min-h-0 min-w-0 flex-1 overflow-hidden [&_.ant-table-body]:overflow-y-auto"><CustomTable<Article> rowKey="id" dataSource={data.items} loading={loading || opening}
       pagination={{ current: query.page, pageSize: query.page_size, total: data.count, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100],
         onChange: (page, size) => setQuery(current => ({ ...current, page: size === current.page_size ? page : 1, page_size: size })) }}
       columns={[
@@ -278,7 +314,7 @@ export default function KnowledgePage() {
         { title: t('itsm.knowledge.status'), key: 'status', width: 120, render: (_, article) => <StatusTag status={article.status} /> },
         { title: t('itsm.knowledge.updatedAt'), key: 'updated_at', width: 200, render: (_, article) => new Date(article.updated_at).toLocaleString() },
         ...(data.can_edit || data.can_delete ? [{
-          title: t('itsm.common.action'), key: 'actions', width: 120, fixed: 'right' as const, render: (_: unknown, article: Article) => <ItsmRowActions items={[
+          title: t('itsm.common.action'), key: 'actions', width: 240, fixed: 'right' as const, render: (_: unknown, article: Article) => <ItsmRowActions items={[
             { key: 'edit', label: t('itsm.common.edit'), kind: 'edit', hidden: !data.can_edit, onClick: () => void openArticle(article, 'edit') },
             { key: 'publish', label: t('itsm.knowledge.publish'), kind: 'publish', hidden: !data.can_edit || article.status === 'published', disabled: pending !== null,
               onClick: () => void updateStatus(article, 'published') },
@@ -288,7 +324,7 @@ export default function KnowledgePage() {
               danger: true, confirm: { title: t('itsm.knowledge.deleteArticle'), content: article.title }, onClick: () => updateStatus(article) },
           ]} />,
         }] : []),
-      ]} />}
+      ]} /></div>}
     <ItsmDrawer open={Boolean(drawer)} width={860} formValue={formDirty || undefined} cancelText={t('itsm.common.cancel')} onCancel={() => setDrawer(null)} confirmLoading={drawerBusy} destroyOnHidden
       onOk={drawer?.mode === 'read' ? undefined : saveArticle} okText={drawer?.mode === 'create' ? t('itsm.knowledge.saveDraft') : t('itsm.common.save')}
       title={drawer?.mode === 'read' ? drawer.title : drawer?.mode === 'edit' ? t('itsm.knowledge.editArticle') : t('itsm.knowledge.createArticle')}>
@@ -305,9 +341,15 @@ export default function KnowledgePage() {
           </section>}
         </> : <>
           <div className="grid gap-4 sm:grid-cols-[2fr_1fr]">
-            <label className="flex min-w-0 flex-col gap-2">{t('itsm.knowledge.title')}
-              <Input value={drawer.title} maxLength={200} disabled={editorDisabled} onChange={event => editDrawer({ title: event.target.value })} />
-            </label>
+            <div className="flex min-w-0 flex-col gap-2">
+              <span className="leading-5 text-[var(--color-text-2)]">
+                <span className="mr-1 text-[var(--color-fail)]" aria-hidden="true">*</span>
+                {t('itsm.knowledge.title')}
+              </span>
+              <Input aria-label={t('itsm.knowledge.title')} status={titleError ? 'error' : undefined} value={drawer.title} maxLength={200} disabled={editorDisabled}
+                onChange={event => { setTitleError(''); editDrawer({ title: event.target.value }); }} />
+              {titleError && <p role="alert" className="m-0 text-xs leading-5 text-[var(--color-fail)]">{titleError}</p>}
+            </div>
             <label className="flex min-w-0 flex-col gap-2">{t('itsm.knowledge.category')}
               <AutoComplete options={categories} value={drawer.category} allowClear disabled={editorDisabled}
                 filterOption={(value, option) => (option?.value ?? '').toLowerCase().includes(value.toLowerCase())}
@@ -341,11 +383,17 @@ export default function KnowledgePage() {
                 <Button size="small" type="text" danger disabled={drawerBusy} aria-label={t('itsm.knowledge.deleteNamedAttachment', undefined, { name: file.name })}>{t('itsm.common.delete')}</Button>
               </Popconfirm>}
             </li>)}
-            {drawer.pendingFiles.map(file => <li className="flex items-center gap-2 py-1" key={file.key}>
-              <span className="min-w-0 truncate">{file.file.name}</span>
-              <Tag>{t('itsm.knowledge.pendingUpload')}</Tag>
-              <Button size="small" type="text" disabled={drawerBusy} aria-label={t('itsm.knowledge.removePendingAttachment', undefined, { name: file.file.name })}
-                onClick={() => editDrawer({ pendingFiles: drawer.pendingFiles.filter(item => item.key !== file.key) })}>{t('itsm.knowledge.remove')}</Button>
+            {drawer.pendingFiles.map(file => <li className="flex flex-col gap-2 py-1" key={file.key}>
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="min-w-0 truncate">{file.file.name}</span>
+                <Tag color={file.failed ? 'error' : undefined}>{t(file.failed ? 'itsm.knowledge.uploadFailed' : 'itsm.knowledge.pendingUpload')}</Tag>
+                {file.failed && <Button size="small" type="link" className="px-0" disabled={drawerBusy}
+                  aria-label={t('itsm.knowledge.retryUpload', undefined, { name: file.file.name })}
+                  onClick={() => void retryPending(file)}>{t('itsm.common.retry')}</Button>}
+                <Button size="small" type="text" danger disabled={drawerBusy} aria-label={t('itsm.knowledge.removePendingAttachment', undefined, { name: file.file.name })}
+                  onClick={() => editDrawer({ pendingFiles: drawer.pendingFiles.filter(item => item.key !== file.key) })}>{t('itsm.knowledge.remove')}</Button>
+              </div>
+              {file.failed && <p role="alert" className="m-0 text-xs text-[var(--color-fail)]">{t('itsm.knowledge.uploadFailedHint', undefined, { name: file.file.name })}</p>}
             </li>)}
           </ul>
         </section>}

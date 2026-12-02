@@ -1,13 +1,23 @@
 'use client';
 
-import { Alert, Button } from 'antd';
+import { Alert, Button, message } from 'antd';
 import { useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import OperateModal from '@/components/operate-modal';
 import OperateDrawer from '@/components/operate-drawer';
+import { HandledRequestError } from '@/utils/request';
 
 import { confirmLeave } from './page-leave';
-import { getItsmInlineError, useItsmErrorText } from './error-feedback';
+import { getItsmInlineError, shouldShowItsmToast, showItsmError, useItsmErrorText } from './error-feedback';
 export { confirmLeave, usePageLeave } from './page-leave';
+
+function reportSaveError(error: unknown, fallback: string, setError: (value: string) => void) {
+  if (error instanceof HandledRequestError) {
+    if (shouldShowItsmToast(error)) showItsmError(error, fallback, message.error);
+    setError('');
+    return;
+  }
+  setError(getItsmInlineError(error, fallback) || '');
+}
 
 function useDirty(open: boolean, value: unknown) {
   const serialized = JSON.stringify(value);
@@ -24,9 +34,9 @@ export function ItsmModal({ formValue, onCancel, onOk, confirmLoading, open, chi
   const [error,setError]=useState('');
   useEffect(()=>{if(open)setError('');},[open]);
   const busy=!!confirmLoading || saving;
-  return <OperateModal zIndex={1300} onOk={async event=>{if(busy)return;setSaving(true);setError('');try{await onOk?.(event);}catch(error){setError(getItsmInlineError(error, t('itsm.ticket.operateFailed', '操作失败')) || '');}finally{setSaving(false);}}} okText={t('itsm.common.save', '保存')} cancelText={t('itsm.common.cancel', '取消')} {...props} open={open} confirmLoading={busy} cancelButtonProps={{...props.cancelButtonProps,disabled:busy || props.cancelButtonProps?.disabled}}
+  return <OperateModal zIndex={1300} onOk={async event=>{if(busy)return;setSaving(true);setError('');try{await onOk?.(event);}catch(error){reportSaveError(error, t('itsm.ticket.operateFailed', '操作失败'), setError);}finally{setSaving(false);}}} okText={t('itsm.common.save', '保存')} cancelText={t('itsm.common.cancel', '取消')} {...props} open={open} confirmLoading={busy} cancelButtonProps={{...props.cancelButtonProps,disabled:busy || props.cancelButtonProps?.disabled}}
     closable={busy ? false : props.closable} keyboard={!busy && props.keyboard !== false} maskClosable={false}
-    onCancel={event => { if (!busy) confirmLeave(dirty, () => onCancel?.(event)); }}>{error && <Alert type="error" message={error} />}{children}</OperateModal>;
+    onCancel={event => { if (!busy) confirmLeave(dirty, () => onCancel?.(event)); }}>{error && <Alert className="mb-4" type="error" message={error} />}{children}</OperateModal>;
 }
 
 type DrawerProps = Omit<ModalProps, 'styles' | 'classNames' | 'onCancel' | 'onOk' | 'footer' | 'width'> & {
@@ -39,11 +49,11 @@ export function ItsmDrawer({ title, subTitle, open, onCancel, onOk, formValue, c
   const [error,setError]=useState('');
   useEffect(()=>{if(open)setError('');},[open]);
   const busy=!!confirmLoading || saving;
-  const save=async()=>{if(busy)return;setSaving(true);setError('');try{await onOk?.();}catch(error){setError(getItsmInlineError(error, t('itsm.ticket.operateFailed', '操作失败')) || '');}finally{setSaving(false);}};
+  const save=async()=>{if(busy)return;setSaving(true);setError('');try{await onOk?.();}catch(error){reportSaveError(error, t('itsm.ticket.operateFailed', '操作失败'), setError);}finally{setSaving(false);}};
   const close = () => { if (!busy) confirmLeave(dirty, () => onCancel?.()); };
   return <OperateDrawer zIndex={1300} title={title} subTitle={subTitle} open={open} width={width} onClose={close}
     maskClosable={false} closable={!busy} keyboard={!busy} destroyOnHidden={destroyOnHidden}
     footer={footer !== undefined ? footer : onOk ? <><Button disabled={busy} onClick={close}>{cancelText ?? t('itsm.common.cancel', '取消')}</Button><Button type="primary" {...okButtonProps} loading={busy} onClick={()=>void save()}>{okText ?? t('itsm.common.save', '保存')}</Button></> : undefined}>
-    {error && <Alert type="error" message={error} />}{children}
+    {error && <Alert className="mb-4" type="error" message={error} />}{children}
   </OperateDrawer>;
 }

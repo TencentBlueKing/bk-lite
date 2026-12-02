@@ -1,7 +1,8 @@
 'use client';
 
-import { Alert, Button, Empty, Form, Input, Rate } from 'antd';
+import { Button, Empty, Form, Input, Rate, message } from 'antd';
 import { useState } from 'react';
+import { showItsmError } from './error-feedback';
 import type { SurveyResult, SurveySubmission, SurveyTemplateSnapshot } from '../types';
 
 export function TicketSurveyPanel({ result, template, canSurvey, onSubmit }: {
@@ -11,7 +12,6 @@ export function TicketSurveyPanel({ result, template, canSurvey, onSubmit }: {
   onSubmit: (answers: SurveySubmission) => Promise<void>;
 }) {
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
 
   if (result) {
     return <div className="flex flex-col gap-3 py-3">
@@ -32,11 +32,10 @@ export function TicketSurveyPanel({ result, template, canSurvey, onSubmit }: {
 
   const submit = async (submission: SurveySubmission) => {
     setSubmitting(true);
-    setError('');
     try {
       await onSubmit(submission);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '评价失败');
+      showItsmError(reason, '评价失败', message.error);
     } finally {
       setSubmitting(false);
     }
@@ -45,7 +44,6 @@ export function TicketSurveyPanel({ result, template, canSurvey, onSubmit }: {
   return <Form<SurveySubmission> layout="vertical" disabled={submitting} initialValues={{ score: 5, comment: '' }}
     onFinish={submit} className="max-w-xl py-3">
     {template?.name && <h3 className="mb-4 text-sm font-medium">{template.name}</h3>}
-    {error && <Alert className="mb-3" type="error" showIcon message={error} />}
     <Form.Item name="score" label="满意度评分" rules={[{ required: true, message: '请选择评分' }]}>
       <Rate allowClear={false} aria-label="满意度评分" />
     </Form.Item>

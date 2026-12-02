@@ -80,7 +80,10 @@ it('附件上传失败时保留原草稿和附件，重试沿用已保存的文�
   });
   expect(await screen.findByText('步骤.md')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
-  expect(await screen.findByText(/步骤.md.*附件操作失败/)).toBeTruthy();
+  expect(await screen.findByText('步骤.md 没传上去，请重新上传')).toBeTruthy();
+  expect(screen.getByText('上传失败')).toBeTruthy();
+  expect(screen.getByRole('button', { name: '重新上传 步骤.md' })).toBeTruthy();
+  expect(screen.queryByText(/附件操作失败/)).toBeNull();
   expect(screen.getByText('步骤.md')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
   await waitFor(() => expect(api.post.mock.calls.map(([path]) => path)).toEqual([
@@ -104,12 +107,21 @@ it.each([false, true])('已删除的附件不参与表单变更判断，文章�
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 
   if (changed) {
-    expect(confirmLeave).toHaveBeenCalledWith(expect.objectContaining({ title: '放弃未保存的修改？' }));
+    expect(confirmLeave).toHaveBeenCalledWith(expect.objectContaining({ title: '放弃未保存的修改？', centered: true }));
     expect(screen.getByLabelText('标题')).toHaveProperty('value', '已变更标题');
   } else {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(confirmLeave).not.toHaveBeenCalled();
   }
+});
+
+it('标题为空时在标题下提示', async () => {
+  api.get.mockResolvedValue({ items: [], count: 0, can_add: true });
+  render(<Page />);
+  fireEvent.click(await screen.findByRole('button', { name: '新建' }));
+  fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+  expect((await screen.findByRole('alert')).textContent).toContain('请填写标题');
+  expect(api.post).not.toHaveBeenCalled();
 });
 
 it('英文界面显示本地化的文章列和编辑文案', async () => {
