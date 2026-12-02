@@ -1,7 +1,7 @@
 {
-  "client_id": "itsd",
-  "name": "IT ServiceDesk",
-  "url": "/itsd/portal",
+  "client_id": "itsp",
+  "name": "IT SERVICE PORTAL",
+  "url": "/itsp/portal",
   "icon": "itsm",
   "tags": [
     "tag.itsm_portal",
@@ -9,7 +9,7 @@
     "tag.itsm_workflow",
     "tag.itsm_form"
   ],
-  "description": "app.itsd",
+  "description": "app.itsp",
   "menus": [
     {
       "name": "Portal",
@@ -221,7 +221,7 @@
   "roles": [
     {
       "name": "admin",
-      "role_name": "itsd--admin",
+      "role_name": "itsp--admin",
       "menus": [
         "portal-View",
         "ticket-View",
@@ -290,7 +290,7 @@
     },
     {
       "name": "handler",
-      "role_name": "itsd--handler",
+      "role_name": "itsp--handler",
       "menus": [
         "ticket-View",
         "ticket-Operate",
@@ -299,7 +299,7 @@
     },
     {
       "name": "user",
-      "role_name": "itsd--user",
+      "role_name": "itsp--user",
       "menus": [
         "portal-View",
         "ticket-View",
@@ -308,7 +308,7 @@
     },
     {
       "name": "designer",
-      "role_name": "itsd--designer",
+      "role_name": "itsp--designer",
       "menus": [
         "workflow-View",
         "workflow-Add",

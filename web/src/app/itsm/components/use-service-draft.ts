@@ -42,7 +42,7 @@ export function useServiceDraft(serviceId: number | undefined, form: FormInstanc
     } catch (reason) { setError(getItsmInlineError(reason, '加载服务失败') || ''); }
   }, [api.portal, api.ticketForm, api.loadDrafts, serviceId]);
   useEffect(() => { if (api.ready && serviceId) void load(); }, [api.ready, serviceId, load]);
-  const detailUrl = (id: number) => `/itsd/tickets/${id}${fromTicketCenter ? '?from=tickets' : ''}`;
+  const detailUrl = (id: number) => `/itsp/tickets/${id}${fromTicketCenter ? '?from=tickets' : ''}`;
   const save = async (submit: boolean) => {
     if (!serviceId || !service?.version_id || lock.current) return;
     if (createdId.current) { router.replace(detailUrl(createdId.current)); return; }

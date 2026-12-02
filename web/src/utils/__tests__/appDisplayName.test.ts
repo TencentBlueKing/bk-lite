@@ -43,8 +43,8 @@ describe('resolveAppDisplayName', () => {
     expect(resolveAppDisplayName({ name: 'mlops', display_name: 'MLOps', is_build_in: true }, tZh)).toBe('MLOps');
     expect(resolveAppDisplayName({ name: 'apm', display_name: 'APM', is_build_in: true }, tZh)).toBe('APM');
     expect(resolveAppDisplayName({ name: 'rum', display_name: 'RUM', is_build_in: true }, tZh)).toBe('RUM');
-    expect(resolveAppDisplayName({ name: 'itsd', display_name: 'IT ServiceDesk', is_build_in: true }, tZh)).toBe('IT服务台');
-    expect(resolveAppDisplayName({ name: 'itsd', display_name: 'IT ServiceDesk', is_build_in: true }, tEn)).toBe('IT ServiceDesk');
+    expect(resolveAppDisplayName({ name: 'itsp', display_name: 'IT SERVICE PORTAL', is_build_in: true }, tZh)).toBe('IT服务台');
+    expect(resolveAppDisplayName({ name: 'itsp', display_name: 'IT SERVICE PORTAL', is_build_in: true }, tEn)).toBe('IT SERVICE PORTAL');
     expect(
       resolveAppDisplayName(
         { name: 'workflow', display_name: 'Workflow', is_build_in: true },
