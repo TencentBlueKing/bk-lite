@@ -21,7 +21,7 @@ def _team_id(team):
     schema=TicketListRequestSerializer,
     inject="team_list_with_user",
     permission="ticket-View",
-    permission_app="itsm",
+    permission_app="it_service_desk",
     summary="按组织查询工单",
 )
 def openapi_list_tickets(page=1, page_size=20, *, team=None, user_info=None):
@@ -40,7 +40,7 @@ def openapi_list_tickets(page=1, page_size=20, *, team=None, user_info=None):
     schema=TicketCreateRequestSerializer,
     inject="team_list_with_user",
     permission="ticket-Add",
-    permission_app="itsm",
+    permission_app="it_service_desk",
     summary="按组织创建工单",
 )
 def openapi_create_ticket(workflow_key, title, *, team=None, user_info=None):
@@ -65,7 +65,7 @@ def openapi_create_ticket(workflow_key, title, *, team=None, user_info=None):
     schema=TicketOperateRequestSerializer,
     inject="team_list_with_user",
     permission="ticket-Operate",
-    permission_app="itsm",
+    permission_app="it_service_desk",
     summary="按组织处理工单",
 )
 def openapi_operate_ticket(ticket_id, action, task_id=None, *, team=None, user_info=None):
@@ -89,7 +89,7 @@ def openapi_operate_ticket(ticket_id, action, task_id=None, *, team=None, user_i
     schema=IdListRequestSerializer,
     inject="team_list_with_user",
     permission="workflow-View",
-    permission_app="itsm",
+    permission_app="it_service_desk",
     summary="按组织查询流程",
 )
 def openapi_list_workflows(page=1, page_size=20, *, team=None, user_info=None):
@@ -108,7 +108,7 @@ def openapi_list_workflows(page=1, page_size=20, *, team=None, user_info=None):
     schema=IdListRequestSerializer,
     inject="team_list_with_user",
     permission="form-View",
-    permission_app="itsm",
+    permission_app="it_service_desk",
     summary="按组织查询表单",
 )
 def openapi_list_forms(page=1, page_size=20, *, team=None, user_info=None):

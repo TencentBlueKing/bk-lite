@@ -540,12 +540,14 @@
     "apm": "APM",
     "rum": "RUM",
     "playground": "Playground",
-    "workflow": "Workflow"
+    "workflow": "Workflow",
+    "it_service_desk": "IT ServiceDesk"
   },
   "app": {
     "ops-analysis": "Integrate operation and maintenance data, analyze potential risks and optimization space from multiple dimensions through dashboards and canvases, provide data support for decision-making, and help improve operation and maintenance quality and business continuity",
     "playground": "Users can experience relevant capabilities here, including AIOps model testing, intelligent agent usage, and more.",
     "log": "For centralized collection, storage, and analysis of log data, helping users achieve efficient log monitoring and troubleshooting.",
+    "it_service_desk": "Request services, approve workflows, and handle tickets.",
     "monitor": "Real-time monitoring and management platform for system operation status, providing data visualization, alert notifications, performance analysis and other functions to help quickly identify problems and ensure business stability",
     "cmdb": "Platform for centralized management of all IT assets and resources of an enterprise, helping organizations effectively track asset lifecycle, optimize resource allocation and ensure system security",
     "alarm": "Gather multiple sources of alarm events from enterprises, intelligently reduce noise, explore deep fault causes, improve operation and maintenance response efficiency, and help quickly locate problems.",
