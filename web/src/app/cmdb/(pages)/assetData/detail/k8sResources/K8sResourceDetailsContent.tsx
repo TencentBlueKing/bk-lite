@@ -3,8 +3,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Input, Select, Space, Spin, Tooltip } from 'antd';
 import {
-  AppstoreOutlined, ClusterOutlined, MenuFoldOutlined, MenuUnfoldOutlined,
-  NodeIndexOutlined, ReloadOutlined, SearchOutlined,
+  AppstoreOutlined, ClusterOutlined, CodeSandboxOutlined, HddOutlined,
+  MenuFoldOutlined, MenuUnfoldOutlined, NodeIndexOutlined, ReloadOutlined, SearchOutlined,
 } from '@ant-design/icons';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useK8sResourceApi } from './api';
@@ -49,19 +49,22 @@ export const K8sOverviewContent: React.FC<{
 }> = ({ data, topology, expanded, branches, onToggleWorkload, onLoadMorePods, onLoadMoreLayer, onOpenList, unownedExpanded, unownedLoading, onToggleUnowned }) => {
   const { t } = useTranslation();
   const metrics = [
-    { label: t('K8sResourceOverview.metrics.namespace'), value: data.summary.namespace_count },
-    { label: t('K8sResourceOverview.metrics.workload'), value: data.summary.workload_count, detail: t('K8sResourceOverview.metrics.otherWorkload', undefined, { count: data.summary.other_workload_count }) },
-    { label: t('K8sResourceOverview.metrics.pod'), value: data.summary.pod_count },
-    { label: t('K8sResourceOverview.metrics.node'), value: data.summary.node_count },
+    { label: t('K8sResourceOverview.metrics.namespace'), value: data.summary.namespace_count, icon: <ClusterOutlined /> },
+    { label: t('K8sResourceOverview.metrics.workload'), value: data.summary.workload_count, detail: t('K8sResourceOverview.metrics.otherWorkload', undefined, { count: data.summary.other_workload_count }), icon: <AppstoreOutlined /> },
+    { label: t('K8sResourceOverview.metrics.pod'), value: data.summary.pod_count, icon: <CodeSandboxOutlined /> },
+    { label: t('K8sResourceOverview.metrics.node'), value: data.summary.node_count, icon: <HddOutlined /> },
   ];
   return (
     <div className={styles.overviewStage}>
       <div className={styles.metricGrid}>
-        {metrics.map(({ label, value, detail }) => (
+        {metrics.map(({ label, value, detail, icon }) => (
           <div className={styles.metricCard} key={label}>
-            <span className={styles.metricLabel}>{label}</span>
-            <span className={styles.metricValue}>{value}</span>
-            {detail ? <span className={styles.metricDetail}>{detail}</span> : null}
+            <div className={styles.metricCopy}>
+              <span className={styles.metricLabel}>{label}</span>
+              <span className={styles.metricValue}>{value}</span>
+              {detail ? <span className={styles.metricDetail}>{detail}</span> : null}
+            </div>
+            <span className={styles.metricMark} aria-hidden="true">{icon}</span>
           </div>
         ))}
       </div>
