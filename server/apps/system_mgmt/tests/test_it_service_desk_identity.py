@@ -11,7 +11,7 @@ from apps.system_mgmt.models import App, CustomMenuGroup, Menu, Role
 
 
 def test_service_desk_django_module_uses_renamed_app_permissions():
-    request = SimpleNamespace(user=SimpleNamespace(permission={"it_service_desk": {"ticket-View"}}))
+    request = SimpleNamespace(user=SimpleNamespace(permission={"itsd": {"ticket-View"}}))
     assert HasPermission()._get_user_permissions(request, "itsm") == {"ticket-View"}
 
 
