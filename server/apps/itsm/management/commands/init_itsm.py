@@ -69,9 +69,9 @@ class Command(BaseCommand):
             "updated_by_domain": DEFAULT_MAINTAINER_DOMAIN,
         }
         # 单独初始化服务台时也补齐菜单组；不覆盖管理员已有的启用或停用配置。
-        if not CustomMenuGroup.objects.filter(app="it_service_desk").exists():
+        if not CustomMenuGroup.objects.filter(app="itsd").exists():
             CustomMenuGroup.objects.get_or_create(
-                app="it_service_desk",
+                app="itsd",
                 display_name="默认菜单",
                 defaults={"is_enabled": True, "is_build_in": True, "menus": [], **actor},
             )

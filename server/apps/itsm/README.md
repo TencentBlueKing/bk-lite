@@ -14,7 +14,7 @@ ITSM 提供服务目录、表单与流程设计、工单处理、规则通知和
 
 排查时同时记录 `ticket_id`、`execution_id` 或 `operation_id`、`process_id`、`job_id`、失败阶段和时间。用这些标识对照工单流转日志、Flowable 历史和作业平台执行记录。`itsm_auto_tick_summary` 只在扫描产生处理结果时记录；空扫描不会持续写 INFO 日志。
 
-`init_realm_resource` 会把名为 `manager` 的角色改成全部菜单。服务台应用的角色标识使用 `it_service_desk--<角色名>`。
+`init_realm_resource` 会把名为 `manager` 的角色改成全部菜单。服务台应用的角色标识使用 `itsd--<角色名>`。
 
 ## 早期里程碑与当时的验收范围
 

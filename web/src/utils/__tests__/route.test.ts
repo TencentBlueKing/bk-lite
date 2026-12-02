@@ -5,6 +5,7 @@ import {
   isAppClientMenuRoute,
   isModuleLinkRoute,
   isWaitingForClientMenus,
+  mapClientName,
   PORTAL_HOME_PATH,
 } from '@/utils/route';
 
@@ -16,6 +17,8 @@ describe('app client route', () => {
   it('reads the first path segment as the client id', () => {
     expect(getClientIdFromRoute('/system-manager/user')).toBe('system-manager');
     expect(getClientIdFromRoute('/cmdb/assetOverview')).toBe('cmdb');
+    expect(getClientIdFromRoute('/itsd/portal')).toBe('itsd');
+    expect(mapClientName(getClientIdFromRoute('/itsd/portal'))).toBe('itsd');
     expect(getClientIdFromRoute('/module-link/cmdb-monitor/tasks/abc')).toBe('cmdb');
     expect(getClientIdFromRoute('/module-link/monitor-cmdb/tasks/abc')).toBe('monitor');
     expect(getClientIdFromRoute('/auth/signin')).toBe('ops-console');

@@ -108,7 +108,7 @@ class HasPermission(object):
             "operation_analysis": "ops-analysis",
             "job_mgmt": "job",
             "patch_mgmt": "patch",
-            "itsm": "it_service_desk",
+            "itsm": "itsd",
         }
         if not self.app_name:
             app_name = app_name_map.get(app_name, app_name)
