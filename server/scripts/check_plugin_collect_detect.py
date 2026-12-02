@@ -24,6 +24,11 @@
 
 未开启插件必须出现在 ``collect_detect_exemptions.json``，路径与 ``plugin`` 名精确匹配。
 名单里多出来的路径、已开启却仍被豁免的插件，都会失败。
+
+另外校验内置插件 ``UI.json`` 的 ``table_columns``。豁免只覆盖 k8s / k3s / netflow /
+sflow 这 10 条永久排除路径（``UI_TABLE_EXEMPT_PATHS``）。Windows win_perf_counters
+与 Phase 2 独立进程仍要校验。每个非豁免插件必须存在 ``UI.json``、内容为合法 JSON
+对象，且 ``table_columns`` 是长度大于 0 的对象数组，每一项都有非空字符串 ``name``。
 """
 
 from __future__ import annotations
@@ -49,6 +54,24 @@ ALLOWED_CATEGORIES = frozenset(
         CATEGORY_WINDOWS_WIN_PERF,
         CATEGORY_PHASE2_PROCESS,
         CATEGORY_PERMANENT,
+    }
+)
+
+# UI.json table_columns 门禁的永久豁免。路径与 collect_detect_exemptions.json 里
+# k8s / k3s / netflow / sflow 的 10 条 permanent_exclusion 精确一致。
+# Windows 三项与 Phase 2 三项不在此集合，必须校验 UI.json。
+UI_TABLE_EXEMPT_PATHS = frozenset(
+    {
+        "Telegraf/netflow/firewall",
+        "Telegraf/netflow/loadbalance",
+        "Telegraf/netflow/router",
+        "Telegraf/netflow/switch",
+        "Telegraf/sflow/firewall",
+        "Telegraf/sflow/loadbalance",
+        "Telegraf/sflow/router",
+        "Telegraf/sflow/switch",
+        "unknown/k8s/k8s",
+        "unknown/k3s/k3s",
     }
 )
 
@@ -109,6 +132,7 @@ class GateReport:
     enabled_count: int
     exempt_count: int
     errors: list[str]
+    ui_checked: int = 0
 
     @property
     def ok(self) -> bool:
@@ -358,6 +382,50 @@ def _normalize_rel_path(value: str) -> str | None:
     return "/".join(parts)
 
 
+def _iter_plugin_dirs(root: Path) -> list[tuple[str, Path]]:
+    """每个含 metrics.json 的插件目录只计一次。路径相对 plugins 根。"""
+    seen: set[str] = set()
+    items: list[tuple[str, Path]] = []
+    for metrics_path in sorted(path for path in root.rglob("metrics.json") if path.is_file()):
+        rel = metrics_path.parent.relative_to(root).as_posix()
+        if rel in seen:
+            continue
+        seen.add(rel)
+        items.append((rel, metrics_path.parent))
+    return items
+
+
+def _check_ui_table_columns(rel: str, directory: Path) -> list[str]:
+    """非豁免插件的 UI.json 必须带非空 table_columns，且每列有非空 name。"""
+    ui_path = directory / "UI.json"
+    label = f"{rel}/UI.json"
+    if not ui_path.is_file():
+        return [f"[missing_ui] {label} 不存在"]
+    try:
+        payload = json.loads(ui_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        return [f"[invalid_ui_json] {label} {exc.__class__.__name__}: {exc}"]
+    if not isinstance(payload, dict):
+        return [f"[invalid_ui_json] {label} 顶层必须是 JSON 对象"]
+    if "table_columns" not in payload:
+        return [f"[missing_table_columns] {label} 缺少 table_columns"]
+    columns = payload["table_columns"]
+    if not isinstance(columns, list):
+        return [f"[invalid_table_columns] {label} table_columns 必须是对象数组"]
+    if len(columns) == 0:
+        return [f"[empty_table_columns] {label} table_columns 不能为空"]
+
+    errors: list[str] = []
+    for index, column in enumerate(columns):
+        if not isinstance(column, dict):
+            errors.append(f"[invalid_table_column] {label} table_columns[{index}] 必须是对象")
+            continue
+        name = column.get("name")
+        if not isinstance(name, str) or not name.strip():
+            errors.append(f"[invalid_table_column] {label} table_columns[{index}] 缺少非空字符串 name")
+    return errors
+
+
 def _count_metrics_files(records: list[PluginRecord], errors: list[str]) -> int:
     invalid = sum(
         1 for error in errors if error.startswith("[invalid_json]") or error.startswith("[duplicate_plugin_dir]")
@@ -412,11 +480,19 @@ def check_collect_detect(plugins_root: Path, exemptions_path: Path | None = None
                 f"[exemption_missing_plugin] {exemption.path} plugin={exemption.plugin!r} 豁免条目指向不存在的插件"
             )
 
+    ui_checked = 0
+    for rel, directory in _iter_plugin_dirs(root):
+        if rel in UI_TABLE_EXEMPT_PATHS:
+            continue
+        ui_checked += 1
+        errors.extend(_check_ui_table_columns(rel, directory))
+
     return GateReport(
         plugin_count=_count_metrics_files(records, errors),
         enabled_count=enabled_count,
         exempt_count=len(exemptions),
         errors=errors,
+        ui_checked=ui_checked,
     )
 
 
@@ -428,7 +504,7 @@ def main(argv: list[str] | None = None) -> int:
     report = check_collect_detect(args.plugins_root, args.exemptions)
     print(
         f"plugins={report.plugin_count} enabled={report.enabled_count} "
-        f"exempt={report.exempt_count} errors={len(report.errors)}"
+        f"exempt={report.exempt_count} ui_checked={report.ui_checked} errors={len(report.errors)}"
     )
     for error in report.errors:
         print(error)
