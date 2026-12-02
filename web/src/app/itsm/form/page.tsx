@@ -23,6 +23,7 @@ export default function FormListPage() {
   const [name, setName] = useState('');
   const [keyword, setKeyword] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [nameError, setNameError] = useState('');
 
   const load = useCallback(async () => {
     const data = await api.listForms() as { items?: NamedItem[] };
@@ -38,7 +39,7 @@ export default function FormListPage() {
 
   const create = async () => {
     if (!name.trim()) {
-      message.warning(t('itsm.admin.needFormName'));
+      setNameError(t('itsm.admin.needFormName'));
       return;
     }
     const created = await api.createForm({ name: name.trim(), key: `form_${Date.now()}` }) as { id: number };
@@ -49,7 +50,7 @@ export default function FormListPage() {
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
       <div className="flex min-h-0 flex-1 flex-col">
         <ItsmListToolbar search={{value: keyword, onChange: setKeyword, label: '搜索表单', placeholder: '搜索名称或标识'}} actions={<>
-<ItsmCreateButton onClick={() => setCreateOpen(true)}>新建</ItsmCreateButton>
+<ItsmCreateButton onClick={() => { setNameError(''); setCreateOpen(true); }}>新建</ItsmCreateButton>
 </>} />
         <CustomTable fill queryKey={keyword}
           rowKey="id"
@@ -70,7 +71,7 @@ export default function FormListPage() {
         />
       </div>
       <OperateModal formValue={name} title={t('itsm.admin.newForm')} open={createOpen} onCancel={() => setCreateOpen(false)} onOk={create}>
-        <FieldRow label={t('itsm.admin.formName')}><Input aria-label="表单名称" value={name} onChange={event => setName(event.target.value)} placeholder={t('itsm.admin.formName')} /></FieldRow>
+        <FieldRow label={t('itsm.admin.formName')} required error={nameError}><Input aria-label="表单名称" status={nameError ? 'error' : undefined} value={name} onChange={event => { setName(event.target.value); setNameError(''); }} placeholder={t('itsm.admin.formName')} /></FieldRow>
       </OperateModal>
     </div>
   );

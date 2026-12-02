@@ -44,6 +44,10 @@ export default function DictionariesPage() {
   const [entryLabel, setEntryLabel] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<DictionaryItem | null>(null);
+  const [nameError, setNameError] = useState('');
+  const [keyError, setKeyError] = useState('');
+  const [entryNameError, setEntryNameError] = useState('');
+  const [entryKeyError, setEntryKeyError] = useState('');
 
   const [canEdit, setCanEdit] = useState(false);
   const [canImport, setCanImport] = useState(false);
@@ -62,10 +66,14 @@ export default function DictionariesPage() {
   const editEntry = (entry: EntryItem | null) => {
     setEntryBaseline(JSON.stringify([entry?.key || '',entry?.label || '',entry?.order || 0,entry?.is_enabled ?? true]));
     setEditingEntry(entry); setEntryKey(entry?.key || ''); setEntryLabel(entry?.label || '');
-    setOrder(entry?.order || 0); setEnabled(entry?.is_enabled ?? true); setEntryOpen(true);
+    setOrder(entry?.order || 0); setEnabled(entry?.is_enabled ?? true); setEntryNameError(''); setEntryKeyError(''); setEntryOpen(true);
   };
   const saveEntry = async () => {
-    if (!current || !entryKey.trim() || !entryLabel.trim()) { message.warning('请填写名称和标识'); return; }
+    const nextName = entryLabel.trim() ? '' : '请填写名称';
+    const nextKey = entryKey.trim() ? '' : '请填写标识';
+    setEntryNameError(nextName);
+    setEntryKeyError(nextKey);
+    if (!current || nextName || nextKey) return;
     setBusy(true);
     try {
       await api.createDictionaryItem(current.id, { id: editingEntry?.id, key: entryKey.trim(), label: entryLabel.trim(), order, is_enabled: enabled });
@@ -109,10 +117,11 @@ export default function DictionariesPage() {
   };
 
   const create = async () => {
-    if (!name.trim() || (!editing && !dictKey.trim())) {
-      message.warning(t('itsm.admin.needDict'));
-      return;
-    }
+    const nextName = name.trim() ? '' : '请填写字典名称';
+    const nextKey = editing || dictKey.trim() ? '' : '请填写标识';
+    setNameError(nextName);
+    setKeyError(nextKey);
+    if (nextName || nextKey) return;
     if (editing) {
       await api.createDictionary({ id: editing.id, name: name.trim() });
     } else {
@@ -141,7 +150,7 @@ export default function DictionariesPage() {
   } catch (error) { showError(error); } finally { setImporting(false); }
   return false;
 }} />}
-{canEdit && <ItsmCreateButton onClick={() => { setEditing(null); setName(''); setDictKey(''); setCreateOpen(true); }}>新建</ItsmCreateButton>}
+{canEdit && <ItsmCreateButton onClick={() => { setEditing(null); setName(''); setDictKey(''); setNameError(''); setKeyError(''); setCreateOpen(true); }}>新建</ItsmCreateButton>}
 </>} />
         <CustomTable fill queryKey={keyword}
           rowKey="id"
@@ -153,7 +162,7 @@ export default function DictionariesPage() {
             { fixed: 'right' as const, width: 160,
               title: t('itsm.ticket.action'),
               key: 'actions',
-              render: (_value: unknown, item: DictionaryItem) => <ItsmRowActions items={[...(canEdit ? [{key: 'action-0', label: t('itsm.common.edit'), kind: 'edit' as const, onClick: () => { setEditing(item); setName(item.name); setDictKey(item.key); setCreateOpen(true); }}] : []),
+              render: (_value: unknown, item: DictionaryItem) => <ItsmRowActions items={[...(canEdit ? [{key: 'action-0', label: t('itsm.common.edit'), kind: 'edit' as const, onClick: () => { setEditing(item); setName(item.name); setDictKey(item.key); setNameError(''); setKeyError(''); setCreateOpen(true); }}] : []),
                 {key: 'action-1', label: t('itsm.admin.items'), kind: 'data' as const, onClick: () => { void openItems(item); }}]} />,
             },
           ]}
@@ -161,11 +170,11 @@ export default function DictionariesPage() {
       </div>
       <OperateModal formValue={{name,dictKey}} title={editing ? t('itsm.admin.editDictionary') : t('itsm.admin.newDictionaryTitle')} open={createOpen} onCancel={() => setCreateOpen(false)} onOk={create}>
         <div className="flex flex-col gap-6 text-sm">
-          <FieldRow label={t('itsm.admin.dictName')}>
-            <Input value={name} onChange={(event) => setName(event.target.value)} />
+          <FieldRow label={t('itsm.admin.dictName')} required error={nameError}>
+            <Input status={nameError ? 'error' : undefined} value={name} onChange={(event) => { setName(event.target.value); setNameError(''); }} />
           </FieldRow>
-          <FieldRow label={t('itsm.admin.dictKey')}>
-            <Input value={dictKey} disabled={Boolean(editing)} onChange={(event) => setDictKey(event.target.value)} />
+          <FieldRow label={t('itsm.admin.dictKey')} required={!editing} error={keyError}>
+            <Input status={keyError ? 'error' : undefined} value={dictKey} disabled={Boolean(editing)} onChange={(event) => { setDictKey(event.target.value); setKeyError(''); }} />
           </FieldRow>
         </div>
       </OperateModal>
@@ -190,8 +199,8 @@ export default function DictionariesPage() {
         </>}
       {entryOpen && <>
         <div className="flex flex-col gap-6">
-          <FieldRow label="名称"><Input aria-label="字典项名称" maxLength={128} value={entryLabel} onChange={event => setEntryLabel(event.target.value)} /></FieldRow>
-          <FieldRow label="标识"><Input aria-label="字典项标识" maxLength={64} disabled={Boolean(editingEntry)} value={entryKey} onChange={event => setEntryKey(event.target.value)} /></FieldRow>
+          <FieldRow label="名称" required error={entryNameError}><Input aria-label="字典项名称" status={entryNameError ? 'error' : undefined} maxLength={128} value={entryLabel} onChange={event => { setEntryLabel(event.target.value); setEntryNameError(''); }} /></FieldRow>
+          <FieldRow label="标识" required={!editingEntry} error={entryKeyError}><Input aria-label="字典项标识" status={entryKeyError ? 'error' : undefined} maxLength={64} disabled={Boolean(editingEntry)} value={entryKey} onChange={event => { setEntryKey(event.target.value); setEntryKeyError(''); }} /></FieldRow>
           {editingEntry && <span className="text-xs text-[var(--color-text-3)]">标识用于表单存储，创建后不可修改。</span>}
           <FieldRow label="排序"><InputNumber aria-label="排序" min={0} max={2147483647} precision={0} value={order} onChange={value => setOrder(value ?? 0)} /></FieldRow>
           <FieldRow label="启用"><Switch aria-label="启用" checked={enabled} onChange={setEnabled} /></FieldRow>

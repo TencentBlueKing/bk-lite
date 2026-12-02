@@ -40,6 +40,8 @@ export default function NotifyTemplatesPage() {
   const [channel, setChannel] = useState<TemplateItem['channel_type']>('site');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
+  const [eventError, setEventError] = useState('');
+  const [titleError, setTitleError] = useState('');
 
   const load = useCallback(async () => {
     const data = await api.listNotifyTemplates() as { items?: TemplateItem[]; can_edit?: boolean };
@@ -60,14 +62,17 @@ export default function NotifyTemplatesPage() {
     setChannel(item?.channel_type === 'im' ? 'im' : 'site');
     setTitle(item?.title_tpl || '');
     setContent(item?.content_tpl || '');
+    setEventError('');
+    setTitleError('');
     setOpen(true);
   };
 
   const save = async () => {
-    if (!event.trim() || !title.trim()) {
-      message.warning(t('itsm.admin.needEvent'));
-      return;
-    }
+    const nextEvent = event.trim() ? '' : '请填写事件';
+    const nextTitle = title.trim() ? '' : '请填写标题';
+    setEventError(nextEvent);
+    setTitleError(nextTitle);
+    if (nextEvent || nextTitle) return;
     setSaving(true);
     try {
       await api.saveNotifyTemplate({ id: editing?.id, event: event.trim(), channel_type: channel, title_tpl: title.trim(), content_tpl: content });
@@ -113,14 +118,14 @@ export default function NotifyTemplatesPage() {
       </div>
       <OperateModal formValue={{event,channel,title,content}} title={editing ? t('itsm.admin.editNotify') : t('itsm.admin.newNotify')} open={open} onCancel={() => setOpen(false)} confirmLoading={saving} onOk={save}>
         <div className="flex flex-col gap-6">
-          <FieldRow label={t('itsm.admin.event')}>
-            <Input aria-label="事件标识" disabled={editing?.is_builtin} placeholder={t('itsm.admin.eventKey')} value={event} onChange={(input) => setEvent(input.target.value)} />
+          <FieldRow label={t('itsm.admin.event')} required error={eventError}>
+            <Input aria-label="事件标识" status={eventError ? 'error' : undefined} disabled={editing?.is_builtin} placeholder={t('itsm.admin.eventKey')} value={event} onChange={(input) => { setEvent(input.target.value); setEventError(''); }} />
           </FieldRow>
           <FieldRow label="通知渠道">
             <Select aria-label="通知渠道" className="w-full" disabled={editing?.is_builtin} value={channel} options={channels} onChange={setChannel} />
           </FieldRow>
-          <FieldRow label={t('itsm.admin.noticeTitle')}>
-            <Input aria-label="通知标题" placeholder={t('itsm.admin.titleTpl')} value={title} onChange={(input) => setTitle(input.target.value)} />
+          <FieldRow label={t('itsm.admin.noticeTitle')} required error={titleError}>
+            <Input aria-label="通知标题" status={titleError ? 'error' : undefined} placeholder={t('itsm.admin.titleTpl')} value={title} onChange={(input) => { setTitle(input.target.value); setTitleError(''); }} />
           </FieldRow>
           <FieldRow label={t('itsm.admin.content')} align="start">
             <Input.TextArea aria-label="通知内容" rows={4} placeholder={t('itsm.admin.contentTpl')} value={content} onChange={(input) => setContent(input.target.value)} />

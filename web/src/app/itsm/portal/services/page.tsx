@@ -62,6 +62,9 @@ export default function ServiceManagePage() {
   const [serviceName, setServiceName] = useState('');
   const [serviceCatalogId, setServiceCatalogId] = useState<number | undefined>();
   const [workflowId, setWorkflowId] = useState<number | undefined>();
+  const [catalogError, setCatalogError] = useState('');
+  const [serviceError, setServiceError] = useState('');
+  const [workflowError, setWorkflowError] = useState('');
   const [description, setDescription] = useState('');
   const [isHot, setIsHot] = useState(false);
   const [canManage, setCanManage] = useState<boolean>();
@@ -108,12 +111,13 @@ export default function ServiceManagePage() {
     setEditingCatalog(item || null);
     setCatalogName(item?.name || '');
     setParentId(item?.parent_id || undefined);
+    setCatalogError('');
     setCatalogOpen(true);
   };
 
   const saveCatalog = async () => {
     if (!catalogName.trim()) {
-      message.warning(t('itsm.portal.needCatalog'));
+      setCatalogError(t('itsm.portal.needCatalog'));
       return;
     }
     await api.createCatalog({ id: editingCatalog?.id, name: catalogName.trim(), parent_id: parentId || null });
@@ -133,14 +137,17 @@ export default function ServiceManagePage() {
     setVisibility(item?.visibility || "all");
     setVisibleUsers(item?.visible_users || []);
     setVisibleGroups(item?.visible_groups || []);
+    setServiceError('');
+    setWorkflowError('');
     setServiceOpen(true);
   };
 
   const saveService = async () => {
-    if (!serviceName.trim() || !workflowId) {
-      message.warning(t('itsm.portal.needService'));
-      return;
-    }
+    const nextName = serviceName.trim() ? '' : '请填写服务名称';
+    const nextWorkflow = workflowId ? '' : '请选择已发布流程';
+    setServiceError(nextName);
+    setWorkflowError(nextWorkflow);
+    if (nextName || nextWorkflow) return;
     if (missingGroup) return;
     await api.createService({
       id: editingService?.id,
@@ -228,9 +235,9 @@ export default function ServiceManagePage() {
             dataSource={shown}
             locale={{ emptyText: t('itsm.portal.emptyServices') }}
             columns={[
-              { title: t('itsm.portal.name'), dataIndex: 'name', key: 'name', ellipsis: true, render: (value: string, item: ServiceItem) => <ItsmListEntry onClick={() => startService(item)}>{value}</ItsmListEntry> },
-              { title: t('itsm.ticket.flow'), dataIndex: 'workflow_name', key: 'workflow_name', width: 180, ellipsis: true, render: (value: string) => <EllipsisWithTooltip className="w-full truncate" text={value || '—'} /> },
-              { title: t('itsm.portal.description'), dataIndex: 'description', key: 'description', ellipsis: true, render: (value: string) => <EllipsisWithTooltip className="w-full truncate" text={value || '—'} /> },
+              { title: t('itsm.portal.name'), dataIndex: 'name', key: 'name', render: (value: string, item: ServiceItem) => <ItsmListEntry onClick={() => startService(item)}>{value}</ItsmListEntry> },
+              { title: t('itsm.ticket.flow'), dataIndex: 'workflow_name', key: 'workflow_name', width: 180, render: (value: string) => <EllipsisWithTooltip className="w-full truncate" text={value || '--'} /> },
+              { title: t('itsm.portal.description'), dataIndex: 'description', key: 'description', render: (value: string) => <EllipsisWithTooltip className="w-full truncate" text={value || '--'} /> },
               {
                 title: t('itsm.portal.hot'),
                 dataIndex: 'is_hot',
@@ -267,8 +274,8 @@ export default function ServiceManagePage() {
       </div>
       <ItsmModal formValue={{catalogName,parentId}} title={editingCatalog ? t('itsm.portal.editCatalog') : t('itsm.portal.newCatalog')} open={catalogOpen} onCancel={() => setCatalogOpen(false)} onOk={saveCatalog}>
         <div className="flex flex-col gap-6">
-          <FieldRow label={t('itsm.portal.name')}>
-            <Input placeholder={t('itsm.portal.catalogName')} value={catalogName} onChange={(event) => setCatalogName(event.target.value)} />
+          <FieldRow label={t('itsm.portal.name')} required error={catalogError}>
+            <Input status={catalogError ? 'error' : undefined} placeholder={t('itsm.portal.catalogName')} value={catalogName} onChange={(event) => { setCatalogName(event.target.value); setCatalogError(''); }} />
           </FieldRow>
           <FieldRow label={t('itsm.portal.parentCatalog')}>
             <Select
@@ -284,8 +291,8 @@ export default function ServiceManagePage() {
       </ItsmModal>
       <OperateModal formValue={{serviceName,serviceCatalogId,workflowId,description,isHot,isEnabled,handlerGroup,visibility,visibleUsers,visibleGroups}} okButtonProps={{ disabled: missingGroup }} title={editingService ? t('itsm.common.edit') : t('itsm.portal.newService')} open={serviceOpen} onCancel={() => setServiceOpen(false)} onOk={saveService}>
         <div className="flex flex-col gap-6">
-          <FieldRow label={t('itsm.portal.name')}>
-            <Input placeholder={t('itsm.portal.serviceName')} value={serviceName} onChange={(event) => setServiceName(event.target.value)} />
+          <FieldRow label={t('itsm.portal.name')} required error={serviceError}>
+            <Input status={serviceError ? 'error' : undefined} placeholder={t('itsm.portal.serviceName')} value={serviceName} onChange={(event) => { setServiceName(event.target.value); setServiceError(''); }} />
           </FieldRow>
           <FieldRow label={t('itsm.portal.ownerCatalog')}>
             <Select
@@ -297,14 +304,15 @@ export default function ServiceManagePage() {
               onChange={setServiceCatalogId}
             />
           </FieldRow>
-          <FieldRow label={t('itsm.ticket.flow')}>
+          <FieldRow label={t('itsm.ticket.flow')} required error={workflowError}>
             <Select
               className="w-full"
+              status={workflowError ? 'error' : undefined}
               aria-label={t('itsm.ticket.flow')}
               placeholder={workflows.length ? t('itsm.portal.bindWorkflow') : t('itsm.portal.noWorkflow')}
               value={workflowId}
               options={workflows.map((item) => ({ value: item.id, label: item.name }))}
-              onChange={id => { setWorkflowId(id); setHandlerGroup(undefined); }}
+              onChange={id => { setWorkflowId(id); setHandlerGroup(undefined); setWorkflowError(''); }}
             />
           </FieldRow>
           {requiresGroup && <FieldRow label={t('itsm.portal.handlerGroup')} align="start">
