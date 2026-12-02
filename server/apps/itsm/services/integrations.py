@@ -10,8 +10,8 @@ from apps.core.openapi.identity import CallerIdentity
 from apps.core.openapi.registry import default_registry
 from apps.core.utils.ssrf_validator import SSRFValidator
 from apps.itsm.models.integration import Integration, IntegrationRun
+from apps.itsm.services.transform_executor import get_transform_executor
 from apps.operation_analysis.services.transform.errors import TransformError
-from apps.operation_analysis.services.transform.executor import get_transform_executor
 
 MAX_BYTES = 100000
 
