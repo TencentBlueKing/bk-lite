@@ -21,7 +21,7 @@ EXPORT = ["ticket-View", "ticket-Export"]
 @pytest.fixture(autouse=True)
 def identity(monkeypatch):
     def live(task, **kwargs):
-        return SimpleNamespace(user=task.username, domain=task.domain, is_superuser=False, permission={"itsm": EXPORT})
+        return SimpleNamespace(user=task.username, domain=task.domain, is_superuser=False, permission={"it_service_desk": EXPORT})
 
     from apps.itsm.services.ticket import export_jobs
 
@@ -271,8 +271,13 @@ def test_global_retention_releases_legacy_and_async_files_in_batches():
     past = timezone.now() - timedelta(days=8)
     for i in range(4):
         item = TicketExportTask.objects.create(
-            username=str(i), domain=str(i), is_async=bool(i % 2), content_base64="file", filename="audit.xlsx",
-            result_manifest={"rows": {"1": 1}}, finished_at=past if i % 2 else None,
+            username=str(i),
+            domain=str(i),
+            is_async=bool(i % 2),
+            content_base64="file",
+            filename="audit.xlsx",
+            result_manifest={"rows": {"1": 1}},
+            finished_at=past if i % 2 else None,
         )
         TicketExportTask.objects.filter(pk=item.pk).update(created_at=past)
     fresh = TicketExportTask.objects.create(username="reader", content_base64="fresh")
