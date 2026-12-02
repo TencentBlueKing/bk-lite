@@ -89,10 +89,10 @@ export default function Page() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
+      <div className="flex min-h-0 flex-1 flex-col">
         <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: '搜索名称或标识' }} actions={<ItsmCreateButton onClick={() => start()} />} />
-        <CustomTable queryKey={keyword}
+        <CustomTable fill queryKey={keyword}
           rowKey="id"
           dataSource={items.filter(item => `${item.name}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
           locale={{ emptyText: t('itsm.rule.emptyStatus') }}
@@ -106,7 +106,7 @@ export default function Page() {
               key: 'transitions',
               render: (_value: unknown, item: StatusItem) => transitions.filter((row) => row.from_id === item.id).map((row) => row.to_name).join('、') || '—',
             },
-            { fixed: 'right' as const, width: 120,
+            { fixed: 'right' as const, width: 160,
               title: t('itsm.ticket.action'),
               key: 'actions',
               render: (_value: unknown, item: StatusItem) => <ItsmRowActions items={[{key: 'action-0', label: t('itsm.common.edit'), kind: 'edit' as const, onClick: () => start(item)},
@@ -116,7 +116,7 @@ export default function Page() {
         />
       </div>
       <OperateModal formValue={{name,key,color,description}} title={editing ? t('itsm.rule.editStatus') : t('itsm.rule.newStatus')} open={open} onCancel={() => setOpen(false)} onOk={save}>
-        <div className="flex flex-col gap-3 text-sm">
+        <div className="flex flex-col gap-6 text-sm">
           <FieldRow label={t('itsm.rule.statusName')}>
             <Input value={name} onChange={(event) => setName(event.target.value)} />
           </FieldRow>

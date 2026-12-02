@@ -1,10 +1,10 @@
 'use client';
 
-import UserAvatar from '@/components/user-avatar';
 import { Select } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { useItsmApi } from '../api/useItsmApi';
 import { useTranslation } from '@/utils/i18n';
+import { formatUserName } from '@/utils/userDisplay';
 import { useItsmRuntimeSettings } from '../settings/runtime-settings';
 
 interface UserOption {
@@ -20,13 +20,14 @@ interface UserSelectorProps {
   placeholder?: string;
   disabled?: boolean;
   ariaLabel?: string;
+  status?: '' | 'error' | 'warning';
   allowClear?: boolean;
   transfer?: { ticketId: number; taskId: number };
 }
 
 const PAGE_SIZE = 10;
 
-export function UserSelector({ id, value = [], onChange, multiple = true, placeholder, disabled, ariaLabel, allowClear = false, transfer }: UserSelectorProps) {
+export function UserSelector({ id, value = [], onChange, multiple = true, placeholder, disabled, ariaLabel, status, allowClear = false, transfer }: UserSelectorProps) {
   const { t } = useTranslation();
   const api = useItsmApi();
   const { settings } = useItsmRuntimeSettings();
@@ -59,7 +60,7 @@ export function UserSelector({ id, value = [], onChange, multiple = true, placeh
       }
       const payload = data as { items?: Array<{ username: string; display_name: string }>; count?: number };
       const rows = (payload.items || []).map((item) => ({
-        label: item.display_name && item.display_name !== item.username ? `${item.display_name} (${item.username})` : item.username,
+        label: formatUserName({ id: item.username, username: item.username, display_name: item.display_name }),
         value: item.username,
       }));
       totalRef.current = payload.count || 0;
@@ -97,6 +98,7 @@ export function UserSelector({ id, value = [], onChange, multiple = true, placeh
     <Select
       id={id}
       aria-label={ariaLabel}
+      status={status}
       allowClear={allowClear}
       mode={multiple ? 'multiple' : undefined}
       showSearch
@@ -126,12 +128,6 @@ export function UserSelector({ id, value = [], onChange, multiple = true, placeh
         const picked = Array.isArray(next) ? next : next ? [String(next)] : [];
         onChange?.(picked.slice(0, multiple ? picked.length : 1));
       }}
-      optionRender={(option) => (
-        <span className="inline-flex items-center gap-2">
-          <UserAvatar userName={String(option.value)} size="small" />
-          {option.label}
-        </span>
-      )}
       notFoundContent={loading ? t('itsm.admin.loadingUsers') : emptyText}
     />
   );

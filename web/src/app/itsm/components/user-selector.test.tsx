@@ -6,13 +6,12 @@ const searchUsers = vi.hoisted(() => vi.fn().mockResolvedValue({ items: [{ usern
 const searchTransferCandidates = vi.hoisted(() => vi.fn());
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => ({ ready: true, searchUsers, searchTransferCandidates }) }));
 vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('@/components/user-avatar', () => ({ default: () => null }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 it('隐藏或未展开的多个用户选择器不预加载，展开后按需查询', async () => {
   render(<><UserSelector ariaLabel="委托人" /><UserSelector ariaLabel="代理人" /></>);
   expect(searchUsers).not.toHaveBeenCalled();
   fireEvent.mouseDown(screen.getByRole('combobox', { name: '委托人' }));
-  await screen.findByText('Alice (alice)');
+  await screen.findByText('Alice(alice)');
   expect(searchUsers).toHaveBeenCalledExactlyOnceWith('', 1);
   fireEvent.change(screen.getByRole('combobox', { name: '委托人' }), { target: { value: 'ali' } });
   await waitFor(() => expect(searchUsers).toHaveBeenLastCalledWith('ali', 1));
@@ -28,7 +27,7 @@ it('展开转交人员选择器时，只查询当前工单和任务的候选人'
   expect(searchTransferCandidates).not.toHaveBeenCalled();
   const select = screen.getByRole('combobox', { name: '接收人' });
   fireEvent.mouseDown(select);
-  await screen.findByText('Bob (bob)');
+  await screen.findByText('Bob(bob)');
   expect(searchTransferCandidates).toHaveBeenCalledExactlyOnceWith(12, 34, '', 1);
   fireEvent.change(select, { target: { value: 'bo' } });
   await waitFor(() => expect(searchTransferCandidates).toHaveBeenLastCalledWith(12, 34, 'bo', 1));

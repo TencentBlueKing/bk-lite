@@ -46,12 +46,12 @@ export default function FormListPage() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
+      <div className="flex min-h-0 flex-1 flex-col">
         <ItsmListToolbar search={{value: keyword, onChange: setKeyword, label: '搜索表单', placeholder: '搜索名称或标识'}} actions={<>
 <ItsmCreateButton onClick={() => setCreateOpen(true)}>新建</ItsmCreateButton>
 </>} />
-        <CustomTable queryKey={keyword}
+        <CustomTable fill queryKey={keyword}
           rowKey="id"
           dataSource={items.filter((item) => !keyword.trim() || `${item.name} ${item.key}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
           locale={{ emptyText: t('itsm.admin.emptyForm') }}

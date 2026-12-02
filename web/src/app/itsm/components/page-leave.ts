@@ -6,7 +6,7 @@ import { useEffect, useRef } from 'react';
 
 export function confirmLeave(dirty: boolean, leave: () => void) {
   if (!dirty) { leave(); return; }
-  Modal.confirm({ zIndex: 1400, title: '放弃未保存的修改？', content: '离开后，本次修改不会保存。', okText: '放弃修改', cancelText: '继续编辑', onOk: leave });
+  Modal.confirm({ centered: true, zIndex: 1400, title: '放弃未保存的修改？', content: '离开后，本次修改不会保存。', okText: '放弃修改', cancelText: '继续编辑', onOk: leave });
 }
 
 export function usePageLeave(dirty: boolean) {

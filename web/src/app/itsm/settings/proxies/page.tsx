@@ -42,10 +42,10 @@ export default function Page() {
   }, [api.ready, load]);
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
+      <div className="flex min-h-0 flex-1 flex-col">
         <ItsmListToolbar search={{value:keyword,onChange:setKeyword,placeholder:'搜索用户'}} actions={<ItsmCreateButton onClick={() => setOpen(true)} />} />
-        <CustomTable queryKey={keyword}
+        <CustomTable fill queryKey={keyword}
           rowKey="id"
           dataSource={items.filter(item => `${item.principal} ${item.agent}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
           locale={{ emptyText: t('itsm.admin.emptyProxy') }}
@@ -53,7 +53,7 @@ export default function Page() {
             { title: t('itsm.admin.principal'), dataIndex: 'principal', key: 'principal' },
             { title: t('itsm.admin.agent'), dataIndex: 'agent', key: 'agent' },
             { title: t('itsm.admin.state'), key: 'enabled', render: (_value: unknown, item: ProxyItem) => (item.is_enabled ? t('itsm.admin.enable') : t('itsm.admin.disable')) },
-            { fixed: 'right' as const, width: 120,
+            { fixed: 'right' as const, width: 160,
               title: t('itsm.ticket.action'),
               key: 'actions',
               render: (_value: unknown, item: ProxyItem) => <ItsmRowActions items={[{key: 'action-0', label: item.is_enabled ? t('itsm.admin.disable') : t('itsm.admin.enable'), kind: 'publish' as const, onClick: () => {
@@ -68,7 +68,7 @@ export default function Page() {
         if (!principal[0] || !agent[0]) { message.warning(t('itsm.admin.needBoth')); return; }
         setSaving(true);
         try { await api.createResource('proxies',{principal:principal[0],agent:agent[0],is_enabled:true}); setOpen(false);setPrincipal([]);setAgent([]);await load(); } catch(error) { showItsmError(error, t('itsm.common.saveFailed'), message.error); } finally { setSaving(false); }
-      }}><div className="flex flex-col gap-4"><FieldRow label={t('itsm.admin.principal')}><UserSelector multiple={false} value={principal} onChange={setPrincipal} /></FieldRow><FieldRow label={t('itsm.admin.agent')}><UserSelector multiple={false} value={agent} onChange={setAgent} /></FieldRow></div></OperateModal>
+      }}><div className="flex flex-col gap-6"><FieldRow label={t('itsm.admin.principal')}><UserSelector multiple={false} value={principal} onChange={setPrincipal} /></FieldRow><FieldRow label={t('itsm.admin.agent')}><UserSelector multiple={false} value={agent} onChange={setAgent} /></FieldRow></div></OperateModal>
     </div>
   );
 }

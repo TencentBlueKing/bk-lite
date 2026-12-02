@@ -84,7 +84,7 @@ export function TicketExportHistory({ onClose }: { onClose: () => void }) {
   const columns: TableColumnsType<TicketExportRecord> = [
     { title: '提交时间', dataIndex: 'created_at', width: 150, className: 'tabular-nums', render: value => dayjs(value).format('YYYY-MM-DD HH:mm:ss') },
     { title: '状态', dataIndex: 'status', width: 85, render: (value: TicketExportRecord['status']) => <Tag color={STATUS[value].color}>{STATUS[value].label}</Tag> },
-    { title: '工单数', dataIndex: 'count', width: 75, align: 'right', className: 'tabular-nums',
+    { title: '工单数', dataIndex: 'count', width: 75, className: 'tabular-nums',
       render: (value, item) => item.status === 'done' ? value : '—' },
     { title: '文件或说明', render: (_, item) => <span className="break-all">
       {item.error || (item.status === 'done' ? item.downloadable ? item.filename : '文件已过期' : '—')}

@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Table, Tag, type TableColumnsType } from 'antd';
+import { Alert, Button, Table, Tag, message, type TableColumnsType } from 'antd';
 import dayjs from 'dayjs';
 import { useItsmApi } from '../../api/useItsmApi';
+import { showItsmError } from '../../components/error-feedback';
 import { ItsmModal } from '../../components/interaction-surfaces';
 import ItsmListTable from '../../components/itsm-list-table';
 import { ItsmCreateButton, ItsmListToolbar, ItsmRowActions } from '../../components/list-controls';
@@ -36,7 +37,6 @@ function HandoverResults({ record, canRetry, onRetry, onClose }: {
   onClose: () => void;
 }) {
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState('');
   const retrying = useRef(false);
   const results = record.results || [];
   const hasRetryable = results.some(row => row.status === 'pending' || row.status === 'failed');
@@ -44,11 +44,10 @@ function HandoverResults({ record, canRetry, onRetry, onClose }: {
     if (!canRetry || !hasRetryable || retrying.current) return;
     retrying.current = true;
     setPending(true);
-    setError('');
     try {
       await onRetry();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : '无法重试交接，请稍后再试');
+      showItsmError(failure, '无法重试交接，请稍后再试', message.error);
     } finally {
       retrying.current = false;
       setPending(false);
@@ -64,7 +63,6 @@ function HandoverResults({ record, canRetry, onRetry, onClose }: {
       <Summary results={results} />
       {results.some(row => row.status === 'unconfirmed') &&
         <Alert type="warning" showIcon message="待核对项需确认实际处理人，暂时不可重试" />}
-      {error && <Alert type="error" showIcon message={error} />}
       <Table<HandoverResult> rowKey={row => `${row.ticket_id}:${row.task_id ?? ''}`} size="small"
         scroll={{ y: 360 }} pagination={false} dataSource={results} locale={{ emptyText: '历史记录无逐项结果' }}
         columns={[
@@ -110,21 +108,21 @@ export default function Page() {
   const columns: TableColumnsType<HandoverRecord> = [
     { title: '交出人', dataIndex: 'from_user' },
     { title: '接收人', dataIndex: 'to_user' },
-    { title: '工单数', align: 'right', render: (_, row) => Array.isArray(row.ticket_ids) ? row.ticket_ids.length : '—' },
+    { title: '工单数', render: (_, row) => Array.isArray(row.ticket_ids) ? row.ticket_ids.length : '—' },
     { title: '执行结果', render: (_, row) => <Summary results={row.results} /> },
     { title: '创建时间', dataIndex: 'created_at', width: 180, render: value => value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '—' },
-    { title: '操作', width: 100, render: (_, row) => <ItsmRowActions items={[
+    { title: '操作', width: 160, render: (_, row) => <ItsmRowActions items={[
       { key: 'result', label: '查看交接结果', kind: 'history', onClick: () => setResultId(row.id) },
     ]} /> },
   ];
   const filteredRows = rows.filter(row => `${row.from_user} ${row.to_user}`.toLowerCase().includes(keyword.trim().toLowerCase()));
 
-  return <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+  return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
     <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, label: '搜索交接', placeholder: '搜索交出人或接收人' }}
       actions={permissions.create && <ItsmCreateButton onClick={() => setCreateOpen(true)}>新建交接</ItsmCreateButton>} />
     {failed && <Alert className="mb-3" type="error" showIcon message="交接记录加载失败"
       action={<Button size="small" onClick={() => setRefresh(value => value + 1)}>重新加载</Button>} />}
-    <ItsmListTable<HandoverRecord> loading={loading} rowKey="id" columns={columns} queryKey={keyword}
+    <ItsmListTable<HandoverRecord> fill loading={loading} rowKey="id" columns={columns} queryKey={keyword}
       dataSource={filteredRows} locale={{ emptyText: '暂无交接记录' }} />
     {createOpen && permissions.create && <HandoverForm onClose={() => setCreateOpen(false)} onCreated={created => {
       setRows(current => [created, ...current]);

@@ -22,19 +22,24 @@ beforeEach(() => {
 
 const mutable = { can_add: true, can_edit: true, can_delete: true };
 const save = () => fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+const pickDateTime = (label: string, value: string) => {
+  const input = screen.getByLabelText(label);
+  fireEvent.change(input, { target: { value } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+};
 
 it('变更窗口保存带时区的时间范围，逆序输入留在弹窗', async () => {
   api.listResources.mockResolvedValue({ items: [], ...mutable });
   render(<ChangePage />);
   fireEvent.click(await screen.findByRole('button', { name: '新建变更窗口' }));
   fireEvent.change(screen.getByLabelText('名称'), { target: { value: '  例行维护  ' } });
-  fireEvent.change(screen.getByLabelText('开始时间'), { target: { value: '2026-12-01T10:00' } });
-  fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '2026-12-01T09:00' } });
+  pickDateTime('开始时间', '2026-12-01 10:00:00');
+  pickDateTime('结束时间', '2026-12-01 09:00:00');
   save();
   expect((await screen.findByRole('alert')).textContent).toContain('结束时间须晚于开始时间');
   expect(api.createResource).not.toHaveBeenCalled();
 
-  fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '2026-12-01T11:00' } });
+  pickDateTime('结束时间', '2026-12-01 11:00:00');
   save();
   await waitFor(() => expect(api.createResource).toHaveBeenCalledWith('changes', {
     name: '例行维护', start_at: new Date('2026-12-01T10:00').toISOString(), end_at: new Date('2026-12-01T11:00').toISOString(),
@@ -49,7 +54,8 @@ it('值班管理可以编辑日期和人员，列表按值班日期搜索', asyn
   expect(screen.queryByText('alice')).toBeNull();
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '2026-12-01' } });
   fireEvent.click(screen.getByRole('button', { name: '白班' }));
-  fireEvent.change(screen.getByLabelText('值班日期'), { target: { value: '2026-12-02' } });
+  fireEvent.click(screen.getByLabelText('值班日期'));
+  fireEvent.click(document.querySelector('[title="2026-12-02"]')!);
   fireEvent.change(screen.getByRole('textbox', { name: '值班人员' }), { target: { value: 'alice,bob' } });
   save();
   await waitFor(() => expect(api.updateResource).toHaveBeenCalledWith('duties', 1, { name: '白班', day: '2026-12-02', members: ['alice', 'bob'] }));

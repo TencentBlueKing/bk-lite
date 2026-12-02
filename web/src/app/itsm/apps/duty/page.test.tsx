@@ -69,6 +69,17 @@ it('管理员从月历选中日期后新建排班，保存当天日期', async (
   await waitFor(() => expect(api.createResource).toHaveBeenCalledWith('duties', { name: '值守', day: date, members: ['alice', 'bob'] }));
 });
 
+it('新建排班缺少必填项时在字段下提示', async () => {
+  openPage();
+  await screen.findByText('一线白班');
+  fireEvent.click(screen.getByRole('button', { name: '新建值班排班' }));
+  fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+  expect(await screen.findByText('请输入名称')).toBeTruthy();
+  expect(screen.getByText('请选择值班日期')).toBeTruthy();
+  expect(screen.getByText('请至少选择一名值班人员')).toBeTruthy();
+  expect(api.createResource).not.toHaveBeenCalled();
+});
+
 it('值班月历加载排班时不会同时显示空状态', async () => {
   api.listResources.mockReturnValue(new Promise(() => undefined));
   render(<DutyPage />);

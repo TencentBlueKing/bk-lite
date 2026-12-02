@@ -126,8 +126,8 @@ export default function DictionariesPage() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
+      <div className="flex min-h-0 flex-1 flex-col">
         <ItsmListToolbar search={{value: keyword, onChange: setKeyword, label: '搜索数据字典', placeholder: '搜索名称或标识'}} actions={<>
 <Button icon={<ExportOutlined />} onClick={() => { void exportFile().catch(showError); }}>{t('itsm.admin.exportAll')}</Button>
 {canImport && <ImportDialog accept=".json,application/json" onImport={async (file) => {
@@ -143,14 +143,14 @@ export default function DictionariesPage() {
 }} />}
 {canEdit && <ItsmCreateButton onClick={() => { setEditing(null); setName(''); setDictKey(''); setCreateOpen(true); }}>新建</ItsmCreateButton>}
 </>} />
-        <CustomTable queryKey={keyword}
+        <CustomTable fill queryKey={keyword}
           rowKey="id"
           dataSource={items.filter(item => `${item.name} ${item.key}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
           locale={{ emptyText: t('itsm.admin.emptyDictionary') }}
           columns={[
             { title: t('itsm.portal.name'), dataIndex: 'name', key: 'name', render: (value: string, item: DictionaryItem) => <ItsmListEntry onClick={() => { void openItems(item); }}>{value}</ItsmListEntry> },
             { title: t('itsm.admin.key'), dataIndex: 'key', key: 'key' },
-            { fixed: 'right' as const, width: 120,
+            { fixed: 'right' as const, width: 160,
               title: t('itsm.ticket.action'),
               key: 'actions',
               render: (_value: unknown, item: DictionaryItem) => <ItsmRowActions items={[...(canEdit ? [{key: 'action-0', label: t('itsm.common.edit'), kind: 'edit' as const, onClick: () => { setEditing(item); setName(item.name); setDictKey(item.key); setCreateOpen(true); }}] : []),
@@ -160,7 +160,7 @@ export default function DictionariesPage() {
         />
       </div>
       <OperateModal formValue={{name,dictKey}} title={editing ? t('itsm.admin.editDictionary') : t('itsm.admin.newDictionaryTitle')} open={createOpen} onCancel={() => setCreateOpen(false)} onOk={create}>
-        <div className="flex flex-col gap-3 text-sm">
+        <div className="flex flex-col gap-6 text-sm">
           <FieldRow label={t('itsm.admin.dictName')}>
             <Input value={name} onChange={(event) => setName(event.target.value)} />
           </FieldRow>
@@ -181,7 +181,7 @@ export default function DictionariesPage() {
             { title: '上级字典项', key: 'parent', render: (_: unknown, item: EntryItem) => entries.find(parent => parent.id === item.parent_id)?.label || '—' },
             { title: '排序', dataIndex: 'order', key: 'order' },
             { title: '状态', key: 'status', render: (_: unknown, item: EntryItem) => <Tag color={item.is_enabled === false ? 'default' : 'green'}>{item.is_enabled === false ? '已停用' : '已启用'}</Tag> },
-            ...(canEditEntries ? [{ fixed: 'right' as const, width: 120, title: '操作', key: 'actions', render: (_: unknown, item: EntryItem) => <ItsmRowActions items={[{key: 'action-2', label: "编辑", kind: 'edit' as const, onClick: () => editEntry(item)},
+            ...(canEditEntries ? [{ fixed: 'right' as const, width: 160, title: '操作', key: 'actions', render: (_: unknown, item: EntryItem) => <ItsmRowActions items={[{key: 'action-2', label: "编辑", kind: 'edit' as const, onClick: () => editEntry(item)},
               {key: 'action-3', label: "删除", kind: 'delete' as const, disabled: entries.some(child => child.parent_id === item.id), danger: true, confirm: {title: "确认删除该字典项？", content: undefined }, onClick: async () => {
                 if (!current) return;
                 try { await api.deleteDictionaryItem(current.id, item.id); await openItems(current); } catch (error) { showError(error); }
@@ -189,7 +189,7 @@ export default function DictionariesPage() {
           ]} />}
         </>}
       {entryOpen && <>
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-6">
           <FieldRow label="名称"><Input aria-label="字典项名称" maxLength={128} value={entryLabel} onChange={event => setEntryLabel(event.target.value)} /></FieldRow>
           <FieldRow label="标识"><Input aria-label="字典项标识" maxLength={64} disabled={Boolean(editingEntry)} value={entryKey} onChange={event => setEntryKey(event.target.value)} /></FieldRow>
           {editingEntry && <span className="text-xs text-[var(--color-text-3)]">标识用于表单存储，创建后不可修改。</span>}
