@@ -4,6 +4,7 @@ import zh from '@/app/monitor/locales/zh.json';
 import {
   COLLECT_DETECT_BATCH_CONCURRENCY,
   COLLECT_DETECT_POLL_MARGIN_SECONDS,
+  classifyCollectDetectCreateError,
   collectDetectAlertType,
   collectDetectMaxRetries,
   defaultCollectDetectTimeoutSeconds,
@@ -29,6 +30,26 @@ describe('collect detect presentation', () => {
     });
     expect(collectDetectAlertType('warning')).toBe('warning');
     expect(collectDetectAlertType('error')).toBe('error');
+  });
+
+  it('treats node capacity 429 and the busy message as an orange throttle, not a failure', () => {
+    const busy = '同一采集节点同时进行的探测已达上限（2 个），请等待当前探测完成后再试，避免打满节点和 Stargazer。';
+    expect(classifyCollectDetectCreateError(429, 'Request was throttled.')).toEqual({
+      kind: 'rate_limit',
+      preserveMessage: false,
+    });
+    expect(classifyCollectDetectCreateError(400, busy)).toEqual({
+      kind: 'rate_limit',
+      preserveMessage: true,
+    });
+    expect(
+      getCollectDetectResultPresentation({
+        status: 'warning',
+        warning_type: 'rate_limit',
+        error_message: busy,
+      }).tone
+    ).toBe('warning');
+    expect(classifyCollectDetectCreateError(500, 'boom').kind).toBe('failed');
   });
 
   it('keeps probe success green and client warnings distinct', () => {

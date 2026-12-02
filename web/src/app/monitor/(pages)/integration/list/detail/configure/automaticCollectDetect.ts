@@ -55,6 +55,38 @@ export const isEmptyCollectDetectMetrics = (task: {
   result?: { warning_code?: string } | null;
 }) => task?.result?.warning_code === 'empty_metrics';
 
+/** 与后端 NODE_DETECT_BUSY_MESSAGE 对齐的稳定片段，用来识别节点并发 429。 */
+export const COLLECT_DETECT_NODE_BUSY_SNIPPET =
+  '同一采集节点同时进行的探测已达上限';
+
+export type CollectDetectCreateFailureKind = 'rate_limit' | 'no_permission' | 'failed';
+
+export const classifyCollectDetectCreateError = (
+  status?: number,
+  message?: string
+): { kind: CollectDetectCreateFailureKind; preserveMessage: boolean } => {
+  const text = String(message || '');
+  const nodeBusy = text.includes(COLLECT_DETECT_NODE_BUSY_SNIPPET);
+  if (
+    status === 429 ||
+    nodeBusy ||
+    text.includes('频繁') ||
+    text.toLowerCase().includes('throttle')
+  ) {
+    return { kind: 'rate_limit', preserveMessage: nodeBusy };
+  }
+  if (
+    status === 403 ||
+    text.includes('无权') ||
+    text.includes('权限') ||
+    text.toLowerCase().includes('permission') ||
+    text.includes('Unauthorized')
+  ) {
+    return { kind: 'no_permission', preserveMessage: false };
+  }
+  return { kind: 'failed', preserveMessage: false };
+};
+
 export const summarizeCollectDetectError = (message?: string, limit = 80) => {
   const text = String(message || '')
     .replace(/\s+/g, ' ')

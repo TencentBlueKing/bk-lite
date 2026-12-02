@@ -250,7 +250,7 @@ def usable_env_text(value):
         text = "true" if value else "false"
     else:
         text = str(value)
-    if "\x00" in text:
+    if "\x00" in text or not text.strip():
         return None
     return text
 
