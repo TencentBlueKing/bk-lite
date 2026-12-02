@@ -418,12 +418,11 @@ const SearchView: React.FC = () => {
     const params: SearchParams = {
       start_time: times[0] ? new Date(times[0]).toISOString() : '',
       end_time: times[1] ? new Date(times[1]).toISOString() : '',
-      field: '_stream',
-      fields_limit: 5,
       log_groups: extra?.logGroups || groups,
       query: extra?.text || searchTextRef.current || '*',
       limit
     };
+    // 直方图只要每个时间桶的总数。按 _stream 拆组会把一天的全量扫描拖过超时。
     params.step = Math.round((times[1] - times[0]) / 100) + 'ms';
     return params;
   };
