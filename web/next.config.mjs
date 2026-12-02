@@ -65,12 +65,12 @@ const nextConfig = withBundleAnalyzer({
   },
   async redirects() {
     return [
-      { source: '/itsm', destination: '/itsd', permanent: false },
-      { source: '/itsm/:path*', destination: '/itsd/:path*', permanent: false },
+      { source: '/itsm', destination: '/itsp', permanent: false },
+      { source: '/itsm/:path*', destination: '/itsp/:path*', permanent: false },
     ];
   },
   async rewrites() {
-    return [{ source: '/itsd/:path*', destination: '/itsm/:path*' }];
+    return [{ source: '/itsp/:path*', destination: '/itsm/:path*' }];
   },
   experimental: {
     externalDir: true,

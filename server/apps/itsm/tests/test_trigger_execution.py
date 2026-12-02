@@ -186,11 +186,11 @@ def test_notification_contains_detail_link_and_does_not_run_before_commit(workfl
             ticket = TicketService().create(workflow, {"title": "申请"}, "owner", is_test=is_test)
             assert not Notification.objects.exists()
             assert rule.logs.get().status == "pending"
-        assert Notification.objects.get().target_url == f"/itsd/tickets/{ticket.pk}"
+        assert Notification.objects.get().target_url == f"/itsp/tickets/{ticket.pk}"
         if is_test:
             send.assert_not_called()
         else:
-            assert f"https://itsm.example/itsd/tickets/{ticket.pk}" in send.call_args.args[1]
+            assert f"https://itsm.example/itsp/tickets/{ticket.pk}" in send.call_args.args[1]
     assert rule.logs.get().status == "success"
 
 
@@ -201,13 +201,13 @@ def test_trigger_notice_recovers_when_commit_callback_was_lost(workflow, django_
     with django_capture_on_commit_callbacks(execute=False):
         ticket = TicketService().create(workflow, {"title": "申请"}, "owner", is_test=True)
     assert rule.logs.get().status == "pending"
-    assert not Notification.objects.filter(target_url=f"/itsd/tickets/{ticket.pk}").exists()
+    assert not Notification.objects.filter(target_url=f"/itsp/tickets/{ticket.pk}").exists()
 
     trigger_notice_tick()
     trigger_notice_tick()
 
     assert rule.logs.get().status == "success"
-    assert Notification.objects.filter(target_url=f"/itsd/tickets/{ticket.pk}").count() == 1
+    assert Notification.objects.filter(target_url=f"/itsp/tickets/{ticket.pk}").count() == 1
 
 
 def test_parallel_task_creation_triggers_once_per_active_node(workflow, django_capture_on_commit_callbacks):

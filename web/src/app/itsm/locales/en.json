@@ -596,7 +596,7 @@
       "triggerNotifyCurrentAssigneesHint": "This role adds no recipients when the ticket has no active tasks at the time of the event.",
       "triggerNotifyUsers": "Specific users",
       "triggerNotifyGroups": "User groups",
-      "triggerNotifyGroupsPlaceholder": "Search IT ServiceDesk handler groups",
+      "triggerNotifyGroupsPlaceholder": "Search handler groups",
       "triggerNotifyPersonFields": "Form user fields",
       "triggerNotifyPersonFieldsPlaceholder": "Search single-user or multi-user fields",
       "triggerNotifyNoPersonFields": "No user fields in the selected scope",
