@@ -1,4 +1,5 @@
 import json
+import tomllib
 from datetime import timedelta
 
 import pytest
@@ -18,6 +19,7 @@ from apps.monitor.services.collect_detect import (
     REGION_ENV_UNAVAILABLE_MESSAGE,
     STARGAZER_UNREACHABLE_MESSAGE,
     CollectDetectService,
+    inject_stargazer_collect_detect_header,
     probe_timeout_message,
 )
 from apps.monitor.services.collect_detect_runtime import (
@@ -1731,3 +1733,154 @@ def test_http_collect_detect_defaults_to_120_seconds(monkeypatch):
     )
 
     assert dispatched == [HTTP_DEFAULT_TIMEOUT_SECONDS, 60, 600]
+
+
+def _telegraf_detect_config(command: str) -> str:
+    marker = "BK_LITE_TELEGRAF_PREFLIGHT_EOF"
+    start = command.index(f"<<'{marker}'\n") + len(f"<<'{marker}'\n")
+    end = command.index(f"\n{marker}\n", start)
+    return command[start:end]
+
+
+def _assert_detect_header(config: str):
+    parsed = tomllib.loads(config)
+    prometheus = parsed["inputs"]["prometheus"]
+    assert prometheus[0]["http_headers"]["X-Collect-Detect"] == "true"
+    return parsed
+
+
+def test_inject_stargazer_collect_detect_header_covers_monitor_url_shapes():
+    subtable = """[[inputs.prometheus]]
+    urls = ["${STARGAZER_URL}/api/monitor/vmware/metrics"]
+    [inputs.prometheus.http_headers]
+        username = "collector"
+        password = "${PASSWORD__cfg}"
+"""
+    inline = """[[inputs.prometheus]]
+    urls = ["${STARGAZER_URL}/api/enterprise/monitor/db/metrics"]
+    http_headers = { username = "collector", password = "secret" }
+"""
+    missing = """[[inputs.prometheus]]
+    urls = ["${STARGAZER_URL}/api/enterprise/monitor/host/metrics"]
+    interval = "60s"
+[[inputs.cpu]]
+    percpu = false
+"""
+    dotted = """[[inputs.prometheus]]
+    urls = ["${STARGAZER_URL}/api/monitor/qcloud/metrics"]
+    http_headers.username = "collector"
+"""
+    multiline = """[[inputs.prometheus]]
+    urls = ["${STARGAZER_URL}/api/monitor/host/metrics"]
+    http_headers = {
+        host = "10.0.0.8",
+    }
+"""
+
+    subtable_once = inject_stargazer_collect_detect_header(subtable)
+    subtable_parsed = _assert_detect_header(subtable_once)
+    assert subtable_parsed["inputs"]["prometheus"][0]["http_headers"]["username"] == "collector"
+    assert subtable_parsed["inputs"]["prometheus"][0]["http_headers"]["password"] == "${PASSWORD__cfg}"
+    assert inject_stargazer_collect_detect_header(subtable_once) == subtable_once
+
+    inline_parsed = _assert_detect_header(inject_stargazer_collect_detect_header(inline))
+    assert inline_parsed["inputs"]["prometheus"][0]["http_headers"]["password"] == "secret"
+
+    missing_text = inject_stargazer_collect_detect_header(missing)
+    missing_parsed = _assert_detect_header(missing_text)
+    assert missing_parsed["inputs"]["cpu"][0]["percpu"] is False
+    assert "X-Collect-Detect" not in missing_text.split("[[inputs.cpu]]", 1)[1]
+
+    dotted_parsed = tomllib.loads(inject_stargazer_collect_detect_header(dotted))
+    assert dotted_parsed["inputs"]["prometheus"][0]["http_headers"]["X-Collect-Detect"] == "true"
+    assert dotted_parsed["inputs"]["prometheus"][0]["http_headers"]["username"] == "collector"
+
+    multiline_parsed = _assert_detect_header(inject_stargazer_collect_detect_header(multiline))
+    assert multiline_parsed["inputs"]["prometheus"][0]["http_headers"]["host"] == "10.0.0.8"
+
+
+def test_inject_stargazer_collect_detect_header_skips_non_stargazer_templates():
+    cpu = "[[inputs.cpu]]\n  percpu = true\n"
+    exporter = '[[inputs.prometheus]]\n  urls = ["http://127.0.0.1:9100/metrics"]\n'
+    other_stargazer = '[[inputs.prometheus]]\n  urls = ["${STARGAZER_URL}/api"]\n'
+    assert inject_stargazer_collect_detect_header(cpu) == cpu
+    assert inject_stargazer_collect_detect_header(exporter) == exporter
+    assert inject_stargazer_collect_detect_header(other_stargazer) == other_stargazer
+    assert "X-Collect-Detect" not in inject_stargazer_collect_detect_header(cpu + "\n" + exporter)
+
+
+@pytest.mark.django_db
+def test_collect_detect_run_injects_header_only_for_stargazer_monitor_templates(monkeypatch, collect_detect_region_env):
+    collect_detect_region_env.region = {"STARGAZER_URL": "http://stargazer.internal"}
+    collect_detect_region_env.public = {}
+    _plugin, monitor_task = _prepare_detect_task(
+        node_id="node-sg-header",
+        plugin_name="StargazerVmware",
+        collect_type="http",
+        templates=[
+            (
+                "vmware",
+                "\n".join(
+                    [
+                        "[[inputs.prometheus]]",
+                        '  urls = ["${STARGAZER_URL}/api/monitor/vmware/metrics"]',
+                        "  [inputs.prometheus.http_headers]",
+                        '    host = "{{ host }}"',
+                        "",
+                    ]
+                ),
+            )
+        ],
+        task_fingerprint="fp-sg-header",
+    )
+    executed = {"called": False}
+    _bind_executor(monkeypatch, executed, result={"success": True, "result": "vmware_up value=1", "error": ""})
+
+    CollectDetectService.run_task(
+        monitor_task.id,
+        {"instance": {"config_id": "detect", "host": "vcenter.local"}, "env": {}, "timeout": 30},
+    )
+
+    command = executed["command"]
+    config = _telegraf_detect_config(command)
+    parsed = tomllib.loads(config)
+    headers = parsed["inputs"]["prometheus"][0]["http_headers"]
+    assert headers["X-Collect-Detect"] == "true"
+    assert headers["host"] == "vcenter.local"
+    assert "${STARGAZER_URL}/api/monitor/vmware/metrics" in config
+
+    enterprise_task = CollectDetectTask.objects.create(
+        status="pending",
+        phase="validate",
+        monitor_plugin_id=monitor_task.monitor_plugin_id,
+        monitor_object_id=1,
+        collector="Telegraf",
+        collect_type="http",
+        node_id="node-sg-header",
+        request_fingerprint="fp-sg-enterprise",
+        created_by="admin",
+        organization=3,
+    )
+    MonitorPluginConfigTemplate.objects.filter(plugin_id=monitor_task.monitor_plugin_id).update(
+        content='[[inputs.prometheus]]\n  urls = ["${STARGAZER_URL}/api/enterprise/monitor/db/metrics"]\n'
+    )
+    CollectDetectService.run_task(enterprise_task.id, {"instance": {"config_id": "detect"}, "env": {}, "timeout": 30})
+    enterprise_config = _telegraf_detect_config(executed["command"])
+    enterprise_parsed = tomllib.loads(enterprise_config)
+    assert enterprise_parsed["inputs"]["prometheus"][0]["http_headers"]["X-Collect-Detect"] == "true"
+
+    cpu_task = CollectDetectTask.objects.create(
+        status="pending",
+        phase="validate",
+        monitor_plugin_id=monitor_task.monitor_plugin_id,
+        monitor_object_id=1,
+        collector="Telegraf",
+        collect_type="http",
+        node_id="node-sg-header",
+        request_fingerprint="fp-sg-cpu",
+        created_by="admin",
+        organization=3,
+    )
+    MonitorPluginConfigTemplate.objects.filter(plugin_id=monitor_task.monitor_plugin_id).update(content="[[inputs.cpu]]\n  percpu = true\n")
+    CollectDetectService.run_task(cpu_task.id, {"instance": {"config_id": "detect"}, "env": {}, "timeout": 30})
+    assert "X-Collect-Detect" not in executed["command"]

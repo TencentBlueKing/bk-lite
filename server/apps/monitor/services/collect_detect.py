@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import time
 import uuid
 from datetime import timedelta
@@ -77,6 +78,248 @@ NODE_DETECT_LOCK_TTL_SECONDS = 15
 
 def probe_timeout_message(timeout) -> str:
     return f"采集探测超时（当前超时 {int(timeout)} 秒）。" "云 API / Stargazer 响应较慢时可适当加大探测超时（上限 600 秒），并避免对同一云账号并发过多探测。"
+
+
+_STARGAZER_MONITOR_METRICS_URL = re.compile(r"\$\{STARGAZER_URL\}/api/(?:enterprise/)?monitor/[^\"']*?/metrics")
+_COLLECT_DETECT_HEADER_KEY = "X-Collect-Detect"
+_TOML_HEADER_NAME = re.compile(r"[A-Za-z0-9_.\-]+")
+
+
+def inject_stargazer_collect_detect_header(config_content: str) -> str:
+    """只给探测 TOML 里的 Stargazer 监控入口加上 ``X-Collect-Detect``。
+
+    覆盖 ``/api/monitor/.../metrics`` 与 ``/api/enterprise/monitor/.../metrics``。
+    已有 ``[inputs.prometheus.http_headers]``、内联表或点号键时补进原表，否则新增子表。
+    非 Stargazer 模板原样返回，不影响正式下发配置。
+    """
+
+    if not isinstance(config_content, str) or "${STARGAZER_URL}" not in config_content:
+        return config_content
+    if "/api/monitor/" not in config_content and "/api/enterprise/monitor/" not in config_content:
+        return config_content
+    lines = config_content.splitlines(keepends=True)
+    headers = []
+    for index, line in enumerate(lines):
+        name, is_array = _toml_table_header(line)
+        if name is not None:
+            headers.append((index, name, is_array))
+    spans = []
+    for position, (index, name, is_array) in enumerate(headers):
+        if not is_array or name != "inputs.prometheus":
+            continue
+        span_end = len(lines)
+        for later_index, later_name, _is_array in headers[position + 1 :]:
+            if not later_name.startswith("inputs.prometheus."):
+                span_end = later_index
+                break
+        spans.append((index, span_end))
+    if not spans:
+        return config_content
+    replacements = {}
+    changed = False
+    for start, end in spans:
+        original = "".join(lines[start:end])
+        updated = _inject_prometheus_collect_detect_span(original)
+        replacements[(start, end)] = updated
+        if updated != original:
+            changed = True
+    if not changed:
+        return config_content
+    pieces = []
+    cursor = 0
+    for start, end in spans:
+        pieces.append("".join(lines[cursor:start]))
+        pieces.append(replacements[(start, end)])
+        cursor = end
+    pieces.append("".join(lines[cursor:]))
+    return "".join(pieces)
+
+
+def _toml_table_header(line: str):
+    code = line.split("#", 1)[0].strip()
+    if code.startswith("[[") and code.endswith("]]"):
+        name = code[2:-2].strip()
+        is_array = True
+    elif code.startswith("[") and code.endswith("]") and not code.startswith("[["):
+        name = code[1:-1].strip()
+        is_array = False
+    else:
+        return None, False
+    if not name or _TOML_HEADER_NAME.fullmatch(name) is None:
+        return None, False
+    return name, is_array
+
+
+def _span_targets_stargazer_monitor(span: str) -> bool:
+    for line in span.splitlines():
+        if _STARGAZER_MONITOR_METRICS_URL.search(line.split("#", 1)[0]):
+            return True
+    return False
+
+
+def _span_has_collect_detect_header(span: str) -> bool:
+    return re.search(rf"(?<![\w-]){_COLLECT_DETECT_HEADER_KEY}\s*=", span) is not None
+
+
+def _inject_prometheus_collect_detect_span(span: str) -> str:
+    if not _span_targets_stargazer_monitor(span) or _span_has_collect_detect_header(span):
+        return span
+    updated = _inject_collect_detect_subtable(span)
+    if updated is not None:
+        return updated
+    updated = _inject_collect_detect_inline_table(span)
+    if updated is not None:
+        return updated
+    updated = _inject_collect_detect_dotted_key(span)
+    if updated is not None:
+        return updated
+    return _append_collect_detect_subtable(span)
+
+
+def _inject_collect_detect_subtable(span: str):
+    lines = span.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        name, is_array = _toml_table_header(line)
+        if is_array or name != "inputs.prometheus.http_headers":
+            continue
+        indent = _following_key_indent(lines, index)
+        newline = "\r\n" if line.endswith("\r\n") else "\n"
+        lines.insert(index + 1, f'{indent}{_COLLECT_DETECT_HEADER_KEY} = "true"{newline}')
+        return "".join(lines)
+    return None
+
+
+def _following_key_indent(lines, header_index: int) -> str:
+    for line in lines[header_index + 1 :]:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if _toml_table_header(line)[0] is not None:
+            break
+        matched = re.match(r"^([ \t]+)\S", line)
+        if matched:
+            return matched.group(1)
+    header_indent = re.match(r"^([ \t]*)", lines[header_index]).group(1)
+    return header_indent + "    "
+
+
+def _inject_collect_detect_inline_table(span: str):
+    offset = 0
+    for line in span.splitlines(keepends=True):
+        code = line.split("#", 1)[0]
+        matched = re.match(r"^([ \t]*)http_headers\s*=\s*", code)
+        if matched is None:
+            offset += len(line)
+            continue
+        brace_at = offset + matched.end()
+        if brace_at >= len(span) or span[brace_at] != "{":
+            return None
+        end = _closing_brace(span, brace_at)
+        if end is None:
+            return None
+        inner = span[brace_at + 1 : end]
+        if _span_has_collect_detect_header(inner):
+            return span
+        # TOML 1.0 的内联表不能跨行。多行写法改成标准子表，保证探测配置可被 tomllib 解析。
+        if "\n" in inner or "\r" in inner:
+            after = end + 1
+            if after < len(span) and span[after] == "\r":
+                after += 1
+            if after < len(span) and span[after] == "\n":
+                after += 1
+            replacement = _multiline_inline_as_subtable(matched.group(1), inner)
+            return span[:offset] + replacement + span[after:]
+        return span[: brace_at + 1] + _inline_table_with_detect_header(inner) + span[end:]
+    return None
+
+
+def _inline_table_with_detect_header(inner: str) -> str:
+    assignment = f'{_COLLECT_DETECT_HEADER_KEY} = "true"'
+    if not inner.strip():
+        return assignment
+    trimmed = inner.rstrip()
+    trailing = inner[len(trimmed) :]
+    separator = " " if trimmed.endswith(",") else ", "
+    return trimmed + separator + assignment + trailing
+
+
+def _multiline_inline_as_subtable(indent: str, inner: str) -> str:
+    newline = "\r\n" if "\r\n" in inner else "\n"
+    child = indent + "    "
+    rows = []
+    for raw in inner.splitlines():
+        stripped = raw.strip().rstrip(",").strip()
+        if stripped:
+            rows.append(f"{child}{stripped}")
+    rows.append(f'{child}{_COLLECT_DETECT_HEADER_KEY} = "true"')
+    return f"{indent}[inputs.prometheus.http_headers]{newline}" + newline.join(rows) + newline
+
+
+def _closing_brace(text: str, open_index: int):
+    depth = 0
+    in_string = ""
+    escaped = False
+    for index in range(open_index, len(text)):
+        char = text[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == in_string:
+                in_string = ""
+            continue
+        if char in {'"', "'"}:
+            in_string = char
+            continue
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
+
+
+def _inject_collect_detect_dotted_key(span: str):
+    lines = span.splitlines(keepends=True)
+    last = None
+    for index, line in enumerate(lines):
+        code = line.split("#", 1)[0]
+        if re.match(r"^[ \t]*http_headers\.[A-Za-z0-9_-]+\s*=", code):
+            last = index
+    if last is None:
+        return None
+    indent = re.match(r"^([ \t]*)", lines[last]).group(1)
+    newline = "\r\n" if lines[last].endswith("\r\n") else "\n"
+    lines.insert(last + 1, f'{indent}http_headers.{_COLLECT_DETECT_HEADER_KEY} = "true"{newline}')
+    return "".join(lines)
+
+
+def _append_collect_detect_subtable(span: str) -> str:
+    lines = span.splitlines(keepends=True)
+    indent = "    "
+    for line in lines[1:]:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if _toml_table_header(line)[0] is not None:
+            break
+        matched = re.match(r"^([ \t]+)\S", line)
+        if matched:
+            indent = matched.group(1)
+            break
+    newline = "\n"
+    for line in reversed(lines):
+        if line.endswith("\r\n"):
+            newline = "\r\n"
+            break
+        if line.endswith("\n"):
+            newline = "\n"
+            break
+    if lines and not lines[-1].endswith(("\n", "\r\n")):
+        lines[-1] = lines[-1] + newline
+    child = indent + "    "
+    lines.append(f"{indent}[inputs.prometheus.http_headers]{newline}{child}{_COLLECT_DETECT_HEADER_KEY} = \"true\"{newline}")
+    return "".join(lines)
 
 
 # 与正式下发 Controller.render_context 对齐；脚本 child 模板无 default 的变量缺了会渲出空 TOML。
@@ -289,6 +532,7 @@ class CollectDetectService:
                     "\n\n".join(render_telegraf_config_template(template.content, config_context) for template in templates)
                 )
             config_content = substitute_sidecar_node_variables(config_content, node)
+            config_content = inject_stargazer_collect_detect_header(config_content)
             referenced_names = extract_referenced_env_names(config_content)
             uses_stargazer = LOCKED_REGION_ENV_KEY in referenced_names
             region_env, public_env, region_unavailable = cls._load_region_env(getattr(node, "cloud_region_id", None) if node else None)

@@ -5,6 +5,11 @@ from typing import Any, Callable
 
 from core.collection.application import get_collection_application
 from core.collection.enums import WorkloadClass
+from core.collection.monitor_detect import (
+    header_requests_collect_detect,
+    resolve_collect_detect_timeout,
+    run_inprocess_monitor_collect,
+)
 from core.collection.request_builder import build_collection_request
 from core.collection.request_identity import build_request_task_id_from_request
 from core.logger import logger
@@ -15,6 +20,14 @@ monitor_router = Blueprint("monitor", url_prefix="/monitor")
 
 _PROMETHEUS_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 _MONITOR_AUTH_MODES = {"legacy", "enforce"}
+_METRICS_TRANSPORT_NOT_READY = "metrics_transport_not_ready"
+_METRICS_TRANSPORT_NOT_READY_REASON = "metrics-transport-not-ready"
+
+
+class MonitorTransportNotReady(Exception):
+    """指标传输未就绪。HTTP 层返回 503，而不是并发打满时的 429。"""
+
+    reason = _METRICS_TRANSPORT_NOT_READY_REASON
 
 
 def _bearer_token(request) -> str:
@@ -93,14 +106,53 @@ async def _submit_monitor_request(request, task_params: dict) -> dict:
     except ValueError as error:
         raise SanicException(str(error), status_code=400) from error
     submission = await get_collection_application().submit(collection_request)
+    if submission.reason == _METRICS_TRANSPORT_NOT_READY:
+        raise MonitorTransportNotReady()
     if submission.status.value == "busy":
         raise SanicException("collection-runtime-busy", status_code=429)
     return {
         "task_id": submission.task_id,
         "status": submission.status.value,
         "fence": submission.fence,
-        "http_status": 202,
+        "http_status": 200,
     }
+
+
+def _prometheus_label_text(value: str) -> str:
+    text = " ".join(str(value or "").split())
+    text = text.replace("\\", "\\\\").replace('"', '\\"')
+    return text or "collect-detect-failed"
+
+
+async def _monitor_collect_detect_response(request, task_params: dict, monitor_type: str, error_labels: dict):
+    """同步探测：成功返回真实指标，失败返回 Prometheus 错误正文。"""
+
+    timeout_seconds = resolve_collect_detect_timeout(getattr(request, "headers", None), task_params)
+    result = await run_inprocess_monitor_collect(task_params, timeout_seconds=timeout_seconds)
+    if result.success:
+        return response.raw(
+            result.metrics,
+            content_type=_PROMETHEUS_CONTENT_TYPE,
+            status=200,
+        )
+    return _monitor_error_response(
+        monitor_type,
+        _prometheus_label_text(result.error),
+        status=result.http_status,
+        **error_labels,
+    )
+
+
+async def _submit_or_transport_error(request, task_params: dict, *, monitor_type: str, error_labels: dict):
+    try:
+        return await _submit_monitor_request(request, task_params), None
+    except MonitorTransportNotReady:
+        return None, _monitor_error_response(
+            monitor_type,
+            MonitorTransportNotReady.reason,
+            status=503,
+            **error_labels,
+        )
 
 
 def _mask_credential(secret_id: str) -> str:
@@ -215,7 +267,17 @@ async def _run_monitor_handler(
     request_log("event=metrics_collection_request_received monitor_type=%s", display)
     try:
         task_params = build_params(request)
-        task_info = await _submit_monitor_request(request, task_params)
+        labels = error_labels() if error_labels else {}
+        if header_requests_collect_detect(request.headers):
+            return await _monitor_collect_detect_response(request, task_params, monitor_type, labels)
+        task_info, transport_error = await _submit_or_transport_error(
+            request,
+            task_params,
+            monitor_type=monitor_type,
+            error_labels=labels,
+        )
+        if transport_error is not None:
+            return transport_error
         request_log("%s metrics run accepted: %s", display, task_info["task_id"])
         return _monitor_accepted_response(
             monitor_type,
@@ -424,7 +486,16 @@ async def windows_wmi_metrics(request):
         ),
     }
 
-    task_info = await _submit_monitor_request(request, task_params)
+    if header_requests_collect_detect(request.headers):
+        return await _monitor_collect_detect_response(request, task_params, "windows_wmi", {"host": host})
+    task_info, transport_error = await _submit_or_transport_error(
+        request,
+        task_params,
+        monitor_type="windows_wmi",
+        error_labels={"host": host},
+    )
+    if transport_error is not None:
+        return transport_error
     logger.info(
         "event=wmi_run_accepted monitor_type=windows_wmi host=%s task_id=%s",
         host,
