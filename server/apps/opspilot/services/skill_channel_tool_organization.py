@@ -18,6 +18,8 @@ TOOL_ACTOR_KEY = "skill_channel_tool_actor"
 GUEST_GROUP_NAME = "OpsPilotGuest"
 SWITCH_COMMAND = "/切换组织"
 CANCEL_COMMAND = "/取消"
+_FEISHU_SLASH_GAP = " \t\u00a0\u3000"
+_SERVER_TOOL_ACTOR_TOKEN = object()
 EMPTY_REPLY = "没有可用组织"
 CANCEL_REPLY = "已取消"
 
@@ -50,8 +52,57 @@ class ImTurn:
     replay_conversation_id: int | None = None
 
 
+class _ServerToolActor:
+    """IM 入口盖上的章。请求 JSON 只能变成 dict，造不出这个对象。"""
+
+    __slots__ = ("channel_id", "user_id", "conversation_id")
+
+    def __init__(self, channel_id: int, user_id: int, conversation_id: int, token: object):
+        if token is not _SERVER_TOOL_ACTOR_TOKEN:
+            raise TypeError("skill channel tool actor is server-only")
+        self.channel_id = channel_id
+        self.user_id = user_id
+        self.conversation_id = conversation_id
+
+    def as_dict(self) -> dict:
+        return {
+            "channel_id": self.channel_id,
+            "user_id": self.user_id,
+            "conversation_id": self.conversation_id,
+        }
+
+
+def discard_client_tool_actor(params) -> None:
+    """网页执行入口丢掉客户端传来的工具用户盖章。"""
+    if isinstance(params, dict):
+        params.pop(TOOL_ACTOR_KEY, None)
+
+
+def attach_server_tool_actor(params: dict, *, channel_id: int, user_id: int, conversation_id: int) -> None:
+    """IM 入口在参数组装完成后盖章。请求里的同名值先丢掉。"""
+    discard_client_tool_actor(params)
+    stamp = tool_actor_stamp(channel_id, user_id, conversation_id)
+    if stamp is None:
+        return
+    params[TOOL_ACTOR_KEY] = _ServerToolActor(
+        stamp["channel_id"],
+        stamp["user_id"],
+        stamp["conversation_id"],
+        _SERVER_TOOL_ACTOR_TOKEN,
+    )
+
+
+def server_tool_actor_payload(value) -> dict | None:
+    """只认服务端盖章对象。请求或模型写来的 dict 返回 None。"""
+    if not isinstance(value, _ServerToolActor):
+        return None
+    return value.as_dict()
+
+
 def accepted_tool_actor(value) -> dict | None:
-    """服务端盖章。只接受三个正整数，模型写来的其它字段丢掉。"""
+    """运行时三个正整数，或服务端盖章对象。其它形状丢掉。"""
+    if isinstance(value, _ServerToolActor):
+        value = value.as_dict()
     if not isinstance(value, dict):
         return None
     parsed = {}
@@ -80,11 +131,25 @@ def actor_or_none(channel, external_user_id: str):
         return None
 
 
+def _command_text(channel, user_message: str) -> str:
+    """去掉首尾空白。飞书会在斜杠和这两句指令之间插空白，只收这两句。"""
+    text = (user_message or "").strip()
+    if getattr(channel, "channel_type", "") != SkillChannelChoices.FEISHU or not text.startswith("/"):
+        return text
+    rest = text[1:].lstrip(_FEISHU_SLASH_GAP)
+    if rest == text[1:]:
+        return text
+    candidate = f"/{rest}"
+    if candidate in {SWITCH_COMMAND, CANCEL_COMMAND}:
+        return candidate
+    return text
+
+
 def incoming_message_is_org_control(channel, actor, user_message: str) -> bool:
     """这条消息会在模型之前被组织门处理，不能再写进用户消息。"""
     if actor is None or getattr(channel, "channel_type", "") not in ORG_CHANNEL_TYPES:
         return False
-    text = (user_message or "").strip()
+    text = _command_text(channel, user_message)
     row = _row(getattr(channel, "id", None), getattr(actor, "id", None))
     if _is_waiting(row):
         return True
@@ -95,7 +160,7 @@ def begin_im_turn(channel, actor, user_message: str) -> ImTurn:
     """模型开始前处理整句指令。会改绑定。"""
     if actor is None or getattr(channel, "channel_type", "") not in ORG_CHANNEL_TYPES:
         return ImTurn("run")
-    text = (user_message or "").strip()
+    text = _command_text(channel, user_message)
     row = _row(channel.id, actor.id)
     if _is_waiting(row):
         return _while_waiting(channel, actor, row, text)

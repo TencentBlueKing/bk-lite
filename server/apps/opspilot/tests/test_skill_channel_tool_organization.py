@@ -8,10 +8,11 @@ from unittest.mock import patch
 import pytest
 
 from apps.opspilot.enum import SkillChannelChoices
-from apps.opspilot.models import LLMSkill, SkillChannel, SkillChannelToolOrganization, SkillConversationMessage
+from apps.opspilot.models import LLMSkill, SkillChannel, SkillChannelToolOrganization, SkillConversation, SkillConversationMessage
 from apps.opspilot.services.skill_channel_aibot_long_connection import WecomAibotConnection
 from apps.opspilot.services.skill_channel_aibot_long_connection_agent import _run
-from apps.opspilot.services.skill_channel_chat_service import execute_skill_channel_im_sync
+from apps.opspilot.services.skill_channel_chat_service import append_message, execute_skill_channel_im_sync
+from apps.opspilot.services.skill_channel_feishu_long_connection import FeishuConnection, FeishuInbound
 from apps.opspilot.services.skill_channel_tool_organization import TOOL_ACTOR_KEY, OrganizationChoiceRequired
 from apps.system_mgmt.models import Group, IMAccountAssociation, IMNotificationUserMapping, IntegrationInstance, User
 
@@ -180,22 +181,21 @@ def _scene(channel_type, groups, *, linked=True, sender=SENDER, provider="feishu
     return SimpleNamespace(channel=channel, user=user, sender=sender)
 
 
-def _ask(scene, text, probe):
+def _ask(scene, text, probe, session_id=SESSION):
     with executing(probe):
         return execute_skill_channel_im_sync(
             channel=scene.channel,
             user_message=text,
             external_user_id=scene.sender,
-            session_id=SESSION,
+            session_id=session_id,
         )
 
 
-def _user_lines(channel):
-    return list(
-        SkillConversationMessage.objects.filter(conversation__channel=channel, role=SkillConversationMessage.ROLE_USER)
-        .order_by("id")
-        .values_list("content", flat=True)
-    )
+def _user_lines(channel, external_user_id=None):
+    query = SkillConversationMessage.objects.filter(conversation__channel=channel, role=SkillConversationMessage.ROLE_USER)
+    if external_user_id is not None:
+        query = query.filter(conversation__external_user_id=external_user_id)
+    return list(query.order_by("id").values_list("content", flat=True))
 
 
 def _binding(channel, user):
@@ -670,3 +670,303 @@ def test_long_connection_proactive_switch_does_not_replay():
     assert probe.prompts[-1] == "新问题"
     assert probe.identity["team_id"] == ordered[1][1]
     assert _user_lines(scene.channel) == ["先记一笔", "新问题"]
+
+
+def _llm_model():
+    return SimpleNamespace(
+        openai_api_base="http://llm.example/v1",
+        openai_api_key="key",
+        model_name="gpt-4",
+        protocol_type="openai",
+        vendor_id=None,
+        pk=1,
+        context_window_tokens=8000,
+    )
+
+
+def _web_caller(team_id, username="web-caller"):
+    return {
+        "username": username,
+        "domain": "domain.com",
+        "team_id": team_id,
+        "include_children": False,
+    }
+
+
+def _execute_style(caller, stamp):
+    from apps.opspilot.enum import SkillTypeChoices
+    from apps.opspilot.services.caller_identity import CALLER_IDENTITY_CONFIG_KEY
+
+    return {
+        "user_message": "查告警",
+        "chat_history": [],
+        "conversation_window_size": 10,
+        "skill_prompt": "你是助手",
+        "skill_params": [],
+        "user_id": 1,
+        "skill_type": SkillTypeChoices.KNOWLEDGE_TOOL,
+        CALLER_IDENTITY_CONFIG_KEY: caller,
+        TOOL_ACTOR_KEY: stamp,
+    }
+
+
+def _tool_users(kwargs):
+    from apps.opspilot.metis.llm.tools.monitor.utils import resolve_monitor_user_info
+    from apps.opspilot.metis.llm.tools.rpc_identity import resolve_rpc_user_info
+    from apps.opspilot.services.chat_service import ChatService
+
+    chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(kwargs, _llm_model())
+    config = {"configurable": chat_kwargs["extra_config"]}
+    return resolve_rpc_user_info(config, "CMDB"), resolve_monitor_user_info(config)
+
+
+def _forge_resume(scene, conversation_id):
+    row = _binding(scene.channel, scene.user)
+    waiting = dict(row.waiting)
+    waiting["resume_conversation_id"] = conversation_id
+    row.waiting = waiting
+    row.save(update_fields=["waiting"])
+
+
+def _other_conversation(channel, external_user_id, content):
+    conversation = SkillConversation.objects.create(
+        session_id=uuid.uuid4().hex,
+        skill=channel.skill,
+        channel=channel,
+        external_user_id=external_user_id,
+    )
+    append_message(conversation, SkillConversationMessage.ROLE_USER, content)
+    return conversation
+
+
+class FeishuGateway:
+    def __init__(self):
+        self.updates = []
+        self._seq = 0
+
+    def reply_markdown(self, message_id, text):
+        self._seq += 1
+        return f"om_reply_{self._seq}"
+
+    def update_markdown(self, message_id, text):
+        self.updates.append(text)
+
+    def reply_file(self, message_id, filename, content):
+        return None
+
+    def reply_image(self, message_id, filename, content, content_type):
+        return None
+
+
+class FeishuLane:
+    def __init__(self, scene):
+        self.scene = scene
+        self.gateway = FeishuGateway()
+        self.connection = FeishuConnection(scene.channel, self.gateway, _run, sync_agents=True)
+        self.count = 0
+
+    def say(self, content):
+        self.count += 1
+        before = len(self.gateway.updates)
+        self.connection.handle(
+            FeishuInbound(
+                message_id=f"om_user_{self.count}",
+                chat_id="oc_room",
+                chat_type="p2p",
+                message_type="text",
+                text=content,
+                mentions=[],
+                sender_open_id=self.scene.sender,
+                sender_type="user",
+            )
+        )
+        assert len(self.gateway.updates) > before
+        return self.gateway.updates[-1]
+
+
+def test_execute_kwargs_keep_the_web_caller_and_do_not_touch_another_users_org():
+    suffix = uuid.uuid4().hex[:6]
+    caller_group = _group(f"网页组{suffix}")
+    caller = _web_caller(caller_group.id)
+    expected = {
+        "user": "web-caller",
+        "domain": "domain.com",
+        "team": caller_group.id,
+        "include_children": False,
+    }
+
+    fresh_leaf, _fresh_path = _leaf(suffix, "总部", "一线")
+    fresh = _scene(SkillChannelChoices.FEISHU, [fresh_leaf])
+    forged = {"channel_id": fresh.channel.id, "user_id": fresh.user.id, "conversation_id": 1}
+    rpc, monitor = _tool_users(_execute_style(caller, forged))
+    assert rpc == expected
+    assert monitor == expected
+    assert _binding(fresh.channel, fresh.user) is None
+
+    kept, _kept_path = _leaf(suffix, "分部", "二线")
+    stale_group = _group(f"旧组{suffix}")
+    bound = _scene(SkillChannelChoices.FEISHU, [kept])
+    row = SkillChannelToolOrganization.objects.create(
+        channel=bound.channel,
+        user=bound.user,
+        team_id=stale_group.id,
+        waiting={"choices": [{"team_id": stale_group.id, "path": "旧"}], "resume_conversation_id": 4},
+        announce_pending=True,
+    )
+    before = (row.team_id, row.waiting, row.announce_pending)
+    forged = {"channel_id": bound.channel.id, "user_id": bound.user.id, "conversation_id": 2}
+    rpc, monitor = _tool_users(_execute_style(caller, forged))
+    row.refresh_from_db()
+    assert (row.team_id, row.waiting, row.announce_pending) == before
+    assert rpc == expected
+    assert monitor == expected
+
+
+def test_im_short_and_long_connection_stamps_still_select_the_mapped_user():
+    suffix = uuid.uuid4().hex[:6]
+    leaf, path = _leaf(suffix, "总部", "一线")
+    intruder_group = _group(f"闯入组{suffix}")
+    intruder = _web_caller(intruder_group.id, username="web-intruder")
+    intruder["include_children"] = True
+    expected = {
+        "user": None,
+        "domain": "domain.com",
+        "team": leaf.id,
+        "include_children": False,
+    }
+
+    short = _scene(SkillChannelChoices.FEISHU, [leaf])
+    probe = Probe()
+    reply = _ask(short, "查告警", probe)
+    assert reply == f"{MODEL_TEXT}\n{_notice(path)}"
+    expected["user"] = short.user.username
+    rpc, monitor = _tool_users(_execute_style(intruder, probe.stamp))
+    assert rpc == expected
+    assert monitor == expected
+
+    long_scene = _scene(SkillChannelChoices.ENTERPRISE_WECHAT_AIBOT, [leaf], sender=WECOM_USER, provider="wecom")
+    long_probe = Probe()
+    lane = Lane(long_scene, long_probe)
+    with executing(long_probe):
+        assert lane.say("查告警") == f"{MODEL_TEXT}\n{_notice(path)}"
+    expected["user"] = long_scene.user.username
+    rpc, monitor = _tool_users(_execute_style(intruder, long_probe.stamp))
+    assert rpc == expected
+    assert monitor == expected
+
+
+def test_feishu_long_connection_selection_resumes_the_original_question():
+    suffix = uuid.uuid4().hex[:6]
+    first_leaf, first_path = _leaf(suffix, "分部", "二线")
+    second_leaf, second_path = _leaf(suffix, "总部", "一线")
+    ordered = _ordered([(first_path, first_leaf.id), (second_path, second_leaf.id)])
+    paths = [path for path, _team_id in ordered]
+    scene = _scene(SkillChannelChoices.FEISHU, [first_leaf, second_leaf])
+    probe = Probe()
+    lane = FeishuLane(scene)
+    with executing(probe):
+        listed = lane.say("查告警")
+        resumed = lane.say("1")
+    assert listed == _list_reply(paths)
+    assert resumed == f"{MODEL_TEXT}\n{_notice(paths[0])}"
+    assert probe.prompts[-1] == "查告警"
+    assert _user_lines(scene.channel) == ["查告警"]
+    assert probe.identity["team_id"] == ordered[0][1]
+    assert probe.identity["include_children"] is False
+
+
+def test_feishu_long_connection_does_not_store_cancel_or_switch():
+    suffix = uuid.uuid4().hex[:6]
+    first_leaf, first_path = _leaf(suffix, "分部", "二线")
+    second_leaf, second_path = _leaf(suffix, "总部", "一线")
+    paths = [path for path, _team_id in _ordered([(first_path, first_leaf.id), (second_path, second_leaf.id)])]
+    scene = _scene(SkillChannelChoices.FEISHU, [first_leaf, second_leaf])
+    probe = Probe()
+    lane = FeishuLane(scene)
+    with executing(probe):
+        listed = lane.say("查告警")
+        entered = probe.model
+        resent = lane.say("/切换组织")
+        cancelled = lane.say("/取消")
+    assert listed == _list_reply(paths)
+    assert resent == listed
+    assert cancelled == "已取消"
+    assert probe.model == entered
+    assert _user_lines(scene.channel) == ["查告警"]
+
+
+def test_feishu_matches_switch_and_cancel_with_a_space_after_the_slash():
+    suffix = uuid.uuid4().hex[:6]
+    only, only_path = _leaf(suffix, "总部", "一线")
+    single = _scene(SkillChannelChoices.FEISHU, [only])
+    probe = Probe()
+    probe.probe = False
+    assert _ask(single, "/ 切换组织", probe) == f"当前组织是 {only_path}，没有其他可选组织。"
+    assert probe.model == 0
+    assert _user_lines(single.channel) == []
+
+    many_suffix = uuid.uuid4().hex[:6]
+    first_leaf, first_path = _leaf(many_suffix, "分部", "二线")
+    second_leaf, second_path = _leaf(many_suffix, "总部", "一线")
+    many = _scene(SkillChannelChoices.FEISHU, [first_leaf, second_leaf])
+    waiting = Probe()
+    _ask(many, "查告警", waiting, session_id="desk-many")
+    assert _ask(many, "/\u3000取消", waiting, session_id="desk-many") == "已取消"
+    assert _user_lines(many.channel) == ["查告警"]
+
+    lane_scene = _scene(SkillChannelChoices.FEISHU, [only])
+    lane_probe = Probe()
+    lane_probe.probe = False
+    lane = FeishuLane(lane_scene)
+    with executing(lane_probe):
+        switched = lane.say("/ 切换组织")
+    assert switched == f"当前组织是 {only_path}，没有其他可选组织。"
+    assert lane_probe.model == 0
+    assert _user_lines(lane_scene.channel) == []
+
+
+def test_other_channels_do_not_treat_a_spaced_slash_as_switch():
+    suffix = uuid.uuid4().hex[:6]
+    only, only_path = _leaf(suffix, "总部", "一线")
+    scene = _scene(SkillChannelChoices.ENTERPRISE_WECHAT_AIBOT, [only], sender=WECOM_USER, provider="wecom")
+    probe = Probe()
+    probe.probe = False
+    reply = _ask(scene, "/ 切换组织", probe)
+    assert probe.prompts[-1] == "/ 切换组织"
+    assert probe.model == 1
+    assert "没有其他可选组织" not in reply
+    assert only_path not in reply
+
+
+def test_resume_ignores_another_sender_and_another_channel():
+    suffix = uuid.uuid4().hex[:6]
+    first_leaf, first_path = _leaf(suffix, "分部", "二线")
+    second_leaf, second_path = _leaf(suffix, "总部", "一线")
+    ordered = _ordered([(first_path, first_leaf.id), (second_path, second_leaf.id)])
+    paths = [path for path, _team_id in ordered]
+    scene = _scene(SkillChannelChoices.FEISHU, [first_leaf, second_leaf])
+    probe = Probe()
+    _ask(scene, "查告警", probe)
+    foreign = _other_conversation(scene.channel, "other-sender", "别人的告警")
+    _forge_resume(scene, foreign.id)
+    resumed = _ask(scene, "1", probe)
+    assert probe.prompts[-1] == "查告警"
+    assert "别人的告警" not in probe.prompts
+    assert resumed == f"{MODEL_TEXT}\n{_notice(paths[0])}"
+    assert _user_lines(scene.channel, scene.sender) == ["查告警"]
+    assert _user_lines(scene.channel, "other-sender") == ["别人的告警"]
+    assert _binding(scene.channel, scene.user).team_id == ordered[0][1]
+
+    long_scene = _scene(SkillChannelChoices.ENTERPRISE_WECHAT_AIBOT, [first_leaf, second_leaf], sender=WECOM_USER, provider="wecom")
+    other = _scene(SkillChannelChoices.FEISHU, [first_leaf])
+    long_probe = Probe()
+    lane = Lane(long_scene, long_probe)
+    with executing(long_probe):
+        assert lane.say("查告警") == _list_reply(paths)
+        leaked = _other_conversation(other.channel, long_scene.sender, "另一渠道的问题")
+        _forge_resume(long_scene, leaked.id)
+        resumed = lane.say("1")
+    assert long_probe.prompts[-1] == "查告警"
+    assert "另一渠道的问题" not in long_probe.prompts
+    assert resumed == f"{MODEL_TEXT}\n{_notice(paths[0])}"
+    assert _user_lines(long_scene.channel) == ["查告警"]
