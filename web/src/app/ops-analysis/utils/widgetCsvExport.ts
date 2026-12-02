@@ -100,6 +100,8 @@ export interface WidgetCsvExportRuntime {
   rawData: unknown;
   config?: ValueConfig;
   dataSource?: DatasourceItem;
+  /** 合成图两路各自的字段标题。缺省时两路都用 dataSource.field_schema。 */
+  sourceSchemas?: [ResponseFieldDefinition[] | undefined, ResponseFieldDefinition[] | undefined];
   tableQueryParams?: Record<string, unknown>;
   requestParams?: Record<string, unknown> | null;
   loading?: boolean;
@@ -567,7 +569,7 @@ const buildChartTable = (
         singleSeriesName: labels.seriesValue,
         otherName: labels.other,
         labels: { dimension: labels.dimension, time: labels.time },
-        schemas: [schema, schema],
+        schemas: runtime.sourceSchemas ?? [schema, schema],
       }) ?? { headers: [], rows: [] };
     }
     case 'line':

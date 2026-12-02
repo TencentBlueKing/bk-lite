@@ -7,6 +7,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const fetchState = vi.hoisted(() => ({
   ids: [] as number[],
   failId: 0,
+  lookupStatus: 'success' as 'idle' | 'loading' | 'success' | 'error',
+  dataSources: [] as Array<{
+    id: number;
+    hasAuth?: boolean;
+    params?: Array<Record<string, unknown>>;
+    namespaces?: number[];
+    field_schema?: Array<{ key: string; title: string; value_type: string }>;
+  }>,
 }));
 
 vi.mock('@/utils/i18n', () => ({
@@ -16,7 +24,10 @@ vi.mock('@/utils/i18n', () => ({
 }));
 
 vi.mock('@/app/ops-analysis/context/common', () => ({
-  useOpsAnalysis: () => ({ canvasDataSourceLookupStatus: 'success', dataSources: [] }),
+  useOpsAnalysis: () => ({
+    canvasDataSourceLookupStatus: fetchState.lookupStatus,
+    dataSources: fetchState.dataSources,
+  }),
 }));
 
 vi.mock('@/app/ops-analysis/api/dataSource', async () => {
@@ -119,6 +130,8 @@ afterEach(() => {
   cleanup();
   fetchState.ids = [];
   fetchState.failId = 0;
+  fetchState.lookupStatus = 'success';
+  fetchState.dataSources = [];
 });
 
 describe('composed chart fetch without a top-level dataSource', () => {
@@ -161,5 +174,121 @@ describe('composed chart fetch without a top-level dataSource', () => {
     });
     expect(fetchState.ids).toContain(1);
     expect(fetchState.ids).toContain(2);
+  });
+
+  it('does not request a source the user cannot access', async () => {
+    fetchState.dataSources = [
+      { id: 1, hasAuth: true },
+      { id: 2, hasAuth: false },
+    ];
+    const onRenderStatus = vi.fn();
+    render(
+      <WidgetWrapper
+        dashboardId="board"
+        widgetId="merged"
+        chartType="composedLineBar"
+        config={composedConfig}
+        onRenderStatus={onRenderStatus}
+      />,
+    );
+
+    expect(await screen.findByText('has-payloads')).toBeTruthy();
+    await waitFor(() => {
+      expect(fetchState.ids).toEqual([1]);
+    });
+    expect(fetchState.ids).not.toContain(2);
+  });
+
+  it('shows no access when both sources are forbidden', async () => {
+    fetchState.dataSources = [
+      { id: 1, hasAuth: false },
+      { id: 2, hasAuth: false },
+    ];
+    render(
+      <WidgetWrapper
+        dashboardId="board"
+        widgetId="merged"
+        chartType="composedLineBar"
+        config={composedConfig}
+      />,
+    );
+
+    expect(await screen.findByText('common.noAuth')).toBeTruthy();
+    expect(fetchState.ids).toEqual([]);
+  });
+
+  it('fetches the other source while one object switch is still loading', async () => {
+    fetchState.dataSources = [
+      { id: 1 },
+      {
+        id: 2,
+        params: [{
+          name: 'host',
+          type: 'string',
+          filterType: 'params',
+          value: 'web-1',
+          inputConfig: { control: 'select', componentSwitch: true },
+        }],
+      },
+    ];
+    render(
+      <WidgetWrapper
+        dashboardId="board"
+        widgetId="merged"
+        chartType="composedLineBar"
+        config={composedConfig}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(fetchState.ids).toEqual([1]);
+    });
+    expect(fetchState.ids).not.toContain(2);
+  });
+
+  it('waits for the data source catalog before requesting a switched source', async () => {
+    fetchState.lookupStatus = 'loading';
+    fetchState.dataSources = [
+      { id: 1 },
+      {
+        id: 2,
+        params: [{
+          name: 'host',
+          type: 'string',
+          filterType: 'params',
+          value: 'web-1',
+          inputConfig: { control: 'select', componentSwitch: true },
+        }],
+      },
+    ];
+    const view = render(
+      <WidgetWrapper
+        dashboardId="board"
+        widgetId="merged"
+        chartType="composedLineBar"
+        config={composedConfig}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(document.querySelector('.ant-spin')).toBeTruthy();
+    });
+    expect(fetchState.ids).toEqual([]);
+
+    fetchState.lookupStatus = 'success';
+    view.rerender(
+      <WidgetWrapper
+        dashboardId="board"
+        widgetId="merged"
+        chartType="composedLineBar"
+        config={composedConfig}
+        onRenderStatus={() => undefined}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(fetchState.ids).toEqual([1]);
+    });
+    expect(fetchState.ids).not.toContain(2);
   });
 });
