@@ -73,6 +73,8 @@ class NodeMgmtSyncViewSet(AuthViewSet):
         "NODE_CONFIG_DELETE_FAILED",
         "NODE_CONFIG_PUSH_FAILED",
         "NODE_CONFIG_RECONCILE_FAILED",
+        "NODE_BYTES_LIMIT_EXCEEDED",
+        "NODE_COUNT_LIMIT_EXCEEDED",
         "NODE_PAGE_LIMIT_EXCEEDED",
         "NODE_QUERY_FAILED",
         "NODE_QUERY_TIMEOUT",
@@ -138,6 +140,9 @@ class NodeMgmtSyncViewSet(AuthViewSet):
             result[name] = {"data": [], "count": count}
         result["todo"] = []
         result["collect_diagnoses"] = NodeMgmtSyncService._normalize_collect_diagnoses(source.get("collect_diagnoses"))
+        if "source_pulled" in source or "source_reported" in source:
+            result["source_pulled"] = cls._safe_count(source.get("source_pulled"))
+            result["source_reported"] = cls._safe_count(source.get("source_reported"))
         return result
 
     @classmethod

@@ -107,9 +107,12 @@ class HostCollectMetrics(CollectBase):
         return inst_name.split("[", 1)[0].strip()
 
     def set_ip_addr(self, data, *args, **kwargs):
-        host = str(data.get("host") or "").strip()
-        if host:
-            return host
+        if not isinstance(data, dict):
+            data = {}
+        for field in ("host", "ip_addr", "ip"):
+            value = str(data.get(field) or "").strip()
+            if value:
+                return value
 
         instance_id_ip = self._extract_ip_from_instance_id(data.get("instance_id"))
         if instance_id_ip:
@@ -119,7 +122,7 @@ class HostCollectMetrics(CollectBase):
         if inst_name_ip:
             return inst_name_ip
 
-        return host or "unknown"
+        return "unknown"
 
     def _find_instance_snapshot_by_ip(self, raw_ip=""):
         raw_ip = str(raw_ip or "").strip()
@@ -337,21 +340,49 @@ class HostCollectMetrics(CollectBase):
         return "other"
 
     def get_host_proc(self, data, *args, **kwargs):
-        host_key = self.get_host_proc_key(data)
-        return json.dumps(self.host_proc_map.get(host_key, []))
+        return json.dumps(self._rows_for_host("host_proc_map", data))
 
-    @staticmethod
-    def get_host_proc_key(data):
-        return data.get("ip_addr") or data.get("host") or data.get("instance_id") or ""
+    _HOST_IDENTITY_FIELDS = ("ip_addr", "ip", "host", "instance_id")
 
-    def _table_json(self, store_name, data):
-        host_key = self.get_host_proc_key(data)
-        rows = getattr(self, store_name).get(host_key, [])
-        return json.dumps(rows)
+    @classmethod
+    def host_identity_keys(cls, data):
+        """进程、挂载、网卡和主机指标用来对上同一台机器的地址键。"""
+        if not isinstance(data, dict):
+            return []
+        keys = []
+        for field in cls._HOST_IDENTITY_FIELDS:
+            text = str(data.get(field) or "").strip()
+            if text and text not in keys:
+                keys.append(text)
+        return keys
+
+    @classmethod
+    def get_host_proc_key(cls, data):
+        keys = cls.host_identity_keys(data)
+        return keys[0] if keys else ""
+
+    def _rows_for_host(self, store_name, data, identity=None):
+        seen = set()
+        rows = []
+        store = getattr(self, store_name)
+        for key in self.host_identity_keys(data):
+            for row in store.get(key, []):
+                if identity:
+                    marker = ("id", row.get(identity))
+                else:
+                    marker = (row.get("pid"), row.get("name"), row.get("arg"), row.get("exe"), row.get("cwd"), row.get("ports"))
+                if marker in seen:
+                    continue
+                seen.add(marker)
+                rows.append(row)
+        return rows
+
+    def _table_json(self, store_name, data, identity=None):
+        return json.dumps(self._rows_for_host(store_name, data, identity))
 
     def _append_table_row(self, spec, data):
-        host_key = self.get_host_proc_key(data)
-        if not host_key:
+        host_keys = self.host_identity_keys(data)
+        if not host_keys:
             return
         row = {}
         for field in spec["fields"]:
@@ -366,25 +397,29 @@ class HostCollectMetrics(CollectBase):
         identity = spec.get("identity")
         if identity and not str(row.get(identity) or "").strip():
             return
-        bucket = getattr(self, spec["store"]).setdefault(host_key, [])
-        if identity:
-            for existing in bucket:
-                if existing.get(identity) == row[identity]:
-                    existing.update(row)
-                    return
-        bucket.append(row)
+        for host_key in host_keys:
+            bucket = getattr(self, spec["store"]).setdefault(host_key, [])
+            if identity:
+                for existing in bucket:
+                    if existing.get(identity) == row[identity]:
+                        existing.update(row)
+                        break
+                else:
+                    bucket.append(dict(row))
+            else:
+                bucket.append(dict(row))
 
     def add_host_proc(self, data):
         self._append_table_row(self._HOST_TABLES["host_proc_usage_info_gauge"], data)
 
     def get_host_mounts(self, data, *args, **kwargs):
-        return self._table_json("host_mount_map", data)
+        return self._table_json("host_mount_map", data, identity="mount")
 
     def add_host_mount(self, data):
         self._append_table_row(self._HOST_TABLES["host_mount_info_gauge"], data)
 
     def get_host_nics(self, data, *args, **kwargs):
-        return self._table_json("host_nic_map", data)
+        return self._table_json("host_nic_map", data, identity="name")
 
     def add_host_nic(self, data):
         self._append_table_row(self._HOST_TABLES["host_nic_info_gauge"], data)

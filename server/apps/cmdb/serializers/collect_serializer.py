@@ -8,7 +8,7 @@ from rest_framework import serializers
 
 from apps.cmdb.collection.physical_server_protocol import PHYSICAL_SERVER_PROTOCOLS, normalize_physical_server_protocol
 from apps.cmdb.constants.constants import PERMISSION_TASK, CollectDriverTypes, CollectPluginTypes
-from apps.cmdb.language.service import overlay_collect_digest_message
+from apps.cmdb.language.service import overlay_collect_digest_message, present_collect_digest
 from apps.cmdb.models.collect_model import (
     ALLOWED_TOPOLOGY_FALLBACK_STRATEGIES,
     ALLOWED_TOPOLOGY_PROTOCOLS,
@@ -1072,6 +1072,9 @@ class CollectModelSerializer(AuthSerializer):
         if self._should_validate_network_topology(instance.task_type, instance.model_id):
             raw_params = dict(representation.get("params") or {})
             representation["params"] = self._normalize_topology_params(raw_params)
+        digest = representation.get("collect_digest")
+        if isinstance(digest, dict):
+            representation["collect_digest"] = present_collect_digest(digest)
 
         return representation
 

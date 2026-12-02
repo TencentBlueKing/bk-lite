@@ -39,7 +39,7 @@
 | 中间件 | SSH `ssh` | 36 | `nginx`、`minio`、`zookeeper`、`kafka`、`consul`、`etcd`、`rabbitmq`、`tomcat`、`apache`、`activemq`、`iis`、`tuxedo`、`memcached`、`rocketmq`、`openresty`、`squid`、`haproxy`、`keepalive`、`spark`、`ibmmq`、`tonglinkq`、`tonggtp`、`ihs`、`cics`、`hdfs`、`yarn`、`storm`、`bes`、`apusic`、`inforsuite_as`、`ceph`、`jboss`、`jetty`、`tongweb`、`weblogic`、`websphere` |
 | 中间件 | 用户名密码 `sql` | 2 | `nacos`、`ambari` |
 
-ZStack、IBM DS、XSKY 的类型仍是旧声明，真实认证消费未确认；上表列出当前绑定，不将其计为认证契约确认。9 项缺配置采集体、19 项 JOB 仅基础探测、2 项运行副本缺产物等边界见[完整逐项报告](reviews/cmdb-collection-credentials/cmdb-collection-script-credential-audit-2026-09-16.md)。本轮只改变认证类型绑定，不把这些采集实现缺口标为完成。
+ZStack、IBM DS、XSKY 的类型仍是旧声明，真实认证消费未确认；上表列出当前绑定，不将其计为认证契约确认。9 项缺配置采集体、19 项 JOB 仅基础探测、2 项运行副本缺产物等边界见[完整逐项报告](cmdb-collection-script-credential-audit-2026-09-16.md)。本轮只改变认证类型绑定，不把这些采集实现缺口标为完成。
 
 ## 本轮内置变更
 

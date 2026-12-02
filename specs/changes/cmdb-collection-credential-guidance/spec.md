@@ -11,7 +11,7 @@ Status: done
 共享选择器需通过现有 `get_user_menus(name=system-manager)` 查询 `credential` 的 Add / View 授权，不能从仅含当前应用菜单的权限上下文判断跨应用权限。加载或刷新时重新查询；无法确认权限时禁用新增、隐藏管理入口，仍允许选择后端返回的可用凭据。已补全权限、只读、无权限和权限请求失败的跨应用回归测试。
 
 快速了解当前实现链路与模块设计，请先阅读
-[`docs/design-docs/cmdb-collection-credential-guidance.md`](../../../docs/design-docs/cmdb-collection-credential-guidance.md)。
+[`server/apps/cmdb/docs/notes/cmdb-collection-credential-guidance.md`](../../../server/apps/cmdb/docs/notes/cmdb-collection-credential-guidance.md)。
 
 ## Problem Statement
 
@@ -190,25 +190,25 @@ InfluxDB 使用独立表单，不再进入 SQL 通用表单：
 
 ## 2026-09-16 全量脚本复核与修正
 
-按用户最新要求，以真实脚本确认认证，覆盖社区与企业 118 个入口。有效字段、类型、端口及脚本证据见[逐项复核表](../../../docs/reviews/cmdb-collection-credentials/cmdb-collection-script-credential-audit-2026-09-16.md)，其中 18 个无认证消费的占位采集器继续标记待确认，不计作真实认证通过。
+按用户最新要求，以真实脚本确认认证，覆盖社区与企业 118 个入口。有效字段、类型、端口及脚本证据见[逐项复核表](../../../server/apps/cmdb/docs/notes/cmdb-collection-script-credential-audit-2026-09-16.md)，其中 18 个无认证消费的占位采集器继续标记待确认，不计作真实认证通过。
 
 网络配置文件改用 network/platform_api，额外 enable_password 由任务补充并加密存储，支持编辑掩码保留／空值清除；类型只含账号密码。任务仅保存凭据引用，执行前解析并做 key 转换。纠正 6 个数据库端口、Nacos HTTP API 表单、BMC Redfish 表单、6 个存储平台表单；补 Azure 租户／订阅、OpenStack 用户域／项目；F5、安全设备、磁带库不展示或提交 Network 专用拓扑参数。一次性认证原字段保持历史快照，有脚本依据的修正单独记录 effective 字段。上述用户后续明确授权的凭据中心接入与全入口修正优先于本文最初 Non-goals 的旧范围。
 
 ## 2026-09-16 Stargazer 原始插件补查
 
-用户要求继续追溯 Stargazer 原始实现，不能仅依据企业占位类判断。补查确认 15 项认证依据，纠正宏杉 SNMP、5 个存储平台账户及 Ambari API 表单；恢复原生参数读取、TDSQL／ONTAP／SNMP 调用，补 SNMP V3 条件认证和企业 SNMP 秘密加密声明。9 项仅补齐认证字段，配置采集体仍缺；ZStack、IBM DS、XSKY 的具体认证路径仍待源码或产品接入信息确认。详情见[后续补查](../../../docs/reviews/cmdb-collection-credentials/cmdb-18-stargazer-auth-followup-2026-09-16.md)。禁止再以占位类回显地址宣称真实采集成功。
+用户要求继续追溯 Stargazer 原始实现，不能仅依据企业占位类判断。补查确认 15 项认证依据，纠正宏杉 SNMP、5 个存储平台账户及 Ambari API 表单；恢复原生参数读取、TDSQL／ONTAP／SNMP 调用，补 SNMP V3 条件认证和企业 SNMP 秘密加密声明。9 项仅补齐认证字段，配置采集体仍缺；ZStack、IBM DS、XSKY 的具体认证路径仍待源码或产品接入信息确认。详情见[后续补查](../../../server/apps/cmdb/docs/notes/cmdb-18-stargazer-auth-followup-2026-09-16.md)。禁止再以占位类回显地址宣称真实采集成功。
 
 
 ### 2026-09-16：全入口内置类型落库与 Agent 提示修正
 
-已核对 118 个入口，发现当前开发库旧分类漏配导致 12 入口无法查询内置类型，执行现有 seed 刷新后缺失绑定为零。详见[逐项复核与执行结果](../../../docs/reviews/cmdb-collection-credentials/cmdb-collection-script-credential-audit-2026-09-16.md#2026-09-16-全入口复核与开发库内置结果)。认证来源、任务凭据 ID、执行前 key 转换保持原方案。
+已核对 118 个入口，发现当前开发库旧分类漏配导致 12 入口无法查询内置类型，执行现有 seed 刷新后缺失绑定为零。详见[逐项复核与执行结果](../../../server/apps/cmdb/docs/notes/cmdb-collection-script-credential-audit-2026-09-16.md#2026-09-16-全入口复核与开发库内置结果)。认证来源、任务凭据 ID、执行前 key 转换保持原方案。
 
 JOB 的无凭据执行有前提：目标已接入可用 Agent，由 node_info 决定执行路由。不得提示“留空就走 Agent”；FC 设备显示 SSH 登录提示，非 JOB 不展示此提示。ZStack、IBM DS、XSKY 保留未确认状态，不因类型落库将其计为认证可用。
 
 
 ### JOB 凭据类型按连接协议分类（2026-09-16 后续确认）
 
-此前 JOB 按字段复用 sql 的方案由本条替代。当前 57 个 JOB 中 56 个绑定对象分类下的 SSH，PC 依操作系统使用 WinRM 或 SSH；协议入口维持对应认证类型。SSH 内置分类补充网络、数据库、中间件，一次性认证表单不变。旧 sql 引用保持校验和执行兼容，编辑可主动换选 SSH；不批量改真实凭据或任务。全部入口清单及兼容细则见[内置类型目录](../../../docs/cmdb-collection-credential-type-mapping.md)。
+此前 JOB 按字段复用 sql 的方案由本条替代。当前 57 个 JOB 中 56 个绑定对象分类下的 SSH，PC 依操作系统使用 WinRM 或 SSH；协议入口维持对应认证类型。SSH 内置分类补充网络、数据库、中间件，一次性认证表单不变。旧 sql 引用保持校验和执行兼容，编辑可主动换选 SSH；不批量改真实凭据或任务。全部入口清单及兼容细则见[内置类型目录](../../../server/apps/cmdb/docs/notes/cmdb-collection-credential-type-mapping.md)。
 
 ### HTTPS 平台账户字段归属修正（2026-09-16）
 

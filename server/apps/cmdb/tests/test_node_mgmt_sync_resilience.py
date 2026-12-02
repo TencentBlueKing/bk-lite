@@ -5,15 +5,19 @@
    不能永久停留在 RUNNING（否则前端把失败伪装成进行中）。
 2. 单个坏节点/坏采集任务不能中断整批同步/采集。
 """
+import json
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 from django.utils import timezone
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from apps.cmdb.constants.constants import CollectRunStatusType
 from apps.cmdb.models import NodeMgmtSyncConfig, NodeMgmtSyncRun
 from apps.cmdb.models.collect_model import CollectModels
 from apps.cmdb.services.node_mgmt_sync_service import NodeMgmtSyncService
+from apps.cmdb.views.node_mgmt_sync import NodeMgmtSyncViewSet
 from apps.core.utils.web_utils import WebUtils
 
 SERVICE = "apps.cmdb.services.node_mgmt_sync_service"
@@ -104,8 +108,113 @@ def test_sync_hosts_节点源超预算时不进入持久化(sync_config, mocker)
     run = NodeMgmtSyncRun.objects.filter(run_type=NodeMgmtSyncRun.RUN_TYPE_SYNC).latest("created_at")
     assert run.status == NodeMgmtSyncRun.STATUS_FAILED
     assert run.active_scope is None
-    assert run.reason_code == "RUN_FAILED"
+    assert run.reason_code == "NODE_COUNT_LIMIT_EXCEEDED"
+    assert run.detail_json["source_pulled"] == 2
+    assert run.detail_json["source_reported"] == 2
     assert run.error_message == "节点管理同步失败：NodeMgmtSyncError"
+
+
+def _page_nodes(page, page_size):
+    start = (page - 1) * page_size
+    return [
+        {
+            "id": f"n-{idx}",
+            "ip": f"10.8.0.{idx}",
+            "name": f"host-{idx}",
+            "cloud_region_id": 1,
+        }
+        for idx in range(start + 1, start + 1 + page_size)
+    ]
+
+
+def _install_multi_page_source(mocker, *, page_size, remote_count):
+    pages = []
+
+    def node_list(payload):
+        assert payload["page_size"] == page_size
+        assert payload["is_container"] is False
+        assert payload["skip_permission"] is True
+        assert payload["legacy_callsite"] == "cmdb.node_sync"
+        page = payload["page"]
+        pages.append(page)
+        return {"count": remote_count, "nodes": _page_nodes(page, page_size)}
+
+    rpc = mocker.MagicMock()
+    rpc.cloud_region_list.return_value = [{"id": 1, "name": "华东"}]
+    rpc.node_list.side_effect = node_list
+    mocker.patch.object(NodeMgmtSyncService, "NODE_MGMT_SYNC_PAGE_SIZE", page_size)
+    mocker.patch.object(NodeMgmtSyncService, "_node_mgmt_client", return_value=rpc)
+    return pages
+
+
+def _read_sync_api(action):
+    user = SimpleNamespace(
+        username="operator",
+        is_superuser=False,
+        is_authenticated=True,
+        is_active=True,
+        permission={"cmdb": {"auto_collection-View"}},
+        locale="zh",
+        group_list=[{"id": 7}],
+    )
+    request = APIRequestFactory().get(f"/api/v1/cmdb/api/node_mgmt_sync/{action}/")
+    force_authenticate(request, user=user)
+    return NodeMgmtSyncViewSet.as_view({"get": action})(request)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("reason_code", "limit_attr", "limit_value", "remote_count", "pulled"),
+    [
+        ("NODE_COUNT_LIMIT_EXCEEDED", "MAX_NODE_COUNT", 5, 8, 6),
+        ("NODE_PAGE_LIMIT_EXCEEDED", "MAX_NODE_PAGES", 3, 20, 6),
+    ],
+)
+def test_sync_hosts_多页超限时停在越界页并沿接口返回已读台数(
+    sync_config,
+    mocker,
+    reason_code,
+    limit_attr,
+    limit_value,
+    remote_count,
+    pulled,
+):
+    pages = _install_multi_page_source(mocker, page_size=2, remote_count=remote_count)
+    mocker.patch.object(NodeMgmtSyncService, limit_attr, limit_value)
+    persist_hosts = mocker.patch.object(NodeMgmtSyncService, "_persist_hosts")
+
+    with pytest.raises(RuntimeError, match=f"^{reason_code}$"):
+        NodeMgmtSyncService.sync_hosts()
+
+    assert pages == [1, 2, 3]
+    persist_hosts.assert_not_called()
+    run = NodeMgmtSyncRun.objects.filter(run_type=NodeMgmtSyncRun.RUN_TYPE_SYNC).latest("created_at")
+    assert run.status == NodeMgmtSyncRun.STATUS_FAILED
+    assert run.reason_code == reason_code
+    assert run.detail_json == {"source_pulled": pulled, "source_reported": remote_count}
+    assert "10.8.0." not in json.dumps(run.detail_json)
+
+    display = NodeMgmtSyncService.get_display_payload()
+    assert display["display_source"] == NodeMgmtSyncService.DISPLAY_SOURCE_SYNC_FALLBACK
+    assert display["run"]["id"] == run.id
+    assert display["run"]["reason_code"] == reason_code
+    assert display["detail"]["source_pulled"] == pulled
+    assert display["detail"]["source_reported"] == remote_count
+    assert display["run"]["detail"]["source_pulled"] == pulled
+    assert display["run"]["detail"]["source_reported"] == remote_count
+
+    latest = json.loads(_read_sync_api("latest_run").content)["data"]
+    projected = json.loads(_read_sync_api("display").content)["data"]
+    assert latest["reason_code"] == reason_code
+    assert latest["detail"]["source_pulled"] == pulled
+    assert latest["detail"]["source_reported"] == remote_count
+    assert latest["error_message"] == ""
+    assert projected["run"]["reason_code"] == reason_code
+    assert projected["detail"]["source_pulled"] == pulled
+    assert projected["detail"]["source_reported"] == remote_count
+    body = json.dumps({"latest": latest, "display": projected})
+    assert "10.8.0." not in body
+    assert "host-" not in body
 
 
 @pytest.mark.django_db

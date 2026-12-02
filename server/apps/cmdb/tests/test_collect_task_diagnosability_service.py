@@ -151,3 +151,147 @@ def test_empty_raw_collect_logs_decision_and_keeps_error_contract(monkeypatch, c
     assert "sentinel-secret-9f3a" not in rendered
     assert "sentinel-secret-9f3a" not in str(summaries[0].args)
     assert "sentinel-secret-9f3a" not in caplog.text
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("summary", "message", "decision"),
+    [
+        (
+            {"outcome": "no_targets", "scan_method": "icmp", "target_count": 0, "alive_count": 0, "probe_error_count": 0},
+            collect_tasks._IP_SCAN_NO_TARGETS_ICMP,
+            "ip_scan_no_targets",
+        ),
+        (
+            {"outcome": "no_targets", "scan_method": "tcp", "target_count": 0, "alive_count": 0, "probe_error_count": 0},
+            collect_tasks._IP_SCAN_NO_TARGETS_TCP,
+            "ip_scan_no_targets",
+        ),
+        (
+            {"outcome": "no_reply", "scan_method": "icmp", "target_count": 2, "alive_count": 0, "probe_error_count": 0},
+            collect_tasks._IP_SCAN_NO_REPLY_ICMP,
+            "ip_scan_no_reply",
+        ),
+        (
+            {"outcome": "no_reply", "scan_method": "tcp", "target_count": 3, "alive_count": 0, "probe_error_count": 0},
+            collect_tasks._IP_SCAN_NO_REPLY_TCP,
+            "ip_scan_no_reply",
+        ),
+        (
+            {
+                "outcome": "probe_error",
+                "scan_method": "icmp",
+                "target_count": 4,
+                "alive_count": 0,
+                "probe_error_count": 4,
+                "error_type": "PermissionError",
+            },
+            collect_tasks._IP_SCAN_PROBE_ERROR,
+            "ip_scan_probe_error",
+        ),
+    ],
+)
+def test_ip_scan_summary_replaces_generic_empty_result(monkeypatch, summary, message, decision):
+    task = _create_protocol_task(f"ip-scan-{summary['outcome']}-{summary['scan_method']}")
+
+    class ScanProtocolCollect:
+        def __init__(self, task):
+            self.task = task
+
+        def main(self):
+            return {}, {
+                "add": [],
+                "update": [],
+                "delete": [],
+                "association": [],
+                "__raw_data__": [{"__name__": "ip_scan_info", "scan_outcome": summary["outcome"]}],
+                "ip_scan_summary": summary,
+            }
+
+    monkeypatch.setattr(collect_tasks, "ProtocolCollect", ScanProtocolCollect)
+
+    collect_tasks.sync_collect_task(task.id, execution_id=f"execution-{summary['outcome']}")
+
+    task.refresh_from_db()
+    assert task.exec_status == CollectRunStatusType.ERROR
+    assert task.collect_digest["message"] == message
+    assert task.collect_digest["decision"] == decision
+    assert task.collect_digest["scan_method"] == summary["scan_method"]
+    assert task.collect_digest["scan_outcome"] == summary["outcome"]
+    assert task.collect_digest["scan_target_count"] == summary["target_count"]
+    if summary.get("error_type"):
+        assert task.collect_digest["scan_error_type"] == summary["error_type"]
+
+
+@pytest.mark.django_db
+def test_ip_scan_ok_keeps_success_and_records_probe_method(monkeypatch):
+    task = _create_protocol_task("ip-scan-ok")
+
+    class ScanProtocolCollect:
+        def __init__(self, task):
+            self.task = task
+
+        def main(self):
+            return {}, {
+                "add": [{"_status": "success", "ip_addr": "10.0.0.8"}],
+                "update": [],
+                "delete": [],
+                "association": [],
+                "__raw_data__": [{"__name__": "ip_info", "ip_addr": "10.0.0.8"}],
+                "ip_scan_summary": {
+                    "outcome": "ok",
+                    "scan_method": "icmp",
+                    "target_count": 2,
+                    "alive_count": 1,
+                    "probe_error_count": 0,
+                },
+            }
+
+    monkeypatch.setattr(collect_tasks, "ProtocolCollect", ScanProtocolCollect)
+
+    collect_tasks.sync_collect_task(task.id, execution_id="execution-ip-scan-ok")
+
+    task.refresh_from_db()
+    assert task.exec_status == CollectRunStatusType.SUCCESS
+    assert "message" not in task.collect_digest
+    assert task.collect_digest["scan_method"] == "icmp"
+    assert task.collect_digest["scan_outcome"] == "ok"
+    assert task.collect_digest["decision"] == "ok"
+
+
+@pytest.mark.django_db
+def test_ip_scan_probe_error_drops_unsafe_error_text(monkeypatch, caplog):
+    task = _create_protocol_task("ip-scan-unsafe-error")
+
+    class ScanProtocolCollect:
+        def __init__(self, task):
+            self.task = task
+
+        def main(self):
+            return {}, {
+                "add": [],
+                "update": [],
+                "delete": [],
+                "association": [],
+                "__raw_data__": [],
+                "ip_scan_summary": {
+                    "outcome": "probe_error",
+                    "scan_method": "icmp",
+                    "target_count": 1,
+                    "alive_count": 0,
+                    "probe_error_count": 1,
+                    "error_type": "PermissionError\nsentinel-scan-secret",
+                },
+            }
+
+    monkeypatch.setattr(collect_tasks, "ProtocolCollect", ScanProtocolCollect)
+    caplog.set_level(logging.INFO, logger="cmdb")
+
+    collect_tasks.sync_collect_task(task.id, execution_id="execution-ip-scan-unsafe")
+
+    task.refresh_from_db()
+    assert task.collect_digest["message"] == collect_tasks._IP_SCAN_PROBE_ERROR
+    assert "scan_error_type" not in task.collect_digest
+    assert "sentinel-scan-secret" not in str(task.collect_digest)
+    assert "sentinel-scan-secret" not in str(task.format_data)
+    assert "sentinel-scan-secret" not in caplog.text
