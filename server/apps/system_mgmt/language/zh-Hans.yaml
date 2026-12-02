@@ -24,6 +24,7 @@ error:
   module_role_grant_forbidden: 只有平台超级管理员可以授予或收回模块管理员和模块审计员
   module_role_identity_transition_forbidden: 身份转换会收回模块管理员或模块审计员角色，需由平台超级管理员操作
   platform_identity_cannot_take_module_role: 平台超级管理员和平台超级审计员不能分配模块角色
+  platform_identity_grant_forbidden: 只有平台超级管理员可以授予或收回超级管理员和超级审计员
   group_id_required: 组织ID不能为空
   group_has_users_remove_first: 此组或子组中有用户，请先移除用户！
   update_failed: 更新失败

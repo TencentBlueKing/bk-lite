@@ -1,6 +1,6 @@
 import { resolveRoleTreeLabel } from '@/app/system-manager/utils/roleTreeUtils';
 import { describe, expect, it } from 'vitest';
-import { processRoleTreeData } from '@/app/system-manager/utils/userFormUtils';
+import { clientsForRoleTree, processRoleTreeData } from '@/app/system-manager/utils/userFormUtils';
 
 const data = [{ id: 1, name: 'cmdb', children: [
   { id: 10, name: 'module_admin', builtin: 'module' },
@@ -14,6 +14,14 @@ describe('user role tree module-role visibility', () => {
     expect(processRoleTreeData(data, 'External', false)[0].children?.map((node) => node.key)).toEqual([12]);
     expect(processRoleTreeData(data, 'External', true)[0].children?.map((node) => node.key)).toEqual([10, 11, 12]);
   });
+});
+
+it('keeps console out of the client list used to load a role tree', () => {
+  expect(clientsForRoleTree([
+    { name: 'cmdb' },
+    { name: 'ops-console' },
+    { name: 'monitor' },
+  ]).map((client) => client.name)).toEqual(['cmdb', 'monitor']);
 });
 
 it('retains parent app context from the user tree builder through the display label', () => {
