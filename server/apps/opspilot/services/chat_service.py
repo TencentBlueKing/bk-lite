@@ -51,7 +51,7 @@ from apps.opspilot.services.chat_request import ChatRequest
 from apps.opspilot.services.conversation_skill_package import AUTHORING_EXTRA_KEY, AUTHORING_PROMPT_SUFFIX
 from apps.opspilot.services.history_service import history_service
 from apps.opspilot.services.llm_context_budget import DEFAULT_CHAT_SCENE_OUTPUT_TOKENS, working_budget_for_model
-from apps.opspilot.services.skill_channel_tool_organization import TOOL_ACTOR_KEY, OrganizationChoiceRequired, accepted_tool_actor
+from apps.opspilot.services.skill_channel_tool_organization import TOOL_ACTOR_KEY, OrganizationChoiceRequired, server_tool_actor_payload
 from apps.opspilot.services.skill_memory_service import append_skill_memory_block
 from apps.opspilot.services.wiki.active_generation_query_service import ActiveGenerationReadError
 from apps.opspilot.services.wiki.chat_material_service import (
@@ -882,8 +882,11 @@ class ChatService:
         from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY
 
         runtime_extra.pop(TOOL_ACTOR_KEY, None)
-        tool_actor = accepted_tool_actor(kwargs.get(TOOL_ACTOR_KEY))
-        if tool_actor is not None:
+        tool_actor = server_tool_actor_payload(kwargs.get(TOOL_ACTOR_KEY))
+        if tool_actor is None:
+            if isinstance(kwargs, dict):
+                kwargs.pop(TOOL_ACTOR_KEY, None)
+        else:
             runtime_extra[TOOL_ACTOR_KEY] = tool_actor
         runtime_extra.pop(ATTACHMENT_GRANT_KEY, None)
         if kwargs.get(ATTACHMENT_GRANT_KEY):

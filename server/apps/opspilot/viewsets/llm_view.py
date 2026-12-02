@@ -91,6 +91,7 @@ from apps.opspilot.services.llm_context_budget import parse_context_window_token
 from apps.opspilot.services.mcp_client import MCPClient
 from apps.opspilot.services.skill_channel_chat_service import saas_external_user_id
 from apps.opspilot.services.skill_channel_service import sync_skill_channel_usage_teams
+from apps.opspilot.services.skill_channel_tool_organization import discard_client_tool_actor
 from apps.opspilot.services.skill_memory_service import (
     SkillMemoryConfigError,
     normalize_memory_space_id,
@@ -524,6 +525,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
         }
         """
         params = request.data
+        discard_client_tool_actor(params)
         params["username"] = request.user.username
         params["user_id"] = request.user.id
         try:
@@ -612,6 +614,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
         返回AGUI协议格式的流式响应
         """
         params = request.data
+        discard_client_tool_actor(params)
         params["username"] = request.user.username
         params["user_id"] = request.user.id
         try:
