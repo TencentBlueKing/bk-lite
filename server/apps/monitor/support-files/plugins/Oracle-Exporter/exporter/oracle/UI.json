@@ -412,11 +412,10 @@
       "label": "重启间隔",
       "type": "input",
       "required": false,
-      "default_value": "24h",
       "description": "留空则不自动重启。",
       "description_en": "Leave empty to skip automatic restart.",
-      "guide_short": "采集进程按该间隔自动重启，用于释放长期连接占用的游标。可选，默认 24h。填写带单位的时长，如 24h、12h、30m；单位只能是 h、m 或 s，不能只填数字。留空表示关闭自动重启。",
-      "guide_short_en": "The collector restarts on this interval to release cursors held by long-lived connections. Optional. The default is 24h. Enter a duration with a unit, such as 24h, 12h, or 30m. Allowed units are h, m, and s. A number alone is not valid. Leave the field empty to disable automatic restart.",
+      "guide_short": "采集进程按该间隔自动重启，用于释放长期连接占用的游标。填写带单位的时长，如 24h、12h、30m；单位只能是 h、m 或 s，不能只填数字。留空表示关闭自动重启。",
+      "guide_short_en": "The collector restarts on this interval to release cursors held by long-lived connections. Enter a duration with a unit, such as 24h, 12h, or 30m. Allowed units are h, m, and s. A number alone is not valid. Leave the field empty to disable automatic restart.",
       "widget_props": {
         "placeholder": "如 24h、12h、30m，留空表示关闭",
         "placeholder_en": "24h, 12h, or 30m; leave empty to disable"
