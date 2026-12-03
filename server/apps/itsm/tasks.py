@@ -1,4 +1,5 @@
 import os
+import time
 from pathlib import Path
 
 from celery import shared_task
@@ -79,7 +80,7 @@ def auto_tick():
     """领取 Flowable itsm.auto 外部作业并记一条执行。"""
     from django.conf import settings
 
-    from apps.itsm.flowable.client import FlowableClient, FlowableError
+    from apps.itsm.flowable.client import AUTO_ACQUIRE_BATCH_SIZE, FlowableClient, FlowableError
     from apps.itsm.services.todo_sync import drain_deliveries
 
     drain_deliveries()
@@ -94,22 +95,28 @@ def auto_tick():
     operations = reconcile_manual_operations(client)
     recovered = reconcile_stale_executions(client)
     done = 0
+    started = time.monotonic()
     for topic in ("itsm.auto", "itsm.notify"):
-        try:
-            jobs = client.acquire_jobs(topic)
-        except FlowableError as exc:
-            logger.warning(
-                "event=itsm_auto_acquire_failed topic=%s failed_stage=acquire_jobs error_type=%s status_code=%s",
-                topic,
-                type(exc).__name__,
-                exc.status,
-            )
-            continue
-        for job in jobs:
-            from apps.itsm.services.external_jobs import process_job
+        for batch in range(4):
+            if batch and time.monotonic() - started >= 15:
+                break
+            try:
+                jobs = client.acquire_jobs(topic)
+            except FlowableError as exc:
+                logger.warning(
+                    "event=itsm_auto_acquire_failed topic=%s failed_stage=acquire_jobs error_type=%s status_code=%s",
+                    topic,
+                    type(exc).__name__,
+                    exc.status,
+                )
+                break
+            for job in jobs:
+                from apps.itsm.services.external_jobs import process_job
 
-            if process_job(client, job):
-                done += 1
+                if process_job(client, job):
+                    done += 1
+            if len(jobs) < AUTO_ACQUIRE_BATCH_SIZE:
+                break
     from apps.itsm.services.external_jobs import reconcile_tickets
 
     reconciled = reconcile_tickets(client)

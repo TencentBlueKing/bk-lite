@@ -17,6 +17,9 @@ class NoStartedInstance(FlowableError):
         super().__init__(409, "该轮启动尚无引擎记录")
 
 
+AUTO_ACQUIRE_BATCH_SIZE = 5
+
+
 class FlowableNotSent(FlowableError):
     """连接建立前失败，可以重新发送同一条操作。"""
 
@@ -151,7 +154,7 @@ class FlowableClient:
         payload = self._request(
             "POST",
             "/flowable-rest/external-job-api/acquire/jobs",
-            json={"workerId": worker_id, "topic": topic, "lockDuration": "PT1M", "numberOfTasks": 5},
+            json={"workerId": worker_id, "topic": topic, "lockDuration": "PT1M", "numberOfTasks": AUTO_ACQUIRE_BATCH_SIZE},
         )
         if isinstance(payload, list):
             return payload
