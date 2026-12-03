@@ -5,7 +5,10 @@ import {
   type PieChartData,
   type SeriesDataItem,
 } from '@/app/ops-analysis/utils/chartDataTransform';
-import { hasExplicitLineBarMapping } from '@/app/ops-analysis/utils/lineBarFieldMapping';
+import {
+  hasExplicitLineBarMapping,
+  normalizeLineBarFieldList,
+} from '@/app/ops-analysis/utils/lineBarFieldMapping';
 import type { ChartLinkPoint } from '@/app/ops-analysis/utils/interactionLink';
 import type { TopNItem } from '@/app/ops-analysis/utils/topNData';
 import { unwrapTopNData } from '@/app/ops-analysis/utils/topNData';
@@ -88,6 +91,9 @@ export interface ChartDisplaySource {
   readonly referenceLines?: unknown;
   readonly autoScroll?: unknown;
   readonly scrollSeconds?: unknown;
+  /** 折线叠了柱时，条数、排序和堆叠归这一侧。空叠加时折线仍不拥有这些槽。 */
+  readonly overlayFields?: readonly string[] | null;
+  readonly seriesField?: string | null;
 }
 
 export const CHART_DISPLAY_I18N = {
@@ -204,12 +210,27 @@ function slotOwned(slot: DisplaySlot, chartType: string | undefined): boolean {
   return typeof chartType === 'string' && slot.charts.includes(chartType);
 }
 
+const BAR_SIDE_KEYS = new Set<keyof ChartDisplay>(['displayLimit', 'sortByValue', 'stackBars']);
+
+/** 折线的柱在叠加侧。没选叠加数值时，这些槽仍不属于折线。 */
+function lineOwnsBarSide(source: ChartDisplaySource | undefined): boolean {
+  if (source?.chartType !== 'line') return false;
+  return normalizeLineBarFieldList(
+    Array.isArray(source.overlayFields) ? [...source.overlayFields] : undefined,
+  ).length > 0;
+}
+
+function slotKept(slot: DisplaySlot, source: ChartDisplaySource | undefined): boolean {
+  if (slotOwned(slot, source?.chartType)) return true;
+  return BAR_SIDE_KEYS.has(slot.key) && lineOwnsBarSide(source);
+}
+
 function includeParsedSlot(
   slot: DisplaySlot,
   source: ChartDisplaySource | undefined,
 ): boolean {
   if (LEGACY_KEYS_WITHOUT_CHART_TYPE.has(slot.key) && !source?.chartType) return true;
-  return slotOwned(slot, source?.chartType);
+  return slotKept(slot, source);
 }
 
 /**
@@ -272,7 +293,7 @@ export function applyChartDisplay(
 ): void {
   DISPLAY_SLOTS.forEach((slot) => {
     const parsed = parseSlot(slot, source);
-    if (slotOwned(slot, source?.chartType) && parsed !== undefined) {
+    if (slotKept(slot, source) && parsed !== undefined) {
       target[slot.key] = parsed;
     } else {
       delete target[slot.key];
@@ -402,16 +423,41 @@ const keptPoints = (
   return kept.map((index) => points[index]);
 };
 
+const finiteBarSum = (
+  chart: LineBarChartData,
+  index: number,
+  barSeries: (series: SeriesDataItem) => boolean,
+): number | null => {
+  let sum = 0;
+  let seen = false;
+  chart.series?.forEach((series) => {
+    if (!barSeries(series)) return;
+    const value = series.data[index];
+    if (typeof value !== 'number' || !Number.isFinite(value)) return;
+    sum += value;
+    seen = true;
+  });
+  return seen ? sum : null;
+};
+
 const presentSeries = (
   series: SeriesDataItem,
   categoryCount: number,
   kept: readonly number[],
   tail: readonly number[],
+  includeTail: boolean,
 ): SeriesDataItem => {
   const data = kept.map((index) => series.data[index] ?? null);
-  if (tail.length > 0) data.push(sumFiniteCells(series.data, tail));
+  if (tail.length > 0) {
+    data.push(includeTail ? sumFiniteCells(series.data, tail) : null);
+  }
   const points = keptPoints(series.points, categoryCount, kept);
-  return points ? { name: series.name, data, points } : { name: series.name, data };
+  const next: SeriesDataItem = points
+    ? { name: series.name, data, points }
+    : { name: series.name, data };
+  if (series.id) next.id = series.id;
+  if (series.overlay) next.overlay = true;
+  return next;
 };
 
 export function presentBar(
@@ -421,6 +467,11 @@ export function presentBar(
     rawData: unknown;
     mapping: ChartFieldMapping | undefined;
     otherName: string;
+    /**
+     * 哪些系列是柱。缺省时每一条都按柱合计。
+     * 折线系列在「其他」上留空，不画点。
+     */
+    barSeries?: (series: SeriesDataItem) => boolean;
   },
 ): LineBarChartData {
   // 时间分类保持转换后的顺序。按数值重排会打乱已经按时间或字典序排好的轴。
@@ -435,10 +486,15 @@ export function presentBar(
 
   const categoryCount = chart.categories.length;
   const order = chart.categories.map((_, index) => index);
+  const categorySum = (index: number) => (
+    input.barSeries
+      ? finiteBarSum(chart, index, input.barSeries)
+      : finiteCategorySum(chart, index)
+  );
   if (display.sortByValue === true) {
     order.sort((left, right) => {
-      const leftSum = finiteCategorySum(chart, left);
-      const rightSum = finiteCategorySum(chart, right);
+      const leftSum = categorySum(left);
+      const rightSum = categorySum(right);
       if (leftSum === null && rightSum === null) return left - right;
       if (leftSum === null) return 1;
       if (rightSum === null) return -1;
@@ -460,7 +516,13 @@ export function presentBar(
     next.values = values;
   }
   if (chart.series) {
-    next.series = chart.series.map((series) => presentSeries(series, categoryCount, kept, tail));
+    next.series = chart.series.map((series) => presentSeries(
+      series,
+      categoryCount,
+      kept,
+      tail,
+      input.barSeries ? input.barSeries(series) : true,
+    ));
   }
   const points = keptPoints(chart.points, categoryCount, kept);
   if (points) next.points = points;

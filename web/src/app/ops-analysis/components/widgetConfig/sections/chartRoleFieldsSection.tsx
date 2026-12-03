@@ -6,6 +6,7 @@ import {
   normalizeLineBarFieldList,
   trimLineBarField,
 } from '@/app/ops-analysis/utils/lineBarFieldMapping';
+import { FieldControl } from '@/app/ops-analysis/components/ops-analysis-config-sections/optional-config-group';
 import { ConfigSectionTitle } from '../configTitles';
 import { ChartRoleLabel, RefreshFieldsButton } from './chartRoleLabel';
 
@@ -38,6 +39,10 @@ interface ChartRoleFieldsSectionProps {
   onRefreshFields?: () => void;
   /** 缺省时字段名仍是 dimensionField / valueFields / seriesField。 */
   namePrefix?: NamePath;
+  /** 叠加区只放数值和系列，不重复数据字段标题。 */
+  showHeading?: boolean;
+  /** 收起分组里的字段校验失败时展开并滚动。 */
+  reveal?: { open: boolean; onInvalid: () => void };
 }
 
 export const buildChartRoleFields = (
@@ -184,12 +189,20 @@ export const ChartRoleFieldsSection: React.FC<ChartRoleFieldsSectionProps> = ({
   loadingFields = false,
   onRefreshFields,
   namePrefix,
+  showHeading = true,
+  reveal,
 }) => {
   const form = Form.useFormInstance();
   const lineBar = roles.some((role) => role.optionScope === 'series');
   const dimensionName = withNamePrefix(namePrefix, 'dimensionField');
-  const valueFieldsName = withNamePrefix(namePrefix, 'valueFields');
-  const seriesFieldName = withNamePrefix(namePrefix, 'seriesField');
+  const valueFieldsName = withNamePrefix(
+    namePrefix,
+    roles.find((role) => role.optionScope === 'values')?.name ?? 'valueFields',
+  );
+  const seriesFieldName = withNamePrefix(
+    namePrefix,
+    roles.find((role) => role.optionScope === 'series')?.name ?? 'seriesField',
+  );
   const dimensionValue = Form.useWatch(dimensionName, form);
   const watchedValues = Form.useWatch(valueFieldsName, form);
   const watchedSeries = Form.useWatch(seriesFieldName, form);
@@ -240,6 +253,58 @@ export const ChartRoleFieldsSection: React.FC<ChartRoleFieldsSectionProps> = ({
     }
   }, [dimension, form, lineBar, selectedValueKey, seriesFieldName, seriesLocked, seriesValue, valueFieldsName]);
 
+  const fields = roles.map((role) => {
+    const roleOptions = role.optionScope === 'values'
+      ? numericOptions
+      : role.optionScope === 'series'
+        ? options.filter((option) => (
+          option.value !== dimension && !selectedValues.includes(String(option.value))
+        ))
+        : options;
+    return (
+          <Form.Item
+            key={Array.isArray(role.name) ? role.name.join('.') : String(role.name)}
+            name={withNamePrefix(namePrefix, role.name)}
+            label={<ChartRoleLabel text={role.label} tip={role.tip} />}
+            rules={role.required
+              ? [{ required: true, message: role.requiredMessage }]
+              : undefined}
+          >
+            {reveal ? (
+              <FieldControl
+                reveal={{
+                  name: withNamePrefix(namePrefix, role.name),
+                  open: reveal.open,
+                  onInvalid: reveal.onInvalid,
+                }}
+              >
+                <Select
+                  mode={role.multiple ? 'multiple' : undefined}
+                  allowClear={!role.required}
+                  disabled={fieldSelectorDisabled || (role.optionScope === 'series' && seriesLocked)}
+                  optionFilterProp="value"
+                  options={roleOptions}
+                  placeholder={placeholder}
+                  showSearch
+                />
+              </FieldControl>
+            ) : (
+              <Select
+                mode={role.multiple ? 'multiple' : undefined}
+                allowClear={!role.required}
+                disabled={fieldSelectorDisabled || (role.optionScope === 'series' && seriesLocked)}
+                optionFilterProp="value"
+                options={roleOptions}
+                placeholder={placeholder}
+                showSearch
+              />
+            )}
+          </Form.Item>
+    );
+  });
+  if (!showHeading) {
+    return <div>{fields}</div>;
+  }
   return (
     <div className="mb-4">
       <ConfigSectionTitle
@@ -254,35 +319,7 @@ export const ChartRoleFieldsSection: React.FC<ChartRoleFieldsSectionProps> = ({
       >
         {t('dashboard.dataFields')}
       </ConfigSectionTitle>
-      {roles.map((role) => {
-        const roleOptions = role.optionScope === 'values'
-          ? numericOptions
-          : role.optionScope === 'series'
-            ? options.filter((option) => (
-              option.value !== dimension && !selectedValues.includes(String(option.value))
-            ))
-            : options;
-        return (
-          <Form.Item
-            key={Array.isArray(role.name) ? role.name.join('.') : String(role.name)}
-            name={withNamePrefix(namePrefix, role.name)}
-            label={<ChartRoleLabel text={role.label} tip={role.tip} />}
-            rules={role.required
-              ? [{ required: true, message: role.requiredMessage }]
-              : undefined}
-          >
-            <Select
-              mode={role.multiple ? 'multiple' : undefined}
-              allowClear={!role.required}
-              disabled={fieldSelectorDisabled || (role.optionScope === 'series' && seriesLocked)}
-              optionFilterProp="value"
-              options={roleOptions}
-              placeholder={placeholder}
-              showSearch
-            />
-          </Form.Item>
-        );
-      })}
+      {fields}
     </div>
   );
 };

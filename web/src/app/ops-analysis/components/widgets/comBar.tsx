@@ -6,10 +6,24 @@ import { ChartDataTransformer } from '@/app/ops-analysis/utils/chartDataTransfor
 import { applyBarLineGuides, withoutReferenceGuideSeries } from '@/app/ops-analysis/utils/barLineGuides';
 import {
   CHART_DISPLAY_I18N,
-  presentBar,
   readChartDisplay,
 } from '@/app/ops-analysis/utils/chartDisplay';
-import { buildLineBarSeries } from '@/app/ops-analysis/utils/lineBarSeries';
+import { buildLineBarSeries, lineBarSeriesTooltipLabel } from '@/app/ops-analysis/utils/lineBarSeries';
+import {
+  dashOverlayValueSplits,
+  hasOverlaySeries,
+  lineBarPointFormat,
+  lineBarTooltipMarkerRadius,
+  OVERLAY_CATEGORY_LABEL_INTERVAL,
+  overlayDashedPointer,
+  overlayLegendMark,
+  overlaySeriesStack,
+  overlayValueFormat,
+  planLineBarYAxis,
+  presentConfiguredLineBar,
+  restyleOverlayComboSeries,
+} from '@/app/ops-analysis/utils/lineBarOverlay';
+import { useOverlayPlotWidth } from './shared/useOverlayPlotWidth';
 import {
   resolveDataLinkTooltipTheme,
   shouldShowDataLinkHint,
@@ -72,7 +86,12 @@ const BarChart: React.FC<BarChartProps> = ({
 }) => {
   const { t } = useTranslation();
   const chartRef = useRef<any>(null);
-  const chartPaneRef = useChartTooltipWheelScrollRef();
+  const bindTooltipPane = useChartTooltipWheelScrollRef();
+  const { plotWidth, rememberPane } = useOverlayPlotWidth(chartRef, getScreenWidgetScale(screenRenderContext));
+  const chartPaneRef = useCallback((node: HTMLDivElement | null) => {
+    rememberPane(node);
+    bindTooltipPane(node);
+  }, [bindTooltipPane, rememberPane]);
   const themeName = resolveOpsChartThemeName();
   const usesScreenChartTheme = isScreenChartThemeMode(config?.chartThemeMode);
   const chartTheme = useMemo(
@@ -102,16 +121,17 @@ const BarChart: React.FC<BarChartProps> = ({
     [config, dataSource?.field_schema],
   );
   const chartData = useMemo(
-    () => presentBar(
+    () => presentConfiguredLineBar(
       ChartDataTransformer.transformToLineBarData(rawData, fieldMapping),
-      readChartDisplay(config),
+      config,
       {
         rawData,
         mapping: fieldMapping,
         otherName: t(CHART_DISPLAY_I18N.other),
+        chartType: 'bar',
       },
     ),
-    [config?.displayLimit, config?.sortByValue, fieldMapping, rawData, t],
+    [config, fieldMapping, rawData, t],
   );
   const isDataReady = chartData.categories.length > 0;
   const openTrendRef = useRef<(offsetX: number, offsetY: number) => void>(() => {});
@@ -162,6 +182,7 @@ const BarChart: React.FC<BarChartProps> = ({
   }, [isDataReady, loading, onReady]);
 
   const option = useMemo(() => {
+    const tooltipSeries: Array<{ name?: string; displayName?: string }> = [];
     const built: any = {
       color: chartColors,
       animation: false,
@@ -171,9 +192,12 @@ const BarChart: React.FC<BarChartProps> = ({
       toolbox: { show: false },
       tooltip: {
         trigger: 'axis',
-        axisPointer: {
-          type: 'shadow',
-        },
+        axisPointer: hasOverlaySeries(chartData)
+          ? overlayDashedPointer(
+            chartTheme.axisPointerColor,
+            scaleScreenMetricFloat(1, screenRenderContext),
+          )
+          : { type: 'shadow' },
         enterable: true,
         confine: true,
         hideDelay: 300,
@@ -211,8 +235,8 @@ const BarChart: React.FC<BarChartProps> = ({
           params.forEach((param: any) => {
             content += `
               <div ${ECHARTS_AXIS_TOOLTIP_SERIES_ATTR}="${Number.isInteger(param.seriesIndex) ? param.seriesIndex : ''}" style="${axisTooltipSeriesColorStyle(param.color)}display: flex; align-items: center; margin-bottom: ${scaleScreenMetric(AXIS_TOOLTIP_ROW_GAP_PX, screenRenderContext)}px;">
-                <span style="display: inline-block; width: ${markerSize}px; height: ${markerSize}px; background-color: ${param.color}; border-radius: ${scaleScreenMetric(2, screenRenderContext)}px; margin-right: ${markerGap}px;"></span>
-                <span>${param.seriesName}: ${formatVisibleChartValue(param.value, config)}</span>
+                <span style="display: inline-block; width: ${markerSize}px; height: ${markerSize}px; background-color: ${param.color}; border-radius: ${hasOverlaySeries(chartData) ? lineBarTooltipMarkerRadius(param.seriesType, scaleScreenMetric(2, screenRenderContext)) : `${scaleScreenMetric(2, screenRenderContext)}px`}; margin-right: ${markerGap}px;"></span>
+                <span>${lineBarSeriesTooltipLabel(tooltipSeries, param.seriesIndex, param.seriesName)}: ${formatVisibleChartValue(param.value, hasOverlaySeries(chartData) ? lineBarPointFormat(config, chartData?.series?.[param.seriesIndex]) : config)}</span>
               </div>`;
           });
 
@@ -248,7 +272,9 @@ const BarChart: React.FC<BarChartProps> = ({
             fontSize: scaleScreenMetric(11, screenRenderContext),
           },
           rotate: 0,
-          interval: 'auto',
+          interval: hasOverlaySeries(chartData)
+            ? OVERLAY_CATEGORY_LABEL_INTERVAL
+            : 'auto',
           formatter: function (value: string) {
             return value;
           },
@@ -300,11 +326,37 @@ const BarChart: React.FC<BarChartProps> = ({
       },
     };
 
+    const axisPlan = chartData?.series
+      ? planLineBarYAxis({
+        chartType: 'bar',
+        series: chartData.series,
+        rightAxis: config?.overlayRightAxis === true,
+      })
+      : { mode: 'single' as const, yAxisIndex: [] as number[] };
+    if (axisPlan.mode === 'overlay') {
+      const rightFormat = overlayValueFormat(config);
+      const left = built.yAxis;
+      built.yAxis = [
+        left,
+        {
+          ...left,
+          name: getLineBarYAxisName(rightFormat),
+          axisLabel: {
+            ...left.axisLabel,
+            formatter: (value: number) => formatLineBarAxisTick(value, rightFormat),
+          },
+          splitLine: { show: false },
+        },
+      ];
+      built.grid.right = scaleScreenMetric(40, screenRenderContext);
+    }
+
     built.series = buildLineBarSeries({
       data: chartData?.series
         ? chartData
         : { ...chartData, values: chartData?.values ?? [] },
       role: 'bar',
+      overlayRole: 'line',
       palette: chartColors,
       singleSeriesName: t('topology.treeValueTitle'),
       style: {
@@ -320,16 +372,41 @@ const BarChart: React.FC<BarChartProps> = ({
         barShadowColor: chartTheme.barShadowColor,
       },
     });
+    // 右轴关掉后 yAxis 回到单个对象。系列不写 yAxisIndex 时，ECharts 从双轴切回来会报 yAxis "0" not found。
+    if (chartData?.series) {
+      built.series.forEach((series: { yAxisIndex?: number }, index: number) => {
+        series.yAxisIndex = axisPlan.yAxisIndex[index] ?? 0;
+      });
+    }
+    if (hasOverlaySeries(chartData)) {
+      restyleOverlayComboSeries(built.series, {
+        plotWidth,
+        categoryCount: chartData?.categories.length ?? 0,
+        screenScale: widgetScale,
+        palette: chartColors,
+      });
+    }
 
-    applyBarLineGuides(built, {
+    const display = readChartDisplay(config);
+    const overlay = hasOverlaySeries(chartData);
+    applyBarLineGuides({
+      series: built.series,
+      yAxis: Array.isArray(built.yAxis) ? built.yAxis[0] : built.yAxis,
+      ...(Array.isArray(built.yAxis) ? { yAxes: built.yAxis } : {}),
+    }, {
       chart: 'bar',
-      display: readChartDisplay(config),
+      display,
       data: chartData,
+      ...(overlay ? { seriesStack: overlaySeriesStack(built.series, display.stackBars === true) } : {}),
       thresholdColors: config?.thresholdColors,
       scale: (px) => scaleScreenMetric(px, screenRenderContext),
       scaleFloat: (px) => scaleScreenMetricFloat(px, screenRenderContext),
     });
+    if (hasOverlaySeries(chartData)) {
+      dashOverlayValueSplits(built.yAxis);
+    }
 
+    tooltipSeries.splice(0, tooltipSeries.length, ...built.series);
     return built;
   }, [
     chartColors,
@@ -343,15 +420,24 @@ const BarChart: React.FC<BarChartProps> = ({
     link?.openMode,
     link?.url,
     linkTooltipTheme,
+    plotWidth,
     screenRenderContext,
     surface,
     t,
     usesScreenChartTheme,
+    widgetScale,
     yAxisName,
   ]);
 
-  const legendData = withoutReferenceGuideSeries(option.series).map((item: { id?: string; name?: string }) => ({
+  const legendData = withoutReferenceGuideSeries(option.series).map((item: {
+    id?: string;
+    name?: string;
+    displayName?: string;
+    type?: string;
+  }) => ({
     name: item.name || t('topology.treeValueTitle'),
+    ...(item.displayName ? { label: item.displayName } : {}),
+    ...(hasOverlaySeries(chartData) ? { mark: overlayLegendMark(item.type) } : {}),
   }));
 
   if (loading) {
