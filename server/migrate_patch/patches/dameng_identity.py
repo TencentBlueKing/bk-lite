@@ -7,9 +7,13 @@ INSERT 失败。
 
 达梦后端的 ``connection.ops.quote_name()`` 会把表名转成大写，ORM 生成的其它
 SQL 都走它。这里把这条 SET 语句也改成同一个来源。
+
+本文件不依赖 Django 配置和其它 migrate_patch 模块，可单独部署到冻结镜像。
 """
 
-from apps.core.logger import logger
+import logging
+
+logger = logging.getLogger("app")
 
 _IDENTITY_INSERT_PATCHED = False
 
