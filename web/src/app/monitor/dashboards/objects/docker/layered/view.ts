@@ -108,6 +108,10 @@ export interface DockerProInput {
   windowEnd: number | null;
   /** 本次范围查询的步长（秒）。用来区分正常步长和真断采。 */
   stepSeconds?: number;
+  /** 「最近读数」对照的当前时刻（秒）。缺省用调用时的现在。 */
+  clockNowSec?: number;
+  /** 把 ISO 时间格式化到仪表盘时区。缺省用本地时区。 */
+  formatClock?: (iso: string, pattern: string) => string;
   runningValue: Probe;
   runningTime: Probe;
   runningCapability: Probe;
@@ -147,12 +151,47 @@ const BYTE_STEPS = [
   { bytes: 'Bytes', rate: 'Bytes/s', div: 1 }
 ] as const;
 
-export const hourMinute = (sec: number): string => {
-  if (!Number.isFinite(sec)) return '';
-  const date = new Date(sec * 1000);
+const localClock = (iso: string, pattern: string): string => {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
   const pad = (value: number) => String(value).padStart(2, '0');
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const token: Record<string, string> = {
+    YYYY: String(date.getFullYear()),
+    MM: pad(date.getMonth() + 1),
+    DD: pad(date.getDate()),
+    HH: pad(date.getHours()),
+    mm: pad(date.getMinutes())
+  };
+  return pattern.replace(/YYYY|MM|DD|HH|mm/g, (part) => token[part] ?? part);
 };
+
+/**
+ * 当天只写钟点，跨天补月日，跨年补年份。format 走仪表盘时区，缺省用本地时区。
+ */
+export const readingClock = (
+  sec: number,
+  nowSec: number,
+  format: (iso: string, pattern: string) => string = localClock
+): string => {
+  if (!Number.isFinite(sec) || !Number.isFinite(nowSec)) return '';
+  const iso = new Date(sec * 1000).toISOString();
+  const nowIso = new Date(nowSec * 1000).toISOString();
+  const day = format(iso, 'YYYY-MM-DD');
+  const today = format(nowIso, 'YYYY-MM-DD');
+  if (!day || day === 'Invalid Date' || !today || today === 'Invalid Date') return '';
+  const pattern = day.slice(0, 4) !== today.slice(0, 4)
+    ? 'YYYY-MM-DD HH:mm'
+    : day !== today
+      ? 'MM-DD HH:mm'
+      : 'HH:mm';
+  const formatted = format(iso, pattern);
+  if (!formatted || formatted === 'Invalid Date') return '';
+  return formatted;
+};
+
+export const hourMinute = (sec: number, nowSec = Date.now() / 1000): string => (
+  readingClock(sec, nowSec)
+);
 
 export const integerText = (value: number): string => (
   Number.isFinite(value) ? String(Math.round(value)) : DOCKER_EMPTY
@@ -221,11 +260,17 @@ export const bytesText = (value: number): string => {
   return formatted.unit ? `${formatted.value} ${formatted.unit}` : formatted.value;
 };
 
+/** 容器签始终保留。没有子实例时签内走现有空态，重点关注的「查看容器」才能切过去。 */
 export const showDockerContainersTab = (
   phase: 'loading' | 'ready',
   visible: boolean,
   uncertain: boolean
-) => phase !== 'ready' || uncertain || visible;
+) => {
+  void phase;
+  void visible;
+  void uncertain;
+  return true;
+};
 
 /** 当前时间窗里时间最晚的一个非空点。点序不要求已排好。 */
 export const latestWindowPoint = (points: readonly NamedPoint[]): NamedPoint | null => {
@@ -279,13 +324,18 @@ export const plottedCpuNames = (
 
 export const cpuUsesSideReadout = (count: number) => count > 3;
 
-const countCard = (value: Probe, time: Probe, reading: GaugeReading): CountCard => {
+const countCard = (
+  value: Probe,
+  time: Probe,
+  reading: GaugeReading,
+  clock: (sec: number) => string
+): CountCard => {
   if (value.kind === 'error' || time.kind === 'error') return { phase: 'error', text: '', sub: '' };
   if (reading.kind === 'fresh') {
-    return { phase: 'ready', text: integerText(reading.value), sub: `最近读数 ${hourMinute(reading.sourceSec)}` };
+    return { phase: 'ready', text: integerText(reading.value), sub: `最近读数 ${clock(reading.sourceSec)}` };
   }
   if (reading.kind === 'stale') {
-    return { phase: 'empty', text: '暂无数据', sub: `最近读数 ${hourMinute(reading.sourceSec)}` };
+    return { phase: 'empty', text: '暂无数据', sub: `最近读数 ${clock(reading.sourceSec)}` };
   }
   return { phase: 'empty', text: DOCKER_EMPTY, sub: '暂无数据' };
 };
@@ -334,6 +384,11 @@ export const emptySeries = (): SeriesProbe => ({ kind: 'ok', series: [] });
 export const okProbe = (samples: readonly InstantSample[]): Probe => ({ kind: 'ok', samples });
 
 export const buildDockerProView = (input: DockerProInput): DockerProView => {
+  const clock = (sec: number) => readingClock(
+    sec,
+    input.clockNowSec ?? Date.now() / 1000,
+    input.formatClock
+  );
   const now = batchNow([
     input.runningValue.samples,
     input.runningTime.samples,
@@ -452,7 +507,7 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
       const points = pointsOf(cpuSeries, bestCpu.name);
       const peak = peakPoint(points);
       const sub = peak && typeof peak.value === 'number'
-        ? `这段时间最高 ${percentText(peak.value)} · ${hourMinute(peak.time)}`
+        ? `这段时间最高 ${percentText(peak.value)} · ${clock(peak.time)}`
         : '';
       return { name: bestCpu.name, figure: percentText(bestCpu.primary), sub };
     });
@@ -511,13 +566,13 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
       return {
         phase: 'ready',
         text: integerText(latest.value),
-        sub: `最近读数 ${hourMinute(latest.time)}`
+        sub: `最近读数 ${clock(latest.time)}`
       };
     }
     if (chart.kind === 'error' && (valueProbe.kind === 'error' || timeProbe.kind === 'error')) {
       return { phase: 'error', text: '', sub: '' };
     }
-    return countCard(valueProbe, timeProbe, reading);
+    return countCard(valueProbe, timeProbe, reading, clock);
   };
   const runningCard = countFromRange(
     input.runningChart,
@@ -537,9 +592,9 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     ? {
       phase: 'ready',
       text: integerText(totalFromRange),
-      sub: `最近读数 ${hourMinute(Math.max(runningLatest.time, stoppedLatest.time))}`
+      sub: `最近读数 ${clock(Math.max(runningLatest.time, stoppedLatest.time))}`
     }
-    : countCard(input.totalValue, input.totalTime, totalReading);
+    : countCard(input.totalValue, input.totalTime, totalReading, clock);
   const hasNumber = (points: readonly NamedPoint[]) => points.some((point) => typeof point.value === 'number');
   const countPhase: CardPhase = hasNumber(runningPoints) || hasNumber(stoppedPoints)
     ? 'ready'

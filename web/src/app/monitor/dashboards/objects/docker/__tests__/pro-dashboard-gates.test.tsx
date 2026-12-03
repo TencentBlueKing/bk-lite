@@ -16,6 +16,7 @@ import { DockerChartCard, dockerLegendLayout } from '../layered/docker-card';
 import type { DockerSeriesItem } from '../layered/docker-card';
 import { DockerInventory } from '../layered/docker-inventory';
 import OverviewPane from '../layered/overview-pane';
+import DockerCategoryLayout from '../layered/category-layout';
 import { dockerText } from '../layered/copy';
 import {
   DOCKER_ALERT_DRAWER_COPY,
@@ -32,6 +33,7 @@ import {
   emptySeries,
   lastFinite,
   plottedCpuNames,
+  readingClock,
   showDockerContainersTab,
   type DockerProInput,
   type DockerProView
@@ -56,6 +58,10 @@ if (typeof window.matchMedia !== 'function') {
 
 const seen = vi.hoisted(() => ({ options: [] as Array<Record<string, any>> }));
 const i18n = vi.hoisted(() => ({ locale: 'zh' as 'zh' | 'en' }));
+const dockerHarness = vi.hoisted(() => ({
+  phase: 'ready' as 'loading' | 'ready',
+  view: null as DockerProView | null
+}));
 
 vi.mock('../../../shared/widgets/useECharts', () => ({
   useECharts: (option: Record<string, any> | null) => {
@@ -75,6 +81,20 @@ vi.mock('@/utils/i18n', () => ({
       }
       return fallback ?? id;
     }
+  })
+}));
+
+vi.mock('../layered/use-docker-pro', () => ({
+  useDockerPro: () => ({
+    phase: dockerHarness.phase,
+    view: dockerHarness.view,
+    retry: () => undefined
+  })
+}));
+
+vi.mock('@/app/monitor/api', () => ({
+  default: () => ({
+    getMonitorAlert: () => Promise.resolve({ count: 0, results: [] })
   })
 }));
 
@@ -570,7 +590,112 @@ describe('docker pro dashboard gates', () => {
     expect(showDockerContainersTab('loading', false, false)).toBe(true);
     expect(showDockerContainersTab('ready', false, true)).toBe(true);
     expect(showDockerContainersTab('ready', true, false)).toBe(true);
-    expect(showDockerContainersTab('ready', false, false)).toBe(false);
+    expect(showDockerContainersTab('ready', false, false)).toBe(true);
+  });
+
+  it('keeps the containers tab when the list is empty and opens it from 查看容器', () => {
+    const layoutProps = {
+      instanceId: 'docker-a',
+      monitorObjectId: 'obj',
+      idValues: ["('NzhiNmUzZmJlYTY2',)"],
+      instanceIdKeys: ['instance_id'],
+      timeValues: { timeRange: [0, 0], originValue: 0 } as TimeValuesProps,
+      queryTimeRange: null,
+      reloadKey: 0
+    };
+    dockerHarness.phase = 'ready';
+    dockerHarness.view = viewOf({
+      cpuCapability: emptyProbe(),
+      memPercentCapability: emptyProbe(),
+      memBytesCapability: emptyProbe(),
+      cpuValue: emptyProbe(),
+      cpuTime: emptyProbe(),
+      memPercentValue: emptyProbe(),
+      memPercentTime: emptyProbe(),
+      cpuChart: emptySeries(),
+      memPercentChart: emptySeries()
+    });
+    expect(dockerHarness.view.containersVisible).toBe(false);
+    const empty = render(<DockerCategoryLayout {...layoutProps} />);
+    expect(empty.container.querySelector('[data-docker-tab="containers"]')).not.toBeNull();
+    fireEvent.click(empty.container.querySelector('[data-docker-tab="containers"]') as Element);
+    expect(empty.container.querySelector('[data-docker-containers]')).not.toBeNull();
+    expect(empty.container.querySelector('[data-docker-chart="容器 CPU 占用率"]')?.textContent).toContain('暂无数据');
+    empty.unmount();
+
+    dockerHarness.view = viewOf({
+      cpuCapability: emptyProbe(),
+      memPercentCapability: emptyProbe(),
+      memBytesCapability: emptyProbe()
+    });
+    const focused = render(<DockerCategoryLayout {...layoutProps} />);
+    expect(focused.container.querySelector('[data-docker-tab="containers"]')).not.toBeNull();
+    expect(focused.container.querySelector('[data-docker-overview]')).not.toBeNull();
+    fireEvent.click(focused.container.querySelector('[data-docker-jump="查看容器"]') as Element);
+    expect(focused.container.querySelector('[data-docker-containers]')).not.toBeNull();
+    expect(focused.container.querySelector('[data-docker-overview]')).toBeNull();
+    focused.unmount();
+  });
+
+  it('writes MM-DD HH:mm for a previous day and HH:mm for today', () => {
+    const formatUtc = (iso: string, pattern: string) => {
+      const date = new Date(iso);
+      const pad = (value: number) => String(value).padStart(2, '0');
+      const token: Record<string, string> = {
+        YYYY: String(date.getUTCFullYear()),
+        MM: pad(date.getUTCMonth() + 1),
+        DD: pad(date.getUTCDate()),
+        HH: pad(date.getUTCHours()),
+        mm: pad(date.getUTCMinutes())
+      };
+      return pattern.replace(/YYYY|MM|DD|HH|mm/g, (part) => token[part] ?? part);
+    };
+    const today = Date.parse('2026-12-03T07:12:00Z') / 1000;
+    const yesterday = Date.parse('2026-12-02T17:50:00Z') / 1000;
+    expect(readingClock(today, today, formatUtc)).toBe('07:12');
+    expect(readingClock(yesterday, today, formatUtc)).toBe('12-02 17:50');
+    const sameDay = viewOf({
+      clockNowSec: today,
+      formatClock: formatUtc,
+      runningValue: emptyProbe(),
+      runningTime: emptyProbe(),
+      stoppedValue: emptyProbe(),
+      stoppedTime: emptyProbe(),
+      totalValue: emptyProbe(),
+      totalTime: emptyProbe(),
+      cpuValue: emptyProbe(),
+      cpuTime: emptyProbe(),
+      runningChart: { kind: 'ok', points: [{ time: today, value: 11 }] },
+      stoppedChart: { kind: 'ok', points: [{ time: today, value: 7 }] },
+      cpuChart: {
+        kind: 'ok',
+        series: [{ name: 'api', points: [{ time: today - 3600, value: 4 }, { time: today, value: 100.6 }] }]
+      }
+    });
+    expect(sameDay.running.sub).toBe('最近读数 07:12');
+    expect(sameDay.focusCpu.sub).toBe('这段时间最高 100.6% · 07:12');
+    const previousDay = viewOf({
+      clockNowSec: today,
+      formatClock: formatUtc,
+      runningValue: emptyProbe(),
+      runningTime: emptyProbe(),
+      stoppedValue: emptyProbe(),
+      stoppedTime: emptyProbe(),
+      totalValue: emptyProbe(),
+      totalTime: emptyProbe(),
+      cpuValue: emptyProbe(),
+      cpuTime: emptyProbe(),
+      windowEnd: today,
+      stepSeconds: 3600,
+      runningChart: { kind: 'ok', points: [{ time: yesterday, value: 11 }] },
+      stoppedChart: { kind: 'ok', points: [{ time: yesterday, value: 7 }] },
+      cpuChart: {
+        kind: 'ok',
+        series: [{ name: 'api', points: [{ time: yesterday - 3600, value: 4 }, { time: yesterday, value: 100.6 }] }]
+      }
+    });
+    expect(previousDay.running.sub).toBe('最近读数 12-02 17:50');
+    expect(previousDay.focusCpu.sub).toBe('这段时间最高 100.6% · 12-02 17:50');
   });
 
   it('puts units in table headers and exports CSV without unit suffixes in cells', () => {
@@ -947,6 +1072,8 @@ describe('docker pro dashboard gates', () => {
     const end = Date.parse('2026-12-03T06:10:40Z') / 1000;
     expect(formatClock(end - 30)).toBe('06:10');
     expect(formatClock(end)).toBe('');
+    expect(formatClock(end - 30, 0)).toBe('06:10');
+    expect(formatClock(end, 1)).toBe('');
 
     const weekEnd = Date.parse('2026-11-30T00:00:00Z') / 1000;
     const weekStart = weekEnd - 7 * 24 * 3600;

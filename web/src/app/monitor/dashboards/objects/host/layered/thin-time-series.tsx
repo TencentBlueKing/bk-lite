@@ -970,7 +970,7 @@ export default function ThinTimeSeries({
           showMinLabel: true,
           showMaxLabel: true,
           margin: 6,
-          formatter: (value: number) => formatAxisTime(Number(value))
+          formatter: (value: number, index?: number) => formatAxisTime(Number(value), index)
         },
         axisTick: { show: true, length: 3, lineStyle: { color: axisColor } },
         axisLine: { lineStyle: { color: axisColor } },

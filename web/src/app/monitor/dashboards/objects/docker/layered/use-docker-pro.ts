@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type Key } from 'react';
 import useViewApi from '@/app/monitor/api/view';
+import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import type { TimeValuesProps } from '@/app/monitor/types';
 import { calculateQueryStep } from '@/app/monitor/utils/queryStep';
 import { buildSearchParams, runWithConcurrency } from '../../../shared/utils';
@@ -58,6 +59,9 @@ const unitOf = (key: string): string => {
 
 export function useDockerPro(args: DockerProArgs): DockerProState {
   const { getInstanceQuery, getInstanceInstantQuery } = useViewApi();
+  const { convertToLocalizedTime } = useLocalizedTime();
+  const clockRef = useRef(convertToLocalizedTime);
+  clockRef.current = convertToLocalizedTime;
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   const scope = [
@@ -101,6 +105,8 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
           windowStart: chart?.startSec ?? null,
           windowEnd: chart?.endSec ?? null,
           stepSeconds,
+          clockNowSec: Date.now() / 1000,
+          formatClock: (iso, pattern) => clockRef.current(iso, pattern),
           runningValue: emptyProbe(),
           runningTime: emptyProbe(),
           runningCapability: emptyProbe(),
@@ -218,6 +224,8 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
           windowStart: chart?.startSec ?? null,
           windowEnd: chart?.endSec ?? null,
           stepSeconds,
+          clockNowSec: Date.now() / 1000,
+          formatClock: (iso, pattern) => clockRef.current(iso, pattern),
           runningValue: probeOf('runningValue'),
           runningTime: probeOf('runningTime'),
           runningCapability: probeOf('runningCapability'),

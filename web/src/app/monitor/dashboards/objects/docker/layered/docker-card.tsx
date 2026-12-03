@@ -186,7 +186,7 @@ function StepLines({
           hideOverlap: true,
           showMinLabel: true,
           showMaxLabel: true,
-          formatter: (value: number) => formatAxisTime(value)
+          formatter: (value: number, index?: number) => formatAxisTime(value, index)
         }
       },
       yAxis: {

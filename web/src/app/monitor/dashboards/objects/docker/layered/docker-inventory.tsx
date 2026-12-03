@@ -2,13 +2,14 @@
 
 import { useMemo, useState } from 'react';
 import { Input } from 'antd';
+import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import type { EntityTableRow } from '../../host/entity-series';
 import LayeredEntityTable, { type LayeredColumn } from '../../host/layered/entity-table';
 import TableCsvExportButton from '../../host/layered/table-csv-export';
 import {
   byteScale,
   cpuPercentNumber,
-  hourMinute,
+  readingClock,
   integerText,
   percentNumber,
   type InventoryRow
@@ -53,6 +54,8 @@ export function DockerInventory({
   stoppedCount: number | null;
   loading?: boolean;
 }) {
+  const { convertToLocalizedTime } = useLocalizedTime();
+  const clockNowSec = Date.now() / 1000;
   const [query, setQuery] = useState('');
   const needle = query.trim().toLowerCase();
   const filtered = rows.filter((row) => !needle || row.name.toLowerCase().includes(needle));
@@ -145,7 +148,7 @@ export function DockerInventory({
       />
       {filtered.some((row) => row.stale && row.sourceSec != null) ? (
         <span className="sr-only">
-          {filtered.filter((row) => row.sourceSec != null).map((row) => `最近读数 ${hourMinute(row.sourceSec ?? 0)}`).join(' ')}
+          {filtered.filter((row) => row.sourceSec != null).map((row) => `最近读数 ${readingClock(row.sourceSec ?? 0, clockNowSec, convertToLocalizedTime)}`).join(' ')}
         </span>
       ) : null}
     </div>
