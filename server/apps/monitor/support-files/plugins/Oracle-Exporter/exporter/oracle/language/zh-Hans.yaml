@@ -117,17 +117,17 @@ monitor_object_metric:
       desc: 磁盘写请求的累计次数
     oracledb_asm_disk_stat_read_time_counter:
       name: 磁盘读耗时
-      desc: 磁盘读请求的累计耗时
+      desc: 磁盘读请求的累计耗时，数值 100000 等于 1 秒
     oracledb_asm_disk_stat_write_time_counter:
       name: 磁盘写耗时
-      desc: 磁盘写请求的累计耗时
+      desc: 磁盘写请求的累计耗时，数值 100000 等于 1 秒
     oracledb_asm_disk_stat_bytes_read_counter:
       name: 磁盘读取量
       desc: 从磁盘读取的累计数据量
     oracledb_asm_disk_stat_bytes_written_counter:
       name: 磁盘写入量
       desc: 写入磁盘的累计数据量
-    oracledb_asm_disk_stat_iops_counter:
+    oracledb_asm_disk_stat_io_gauge:
       name: 磁盘读写次数
       desc: 磁盘读请求和写请求的累计次数
     oracledb_asm_space_consumers_size_mb_gauge:
