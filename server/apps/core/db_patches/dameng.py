@@ -115,6 +115,9 @@ def apply_early_patches():
     _patch_select_for_update_with_limit()
     _patch_select_for_update_window()
 
+    # 5. 显式主键写入时 SET IDENTITY_INSERT 的表名要用后端 quote_name（大写）。
+    _patch_dameng_identity_insert()
+
     logger.info("DamengDB early patches applied (cursor lock, DatabaseCache, CursorWrapper)")
 
 
@@ -267,6 +270,18 @@ def _patch_select_for_update_window():
     from apps.core.utils.queryset_lock import install_select_for_update_window_compat
 
     install_select_for_update_window_compat()
+
+
+def _patch_dameng_identity_insert():
+    """Use the backend quoted table name for SET IDENTITY_INSERT.
+
+    The frozen insert compiler hardcodes the lowercase ``meta.db_table``. Dameng
+    folds no case for object names, so the statement fails with -2104 and the
+    whole INSERT is lost.
+    """
+    from apps.core.utils.queryset_lock import install_dameng_identity_insert_compat
+
+    install_dameng_identity_insert_compat()
 
 
 def patch():
