@@ -3,6 +3,8 @@ import types
 import pytest
 
 from apps.cmdb.constants.constants import CollectPluginTypes
+from apps.cmdb.models.collect_model import CollectModels
+from apps.cmdb.models.first_collection_run import FirstCollectionRun
 from apps.cmdb.services.collect_service import CollectModelService
 from apps.core.exceptions.base_app_exception import BaseAppException
 
@@ -121,6 +123,70 @@ def test_create_without_recovery_run_surfaces_post_commit_config_failure(mocker,
 
     assert "credential-sentinel" not in caplog.text
     assert "private-sentinel" not in caplog.text
+
+
+def _enabled_task():
+    return CollectModels.objects.create(
+        name="no-automatic-first",
+        task_type=CollectPluginTypes.HOST,
+        driver_type="snmp",
+        model_id="host",
+        team=[1],
+        timeout=60,
+        enabled=True,
+        is_interval=True,
+        cycle_value_type="cycle",
+        cycle_value="30",
+        access_point=[{"id": "node-1"}],
+        instances=[{"inst_name": "host-1"}],
+    )
+
+
+@pytest.mark.django_db
+def test_saving_an_enabled_task_does_not_create_a_first_collection_run():
+    saved = _enabled_task()
+
+    assert CollectModelService.schedule_first_collection_if_needed(saved, reason="create") is None
+    assert FirstCollectionRun.objects.filter(collect_task=saved).count() == 0
+
+
+@pytest.mark.django_db
+def test_queued_first_collection_is_not_executed(mocker):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.cmdb.services.first_collection_orchestrator import FirstCollectionOrchestrator
+    from apps.cmdb.services.first_collection_policy import FirstCollectionPolicy
+
+    saved = _enabled_task()
+    run = FirstCollectionRun.objects.create(
+        collect_task=saved,
+        fingerprint=FirstCollectionPolicy.fingerprint(saved),
+        task_revision=saved.updated_at,
+        status=FirstCollectionRun.STATUS_PENDING,
+        channel_results={f"cmdb_{saved.id}": {"status": "pending", "task_id": "", "retryable": True}},
+    )
+    node = mocker.patch("apps.cmdb.services.first_collection_orchestrator.NodeMgmt")
+
+    result = FirstCollectionOrchestrator.execute(run.id)
+
+    assert result["status"] == "disabled"
+    assert node.called is False
+    run.refresh_from_db()
+    assert run.status == FirstCollectionRun.STATUS_SKIPPED
+
+    FirstCollectionRun.objects.filter(id=run.id).update(
+        status=FirstCollectionRun.STATUS_PENDING,
+        finished_at=None,
+        updated_at=timezone.now() - timedelta(minutes=5),
+    )
+    send_task = mocker.patch("apps.cmdb.services.first_collection_orchestrator.current_app.send_task")
+
+    recovery = FirstCollectionOrchestrator.recover()
+
+    assert send_task.called is False
+    assert recovery["dispatched"] == 0
 
 
 def test_schedule_delegates_policy_and_persistence_to_orchestrator(mocker):

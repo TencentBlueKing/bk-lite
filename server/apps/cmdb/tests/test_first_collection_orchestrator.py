@@ -11,6 +11,11 @@ from apps.cmdb.models.collect_model import CollectModels
 pytestmark = pytest.mark.django_db
 
 
+@pytest.fixture(autouse=True)
+def first_collection_machine_enabled(monkeypatch):
+    monkeypatch.setattr("apps.cmdb.services.first_collection_orchestrator.cmdb_constants.CMDB_FIRST_COLLECTION_ENABLED", True)
+
+
 def create_collect_task(**overrides):
     values = {
         "name": "first-collection-oneshot",
