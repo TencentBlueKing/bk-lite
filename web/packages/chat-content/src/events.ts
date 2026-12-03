@@ -11,8 +11,10 @@ import type {
   SkillViewItem,
   WikiCitation,
   WikiMaterialWrite,
+  JobFollowupCheckFailure,
 } from "./types";
 import { normalizeUserChoiceOptions } from "./userChoiceOptions";
+import { parseJobOutput, type JobOutputValue } from "./jobOutput";
 
 export interface ChatContentState {
   agentStepProgress?: AgentStepProgressData[];
@@ -27,7 +29,11 @@ export interface ChatContentState {
   skillViews?: SkillViewItem[];
   wikiCitations?: WikiCitation[];
   wikiMaterialWrites?: WikiMaterialWrite[];
+  jobOutputs?: JobOutputValue[];
+  jobFollowupFailures?: JobFollowupCheckFailure[];
 }
+export const JOB_FOLLOWUP_CHECK_FAILED_EVENT = "job_followup_check_failed";
+
 const names = new Set([
   "agent_step_progress",
   "sub_agent_progress",
@@ -44,6 +50,8 @@ const names = new Set([
   "skill_view",
   "wiki_citations",
   "wiki_material_write",
+  "job_script_output",
+  JOB_FOLLOWUP_CHECK_FAILED_EVENT,
 ]);
 export const isChatContentEvent = (name: string) => names.has(name);
 const record = (value: unknown): Record<string, any> | null => {
@@ -82,6 +90,23 @@ export function applyChatContentEvent(
       typeof value.received_at === "number" ? value.received_at : receivedAt,
   };
   switch (name) {
+    case "job_script_output": {
+      const output = parseJobOutput(value);
+      if (!output) return state;
+      return { ...state, jobOutputs: upsert(state.jobOutputs, output, "task_id") };
+    }
+    case JOB_FOLLOWUP_CHECK_FAILED_EVENT: {
+      const { task_id, attempt, stage, reason }: Record<string, unknown> = value;
+      if (
+        typeof task_id !== "number" || !Number.isSafeInteger(task_id) || task_id <= 0 ||
+        typeof attempt !== "number" || !Number.isSafeInteger(attempt) || attempt <= 0 ||
+        (stage !== "drafting" && stage !== "validation" && stage !== "reviewing") ||
+        typeof reason !== "string" || !reason.trim()
+      ) return state;
+      const failures = state.jobFollowupFailures || [];
+      if (failures.some(item => item.task_id === task_id && item.attempt === attempt)) return state;
+      return { ...state, jobFollowupFailures: [...failures, { task_id, attempt, stage, reason }] };
+    }
     case "agent_step_progress":
     case "sub_agent_progress": {
       if (typeof value.status !== "string") return state;

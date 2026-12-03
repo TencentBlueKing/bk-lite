@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import DistributeFileButton from '../DistributeFileButton';
 import StagedDistributeFiles from '../StagedDistributeFiles';
-import { renderJobOutputHtml } from '../jobOutput';
+import { renderJobOutputHtml } from '@bk-lite/chat-content/jobOutput';
 
 describe('job distribute entry', () => {
   it('stays hidden until the job tool is enabled', () => {

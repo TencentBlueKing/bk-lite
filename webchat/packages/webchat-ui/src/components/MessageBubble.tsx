@@ -1,4 +1,6 @@
-import { ChatMarkdown, ContentCards, type ContentCardsProps } from '@bk-lite/chat-content/ui';
+import { ChatMarkdown, ContentCards, sanitizeChatHtml, type ContentCardsProps } from '@bk-lite/chat-content/ui';
+import { jobOutputTitle, renderJobOutputHtml } from '@bk-lite/chat-content/jobOutput';
+import { stripChoicePromptFromContent } from '@bk-lite/chat-content/userChoiceOptions';
 import '@bk-lite/chat-content/style.css';
 import React, { useState } from 'react';
 import { type Message, type AnswerFeedbackDetail, type AnswerFeedback, type MessageContent } from '@webchat/core';
@@ -124,6 +126,7 @@ function StoredAttachmentCards({
 }
 
 interface MessageBubbleProps {
+  isStreaming?: boolean;
   contentReadOnly?: boolean;
   activeChoiceId?: string | null;
   onApproval?: ContentCardsProps['onApproval'];
@@ -191,7 +194,7 @@ function AnsweredChoice({ value }: { value: WebchatChoiceValue }) {
 }
 
 export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
-  ({ message, onFeedback, contentReadOnly, activeChoiceId, onApproval, onChoice, onSendMessage, isLastBotMessage, fillWidth, onRegenerate, onCopy, onDelete, loadAttachment, showWikiMaterialWrites }) => {
+  ({ message, isStreaming, onFeedback, contentReadOnly, activeChoiceId, onApproval, onChoice, onSendMessage, isLastBotMessage, fillWidth, onRegenerate, onCopy, onDelete, loadAttachment, showWikiMaterialWrites }) => {
     const t = useTranslator();
     const isBot = message.sender === 'bot';
     const persistedId = message.persistedMessageId;
@@ -280,6 +283,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
       );
     };
 
+    const contentState: ContentCardsProps['state'] = message.metadata || {};
     const choiceValue = message.metadata?.userChoice as WebchatChoiceValue | undefined;
     const wikiWrites = Array.isArray(message.metadata?.wikiMaterialWrites)
       ? message.metadata.wikiMaterialWrites.filter((item): item is { material_id: number; phase: string; summary: string } => {
@@ -288,28 +292,30 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
         return typeof record.material_id === 'number' && typeof record.phase === 'string' && typeof record.summary === 'string';
       })
       : [];
-    const visibleText = (source: string) => stripWebchatChoiceDump(source, choiceValue);
     const columnClass = isBot
       ? 'min-w-0 flex-1'
       : fillWidth
         ? 'max-w-[92%]'
         : 'max-w-[78%]';
 
-    const renderMarkdown = (source: string) => (
-      <div className="min-w-0">
-        <ChatMarkdown content={source} />
-      </div>
-    );
-
-    const renderBotAnswer = (children: React.ReactNode, key?: string) => (
-      <div
-        key={key}
-        className="w-full text-sm leading-[1.7]"
-        style={{ color: WC.botText }}
-      >
-        {children}
-      </div>
-    );
+    const renderBotAnswer = (source: string, key?: string) => {
+      const text = stripWebchatChoiceDump(
+        stripChoicePromptFromContent(source, contentState.userChoiceRequests),
+        choiceValue,
+      );
+      if (!text.trim() || contentState.jobOutputs?.some(output => text === jobOutputTitle(output))) return null;
+      return (
+        <div
+          key={key}
+          className="w-full text-sm leading-[1.7]"
+          style={{ color: WC.botText }}
+        >
+          <div className="min-w-0">
+            <ChatMarkdown content={text} />
+          </div>
+        </div>
+      );
+    };
 
     const rawPlannedSteps = Array.isArray(message.metadata?.plannedSteps)
       ? message.metadata.plannedSteps as PlannedExecutionStepData[]
@@ -323,17 +329,17 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
       <div className={`flex min-w-0 flex-col gap-2 ${columnClass}`}>
         <ThinkingPanel
           thinking={typeof message.metadata?.thinking === 'string' ? message.metadata.thinking : undefined}
-          isThinking={Boolean(message.metadata?.isThinking)}
+          isThinking={Boolean(isStreaming && message.metadata?.isThinking)}
         />
         <PlannedExecutionPanel
           steps={plannedSteps}
           toolCalls={allToolCalls}
-          isStreaming={plannedSteps.some((step) => step.status === 'running')}
+          isStreaming={Boolean(isStreaming && plannedSteps.some((step) => step.status === 'running'))}
         />
         {groupedChunks.length > 0
           ? groupedChunks.map((chunk, index) => {
               if (chunk.type === 'text') {
-                return renderBotAnswer(renderMarkdown(visibleText(chunk.content)), `text-${index}`);
+                return renderBotAnswer(chunk.content, `text-${index}`);
               }
               if (chunk.type === 'toolCalls') {
                 const visible = plannedSteps.length > 0
@@ -345,9 +351,16 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
               return null;
             })
           : hasContent
-            ? renderBotAnswer(renderMarkdown(visibleText(message.content as string)))
+            ? renderBotAnswer(message.content as string)
             : null}
-        <ContentCards state={message.metadata || {}} content={typeof message.content === 'string' ? message.content : ''} readOnly={contentReadOnly} activeChoiceId={activeChoiceId} onApproval={onApproval} onChoice={onChoice} onSendMessage={onSendMessage} />
+        {contentState.jobOutputs?.map(output => (
+          <div
+            key={output.task_id}
+            className="chat-markdown [&_pre]:max-h-64"
+            dangerouslySetInnerHTML={{ __html: sanitizeChatHtml(renderJobOutputHtml(output), false) }}
+          />
+        ))}
+        <ContentCards state={contentState} content={typeof message.content === 'string' ? message.content : ''} readOnly={contentReadOnly} activeChoiceId={activeChoiceId} onApproval={onApproval} onChoice={onChoice} onSendMessage={onSendMessage} />
         {showWikiMaterialWrites ? <WikiMaterialWriteCards writes={wikiWrites} /> : null}
         <AttachmentDownloadCards files={downloads} />
         {choiceValue?.answered ? <AnsweredChoice value={choiceValue} /> : null}

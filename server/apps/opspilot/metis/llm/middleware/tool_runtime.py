@@ -21,6 +21,7 @@ from apps.opspilot.metis.llm.agent.tool_execution_planner import (
     compact_planned_execution_messages,
 )
 from apps.opspilot.metis.llm.common.tool_failure import POLICY_RESULT_MARKER, is_non_replanable_tool_failure, is_tool_result_failure
+from apps.opspilot.metis.llm.common.tool_input import tool_input_request
 
 # 兼容旧导入路径（实现见 planned_execution_limits）。
 from apps.opspilot.metis.llm.middleware.planned_execution_limits import (  # noqa: F401
@@ -30,6 +31,7 @@ from apps.opspilot.metis.llm.middleware.planned_execution_limits import (  # noq
 from apps.opspilot.services.python_sandbox.result_backend import RESULT_READ_TOOLS, is_result_read
 from apps.opspilot.services.skill_channel_tool_organization import OrganizationChoiceRequired
 from apps.opspilot.services.workflow_attachment_service import MINIO_CONNECTION_FAILURE_MESSAGE
+from apps.opspilot.utils.pending_question import job_confirmation_owner
 
 # 规划/执行分步模式下禁止暴露给模型的 DeepAgent 内置能力。
 # FS 工具允许在执行步常驻（便于大结果落盘）；write_todos / task / execute 会绕过
@@ -192,6 +194,19 @@ def _retry_denial(name: str, call_id: str, content: str) -> ToolMessage:
     return ToolMessage(content=content, tool_call_id=call_id, name=name, status="error")
 
 
+def _is_finished_tool_result(message: Any) -> bool:
+    """工具可能返回了提问，等用户回答后才有可供重试策略判断的执行结果。"""
+    return isinstance(message, ToolMessage) and tool_input_request(message) is None
+
+
+def _empty_result_scope(args: dict, fields: dict) -> tuple[str, ...]:
+    scope = []
+    for field, aliases in fields.items():
+        value = str(args.get(field) or "")
+        scope.append(aliases.get(value, value))
+    return tuple(scope)
+
+
 def repeated_or_search_denial(request: Any) -> ToolMessage | None:
     """全局重试：空结果和服务不可达不再调用；参数错误可以改正后再试。"""
     call = getattr(request, "tool_call", None) or {}
@@ -199,9 +214,17 @@ def repeated_or_search_denial(request: Any) -> ToolMessage | None:
     if not name:
         return None
     call_id = str(call.get("id") or "")
+    metadata = getattr(getattr(request, "tool", None), "metadata", None) or {}
+    scope_fields = metadata.get("empty_result_scope") or {}
+    current_scope = _empty_result_scope(call.get("args") or {}, scope_fields)
+    prior_scopes = {}
     saw_empty = False
     for message in _request_messages(request):
-        if not isinstance(message, ToolMessage):
+        if scope_fields and isinstance(message, AIMessage):
+            for previous in message.tool_calls:
+                if previous["name"] == name:
+                    prior_scopes[previous["id"]] = _empty_result_scope(previous["args"], scope_fields)
+        if not _is_finished_tool_result(message):
             continue
         if str(getattr(message, "name", "") or "") != name:
             continue
@@ -214,7 +237,7 @@ def repeated_or_search_denial(request: Any) -> ToolMessage | None:
                 call_id,
                 f"{POLICY_RESULT_MARKER} 工具 {name} 调用的服务不可达。不要改参数重试，把失败原因告诉用户。",
             )
-        if _is_empty_success(content):
+        if _is_empty_success(content) and prior_scopes.get(message.tool_call_id, current_scope) == current_scope:
             saw_empty = True
     if saw_empty and name in _EMPTY_RETRY_WITH_DIFFERENT_ARGS:
         return None
@@ -222,7 +245,7 @@ def repeated_or_search_denial(request: Any) -> ToolMessage | None:
         return _retry_denial(
             name,
             call_id,
-            f"{POLICY_RESULT_MARKER} 工具 {name} 已成功返回空结果。空结果表示没有命中，不是参数错误。" "不要改参数再调用，也不要告诉用户参数无效。直接说明没有命中。",
+            f"{POLICY_RESULT_MARKER} 工具 {name} 在该查询范围内已成功返回空结果。空结果表示没有命中，不是参数错误。" "不要更换筛选条件重复查询同一范围，依据实际查询范围回答。",
         )
     return None
 
@@ -235,7 +258,7 @@ def terminal_success_denial(request: Any) -> ToolMessage | None:
         return None
     phrase = f"不要再次调用 {name}"
     for message in _request_messages(request):
-        if not isinstance(message, ToolMessage):
+        if not _is_finished_tool_result(message):
             continue
         if str(getattr(message, "name", "") or "") != name:
             continue
@@ -253,12 +276,61 @@ def terminal_success_denial(request: Any) -> ToolMessage | None:
     return None
 
 
+def _job_target_identity(target: Any) -> tuple[str, str] | None:
+    if not isinstance(target, dict):
+        return None
+    source, target_id = target.get("source"), target.get("id")
+    if source in ("manual", "node_mgmt") and isinstance(target_id, str) and target_id:
+        return source, target_id
+    return None
+
+
+def _job_target_choice_answered(configurable, extra, pending, message: ToolMessage) -> bool:
+    # 目标卡只补全作业范围。用服务端已绑定的目标和该工具原始候选核对，不能当作脚本执行批准。
+    if message.name not in {"job_mgmt_run_custom", "job_mgmt_run_library", "job_mgmt_distribute"} or extra.get("selected_choice") is not True:
+        return False
+    artifact = message.artifact or {}
+    targets = artifact.get("job_target_options")
+    choice = pending.get("job_target_choice")
+    selected = pending.get("selected_job_target")
+    if "job_confirmation" in artifact or not isinstance(targets, list) or not isinstance(choice, dict) or not isinstance(selected, dict):
+        return False
+    owner = job_confirmation_owner(configurable.get("caller_identity"))
+    if not owner or choice.get("owner") != owner or selected.get("owner") != owner or selected != configurable.get("_selected_job_target"):
+        return False
+    options = choice.get("options")
+    option_key = extra.get("choice_option")
+    if not isinstance(options, dict) or not isinstance(option_key, str):
+        return False
+    selected_identity = _job_target_identity(selected)
+    if not selected_identity or selected_identity != _job_target_identity(options.get(option_key)):
+        return False
+    issued_targets = {_job_target_identity(target) for target in targets}
+    card_targets = {_job_target_identity(target) for target in options.values()}
+    return None not in issued_targets and selected_identity in issued_targets and issued_targets == card_targets
+
+
+def _input_was_answered(request: Any, message: ToolMessage) -> bool:
+    config = getattr(getattr(request, "runtime", None), "config", None) or {}
+    configurable = config.get("configurable") or {}
+    graph_request = configurable.get("graph_request")
+    extra = getattr(graph_request, "extra_config", None) or {}
+    pending = extra.get("pending_question") or {}
+    if pending.get("tool_input_call_id") == message.tool_call_id:
+        return True
+    proposal_id = (pending.get("job_confirmation") or {}).get("id")
+    if proposal_id and (message.artifact.get("job_confirmation") or {}).get("id") == proposal_id:
+        return True
+    return _job_target_choice_answered(configurable, extra, pending, message)
+
+
 def repeated_successful_tool_denial(request: Any) -> ToolMessage | None:
-    """同名同参已经成功过，就不再真正执行第二次。"""
+    """同参的已完成调用直接复用，索要输入的调用等对应回答后可再执行。"""
     call = getattr(request, "tool_call", None) or {}
     name = str(call.get("name") or "")
     if not name or name in RESULT_READ_TOOLS:
         return None
+    call_id = str(call.get("id") or "")
     args_key = _canonical_tool_args(call.get("args"))
     args_by_id: dict[str, tuple[str, str]] = {}
     messages = _request_messages(request)
@@ -270,22 +342,25 @@ def repeated_successful_tool_denial(request: Any) -> ToolMessage | None:
                 str(previous.get("name") or ""),
                 _canonical_tool_args(previous.get("args")),
             )
+    last_question = None
     for message in messages:
-        if not isinstance(message, ToolMessage):
+        if not isinstance(message, ToolMessage) or args_by_id.get(message.tool_call_id) != (name, args_key):
+            continue
+        if tool_input_request(message) is not None:
+            last_question = message
             continue
         if str(getattr(message, "status", "") or "").lower() == "error":
             continue
         content = str(getattr(message, "content", "") or "")
         if POLICY_RESULT_MARKER in content or is_tool_result_failure(content):
             continue
-        previous = args_by_id.get(str(getattr(message, "tool_call_id", "") or ""))
-        if previous == (name, args_key):
-            return ToolMessage(
-                content=(f"{POLICY_RESULT_MARKER} 工具 {name} 已用相同参数成功执行过。" "这是重复调用拦截，不是参数错误，也不是空结果。不要再调用。直接根据已有结果回答并结束本步。"),
-                tool_call_id=str(call.get("id") or ""),
-                name=name,
-                status="error",
-            )
+        return _retry_denial(
+            name,
+            call_id,
+            f"{POLICY_RESULT_MARKER} 工具 {name} 已用相同参数成功执行过。这是重复调用拦截，不是参数错误，也不是空结果。不要再调用。直接根据已有结果回答并结束本步。",
+        )
+    if last_question is not None and not _input_was_answered(request, last_question):
+        return _retry_denial(name, call_id, f"{POLICY_RESULT_MARKER} 工具 {name} 仍需用户输入。请说明工具提出的问题并结束本步。")
     return None
 
 
@@ -318,6 +393,7 @@ class ToolVisibilityMiddleware(AgentMiddleware):
         self._always_visible_tools = frozenset(always_visible_tools or ())
         self._allow_unregistered_tools = allow_unregistered_tools
         self.include_always_visible = include_always_visible
+        self.prerequisite_tools: set[str] = set()
 
     def _filter_request(self, request: ModelRequest) -> ModelRequest:
         visible_business_names = {_tool_name(tool) for tool in self._active_tools if _tool_name(tool)}
@@ -336,6 +412,13 @@ class ToolVisibilityMiddleware(AgentMiddleware):
             if name in self._business_tool_names and name not in visible_business_names:
                 continue
             visible_tools.append(tool)
+        if self.prerequisite_tools and self.include_always_visible and any(_tool_name(t) in self.prerequisite_tools for t in visible_tools):
+            for message in reversed(request.messages):
+                if isinstance(message, HumanMessage):
+                    break
+                if isinstance(message, ToolMessage) and message.name in self.prerequisite_tools:
+                    return request.override(tools=visible_tools)
+            visible_tools = [t for t in visible_tools if _tool_name(t) in self.prerequisite_tools]
         return request.override(tools=visible_tools)
 
     def _tool_is_visible(self, name: str) -> bool:

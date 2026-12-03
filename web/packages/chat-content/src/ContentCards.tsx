@@ -13,6 +13,7 @@ import BrowserStepProgress from "./BrowserStepProgress";
 import PlannedExecutionStatus from "./PlannedExecutionStatus";
 import SkillView from "./SkillView";
 import { ChatMarkdown } from "./Markdown";
+import { useTranslation } from "./host";
 
 export interface ContentCardsProps {
   state: ChatContentState;
@@ -30,6 +31,22 @@ export interface ContentCardsProps {
     choice?: { choiceId: string; optionKey: string },
   ) => void;
 }
+
+export function JobFollowupFailures({ failures }: { failures?: ChatContentState["jobFollowupFailures"] }) {
+  const { t } = useTranslation();
+  if (!failures?.length) return null;
+  return (
+    <ul role="list" aria-live="polite" className="my-1.5 list-none space-y-1.5 p-0 text-xs text-[var(--color-text-2)]">
+      {failures.map(({ task_id, attempt, stage, reason }) => (
+        <li key={`${task_id}:${attempt}`} className="whitespace-pre-wrap break-words">
+          <p className="m-0 font-medium">{t(`chat.followup.failure.${stage}`, undefined, { id: task_id, attempt })}</p>
+          <p className="m-0">{reason}</p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function ContentCards({
   state,
   content,
@@ -50,6 +67,7 @@ export function ContentCards({
       {state.plannedExecutionStatus && (
         <PlannedExecutionStatus status={state.plannedExecutionStatus} />
       )}
+      <JobFollowupFailures failures={state.jobFollowupFailures} />
       <SkillView items={state.skillViews} />
       {state.configDiffReports?.map((report) => (
         <DiffReportCard key={report.report_id} report={report} />

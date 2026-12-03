@@ -1,4 +1,4 @@
-import { replayChatContent } from '@bk-lite/chat-content/core';
+import { replayChatContent, type ChatContentState } from '@bk-lite/chat-content/core';
 /**
  * 历史消息内容处理器
  * 用于将历史会话中的 AG-UI 协议消息解析并渲染为 HTML
@@ -33,7 +33,7 @@ import {
 import { isToolResultErrorContent } from './toolResultStatus';
 import type { PlannedExecutionStepValue } from '@/app/opspilot/types/chat';
 import { isRecord, looksLikePlannedExecutionPayload, unwrapCustomValue } from './plannedExecutionPayload';
-import { renderJobOutputHtml, type JobOutputValue } from './jobOutput';
+import { parseJobOutput, renderJobOutputHtml } from '@bk-lite/chat-content/jobOutput';
 
 const escapeNewlinesInStrings = (raw: string) => {
   let result = '';
@@ -544,12 +544,14 @@ const buildFromEvents = (events: any[], finalize = true) => {
           if (customName === 'stream_keepalive' || customName === 'planned_step_hidden_text') {
             break;
           }
-          if (customName === 'job_script_output' && customValue) {
+          if (customName === 'job_script_output') {
+            const output = parseJobOutput(customValue);
+            if (!output) break;
             if (currentText) {
               parts.push(currentText);
               currentText = '';
             }
-            parts.push(renderJobOutputHtml(customValue as JobOutputValue));
+            parts.push(renderJobOutputHtml(output));
             lastBlockType = 'text';
             break;
           }
@@ -758,6 +760,7 @@ const buildHistoryMessageExtras = (
   repairCommands?: RepairCommands[];
   reportFileDownloads?: ReportFileDownload[];
   plannedExecutionSteps?: PlannedExecutionStepView[];
+  jobFollowupFailures?: ChatContentState['jobFollowupFailures'];
   wikiCitations?: WikiCitation[];
   wikiMaterialWrites?: WikiMaterialWrite[];
   isStreamingTools?: boolean;

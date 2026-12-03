@@ -1,7 +1,9 @@
 """作业工具：模型可读取执行输出，暂存文件和定时检查都不重新提交。"""
 
 import json
+import subprocess
 from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 from django.core.files.storage import FileSystemStorage
@@ -88,8 +90,8 @@ def _target():
     return Target.objects.create(name="web-1", ip="10.0.0.8", os_type=OSType.LINUX, team=[1])
 
 
-def _script():
-    return Script.objects.create(name="库脚本", content="echo from-library", script_type="shell", timeout=77, team=[1])
+def _script(name="库脚本"):
+    return Script.objects.create(name=name, content="echo from-library", script_type="shell", timeout=77, team=[1])
 
 
 def _conversation(session_id):
@@ -167,6 +169,7 @@ def test_display_lookup_and_skill_session_key_survive_the_async_stream():
 
 
 def test_search_respects_a_named_source_and_a_chosen_id(monkeypatch):
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_search_targets
     from apps.opspilot.services.job_tool_service import search_job_targets
 
     def fake_call(_action, _user_info, _body):
@@ -182,6 +185,12 @@ def test_search_respects_a_named_source_and_a_chosen_id(monkeypatch):
         }
 
     monkeypatch.setattr("apps.opspilot.services.job_tool_service._call", fake_call)
+    original = {"name": job_mgmt_search_targets.name, "type": "tool_call", "id": "targets", "args": {"keyword": "10.10.40.117"}}
+    ambiguous = job_mgmt_search_targets.invoke(original, config=_config("查一下 10.10.40.117"))
+    assert ambiguous.artifact["user_input_request"]["options"] == [
+        "ffff 10.10.40.117 (manual:2)",
+        "10.10.40.117 169.254.213.177 (node_mgmt:126f1539)",
+    ]
     narrowed = search_job_targets(
         _config("用 bat 脚本，正文为 ipconfig，选择 节点管理 目标 10.10.40.117"),
         "10.10.40.117",
@@ -198,6 +207,233 @@ def test_search_respects_a_named_source_and_a_chosen_id(monkeypatch):
     assert "不要再问来源" in chosen["message"]
 
 
+def test_planner_catalog_distinguishes_an_execution_host_from_the_object_of_an_operation():
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlanner
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_list_targets, job_mgmt_search_targets
+
+    planner = ToolExecutionPlanner(llm=None)
+    catalog = planner._catalog([job_mgmt_search_targets, job_mgmt_list_targets])
+    search = next(line for line in catalog.splitlines() if line.startswith("- job_mgmt_search_targets:"))
+    listing = next(line for line in catalog.splitlines() if line.startswith("- job_mgmt_list_targets:"))
+    assert "用户明确指定的执行主机名或 IP" in search
+    assert "待操作对象时改用目标清单" in search
+    assert "未指定执行主机" in listing and "先列可用主机" in listing
+
+
+@pytest.mark.parametrize(
+    ("request_text", "provided", "expected"),
+    [
+        ("在 Linux 系统上核验后台任务。", {}, "linux"),
+        ("在Windows系统上核验后台任务。", {}, "windows"),
+        ("请列出 Windows 主机", {"os_type": "linux"}, "windows"),
+        ("请列出 Linux 主机", {"os_type": "windows"}, "linux"),
+        ("列出 Linux 和 Windows 主机", {}, ""),
+        ("列出所有可用主机", {}, ""),
+        ("列出除 Linux 主机以外的目标", {"os_type": "windows"}, "windows"),
+        ("列出 Linux 主机以外的目标", {"os_type": "windows"}, "windows"),
+        ("查看所有主机上的 linux.conf", {}, ""),
+        ("需要分析的文件为 linux.conf，目标为 Windows。", {"os_type": "windows"}, "windows"),
+    ],
+)
+def test_list_targets_uses_only_the_current_target_os_scope(monkeypatch, request_text, provided, expected):
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_list_targets
+
+    queries = []
+
+    def record_query(action, user_info, body):
+        queries.append(body)
+        return {"result": True, "data": {"items": []}}
+
+    monkeypatch.setattr("apps.opspilot.services.job_tool_service._call", record_query)
+    config = _config(request_text)
+    config["configurable"]["chat_history"] = [{"role": "user", "content": "列出 Linux 主机"}]
+    for source in ("作业管理目标", "节点管理目标"):
+        job_mgmt_list_targets.invoke({"source": source, **provided}, config=config)
+    assert [(query["source"], query["os_type"]) for query in queries] == [("manual", expected), ("node_mgmt", expected)]
+
+
+def _empty_target_page():
+    return {"result": True, "data": {"items": [], "next_cursor": None, "has_more": False}}
+
+
+@pytest.mark.parametrize(("first", "second"), [("manual", "node_mgmt"), ("node_mgmt", "manual")])
+def test_job_target_selection_recovers_missing_source_and_preserves_cursor_owner(monkeypatch, first, second):
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_list_targets
+
+    queried = []
+    hit = {"source": second, "id": "17", "ip": "10.0.0.17", "name": "worker", "os": "linux"}
+
+    def inventory(action, actor, body):
+        queried.append((actor, body))
+        if body["source"] == first:
+            return _empty_target_page()
+        return {"result": True, "data": {"items": [hit], "next_cursor": "17", "has_more": True}}
+
+    monkeypatch.setattr("apps.opspilot.services.job_tool_service._call", inventory)
+    cfg = _config("在 Linux 系统上查看磁盘用量")
+    cfg["configurable"].update(_job_target_selection_step=True, chat_history=[{"role": "user", "content": "查看作业管理目标"}])
+    call = {"type": "tool_call", "id": "selection", "name": job_mgmt_list_targets.name, "args": {"source": first}}
+    result = job_mgmt_list_targets.invoke(call, config=cfg)
+    assert [body for actor, body in queried] == [{"source": source, "cursor": "", "os_type": "linux"} for source in (first, second)]
+    assert queried[0][0] == queried[1][0] == {"user": "alice", "team": 1, "domain": "domain.com", "include_children": False}
+    page = json.loads(result.content)["data"]
+    assert page["items"] == [hit] and page["checked_sources"] == [first, second]
+    assert page["pages"] == {first: {"has_more": False, "next_cursor": None}, second: {"has_more": True, "next_cursor": "17"}}
+    assert result.artifact == {"produced_resource": True}
+
+
+@pytest.mark.parametrize(
+    ("text", "requested", "scope", "cursor", "expected_source", "checked"),
+    [
+        ("请从节点管理目标中选主机执行", "manual", {"_job_target_selection_step": True}, "", "node_mgmt", True),
+        ("只在作业管理的主机上执行", "node_mgmt", {"_job_target_selection_step": True}, "", "manual", True),
+        ("只用 manual 来源", "node_mgmt", {"_job_target_selection_step": True}, "", "manual", True),
+        ("查看所有 Linux 主机", "manual", {}, "", "manual", False),
+        ("查看磁盘用量", "manual", {"_job_target_selection_step": True}, "18", "manual", False),
+        ("查看磁盘用量", "manual", {"_job_target_selection_step": True, "_opspilot_target_lookup_source": "node_mgmt"}, "", "node_mgmt", True),
+    ],
+)
+def test_job_target_selection_respects_scope_and_pages(monkeypatch, text, requested, scope, cursor, expected_source, checked):
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_list_targets
+
+    bodies = []
+
+    def inventory(action, actor, body):
+        bodies.append(body)
+        return _empty_target_page()
+
+    monkeypatch.setattr("apps.opspilot.services.job_tool_service._call", inventory)
+    cfg = _config(text)
+    cfg["configurable"].update(scope)
+    args = {"source": requested, "cursor": cursor}
+    result = job_mgmt_list_targets.invoke({"type": "tool_call", "name": job_mgmt_list_targets.name, "args": args, "id": "targets"}, config=cfg)
+    assert [body["source"] for body in bodies] == [expected_source]
+    if checked:
+        assert json.loads(result.content)["data"]["checked_sources"] == [expected_source]
+        assert result.artifact == {"job_target_inventory_empty": True, "checked_sources": [expected_source]}
+    else:
+        assert json.loads(result.content) == _empty_target_page() and result.artifact is None
+
+
+def test_job_target_selection_refuses_a_cursor_outside_the_current_request_scope(monkeypatch):
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_list_targets
+
+    def unexpected_query(*args):
+        pytest.fail("错来源的游标不应送到目标网关")
+
+    monkeypatch.setattr("apps.opspilot.services.job_tool_service._call", unexpected_query)
+    cfg = _config("只查节点管理的主机")
+    cfg["configurable"]["_job_target_selection_step"] = True
+    result = job_mgmt_list_targets.invoke({"source": "manual", "cursor": "123"}, config=cfg)
+    assert result["result"] is False and "分页游标" in result["message"]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("请在作业管理和节点管理的 Linux 主机中选择", ["manual", "node_mgmt"]),
+        ("用作业管理脚本在 Linux 上执行", ["manual", "node_mgmt"]),
+        ("用作业管理脚本在节点管理的主机上执行", ["node_mgmt"]),
+        ("不要节点管理目标，只在其他可用主机上执行", ["manual"]),
+    ],
+)
+def test_job_target_selection_uses_target_references_in_the_current_request(monkeypatch, text, expected):
+    from apps.opspilot.services.job_tool_service import list_job_targets
+
+    queried = []
+
+    def query(action, actor, body):
+        queried.append(body["source"])
+        return _empty_target_page()
+
+    monkeypatch.setattr("apps.opspilot.services.job_tool_service._call", query)
+    cfg = _config(text)
+    cfg["configurable"]["_job_target_selection_step"] = True
+    result = list_job_targets(cfg, "manual")
+    assert queried == expected and result["data"]["checked_sources"] == expected
+
+
+def test_job_target_selection_lists_candidates_and_pagination_per_source(monkeypatch):
+    from apps.opspilot.services.job_tool_service import list_job_targets
+
+    def inventory(action, actor, body):
+        source = body["source"]
+        hit = {"source": source, "id": "17", "name": source, "ip": "10.0.0.17"}
+        return {"result": True, "data": {"items": [hit], "next_cursor": source + "-next", "has_more": True}}
+
+    monkeypatch.setattr("apps.opspilot.services.job_tool_service._call", inventory)
+    cfg = _config("在服务器执行磁盘检查")
+    cfg["configurable"]["_job_target_selection_step"] = True
+    data = list_job_targets(cfg, "manual")["data"]
+    assert [(row["source"], row["id"]) for row in data["items"]] == [("manual", "17"), ("node_mgmt", "17")]
+    assert data["pages"] == {source: {"has_more": True, "next_cursor": source + "-next"} for source in ("manual", "node_mgmt")}
+    assert data["has_more"] is True and data.get("next_cursor") is None
+
+
+@pytest.mark.parametrize("unavailable", [None, "manual", "node_mgmt"])
+def test_job_target_selection_empty_inventories_and_failed_lookup_are_distinct(monkeypatch, unavailable):
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_list_targets
+
+    error = {"result": False, "message": "节点清单暂时不可用"}
+    monkeypatch.setattr(
+        "apps.opspilot.services.job_tool_service._call",
+        lambda action, actor, body: error if body["source"] == unavailable else _empty_target_page(),
+    )
+    cfg = _config("执行磁盘检查")
+    cfg["configurable"]["_job_target_selection_step"] = True
+    call = {"type": "tool_call", "id": "targets", "name": job_mgmt_list_targets.name, "args": {"source": "manual"}}
+    reply = job_mgmt_list_targets.invoke(call, config=cfg)
+    result = json.loads(reply.content)
+    if unavailable:
+        assert result["result"] is False and error["message"] in result["message"]
+        assert result["failed_source"] == unavailable and reply.artifact == {"job_target_inventory_failed": unavailable}
+    else:
+        assert reply.artifact == {"job_target_inventory_empty": True, "checked_sources": ["manual", "node_mgmt"]}
+        assert result["data"]["checked_sources"] == ["manual", "node_mgmt"]
+        assert "未找到" in result["message"] and "指定其他主机" in result["message"]
+
+
+def test_list_targets_source_enum_and_job_module_alias_reach_the_same_scoped_inventory():
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_distribute, job_mgmt_list_targets, job_mgmt_run_custom, job_mgmt_run_library
+
+    schema = job_mgmt_list_targets.args_schema.model_json_schema()
+    sources = set(schema["properties"]["source"]["enum"])
+    assert sources == {"manual", "node_mgmt", "作业管理目标", "节点管理目标", "job_mgmt"}
+    for consumer in (job_mgmt_distribute, job_mgmt_run_custom, job_mgmt_run_library):
+        assert set(consumer.tool_call_schema.model_json_schema()["properties"]["target_source"]["enum"]) == sources
+    allowed = _target()
+    Target.objects.create(name="foreign", ip="10.0.0.9", os_type=OSType.LINUX, team=[2])
+    for source in ("job_mgmt", "manual", "作业管理目标"):
+        result = job_mgmt_list_targets.invoke({"source": source}, config=_config("在 Linux 系统上核验任务"))
+        assert result["result"] is True
+        assert [(row["source"], row["id"]) for row in result["data"]["items"]] == [("manual", str(allowed.id))]
+
+
+def test_custom_job_cannot_issue_confirmation_for_an_unknown_target_source():
+    args = {"script_type": "shell", "script_content": "pwd", "target_ids": str(_target().pk)}
+    config = _config("在选定的节点上读取工作目录")
+    invalid = run_custom_script(config, **args, target_source="node_mgmt目标")
+    assert invalid.get("error") == "target_resolution_failed"
+    assert "ask" not in invalid
+    valid = run_custom_script(config, **args, target_source="manual")
+    assert valid.get("ask") is True
+
+
+def test_missing_host_shows_actual_query_and_preserves_source_selection(monkeypatch):
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_search_targets
+
+    monkeypatch.setattr("apps.opspilot.services.job_tool_service._call", lambda *args: {"result": True, "data": {"hits": []}})
+    call = {"name": job_mgmt_search_targets.name, "type": "tool_call", "id": "targets", "args": {"keyword": "batch-14"}}
+    no_source = job_mgmt_search_targets.invoke(call, config=_config("查看主机 batch-14"))
+    card = no_source.artifact["user_input_request"]
+    assert "batch-14" in card["question"] and "输错" not in card["question"]
+    assert card["options"] == ["作业管理目标", "节点管理目标"]
+
+    scoped = job_mgmt_search_targets.invoke(call, config=_config("查看节点管理的主机 batch-14"))
+    assert scoped.artifact is None
+    assert "节点管理目标" in json.loads(scoped.content)["message"]
+
+
 def test_execute_tools_tell_the_model_not_to_pass_an_ip_as_target_ids():
     from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_custom, job_mgmt_run_library
 
@@ -207,6 +443,78 @@ def test_execute_tools_tell_the_model_not_to_pass_an_ip_as_target_ids():
         assert "不要填 ip" in target_ids
         assert "节点主键" in target_ids
         assert "作业管理目标" in schema["properties"]["target_source"]["description"]
+
+
+@pytest.mark.parametrize(
+    ("listing", "payload", "produced"),
+    [
+        (False, {"use": {"source": "node_mgmt", "id": "record-42"}}, True),
+        (False, {"result": False, "message": "没有找到目标"}, False),
+        (True, {"result": True, "data": {"items": [{"id": "record-42"}]}}, True),
+        (True, {"result": True, "data": {"items": []}}, False),
+        (True, {"result": False, "data": {"items": [{"id": "record-42"}]}}, False),
+    ],
+)
+def test_target_lookup_emits_resource_receipt_only_for_returned_records(monkeypatch, listing, payload, produced):
+    from apps.opspilot.metis.llm.tools.job_mgmt import tools
+
+    name = "list" if listing else "search"
+    monkeypatch.setattr(tools, f"{name}_job_targets", lambda *args: payload)
+    lookup = getattr(tools, f"job_mgmt_{name}_targets")
+    args = {"source": "节点管理目标"} if listing else {"keyword": "record"}
+    result = lookup.invoke({"type": "tool_call", "name": lookup.name, "id": "target", "args": args}, config=_config())
+    assert json.loads(result.content) == payload
+    assert result.artifact == ({"produced_resource": True} if produced else None)
+
+
+def test_scoped_target_recovery_queries_its_inventory_and_binds_the_sole_match(monkeypatch):
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_list_targets, job_mgmt_run_custom, job_mgmt_search_targets
+
+    def invoke(tool, args, config):
+        return tool.invoke({"name": tool.name, "type": "tool_call", "id": "recover", "args": args}, config=config)
+
+    def unexpected_nodes(*args):
+        pytest.fail("不应查询另一来源")
+
+    target = _target()
+    second = Target.objects.create(name="second", ip="10.0.0.9", os_type=OSType.LINUX, team=[1])
+    cfg = _config("上一条里曾出现 (node_mgmt:cached)")
+    initial = {"script_content": "pwd", "script_type": "shell", "target_source": "job_mgmt", "target_ids": "missing"}
+    error = invoke(job_mgmt_run_custom, initial, cfg)
+    assert error.artifact == {"resource_lookup_source": "manual"}
+    invalid_script = invoke(job_mgmt_run_custom, {**initial, "script_content": ""}, cfg)
+    assert json.loads(invalid_script.content)["result"] is False and invalid_script.artifact is None
+    cfg["configurable"]["_opspilot_target_lookup_source"] = "manual"
+    monkeypatch.setattr("apps.job_mgmt.services.opspilot_gateway._search_nodes", unexpected_nodes)
+    found = invoke(job_mgmt_search_targets, {"keyword": target.name}, cfg)
+    assert json.loads(found.content)["use"]["id"] == str(target.pk)
+    assert found.artifact == {"produced_resource": True, "resolved_target_id": str(target.pk), "resolved_target_source": "manual"}
+    listing = invoke(job_mgmt_list_targets, {"source": "节点管理目标"}, cfg)
+    assert {row["source"] for row in json.loads(listing.content)["data"]["items"]} == {"manual"}
+    assert set(listing.artifact["user_input_request"]["options"]) == {f"{row.name} {row.ip} (manual:{row.pk})" for row in (target, second)}
+    assert "resolved_target_id" not in listing.artifact
+    cfg["configurable"]["_opspilot_target_lookup_id"] = str(target.pk)
+    for target_override in ({"target_ids": str(second.pk)}, {"target_ids": str(target.pk), "target_source": "node_mgmt"}):
+        refused = invoke(job_mgmt_run_custom, {**initial, **target_override}, cfg)
+        assert json.loads(refused.content)["result"] is False and not refused.artifact
+    valid = invoke(job_mgmt_run_custom, {**initial, "target_ids": ""}, cfg)
+    assert valid.artifact["job_confirmation"]["target_ids"] == str(target.pk)
+    target.team = [2]
+    target.save(update_fields=["team"])
+    second.name = str(target.pk)
+    second.save(update_fields=["name"])
+    changed = invoke(job_mgmt_run_custom, {**initial, "script_content": "pwd -P", "target_ids": ""}, cfg)
+    assert json.loads(changed.content)["error"] == "target_resolution_failed" and not changed.artifact.get("job_confirmation")
+    listing = invoke(job_mgmt_list_targets, {"source": "manual"}, cfg)
+    assert listing.artifact["user_input_request"]["options"] == [f"{second.name} {second.ip} (manual:{second.pk})"]
+    cfg["configurable"]["_opspilot_target_lookup_source"] = "unknown"
+    unknown = invoke(job_mgmt_search_targets, {"keyword": second.name}, cfg)
+    assert json.loads(unknown.content)["result"] is False and unknown.artifact is None
+    monkeypatch.setattr("apps.opspilot.services.job_tool_service._call", lambda *args: {"result": False, "message": "作业平台暂时不可用"})
+    unavailable = invoke(job_mgmt_run_custom, initial, _config("在目标上查看工作目录"))
+    assert json.loads(unavailable.content) == {"result": False, "message": "作业平台暂时不可用"}
+    assert unavailable.artifact is None
+    assert not JobExecution.objects.exists()
 
 
 def test_job_tool_timeout_does_not_ask_for_resubmit():
@@ -262,6 +570,10 @@ def test_pending_library_result_hides_script_and_retry_keeps_one_job():
     payload = json.loads(first)
     assert json.loads(second)["task_id"] == payload["task_id"]
     assert payload["status"] == "仍在执行"
+    queued = JobExecution.objects.get(pk=payload["task_id"])
+    assert payload["created_at"] == queued.created_at.isoformat()
+    assert payload["started_at"] is None
+    assert payload["finished_at"] is None
     assert payload["output_shown"] is False
     assert payload["result_url"] == f"/job/execution/job-record?id={payload['task_id']}"
     assert "echo from-library" not in first
@@ -282,6 +594,255 @@ def test_generated_custom_script_requires_user_confirmation(settings):
     assert JobExecution.objects.get().script_content == "ps -ef"
 
 
+def test_generated_job_title_is_shown_before_confirmation_and_kept_on_submission():
+    target = _target()
+    args = {"script_type": "shell", "script_content": "componentctl status widget", "target_source": "manual", "target_ids": [target.id]}
+    title = "探查 widget 托管状态"
+    session = "named-preflight"
+    proposed = run_custom_script(_config("在测试节点发布 widget 并核验就绪", session), **args, name=title, prepare_followup=True)
+    assert title in proposed["question"]
+    assert proposed["options"] == ["确认执行预检", "取消"]
+    assert not JobExecution.objects.exists()
+
+    accepted = run_custom_script(_reply("确认执行预检", proposed, "confirm", session), **args, name=title, prepare_followup=True)
+    assert JobExecution.objects.get().name == title
+    assert json.loads(accepted)["job_name"] == title
+
+
+@pytest.mark.parametrize("target_reply", [None, "192.0.2.13"])
+def test_unnamed_formal_job_uses_the_original_request_when_resuming_after_a_probe(target_reply):
+    from apps.opspilot.services.job_tool_service import JobFollowupOrigin, job_followup_receipt
+
+    session = "original-task-title"
+    config = _config("确认执行补查", session)
+    config["configurable"]["user_requests"] = ["在Linux系统上进行重启widget服务并自动查看服务运行状态的运维任务。"]
+    if target_reply:
+        config["configurable"]["user_requests"].append(target_reply)
+    args = {
+        "script_type": "shell",
+        "script_content": "componentctl restart widget",
+        "verification_script": "componentctl status widget",
+        "target_source": "manual",
+        "target_ids": str(_target().pk),
+    }
+    origin = job_followup_receipt.set(JobFollowupOrigin(105, "success", 600, True))
+    try:
+        proposed = run_custom_script(config, **args)
+    finally:
+        job_followup_receipt.reset(origin)
+    title = "重启 widget 服务并核验状态"
+    assert f"待确认作业：{title}" in proposed["question"]
+    assert not JobExecution.objects.exists()
+
+    receipt = json.loads(run_custom_script(_reply("确认执行", proposed, "confirm", session), **args))
+    assert receipt["job_name"] == JobExecution.objects.get().name == title
+
+
+def test_read_only_followup_uses_a_supplement_title_and_retains_it_on_confirmation():
+    from apps.opspilot.services.job_tool_service import JobFollowupOrigin, job_followup_receipt
+
+    args = {"script_type": "shell", "script_content": "componentctl status widget", "target_source": "manual", "target_ids": str(_target().id)}
+    session = "named-supplement"
+    context = job_followup_receipt.set(JobFollowupOrigin(60, "success", 600))
+    try:
+        proposed = run_custom_script(_config("确认执行", session), **args, prepare_followup=True)
+    finally:
+        job_followup_receipt.reset(context)
+    assert proposed.get("ask"), proposed
+    assert "执行方式补查" in proposed["question"] and proposed["options"] == ["确认执行补查", "取消"]
+    assert not JobExecution.objects.exists()
+
+    accepted = run_custom_script(_reply("确认执行", proposed, "confirm", session), **args, prepare_followup=True)
+    assert json.loads(accepted)["job_name"] == JobExecution.objects.get().name == "执行方式补查"
+
+
+def test_a_new_display_title_does_not_submit_an_already_running_custom_job_again(mocker):
+    from apps.opspilot.services import job_tool_service
+    from apps.rpc.job_opspilot import ACTION_EXECUTE
+
+    session = "same-operation-different-presentation"
+    _conversation(session)
+    gateway = mocker.spy(job_tool_service, "_call")
+    args = {"script_type": "shell", "script_content": "pwd", "target_source": "manual", "target_ids": [str(_target().pk)]}
+
+    def start(title):
+        proposed = run_custom_script(_config("查看当前目录", session), **args, name=title)
+        return json.loads(run_custom_script(_reply("确认执行", proposed, "confirm", session), **args, name=title))
+
+    first = start("查询工作目录")
+    second = start("读取当前路径")
+
+    assert JobExecution.objects.count() == 1
+    assert sum(call.args[0] == ACTION_EXECUTE for call in gateway.call_args_list) == 1
+    assert first["task_id"] == second["task_id"]
+    assert first["job_name"] == second["job_name"] == JobExecution.objects.get().name == "查询工作目录"
+
+
+@pytest.mark.parametrize(
+    ("operation", "verification", "diagnostics", "expected"),
+    [
+        ("(exit 7)\necho should-not-run", "(exit 8)", "echo details", 7),
+        ("(exit 6)", "", "echo details", 6),
+        ("echo done", "(exit 8) | cat", "echo details", 8),
+        ("echo done", "echo active", "echo details\nexit 9", 0),
+    ],
+)
+def test_generated_shell_uses_confirmed_body_and_preserves_required_status(operation, verification, diagnostics, expected):
+    target = _target()
+    args = {
+        "script_type": "shell",
+        "script_content": operation,
+        "verification_script": verification,
+        "diagnostic_script": diagnostics,
+        "target_source": "manual",
+        "target_ids": [target.id],
+    }
+    proposed = run_custom_script(_config(f"执行以下指定命令并核验：\n{operation}"), **args)
+    assert not JobExecution.objects.exists()
+    confirmed_body = proposed["question"].split("```shell\n", 1)[1].rsplit("\n```", 1)[0]
+    run_custom_script(_reply("确认执行", proposed, "confirm", "sess-job"), **args)
+    assert JobExecution.objects.get().script_content == confirmed_body
+    process = subprocess.run(["bash", "-c", confirmed_body], capture_output=True, text=True, timeout=5, check=False)
+    assert process.returncode == expected
+    assert "[主操作退出码]" in process.stdout
+    assert ("[必需核验退出码]" in process.stdout) == bool(verification)
+    assert "details" in process.stdout
+    assert "should-not-run" not in process.stdout
+
+
+def test_shell_preflight_shows_bounded_process_ancestry_before_the_requested_probe(tmp_path):
+    target = _target()
+    fake_ps = tmp_path / "ps"
+    fake_ps.write_text('#!/bin/sh\nprintf \'%s\\n\' "$*"\ni=1\nwhile [ "$i" -lt 90 ]; do echo "pid-$i manager"; i=$((i+1)); done\n')
+    fake_ps.chmod(0o700)
+    args = {"script_type": "shell", "script_content": "#!/bin/sh\necho probe-output\nexit 7", "target_source": "manual", "target_ids": [target.id]}
+    proposed = run_custom_script(_config("先识别运行环境"), **args, prepare_followup=True, include_process_tree=True)
+    body = proposed["question"].split("```shell\n", 1)[1].rsplit("\n```", 1)[0]
+    assert body.startswith("#!/bin/sh\n") and not JobExecution.objects.exists()
+    run_custom_script(_reply("确认执行", proposed, "confirm", "sess-job"), **args, prepare_followup=True, include_process_tree=True)
+    assert JobExecution.objects.get().script_content == body
+    environment = {"PATH": f"{tmp_path}:/usr/bin:/bin"}
+    process = subprocess.run(["/bin/sh", "-c", body], env=environment, capture_output=True, text=True, timeout=5, check=False)
+    assert "-e -o pid,ppid,comm" in process.stdout
+    assert "pid-1 manager" in process.stdout and "pid-89 manager" not in process.stdout
+    assert process.stdout.endswith("probe-output\n") and process.returncode == 7
+
+
+def test_directory_probe_only_includes_the_requested_command():
+    proposed = run_custom_script(
+        _config("先确认工作目录"), script_type="shell", script_content="pwd", target_source="manual", target_ids=[_target().id], prepare_followup=True
+    )
+    assert proposed["question"].split("```shell\n", 1)[1].rsplit("\n```", 1)[0] == "pwd"
+
+
+@pytest.mark.parametrize(
+    ("operation", "reason"),
+    [
+        ("ps -eo pid,comm | awk '[b]{print $1; exit}'", "awk"),
+        ('P=123\ncat "/proc/$P/environ"', "敏感"),
+    ],
+)
+@pytest.mark.parametrize("legacy_card", [False, True])
+def test_read_only_probe_checks_embedded_commands_and_sensitive_sources_before_confirmation_and_dispatch(operation, reason, legacy_card):
+    args = {"script_type": "shell", "script_content": operation, "target_source": "manual", "target_ids": [_target().id], "prepare_followup": True}
+    config = _config("检查组件管理方式")
+    if legacy_card:
+        with patch("apps.opspilot.services.job_tool_service.validate_read_only_probe", return_value=None):
+            card = run_custom_script(config, **args)
+        config = _reply("确认执行", card, "confirm", "sess-job")
+    result = run_custom_script(config, **args)
+    assert result["result"] is False and result["error"] == "preflight_validation_failed"
+    assert reason in result["message"]
+    assert "job_confirmation_id" not in result and not JobExecution.objects.exists()
+
+
+@pytest.mark.parametrize("operation", ["ps -eo pid,ppid,comm | head -1", 'echo "进程数"; pgrep -c widget'])
+@pytest.mark.parametrize(("options", "expected"), [({}, True), ({"include_process_tree": False}, False)])
+def test_process_probe_can_show_manager_names_even_when_its_output_is_filtered(operation, options, expected):
+    proposed = run_custom_script(
+        _config("确认进程归属"),
+        script_type="shell",
+        script_content=operation,
+        target_source="manual",
+        target_ids=[_target().id],
+        prepare_followup=True,
+        **options,
+    )
+    assert operation in proposed["question"]
+    assert ("ps -e -o pid,ppid,comm" in proposed["question"]) == expected
+
+
+def test_updated_verification_needs_fresh_confirmation():
+    target = _target()
+    args = {
+        "script_type": "shell",
+        "script_content": "echo done",
+        "verification_script": "echo active",
+        "target_source": "manual",
+        "target_ids": [target.id],
+    }
+    proposed = run_custom_script(_config("执行 echo done 并核验"), **args)
+    changed = run_custom_script(_reply("确认执行 echo done 并更新核验", proposed, "confirm", "sess-job"), **{**args, "verification_script": "false"})
+    assert changed["ask"] and changed["job_confirmation_id"] != proposed["job_confirmation_id"]
+    assert not JobExecution.objects.exists()
+
+
+@pytest.mark.parametrize("quote", ["", "Linux", "worker", "deployctl", "status", "ployctl"])
+def test_unverified_generated_operation_requires_a_probe_before_an_execution_card(quote):
+    from apps.opspilot.metis.llm.common.tool_failure import is_non_replanable_tool_failure, is_tool_result_failure
+
+    target = _target()
+    args = {
+        "script_type": "shell",
+        "script_content": "deployctl restart worker",
+        "verification_script": "deployctl status worker",
+        "target_source": "manual",
+        "target_ids": [target.id],
+        "execution_method_quote": quote,
+    }
+    result = run_custom_script(_config("在 Linux 上重启 worker 并核验 status"), **args)
+    assert result["error"] == "preflight_required"
+    assert result["next_arguments"] == {"target_source": "manual", "target_ids": [target.id], "prepare_followup": True}
+    assert not result.get("ask") and not JobExecution.objects.exists()
+    assert is_tool_result_failure(result) and not is_non_replanable_tool_failure(result)
+    assert run_custom_script(_config("在 Linux 上重启 worker"), **args, prepare_followup=True)["error"] == "preflight_required"
+
+
+def test_operator_command_reference_is_literal_and_bound_to_the_action():
+    args = {
+        "script_type": "shell",
+        "script_content": "unitadmin repair worker",
+        "verification_script": "unitadmin inspect worker",
+        "target_source": "manual",
+        "target_ids": [_target().id],
+        "execution_method_quote": "unitadmin",
+    }
+    assert run_custom_script(_config("请用 myunitadmin 检查 worker"), **args).get("error") == "preflight_required"
+    assert run_custom_script(_config("重启unitadmin服务"), **args).get("error") == "preflight_required"
+    for action in ("echo repair\nunitadmin repair worker", "echo repair && unitadmin repair worker"):
+        unrelated = {**args, "script_content": action, "execution_method_quote": "echo"}
+        assert run_custom_script(_config("用 `echo` 输出日志，修复 worker"), **unrelated).get("error") == "preflight_required"
+
+    assert run_custom_script(_config("修复 worker，工具用 `unitadmin`"), **args)["ask"] is True
+    assert run_custom_script(
+        _config("运行 unitadmin repair worker 并核验", session="explicit-command"), **{**args, "execution_method_quote": "unitadmin repair"}
+    )["ask"]
+    assert not JobExecution.objects.exists()
+
+
+def test_non_shell_sections_are_rejected_before_confirmation():
+    result = run_custom_script(
+        _config("执行并核验"),
+        script_type="python",
+        script_content="print(1)",
+        verification_script="true",
+        target_source="manual",
+        target_ids=[_target().id],
+    )
+    assert result["result"] is False and "ask" not in result
+    assert not JobExecution.objects.exists()
+
+
 def test_custom_script_confirmation_cannot_authorize_changed_script_or_target():
     target = _target()
     args = dict(script_type="shell", script_content="ps -ef", target_source="manual", target_ids=[target.id])
@@ -294,7 +855,8 @@ def test_custom_script_confirmation_cannot_authorize_changed_script_or_target():
     assert json.loads(accepted)["status"] == "仍在执行"
     JobExecution.objects.all().delete()
     proposed = run_custom_script(_config("查看进程", session="changed-target"), **args)
-    changed = run_custom_script(_reply("确认执行", proposed, "confirm", "changed-target"), **{**args, "target_ids": [target.id + 1]})
+    other = Target.objects.create(name="second", ip="10.0.0.9", team=[1], os_type=OSType.LINUX)
+    changed = run_custom_script(_reply("确认执行", proposed, "confirm", "changed-target"), **{**args, "target_ids": [other.pk]})
     assert changed["ask"] is True
     assert JobExecution.objects.count() == 0
 
@@ -393,12 +955,13 @@ def test_job_card_repeated_numeric_answer_only_submits_reviewed_target_and_timeo
 def test_custom_script_tool_keeps_confirmation_binding_in_the_private_artifact():
     from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_custom
 
-    args = {"script_type": "shell", "script_content": "echo ok", "target_source": "作业管理目标", "target_ids": "7"}
+    args = {"script_type": "shell", "script_content": "echo ok", "target_source": "作业管理目标", "target_ids": str(_target().pk)}
     output = job_mgmt_run_custom.invoke(
         {"name": job_mgmt_run_custom.name, "id": "job-call", "type": "tool_call", "args": args}, config=_config("提议", session="artifact")
     )
     shown = json.loads(output.content)
     marker = output.artifact["job_confirmation"]
+    assert "user_input_request" not in output.artifact
     assert marker["id"] and marker["id"] not in output.content
     assert marker["question"] == shown["question"] and marker["options"] == ["确认执行", "取消"]
 
@@ -406,7 +969,7 @@ def test_custom_script_tool_keeps_confirmation_binding_in_the_private_artifact()
 def test_job_card_cannot_cross_identity_or_session_and_cannot_replay_while_submitting(monkeypatch):
     from apps.opspilot.services import job_tool_service
 
-    args = dict(script_type="shell", script_content="echo ok", target_source="manual", target_ids=[1])
+    args = dict(script_type="shell", script_content="echo ok", target_source="manual", target_ids=[_target().pk])
     session = "locked-script"
     prompt = run_custom_script(_config("提议", session=session), **args)
     config = _reply("1", prompt, "confirm", session)
@@ -434,7 +997,7 @@ def test_job_danger_card_has_its_own_confirmation_and_requires_its_own_answer(mo
         return '{"status":"成功"}' if body["danger_confirmed"] else {"result": False, "code": "confirm", "rules": ["规则A"]}
 
     monkeypatch.setattr(job_tool_service, "_submit_script", submit)
-    args = dict(script_type="shell", script_content="echo ok", target_source="manual", target_ids=[1])
+    args = dict(script_type="shell", script_content="echo ok", target_source="manual", target_ids=[_target().pk])
     session = "staged-confirm"
     initial = run_custom_script(_config("提议", session), **args)
     warning = run_custom_script(_reply("1", initial, "confirm", session), **args)
@@ -457,7 +1020,7 @@ def test_custom_script_danger_confirmation_is_separate(monkeypatch):
         return {"result": False, "code": "confirm", "rules": ["危险规则"]} if not body["danger_confirmed"] else '{"status":"成功"}'
 
     monkeypatch.setattr(job_tool_service, "_submit_script", submit)
-    args = dict(script_type="shell", script_content="dangerous command", target_source="manual", target_ids=[1], danger_confirmed=True)
+    args = dict(script_type="shell", script_content="dangerous command", target_source="manual", target_ids=[_target().pk], danger_confirmed=True)
     proposed = run_custom_script(_config("执行命令", session="danger-confirm"), **args)
     warning = run_custom_script(_reply("确认执行", proposed, "confirm", "danger-confirm"), **args)
     assert warning["code"] == "confirm"
@@ -468,18 +1031,200 @@ def test_custom_script_danger_confirmation_is_separate(monkeypatch):
 
 
 def test_library_script_requires_the_name_in_the_user_message():
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_library
+
     script = _script()
     target = _target()
-    refused = run_library_script(
-        _config("创建一个快速执行作业"),
-        script_id=script.id,
-        target_source="manual",
-        target_ids=[target.id],
+    args = {"script_id": script.id, "target_source": "manual", "target_ids": str(target.id)}
+    response = job_mgmt_run_library.invoke(
+        {"type": "tool_call", "id": "library", "name": job_mgmt_run_library.name, "args": args},
+        config=_config("创建一个快速执行作业"),
     )
+    refused = json.loads(response.content)
     assert refused["ask"] is True
-    assert refused["options"][0] == "使用脚本 库脚本"
+    assert response.artifact == {"user_input_request": {"question": "是否使用脚本「库脚本」（shell）？", "options": ["使用脚本 库脚本", "不使用这个脚本"]}}
+    assert response.artifact["user_input_request"]["options"] == refused["options"]
     assert "echo from-library" not in json.dumps(refused, ensure_ascii=False)
     assert JobExecution.objects.count() == 0
+
+
+@pytest.mark.parametrize("accept", [True, False], ids=["confirm", "cancel"])
+def test_library_script_card_click_reaches_job_gateway_once(accept, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from apps.opspilot.metis.llm.chain.nested_stream import OWNED_EVENT_QUEUE_KEY
+    from apps.opspilot.metis.llm.chain.node import ToolsNodes
+    from apps.opspilot.metis.llm.middleware.terminal_user_choice import TerminalUserChoiceMiddleware
+    from apps.opspilot.metis.llm.middleware.tool_runtime import ToolVisibilityMiddleware
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_library
+    from apps.opspilot.services.chat_service import _attach_pending_question
+    from apps.opspilot.tests.test_deepagent_engine_service import _FakeGraphBuilder, _request
+    from apps.opspilot.utils.pending_question import deserialize_evidence
+
+    session = "library-card-click"
+    _conversation(session)
+    target = _target()
+    # 负选项本身也包含这个脚本名。
+    script = _script("脚本")
+    config = _config("检查主机进程", session)
+    queue = asyncio.Queue()
+    config["configurable"][OWNED_EVENT_QUEUE_KEY] = queue
+    args = {"script_id": script.id, "target_source": "manual", "target_ids": str(target.id)}
+    tool_call = {"type": "tool_call", "name": job_mgmt_run_library.name, "id": "pick-script", "args": args}
+    asked = job_mgmt_run_library.invoke(tool_call, config=config)
+    state = {"messages": [AIMessage(content="", tool_calls=[tool_call]), asked]}
+    stopped = TerminalUserChoiceMiddleware().before_model(state, SimpleNamespace(config=config))
+    assert stopped["jump_to"] == "end"
+    card = queue.get_nowait()["data"]
+    assert [option["label"] for option in card["options"]] == [f"使用脚本 {script.name}", "不使用这个脚本"]
+    assert not JobExecution.objects.exists()
+
+    selected = card["options"][0 if accept else 1]
+    click = {"skill_session_id": session, "choice_id": card["choice_id"], "choice_option": selected["key"]}
+    chat = {"user_message": "是", "extra_config": {"caller_identity": config["configurable"]["caller_identity"]}}
+    _attach_pending_question(chat, click)
+    assert chat["user_message"] == selected["label"]
+    pending = chat["extra_config"]["pending_question"]
+    history = deserialize_evidence(pending["evidence_messages"]) + [HumanMessage(content=chat["user_message"])]
+    middleware = ToolVisibilityMiddleware(business_tools=[job_mgmt_run_library], active_tools=[job_mgmt_run_library])
+    runtime = {"configurable": {**chat["extra_config"], "graph_request": SimpleNamespace(**chat)}}
+    retry = SimpleNamespace(tool_call={**tool_call, "id": "after-click"}, messages=history, runtime=SimpleNamespace(config=runtime))
+    result = middleware.wrap_tool_call(retry, lambda req: job_mgmt_run_library.invoke(req.tool_call, config=runtime))
+    assert result.status == "success"
+    if accept:
+        assert JobExecution.objects.get().pk == json.loads(result.content)["task_id"]
+    else:
+        assert not JobExecution.objects.exists()
+        assert json.loads(result.content)["status"] == "cancelled"
+
+    replay = {"extra_config": {"caller_identity": config["configurable"]["caller_identity"]}}
+    _attach_pending_question(replay, click)
+    assert replay["extra_config"]["stale_choice"]
+    assert "pending_question" not in replay["extra_config"]
+    nodes = ToolsNodes()
+    nodes.all_tools = [job_mgmt_run_library]
+    monkeypatch.setattr(nodes, "get_llm_client", lambda request: FakeMessagesListChatModel(responses=[]))
+    graph = _FakeGraphBuilder()
+    node = asyncio.run(nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent"))
+    request = _request(user_message=selected["label"], extra_config=replay["extra_config"])
+    rejected = asyncio.run(graph.nodes[node]({"messages": [HumanMessage(content=selected["label"])]}, {"configurable": {"graph_request": request}}))
+    assert "无效" in rejected["messages"][-1].content
+    assert JobExecution.objects.count() == int(accept)
+
+
+@pytest.mark.parametrize("resume", ["selected", "same_name", "other_card"])
+def test_library_card_selects_only_the_offered_id_and_does_not_authorize_danger(resume, settings):
+    from langchain_core.messages import AIMessage
+
+    from apps.job_mgmt.constants import DangerousLevel
+    from apps.job_mgmt.models import DangerousRule
+    from apps.opspilot.utils.pending_question import serialize_evidence
+
+    settings.CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "library-card-danger"}}
+    DangerousRule.objects.create(name="需确认的命令", pattern="from-library", level=DangerousLevel.CONFIRM, is_enabled=True, team=[1])
+    offered = _script("确认执行")
+    other = _script(offered.name)
+    target = _target()
+    source = "job_mgmt_search_targets" if resume == "other_card" else "job_mgmt_run_library"
+    card_call = {"type": "tool_call", "id": "original", "name": source, "args": {"script_id": offered.id}}
+    selected = f"使用脚本 {offered.name}"
+    run = _config(selected)
+    run["configurable"].update(
+        selected_choice=True,
+        choice_option=selected,
+        pending_question={"tool_input_call_id": "original", "evidence_messages": serialize_evidence([AIMessage(content="", tool_calls=[card_call])])},
+    )
+    requested = other if resume == "same_name" else offered
+    args = {"script_id": requested.id, "target_source": "manual", "target_ids": [target.id], "danger_confirmed": True}
+    result = run_library_script(run, **args)
+    assert not JobExecution.objects.exists()
+    if resume == "selected":
+        assert result["code"] == "confirm" and result["rules"] == ["需确认的命令"]
+        accepted = run_library_script(_config("确认执行此脚本"), **args)
+        assert json.loads(accepted)["task_id"] == JobExecution.objects.get().pk
+    else:
+        assert result["ask"] is True
+
+
+@pytest.mark.parametrize(
+    ("reply", "requested_name"),
+    [("不是要运行这个脚本，先给我看参数", "脚本"), ("别用脚本，换成巡检查一下", "巡检")],
+)
+def test_free_text_on_a_library_selection_card_cannot_confirm_a_mentioned_script(reply, requested_name):
+    from langchain_core.messages import AIMessage
+
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_library
+    from apps.opspilot.utils.pending_question import choice_options, serialize_evidence
+
+    offered = _script("脚本")
+    requested = offered if requested_name == offered.name else _script(requested_name)
+    target = _target()
+    args = {"script_id": offered.id, "target_source": "manual", "target_ids": str(target.id)}
+    call = {"type": "tool_call", "id": "choose-library", "name": job_mgmt_run_library.name, "args": args}
+    prompt = job_mgmt_run_library.invoke(call, config=_config("看看有哪些可用作业"))
+    options, _ = choice_options("single_select", prompt.artifact["user_input_request"]["options"])
+    config = _config(reply)
+    config["configurable"]["pending_question"] = {
+        "tool_input_call_id": call["id"],
+        "options": options,
+        "evidence_messages": serialize_evidence([AIMessage(content="", tool_calls=[call]), prompt]),
+    }
+    result = run_library_script(config, **{**args, "script_id": requested.id})
+    assert not JobExecution.objects.exists()
+    assert result["ask"] and result["options"][0] == f"使用脚本 {requested.name}"
+
+
+def test_library_proposal_checks_exact_target_before_issuing_a_choice():
+    from apps.opspilot.metis.llm.common.tool_failure import is_missing_tool_params_failure, is_non_replanable_tool_failure, is_tool_result_failure
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_describe_script, job_mgmt_run_library
+
+    script = _script()
+    target = _target()
+    foreign = Target.objects.create(name="other-team", ip="10.0.0.9", os_type=OSType.LINUX, team=[2])
+    config = _config("在选定主机上运行脚本")
+    args = {"script_id": script.pk, "target_source": "作业管理目标"}
+
+    def propose(target_id):
+        call = {"name": job_mgmt_run_library.name, "id": "proposal", "type": "tool_call", "args": {**args, "target_ids": str(target_id)}}
+        return job_mgmt_run_library.invoke(call, config=config)
+
+    assert job_mgmt_describe_script.invoke({"script_id": script.pk}, config=config)["data"]["name"] == script.name
+    errors = []
+    for target_id in (foreign.pk, foreign.pk + 100):
+        refusal = propose(target_id)
+        payload = json.loads(refusal.content)
+        assert refusal.artifact is None
+        assert payload["error"] == "invalid_target_reference"
+        assert "source" in payload["suggestion"] and "id" in payload["suggestion"]
+        assert is_tool_result_failure(refusal.content)
+        assert not is_non_replanable_tool_failure(refusal.content)
+        assert not is_missing_tool_params_failure(refusal.content)
+        errors.append(payload)
+    assert errors[0] == errors[1]
+    assert json.loads(propose(target.pk).content)["ask"]
+    assert not JobExecution.objects.exists()
+
+
+def test_library_node_proposal_rejects_unresolved_reference_without_searching_by_alias(monkeypatch):
+    from apps.node_mgmt.services.node import NodeService
+
+    looked_up = []
+
+    def authorized_by_id(node_ids, permission):
+        looked_up.extend(node_ids)
+        assert permission["current_team"] == 1
+        return []
+
+    monkeypatch.setattr(NodeService, "get_authorized_execution_targets_by_ids", authorized_by_id)
+    monkeypatch.setattr(NodeService, "get_authorized_execution_targets_by_ips", lambda *args, **kwargs: pytest.fail("提案只能验证目标主键"))
+    result = run_library_script(_config("在该节点上运行"), script_id=_script().pk, target_source="节点管理目标", target_ids="10.0.0.8")
+    assert result["error"] == "invalid_target_reference"
+    assert looked_up == ["10.0.0.8"]
+    assert not JobExecution.objects.exists()
 
 
 def test_historical_script_name_does_not_confirm_library_script():
@@ -547,6 +1292,8 @@ def test_script_output_reaches_the_chat_without_a_saved_conversation(monkeypatch
 
     def finish(task_func, execution):
         execution.status = ExecutionStatus.SUCCESS
+        execution.started_at = execution.created_at + timedelta(milliseconds=200)
+        execution.finished_at = execution.started_at + timedelta(seconds=2)
         execution.success_count = 1
         execution.failed_count = 0
         execution.execution_results = [{"name": "web-1", "ip": "10.0.0.8", "stdout": "STDOUT_SECRET", "stderr": "", "exit_code": 0}]
@@ -554,7 +1301,7 @@ def test_script_output_reaches_the_chat_without_a_saved_conversation(monkeypatch
         return "queued"
 
     monkeypatch.setattr("apps.job_mgmt.services.celery_dispatch.dispatch_celery_task", finish)
-    from apps.opspilot.services.job_tool_service import latest_display_payload
+    from apps.opspilot.services.job_tool_service import latest_display_payload, query_job
 
     target = _target()
     args = dict(script_type="python", script_content="print('opspilot-ok')", target_source="manual", target_ids=str(target.id))
@@ -571,6 +1318,11 @@ def test_script_output_reaches_the_chat_without_a_saved_conversation(monkeypatch
     display = latest_display_payload(payload["task_id"])
     assert display["targets"][0]["stdout"] == "STDOUT_SECRET"
     assert "result_url" not in display
+    execution = JobExecution.objects.get(pk=payload["task_id"])
+    queried = json.loads(query_job(_config("查看作业", session="thread:debug-job"), execution.pk))
+    for field in ("created_at", "started_at", "finished_at"):
+        stored = getattr(execution, field).isoformat()
+        assert queried[field] == payload[field] == display[field] == stored
 
 
 def test_query_existing_job_in_debug_session_without_saved_conversation():
@@ -831,6 +1583,8 @@ def test_failed_file_distribution_stays_a_plain_failure(staged_storage, monkeypa
 
 
 def test_follow_up_finds_the_only_staged_file_without_repeating_its_name(staged_storage):
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_distribute
+
     stage_distribute_file(
         owner_key="alice@domain.com",
         team_id="1",
@@ -838,13 +1592,14 @@ def test_follow_up_finds_the_only_staged_file_without_repeating_its_name(staged_
         filename="1111.txt",
         data=b"file-bytes",
     )
-    result = distribute_staged_files(
-        _config("已上传，分发到节点管理目标 local", session="thread:debug"),
-        target_source="node_mgmt",
-        target_ids=["node-1"],
+    response = job_mgmt_distribute.invoke(
+        {"type": "tool_call", "id": "file-path", "name": job_mgmt_distribute.name, "args": {"target_source": "node_mgmt", "target_ids": "node-1"}},
+        config=_config("已上传，分发到节点管理目标 local", session="thread:debug"),
     )
+    result = json.loads(response.content)
     assert result["ask"] is True
     assert "路径" in result["question"]
+    assert response.artifact == {"user_input_request": {"question": result["question"], "options": []}}
 
 
 def test_uploaded_file_id_wins_when_the_model_invents_one(staged_storage):
@@ -905,6 +1660,29 @@ def _stage(session_key, filename="demo.txt"):
         filename=filename,
         data=b"file-bytes",
     )
+
+
+def test_selecting_a_filename_cannot_authorize_a_dangerous_destination(staged_storage, settings):
+    from apps.job_mgmt.constants import DangerousLevel, MatchType
+    from apps.job_mgmt.models import DangerousPath
+
+    path = "/data/protected"
+    filename = "确认执行覆盖.txt"
+    settings.CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "file-card-danger"}}
+    DangerousPath.objects.create(name="保护目录", pattern=path, match_type=MatchType.EXACT, level=DangerousLevel.CONFIRM, team=[1])
+    staged = _stage("file-card", filename)
+    config = _config(filename, "file-card")
+    config["configurable"].update(
+        selected_choice=True,
+        choice_option=filename,
+        pending_question={"tool_input_call_id": "file-choice"},
+        chat_history=[{"role": "user", "content": path}],
+    )
+    result = distribute_staged_files(
+        config, file_ids=[staged.id], target_source="manual", target_ids=[_target().id], target_path=path, danger_confirmed=True
+    )
+    assert result["code"] == "confirm" and result["rules"] == ["保护目录"]
+    assert not DistributionFile.objects.exists() and not JobExecution.objects.exists()
 
 
 def test_earlier_overwrite_does_not_choose_strategy_for_this_distribute(staged_storage):
@@ -1295,3 +2073,157 @@ def test_list_historical_executions_from_new_session_and_read_selected_output():
     assert history.invoke({}, config={"configurable": {}})["result"] is False
     detail = json.loads(tools["job_mgmt_query"].invoke({"task_id": latest}, config=cfg))
     assert detail["targets"][0]["stdout"] == "巡检输出"
+
+
+@pytest.mark.parametrize("ref_field", ["ip", "name"])
+def test_target_reference_binds_authorized_primary_key_and_is_not_looked_up_again_after_approval(mocker, ref_field):
+    from langchain_core.messages import AIMessage
+
+    from apps.opspilot.metis.llm.middleware.job_confirmation import saved_job_arguments
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_custom
+    from apps.opspilot.services import job_tool_service
+    from apps.opspilot.utils.pending_question import serialize_evidence
+    from apps.rpc.job_opspilot import ACTION_SEARCH_TARGETS
+
+    target = _target()
+    original_ref = str(getattr(target, ref_field))
+    session = f"target-binding-{ref_field}"
+    args = {"script_type": "shell", "script_content": "pwd", "target_source": "作业管理目标", "target_ids": original_ref}
+    call = {"name": job_mgmt_run_custom.name, "id": "original-ip", "type": "tool_call", "args": args}
+    spy = mocker.spy(job_tool_service, "_call")
+    first = job_mgmt_run_custom.invoke(call, config=_config(f"在 {original_ref} 执行 pwd", session))
+    marker = first.artifact["job_confirmation"]
+    assert marker["target_ids"] == str(target.pk)
+    assert f"已选目标：{target.name}（{target.ip}）" in marker["question"]
+    evidence = serialize_evidence([AIMessage(content="", tool_calls=[call]), first])
+    bound = saved_job_arguments({"job_confirmation": marker, "evidence_messages": evidence})
+    assert bound["target_ids"] == str(target.pk)
+    assert args["target_ids"] == original_ref
+    assert not JobExecution.objects.exists()
+    target.ip, target.name = "10.0.0.81", "renamed target"
+    target.save(update_fields=["ip", "name"])
+    other = Target.objects.create(name="web-1", ip="10.0.0.8", os_type=OSType.LINUX, team=[1])
+    assert other.pk != target.pk
+    # 低层调用即使携带模型上次实际提供的原参数，也不能重新按已变更归属的 IP 寻址。
+    run_custom_script(_reply("确认执行", {"job_confirmation_id": marker["id"]}, "confirm", session), **args)
+    row = JobExecution.objects.get()
+    assert str(row.target_list[0]["target_id"]) == str(target.pk)
+    assert sum(call.args[0] == ACTION_SEARCH_TARGETS for call in spy.call_args_list) == 1
+
+
+def test_unavailable_or_duplicate_reference_never_issues_a_custom_script_card():
+    target = _target()
+    common = {"script_type": "shell", "script_content": "pwd", "target_source": "manual"}
+    for ids in ("10.0.0.99", f"{target.pk},{target.ip}", "absent", f"{target.pk},absent", f"{target.name},{target.pk}", "", [target.name, None]):
+        result = run_custom_script(_config(f"查看 {ids}", session="invalid-ip-reference"), **common, target_ids=ids)
+        assert result["error"] == "target_resolution_failed"
+        assert "ask" not in result
+    assert not JobExecution.objects.exists()
+
+
+def test_new_revision_or_followup_cannot_rebind_a_revoked_primary_key_as_another_targets_name():
+    from apps.opspilot.services.job_tool_service import JobFollowupOrigin, job_followup_receipt
+
+    target = _target()
+    session = "revoked-target"
+    args = {"script_type": "shell", "script_content": "pwd", "target_source": "manual", "target_ids": target.name}
+    first = run_custom_script(_config("查看工作目录", session), **args)
+    assert first["job_confirmed_target_ids"] == str(target.pk)
+    target.team = [2]
+    target.save(update_fields=["team"])
+    Target.objects.create(name=str(target.pk), ip="10.0.0.9", team=[1], os_type=OSType.LINUX)
+    revised_args = {**args, "script_content": "pwd -P"}
+    revision = run_custom_script(_reply("修改", first, "unclear", session), **revised_args)
+    assert revision.get("error") == "target_resolution_failed" and "ask" not in revision
+
+    token = job_followup_receipt.set(JobFollowupOrigin(84, "success", None))
+    try:
+        followup = run_custom_script(_config("继续", session), **{**revised_args, "target_ids": str(target.pk)})
+    finally:
+        job_followup_receipt.reset(token)
+    assert followup.get("error") == "target_resolution_failed" and "ask" not in followup
+    assert not JobExecution.objects.exists()
+
+
+@pytest.mark.parametrize("decision", ["confirm", "cancel"])
+def test_legacy_ip_card_keeps_its_original_identity_even_if_address_or_permissions_change(mocker, decision):
+    from django.core.cache import cache
+
+    from apps.opspilot.services import job_tool_service
+
+    address = "192.0.2.34"
+    args = {"target_source": "节点管理目标", "target_ids": address, "script_type": "shell", "script_content": "pwd"}
+    session = f"old-ip-card-{decision}"
+    search = mocker.patch.object(job_tool_service, "_call", return_value={"result": True, "data": {"ids": {address: address}}})
+    saved = mocker.spy(cache, "set")
+    first = run_custom_script(_config(f"在节点 {address} 上执行 pwd", session), **args)
+    cache_key = saved.call_args.args[0]
+    legacy = cache.get(cache_key)
+    del legacy["target_binding"]
+    cache.set(cache_key, legacy, timeout=1800)
+    search.side_effect = AssertionError("旧卡必须按原签名目标回放")
+    submit = mocker.patch.object(job_tool_service, "_submit_script", return_value='{"status":"仍在执行"}')
+    result = run_custom_script(_reply("确认执行" if decision == "confirm" else "取消", first, decision, session), **args)
+    if decision == "cancel":
+        assert result["status"] == "cancelled"
+        submit.assert_not_called()
+    else:
+        assert submit.call_args.args[2]["target_ids"] == address
+    assert search.call_count == 1
+
+
+def test_followup_uses_the_submitted_jobs_timeout_even_when_the_reply_has_no_number():
+    from apps.opspilot.services.job_tool_service import JobFollowupOrigin, job_followup_receipt
+
+    target = _target()
+    scope = {"target_source": "manual", "target_ids": str(target.pk), "script_type": "shell"}
+    config = _config("确认执行", "inherit-confirmed-timeout")
+    token = job_followup_receipt.set(JobFollowupOrigin(50, "success", 60))
+    try:
+        card = run_custom_script(config, **scope, script_content="pwd", prepare_followup=True)
+    finally:
+        job_followup_receipt.reset(token)
+    assert "超时 60 秒" in card["question"]
+    assert not JobExecution.objects.exists()
+    receipt = run_custom_script(_reply("确认执行", card, "confirm", "inherit-confirmed-timeout"), **scope, script_content="pwd", prepare_followup=True)
+    assert JobExecution.objects.get().timeout == 60
+    assert json.loads(receipt)["effective_timeout"] == 60
+
+
+@pytest.mark.parametrize(
+    ("operation", "expected"),
+    [
+        ("echo probe; ps -o pid,ppid,cmd -C worker", True),
+        ('command -v ps && ps -p "$pid" -o "pid,ppid,comm"', True),
+        ('parent="$(ps -o ppid= -p "$pid")"', True),
+        ("echo '; ps -o pid,ppid,cmd'; pwd", False),
+        ('echo "sample; ps -o pid,ppid,cmd"', False),
+        ("echo ok # ; ps -o pid,ppid,cmd", False),
+        ("cat <<'SAMPLE'\nps -o pid,ppid,cmd\nSAMPLE", False),
+        ("echo ok; ps -o comm -C ppid", False),
+    ],
+)
+def test_only_actual_parent_process_queries_add_the_bounded_snapshot(operation, expected):
+    from apps.opspilot.services.job_tool_service import _custom_script_content
+
+    content = _custom_script_content(operation, "", "", "", "shell", True, None)
+    assert ("LC_ALL=C ps -e -o pid,ppid,comm" in content) == expected
+    assert content.endswith(operation)
+
+
+def test_stored_preflight_confirmation_cannot_authorize_an_added_process_snapshot():
+    args = {
+        "script_type": "shell",
+        "script_content": "echo probe; ps -o pid,ppid,comm -C worker",
+        "target_source": "manual",
+        "target_ids": [_target().id],
+        "prepare_followup": True,
+    }
+    session = "upgraded-process-preflight"
+    # 老版本对这段探测的执行正文与显式关闭快照时一致。
+    previous = run_custom_script(_config("核实进程归属", session), **args, include_process_tree=False)
+    updated = run_custom_script(_reply("确认执行", previous, "confirm", session), **args)
+    assert "LC_ALL=C ps -e -o pid,ppid,comm" in updated["question"]
+    assert updated["job_confirmation_id"] != previous["job_confirmation_id"] and not JobExecution.objects.exists()
+    run_custom_script(_reply("确认执行新脚本", updated, "confirm", session), **args)
+    assert JobExecution.objects.get().script_content == updated["question"].split("```shell\n", 1)[1].rsplit("\n```", 1)[0]

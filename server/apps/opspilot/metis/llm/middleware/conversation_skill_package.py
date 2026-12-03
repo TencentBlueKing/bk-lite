@@ -89,7 +89,7 @@ class ConversationSkillPackageMiddleware(AgentMiddleware):
         call = _package_calls(messages[-1])[0]
         configurable = _configurable(runtime)
         config = getattr(runtime, "config", None)
-        _visible, tool_message = publish_conversation_skill_package_choice(
+        visible, tool_message = publish_conversation_skill_package_choice(
             prepared,
             graph_request=configurable.get("graph_request"),
             config=config if isinstance(config, dict) else {"configurable": configurable},
@@ -98,5 +98,5 @@ class ConversationSkillPackageMiddleware(AgentMiddleware):
         )
         return {
             "jump_to": "end",
-            "messages": [tool_message, AIMessage(content=prepared["text"])],
+            "messages": [tool_message, AIMessage(content=visible, response_metadata=tool_message.artifact or {})],
         }

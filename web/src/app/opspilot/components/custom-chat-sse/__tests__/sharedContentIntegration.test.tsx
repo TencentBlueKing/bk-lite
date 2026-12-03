@@ -2,11 +2,13 @@
 import React from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { applyChatContentEvent, replayChatContent } from "@bk-lite/chat-content/events";
-import { ChatMarkdown, renderChatMarkdown, ChatContentProvider, ApprovalCard, UserChoiceCard } from "@bk-lite/chat-content/ui";
+import { applyChatContentEvent, JOB_FOLLOWUP_CHECK_FAILED_EVENT, replayChatContent } from "@bk-lite/chat-content/events";
+import { ChatMarkdown, renderChatMarkdown, ChatContentProvider, ApprovalCard, ContentCards, UserChoiceCard } from "@bk-lite/chat-content/ui";
 import { loadWikiCitation } from '@bk-lite/chat-content/wikiCitation';
 import { processHistoryMessageWithExtras } from "../historyMessageProcessor";
 import { mapPlatformMessages } from "../../../../../../../webchat/packages/webchat-core/src/platform";
+import { AGUIMessageHandler } from "../aguiMessageHandler";
+import type { CustomChatMessage } from "@/app/opspilot/types/global";
 
 afterEach(cleanup);
 it('refreshes citation images through the host without losing text on a signing failure', async () => {
@@ -115,6 +117,44 @@ describe("one content model across live and both history adapters", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].metadata?.repairCommands).toHaveLength(1);
   });
+
+  it("shows each follow-up failure once during the stream and in both histories", () => {
+    const first = { task_id: 42, attempt: 1, stage: "validation", reason: "缺少 **核验**：<b>运行状态</b>" };
+    const second = { task_id: 42, attempt: 2, stage: "reviewing", reason: "核验命令的失败未传递给作业。" };
+    const anotherJob = { task_id: 43, attempt: 1, stage: "drafting", reason: "未收到可用的脚本。" };
+    const failures = [first, second, anotherJob];
+    const failureEvents = [first, { ...first, reason: "重复消息" }, { ...second, attempt: 0 }, second, anotherJob]
+      .map(value => ({ type: "CUSTOM" as const, timestamp: 0, name: JOB_FOLLOWUP_CHECK_FAILED_EVENT, value }));
+    const bot: CustomChatMessage = { id: "bot", role: "bot", content: "" };
+    let live = [bot];
+    const handler = new AGUIMessageHandler(bot, update => { live = update(live); }, new Map());
+
+    handler.handle(failureEvents[0]);
+    expect(live[0].jobFollowupFailures).toEqual([first]);
+    for (const event of failureEvents.slice(1)) handler.handle(event);
+    handler.handle({ type: "RUN_FINISHED", timestamp: 0 });
+    expect(live[0].jobFollowupFailures).toEqual(failures);
+
+    const debugHistory = processHistoryMessageWithExtras(failureEvents, "bot");
+    const platformHistory = mapPlatformMessages([{ role: "assistant", content: failureEvents }]);
+    expect(debugHistory.content).toBe("");
+    expect(debugHistory.jobFollowupFailures).toEqual(failures);
+    expect(platformHistory).toHaveLength(1);
+    expect(platformHistory[0].metadata?.jobFollowupFailures).toEqual(failures);
+
+    const { getAllByRole, getByText, container, rerender } = render(<ContentCards state={debugHistory} />);
+    expect(getAllByRole("listitem").map(row => row.textContent)).toEqual([
+      `作业 #42 · 第 1 次校验失败${first.reason}`,
+      `作业 #42 · 第 2 次审核失败${second.reason}`,
+      `作业 #43 · 第 1 次起草失败${anotherJob.reason}`,
+    ]);
+    expect(getByText(first.reason)).toBeTruthy();
+    expect(container.querySelector("b, strong")).toBeNull();
+
+    rerender(<ChatContentProvider value={{ locale: "en" }}><ContentCards state={debugHistory} /></ChatContentProvider>);
+    expect(getByText("Job #42 · Validation failed on attempt 1")).toBeTruthy();
+    expect(getByText(first.reason)).toBeTruthy();
+  });
 });
 
 it("renders semantic tables and highlighted code, sanitizes unsafe content", () => {
@@ -200,4 +240,28 @@ it("does not permit submitting an expired choice", () => {
     />,
   );
   expect(queryByRole("button", { name: "A" })).toBeNull();
+});
+
+it("shows the script as code and keeps the decision buttons outside the code block", () => {
+  const script = 'printf "%s\\n" "<preview>"';
+  const request = replayChatContent([
+    {
+      type: "CUSTOM",
+      name: "user_choice_request",
+      value: {
+        choice_id: "script-choice",
+        title: `请确认测试目标和超时（600 秒）\n\n\`\`\`shell\n${script}\n\`\`\``,
+        options: ["确认执行", "取消"],
+      },
+    },
+  ]).userChoiceRequests![0];
+  const { container, getByRole, getByText } = render(
+    <UserChoiceCard request={request} token="" />,
+  );
+
+  expect(getByText("请确认测试目标和超时（600 秒）")).toBeTruthy();
+  expect(container.querySelector("pre > code")?.textContent).toBe(`${script}\n`);
+  for (const name of ["确认执行", "取消"]) {
+    expect(getByRole("button", { name }).closest("pre")).toBeNull();
+  }
 });

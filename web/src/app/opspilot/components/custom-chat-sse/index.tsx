@@ -2,7 +2,7 @@ import { findRegenerationMessage } from '@bk-lite/chat-content/regeneration';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Image, Input, message as antMessage, Modal, Popconfirm, Tooltip, Upload} from 'antd';
 import {DeleteOutlined, DownloadOutlined, FullscreenExitOutlined, FullscreenOutlined, LoadingOutlined, PaperClipOutlined, RightOutlined, SendOutlined} from '@ant-design/icons';
-import { ChatContentProvider, renderChatMarkdown, sanitizeChatHtml as sanitizeHtml } from '@bk-lite/chat-content/ui';
+import { ChatContentProvider, JobFollowupFailures, renderChatMarkdown, sanitizeChatHtml as sanitizeHtml } from '@bk-lite/chat-content/ui';
 import '@bk-lite/chat-content/style.css';
 import useApiClient from '@/utils/request';
 import { useWikiApi } from '@/app/opspilot/api/wiki';
@@ -272,6 +272,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
         (target.reportFileDownloads && target.reportFileDownloads.length > 0) ||
         (target.repairCommands && target.repairCommands.length > 0) ||
         (target.plannedExecutionSteps && target.plannedExecutionSteps.length > 0) ||
+        target.jobFollowupFailures?.length ||
         (target.browserStepsHistory && target.browserStepsHistory.steps.length > 0)
       );
       if (hasVisibleContent) {
@@ -582,7 +583,6 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
           mime: item.mime,
           size: item.size,
           status: item.status,
-          previewUrl: item.previewUrl,
         }));
         const reply = choice || (pendingChoice ? { replyToChoiceId: pendingChoice.choice_id } : undefined);
         if (reply) await sendMessage(msg, messages, files, reply);
@@ -1056,6 +1056,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
             isStreaming={Boolean(isStreamingTools)}
           />
         )}
+        <JobFollowupFailures failures={msg.jobFollowupFailures} />
         {browserStepsHistory && browserStepsHistory.steps.length > 0 && (
           <BrowserStepProgress history={browserStepsHistory} />
         )}
@@ -1353,7 +1354,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
               const hasThinking = Boolean(normalizeThinkingText(msg.thinking)) || Boolean(msg.isThinking);
               const hasPlanStatus = isActivePlannedExecutionStatus(msg.plannedExecutionStatus?.phase);
               const hasPlanSteps = Array.isArray(msg.plannedExecutionSteps) && msg.plannedExecutionSteps.length > 0;
-              const isEmptyMessage = !msg.content && !hasBrowserSteps && !hasThinking && !hasPlanStatus && !hasPlanSteps;
+              const isEmptyMessage = !msg.content && !hasBrowserSteps && !hasThinking && !hasPlanStatus && !hasPlanSteps && !msg.jobFollowupFailures?.length;
               const isCurrentBotLoading = loading && currentBotMessageRef.current?.id === msg.id;
 
               if (isUser) {
