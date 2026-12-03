@@ -356,6 +356,21 @@ def _normalize_template_context(context: dict) -> dict:
     return normalized
 
 
+def _is_blank_restart_interval(key, value) -> bool:
+    """探针把 RESTART_INTERVAL 是否存在当成要定时重启。空串会解析成 0，仍会 NewTicker。"""
+    if str(key).split("__", 1)[0] != "RESTART_INTERVAL":
+        return False
+    if value is None:
+        return True
+    return isinstance(value, str) and not value.strip()
+
+
+def drop_blank_restart_interval(env_config: dict) -> dict:
+    if not isinstance(env_config, dict):
+        return env_config
+    return {key: value for key, value in env_config.items() if not _is_blank_restart_interval(key, value)}
+
+
 class Controller:
     def __init__(self, data):
         self.data = data
@@ -679,7 +694,7 @@ class Controller:
 
                 ensure_kafka_sasl_mechanism_defaults(config_info)
 
-            env_config = {k[4:]: v for k, v in config_info.items() if k.startswith("ENV_")}
+            env_config = drop_blank_restart_interval({k[4:]: v for k, v in config_info.items() if k.startswith("ENV_")})
 
             for template in templates:
                 is_child = template["config_type"] == "child"
