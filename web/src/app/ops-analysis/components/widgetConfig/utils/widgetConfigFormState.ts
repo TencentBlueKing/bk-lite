@@ -259,6 +259,13 @@ function buildClearedChartDependentFormFields() {
     valueField: undefined,
     valueFields: [] as string[],
     seriesField: undefined,
+    overlayFields: [] as string[],
+    overlaySeriesField: undefined,
+    overlayRightAxis: false,
+    overlayUnit: undefined,
+    overlayUnitId: undefined,
+    overlayConversionFactor: undefined,
+    overlayDecimalPlaces: undefined,
     multiValueLabelField: undefined,
     multiValueValueField: undefined,
     nodeGraphIdentityMode: 'ip' as const,
@@ -453,7 +460,28 @@ export function applyOpenedValueConfigToFormValues(
   } else if (!valueConfig?.valueField?.trim()) {
     formValues.valueFields = [];
   }
-  formValues.seriesField = valueConfig?.seriesField?.trim() || undefined;
+  const openedSeries = valueConfig?.seriesField?.trim() || '';
+  formValues.seriesField = openedSeries || undefined;
+  const dimensionField = valueConfig?.dimensionField?.trim() || '';
+  const openedOverlay = normalizeLineBarFieldList(valueConfig?.overlayFields)
+    .filter((field) => field !== dimensionField);
+  formValues.overlayFields = openedOverlay;
+  const openedOverlaySeries = valueConfig?.overlaySeriesField?.trim() || '';
+  formValues.overlaySeriesField = openedOverlay.length > 0
+    && openedOverlaySeries
+    && openedOverlaySeries !== dimensionField
+    && !openedOverlay.includes(openedOverlaySeries)
+    ? openedOverlaySeries
+    : undefined;
+  formValues.overlayRightAxis = openedOverlay.length > 0 && valueConfig?.overlayRightAxis === true;
+  formValues.overlayUnit = openedOverlay.length > 0 ? valueConfig?.overlayUnit : undefined;
+  formValues.overlayUnitId = openedOverlay.length > 0 ? valueConfig?.overlayUnitId : undefined;
+  formValues.overlayConversionFactor = openedOverlay.length > 0
+    ? valueConfig?.overlayConversionFactor
+    : undefined;
+  formValues.overlayDecimalPlaces = openedOverlay.length > 0
+    ? valueConfig?.overlayDecimalPlaces
+    : undefined;
   formValues.pieScalarFields = valueConfig?.pieScalarFields?.length
     ? valueConfig.pieScalarFields
     : [];

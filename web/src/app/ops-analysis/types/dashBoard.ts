@@ -168,6 +168,20 @@ export interface ValueConfig {
   valueFields?: string[];
   /** 折线/柱状按该字段取值拆系列。与两个及以上数值字段不能同时使用。 */
   seriesField?: string;
+  /**
+   * 与主图共用分类轴的另一组数值列，画成另一种形状。
+   * 可以和主图数值重复。空数组与缺省相同。
+   */
+  overlayFields?: string[];
+  /** 叠加按该字段取值拆成同一种形状。缺席表示不拆系列。不能等于分类字段。 */
+  overlaySeriesField?: string;
+  /** 叠加系列使用右侧纵轴。只存 true，缺省为与主系列共用左轴。 */
+  overlayRightAxis?: true;
+  /** 右轴打开后，叠加系列自己的单位。右轴关闭时忽略。 */
+  overlayUnit?: string;
+  overlayUnitId?: string;
+  overlayConversionFactor?: number;
+  overlayDecimalPlaces?: number;
   /** 从标量对象取两个及以上字段合成饼图；已有数组饼图不受影响。 */
   pieScalarFields?: Array<{ field: string; label?: string }>;
   multiValueLabelField?: string;
