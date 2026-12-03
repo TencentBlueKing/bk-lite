@@ -27,7 +27,13 @@ from apps.opspilot.services.conversation_skill_package import (
 )
 from apps.opspilot.services.skill_package.runtime import hydrate_skill_packages
 from apps.opspilot.utils import agui_chat
-from apps.opspilot.utils.pending_question import PENDING_QUESTION_PREFIX, PENDING_QUESTION_TTL_SECONDS, peek_pending_question
+from apps.opspilot.utils.pending_question import (
+    PENDING_QUESTION_PREFIX,
+    PENDING_QUESTION_TTL_SECONDS,
+    TERMINAL_CHOICE_METADATA,
+    messages_include_terminal_choice,
+    peek_pending_question,
+)
 
 _LOCMEM = {
     "default": {
@@ -395,7 +401,7 @@ def test_middleware_ends_turn_only_when_draft_is_complete():
             "name": "查磁盘",
             "description": "磁盘快满时使用",
             "triggers": ["磁盘"],
-            "skill_markdown": _BODY,
+            "skill_markdown": "查看磁盘剩余空间。完成标准是看到剩余空间。SECRET_BODY_SENTINEL",
         }
         args.update(fields)
         return {
@@ -422,10 +428,35 @@ def test_middleware_ends_turn_only_when_draft_is_complete():
     assert result["jump_to"] == "end"
     assert "SECRET_BODY_SENTINEL" in result["messages"][1].content
     assert "SECRET_BODY_SENTINEL" not in result["messages"][0].content
-    assert peek_pending_question("thread:thread-1")["skill_package_draft"]["name"] == "查磁盘"
+    pending = peek_pending_question("thread:thread-1")
+    assert pending["skill_package_draft"]["name"] == "查磁盘"
+    assert result["messages"][1].response_metadata[TERMINAL_CHOICE_METADATA] == pending["choice_id"]
+    assert "1." not in result["messages"][1].content
+    assert messages_include_terminal_choice(result["messages"][-1:])
 
     denied_request = _request(skill, "生成技能包", authoring_context(_user(permission={"opspilot": set()}), "skill_test"), thread_id="thread-denied")
     assert middleware.after_model(_state(), _Runtime(_config(denied_request)["configurable"])) is None
+
+
+@pytest.mark.django_db
+def test_direct_skill_package_tool_issues_receipt_only_for_a_complete_draft():
+    from asgiref.sync import async_to_sync
+
+    from apps.opspilot.metis.llm.tools.conversation_skill_package_tool import build_prepare_conversation_skill_package_tool
+
+    tool = build_prepare_conversation_skill_package_tool()
+    request = _request(_skill(), "生成技能包", authoring_context(_user(), "skill_test"))
+    args = {"name": "查磁盘", "description": "磁盘快满时使用", "triggers": ["磁盘"], "skill_markdown": _BODY}
+    call = {"id": "direct-draft", "type": "tool_call", "name": tool.name, "args": args}
+    denied = async_to_sync(tool.ainvoke)({**call, "args": {**args, "name": ""}}, config=_config(request))
+    assert not messages_include_terminal_choice([denied])
+    assert peek_pending_question("thread:thread-1") is None
+
+    issued = async_to_sync(tool.ainvoke)(call, config=_config(request))
+    pending = peek_pending_question("thread:thread-1")
+    assert issued.content == pending["question_text"]
+    assert issued.artifact[TERMINAL_CHOICE_METADATA] == pending["choice_id"]
+    assert messages_include_terminal_choice([issued])
 
 
 def test_confirm_stream_does_not_load_model(monkeypatch):

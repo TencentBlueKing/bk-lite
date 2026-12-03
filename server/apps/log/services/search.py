@@ -6,6 +6,7 @@ from typing import AsyncIterator
 from django.http import StreamingHttpResponse
 
 from apps.core.logger import log_logger as logger
+from apps.core.utils.web_utils import WebUtils
 from apps.log.constants.victoriametrics import VictoriaLogsConstants
 from apps.log.services.log_event_contract import (
     SPECIAL_LOGSQL_FIELDS,
@@ -17,8 +18,23 @@ from apps.log.services.log_event_contract import (
     to_storage_field,
     to_storage_query,
 )
+from apps.log.utils.locale_text import log_text
 from apps.log.utils.log_group import LogGroupQueryBuilder
-from apps.log.utils.query_log import TAIL_IDLE, VictoriaMetricsAPI
+from apps.log.utils.query_log import TAIL_IDLE, LogScanTimeout, LogTimeRangeRejected, VictoriaMetricsAPI
+
+
+def respond_log_scan(request, load):
+    try:
+        return WebUtils.response_success(load())
+    except LogScanTimeout:
+        return _scan_error_response(request, "error.scan_timeout", 504)
+    except LogTimeRangeRejected:
+        return _scan_error_response(request, "error.time_range_rejected", 400)
+
+
+def _scan_error_response(request, key: str, status_code: int):
+    locale = getattr(getattr(request, "user", None), "locale", None)
+    return WebUtils.response_error(error_message=log_text(locale, key), status_code=status_code)
 
 
 class SearchService:

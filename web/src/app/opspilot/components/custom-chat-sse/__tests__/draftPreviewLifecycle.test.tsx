@@ -194,7 +194,7 @@ it('删除图片同步释放登记，卸载不重复注销', async () => {
   expect(revoked).toHaveLength(1);
 });
 
-it.each(['keyboard', 'button'])('通过 %s 发送后释放且附件数据保持不变', async (method) => {
+it.each(['keyboard', 'button'])('通过 %s 发送只传附件元数据，并释放草稿预览', async (method) => {
   const view = mount();
   await upload(view);
   if (method === 'keyboard') {
@@ -203,7 +203,7 @@ it.each(['keyboard', 'button'])('通过 %s 发送后释放且附件数据保持�
     fireEvent.click(view.getByRole('button', { name: '发送消息' }));
   }
   await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce());
-  expect(mocks.sendMessage).toHaveBeenCalledWith('', [], [expect.objectContaining(metadata)]);
+  expect(mocks.sendMessage).toHaveBeenCalledWith('', [], [metadata]);
   expect(active.size).toBe(0);
   view.unmount();
   expect(revoked).toHaveLength(1);

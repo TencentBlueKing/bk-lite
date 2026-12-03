@@ -122,6 +122,10 @@ export function hasNormalGroupSelection(groupIds: React.Key[], treeData: TreeSel
   return groupIds.some((groupId) => groupMap.get(String(groupId))?.isVirtual !== true);
 }
 
+export function clientsForRoleTree<T extends { name?: string | null }>(clients: T[]): T[] {
+  return clients.filter((client) => client.name !== 'ops-console');
+}
+
 /**
  * Process role tree data with organization role highlighting
  * Marks roles that come from organization as disabled

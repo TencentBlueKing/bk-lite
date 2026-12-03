@@ -1,16 +1,19 @@
 """作业管理工具。文件不作为工具构造参数。"""
 
 import json
-from typing import Annotated
+from typing import Annotated, Literal
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
-from pydantic import Field
+from pydantic import Field, model_validator
 
+from apps.opspilot.metis.llm.common.tool_input import register_input_replay, user_input_artifact
 from apps.opspilot.services.job_tool_service import (
+    TARGET_SOURCE_ALIASES,
     JobToolError,
     describe_job_script,
     distribute_staged_files,
+    is_library_selection_request,
     list_job_executions,
     list_job_scripts,
     list_job_targets,
@@ -24,14 +27,15 @@ from apps.opspilot.services.job_tool_service import (
 
 JOB_MGMT_PROMPT = """
 作业管理只使用当前提问人和当前组织，不能改组织、用户或执行人。没有调用身份就停止，不要提交作业。
-脚本库按脚本编号执行，不要索要或复述脚本正文。即使用户没点名、脚本库只有一个，也要用 request_user_choice 确认脚本名称和类型。脚本名称必须出现在当前这句用户原话里，或当前这句选择了「使用脚本 名称」。更早消息里的同名片段不能当作确认。重名时同样让用户选。
+脚本库按脚本编号执行，不要索要或复述脚本正文。有多个候选时列出脚本名称、类型及编号供用户选择。已定位到一个候选且具备目标和参数时，调用 job_mgmt_run_library。用户未点名的脚本由工具展示名称和类型并等待选择，更早消息里的同名片段不能当作确认。
 选定脚本和目标后先看操作系统。Linux 只能执行 shell 和 python，Windows 只能执行 powershell 和 bat。操作系统未知或不匹配时说明原因，不要提交。
 Playbook 只能用 job_mgmt_list_playbook_scripts 按名称或路径查看可选脚本路径。只使用返回的路径，不要索要或复述文件内容。
 列出路径只用于查看，不表示这些工具能执行 Playbook，也不会提交作业。job_mgmt_run_library 和 job_mgmt_run_custom 只执行作业脚本（脚本库脚本和自定义脚本），不能执行 Playbook。
 每个参数单独问使用默认值还是自己填写。必填且没有默认值的必须填写。加密默认值保持 ******。枚举只能选已有选项。
 自定义脚本只接受 shell、python、powershell、bat。可以根据用户意图生成脚本。选定目标后调用 job_mgmt_run_custom 提交脚本供确认。系统展示完整脚本和目标，接收用户对当前卡片的点击或回复。脚本或目标变更时重新提交供确认。
-目标先按名称或 IP 查询。用户已经说了节点管理或作业管理目标时，只在这个来源里找，不要把另一个来源放进选项。
-唯一命中直接用。多个命中只在这些结果里用 request_user_choice。用户还没说来源且一台都没有时，再让用户选来源。
+用户明确指出执行主机的名称或 IP 时，用 job_mgmt_search_targets 查该主机。仅描述要执行的操作或操作系统时，用 job_mgmt_list_targets 分页列出可用主机。限定系统时传 os_type。
+明确来源时只列指定来源。为后续作业选主机且未限定来源时，一次调用返回各来源首页。合并结果的 pages 按 source 提供下一页游标；翻页时沿用对应 source 和系统条件。
+唯一命中直接用。多个命中时由查询工具展示候选。用户还没说来源且一台都没有时，由工具询问来源。
 用户消息里已经有 (node_mgmt:编号) 或 (manual:编号) 时，直接用括号里的编号执行，不要再搜索，不要再问是不是节点管理。
 执行和分发的 target_ids 只填查询结果里的 id：作业管理目标是数字 id，节点管理目标是节点主键。不要填 IP，不要填名称。
 同一未结束作业再次执行时沿用原作业号，不要重新提交。失败、取消或执行超时后，必须等用户说出「确认重跑」才能再提交。
@@ -53,23 +57,38 @@ def _run(func):
     try:
         return func()
     except JobToolError as exc:
-        return {"result": False, "message": exc.message}
+        return exc.as_result()
 
 
-def _run_with_job_artifact(func):
+def _run_with_job_artifact(func, *, include_task_id=False):
     result = _run(func)
+    if isinstance(result, dict) and result.get("error") == "preflight_required":
+        return result, {"preflight_required": True}
     if isinstance(result, dict) and result.get("job_confirmation_id"):
         visible = dict(result)
         marker = {"id": visible.pop("job_confirmation_id"), "question": visible["question"], "options": visible["options"]}
+        if "job_confirmed_target_ids" in visible:
+            marker["target_ids"] = visible.pop("job_confirmed_target_ids")
         return visible, {"job_confirmation": marker}
+    if isinstance(result, dict) and result.get("ask") is True:
+        visible = dict(result)
+        targets = visible.pop("job_target_options", None)
+        artifact = user_input_artifact(visible["question"], visible["options"])
+        if targets:
+            artifact["job_target_options"] = targets
+        return visible, artifact
+    if not include_task_id:
+        return result, None
     payload = json.loads(result) if isinstance(result, str) and result.startswith("{") else result
     artifact = {"task_id": payload["task_id"]} if isinstance(payload, dict) and payload.get("task_id") else None
+    if artifact and (payload.get("execution_status"), payload.get("status")) in {("failed", "失败"), ("success", "成功")}:
+        artifact["execution_status"] = payload["execution_status"]
     return result, artifact
 
 
 _TARGET_SOURCE = Annotated[
-    str,
-    Field(description="只能填「作业管理目标」或「节点管理目标」。对应查询结果的 source：manual 用作业管理目标，node_mgmt 用节点管理目标。"),
+    Literal["manual", "node_mgmt", "作业管理目标", "节点管理目标", "job_mgmt"],
+    Field(description="沿用目标清单条目的 source 原值。作业管理目标为 manual，节点管理目标为 node_mgmt。"),
 ]
 _TARGET_IDS = Annotated[
     str,
@@ -88,7 +107,7 @@ def _loads(raw, default):
         return default
 
 
-@tool(description="列出当前组织的脚本库脚本。只返回编号、名称、类型和参数定义，没有脚本正文。即使只有一个，也要用 request_user_choice 让用户确认名称和类型。")
+@tool(description="列出当前组织的脚本库脚本。只返回编号、名称、类型和参数定义，没有脚本正文。执行时由 job_mgmt_run_library 检查所选脚本并在需要时展示选择卡。")
 def job_mgmt_list_scripts(name: str = "", config: RunnableConfig = None):
     return _run(lambda: list_job_scripts(config, name))
 
@@ -112,23 +131,53 @@ def job_mgmt_describe_script(script_id: int, config: RunnableConfig = None):
 
 
 @tool(
+    response_format="content_and_artifact",
     description=(
-        "按名称或 IP 查询节点管理或作业管理的目标实例，返回来源、目标 ID、名称、IP 和系统。用户指定来源时仅返回该来源。"
+        "仅按用户明确指定的执行主机名或 IP 搜索。只提操作系统或待操作对象时改用目标清单。"
+        "查作业管理目标和节点管理目标，用户限定来源时只返回该来源。"
+        "服务、脚本和文件均可能是要在主机上操作的对象。返回来源、目标 ID、名称、IP 和系统。节点管理还返回 node_type（host/container），运行依赖需在目标上核实。"
         "返回 use 时直接执行，不要再问来源。用户消息里已有 (node_mgmt:编号) 或 (manual:编号) 时，用括号里的编号，不要再搜。"
-        "多个命中才用 request_user_choice。用户还没说来源且零命中时，才让用户选来源。"
-    )
+        "多个命中时工具会展示候选目标。用户还没说来源且零命中时，工具会询问来源。"
+    ),
 )
-def job_mgmt_search_targets(keyword: str, config: RunnableConfig = None):
-    return _run(lambda: search_job_targets(config, keyword))
-
-
-@tool(description="在节点管理或作业管理中分页列出目标实例。每条含 id、name、ip、os。执行时 target_ids 只复制 id。source 填作业管理目标或节点管理目标。下一页把上次返回的 next_cursor 填进参数 cursor。")
-def job_mgmt_list_targets(
-    source: Annotated[str, Field(description="作业管理目标或节点管理目标")],
-    cursor: Annotated[str, Field(description="上一页返回的 next_cursor。第一页留空。参数名是 cursor，不是 next_cursor。")] = "",
+def job_mgmt_search_targets(
+    keyword: Annotated[str, Field(description="用户明确指作执行主机的名称或 IP。未给出主机标识时调用 job_mgmt_list_targets。")],
     config: RunnableConfig = None,
 ):
-    return _run(lambda: list_job_targets(config, source, cursor))
+    result, artifact = _run_with_job_artifact(lambda: search_job_targets(config, keyword))
+    if isinstance(result, dict) and result.get("result") is not False and (result.get("use") or {}).get("id"):
+        artifact = {"produced_resource": True}
+        hit = result["use"]
+        source = (config or {}).get("configurable", {}).get("_opspilot_target_lookup_source")
+        if source in ("manual", "node_mgmt") and hit.get("source") == source:
+            artifact.update(resolved_target_source=source, resolved_target_id=str(hit["id"]))
+    return result, artifact
+
+
+@tool(
+    response_format="content_and_artifact",
+    description=(
+        "未指定执行主机、仅给操作系统或待操作对象时，先列可用主机。用 os_type 限定目标系统。"
+        "用户限定来源时仅列指定来源。为后续作业选择目标且未限定来源时，一次读取两个来源首页，pages 提供各来源的分页信息。每条含 source、id、name、ip、os。"
+        "节点管理还返回 node_type（host/container），运行依赖需在目标上核实。"
+        "各来源按同一系统条件分页，下一页沿用 os_type 和该来源的 next_cursor。仅从匹配项选目标，唯一匹配时用其 id 直接准备作业。"
+    ),
+)
+def job_mgmt_list_targets(
+    source: _TARGET_SOURCE,
+    cursor: Annotated[str, Field(description="上一页返回的 next_cursor。第一页留空。参数名是 cursor，不是 next_cursor。")] = "",
+    os_type: Annotated[Literal["linux", "windows", ""], Field(description="用户限定的目标系统。linux 或 windows；查看全部或多个系统时留空。")] = "",
+    config: RunnableConfig = None,
+):
+    result, artifact = _run_with_job_artifact(lambda: list_job_targets(config, source, cursor, os_type))
+    if artifact:
+        return result, artifact
+    if result.get("failed_source"):
+        return result, {"job_target_inventory_failed": result["failed_source"]}
+    data = result.get("data", {}) if result.get("result") is True else {}
+    if data.get("checked_sources") and data.get("items") == [] and data.get("has_more") is False:
+        return result, {"job_target_inventory_empty": True, "checked_sources": data["checked_sources"]}
+    return result, {"produced_resource": True} if any(item.get("id") for item in data.get("items", [])) else None
 
 
 @tool(
@@ -161,14 +210,17 @@ def job_mgmt_run_library(
             danger_confirmed=danger_confirmed,
             confirmed_rerun=confirmed_rerun,
             name=name,
-        )
+        ),
+        include_task_id=True,
     )
 
 
 @tool(
     response_format="content_and_artifact",
     description=(
-        "按节点管理或作业管理的目标 ID 执行自定义脚本，可检查目标当前状态并返回标准输出。可以根据用户意图生成 shell、python、powershell 或 bat 脚本。"
+        "按目标生成并执行自定义脚本。环境未知时先只读探测，主操作或必需核验失败须以非零退出。"
+        "生成有核验或诊断的 shell 作业时，将操作、必需核验和可选诊断分别填入三个脚本参数。"
+        "平台按顺序在独立的子 shell 中运行各段，各段要能独立执行。用户给定的完整脚本保留原文。"
         "选定目标后调用一次。系统展示完整脚本和目标，接收用户对当前卡片的点击或回复，并按原参数续接。"
         "脚本命中高危规则时，系统展示规则并单独请求确认。"
         "Linux 只能执行 shell 和 python，Windows 只能执行 powershell 和 bat。"
@@ -178,16 +230,65 @@ def job_mgmt_run_library(
 )
 def job_mgmt_run_custom(
     script_type: Annotated[str, Field(description="只能是 shell、python、powershell、bat")],
-    script_content: Annotated[str, Field(description="待执行的完整脚本正文，须先展示给用户确认")],
+    script_content: Annotated[
+        str,
+        Field(
+            description=(
+                "完整脚本或分段 shell 作业的主操作。生成变更脚本时，按每个目标已知的运行环境选择方式。环境未知时在变更前只读探测。"
+                "按已验证的接口读取对象标识或状态，优先读取直接返回所需值或结构化字段的接口。解析文本时用回执样例核对字段位置、类型和值域，再将值用于变更。"
+                "涉及服务管理时，可检查目标进程的父进程和管理接口报告的对象状态，确认接口能响应且能管理该对象。找不到可用方式应说明原因并以非零退出。"
+                "段内有多项必需步骤时，逐项检查退出码并传递失败。单段脚本也须让必需核验失败以非零退出，后续输出或可选诊断不得覆盖失败。"
+            )
+        ),
+    ],
     target_source: _TARGET_SOURCE,
     target_ids: _TARGET_IDS,
     danger_confirmed: Annotated[bool, Field(description="仅在展示高危规则且用户选择「确认高危执行」后设为 true")] = False,
     confirmed_rerun: Annotated[bool, Field(description="只有用户原话包含「确认重跑」或「重新执行」才能为 true")] = False,
-    name: Annotated[str, Field(description="作业名称。用户没起名就留空。")] = "",
+    name: Annotated[str, Field(description="优先用用户指定的名称，否则用用户的语言简述脚本的动作和对象。预检或补查只描述本次查询，名称不写命令正文。")] = "",
     timeout: Annotated[int, Field(description="超时秒数，默认 600。用户没说超时不要改。")] = 600,
+    transition_probe: Annotated[
+        str,
+        Field(description="需要证明对象实例、版本或代次发生变化时，填写只读命令，以稳定对象名从管理接口返回单行非敏感标识。" "平台会在操作前后执行同一读取并比较；不要抄入预检时的临时值。普通状态查询或幂等设置留空。"),
+    ] = "",
+    verification_script: Annotated[
+        str,
+        Field(
+            description="仅用于生成的 shell 作业。核验输出先用一行写清对象和实际状态。独立只读的必需核验应能区分目标已达成和未达成。额外健康检查只能放在可选诊断。"
+            "核验受管进程时从已验证的管理接口读取对象状态和 PID，按这个 PID 定点核对，避免模糊匹配到本次作业进程。未满足或无法核验时以非零退出。"
+        ),
+    ] = "",
+    diagnostic_script: Annotated[
+        str,
+        Field(description="仅用于生成的 shell 作业。独立的只读可选诊断，可在失败后采集线索。先用简短文字说明观测到的异常、能力限制及相关建议；避免只打印长表。其输出和退出码不改变作业结论。"),
+    ] = "",
+    prepare_followup: Annotated[
+        bool,
+        Field(
+            description="当前步骤专用于只读识别后续操作必需的环境时设为 true，脚本只填写 script_content。"
+            "预检优先查询可能管理该对象的接口及它返回的对象状态和标识。一个接口无法响应时，继续查询其他确有线索的候选；不要把命令存在当作能管理对象。"
+            "只读预检使用 Shell。禁止读取进程环境变量、凭据和完整配置。查看进程关系只输出 PID、父 PID 和进程名。"
+            "管理接口已知时只写一条针对该对象的原生只读查询，直接保留它的输出和退出码，无需管道、重定向、回显或兜底。"
+        ),
+    ] = False,
+    execution_method_quote: Annotated[str, Field(description="用户已明确提供执行命令时，逐字引用原话中包含该命令的片段作为运行依据。目标名称、操作系统和任务目的均不足以确定命令。")] = "",
+    include_process_tree: Annotated[bool | None, Field(description="管理接口未知且需要识别进程托管关系时设为 true。省略时，仅对静态进程查询补充有界进程关系。false 关闭补充。")] = None,
     config: RunnableConfig = None,
 ):
-    return _run_with_job_artifact(
+    sections = {}
+    if transition_probe:
+        sections["transition_probe"] = transition_probe
+    if verification_script:
+        sections["verification_script"] = verification_script
+    if diagnostic_script:
+        sections["diagnostic_script"] = diagnostic_script
+    if prepare_followup:
+        sections["prepare_followup"] = True
+    if execution_method_quote:
+        sections["execution_method_quote"] = execution_method_quote
+    if include_process_tree is not None:
+        sections["include_process_tree"] = include_process_tree
+    result, artifact = _run_with_job_artifact(
         lambda: run_custom_script(
             config,
             script_type=script_type,
@@ -198,11 +299,34 @@ def job_mgmt_run_custom(
             confirmed_rerun=confirmed_rerun,
             name=name,
             timeout=timeout,
-        )
+            **sections,
+        ),
+        include_task_id=True,
     )
+    if isinstance(result, dict) and result.get("error") == "target_resolution_failed":
+        source = TARGET_SOURCE_ALIASES.get(target_source, target_source)
+        if source in ("manual", "node_mgmt"):
+            artifact = {"resource_lookup_source": source}
+    return result, artifact
+
+
+class JobScriptInput(job_mgmt_run_custom.args_schema):
+    # 新草稿须明确作业用途；已发出的旧卡仍按原来的普通作业语义回放。
+    prepare_followup: bool = Field(description=("本脚本只读且用于准备原需求中尚未执行的后续操作时必须填 true。" "例如先识别运行环境、管理接口或基线，再起草操作。实际操作和仅需查询的任务填 false。"))
+
+    @model_validator(mode="before")
+    @classmethod
+    def restore_legacy_purpose(cls, values):
+        if isinstance(values, dict) and "prepare_followup" not in values:
+            return {**values, "prepare_followup": False}
+        return values
+
+
+job_mgmt_run_custom.args_schema = JobScriptInput
 
 
 @tool(
+    response_format="content_and_artifact",
     description=(
         "分发当前用户、当前组织、当前会话暂存的文件。"
         "目标路径必须是当前这句里的完整路径，或与某一句用户原话整句相同。不要截成更短的父目录，不要默认覆盖。"
@@ -210,7 +334,7 @@ def job_mgmt_run_custom(
         "问覆盖或跳过不代表已经看到目标上有同名文件。"
         "target_ids 填查询结果的 id，不填 IP。file_ids 为空时按用户提到的文件名匹配。"
         "终态只有成功或失败。作业已提交但还在执行，或提交后查询失败时，返回作业号、仍在执行和 result_url，告诉用户到作业管理查看，不要说成失败。"
-    )
+    ),
 )
 def job_mgmt_distribute(
     target_source: _TARGET_SOURCE,
@@ -222,7 +346,7 @@ def job_mgmt_distribute(
     config: RunnableConfig = None,
 ):
     parsed_ids = [item for item in str(file_ids or "").split(",") if item.strip()]
-    return _run(
+    return _run_with_job_artifact(
         lambda: distribute_staged_files(
             config,
             file_ids=parsed_ids,
@@ -274,16 +398,20 @@ def job_mgmt_list_executions(
     "文件终态只返回成功或失败；文件还在执行时返回作业号和 result_url，让用户到作业管理查看。",
 )
 def job_mgmt_query(task_id: int = 0, config: RunnableConfig = None):
-    return _run_with_job_artifact(lambda: query_job(config, task_id or None))
+    return _run_with_job_artifact(lambda: query_job(config, task_id or None), include_task_id=True)
 
 
-@tool(description="用户同意定时检查后，按间隔查看同一个作业号，默认 60 分钟，最长 24 小时。不会重新执行。用户没说定时检查时先用 request_user_choice 询问。")
+@tool(response_format="content_and_artifact", description="用户同意定时检查后，按间隔查看同一个作业号，默认 60 分钟，最长 24 小时。用户没说定时检查时，工具会询问是否安排检查。")
 def job_mgmt_schedule_watch(task_id: int = 0, interval_minutes: int = 60, config: RunnableConfig = None):
-    return _run(lambda: schedule_job_watch(config, task_id or None, interval_minutes))
+    return _run_with_job_artifact(lambda: schedule_job_watch(config, task_id or None, interval_minutes))
 
 
 for _lookup in (job_mgmt_list_targets, job_mgmt_search_targets):
     _lookup.metadata = {"readOnlyHint": True, "produces_resource": "job_mgmt.target"}
+job_mgmt_list_targets.metadata["empty_result_scope"] = {"source": TARGET_SOURCE_ALIASES, "cursor": {}}
+for _read in (job_mgmt_list_scripts, job_mgmt_describe_script, job_mgmt_list_playbook_scripts):
+    _read.metadata = {"readOnlyHint": True}
 for _action in (job_mgmt_run_library, job_mgmt_run_custom, job_mgmt_distribute):
-    _action.metadata = {"readOnlyHint": False, "consumes_resource": "job_mgmt.target"}
+    _action.metadata = {"readOnlyHint": False, "consumes_resource": "job_mgmt.target", "lookup_before_action": True}
 job_mgmt_schedule_watch.metadata = {"readOnlyHint": False}
+register_input_replay(job_mgmt_run_library, is_library_selection_request)

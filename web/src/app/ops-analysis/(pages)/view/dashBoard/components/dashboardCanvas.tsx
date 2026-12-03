@@ -18,6 +18,10 @@ import type {
 
 import { useFilterTemplateText } from '@/app/ops-analysis/context/filterTemplate';
 import InteractionTitleIcon from '@/app/ops-analysis/components/interactionTitleIcon';
+import {
+  COMPOSED_LINE_BAR_CHART_TYPE,
+  readComposedTitleLinks,
+} from '@/app/ops-analysis/composedLineBar/config';
 import { useTranslation } from '@/utils/i18n';
 import type {
   DashboardLayoutItem,
@@ -63,6 +67,7 @@ import { WidgetHeaderRuntimeSlotProvider } from '@/app/ops-analysis/components/w
 import WidgetWrapper from '@/app/ops-analysis/components/widgetDataRenderer';
 import WidgetCsvHoverButton from '@/app/ops-analysis/components/widgetCsvHoverButton';
 import { notifyWidgetCsvExportNotStarted, useWidgetCsvExportRegistry, useWidgetCsvExportRegistryState, WidgetCsvExportRegistryProvider } from '@/app/ops-analysis/context/widgetCsvExportRegistry';
+import { scrollDashboardWidgetIntoView } from './mergeChartPicker';
 import { buildAnalysisWidgetMenuItems, buildDashboardWidgetMenuKeys, resolveWidgetCsvExportEntry } from '@/app/ops-analysis/utils/widgetCsvMenu';
 import { DashboardRuntimeSchedulerProvider, useDashboardRuntimeScheduler } from '@/app/ops-analysis/context/dashboardRuntimeScheduler';
 import type { DashboardRuntimeScheduler, RuntimeRequestPriority } from '@/app/ops-analysis/utils/dashboardRuntimeScheduler';
@@ -135,6 +140,9 @@ interface DashboardWidgetCardProps {
   onEditWidget: (id: string) => void;
   onCopyWidget?: (id: string) => void;
   onDeleteWidget: (id: string) => void;
+  onOpenMerge?: (initiatorId: string) => void;
+  mergeHighlightId?: string | null;
+  onSplitWidget?: (id: string) => void;
   onTopologyLayoutChange?: DashboardCanvasProps['onTopologyLayoutChange'];
   onWidgetRenderStatus?: DashboardCanvasProps['onWidgetRenderStatus'];
   renderMode?: boolean;
@@ -164,6 +172,9 @@ const DashboardWidgetCard = React.memo(function DashboardWidgetCard({
   onEditWidget,
   onCopyWidget,
   onDeleteWidget,
+  onOpenMerge,
+  mergeHighlightId,
+  onSplitWidget,
   onTopologyLayoutChange,
   onWidgetRenderStatus,
   renderMode = false,
@@ -187,6 +198,7 @@ const DashboardWidgetCard = React.memo(function DashboardWidgetCard({
     chartType,
     sceneWidgetType: item.valueConfig?.sceneWidgetType,
     rawData: exportRawData,
+    valueConfig: item.valueConfig,
   });
   const showHoverExport = !csvExportHidden && resolveWidgetCsvExportEntry({
     surface: 'dashboard',
@@ -209,16 +221,27 @@ const DashboardWidgetCard = React.memo(function DashboardWidgetCard({
     onCopy: () => onCopyWidget?.(item.i),
     onDelete: () => onDeleteWidget(item.i),
     onExportCsv: exportCsv,
+    onMerge: () => onOpenMerge?.(item.i),
+    onSplit: () => onSplitWidget?.(item.i),
   });
+  const highlighted = mergeHighlightId === item.i;
+  const cardRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!highlighted) return;
+    scrollDashboardWidgetIntoView(cardRef.current);
+  }, [highlighted]);
 
   return (
     <WidgetHeaderRuntimeSlotProvider>
       {(runtimeSlotRef) => (
         <div
+          ref={cardRef}
+          data-merge-highlight={highlighted ? 'true' : 'false'}
           className="widget group relative rounded-lg overflow-hidden p-3 flex h-full flex-col"
           style={{
             backgroundColor: chartTheme.panelBg,
-            border: `1px solid ${chartTheme.panelBorderColor}`,
+            border: `1px solid ${highlighted ? 'var(--color-primary)' : chartTheme.panelBorderColor}`,
+            boxShadow: highlighted ? 'inset 0 0 0 3px var(--color-primary)' : undefined,
           }}
         >
           <div className="widget-header flex min-w-0 items-start gap-2">
@@ -245,7 +268,14 @@ const DashboardWidgetCard = React.memo(function DashboardWidgetCard({
                   onClick={exportCsv}
                 />
               )}
-              <InteractionTitleIcon config={item.valueConfig} />
+              {chartType === COMPOSED_LINE_BAR_CHART_TYPE
+                ? readComposedTitleLinks(item.valueConfig).map((link, index) => (
+                  <InteractionTitleIcon
+                    key={`${link.url}:${link.openMode}:${index}`}
+                    config={{ interaction: link }}
+                  />
+                ))
+                : <InteractionTitleIcon config={item.valueConfig} />}
               {menuItems.length > 0 && (
                 <div data-export-hidden="true" className="no-drag shrink-0">
                   <MoreActionsDropdown
@@ -332,6 +362,9 @@ interface DashboardCanvasProps {
   onEditWidget: (id: string) => void;
   onCopyWidget?: (id: string) => void;
   onDeleteWidget: (id: string) => void;
+  onOpenMerge?: (initiatorId: string) => void;
+  mergeHighlightId?: string | null;
+  onSplitWidget?: (id: string) => void;
   onTopologyLayoutChange?: (
     widgetId: string,
     next: NonNullable<
@@ -377,6 +410,9 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
   onEditWidget,
   onCopyWidget,
   onDeleteWidget,
+  onOpenMerge,
+  mergeHighlightId,
+  onSplitWidget,
   onTopologyLayoutChange,
   renderMode = false,
   pdfExportPreparing = false,
@@ -1391,6 +1427,9 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
         onEditWidget={onEditWidget}
         onCopyWidget={onCopyWidget}
         onDeleteWidget={onDeleteWidget}
+        onOpenMerge={onOpenMerge}
+        mergeHighlightId={mergeHighlightId}
+        onSplitWidget={onSplitWidget}
         onTopologyLayoutChange={onTopologyLayoutChange}
         onWidgetRenderStatus={onWidgetRenderStatus}
         renderMode={renderMode}

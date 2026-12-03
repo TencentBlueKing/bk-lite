@@ -12,3 +12,4 @@ export * from './ContentCards';
 export { default as AgentStepProgress } from './AgentStepProgress';
 export { default as BrowserStepProgress } from './BrowserStepProgress';
 export { default as PlannedExecutionStatus, isActivePlannedExecutionStatus } from './PlannedExecutionStatus';
+export { default as JobFollowupProgress } from './JobFollowupProgress';

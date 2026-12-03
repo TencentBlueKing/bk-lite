@@ -9,6 +9,7 @@ import {
   collectDetectMaxRetries,
   defaultCollectDetectTimeoutSeconds,
   getCollectDetectOutputBlocks,
+  resolveCollectDetectTimeoutSeconds,
   getCollectDetectResultPresentation,
   HTTP_COLLECT_DETECT_TIMEOUT_SECONDS,
   isEmptyCollectDetectMetrics,
@@ -120,6 +121,77 @@ describe('collect detect timeout and batch queue', () => {
     expect(order).toEqual([1, 2, 3]);
     expect(maxInflight).toBe(1);
     expect(sleeps).toBe(2);
+  });
+});
+
+describe('collect detect reuses form timeout', () => {
+  it('adds the startup margin to numeric and duration timeouts and keeps the 15/600 bounds', () => {
+    expect(resolveCollectDetectTimeoutSeconds('ping', { timeout: 60 })).toBe(70);
+    expect(resolveCollectDetectTimeoutSeconds('cpu', { timeout: 10 })).toBe(20);
+    expect(resolveCollectDetectTimeoutSeconds('ping', { timeout: '10' })).toBe(20);
+    expect(resolveCollectDetectTimeoutSeconds('ping', { timeout: '60s' })).toBe(70);
+    expect(resolveCollectDetectTimeoutSeconds('ping', { timeout: ' 60S ' })).toBe(70);
+    expect(resolveCollectDetectTimeoutSeconds('snmp', { timeout: '2m' })).toBe(130);
+    expect(resolveCollectDetectTimeoutSeconds('snmp', { timeout: '2M' })).toBe(130);
+    expect(resolveCollectDetectTimeoutSeconds('ping', { timeout: 60.5 })).toBe(70);
+    expect(resolveCollectDetectTimeoutSeconds('ping', { timeout: 1 })).toBe(15);
+    expect(resolveCollectDetectTimeoutSeconds('ping', { timeout: '1s' })).toBe(15);
+    expect(resolveCollectDetectTimeoutSeconds('ping', { timeout: 1000 })).toBe(600);
+    expect(resolveCollectDetectTimeoutSeconds('ping', { timeout: '20m' })).toBe(600);
+  });
+
+  it('aligns cloud and http plugins to interval when timeout is missing', () => {
+    expect(resolveCollectDetectTimeoutSeconds('http', { interval: 300 })).toBe(300);
+    expect(resolveCollectDetectTimeoutSeconds(' HTTP ', { interval: '300s' })).toBe(300);
+    expect(resolveCollectDetectTimeoutSeconds('http', { interval: '300S' })).toBe(300);
+    expect(resolveCollectDetectTimeoutSeconds('http', { interval: '5m' })).toBe(300);
+    expect(resolveCollectDetectTimeoutSeconds('http', { interval: 10 })).toBe(15);
+    expect(resolveCollectDetectTimeoutSeconds('http', { interval: 900 })).toBe(600);
+    expect(
+      resolveCollectDetectTimeoutSeconds('http', {
+        timeout: 60,
+        interval: 300
+      })
+    ).toBe(70);
+  });
+
+  it('ignores invalid timeout values and keeps ping off the http interval path', () => {
+    expect(
+      resolveCollectDetectTimeoutSeconds('http', {
+        timeout: 'nope',
+        interval: 300
+      })
+    ).toBe(300);
+    expect(
+      resolveCollectDetectTimeoutSeconds('http', { timeout: 0, interval: 300 })
+    ).toBe(300);
+    expect(
+      resolveCollectDetectTimeoutSeconds('http', { timeout: -1, interval: '300s' })
+    ).toBe(300);
+    expect(
+      resolveCollectDetectTimeoutSeconds('http', { timeout: '', interval: 300 })
+    ).toBe(300);
+    expect(
+      resolveCollectDetectTimeoutSeconds('http', { timeout: true, interval: 300 })
+    ).toBe(300);
+    expect(resolveCollectDetectTimeoutSeconds('http', { host: '10.0.0.1' })).toBe(120);
+    expect(resolveCollectDetectTimeoutSeconds('http', null)).toBe(120);
+    expect(resolveCollectDetectTimeoutSeconds('ping', { interval: 300 })).toBe(60);
+    expect(resolveCollectDetectTimeoutSeconds('cpu', { timeout: 'abc' })).toBe(60);
+    expect(resolveCollectDetectTimeoutSeconds('ping')).toBe(60);
+  });
+
+  it('sizes polling from the derived timeout so a 300s cloud probe is not cut off at 120s', () => {
+    const cloudTimeout = resolveCollectDetectTimeoutSeconds('http', { interval: 300 });
+    const cloudRetries = collectDetectMaxRetries(cloudTimeout);
+    expect(cloudTimeout).toBe(300);
+    expect(cloudRetries * 2).toBeGreaterThan(300 + COLLECT_DETECT_POLL_MARGIN_SECONDS);
+    expect(cloudRetries).toBeGreaterThan(collectDetectMaxRetries(HTTP_COLLECT_DETECT_TIMEOUT_SECONDS));
+
+    const pingTimeout = resolveCollectDetectTimeoutSeconds('ping', { interval: 300 });
+    expect(pingTimeout).toBe(60);
+    expect(collectDetectMaxRetries(pingTimeout)).toBe(collectDetectMaxRetries(60));
+    expect(collectDetectMaxRetries(pingTimeout) * 2).toBeLessThan(300);
   });
 });
 

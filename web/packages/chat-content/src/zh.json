@@ -83,5 +83,12 @@
   "configSeverity.warning": "警告",
   "configSeverity.info": "提示",
   "configSeverity.unknown": "未识别",
-  "chat.plannedStep.unnamed": "步骤 {index}"
+  "chat.plannedStep.unnamed": "步骤 {index}",
+  "chat.followup.drafting": "正在根据作业 #{id} 的结果起草后续脚本",
+  "chat.followup.reviewing": "正在审核作业 #{id} 的后续脚本",
+  "chat.followup.revising": "正在修订作业 #{id} 的后续脚本",
+  "chat.followup.elapsed": "已用时 {seconds} 秒",
+  "chat.followup.failure.drafting": "作业 #{id} · 第 {attempt} 次起草失败",
+  "chat.followup.failure.validation": "作业 #{id} · 第 {attempt} 次校验失败",
+  "chat.followup.failure.reviewing": "作业 #{id} · 第 {attempt} 次审核失败"
 }

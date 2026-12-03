@@ -170,11 +170,31 @@ def dispatch_pending_job_completion_outbox():
                 "converge_terminal",
                 type(error).__name__,
             )
+    windows_ansible_scheduled = 0
+    try:
+        from apps.job_mgmt.services.windows_ansible_file_distribution import WindowsAnsibleFileDistributionService
+
+        windows_ansible_scheduled = WindowsAnsibleFileDistributionService.compensate_due()
+    except Exception as error:
+        logger.exception(
+            "windows ansible file distribution compensation failed: failed_stage=%s, error_type=%s",
+            "compensate_due",
+            type(error).__name__,
+        )
     return {
         "scheduled": len(record_ids),
         "cancel_scheduled": len(due_execution_ids),
         "timeout_converged": timeout_converged,
+        "windows_ansible_scheduled": windows_ansible_scheduled,
     }
+
+
+@shared_task(max_retries=0, queue=JOB_CELERY_QUEUE)
+def advance_windows_ansible_file_distribution(dispatch_id: int):
+    """推进一条 Windows Ansible 文件分发：一次提交或一次查询后立即返回。"""
+    from apps.job_mgmt.services.windows_ansible_file_distribution import WindowsAnsibleFileDistributionService
+
+    WindowsAnsibleFileDistributionService.advance(dispatch_id)
 
 
 @shared_task(max_retries=0, queue=JOB_CELERY_QUEUE)

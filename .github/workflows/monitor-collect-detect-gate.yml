@@ -1,7 +1,8 @@
 name: Monitor Collect Detect Gate
 
-# 社区监控插件采集探测契约。只跑标准库脚本和本目录单测，
-# 不安装 Django / PyYAML，也不改动其他模块的 workflow。
+# 社区监控插件采集探测契约，以及非豁免插件 UI.json 的 table_columns。
+# 只跑标准库脚本和本目录单测，不安装 Django / PyYAML，也不改动其他模块的 workflow。
+# plugins/** 变更（含 UI.json）与门禁脚本、单测变更都会触发本工作流。
 permissions:
   contents: read
 

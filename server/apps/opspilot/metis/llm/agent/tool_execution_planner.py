@@ -37,7 +37,7 @@ from apps.opspilot.metis.llm.common.tool_failure import (  # noqa: F401
 )
 from apps.opspilot.services.conversation_skill_package import PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL, user_requested_skill_package
 from apps.opspilot.services.ppt_master_runtime import packages_include_ppt_master
-from apps.opspilot.utils.pending_question import KIND_USER_CHOICE, is_answer_after_choice_prompt
+from apps.opspilot.utils.pending_question import KIND_USER_CHOICE
 
 
 class ToolExecutionStep(BaseModel):
@@ -821,14 +821,7 @@ def compact_planned_execution_messages(
             if new_content is content or new_content == content:
                 compacted.append(message)
                 continue
-            compacted.append(
-                ToolMessage(
-                    content=new_content,
-                    tool_call_id=getattr(message, "tool_call_id", "") or "",
-                    name=getattr(message, "name", None),
-                    status=getattr(message, "status", None),
-                )
-            )
+            compacted.append(message.model_copy(update={"content": new_content}))
             continue
 
         if isinstance(message, AIMessage):
@@ -836,13 +829,7 @@ def compact_planned_execution_messages(
             tool_calls = getattr(message, "tool_calls", None) or []
             # 仅截断纯文本中间回复；带 tool_calls 的短指令通常不大，避免破坏结构。
             if isinstance(content, str) and not tool_calls and len(content) > max_ai_chars:
-                compacted.append(
-                    AIMessage(
-                        content=_truncate_text(content, max_ai_chars),
-                        tool_calls=[],
-                        additional_kwargs=getattr(message, "additional_kwargs", {}) or {},
-                    )
-                )
+                compacted.append(message.model_copy(update={"content": _truncate_text(content, max_ai_chars)}))
                 continue
 
         compacted.append(message)
@@ -1005,12 +992,6 @@ def ensure_dashboard_prepare_follows_search(
 
 
 _REQUEST_USER_CHOICE = "request_user_choice"
-_MONITOR_INSTANCE_LOOKUP_TOOLS = frozenset(
-    {
-        "monitor_list_objects",
-        "monitor_list_object_instances",
-    }
-)
 _HOST_INVENTORY_QUESTION_RE = re.compile(r"纳管|多少台|主机数量|主机清单|资产清单")
 _DECLARED_MONITOR_OBJECT_TYPE_RE = re.compile(
     r"主机|Host\b|SangforSCPHost|CNwareHost|\bPods?\b|\bNodes?\b|节点|集群|Cluster\b|"
@@ -1101,29 +1082,22 @@ def rewrite_cmdb_search_for_declared_model(
 def drop_type_choice_when_declared(
     plan: ToolExecutionPlan,
     user_message: str,
-    conversation_messages: Sequence[Any] | None = None,
 ) -> ToolExecutionPlan:
-    """已声明监控对象类型，或用户正在回答上一轮提问时，去掉类型询问步。"""
-    answering = is_answer_after_choice_prompt(conversation_messages)
-    if not answering and not user_declared_monitor_object_type(user_message):
+    """用户已声明监控对象类型时，只移除类型列表步骤附带或紧随的提问。"""
+    if not user_declared_monitor_object_type(user_message):
         return plan
-    if not answering:
-        planned = {tool for step in plan.steps for tool in (step.tools or [])}
-        if planned.isdisjoint(_MONITOR_INSTANCE_LOOKUP_TOOLS):
-            return plan
     cleaned: list[ToolExecutionStep] = []
-    changed = False
+    previous_listed_types = False
     for step in plan.steps:
         tools = [name for name in (step.tools or []) if name != _REQUEST_USER_CHOICE]
-        if not tools:
-            changed = True
-            continue
-        if tools != list(step.tools or []):
-            changed = True
-            cleaned.append(step.model_copy(update={"tools": tools}))
+        lists_types = tools == ["monitor_list_objects"]
+        if _REQUEST_USER_CHOICE in step.tools and (lists_types or (previous_listed_types and not tools)):
+            if tools:
+                cleaned.append(step.model_copy(update={"tools": tools}))
         else:
             cleaned.append(step)
-    if not changed:
+        previous_listed_types = lists_types
+    if cleaned == plan.steps:
         return plan
     logger.info("DeepAgent 规划硬校验：已声明对象类型或正在回答提问，去掉类型询问")
     return ToolExecutionPlan(goal=plan.goal, steps=cleaned)
@@ -2160,6 +2134,14 @@ class ToolExecutionPlanner:
         if choosing_source:
             return "\n".join(part for part in (skill_block, catalog) if part) or "(无可用工具与技能包)"
         hints = []
+        if "job_mgmt_run_custom" in available_names:
+            hints.append(
+                "先定位作业目标。从可用的授权资源清单按条件列出候选，用户给出名称或地址时搜索；不要向用户索要平台主键。"
+                "生成依赖目标运行环境的变更作业时，先找执行方式的依据。操作系统、节点形态和工具名称不能证明管理接口可用或负责该对象。"
+                "若用户未给出具体执行方式且没有目标的探测回执，当前步骤只规划同目标只读预检（job_mgmt_run_custom，prepare_followup=true）。"
+                "服务管理器已知时，预检只写一条针对该对象的原生只读查询，直接返回对象和状态，不加管道、回显或兜底命令。"
+                "管理器未知时，指定 include_process_tree=true，利用目标进程及其祖先确定要查的管理器。其他预检只收集所需信息。"
+            )
         if has_monitor:
             hints.append(_monitor_catalog_hint(unattended))
         hints.extend(_mlops_monitor_link_hints(has_monitor, available_names))
@@ -2249,7 +2231,7 @@ class ToolExecutionPlanner:
         plan = colocate_mlops_predict_with_monitor_query(plan, available_names, max_tools_per_step=self._max_tools_per_step)
         plan = rewrite_generic_alert_query_to_alerts_center(plan, available_names, user_message=user_message)
         plan = rewrite_cmdb_search_for_declared_model(plan, available_names, user_message=user_message)
-        plan = drop_type_choice_when_declared(plan, user_message, conversation_messages)
+        plan = drop_type_choice_when_declared(plan, user_message)
         plan = drop_cluster_scan_tools_for_known_pod_diagnose(plan)
         plan = collapse_known_pod_restart_to_evidence_tool(
             plan,

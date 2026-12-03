@@ -6,6 +6,7 @@
 
 from typing import Optional
 
+from apps.core.utils.script_text import normalize_unix_line_endings
 from apps.job_mgmt.constants import ScriptType
 
 
@@ -22,4 +23,4 @@ def normalize_script_line_endings(script_content: Optional[str], script_type: Op
         return script_content or ""
     if script_type in (ScriptType.BAT, ScriptType.POWERSHELL):
         return script_content
-    return script_content.replace("\r\n", "\n").replace("\r", "\n")
+    return normalize_unix_line_endings(script_content)

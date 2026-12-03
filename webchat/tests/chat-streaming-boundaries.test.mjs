@@ -22,7 +22,7 @@ const virtualModules = new Map([
       clearSession() { this.session = null; }
     }
     export class StateMachine { on() { return () => {}; } transition() {} transitionToChatting() {} destroy() {} }
-    export class SSEStreamParser { push() { return []; } }
+    export class SSEStreamParser { push(text) { return [JSON.parse(text.slice(6).trim())]; } }
     export const normalizeWebChatConfig = (config) => config;
     export const isSilentCustomEvent = () => false;
     export const parseLlmContextUsage = () => null;
@@ -53,7 +53,7 @@ const virtualModules = new Map([
       constructor() { globalThis.__chatTest.agui = this; }
       getEventStream() { return { subscribe: (callback) => { this.callback = callback; return { unsubscribe() {} }; } }; }
       emit(event) { this.callback(event); }
-      processSSEData() { return { type: 'ignored' }; }
+      processSSEData(event) { return event.type === 'CUSTOM' ? { type: 'custom-event', event } : { type: 'ignored' }; }
       destroy() {}
     }`,
   ],
@@ -155,6 +155,7 @@ class TestElement {
       top: value,
       height: this.scrollHeight,
       className: String(className),
+      hasMessages: Boolean(find(this, (node) => node.attributes?.['data-message'])),
     });
   }
   get scrollTop() { return this._scrollTop || 0; }
@@ -216,6 +217,19 @@ async function mountChat(props = {}) {
 async function emit(event) {
   await act(async () => globalThis.__chatTest.agui.emit(event));
 }
+
+test('restoring a conversation scrolls the transcript after its messages render', async () => {
+  globalThis.__chatTest.scrollAssignments = [];
+  const { container, root } = await mountChat({
+    initialMessages: [{ id: 'restored', sender: 'bot', type: 'text', content: '待确认的脚本', timestamp: 1 }],
+  });
+  try {
+    assert.ok(find(container, (node) => node.attributes?.['data-message'] === 'restored'));
+    assert.equal(globalThis.__chatTest.scrollAssignments.at(-1)?.hasMessages, true);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
 
 test('mounted Chat wires stop to flush and persist pending text', async () => {
   const { container, root } = await mountChat();
@@ -371,3 +385,75 @@ test('transport EOF without a terminal event keeps partial text and marks interr
     assert.match(text, /连接中断/);
   } finally { await act(async () => root.unmount()); }
 });
+
+
+const sendCustomEvent = async (name, value) => {
+  const frame = 'data: ' + JSON.stringify({ type: 'CUSTOM', name, value }) + '\n\n';
+  await act(async () => globalThis.__chatTest.streamRun.onChunk(new TextEncoder().encode(frame)));
+};
+
+test('a live follow-up keeps failed checks after its current stage clears for confirmation', async () => {
+  const { container, root } = await mountChat({ sseUrl: 'https://example.test/chat' });
+  const hasText = (label) => Boolean(find(container, node => String(node.textContent || node.nodeValue || '').includes(label)));
+  const activity = (stage, stepIndex = 1) =>
+    sendCustomEvent('planned_execution_activity', { step_index: stepIndex, task_id: 18, activity: stage });
+  try {
+    const submit = find(container, node => node.attributes?.['data-test'] === 'submit');
+    await act(async () => Simulate.click(submit));
+    await emit({ type: 'TEXT_MESSAGE_START', role: 'assistant' });
+    await emit({ type: 'TEXT_MESSAGE_CONTENT', delta: '已收到检查结果' });
+    await sendCustomEvent('planned_execution_step', { phase: 'start', step_index: 1, total_steps: 2, objective: '应用检查结果' });
+    await activity('drafting', 2);
+    assert.equal(hasText('起草后续脚本'), false);
+    await activity('drafting');
+    assert.ok(hasText('正在根据作业 #18 的结果起草后续脚本'));
+    assert.ok(hasText('已用时 0 秒'));
+    await act(async () => new Promise(resolve => setTimeout(resolve, 1100)));
+    assert.ok(hasText('已用时 1 秒'));
+    await activity('drafting');
+    assert.ok(hasText('已用时 1 秒'));
+    const firstFailure = { task_id: 18, attempt: 1, stage: 'validation', reason: '缺少服务状态核验。' };
+    const secondFailure = { task_id: 18, attempt: 2, stage: 'reviewing', reason: '核验结果没有影响脚本退出状态。' };
+    const storedFailures = () => globalThis.__chatTest.sessionManager.saved.messages
+      .find(message => message.sender === 'bot')?.metadata?.jobFollowupFailures;
+    await sendCustomEvent('job_followup_check_failed', firstFailure);
+    assert.deepEqual(storedFailures(), [firstFailure]);
+    await activity('reviewing');
+    assert.ok(hasText('正在审核作业 #18 的后续脚本'));
+    assert.equal(hasText('起草后续脚本'), false);
+    await sendCustomEvent('job_followup_check_failed', secondFailure);
+    await sendCustomEvent('job_followup_check_failed', firstFailure);
+    await sendCustomEvent('user_choice_request', { choice_id: 'next', title: '执行后续脚本？', options: ['确认', '取消'] });
+    assert.equal(hasText('正在审核'), false);
+    assert.equal(hasText('已用时'), false);
+    assert.deepEqual(storedFailures(), [firstFailure, secondFailure]);
+  } finally { await act(async () => root.unmount()); }
+});
+
+for (const terminal of ['RUN_FINISHED', 'RUN_ERROR', 'stop', 'end']) {
+  test('live activity clears on ' + terminal, async () => {
+    const { container, root } = await mountChat({ sseUrl: 'https://example.test/chat' });
+
+    const timer = () => find(container, node => node.attributes?.role === 'timer');
+    try {
+      const submit = find(container, node => node.attributes?.['data-test'] === 'submit');
+      await act(async () => Simulate.click(submit));
+      await emit({ type: 'TEXT_MESSAGE_START', role: 'assistant' });
+      const step = { step_index: 1, total_steps: 1, objective: '检查后续脚本' };
+      await sendCustomEvent('planned_execution_step', { ...step, phase: 'start' });
+      const progress = { step_index: 1, task_id: 87, activity: 'revising' };
+      await sendCustomEvent('planned_execution_activity', progress);
+      assert.ok(timer());
+      if (terminal === 'end') {
+        await sendCustomEvent('planned_execution_step', { ...step, phase: 'end' });
+        await sendCustomEvent('planned_execution_activity', progress);
+      } else if (terminal === 'stop') {
+        const stop = find(container, node => node.attributes?.['data-test'] === 'stop');
+        await act(async () => Simulate.click(stop));
+      } else {
+        await emit({ type: terminal, message: '流已结束' });
+      }
+      assert.equal(timer(), null);
+    } finally { await act(async () => root.unmount()); }
+  });
+}

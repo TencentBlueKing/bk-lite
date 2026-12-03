@@ -282,6 +282,28 @@ def test_get_client_auditor_sees_all_apps():
     assert "monitor" in names
 
 
+def test_get_client_restricted_user_includes_ops_console():
+    App.objects.create(name="ops-console", display_name="Console", url="/ops-console/home")
+    App.objects.create(name="cmdb", display_name="CMDB", url="/cmdb")
+    App.objects.create(name="monitor", display_name="Monitor", url="/monitor")
+    role = Role.objects.create(name="guest", app="cmdb", menu_list=[])
+    User.objects.create(
+        username="guest",
+        password="x",
+        display_name="g",
+        email="g@x.com",
+        domain="domain.com",
+        role_list=[role.id],
+        group_list=[],
+    )
+    result = nats_api.get_client(username="guest")
+    names = {row["name"] for row in result["data"]}
+    assert names == {"ops-console", "cmdb"}
+
+    scoped = nats_api.get_client(client_id="cmdb", username="guest")
+    assert {row["name"] for row in scoped["data"]} == {"cmdb"}
+
+
 def test_get_client_detail_found_and_missing():
     App.objects.create(name="dc", display_name="DC", description="d", description_cn="中文", url="/dc")
     ok = nats_api.get_client_detail("dc")
