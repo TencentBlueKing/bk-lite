@@ -364,16 +364,16 @@
       "label": "最大空闲连接",
       "type": "inputNumber",
       "required": false,
-      "default_value": 0,
-      "description": "允许保留的空闲数据库连接数。",
-      "description_en": "Number of idle database connections that may be kept.",
-      "guide_short": "默认 0，表示不保留空闲连接，与采集程序内置默认一致。",
-      "guide_short_en": "The default is 0, which keeps no idle connections, the same as the collector's built-in default.",
+      "default_value": 10,
+      "description": "允许保留的空闲数据库连接数。填 0 表示不保留空闲连接。不传时采集程序使用内置默认 10。",
+      "description_en": "Idle database connections that may be kept. Enter 0 to keep none. When this value is not passed, the collector uses its built-in default of 10.",
+      "guide_short": "填 0 表示不保留空闲连接。不传时采集程序使用内置默认 10。",
+      "guide_short_en": "Enter 0 to keep no idle connections. When this value is not passed, the collector uses its built-in default of 10.",
       "widget_props": {
         "min": 0,
         "precision": 0,
-        "placeholder": "0",
-        "placeholder_en": "0"
+        "placeholder": "10",
+        "placeholder_en": "10"
       },
       "transform_on_create": {
         "flag": "--database.maxIdleConns"
@@ -412,6 +412,7 @@
       "label": "重启间隔",
       "type": "input",
       "required": false,
+      "omit_when_empty": true,
       "description": "留空则不自动重启。",
       "description_en": "Leave empty to skip automatic restart.",
       "guide_short": "采集进程按该间隔自动重启，用于释放长期连接占用的游标。填写带单位的时长，如 24h、12h、30m；单位只能是 h、m 或 s，不能只填数字。留空表示关闭自动重启。",

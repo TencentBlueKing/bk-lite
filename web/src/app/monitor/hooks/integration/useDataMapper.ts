@@ -793,4 +793,34 @@ export class DataMapper {
       current[lastPart] = value;
     }
   }
+
+  /**
+   * 删除嵌套路径上的键。路径不存在时不创建中间对象。
+   */
+  static deleteNestedValue(obj: any, path: string): void {
+    if (!obj || !path) return;
+    const parts = path.split('.');
+    let current = obj;
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (!current) return;
+      const part = parts[i];
+      const arrayMatch = part.match(/^(\w+)\[(\d+)\]$/);
+      if (arrayMatch) {
+        current = current[arrayMatch[1]]?.[parseInt(arrayMatch[2], 10)];
+      } else {
+        current = current[part];
+      }
+    }
+    if (!current) return;
+    const lastPart = parts[parts.length - 1];
+    const arrayMatch = lastPart.match(/^(\w+)\[(\d+)\]$/);
+    if (arrayMatch) {
+      const list = current[arrayMatch[1]];
+      if (Array.isArray(list)) {
+        delete list[parseInt(arrayMatch[2], 10)];
+      }
+      return;
+    }
+    delete current[lastPart];
+  }
 }

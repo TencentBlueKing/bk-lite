@@ -99,7 +99,7 @@ nc -vz db.example.com 1521
 | Collect Data Guard | No | Off by default. Keep it off when Data Guard is not deployed. Grant the matching views before turning it on, to avoid useless queries and extra overhead. |
 | Query Timeout | No | Maximum wait for a single query, in seconds. The default is `5`. |
 | Max Open Connections | No | Maximum number of database connections open at once. The default is `10`. |
-| Max Idle Connections | No | Idle connections that may be kept. The default is `0`, which keeps none. |
+| Max Idle Connections | No | Idle connections that may be kept. Enter 0 to keep none. When this value is not passed, the collector uses its built-in default of 10. New instances default to 10. |
 | Restart Interval | No | Leave it empty to skip automatic restart. Include a unit, such as `24h`, `12h`, or `30m`. Use `h`, `m`, or `s`. Do not enter a number alone. |
 | Node | Yes | Collector node that runs Oracle-Exporter. |
 | Instance Name | Yes | Display name in the platform. |
