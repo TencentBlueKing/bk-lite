@@ -50,7 +50,7 @@ class SkillSandboxMixin:
             if ppt_workspace is not None:
                 discard_ppt_run(graph_request)
             raise
-        return backend, [sandbox.workspace + "/skills/"], str(ppt_workspace) if ppt_workspace else None
+        return backend, ["/skills/"], str(ppt_workspace) if ppt_workspace else None
 
     @staticmethod
     async def _publish_ppt_master_export(graph_request, prior_filenames, config=None, sandbox=None) -> None:

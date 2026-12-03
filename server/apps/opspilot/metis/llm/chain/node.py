@@ -2662,15 +2662,14 @@ class ToolsNodes(
                     if isinstance(message, HumanMessage):
                         planning_question = str(message.content or "").strip()
                         break
-            apply_ppt_continuation_packages(
+            matched_for_ppt = apply_ppt_continuation_packages(
                 getattr(graph_request, "extra_config", None),
                 planning_question,
                 model=getattr(self, "_extra_config", None),
             )
             skill_packages = self._resolve_skill_packages(graph_request)
             has_skill_packages = bool(skill_packages)
-            matched_for_ppt = skill_packages
-            ppt_authoring = turn_uses_ppt(skill_packages)
+            ppt_authoring = turn_uses_ppt(matched_for_ppt)
 
             resumed_messages: list = []
             extra_config = getattr(graph_request, "extra_config", None) or {}

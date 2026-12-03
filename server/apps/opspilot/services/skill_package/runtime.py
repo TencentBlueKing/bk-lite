@@ -374,7 +374,186 @@ def _skill_markdown_from_storage(storage_path: str) -> str:
 
 
 _NAME_TOKEN_RE = re.compile(r"[a-z0-9]{4,}")
-_GENERIC_NAME_TOKENS = frozenset({"skill", "skills", "python", "master", "package", "file", "files", "tool", "tools", "data", "test", "main"})
+_GENERIC_NAME_TOKENS = frozenset(
+    {
+        "skill",
+        "skills",
+        "python",
+        "master",
+        "package",
+        "file",
+        "files",
+        "tool",
+        "tools",
+        "data",
+        "test",
+        "main",
+        "disk",
+        "user",
+        "host",
+        "port",
+        "time",
+        "list",
+        "info",
+        "name",
+        "code",
+        "text",
+        "path",
+        "work",
+        "open",
+        "read",
+        "http",
+        "json",
+        "yaml",
+        "html",
+        "help",
+        "with",
+        "from",
+        "this",
+        "that",
+        "have",
+        "been",
+        "will",
+        "your",
+        "what",
+        "when",
+        "then",
+        "than",
+        "them",
+        "they",
+        "some",
+        "only",
+        "also",
+        "into",
+        "over",
+        "such",
+        "make",
+        "like",
+        "just",
+        "know",
+        "take",
+        "come",
+        "look",
+        "want",
+        "give",
+        "used",
+        "mode",
+        "type",
+        "size",
+        "true",
+        "none",
+        "null",
+        "args",
+        "auto",
+        "base",
+        "body",
+        "call",
+        "case",
+        "copy",
+        "core",
+        "date",
+        "desc",
+        "diff",
+        "docs",
+        "done",
+        "each",
+        "edit",
+        "else",
+        "exec",
+        "exit",
+        "fail",
+        "find",
+        "form",
+        "full",
+        "head",
+        "item",
+        "keep",
+        "last",
+        "line",
+        "link",
+        "load",
+        "logs",
+        "long",
+        "mark",
+        "meta",
+        "next",
+        "node",
+        "note",
+        "page",
+        "part",
+        "pass",
+        "play",
+        "plus",
+        "post",
+        "prev",
+        "real",
+        "role",
+        "root",
+        "rule",
+        "runs",
+        "save",
+        "scan",
+        "send",
+        "show",
+        "side",
+        "spec",
+        "step",
+        "stop",
+        "sync",
+        "tags",
+        "task",
+        "team",
+        "temp",
+        "term",
+        "view",
+        "warn",
+        "week",
+        "year",
+        "zone",
+        "check",
+        "error",
+        "value",
+        "state",
+        "index",
+        "query",
+        "table",
+        "admin",
+        "event",
+        "count",
+        "start",
+        "group",
+        "local",
+        "input",
+        "extra",
+        "other",
+        "using",
+        "first",
+        "every",
+        "while",
+        "empty",
+        "valid",
+        "apply",
+        "reset",
+        "clear",
+        "print",
+        "build",
+        "write",
+    }
+)
+
+
+def _contains_term(message: str, term: str) -> bool:
+    if not term:
+        return False
+    if re.search(r"[a-z0-9]", term):
+        return re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", message) is not None
+    return term in message
+
+
+def _whole_identity_token(token: str, package: dict[str, Any]) -> bool:
+    fields = [package.get("name"), package.get("package_id"), package.get("id")]
+    fields.extend(_as_list(package.get("triggers")))
+    return any(token == str(field or "").strip().casefold() for field in fields)
 
 
 def _match_score(package: dict[str, Any], message: str) -> int:
@@ -389,12 +568,12 @@ def _match_score(package: dict[str, Any], message: str) -> int:
         package.get("id"),
     ]
     for field in searchable_fields:
-        text = str(field or "").casefold()
-        if text and text in message:
+        text = str(field or "").casefold().strip()
+        if _contains_term(message, text):
             score += 2
     for trigger in _as_list(package.get("triggers")):
-        text = str(trigger).casefold()
-        if text and text in message:
+        text = str(trigger).casefold().strip()
+        if _contains_term(message, text):
             score += 5
     for package_aliases, message_aliases in _DOMAIN_MATCH_ALIASES:
         if any(alias in package_text for alias in package_aliases) and any(alias in message for alias in message_aliases):
@@ -407,7 +586,11 @@ def _match_score(package: dict[str, Any], message: str) -> int:
         ]
     ).casefold()
     for token in set(_NAME_TOKEN_RE.findall(identity)):
-        if token in _GENERIC_NAME_TOKENS or token not in message:
+        if token in _GENERIC_NAME_TOKENS:
+            continue
+        if len(token) < 5 and not _whole_identity_token(token, package):
+            continue
+        if not _contains_term(message, token):
             continue
         score += 3
         break

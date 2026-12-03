@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Awaitable, Callable
+from pathlib import PurePosixPath
 from typing import Any, Literal
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
@@ -32,6 +33,48 @@ _DEFAULT_RUN_MODEL_CALL_LIMIT = 10
 _MAX_TOKENS_BUDGET_ENV = "OPSPILOT_DEEPAGENT_MAX_TOKENS_BUDGET"
 _DEFAULT_MAX_TOKENS_BUDGET = 0
 _SOFT_WRAP_UP_HINT = "【预算提示】累计 token 已接近上限，请尽快基于已有证据收尾，" "避免继续大量工具调用；证据不足时只补最关键的一次查询。"
+_UNCOUNTED_SOLO_TOOL = "prepare_conversation_skill_package"
+_SKILL_PREP_BURST = 8
+_SKILL_MD_RE = re.compile(r"^/skills/[^/]+/SKILL\.md$")
+_SKILL_REF_RE = re.compile(r"^/skills/[^/]+/references(?:/.*)?$")
+_SKILL_SCRIPT_RE = re.compile(r"/skills/[^/\s]+/scripts/[^/\s]+\.py")
+_SKILL_PIP_RE = re.compile(r"pip(?:3)?\s+install\b", re.IGNORECASE)
+_SKILL_LS_RE = re.compile(r"(?:^|&&|\|\||;)\s*ls\b")
+
+
+def records_planned_model_calls(tools: Any) -> bool:
+    names = [str(name) for name in (tools or [])]
+    return names != [_UNCOUNTED_SOLO_TOOL]
+
+
+def _tool_call_kind(call: dict) -> str:
+    name = str(call.get("name") or "")
+    args = call.get("args") or {}
+    if name == "read_file":
+        path = str(args.get("file_path") or "").replace("\\", "/")
+        if ".." in PurePosixPath(path).parts:
+            return "other"
+        if _SKILL_MD_RE.match(path) or _SKILL_REF_RE.match(path):
+            return "read"
+        return "other"
+    if name != "execute":
+        return "other"
+    command = str(args.get("command") or "")
+    if _SKILL_SCRIPT_RE.search(command):
+        return "script"
+    if "/skills/" in command and _SKILL_PIP_RE.search(command) and "requirements.txt" in command:
+        return "pip"
+    if "/skills/" in command and _SKILL_LS_RE.search(command):
+        return "ls"
+    return "other"
+
+
+def _latest_tool_call(state: dict) -> dict | None:
+    for message in reversed(state.get("messages") or []):
+        calls = getattr(message, "tool_calls", None) or []
+        if calls:
+            return calls[-1]
+    return None
 
 
 def resolve_planned_execution_run_model_call_limit(graph_request: Any) -> int:
@@ -228,6 +271,18 @@ class PlannedExecutionLimitMiddleware(AgentMiddleware):
         self._accumulator = accumulator
         self._soft_warned = False
         self.enforce_limits = True
+        self._record_model_calls = True
+        self._skill_probe_count = 0
+        self._skill_script_seen = False
+
+    @property
+    def record_model_calls(self) -> bool:
+        return self._record_model_calls
+
+    @record_model_calls.setter
+    def record_model_calls(self, value: bool) -> None:
+        self._record_model_calls = bool(value)
+        self._reset_skill_prep()
 
     @property
     def effective_run_limit(self) -> int:
@@ -272,7 +327,7 @@ class PlannedExecutionLimitMiddleware(AgentMiddleware):
                     )
                 ],
             }
-        if run_count >= self.effective_run_limit:
+        if self.record_model_calls and run_count >= self.effective_run_limit:
             return {
                 "jump_to": "end",
                 "messages": [
@@ -303,8 +358,37 @@ class PlannedExecutionLimitMiddleware(AgentMiddleware):
     async def abefore_model(self, state: PlannedExecutionLimitState, runtime: Any) -> dict[str, Any] | None:
         return self.before_model(state, runtime)
 
+    def _folds_into_skill_prep(self, call: dict) -> bool:
+        kind = _tool_call_kind(call)
+        if kind == "other":
+            return False
+        if kind == "script" and self._skill_script_seen:
+            return False
+        return self._skill_probe_count < _SKILL_PREP_BURST
+
+    def _note_skill_call(self, call: dict) -> None:
+        self._skill_probe_count += 1
+        if _tool_call_kind(call) == "script":
+            self._skill_script_seen = True
+
+    def _reset_skill_prep(self) -> None:
+        self._skill_probe_count = 0
+        self._skill_script_seen = False
+
     def after_model(self, state: PlannedExecutionLimitState, runtime: Any) -> dict[str, Any] | None:
-        return {"run_model_call_count": int(state.get("run_model_call_count", 0) or 0) + 1}
+        if not self.record_model_calls:
+            return None
+        count = int(state.get("run_model_call_count", 0) or 0)
+        call = _latest_tool_call(state)
+        if call is not None and self._folds_into_skill_prep(call):
+            self._note_skill_call(call)
+            if self._skill_probe_count == 1:
+                return {"run_model_call_count": count + 1}
+            return None
+        self._reset_skill_prep()
+        if call is not None and _tool_call_kind(call) != "other":
+            self._note_skill_call(call)
+        return {"run_model_call_count": count + 1}
 
     async def aafter_model(self, state: PlannedExecutionLimitState, runtime: Any) -> dict[str, Any] | None:
         return self.after_model(state, runtime)
