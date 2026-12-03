@@ -15,10 +15,10 @@ class APISecretMiddleware(MiddlewareMixin):
 
     API_PASS_ATTR = "api_pass"
 
-    def _get_loader(self, request=None) -> LanguageLoader:
+    def _get_loader(self, request=None, *, use_user=True) -> LanguageLoader:
         """获取基于用户locale的LanguageLoader"""
-        locale = "en"
-        if request and hasattr(request, "user") and hasattr(request.user, "locale"):
+        locale = getattr(request, "LANGUAGE_CODE", None) or "en"
+        if use_user and request and hasattr(request, "user") and hasattr(request.user, "locale"):
             locale = request.user.locale or "en"
         return LanguageLoader(app="core", default_lang=locale)
 
@@ -40,14 +40,14 @@ class APISecretMiddleware(MiddlewareMixin):
 
         except (OperationalError, InterfaceError):
             logger.exception("API令牌验证期间数据库暂不可用")
-            loader = self._get_loader(request)
+            loader = self._get_loader(request, use_user=False)
             return WebUtils.response_error(
                 error_message=loader.get("error.service_unavailable", "Service temporarily unavailable"),
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         except Exception as e:
             logger.error("API令牌验证异常: %s", str(e))
-            loader = self._get_loader(request)
+            loader = self._get_loader(request, use_user=False)
             return WebUtils.response_error(
                 error_message=loader.get("error.token_validation_failed", "Token validation failed"),
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -86,7 +86,7 @@ class APISecretMiddleware(MiddlewareMixin):
         client_ip, _ = get_client_ip(request)
         logger.warning("API令牌验证失败 - IP: %s, 路径: %s", client_ip or "unknown", request.path)
 
-        loader = self._get_loader(request)
+        loader = self._get_loader(request, use_user=False)
         return WebUtils.response_error(
             error_message=loader.get("error.token_validation_failed", "Token validation failed"), status_code=status.HTTP_403_FORBIDDEN
         )
