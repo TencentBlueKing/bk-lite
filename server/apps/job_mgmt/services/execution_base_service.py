@@ -217,12 +217,11 @@ class ExecutionTaskBaseService(object):
                 return
 
             locked.execution_results = results
-            locked.success_count = sum(1 for result in results if result.get("status") == ExecutionStatus.SUCCESS)
+            locked.success_count = sum(1 for result in results if result.get("status") == ExecutionStatus.SUCCESS and not result.get("skip_only"))
             locked.failed_count = sum(1 for result in results if result.get("status") in (ExecutionStatus.FAILED, ExecutionStatus.TIMEOUT))
             was_cancelled = locked.status in (ExecutionStatus.CANCELLING, ExecutionStatus.CANCELLED)
-            locked.status = (
-                ExecutionStatus.CANCELLED if was_cancelled else (ExecutionStatus.FAILED if locked.failed_count > 0 else ExecutionStatus.SUCCESS)
-            )
+            failed = locked.failed_count > 0 or any(f.get("pull_error") for f in locked.files or [] if isinstance(f, dict))
+            locked.status = ExecutionStatus.CANCELLED if was_cancelled else (ExecutionStatus.FAILED if failed else ExecutionStatus.SUCCESS)
             locked.finished_at = timezone.now()
             locked.converge_deadline_at = None
             locked.save(

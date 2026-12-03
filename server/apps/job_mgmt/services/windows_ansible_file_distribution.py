@@ -15,18 +15,14 @@ from apps.core.logger import job_logger as logger
 from apps.core.logger import safe_exception_info
 from apps.job_mgmt import config as job_config
 from apps.job_mgmt.constants import CredentialSource, ExecutionStatus
-from apps.job_mgmt.models import (
-    JobExecution,
-    WindowsAnsibleDistributionBarrier,
-    WindowsAnsibleFileDispatch,
-    WindowsAnsibleInflightGate,
-)
+from apps.job_mgmt.models import JobExecution, WindowsAnsibleDistributionBarrier, WindowsAnsibleFileDispatch, WindowsAnsibleInflightGate
 from apps.job_mgmt.services.execution_base_service import (
     ExecutionTaskBaseService,
     _dispatch_original_callback_safely,
     _enqueue_async_callback_safely,
     call_target_executor,
 )
+from apps.job_mgmt.services.source_distribution_plan import split_target_files, write_path
 from apps.rpc.ansible import AnsibleExecutor
 from config.components.nats import NATS_NAMESPACE
 
@@ -53,7 +49,9 @@ class WindowsAnsibleFileDistributionService:
     """把 Windows Ansible 文件分发从长轮询改成可恢复的单步推进。"""
 
     @classmethod
-    def ensure_scheduled(cls, execution: JobExecution, async_pairs: list, files: list, target_path: str, overwrite: bool, *, sync_expected: bool) -> None:
+    def ensure_scheduled(
+        cls, execution: JobExecution, async_pairs: list, files: list, target_path: str, overwrite: bool, *, sync_expected: bool
+    ) -> None:
         """为每个 Windows Ansible 目标建立调度行，并在提交后排入一步推进。"""
         now = timezone.now()
         file_snapshot = copy.deepcopy(list(files or []))
@@ -147,6 +145,16 @@ class WindowsAnsibleFileDistributionService:
 
     @classmethod
     def _create_dispatch(cls, execution, info, target, files, target_path, overwrite, now):
+        files, skipped = split_target_files(files, info)
+        if not files and skipped:
+            return {
+                "target_key": _target_key(info),
+                "ip": target.ip,
+                "name": target.name,
+                "status": ExecutionStatus.SUCCESS,
+                "file_results": skipped,
+                "skip_only": True,
+            }
         try:
             if not target.cloud_region_id:
                 raise ValueError(f"目标缺少云区域配置: target_id={target.id}")
@@ -173,6 +181,7 @@ class WindowsAnsibleFileDistributionService:
                 "target_ip": info.get("ip") or getattr(target, "ip", "") or "",
                 "ansible_node_id": node_id,
                 "files": files,
+                "file_results": skipped,
                 "target_path": target_path,
                 "overwrite": bool(overwrite),
                 "timeout_seconds": max(1, int(execution.timeout or 1)),
@@ -567,9 +576,10 @@ class WindowsAnsibleFileDistributionService:
     def _finalize_locked(execution: JobExecution) -> None:
         results = list(execution.execution_results or [])
         execution.execution_results = results
-        execution.success_count = sum(1 for item in results if item.get("status") == ExecutionStatus.SUCCESS)
+        execution.success_count = sum(1 for item in results if item.get("status") == ExecutionStatus.SUCCESS and not item.get("skip_only"))
         execution.failed_count = sum(1 for item in results if item.get("status") in (ExecutionStatus.FAILED, ExecutionStatus.TIMEOUT))
-        execution.status = ExecutionStatus.FAILED if execution.failed_count else ExecutionStatus.SUCCESS
+        pull_failed = any(f.get("pull_error") for f in execution.files or [])
+        execution.status = ExecutionStatus.FAILED if execution.failed_count or pull_failed else ExecutionStatus.SUCCESS
         execution.finished_at = timezone.now()
         execution.converge_deadline_at = None
         execution.save(
@@ -603,7 +613,10 @@ class WindowsAnsibleFileDistributionService:
         files = dispatch.files or []
         current = files[dispatch.file_index] if dispatch.file_index < len(files) else {}
         results = list(dispatch.file_results or [])
-        results.append({"file_name": current.get("name", ""), "success": bool(success), "error": error or ""})
+        item = {"file_name": current.get("name", ""), "success": bool(success), "error": error or ""}
+        if current.get("source_dir"):
+            item["source_dir"] = current["source_dir"]
+        results.append(item)
         dispatch.file_results = results
         _remember_task(dispatch, outcome)
 
@@ -611,7 +624,7 @@ class WindowsAnsibleFileDistributionService:
     def _append_cancel_file(dispatch: WindowsAnsibleFileDispatch) -> None:
         if not dispatch.remote_task_id:
             return
-        if len(dispatch.file_results or []) != dispatch.file_index:
+        if sum(not item.get("skipped") for item in dispatch.file_results or []) != dispatch.file_index:
             return
         WindowsAnsibleFileDistributionService._append_file(dispatch, success=False, error=MSG_CANCEL_WAIT, outcome="cancelled")
         dispatch.remote_task_id = ""
@@ -650,7 +663,9 @@ class WindowsAnsibleFileDistributionService:
 
     @staticmethod
     def _enqueue(dispatch_id: int, countdown: int) -> None:
-        transaction.on_commit(lambda dispatch_id=dispatch_id, countdown=countdown: WindowsAnsibleFileDistributionService._send_advance(dispatch_id, countdown))
+        transaction.on_commit(
+            lambda dispatch_id=dispatch_id, countdown=countdown: WindowsAnsibleFileDistributionService._send_advance(dispatch_id, countdown)
+        )
 
     @staticmethod
     def _send_advance(dispatch_id: int, countdown: int) -> bool:
@@ -701,7 +716,9 @@ def interpret_query(query_result, *, protected: bool):
     if not isinstance(task_result, dict):
         return "invalid", MSG_INVALID
     host_results = task_result.get("result")
-    failed_hosts = [item for item in host_results if isinstance(item, dict) and item.get("status") != "success"] if isinstance(host_results, list) else []
+    failed_hosts = (
+        [item for item in host_results if isinstance(item, dict) and item.get("status") != "success"] if isinstance(host_results, list) else []
+    )
     succeeded = not failed_hosts and task_result.get("success") is True
     if protected:
         return "done", {"success": succeeded, "error": "" if succeeded else MSG_PROTECTED_FAILURE}
@@ -735,7 +752,7 @@ def _claim_payload(dispatch: WindowsAnsibleFileDispatch, kind: str) -> dict:
         "protected": dispatch.protected,
         "ansible_node_id": dispatch.ansible_node_id,
         "timeout_seconds": dispatch.timeout_seconds,
-        "target_path": dispatch.target_path,
+        "target_path": write_path(dispatch.target_path, file_item),
         "overwrite": dispatch.overwrite,
         "submit_accepted": dispatch.submit_accepted,
         "submit_attempts": dispatch.submit_attempts,
@@ -786,7 +803,9 @@ def _summarize_target(dispatch: WindowsAnsibleFileDispatch, *, success: bool, no
 
 def _cancel_target_result(dispatch: WindowsAnsibleFileDispatch) -> dict:
     now = timezone.now()
-    if dispatch.remote_task_id or any(not item.get("success") and MSG_CANCEL_WAIT in str(item.get("error") or "") for item in dispatch.file_results or []):
+    if dispatch.remote_task_id or any(
+        not item.get("success") and MSG_CANCEL_WAIT in str(item.get("error") or "") for item in dispatch.file_results or []
+    ):
         message = MSG_CANCEL_WAIT
     elif dispatch.file_results:
         message = MSG_CANCEL_REMAINING

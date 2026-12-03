@@ -50,6 +50,13 @@ def distribute_files_task(execution_id: int):
 
 
 @shared_task(max_retries=0, queue=JOB_CELERY_QUEUE)
+def advance_source_pull(execution_id: int, token: str, state: dict):
+    from apps.job_mgmt.services.source_pull import advance
+
+    advance(FileDistributionRunner(execution_id), token, state)
+
+
+@shared_task(max_retries=0, queue=JOB_CELERY_QUEUE)
 def execute_playbook_task(execution_id: int):
     client = PlaybookExecution(execution_id)
     client.run()
