@@ -12,6 +12,7 @@ error:
   no_permission_for_groups: 您没有以下组织的权限，无法创建或修改：{invalid_groups}
   insufficient_permissions: 权限不足
   token_validation_failed: 令牌验证失败
+  service_unavailable: 服务暂不可用，请稍后重试。
   please_provide_token: 请提供令牌
   password_changed_relogin: 密码已变更，请使用新密码重新登录。
   auth_failed: 认证失败

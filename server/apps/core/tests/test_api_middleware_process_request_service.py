@@ -8,6 +8,7 @@
 from types import SimpleNamespace
 
 import pytest
+from django.db import OperationalError
 
 from apps.core.middlewares import api_middleware as mod
 from apps.core.middlewares.api_middleware import APISecretMiddleware
@@ -78,6 +79,15 @@ class TestProcessRequest:
 
         resp = _mw().process_request(_req(token="x"))
         assert resp.status_code == 500
+
+    def test_database_unavailable_returns_503(self, mocker):
+        mocker.patch.object(mod.settings, "API_TOKEN_HEADER_NAME", "HTTP_API_TOKEN", create=True)
+        auth = mocker.patch.object(mod, "auth")
+        auth.authenticate.side_effect = OperationalError("connection limit")
+
+        resp = _mw().process_request(_req(token="x"))
+        assert resp.status_code == 503
+        assert b"temporarily unavailable" in resp.content.lower()
 
 
 class TestGetLoader:
