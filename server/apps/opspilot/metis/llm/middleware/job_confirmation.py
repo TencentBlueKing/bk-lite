@@ -1016,7 +1016,7 @@ class ToolCallReplayMiddleware(AgentMiddleware):
                     else:
                         limit = "剩余起草次数不足以完成补查和操作脚本。"
                     response = ModelResponse(result=[AIMessage(content=f"{summary}\n\n{issue.reason}{limit}未提交后续作业。")])
-                return issue, evidence_gap, verified_responses, response
+                    return issue, evidence_gap, verified_responses, response
             else:
                 verified_responses = result
                 messages.append(HumanMessage(content=json.dumps({"confirmed_prerequisite_output_in_target_order": result}, ensure_ascii=False)))
