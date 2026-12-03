@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.core.cache.backends.locmem import LocMemCache
+from django.db import OperationalError
 
 from apps.core.backends import APISecretAuthBackend, _collect_ancestor_group_ids
 from apps.core.decorators.api_permission import HasPermission, HasRole
@@ -532,6 +533,21 @@ class TestPopulateUserPermissions:
         assert user.permission == {}
         assert user.is_superuser is False
         assert user.role_ids == []
+
+    def test_database_unavailable_is_not_treated_as_empty_permissions(self):
+        backend = APISecretAuthBackend()
+        user = MockUser(username="db-unavailable")
+
+        with patch("apps.core.backends.get_user_permission_version", side_effect=OperationalError("connection limit")):
+            with pytest.raises(OperationalError):
+                backend._populate_user_permissions(user, 1)
+
+    def test_api_token_lookup_database_error_is_not_treated_as_invalid_token(self):
+        backend = APISecretAuthBackend()
+
+        with patch("apps.core.backends.UserAPISecret.find_by_api_secret", side_effect=OperationalError("connection limit")):
+            with pytest.raises(OperationalError):
+                backend.authenticate(api_token="valid-token")
 
     def test_version_change_clears_api_secret_team_scope(self):
         """权限代际在快照计算期间变化时，组织范围也必须 fail closed。"""

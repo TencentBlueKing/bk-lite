@@ -1,11 +1,13 @@
-from apps.core.logger import logger
-from apps.core.utils.loader import LanguageLoader
-from apps.core.utils.web_utils import WebUtils
 from django.conf import settings
 from django.contrib import auth
+from django.db import InterfaceError, OperationalError
 from django.utils.deprecation import MiddlewareMixin
 from ipware import get_client_ip
 from rest_framework import status
+
+from apps.core.logger import logger
+from apps.core.utils.loader import LanguageLoader
+from apps.core.utils.web_utils import WebUtils
 
 
 class APISecretMiddleware(MiddlewareMixin):
@@ -36,6 +38,13 @@ class APISecretMiddleware(MiddlewareMixin):
             else:
                 return self._handle_failed_auth(request)
 
+        except (OperationalError, InterfaceError):
+            logger.exception("API令牌验证期间数据库暂不可用")
+            loader = self._get_loader(request)
+            return WebUtils.response_error(
+                error_message=loader.get("error.service_unavailable", "Service temporarily unavailable"),
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         except Exception as e:
             logger.error("API令牌验证异常: %s", str(e))
             loader = self._get_loader(request)
