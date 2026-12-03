@@ -19,6 +19,7 @@ export interface HostItem {
   hostName: string;
   ipAddress: string;
   cloudRegion: string;
+  cloudRegionId?: number;
   osType: string;
   currentDriver: string;
 }

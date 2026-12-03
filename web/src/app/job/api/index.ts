@@ -228,7 +228,7 @@ const useJobApi = () => {
         name: string;
         ip: string;
         os_type: string;
-        cloud_region: number;
+        cloud_region_id: number;
         cloud_region_name: string;
       }>;
     };
@@ -440,6 +440,8 @@ const useJobApi = () => {
       file_ids?: number[];
       file_source?: 'upload' | 'target';
       source_target_id?: number;
+      source_target_ids?: number[];
+      group_by_source?: boolean;
       source_file_path?: string;
       target_source: ExecutionTargetSource;
       target_list: TargetListItem[];
