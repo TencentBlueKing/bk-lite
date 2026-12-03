@@ -46,7 +46,10 @@ const INSTANT_KEYS = [
   'netRxValue', 'netTxValue', 'diskReadValue', 'diskWriteValue'
 ] as const satisfies readonly DockerProQueryKey[];
 
-const NAMED_RANGE_KEYS = ['cpuChart', 'memPercentChart'] as const;
+const NAMED_RANGE_KEYS = [
+  'cpuChart', 'memPercentChart', 'memBytesChart', 'restartChart',
+  'netRxSeries', 'netTxSeries', 'diskReadSeries', 'diskWriteSeries'
+] as const;
 const POINT_RANGE_KEYS = ['runningChart', 'stoppedChart', 'netRxChart', 'netTxChart'] as const;
 
 const unitOf = (key: string): string => {
@@ -127,16 +130,22 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
           memBytesValue: emptyProbe(),
           memBytesTime: emptyProbe(),
           memBytesCapability: emptyProbe(),
+          memBytesChart: emptySeries(),
           restartValue: emptyProbe(),
           restartTime: emptyProbe(),
+          restartChart: emptySeries(),
           runningChart: emptyPoints(),
           stoppedChart: emptyPoints(),
           netRxChart: emptyPoints(),
           netTxChart: emptyPoints(),
           netRxValue: emptyProbe(),
           netTxValue: emptyProbe(),
+          netRxSeries: emptySeries(),
+          netTxSeries: emptySeries(),
           diskReadValue: emptyProbe(),
-          diskWriteValue: emptyProbe()
+          diskWriteValue: emptyProbe(),
+          diskReadSeries: emptySeries(),
+          diskWriteSeries: emptySeries()
         })
       });
       return undefined;
@@ -246,16 +255,22 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
           memBytesValue: probeOf('memBytesValue'),
           memBytesTime: probeOf('memBytesTime'),
           memBytesCapability: probeOf('memBytesCapability'),
+          memBytesChart: namedOf('memBytesChart'),
           restartValue: probeOf('restartValue'),
           restartTime: probeOf('restartTime'),
+          restartChart: namedOf('restartChart'),
           runningChart: pointsOf('runningChart'),
           stoppedChart: pointsOf('stoppedChart'),
           netRxChart: pointsOf('netRxChart'),
           netTxChart: pointsOf('netTxChart'),
           netRxValue: probeOf('netRxValue'),
           netTxValue: probeOf('netTxValue'),
+          netRxSeries: namedOf('netRxSeries'),
+          netTxSeries: namedOf('netTxSeries'),
           diskReadValue: probeOf('diskReadValue'),
-          diskWriteValue: probeOf('diskWriteValue')
+          diskWriteValue: probeOf('diskWriteValue'),
+          diskReadSeries: namedOf('diskReadSeries'),
+          diskWriteSeries: namedOf('diskWriteSeries')
         })
       });
     });

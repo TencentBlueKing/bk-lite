@@ -1398,6 +1398,13 @@
       "template": "http_response_result_code{instance_type=\"exchange\", endpoint=\"ews\", __$labels__}"
     },
     {
+      "id": "dashboard:v1:2a745774",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "max by (container_name) (docker_container_mem_usage{__$labels__})"
+    },
+    {
       "id": "dashboard:v1:2af7dd93",
       "object_names": [
         "Nginx"
@@ -1697,6 +1704,13 @@
         "IIS"
       ],
       "template": "max(win_iis_http_queue_MaxQueueItemAge{instance_type=\"iis\", instance!=\"_Total\", __$labels__})"
+    },
+    {
+      "id": "dashboard:v1:34b3ded9",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "max by (container_name) (docker_container_status_restart_count{__$labels__})"
     },
     {
       "id": "dashboard:v1:34cac749",

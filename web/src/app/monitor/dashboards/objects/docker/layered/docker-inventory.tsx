@@ -48,11 +48,13 @@ const column = (
 export function DockerInventory({
   rows,
   stoppedCount,
-  loading = false
+  loading = false,
+  emptyText = '暂无数据'
 }: {
   rows: readonly InventoryRow[];
   stoppedCount: number | null;
   loading?: boolean;
+  emptyText?: string;
 }) {
   const { convertToLocalizedTime } = useLocalizedTime();
   const clockNowSec = Date.now() / 1000;
@@ -109,7 +111,7 @@ export function DockerInventory({
       series: {}
     } satisfies EntityTableRow
     : undefined;
-  const empty = needle ? '没有匹配的容器' : '这台主机上没有运行中的容器';
+  const empty = needle ? '没有匹配的容器' : emptyText;
   return (
     <div
       className="h-[360px] [&_.ant-table-thead_th]:!whitespace-nowrap"
@@ -123,7 +125,15 @@ export function DockerInventory({
         scrollY={220}
         selectedKey=""
         onSelect={() => undefined}
-        emptyText={empty}
+        emptyText={(
+          <div
+            className="flex min-h-[160px] w-full items-center justify-center text-center"
+            data-docker-inventory-empty=""
+            data-docker-inventory-align="center"
+          >
+            {empty}
+          </div>
+        )}
         summaryRow={summary}
         summaryFullWidth
         toolbar={(

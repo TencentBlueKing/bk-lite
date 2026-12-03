@@ -170,6 +170,7 @@ export default function DockerContainersPane({
           rows={loading ? [] : view.inventory}
           stoppedCount={loading ? null : view.stoppedCount}
           loading={loading}
+          emptyText={loading ? '暂无数据' : view.inventoryEmptyText}
         />
       </ProSection>
     </div>

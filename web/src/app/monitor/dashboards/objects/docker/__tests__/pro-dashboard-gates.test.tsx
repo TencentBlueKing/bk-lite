@@ -17,6 +17,7 @@ import type { DockerSeriesItem } from '../layered/docker-card';
 import { DockerInventory } from '../layered/docker-inventory';
 import OverviewPane from '../layered/overview-pane';
 import DockerCategoryLayout from '../layered/category-layout';
+import DockerContainersPane from '../layered/containers-pane';
 import { dockerText } from '../layered/copy';
 import {
   DOCKER_ALERT_DRAWER_COPY,
@@ -27,6 +28,7 @@ import { DOCKER_PRO_QUERY } from '../layered/queries';
 import { connectWithinQueryStep, readNamedSeries, readPoints } from '../layered/samples';
 import {
   buildDockerProView,
+  bytesText,
   cpuRankRows,
   emptyPoints,
   emptyProbe,
@@ -193,16 +195,22 @@ const input = (patch: Partial<DockerProInput> = {}): DockerProInput => ({
   memBytesValue: namedProbe('minio', 1024 * 1024),
   memBytesTime: { kind: 'ok', samples: [{ labels: { container_name: 'minio' }, evalSec: now, sample: now }] },
   memBytesCapability: hostProbe(1),
+  memBytesChart: emptySeries(),
   restartValue: namedProbe('minio', 0),
   restartTime: { kind: 'ok', samples: [{ labels: { container_name: 'minio' }, evalSec: now, sample: now }] },
+  restartChart: emptySeries(),
   runningChart: { kind: 'ok', points: [{ time: now - 60, value: 2 }, { time: now, value: 2 }] },
   stoppedChart: { kind: 'ok', points: [{ time: now - 60, value: 1 }, { time: now, value: 1 }] },
   netRxChart: { kind: 'ok', points: [{ time: now - 60, value: 0 }, { time: now, value: 0 }] },
   netTxChart: { kind: 'ok', points: [{ time: now - 60, value: 0 }, { time: now, value: 0 }] },
   netRxValue: namedProbe('minio', 0),
   netTxValue: namedProbe('minio', 0),
+  netRxSeries: emptySeries(),
+  netTxSeries: emptySeries(),
   diskReadValue: namedProbe('minio', 0),
   diskWriteValue: namedProbe('minio', 0),
+  diskReadSeries: emptySeries(),
+  diskWriteSeries: emptySeries(),
   ...patch
 });
 
@@ -753,6 +761,158 @@ describe('docker pro dashboard gates', () => {
     expect(view.container.textContent).not.toContain('另有 2 个已停止的容器');
     expect(view.container.textContent).toContain('内存使用量 (MiB)');
     expect(view.container.textContent).toContain('网络收 (KiB/s)');
+  });
+
+  it('fills the container list and the three ranks from the last point in a stopped 7d window', () => {
+    const stoppedAt = Date.parse('2026-12-02T05:45:00Z') / 1000;
+    const end = Date.parse('2026-12-03T07:15:00Z') / 1000;
+    const quiet = {
+      cpuValue: emptyProbe(),
+      cpuTime: emptyProbe(),
+      memPercentValue: emptyProbe(),
+      memPercentTime: emptyProbe(),
+      memBytesValue: emptyProbe(),
+      memBytesTime: emptyProbe(),
+      restartValue: emptyProbe(),
+      restartTime: emptyProbe(),
+      netRxValue: emptyProbe(),
+      netTxValue: emptyProbe(),
+      diskReadValue: emptyProbe(),
+      diskWriteValue: emptyProbe()
+    };
+    const view = viewOf({
+      ...quiet,
+      windowStart: end - 7 * 24 * 3600,
+      windowEnd: end,
+      stepSeconds: 3600,
+      cpuChart: {
+        kind: 'ok',
+        series: [{ name: 'api', points: [{ time: stoppedAt - 3600, value: 10 }, { time: stoppedAt, value: 54 }, { time: end, value: null }] }]
+      },
+      memPercentChart: {
+        kind: 'ok',
+        series: [{ name: 'api', points: [{ time: stoppedAt, value: 73.5 }, { time: end, value: null }] }]
+      },
+      memBytesChart: {
+        kind: 'ok',
+        series: [{ name: 'api', points: [{ time: stoppedAt, value: 512 * 1024 * 1024 }, { time: end, value: null }] }]
+      },
+      restartChart: {
+        kind: 'ok',
+        series: [{ name: 'api', points: [{ time: stoppedAt, value: 4 }, { time: end, value: null }] }]
+      },
+      netRxSeries: {
+        kind: 'ok',
+        series: [{ name: 'api', points: [{ time: stoppedAt, value: 97.1 * 1024 }, { time: end, value: null }] }]
+      },
+      netTxSeries: {
+        kind: 'ok',
+        series: [{ name: 'api', points: [{ time: stoppedAt, value: 88.7 * 1024 }, { time: end, value: null }] }]
+      },
+      diskReadSeries: {
+        kind: 'ok',
+        series: [{ name: 'api', points: [{ time: stoppedAt, value: 4096 }, { time: end, value: null }] }]
+      },
+      diskWriteSeries: {
+        kind: 'ok',
+        series: [{ name: 'api', points: [{ time: stoppedAt, value: 8192 }, { time: end, value: null }] }]
+      }
+    });
+    const row = view.inventory[0];
+    expect(row?.name).toBe('api');
+    expect(row?.cpu).toBe(54);
+    expect(row?.memPercent).toBe(73.5);
+    expect(row?.memBytes).toBe(512 * 1024 * 1024);
+    expect(row?.netRx).toBe(97.1 * 1024);
+    expect(row?.netTx).toBe(88.7 * 1024);
+    expect(row?.diskRead).toBe(4096);
+    expect(row?.diskWrite).toBe(8192);
+    expect(row?.restarts).toBe(4);
+    expect(view.rankPhase.memBytes).toBe('ready');
+    expect(view.rankPhase.net).toBe('ready');
+    expect(view.rankPhase.disk).toBe('ready');
+    expect(view.memBytesRank[0]?.text).toBe(bytesText(512 * 1024 * 1024));
+    expect(view.netRank[0]?.text).toContain('收');
+    expect(view.netRank[0]?.primary).toBe(97.1 * 1024);
+    expect(view.diskRank[0]?.primary).toBe(4096);
+    expect(view.diskRank[0]?.secondary).toBe(8192);
+    const pane = render(<DockerContainersPane phase="ready" view={view} onRetry={() => undefined} />);
+    const text = pane.container.textContent ?? '';
+    expect(pane.container.querySelector('[data-docker-table="容器清单"]')?.textContent).toContain('54.0');
+    expect(pane.container.querySelector('[data-docker-table="容器清单"]')?.textContent).toContain('73.5');
+    expect(pane.container.querySelector('[data-docker-rank="内存使用量排行"]')?.textContent).toContain(bytesText(512 * 1024 * 1024));
+    expect(pane.container.querySelector('[data-docker-rank="内存使用量排行"]')?.textContent).not.toContain('暂无数据');
+    expect(pane.container.querySelector('[data-docker-rank="网络收发排行"]')?.textContent).not.toContain('暂无数据');
+    expect(pane.container.querySelector('[data-docker-rank="磁盘读写排行"]')?.textContent).not.toContain('暂无数据');
+    expect(text).toContain('收');
+    expect(text).toContain('读');
+    pane.unmount();
+  });
+
+  it('says 暂无数据 on an empty container list and the no-running line only when running is zero', () => {
+    const quiet = {
+      runningValue: emptyProbe(),
+      runningTime: emptyProbe(),
+      stoppedValue: emptyProbe(),
+      stoppedTime: emptyProbe(),
+      totalValue: emptyProbe(),
+      totalTime: emptyProbe(),
+      cpuValue: emptyProbe(),
+      cpuTime: emptyProbe(),
+      memPercentValue: emptyProbe(),
+      memPercentTime: emptyProbe(),
+      memBytesValue: emptyProbe(),
+      memBytesTime: emptyProbe(),
+      restartValue: emptyProbe(),
+      restartTime: emptyProbe(),
+      netRxValue: emptyProbe(),
+      netTxValue: emptyProbe(),
+      diskReadValue: emptyProbe(),
+      diskWriteValue: emptyProbe(),
+      cpuChart: emptySeries(),
+      memPercentChart: emptySeries(),
+      memBytesChart: emptySeries(),
+      restartChart: emptySeries(),
+      netRxSeries: emptySeries(),
+      netTxSeries: emptySeries(),
+      diskReadSeries: emptySeries(),
+      diskWriteSeries: emptySeries(),
+      runningChart: emptyPoints(),
+      stoppedChart: emptyPoints(),
+      netRxChart: emptyPoints(),
+      netTxChart: emptyPoints()
+    };
+    const blank = viewOf(quiet);
+    expect(blank.inventory).toEqual([]);
+    expect(blank.inventoryEmptyText).toBe('暂无数据');
+    expect(blank.rankPhase.memBytes).toBe('empty');
+    expect(blank.rankPhase.net).toBe('empty');
+    expect(blank.rankPhase.disk).toBe('empty');
+    const emptyPane = render(<DockerContainersPane phase="ready" view={blank} onRetry={() => undefined} />);
+    const emptyNote = emptyPane.container.querySelector('[data-docker-inventory-empty]');
+    expect(emptyNote?.textContent).toBe('暂无数据');
+    expect(emptyNote?.getAttribute('data-docker-inventory-align')).toBe('center');
+    expect(emptyNote?.className).toContain('justify-center');
+    expect(emptyPane.container.textContent).not.toContain('这台主机上没有运行中的容器');
+    expect(emptyPane.container.querySelector('[data-docker-rank="内存使用量排行"]')?.textContent).toContain('暂无数据');
+    emptyPane.unmount();
+
+    const idle = viewOf({
+      ...quiet,
+      runningValue: hostProbe(0),
+      runningTime: hostTime(),
+      stoppedValue: hostProbe(7),
+      stoppedTime: hostTime(),
+      runningChart: { kind: 'ok', points: [{ time: now, value: 0 }] },
+      stoppedChart: { kind: 'ok', points: [{ time: now, value: 7 }] }
+    });
+    expect(idle.inventory).toEqual([]);
+    expect(idle.stoppedCount).toBe(7);
+    expect(idle.inventoryEmptyText).toBe('这台主机上没有运行中的容器');
+    const idlePane = render(<DockerContainersPane phase="ready" view={idle} onRetry={() => undefined} />);
+    expect(idlePane.container.querySelector('[data-docker-inventory-empty]')?.textContent).toBe('这台主机上没有运行中的容器');
+    expect(idlePane.container.querySelector('[data-docker-inventory-empty]')?.getAttribute('data-docker-inventory-align')).toBe('center');
+    idlePane.unmount();
   });
 
   it('queries cpu without topk and rates with the rate window', () => {

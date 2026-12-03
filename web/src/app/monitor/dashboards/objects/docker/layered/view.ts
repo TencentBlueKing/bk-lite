@@ -98,6 +98,8 @@ export interface DockerProView {
   };
   inventory: InventoryRow[];
   inventoryPhase: CardPhase;
+  /** 清单没有行时的空态。窗口里没有任何样本用「暂无数据」，确认运行数为 0 才说没有运行中的容器。 */
+  inventoryEmptyText: string;
   stoppedCount: number | null;
 }
 
@@ -132,16 +134,22 @@ export interface DockerProInput {
   memBytesValue: Probe;
   memBytesTime: Probe;
   memBytesCapability: Probe;
+  memBytesChart: SeriesProbe;
   restartValue: Probe;
   restartTime: Probe;
+  restartChart: SeriesProbe;
   runningChart: PointsProbe;
   stoppedChart: PointsProbe;
   netRxChart: PointsProbe;
   netTxChart: PointsProbe;
   netRxValue: Probe;
   netTxValue: Probe;
+  netRxSeries: SeriesProbe;
+  netTxSeries: SeriesProbe;
   diskReadValue: Probe;
   diskWriteValue: Probe;
+  diskReadSeries: SeriesProbe;
+  diskWriteSeries: SeriesProbe;
 }
 
 const BYTE_STEPS = [
@@ -450,8 +458,23 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
   const stoppedPoints = input.stoppedChart.kind === 'error' ? [] : shapePoints(input.stoppedChart.points);
   const netRx = input.netRxChart.kind === 'error' ? [] : shapePoints(input.netRxChart.points);
   const netTx = input.netTxChart.kind === 'error' ? [] : shapePoints(input.netTxChart.points);
-  const cpuSeries = input.cpuChart.kind === 'error' ? [] : shapeSeries(input.cpuChart.series);
-  const memSeries = input.memPercentChart.kind === 'error' ? [] : shapeSeries(input.memPercentChart.series);
+  const namedSeries = (probe: SeriesProbe): NamedSeries[] => (
+    probe.kind === 'error' ? [] : shapeSeries(probe.series)
+  );
+  const cpuSeries = namedSeries(input.cpuChart);
+  const memSeries = namedSeries(input.memPercentChart);
+  const memBytesSeries = namedSeries(input.memBytesChart);
+  const restartSeries = namedSeries(input.restartChart);
+  const netRxSeries = namedSeries(input.netRxSeries);
+  const netTxSeries = namedSeries(input.netTxSeries);
+  const diskReadSeries = namedSeries(input.diskReadSeries);
+  const diskWriteSeries = namedSeries(input.diskWriteSeries);
+  [memBytesSeries, restartSeries, netRxSeries, netTxSeries, diskReadSeries, diskWriteSeries]
+    .forEach((series) => {
+      series.forEach((item) => {
+        if (item.name && !names.includes(item.name)) names.push(item.name);
+      });
+    });
   const runningLatest = latestWindowPoint(runningPoints);
   const stoppedLatest = latestWindowPoint(stoppedPoints);
   const confirmedNoRunning = runningLatest?.value === 0
@@ -603,37 +626,47 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     ? 'ready'
     : (input.netRxChart.kind === 'error' || input.netTxChart.kind === 'error' ? 'error' : 'empty');
 
-  const ratePair = (left: Probe, right: Probe, name: string) => {
-    const leftSample = instantOf(left, name)[0];
-    const rightSample = instantOf(right, name)[0];
-    return {
-      left: left.kind === 'error' ? null : leftSample?.sample ?? null,
-      right: right.kind === 'error' ? null : rightSample?.sample ?? null
-    };
+  const instantNumber = (probe: Probe, name: string): number | null => {
+    if (probe.kind === 'error') return null;
+    const sample = instantOf(probe, name)[0]?.sample;
+    return typeof sample === 'number' && Number.isFinite(sample) ? sample : null;
   };
+  /** 窗口内最后一个非空点优先。过期的即时读数不能把空窗口填成数字。 */
+  const rangedGauge = (series: readonly NamedSeries[], name: string, fresh: number | null) => (
+    rangedOrFresh(latestWindowValue(pointsOf(series, name)), fresh)
+  );
+  const rangedRate = (series: readonly NamedSeries[], probe: Probe, name: string) => (
+    rangedOrFresh(latestWindowValue(pointsOf(series, name)), instantNumber(probe, name))
+  );
 
   const netRank = bySum(names.map((name) => {
-    const pair = ratePair(input.netRxValue, input.netTxValue, name);
-    const stale = pair.left == null && pair.right == null;
+    const left = rangedRate(netRxSeries, input.netRxValue, name);
+    const right = rangedRate(netTxSeries, input.netTxValue, name);
+    const stale = left == null && right == null;
     return {
       name,
-      primary: pair.left,
-      secondary: pair.right,
-      text: stale ? '—' : dualText('收', pair.left ?? 0, '发', pair.right ?? 0),
+      primary: left,
+      secondary: right,
+      text: stale ? '—' : dualText('收', left, '发', right),
       stale,
-      sourceSec: null
+      sourceSec: latestWindowPoint(pointsOf(netRxSeries, name))?.time
+        ?? latestWindowPoint(pointsOf(netTxSeries, name))?.time
+        ?? null
     };
   }));
   const diskRank = bySum(names.map((name) => {
-    const pair = ratePair(input.diskReadValue, input.diskWriteValue, name);
-    const stale = pair.left == null && pair.right == null;
+    const left = rangedRate(diskReadSeries, input.diskReadValue, name);
+    const right = rangedRate(diskWriteSeries, input.diskWriteValue, name);
+    const stale = left == null && right == null;
     return {
       name,
-      primary: pair.left,
-      secondary: pair.right,
-      text: stale ? '—' : dualText('读', pair.left ?? 0, '写', pair.right ?? 0),
+      primary: left,
+      secondary: right,
+      text: stale ? '—' : dualText('读', left, '写', right),
       stale,
-      sourceSec: null
+      sourceSec: latestWindowPoint(pointsOf(diskReadSeries, name))?.time
+        ?? latestWindowPoint(pointsOf(diskWriteSeries, name))?.time
+        ?? null
     };
   }));
   const memPercentRank = byPrimary(memRows.map((row) => ({
@@ -646,14 +679,15 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
   })));
   const memBytesRank = byPrimary(names.map((name) => {
     const reading = readGauge(input.memBytesValue, input.memBytesTime, name);
-    const fresh = freshValue(reading);
+    const value = rangedGauge(memBytesSeries, name, freshValue(reading));
+    const point = latestWindowPoint(pointsOf(memBytesSeries, name));
     return {
       name,
-      primary: fresh,
+      primary: value,
       secondary: null,
-      text: fresh == null ? '—' : bytesText(fresh),
-      stale: fresh == null,
-      sourceSec: reading.kind === 'missing' ? null : reading.sourceSec
+      text: value == null ? '—' : bytesText(value),
+      stale: value == null,
+      sourceSec: point?.time ?? (reading.kind === 'missing' ? null : reading.sourceSec)
     };
   }));
 
@@ -662,22 +696,27 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     const memPercent = readGauge(input.memPercentValue, input.memPercentTime, name);
     const memBytes = readGauge(input.memBytesValue, input.memBytesTime, name);
     const restarts = readGauge(input.restartValue, input.restartTime, name);
-    const net = ratePair(input.netRxValue, input.netTxValue, name);
-    const disk = ratePair(input.diskReadValue, input.diskWriteValue, name);
-    const source = [cpu, memPercent, memBytes, restarts].find((item) => item.kind !== 'missing');
-    const freshCpu = freshValue(cpu);
+    const cpuValue = rangedGauge(cpuSeries, name, freshValue(cpu));
+    const memPercentValue = rangedGauge(memSeries, name, freshValue(memPercent));
+    const memBytesValue = rangedGauge(memBytesSeries, name, freshValue(memBytes));
+    const restartValue = rangedGauge(restartSeries, name, freshValue(restarts));
+    const source = latestWindowPoint(pointsOf(cpuSeries, name))
+      ?? latestWindowPoint(pointsOf(memSeries, name))
+      ?? latestWindowPoint(pointsOf(memBytesSeries, name))
+      ?? latestWindowPoint(pointsOf(restartSeries, name));
+    const gauge = [cpu, memPercent, memBytes, restarts].find((item) => item.kind !== 'missing');
     return {
       name,
-      cpu: freshCpu,
-      memPercent: freshValue(memPercent),
-      memBytes: freshValue(memBytes),
-      netRx: net.left,
-      netTx: net.right,
-      diskRead: disk.left,
-      diskWrite: disk.right,
-      restarts: freshValue(restarts),
-      stale: freshCpu == null,
-      sourceSec: source ? source.sourceSec : null
+      cpu: cpuValue,
+      memPercent: memPercentValue,
+      memBytes: memBytesValue,
+      netRx: rangedRate(netRxSeries, input.netRxValue, name),
+      netTx: rangedRate(netTxSeries, input.netTxValue, name),
+      diskRead: rangedRate(diskReadSeries, input.diskReadValue, name),
+      diskWrite: rangedRate(diskWriteSeries, input.diskWriteValue, name),
+      restarts: restartValue,
+      stale: cpuValue == null,
+      sourceSec: source?.time ?? (gauge ? gauge.sourceSec : null)
     } satisfies InventoryRow;
   }).sort((left, right) => {
     if (left.stale !== right.stale) return left.stale ? 1 : -1;
@@ -720,17 +759,24 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     netRank,
     diskRank,
     rankPhase: {
-      memPercent: input.memPercentValue.kind === 'error' ? 'error' : (memPercentRank.some((row) => !row.stale) ? 'ready' : 'empty'),
-      memBytes: input.memBytesValue.kind === 'error' ? 'error' : (memBytesRank.some((row) => !row.stale) ? 'ready' : 'empty'),
-      net: input.netRxValue.kind === 'error' || input.netTxValue.kind === 'error'
+      memPercent: input.memPercentValue.kind === 'error' && input.memPercentChart.kind === 'error'
+        ? 'error'
+        : (memPercentRank.some((row) => !row.stale) ? 'ready' : 'empty'),
+      memBytes: input.memBytesValue.kind === 'error' && input.memBytesChart.kind === 'error'
+        ? 'error'
+        : (memBytesRank.some((row) => !row.stale) ? 'ready' : 'empty'),
+      net: input.netRxSeries.kind === 'error' && input.netTxSeries.kind === 'error'
+        && (input.netRxValue.kind === 'error' || input.netTxValue.kind === 'error')
         ? 'error'
         : (netRank.some((row) => !row.stale) ? 'ready' : 'empty'),
-      disk: input.diskReadValue.kind === 'error' || input.diskWriteValue.kind === 'error'
+      disk: input.diskReadSeries.kind === 'error' && input.diskWriteSeries.kind === 'error'
+        && (input.diskReadValue.kind === 'error' || input.diskWriteValue.kind === 'error')
         ? 'error'
         : (diskRank.some((row) => !row.stale) ? 'ready' : 'empty')
     },
     inventory,
     inventoryPhase: resourceErrors ? 'error' : (inventory.length ? 'ready' : 'empty'),
+    inventoryEmptyText: confirmedNoRunning ? emptyContainers : '暂无数据',
     stoppedCount: stoppedNow
   };
 };
