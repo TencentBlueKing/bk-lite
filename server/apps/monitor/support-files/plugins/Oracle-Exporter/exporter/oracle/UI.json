@@ -391,18 +391,9 @@
     },
     {
       "name": "ENV_CUSTOM_METRICS_ARG",
-      "label": "自定义指标文件",
-      "type": "input",
+      "type": "hidden",
       "required": false,
       "default_value": "",
-      "description": "填写采集节点上的文件路径。",
-      "description_en": "Enter the file path on the collector node.",
-      "guide_short": "留空则不使用自定义指标，也不会把空路径传给采集进程。路径不要包含空格。",
-      "guide_short_en": "Leave it empty to skip custom metrics; an empty path is not passed to the collector. The path must not contain spaces.",
-      "widget_props": {
-        "placeholder": "留空表示不使用",
-        "placeholder_en": "Leave empty to skip"
-      },
       "transform_on_create": {
         "flag": "--custom.metrics"
       },
@@ -414,8 +405,7 @@
         "to_api": {
           "flag": "--custom.metrics"
         }
-      },
-      "label_en": "Custom Metric File"
+      }
     },
     {
       "name": "ENV_RESTART_INTERVAL",

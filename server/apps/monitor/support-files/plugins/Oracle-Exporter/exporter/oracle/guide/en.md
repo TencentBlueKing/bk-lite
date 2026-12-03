@@ -100,7 +100,6 @@ nc -vz db.example.com 1521
 | Query Timeout | No | Maximum wait for a single query, in seconds. The default is `5`. |
 | Max Open Connections | No | Maximum number of database connections open at once. The default is `10`. |
 | Max Idle Connections | No | Idle connections that may be kept. The default is `0`, which keeps none. |
-| Custom Metric File | No | Optional. Path of a file on the collector node. The path must not contain spaces. Leave it empty to skip custom metrics. |
 | Restart Interval | No | Default `24h`. Include a unit, such as `24h`, `12h`, or `30m`. Use `h`, `m`, or `s`. Do not enter a number alone. Leave it empty to disable automatic restart. |
 | Node | Yes | Collector node that runs Oracle-Exporter. |
 | Instance Name | Yes | Display name in the platform. |
