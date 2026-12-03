@@ -1,5 +1,5 @@
-import { ChatMarkdown, ContentCards, sanitizeChatHtml, type ContentCardsProps } from '@bk-lite/chat-content/ui';
-import { jobOutputTitle, renderJobOutputHtml } from '@bk-lite/chat-content/jobOutput';
+import { ChatMarkdown, ContentCards, JobExecutionDetails, type ContentCardsProps } from '@bk-lite/chat-content/ui';
+import { jobOutputTitle } from '@bk-lite/chat-content/jobOutput';
 import { stripChoicePromptFromContent } from '@bk-lite/chat-content/userChoiceOptions';
 import '@bk-lite/chat-content/style.css';
 import React, { useState } from 'react';
@@ -353,13 +353,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
           : hasContent
             ? renderBotAnswer(message.content as string)
             : null}
-        {contentState.jobOutputs?.map(output => (
-          <div
-            key={output.task_id}
-            className="chat-markdown [&_pre]:max-h-64"
-            dangerouslySetInnerHTML={{ __html: sanitizeChatHtml(renderJobOutputHtml(output), false) }}
-          />
-        ))}
+        <JobExecutionDetails outputs={contentState.jobOutputs} failures={contentState.jobFollowupFailures} />
         <ContentCards state={contentState} content={typeof message.content === 'string' ? message.content : ''} readOnly={contentReadOnly} activeChoiceId={activeChoiceId} onApproval={onApproval} onChoice={onChoice} onSendMessage={onSendMessage} />
         {showWikiMaterialWrites ? <WikiMaterialWriteCards writes={wikiWrites} /> : null}
         <AttachmentDownloadCards files={downloads} />

@@ -3,7 +3,7 @@
 import re
 from collections.abc import Sequence
 
-_PHASE_TITLE = {"preflight": "环境预检", "supplement": "执行方式补查", "operation": "执行运维脚本"}
+_PHASE_TITLE = {"preflight": "环境预检", "supplement": "执行方式补查", "operation": "执行运维脚本", "postcheck": "变更后只读复核"}
 _GENERIC_OPERATION_TITLES = {"自定义脚本", "执行运维脚本", "执行脚本", "运行脚本", "运维任务", "运维操作", "脚本作业"}
 _SCRIPT_FORM = re.compile(
     r"[`{}<>|;\[\]]|&&|\$\(|(?:^|\s)--?[a-z][\w-]*(?=\s|=|$)|^(?:#|[a-z_]\w*\s*=)"

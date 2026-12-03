@@ -2743,10 +2743,15 @@ class ToolsNodes(
                     decision = await resolve_job_reply(
                         text, options, arguments, lambda: self.get_llm_client(graph_request, disable_stream=True, isolated=True)
                     )
+                recovery_only = pending_question.get("job_recovery_only") is True
+                if recovery_only and decision != "confirm":
+                    return {"messages": [AIMessage(content="这张卡仅能恢复此前确认的作业记录。")]}
                 revise_job = decision == "change"
                 if revise_job and user_requests and text.strip() and text.strip() != user_requests[-1]:
                     user_requests = (*user_requests, text.strip())
                 reply = {"id": marker["id"], "decision": "unclear" if revise_job else decision}
+                if recovery_only:
+                    reply["recovery_only"] = True
                 config = {**config, "configurable": {**config["configurable"], "job_confirmation_reply": reply}}
                 allowed = {JOB_TOOL, "job_mgmt_search_targets", "job_mgmt_list_targets"} if revise_job else {JOB_TOOL}
                 tools = [tool for tool in registered_tools if tool.name in allowed]
@@ -2758,6 +2763,7 @@ class ToolsNodes(
                         user_requests=user_requests,
                         user_timezone=extra_config.get("user_timezone"),
                         followup_state=marker.get("followup_state"),
+                        recovery_only=recovery_only,
                     )
             elif input_call:
                 from apps.opspilot.metis.llm.middleware.job_confirmation import ToolCallReplayMiddleware
@@ -2775,6 +2781,45 @@ class ToolsNodes(
                     },
                 }
             config = {**config, "configurable": {**config["configurable"], "user_requests": user_requests}}
+            if can_ask and not (replay or revise_job) and any(tool.name == JOB_TOOL for tool in registered_tools):
+                from apps.opspilot.metis.llm.middleware.job_confirmation import ToolCallReplayMiddleware
+                from apps.opspilot.services.job_service_lifecycle import requested_service_restart, service_discovery_script
+                from apps.opspilot.utils.pending_question import job_confirmation_owner
+
+                service = requested_service_restart(user_requests)
+                caller = job_confirmation_owner(config["configurable"].get("caller_identity"))
+                if service and caller and selected_target and pending_question.get("job_target_choice") and extra_config.get("selected_choice"):
+                    if selected_target.get("owner") != caller:
+                        return {"messages": [AIMessage(content="目标选择已失效，请重新选择本次作业目标。")]}
+                    scope = {"target_source": selected_target["source"], "target_ids": selected_target["id"]}
+                    arguments = {
+                        **scope,
+                        "name": f"查证 {service} 的管理接口与运行状态",
+                        "script_type": "shell",
+                        "script_content": service_discovery_script(service),
+                        "prepare_followup": True,
+                    }
+                    replay = ToolCallReplayMiddleware(
+                        JOB_TOOL,
+                        arguments,
+                        user_requests=user_requests,
+                        user_timezone=extra_config.get("user_timezone"),
+                        followup_state={"scope": scope, "service_restart": service},
+                    )
+                    tools = [tool for tool in registered_tools if tool.name == JOB_TOOL]
+                    registered_tools = list(tools)
+                    config = {**config, "configurable": {**config["configurable"], "_selected_job_target": selected_target}}
+                elif service and caller and not pending_question:
+                    inventory = next((tool for tool in registered_tools if tool.name == "job_mgmt_list_targets"), None)
+                    if inventory is not None and inventory.name not in (interrupt_on or {}):
+                        inventory_config = {**config, "configurable": {**config["configurable"], "_job_target_selection_step": True}}
+                        call = {"type": "tool_call", "name": inventory.name, "id": uuid.uuid4().hex, "args": {"source": "manual", "os_type": "linux"}}
+                        result = await inventory.ainvoke(call, config=inventory_config)
+                        choice = finalize_listed_target_choice([result], inventory_config)
+                        if choice is not None:
+                            return {"messages": [choice]}
+                        detail = unavailable_target_notice([result]) or "没有查到可供本次重启使用的授权 Linux 目标。"
+                        return {"messages": [AIMessage(content=detail)]}
             if isinstance(pending_question, dict) and pending_question.get("kind") == "k8s_repair_mode":
                 if await self._run_pending_k8s_repair_workflow(original_messages, config, output_messages=resumed_messages):
                     return {"messages": resumed_messages}

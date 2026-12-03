@@ -69,6 +69,7 @@ from apps.opspilot.utils.pending_question import (
     allows_user_questions,
     consume_pending_question,
     job_confirmation_owner,
+    peek_claimed_job_confirmation,
     peek_pending_question,
     resolve_conversation_key,
 )
@@ -932,6 +933,30 @@ def _apply_job_target_reply(consumed, target_choice, selected, owner, text):
         consumed["target_selection_cancelled"] = True
 
 
+def _attach_claimed_job_recovery(extra, kwargs, conversation_key, choice_id, reply_to_choice_id):
+    if choice_id and reply_to_choice_id and choice_id != reply_to_choice_id:
+        return False
+    claimed = peek_claimed_job_confirmation(conversation_key, choice_id or reply_to_choice_id)
+    if not claimed:
+        return False
+    marker = claimed["job_confirmation"]
+    owner = job_confirmation_owner(extra.get(CALLER_IDENTITY_CONFIG_KEY))
+    if not owner or marker.get("owner") != owner:
+        return False
+    raw = extra["choice_reply_text"]
+    selected = _selected_card_option(claimed, choice_id, kwargs.get("choice_option"), raw)
+    if not selected or selected["label"] != raw:
+        return False
+    from apps.opspilot.services.job_tool_service import job_confirmation_decision
+
+    if job_confirmation_decision(raw, claimed["options"]) != "confirm":
+        return False
+    extra["pending_question"] = {**claimed, "job_recovery_only": True}
+    if choice_id:
+        extra.update({"choice_id": choice_id, "choice_option": selected["key"]})
+    return True
+
+
 def _attach_pending_question(chat_kwargs: dict, kwargs: dict) -> None:
     conversation_key = resolve_conversation_key(
         conversation_key=kwargs.get("conversation_key"),
@@ -978,7 +1003,8 @@ def _attach_pending_question(chat_kwargs: dict, kwargs: dict) -> None:
     marker = (current or {}).get("job_confirmation")
     expected_id = marker.get("choice_id") if marker else (current or {}).get("choice_id")
     if (reply_to_choice_id and reply_to_choice_id != expected_id) or (choice_id and choice_id != expected_id):
-        runtime_extra_config["stale_choice"] = True
+        if not _attach_claimed_job_recovery(runtime_extra_config, kwargs, conversation_key, choice_id, reply_to_choice_id):
+            runtime_extra_config["stale_choice"] = True
         return
     target_choice = (current or {}).get("job_target_choice")
     target_context = target_choice or (current or {}).get("selected_job_target") or (current or {}).get("job_target_inventory")

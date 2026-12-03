@@ -107,6 +107,8 @@ export const createConversation = async (data: any): Promise<CustomChatMessage[]
       repairCommands?: any;
       reportFileDownloads?: any;
       plannedExecutionSteps?: any;
+      jobOutputs?: CustomChatMessage['jobOutputs'];
+      jobFollowupFailures?: CustomChatMessage['jobFollowupFailures'];
       toolCalls?: any;
     } = {
       content: rawContent,
@@ -131,6 +133,8 @@ export const createConversation = async (data: any): Promise<CustomChatMessage[]
         repairCommands: parsed.repairCommands,
         reportFileDownloads: parsed.reportFileDownloads,
         plannedExecutionSteps: parsed.plannedExecutionSteps,
+        jobOutputs: parsed.jobOutputs,
+        jobFollowupFailures: parsed.jobFollowupFailures,
         toolCalls: parsed.toolCalls
       };
     } else if (shouldProcessOpenAI) {
@@ -156,6 +160,8 @@ export const createConversation = async (data: any): Promise<CustomChatMessage[]
       repairCommands: processed.repairCommands,
       reportFileDownloads: processed.reportFileDownloads,
       plannedExecutionSteps: processed.plannedExecutionSteps,
+      jobOutputs: processed.jobOutputs,
+      jobFollowupFailures: processed.jobFollowupFailures,
       toolCalls: processed.toolCalls,
       isStreamingTools: false,
     } as CustomChatMessage;

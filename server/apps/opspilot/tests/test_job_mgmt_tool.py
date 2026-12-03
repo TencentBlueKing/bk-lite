@@ -164,8 +164,10 @@ def test_display_lookup_and_skill_session_key_survive_the_async_stream():
 
     loaded = asyncio.run(load())
     assert loaded["task_id"] == task_id
+    assert loaded["job_name"] == JobExecution.objects.get(pk=task_id).name
     assert loaded["result_url"] == f"/job/execution/job-record?id={task_id}"
-    assert conversation.messages.filter(content__contains=loaded["result_url"]).exists()
+    history = conversation.messages.get(content__contains=loaded["result_url"])
+    assert next(event["value"] for event in json.loads(history.content) if event.get("name") == "job_script_output") == loaded
 
 
 def test_search_respects_a_named_source_and_a_chosen_id(monkeypatch):
@@ -656,6 +658,48 @@ def test_read_only_followup_uses_a_supplement_title_and_retains_it_on_confirmati
     assert json.loads(accepted)["job_name"] == JobExecution.objects.get().name == "执行方式补查"
 
 
+def test_post_change_check_requires_a_new_card_and_never_reuses_pre_change_receipt():
+    from apps.opspilot.services.job_tool_service import JobFollowupOrigin, job_followup_receipt
+
+    args = {
+        "script_type": "shell",
+        "script_content": "componentctl status widget",
+        "target_source": "manual",
+        "target_ids": str(_target().pk),
+        "prepare_followup": True,
+    }
+    session = "post-change-read-only"
+    _conversation(session)
+    precheck = run_custom_script(_config("查询 widget 状态", session), **args)
+    first = json.loads(run_custom_script(_reply("确认执行预检", precheck, "confirm", session), **args))
+
+    def offer_postcheck(original_task):
+        context = job_followup_receipt.set(JobFollowupOrigin(original_task, "failed", first["effective_timeout"], post_change_check=True))
+        try:
+            proposed = run_custom_script(_config("确认执行", session), **args)
+        finally:
+            job_followup_receipt.reset(context)
+        assert proposed["options"] == ["确认执行只读复核", "取消"]
+        assert f"作业 #{original_task}" in proposed["question"] and "待确认作业：变更后只读复核" in proposed["question"]
+        return proposed
+
+    def approve(card):
+        return json.loads(run_custom_script(_reply("确认执行只读复核", card, "confirm", session), **args))
+
+    card = offer_postcheck(115)
+    assert JobExecution.objects.count() == 1
+    second = approve(card)
+    assert second["task_id"] != first["task_id"]
+    assert second["job_name"] == "变更后只读复核"
+    assert JobExecution.objects.get(pk=second["task_id"]).script_content == args["script_content"]
+    stale = run_custom_script(_reply("确认执行预检", precheck, "confirm", session), **args)
+    assert stale["result"] is False and "确认卡已失效" in stale["message"]
+    assert approve(offer_postcheck(115))["task_id"] == second["task_id"]
+    assert JobExecution.objects.count() == 2
+    assert approve(offer_postcheck(116))["task_id"] not in {first["task_id"], second["task_id"]}
+    assert JobExecution.objects.count() == 3
+
+
 def test_a_new_display_title_does_not_submit_an_already_running_custom_job_again(mocker):
     from apps.opspilot.services import job_tool_service
     from apps.rpc.job_opspilot import ACTION_EXECUTE
@@ -906,10 +950,139 @@ def test_job_confirmation_reply_is_interpreted_against_the_current_options(text,
     assert job_confirmation_decision(text, [{"key": x, "label": x} for x in ("确认执行", "取消")]) == expected
 
 
-def _reply(text, prompt, decision, session):
+def _reply(text, prompt, decision, session, *, recovery=False):
     config = _config(text, session=session)
     config["configurable"]["job_confirmation_reply"] = {"id": prompt["job_confirmation_id"], "decision": decision}
+    if recovery:
+        config["configurable"]["job_confirmation_reply"]["recovery_only"] = True
     return config
+
+
+def test_lost_job_record_write_recovers_original_approved_custom_job_without_redispatch(mocker):
+    from apps.opspilot.services import job_tool_service
+
+    target = _target()
+    session = "lost-approved-custom-job"
+    _conversation(session)
+    args = {"script_type": "shell", "script_content": "echo approved", "target_source": "manual", "target_ids": [target.pk], "timeout": 77}
+    card = run_custom_script(_config("执行自定义作业，超时 77 秒", session=session), **args)
+    reply = _reply("确认执行", card, "confirm", session)
+    dispatch = mocker.patch("apps.job_mgmt.services.celery_dispatch.dispatch_celery_task", return_value="queued")
+    with patch.object(job_tool_service, "_remember", side_effect=ConnectionError("conversation write lost")):
+        with pytest.raises(ConnectionError, match="conversation write lost"):
+            run_custom_script(reply, **args)
+    original = JobExecution.objects.get()
+    assert original.client_request_id and original.timeout == 77
+    recovery = _reply("确认执行", card, "confirm", session, recovery=True)
+    recovered = json.loads(run_custom_script(recovery, **args))
+    assert recovered["task_id"] == original.pk and recovered["effective_timeout"] == 77
+    assert run_custom_script(recovery, **{**args, "script_content": "echo changed"})["result"] is False
+    assert JobExecution.objects.count() == 1
+    dispatch.assert_called_once()
+
+
+def test_lost_transport_reply_checks_approved_key_without_a_second_submit(mocker):
+    from apps.job_mgmt.nats_opspilot import job_opspilot_action
+    from apps.rpc.job_mgmt import JobMgmt
+    from apps.rpc.job_opspilot import ACTION_EXECUTE
+
+    approvals = []
+
+    def rpc(_client, request, timeout=30):
+        if request["action"] != ACTION_EXECUTE:
+            return job_opspilot_action(request)
+        approvals.append(request["body"])
+        result = job_opspilot_action(request)
+        if len(approvals) == 1:
+            assert result["result"] is True
+            raise TimeoutError("lost reply")
+        return result
+
+    mocker.patch.object(JobMgmt, "job_opspilot_action", rpc)
+    target = _target()
+    args = {"script_type": "shell", "script_content": "echo approved", "target_source": "manual", "target_ids": [target.pk]}
+    session = "lost-transport-approval"
+    card = run_custom_script(_config("执行脚本", session=session), **args)
+    answer = json.loads(run_custom_script(_reply("确认执行", card, "confirm", session), **args))
+    assert answer["task_id"] == JobExecution.objects.get().pk
+    assert len(approvals) == 2
+    assert not approvals[0].get("recover_only") and approvals[1]["recover_only"] is True
+    assert approvals[0]["approved_submit_key"] == approvals[1]["approved_submit_key"]
+
+
+def test_recovery_only_reports_unknown_and_does_not_dispatch_if_approval_has_no_record(mocker):
+    dispatch = mocker.patch("apps.job_mgmt.services.celery_dispatch.dispatch_celery_task", return_value="queued")
+    target = _target()
+    args = {"script_type": "shell", "script_content": "echo approved", "target_source": "manual", "target_ids": [target.pk]}
+    session = "approved-key-without-row"
+    card = run_custom_script(_config("执行脚本", session=session), **args)
+    result = run_custom_script(_reply("确认执行", card, "confirm", session, recovery=True), **args)
+    assert result.get("error") == "approved_submission_unknown"
+    assert not JobExecution.objects.exists()
+    dispatch.assert_not_called()
+
+
+def test_explicit_rerun_uses_a_fresh_confirmed_key_and_consumed_card_recovers_the_prior_job():
+    target = _target()
+    args = {"script_type": "shell", "script_content": "echo approved", "target_source": "manual", "target_ids": [target.pk]}
+    session = "approved-rerun"
+    _conversation(session)
+    card = run_custom_script(_config("执行脚本", session=session), **args)
+    first = json.loads(run_custom_script(_reply("确认执行", card, "confirm", session), **args))
+    JobExecution.objects.filter(pk=first["task_id"]).update(status=ExecutionStatus.FAILED)
+    # Refresh the existing anchor into the observed failed state.
+    recovery = _reply("确认执行", card, "confirm", session, recovery=True)
+    recovered = json.loads(run_custom_script(recovery, **args))
+    assert recovered["task_id"] == first["task_id"] and recovered["status"] == "失败"
+    proposal = run_custom_script(_config("重新执行脚本", session=session), **args)
+    rerun = run_custom_script(_reply("确认执行", proposal, "confirm", session), **args)
+    assert rerun["options"] == ["确认重跑", "不重跑"]
+    second = json.loads(run_custom_script(_reply("确认重跑", rerun, "confirm", session), **args))
+    assert second["task_id"] != first["task_id"]
+    assert JobExecution.objects.values_list("client_request_id", flat=True).distinct().count() == 2
+    assert json.loads(run_custom_script(recovery, **args))["task_id"] == first["task_id"]
+
+
+def test_claimed_job_card_can_only_be_restored_for_exact_same_owner_approval():
+    from apps.opspilot.services.chat_service import _attach_pending_question
+    from apps.opspilot.utils.pending_question import job_confirmation_owner, peek_pending_question, save_pending_question
+
+    session = "job-claimed-replay"
+    conversation_key = f"skill:{session}"
+    caller = _config(session=session)["configurable"]["caller_identity"]
+    owner = job_confirmation_owner(caller)
+    options = [{"key": "确认执行", "label": "确认执行"}, {"key": "取消", "label": "取消"}]
+    card = {"kind": "user_choice", "choice_id": "first-job-choice", "options": options}
+    saved = save_pending_question(
+        conversation_key,
+        {**card, "job_confirmation": {"id": "a" * 32, "choice_id": card["choice_id"], "owner": owner, "recovery_allowed": True}},
+    )
+    request = {"skill_session_id": session, "choice_id": card["choice_id"], "choice_option": "确认执行", "user_message": "确认执行"}
+
+    def attach(*, identity=caller, **overrides):
+        chat = {"extra_config": {"caller_identity": identity}}
+        _attach_pending_question(chat, {**request, **overrides})
+        return chat["extra_config"]
+
+    claimed = attach()["pending_question"]
+    assert not claimed.get("job_recovery_only")
+    assert claimed["claim_id"] == saved["claim_id"]
+    current = save_pending_question(conversation_key, {**card, "choice_id": "later-choice"})
+    recovered = attach()["pending_question"]
+    assert recovered["job_recovery_only"] is True
+    assert recovered["claim_id"] == saved["claim_id"]
+    assert peek_pending_question(conversation_key)["claim_id"] == current["claim_id"]
+
+    for supplied in (
+        {"identity": {**caller, "username": "bob"}},
+        {"identity": {**caller, "team_id": 9}},
+        {"choice_option": "取消", "user_message": "取消"},
+        {"user_message": "确认重跑"},
+        {"reply_to_choice_id": "different-choice"},
+        {"skill_session_id": "other-session"},
+    ):
+        ignored = attach(**supplied)
+        assert ignored["stale_choice"] is True and "pending_question" not in ignored
 
 
 @pytest.mark.parametrize("unbound_text", ["1", "确认执行"])
@@ -1319,6 +1492,7 @@ def test_script_output_reaches_the_chat_without_a_saved_conversation(monkeypatch
     assert display["targets"][0]["stdout"] == "STDOUT_SECRET"
     assert "result_url" not in display
     execution = JobExecution.objects.get(pk=payload["task_id"])
+    assert display["job_name"] == execution.name
     queried = json.loads(query_job(_config("查看作业", session="thread:debug-job"), execution.pk))
     for field in ("created_at", "started_at", "finished_at"):
         stored = getattr(execution, field).isoformat()
