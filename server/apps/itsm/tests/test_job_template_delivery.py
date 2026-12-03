@@ -84,6 +84,37 @@ def test_two_rows_use_real_job_records_and_wait_for_all(flow, lost_ack):
     client.complete_external_job.assert_called_once()
 
 
+def test_long_running_job_waits_without_recreating_records(flow):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    ticket, script, _, client, job = flow
+    script.timeout = 900
+    script.save(update_fields=["timeout"])
+    version = ticket.workflow_version
+    version.design["nodes"][1]["auto"]["binding"]["script_hash"] = payload_hash(script_payload(script))
+    version.save(update_fields=["design"])
+    with (
+        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
+        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise") as dispatch,
+    ):
+        assert not process_job(client, job)
+        jobs = list(JobExecution.objects.order_by("pk"))
+        assert len(jobs) == 2
+        assert all(record.timeout == 900 for record in jobs)
+        ten_minutes_ago = timezone.now() - timedelta(minutes=10)
+        JobExecution.objects.filter(pk__in=[record.pk for record in jobs]).update(status="running", started_at=ten_minutes_ago)
+        assert not process_job(client, job)
+        assert ticket.auto_executions.get().status == "awaiting_job"
+        assert dispatch.call_count == 2
+        JobExecution.objects.filter(pk__in=[record.pk for record in jobs]).update(status="success")
+        assert process_job(client, job)
+        assert ticket.auto_executions.get().status == "done"
+        assert dispatch.call_count == 2
+    client.complete_external_job.assert_called_once()
+
+
 @pytest.mark.parametrize(
     "invalid",
     ["domain", "target_team", "approval", "test", "last_row", "permission", "template_change", "non_scalar", "multiline", "template_syntax"],
