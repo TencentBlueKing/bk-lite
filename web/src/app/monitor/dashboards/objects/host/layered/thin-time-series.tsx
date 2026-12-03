@@ -1028,10 +1028,10 @@ export default function ThinTimeSeries({
               const name = item.seriesName || '';
               const color = seriesMarkerColor(legends, name, item.seriesIndex, item.color);
               const seriesUnit = typeof item.seriesIndex === 'number' ? unitAt(item.seriesIndex) : unit;
-              const numeric = typeof raw === 'number' ? raw : Number(raw);
-              const readingText = formatReading
-                ? formatReading(numeric)
-                : formatTooltipReading(raw, seriesUnit);
+              const numeric = typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
+              const readingText = numeric == null
+                ? '--'
+                : (formatReading ? formatReading(numeric) : formatTooltipReading(numeric, seriesUnit));
               return `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px"><span style="display:flex;align-items:center;gap:6px"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${color}"></span><span>${name}</span></span><span style="font-variant-numeric:tabular-nums;font-weight:600;color:${color}">${readingText}</span></div>`;
             })
             .join('');

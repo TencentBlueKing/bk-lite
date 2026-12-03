@@ -213,8 +213,8 @@ function StepLines({
           const time = dayjs(Number(rowsIn[0].axisValue) * 1000).format('YYYY-MM-DD HH:mm:ss');
           const rows = rowsIn.map((item) => {
             const raw = Array.isArray(item.value) ? item.value[1] : item.value;
-            const numeric = typeof raw === 'number' ? raw : Number(raw);
-            const reading = Number.isFinite(numeric) ? formatReading(numeric) : '--';
+            const numeric = typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
+            const reading = numeric == null ? '--' : formatReading(numeric);
             const color = item.color || 'var(--color-text-1)';
             return `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px"><span style="display:flex;align-items:center;gap:6px"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${color}"></span><span>${item.seriesName || ''}</span></span><span style="font-variant-numeric:tabular-nums;font-weight:600">${reading}</span></div>`;
           }).join('');

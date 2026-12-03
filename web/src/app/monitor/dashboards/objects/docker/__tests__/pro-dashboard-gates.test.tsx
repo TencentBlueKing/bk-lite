@@ -8,6 +8,7 @@ import { InstanceOptionLines } from '../../../shared/widgets/instance-selector';
 import { LinkedHostSegment } from '../../../shared/widgets/linked-host-segment';
 import type { LinkedHostCandidate } from '../../../shared/linked-host';
 import { axisTickValues } from '../../host/layered/thin-time-series';
+import { buildHostAlertCenterHref } from '../../host/layered/host-alert-list';
 import EventsRail, { type HostAlertRailEvent } from '../../host/layered/events-rail';
 import { ProTimeWindowProvider } from '../../host/layered/pro-time-window';
 import { DockerChartCard, dockerLegendLayout } from '../layered/docker-card';
@@ -433,6 +434,67 @@ describe('docker pro dashboard gates', () => {
     expect(drawer.created_at_before).toBe(overview.created_at_before);
     expect(overview).not.toHaveProperty('status_in');
     expect(drawer).not.toHaveProperty('status_in');
+    const center = buildHostAlertCenterHref('docker-object', 'docker-a', window);
+    expect(center).toContain('created_at_after=');
+    expect(center).toContain(encodeURIComponent(overview.created_at_after));
+    expect(center).toContain(encodeURIComponent(overview.created_at_before));
+    expect(center).toContain('instanceId=docker-a');
+  });
+
+  it('keeps a null chart point null in the line and the tooltip', () => {
+    render(
+      <DockerChartCard
+        title="网络收发 · 全部容器"
+        baselineEvenAxis
+        items={[{
+          id: 'rx',
+          label: '接收',
+          color: '#2f6bff',
+          points: [{ time: now, value: 2 }, { time: now + 60, value: null }]
+        }]}
+        formatReading={(value) => String(value)}
+      />
+    );
+    const lineOption = seen.options.at(-1);
+    const lineData = lineOption?.series?.[0]?.data as Array<[number, number | null]>;
+    expect(lineData.some((point) => point[1] === null)).toBe(true);
+    expect(lineData.some((point) => point[1] === 0)).toBe(false);
+    expect(lineOption?.series?.[0]?.showSymbol).toBe(false);
+    expect(lineOption?.series?.[0]?.showAllSymbol).not.toBe(true);
+    const lineTip = lineOption?.tooltip?.formatter?.([{
+      axisValue: now + 60,
+      seriesName: '接收',
+      value: [now + 60, null]
+    }]);
+    expect(lineTip).toContain('--');
+    expect(lineTip).not.toContain('>0<');
+    seen.options.length = 0;
+
+    render(
+      <DockerChartCard
+        title="运行与停止容器数"
+        kind="step"
+        countAxis
+        baselineEvenAxis
+        items={[{
+          id: 'running',
+          label: '运行',
+          color: '#2f6bff',
+          points: [{ time: now, value: 4 }, { time: now + 60, value: null }]
+        }]}
+        formatReading={(value) => String(value)}
+      />
+    );
+    const stepData = seen.options.at(-1)?.series?.[0]?.data as Array<[number, number | null]>;
+    expect(stepData).toContainEqual([now + 60, null]);
+    expect(stepData.some((point) => point[1] === 0)).toBe(false);
+    const stepTip = seen.options.at(-1)?.tooltip?.formatter?.([{
+      axisValue: now + 60,
+      seriesName: '运行',
+      value: [now + 60, null]
+    }]);
+    expect(stepTip).toContain('--');
+    expect(stepTip).not.toContain('>0<');
   });
 
   it('keeps null gaps as null and prints -- when the count is empty', () => {
@@ -576,6 +638,16 @@ describe('docker pro dashboard gates', () => {
   });
 
   it('labels the instance dropdown and the linked host, and places the dropdown tip on the right', async () => {
+    const longName = 'k8s-docker-very-long-instance-name-that-must-stay-whole';
+    const wide = render(
+      <InstanceOptionLines label={longName} hostName="" address="10.0.0.8" />
+    );
+    expect(wide.container.textContent).toContain(longName);
+    expect(wide.container.querySelector('[data-instance-host]')).toBeNull();
+    expect(wide.container.querySelector('[data-instance-lines]')?.getAttribute('data-instance-lines')).toBe('1');
+    expect(wide.container.querySelector('.truncate')).toBeNull();
+    wide.unmount();
+
     const option = render(
       <InstanceOptionLines label="docker" hostName="web-01" address="10.0.0.8" />
     );
