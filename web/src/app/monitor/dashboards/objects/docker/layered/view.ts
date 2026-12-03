@@ -7,7 +7,7 @@ import {
   type GaugeReading,
   type Probe
 } from './reading';
-import { batchNow, type InstantSample, type NamedPoint, type NamedSeries } from './samples';
+import { batchNow, connectWithinQueryStep, type InstantSample, type NamedPoint, type NamedSeries } from './samples';
 
 export const DOCKER_EMPTY = '--';
 
@@ -106,6 +106,8 @@ export interface DockerProInput {
   freshSec: number;
   windowStart: number | null;
   windowEnd: number | null;
+  /** 本次范围查询的步长（秒）。用来区分正常步长和真断采。 */
+  stepSeconds?: number;
   runningValue: Probe;
   runningTime: Probe;
   runningCapability: Probe;
@@ -226,18 +228,18 @@ export const showDockerContainersTab = (
 ) => phase !== 'ready' || uncertain || visible;
 
 /** 当前时间窗里时间最晚的一个非空点。点序不要求已排好。 */
-export const latestWindowValue = (points: readonly NamedPoint[]): number | null => {
-  let bestTime = Number.NEGATIVE_INFINITY;
-  let best: number | null = null;
+export const latestWindowPoint = (points: readonly NamedPoint[]): NamedPoint | null => {
+  let best: NamedPoint | null = null;
   points.forEach((point) => {
     if (typeof point.value !== 'number' || !Number.isFinite(point.value)) return;
-    if (point.time >= bestTime) {
-      bestTime = point.time;
-      best = point.value;
-    }
+    if (!best || point.time >= best.time) best = point;
   });
   return best;
 };
+
+export const latestWindowValue = (points: readonly NamedPoint[]): number | null => (
+  latestWindowPoint(points)?.value ?? null
+);
 
 /** 折线和右侧排行共用：按窗口最新非空值降序，没有读数的排到最后。 */
 export const rankCpuSeries = (series: readonly NamedSeries[]): NamedSeries[] => (
@@ -294,12 +296,6 @@ const freshValue = (reading: GaugeReading): number | null => (
 
 const pointsOf = (series: readonly NamedSeries[], name: string): NamedPoint[] => (
   series.find((item) => item.name === name)?.points ?? []
-);
-
-const zeroScaffold = (start: number | null, end: number | null): NamedPoint[] => (
-  start != null && end != null && end > start
-    ? [{ time: start, value: 0 }, { time: end, value: 0 }]
-    : []
 );
 
 const dualText = (leftLabel: string, left: number | null, rightLabel: string, right: number | null): string => {
@@ -384,17 +380,33 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
   input.cpuChart.series.forEach((item) => {
     if (!names.includes(item.name)) names.push(item.name);
   });
+  input.memPercentChart.series.forEach((item) => {
+    if (!names.includes(item.name)) names.push(item.name);
+  });
 
-  const noRunning = names.length === 0 || (runningReading.kind === 'fresh' && runningReading.value === 0);
+  const stepSeconds = input.stepSeconds ?? 0;
+  const shapePoints = (points: readonly NamedPoint[]) => (
+    connectWithinQueryStep(points, stepSeconds, input.windowEnd)
+  );
+  const shapeSeries = (series: readonly NamedSeries[]): NamedSeries[] => (
+    series.map((item) => ({ ...item, points: shapePoints(item.points) }))
+  );
+  const runningPoints = input.runningChart.kind === 'error' ? [] : shapePoints(input.runningChart.points);
+  const stoppedPoints = input.stoppedChart.kind === 'error' ? [] : shapePoints(input.stoppedChart.points);
+  const netRx = input.netRxChart.kind === 'error' ? [] : shapePoints(input.netRxChart.points);
+  const netTx = input.netTxChart.kind === 'error' ? [] : shapePoints(input.netTxChart.points);
+  const cpuSeries = input.cpuChart.kind === 'error' ? [] : shapeSeries(input.cpuChart.series);
+  const memSeries = input.memPercentChart.kind === 'error' ? [] : shapeSeries(input.memPercentChart.series);
+  const runningLatest = latestWindowPoint(runningPoints);
+  const stoppedLatest = latestWindowPoint(stoppedPoints);
+  const confirmedNoRunning = runningLatest?.value === 0
+    || (runningReading.kind === 'fresh' && runningReading.value === 0);
   const emptyContainers = '这台主机上没有运行中的容器';
 
   const focusOf = (
-    chart: SeriesProbe,
+    series: readonly NamedSeries[],
     pick: () => { name: string; figure: string; sub: string } | null
   ): FocusModel => {
-    if (chart.kind === 'error') {
-      return { phase: 'error', name: '', figure: '', sub: '', points: [], emptyText: '' };
-    }
     const chosen = pick();
     if (!chosen) {
       return {
@@ -403,7 +415,7 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
         figure: '暂无数据',
         sub: '',
         points: [],
-        emptyText: noRunning ? emptyContainers : '暂无数据'
+        emptyText: confirmedNoRunning ? emptyContainers : '暂无数据'
       };
     }
     return {
@@ -411,30 +423,33 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
       name: chosen.name,
       figure: chosen.figure,
       sub: chosen.sub,
-      points: pointsOf(chart.series, chosen.name),
+      points: pointsOf(series, chosen.name),
       emptyText: '暂无数据'
     };
   };
 
+  const rangedOrFresh = (rangeValue: number | null, fresh: number | null) => (
+    rangeValue != null ? rangeValue : fresh
+  );
   const cpuRows = names.map((name) => {
     const reading = readGauge(input.cpuValue, input.cpuTime, name);
-    const fresh = freshValue(reading);
+    const value = rangedOrFresh(latestWindowValue(pointsOf(cpuSeries, name)), freshValue(reading));
     return {
       name,
-      primary: fresh,
+      primary: value,
       secondary: null,
-      text: fresh == null ? '—' : percentText(fresh),
-      stale: fresh == null,
+      text: value == null ? '—' : percentText(value),
+      stale: value == null,
       sourceSec: reading.kind === 'missing' ? null : reading.sourceSec
     } satisfies RankRow;
   });
-  const freshCpu = cpuRows.filter((row) => !row.stale);
-  const bestCpu = [...freshCpu].sort((left, right) => (right.primary ?? 0) - (left.primary ?? 0))[0];
-  const focusCpu = input.cpuValue.kind === 'error'
+  const rankedCpu = cpuRows.filter((row) => !row.stale);
+  const bestCpu = [...rankedCpu].sort((left, right) => (right.primary ?? 0) - (left.primary ?? 0))[0];
+  const focusCpu = input.cpuValue.kind === 'error' && input.cpuChart.kind === 'error'
     ? { phase: 'error' as const, name: '', figure: '', sub: '', points: [], emptyText: '' }
-    : focusOf(input.cpuChart, () => {
+    : focusOf(cpuSeries, () => {
       if (!bestCpu || bestCpu.primary == null) return null;
-      const points = pointsOf(input.cpuChart.series, bestCpu.name);
+      const points = pointsOf(cpuSeries, bestCpu.name);
       const peak = peakPoint(points);
       const sub = peak && typeof peak.value === 'number'
         ? `这段时间最高 ${percentText(peak.value)} · ${hourMinute(peak.time)}`
@@ -445,50 +460,93 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
   const memRows = names.map((name) => {
     const reading = readGauge(input.memPercentValue, input.memPercentTime, name);
     const bytes = readGauge(input.memBytesValue, input.memBytesTime, name);
-    const fresh = freshValue(reading);
+    const value = rangedOrFresh(latestWindowValue(pointsOf(memSeries, name)), freshValue(reading));
     return {
       name,
-      percent: fresh,
+      percent: value,
       bytes: freshValue(bytes),
       sourceSec: reading.kind === 'missing' ? null : reading.sourceSec,
-      stale: fresh == null
+      stale: value == null
     };
   });
   const bestMem = [...memRows].filter((row) => !row.stale)
     .sort((left, right) => (right.percent ?? 0) - (left.percent ?? 0))[0];
-  const focusMem = input.memPercentValue.kind === 'error'
+  const focusMem = input.memPercentValue.kind === 'error' && input.memPercentChart.kind === 'error'
     ? { phase: 'error' as const, name: '', figure: '', sub: '', points: [], emptyText: '' }
-    : focusOf(input.memPercentChart, () => {
+    : focusOf(memSeries, () => {
       if (!bestMem || bestMem.percent == null) return null;
       const used = bestMem.bytes == null ? '' : `已用 ${bytesText(bestMem.bytes)}`;
       return { name: bestMem.name, figure: percentText(bestMem.percent), sub: used };
     });
 
-  const runningFresh = freshValue(runningReading);
-  const stoppedFresh = freshValue(stoppedReading);
-  const totalFresh = freshValue(totalReading);
-  const composition: CompositionModel = input.runningValue.kind === 'error' || input.stoppedValue.kind === 'error'
+  const runningNow = rangedOrFresh(runningLatest?.value ?? null, freshValue(runningReading));
+  const stoppedNow = rangedOrFresh(stoppedLatest?.value ?? null, freshValue(stoppedReading));
+  const totalFromRange = runningLatest?.value != null && stoppedLatest?.value != null
+    ? runningLatest.value + stoppedLatest.value
+    : null;
+  const totalNow = rangedOrFresh(totalFromRange, freshValue(totalReading));
+  const composition: CompositionModel = (
+    input.runningValue.kind === 'error' && input.runningChart.kind === 'error'
+  ) || (
+    input.stoppedValue.kind === 'error' && input.stoppedChart.kind === 'error'
+  )
     ? { phase: 'error', running: null, stopped: null, allRunning: false }
-    : runningFresh == null || stoppedFresh == null || totalFresh == null || totalFresh <= 0
+    : runningNow == null || stoppedNow == null || totalNow == null || totalNow <= 0
       ? { phase: 'empty', running: null, stopped: null, allRunning: false }
       : {
         phase: 'ready',
-        running: runningFresh,
-        stopped: stoppedFresh,
-        allRunning: stoppedFresh === 0 && runningFresh > 0
+        running: runningNow,
+        stopped: stoppedNow,
+        allRunning: stoppedNow === 0 && runningNow > 0
       };
 
-  const scaffold = noRunning ? zeroScaffold(input.windowStart, input.windowEnd) : [];
-  const countPhase: CardPhase = input.runningChart.kind === 'error' || input.stoppedChart.kind === 'error'
-    ? 'error'
-    : 'ready';
-  const runningPoints = input.runningChart.points.length ? [...input.runningChart.points] : scaffold;
-  const stoppedPoints = input.stoppedChart.points.length ? [...input.stoppedChart.points] : scaffold;
-  const netPhase: CardPhase = input.netRxChart.kind === 'error' || input.netTxChart.kind === 'error'
-    ? 'error'
-    : 'ready';
-  const netRx = input.netRxChart.points.length ? [...input.netRxChart.points] : scaffold;
-  const netTx = input.netTxChart.points.length ? [...input.netTxChart.points] : scaffold;
+  const countFromRange = (
+    chart: PointsProbe,
+    latest: NamedPoint | null,
+    valueProbe: Probe,
+    timeProbe: Probe,
+    reading: GaugeReading
+  ): CountCard => {
+    if (latest && typeof latest.value === 'number') {
+      return {
+        phase: 'ready',
+        text: integerText(latest.value),
+        sub: `最近读数 ${hourMinute(latest.time)}`
+      };
+    }
+    if (chart.kind === 'error' && (valueProbe.kind === 'error' || timeProbe.kind === 'error')) {
+      return { phase: 'error', text: '', sub: '' };
+    }
+    return countCard(valueProbe, timeProbe, reading);
+  };
+  const runningCard = countFromRange(
+    input.runningChart,
+    runningLatest,
+    input.runningValue,
+    input.runningTime,
+    runningReading
+  );
+  const stoppedCard = countFromRange(
+    input.stoppedChart,
+    stoppedLatest,
+    input.stoppedValue,
+    input.stoppedTime,
+    stoppedReading
+  );
+  const totalCard: CountCard = totalFromRange != null && runningLatest && stoppedLatest
+    ? {
+      phase: 'ready',
+      text: integerText(totalFromRange),
+      sub: `最近读数 ${hourMinute(Math.max(runningLatest.time, stoppedLatest.time))}`
+    }
+    : countCard(input.totalValue, input.totalTime, totalReading);
+  const hasNumber = (points: readonly NamedPoint[]) => points.some((point) => typeof point.value === 'number');
+  const countPhase: CardPhase = hasNumber(runningPoints) || hasNumber(stoppedPoints)
+    ? 'ready'
+    : (input.runningChart.kind === 'error' || input.stoppedChart.kind === 'error' ? 'error' : 'empty');
+  const netPhase: CardPhase = hasNumber(netRx) || hasNumber(netTx)
+    ? 'ready'
+    : (input.netRxChart.kind === 'error' || input.netTxChart.kind === 'error' ? 'error' : 'empty');
 
   const ratePair = (left: Probe, right: Probe, name: string) => {
     const leftSample = instantOf(left, name)[0];
@@ -587,9 +645,9 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     containersUncertain: input.cpuCapability.kind === 'error'
       || input.memPercentCapability.kind === 'error'
       || input.memBytesCapability.kind === 'error',
-    running: countCard(input.runningValue, input.runningTime, runningReading),
-    stopped: countCard(input.stoppedValue, input.stoppedTime, stoppedReading),
-    total: countCard(input.totalValue, input.totalTime, totalReading),
+    running: runningCard,
+    stopped: stoppedCard,
+    total: totalCard,
     composition,
     focusCpu,
     focusMem,
@@ -599,9 +657,9 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     netRx,
     netTx,
     netPhase: netPhase === 'error' ? 'error' : (netRx.length || netTx.length ? 'ready' : 'empty'),
-    cpuSeries: input.cpuChart.kind === 'error' ? [] : [...input.cpuChart.series],
-    cpuPhase: input.cpuChart.kind === 'error' ? 'error' : (input.cpuChart.series.length ? 'ready' : 'empty'),
-    cpuCandidates: cpuRankRows(input.cpuChart.kind === 'error' ? [] : input.cpuChart.series),
+    cpuSeries,
+    cpuPhase: input.cpuChart.kind === 'error' ? 'error' : (cpuSeries.length ? 'ready' : 'empty'),
+    cpuCandidates: cpuRankRows(cpuSeries),
     memPercentRank,
     memBytesRank,
     netRank,
@@ -618,6 +676,6 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     },
     inventory,
     inventoryPhase: resourceErrors ? 'error' : (inventory.length ? 'ready' : 'empty'),
-    stoppedCount: stoppedFresh
+    stoppedCount: stoppedNow
   };
 };

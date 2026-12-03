@@ -6,6 +6,7 @@ import { ExclamationCircleOutlined } from '@ant-design/icons';
 import { CHART_COLORS } from '@/app/monitor/constants';
 import type { ChartData } from '@/app/monitor/types';
 import type { MetricUnit } from '../../../shared/types';
+import { dedupeAxisLabels } from '../../../shared/utils/axis-label';
 import { integerCountAxis, formatIntegerTick } from '../../../shared/widgets/integer-count-axis';
 import { useECharts } from '../../../shared/widgets/useECharts';
 import { ProInfoHint } from '../../host/layered/alert-event-hint';
@@ -169,11 +170,11 @@ function StepLines({
       }));
     }
     const timeSpan = Number.isFinite(minTime) && Number.isFinite(maxTime) ? maxTime - minTime : 0;
-    const formatAxisTime = (value: number) => {
+    const formatAxisTime = dedupeAxisLabels((value: number) => {
       const stamp = dayjs(value * 1000);
       if (!stamp.isValid()) return '';
       return timeSpan <= 36 * 3600 ? stamp.format('HH:mm') : stamp.format('MM-DD');
-    };
+    });
     return {
       animation: false,
       grid: { left: 8, right: 12, top: 16, bottom: 8, containLabel: true },
@@ -183,6 +184,8 @@ function StepLines({
         max: chartWindow ? chartWindow.endSec : undefined,
         axisLabel: {
           hideOverlap: true,
+          showMinLabel: true,
+          showMaxLabel: true,
           formatter: (value: number) => formatAxisTime(value)
         }
       },
@@ -396,6 +399,36 @@ export function DockerFocusCard({
 }) {
   const finite = points.some((point) => typeof point.value === 'number');
   const item: DockerSeriesItem = { id: label, label, color, points };
+  const title = (
+    <div className="flex items-center gap-1 text-[14px] font-semibold text-[var(--color-text-1)]" data-docker-focus-title="">
+      {label}
+      <Hint kind={label} lines={hint} />
+    </div>
+  );
+  if (phase !== 'ready') {
+    return (
+      <ProFocusCard
+        className={`${host.focusCard168} h-[168px] w-full`}
+        data-docker-focus={label}
+        data-docker-focus-layout="empty"
+        data-docker-focus-height="168"
+        data-docker-width="1/2"
+      >
+        <div className="flex h-full min-h-0 w-full min-w-0 flex-1 basis-full flex-col">
+          {title}
+          <div
+            className="flex flex-1 items-center justify-center px-3 text-center text-[14px] text-[var(--color-text-3)]"
+            data-docker-focus-empty=""
+            data-docker-focus-align="center"
+          >
+            {phase === 'loading' ? <ProDashLoading /> : phase === 'error' ? (
+              <DockerFail onRetry={onRetry} />
+            ) : emptyText}
+          </div>
+        </div>
+      </ProFocusCard>
+    );
+  }
   return (
     <ProFocusCard
       className={`${host.focusCard168} h-[168px] w-full`}
@@ -405,10 +438,7 @@ export function DockerFocusCard({
       data-docker-width="1/2"
     >
       <div className={proChromeClass.shortcutCopy} data-docker-focus-copy="">
-        <div className="flex items-center gap-1 text-[14px] font-semibold text-[var(--color-text-1)]" data-docker-focus-title="">
-          {label}
-          <Hint kind={label} lines={hint} />
-        </div>
+        {title}
         {phase === 'ready' ? (
           <>
             <div className={proChromeClass.shortcutValue} data-docker-figure="">{figure}</div>

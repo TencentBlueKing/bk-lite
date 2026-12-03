@@ -14,6 +14,7 @@ import { seriesMarkerColor } from './readings';
 import type { TabAlertLevel } from './tab-level';
 import { clipChartDataToWindow } from '../../../shared/utils/pro-chart-window';
 import { describeFocusAxis, seriesSampleValues } from './focus-axis';
+import { dedupeAxisLabels } from '../../../shared/utils/axis-label';
 import { useProTimeWindow } from './pro-time-window';
 import { useThemeColors } from './theme-color';
 import ProDashLoading from './pro-dash-loading';
@@ -851,12 +852,12 @@ export default function ThinTimeSeries({
       });
     }
     const timeSpan = Number.isFinite(minTime) && Number.isFinite(maxTime) ? maxTime - minTime : 0;
-    const formatAxisTime = (value: number) => {
+    const formatAxisTime = dedupeAxisLabels((value: number) => {
       const stamp = dayjs(value * 1000);
       if (!stamp.isValid()) return '';
       if (timeSpan <= 36 * 3600) return stamp.format('HH:mm');
       return stamp.format('MM-DD');
-    };
+    });
     const focusAxis = numericAxis
       ? describeFocusAxis(unit, seriesSampleValues(plotted))
       : null;
@@ -969,14 +970,7 @@ export default function ThinTimeSeries({
           showMinLabel: true,
           showMaxLabel: true,
           margin: 6,
-          formatter: (value: number) => {
-            const stamp = Number(value);
-            const text = formatAxisTime(stamp);
-            if (!text || !Number.isFinite(maxTime)) return text;
-            // 窗口末端强制画出的刻度，和前一格落在同一分钟时会叠成两个 15:45。
-            if (text === formatAxisTime(maxTime) && Math.abs(stamp - maxTime) > 1) return '';
-            return text;
-          }
+          formatter: (value: number) => formatAxisTime(Number(value))
         },
         axisTick: { show: true, length: 3, lineStyle: { color: axisColor } },
         axisLine: { lineStyle: { color: axisColor } },

@@ -112,6 +112,60 @@ export const readNamedSeries = (payload: unknown, label: string): NamedSeries[] 
   }));
 };
 
+const medianStep = (times: readonly number[]): number => {
+  const deltas: number[] = [];
+  for (let index = 1; index < times.length; index += 1) {
+    const delta = times[index] - times[index - 1];
+    if (delta > 0) deltas.push(delta);
+  }
+  if (!deltas.length) return 0;
+  deltas.sort((left, right) => left - right);
+  return deltas[Math.floor((deltas.length - 1) / 2)];
+};
+
+/**
+ * 查询步长下的正常相邻点保持相连。只有跨过至少两个步长的断采才插入一个 null。
+ * 空窗没有任何实点时返回空数组，不补 0。
+ */
+export const connectWithinQueryStep = (
+  points: readonly NamedPoint[],
+  stepSeconds = 0,
+  windowEnd: number | null = null
+): NamedPoint[] => {
+  const finite = points
+    .filter((point) => (
+      Number.isFinite(point.time)
+      && typeof point.value === 'number'
+      && Number.isFinite(point.value)
+    ))
+    .map((point) => ({ time: point.time, value: point.value }))
+    .sort((left, right) => left.time - right.time);
+  if (!finite.length) return [];
+  const step = stepSeconds > 0 ? stepSeconds : medianStep(finite.map((point) => point.time));
+  const threshold = step > 0 ? step * 2 : Number.POSITIVE_INFINITY;
+  const shaped: NamedPoint[] = [];
+  finite.forEach((point, index) => {
+    if (index > 0) {
+      const previous = finite[index - 1];
+      if (point.time - previous.time >= threshold) {
+        shaped.push({
+          time: previous.time + (point.time - previous.time) / 2,
+          value: null
+        });
+      }
+    }
+    shaped.push(point);
+  });
+  const last = finite[finite.length - 1];
+  if (windowEnd != null && Number.isFinite(windowEnd) && windowEnd - last.time >= threshold) {
+    shaped.push({
+      time: last.time + (windowEnd - last.time) / 2,
+      value: null
+    });
+  }
+  return shaped;
+};
+
 /** 没有容器名的合计序列，收成一条时间线。空点仍是 null。 */
 export const readPoints = (payload: unknown): NamedPoint[] => {
   const byTime = new Map<number, number | null>();

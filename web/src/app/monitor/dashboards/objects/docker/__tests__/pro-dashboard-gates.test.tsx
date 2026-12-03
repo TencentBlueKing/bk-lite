@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { TimeValuesProps } from '@/app/monitor/types';
 import enMessages from '../../../../locales/en.json';
+import { dedupeAxisLabels } from '../../../shared/utils/axis-label';
 import { InstanceOptionLines } from '../../../shared/widgets/instance-selector';
 import { LinkedHostSegment } from '../../../shared/widgets/linked-host-segment';
 import type { LinkedHostCandidate } from '../../../shared/linked-host';
@@ -22,7 +23,7 @@ import {
   dockerOverviewAlertParams
 } from '../layered/docker-alert';
 import { DOCKER_PRO_QUERY } from '../layered/queries';
-import { readNamedSeries, readPoints } from '../layered/samples';
+import { connectWithinQueryStep, readNamedSeries, readPoints } from '../layered/samples';
 import {
   buildDockerProView,
   cpuRankRows,
@@ -712,6 +713,280 @@ describe('docker pro dashboard gates', () => {
     expect(lines).toEqual(['postgres', 'conductor', 'nats', 'collector', 'vm']);
     expect(lines).not.toContain('mock');
     expect(cpuRankRows(series).slice(0, 5).map((row) => row.name)).toEqual(lines);
+  });
+
+  it('renders an empty 15m window as 暂无数据 instead of a fake zero line', () => {
+    const view = viewOf({
+      runningValue: emptyProbe(),
+      runningTime: emptyProbe(),
+      stoppedValue: emptyProbe(),
+      stoppedTime: emptyProbe(),
+      totalValue: emptyProbe(),
+      totalTime: emptyProbe(),
+      cpuValue: emptyProbe(),
+      cpuTime: emptyProbe(),
+      memPercentValue: emptyProbe(),
+      memPercentTime: emptyProbe(),
+      memBytesValue: emptyProbe(),
+      memBytesTime: emptyProbe(),
+      restartValue: emptyProbe(),
+      restartTime: emptyProbe(),
+      netRxValue: emptyProbe(),
+      netTxValue: emptyProbe(),
+      diskReadValue: emptyProbe(),
+      diskWriteValue: emptyProbe(),
+      cpuChart: emptySeries(),
+      memPercentChart: emptySeries(),
+      runningChart: emptyPoints(),
+      stoppedChart: emptyPoints(),
+      netRxChart: emptyPoints(),
+      netTxChart: emptyPoints(),
+      stepSeconds: 9
+    });
+    expect(view.running.text).toBe('--');
+    expect(view.running.sub).toBe('暂无数据');
+    expect(view.stopped.text).toBe('--');
+    expect(view.total.text).toBe('--');
+    expect(view.countPhase).toBe('empty');
+    expect(view.netPhase).toBe('empty');
+    expect(view.runningPoints).toEqual([]);
+    expect(view.netRx).toEqual([]);
+    expect(view.composition.phase).toBe('empty');
+    expect(view.focusCpu.phase).toBe('empty');
+    expect(view.focusCpu.emptyText).toBe('暂无数据');
+    expect(view.focusMem.emptyText).toBe('暂无数据');
+    const screen = render(
+      <OverviewPane
+        phase="ready"
+        view={view}
+        alertPhase="ready"
+        alertCount={0}
+        alertEvents={[]}
+        onOpenAlerts={() => undefined}
+        onOpenContainers={() => undefined}
+        onRetry={() => undefined}
+        onRetryAlerts={() => undefined}
+      />
+    );
+    const counts = screen.container.querySelector('[data-docker-chart="运行与停止容器数"]');
+    const traffic = screen.container.querySelector('[data-docker-chart="网络收发 · 全部容器"]');
+    expect(counts?.textContent).toContain('暂无数据');
+    expect(counts?.textContent).not.toContain('运行 0');
+    expect(counts?.querySelector('[data-docker-legend]')).toBeNull();
+    expect(traffic?.textContent).toContain('暂无数据');
+    expect(traffic?.textContent).not.toContain('0 Bytes/s');
+    expect(traffic?.querySelector('[data-docker-legend]')).toBeNull();
+    const emptyCopy = screen.container.querySelector('[data-docker-focus-empty]');
+    expect(emptyCopy?.textContent).toBe('暂无数据');
+    expect(emptyCopy?.getAttribute('data-docker-focus-align')).toBe('center');
+    expect(emptyCopy?.className).toContain('text-center');
+    expect(screen.container.textContent).not.toContain('这台主机上没有运行中的容器');
+    screen.unmount();
+  });
+
+  it('keeps 7d step points connected and breaks only a real outage', () => {
+    const step = 6048;
+    const start = 1_700_000_000;
+    const active = Array.from({ length: 6 }, (_, index) => ({ time: start + index * step, value: 11 }));
+    const fenced = active.flatMap((point, index) => (
+      index === 0 ? [point] : [{ time: point.time - 30, value: null }, point]
+    ));
+    const connected = connectWithinQueryStep(fenced, step, start + step * 5);
+    expect(connected.map((point) => point.value)).toEqual([11, 11, 11, 11, 11, 11]);
+    const stoppedAt = start + step * 5;
+    const windowEnd = stoppedAt + step * 14;
+    const outage = connectWithinQueryStep(active, step, windowEnd);
+    expect(outage.filter((point) => point.value === 11)).toHaveLength(6);
+    expect(outage.at(-1)?.value).toBeNull();
+    const realZeros = connectWithinQueryStep(
+      [{ time: start, value: 0 }, { time: start + step, value: 0 }],
+      step,
+      start + step
+    );
+    expect(realZeros.map((point) => point.value)).toEqual([0, 0]);
+
+    render(
+      <DockerChartCard
+        title="运行与停止容器数"
+        kind="step"
+        countAxis
+        baselineEvenAxis
+        items={[{
+          id: 'running',
+          label: '运行',
+          color: '#2f6bff',
+          points: outage
+        }]}
+        formatReading={(value) => String(value)}
+      />
+    );
+    const data = seen.options.at(-1)?.series?.[0]?.data as Array<[number, number | null]>;
+    expect(data.filter((point) => point[1] === null)).toHaveLength(1);
+    expect(data.filter((point) => point[1] === 11)).toHaveLength(6);
+    const gap = data.find((point) => point[1] === null);
+    const tip = seen.options.at(-1)?.tooltip?.formatter?.([{
+      axisValue: gap?.[0],
+      seriesName: '运行',
+      value: gap
+    }]);
+    expect(tip).toContain('--');
+    expect(tip).not.toContain('>0<');
+  });
+
+  it('fills 7d KPIs, the donut, and focus cards from the last point in range', () => {
+    const step = 6048;
+    const stoppedAt = now - 24 * 3600;
+    const view = viewOf({
+      runningValue: emptyProbe(),
+      runningTime: emptyProbe(),
+      stoppedValue: emptyProbe(),
+      stoppedTime: emptyProbe(),
+      totalValue: emptyProbe(),
+      totalTime: emptyProbe(),
+      cpuValue: emptyProbe(),
+      cpuTime: emptyProbe(),
+      memPercentValue: emptyProbe(),
+      memPercentTime: emptyProbe(),
+      memBytesValue: emptyProbe(),
+      memBytesTime: emptyProbe(),
+      windowEnd: now,
+      stepSeconds: step,
+      runningChart: {
+        kind: 'ok',
+        points: [
+          { time: stoppedAt - step, value: 11 },
+          { time: stoppedAt, value: 11 },
+          { time: now, value: null }
+        ]
+      },
+      stoppedChart: {
+        kind: 'ok',
+        points: [
+          { time: stoppedAt - step, value: 7 },
+          { time: stoppedAt, value: 7 }
+        ]
+      },
+      cpuChart: {
+        kind: 'ok',
+        series: [{ name: 'api', points: [{ time: stoppedAt - step, value: 10 }, { time: stoppedAt, value: 22 }] }]
+      },
+      memPercentChart: {
+        kind: 'ok',
+        series: [{ name: 'api', points: [{ time: stoppedAt, value: 40 }] }]
+      }
+    });
+    expect(view.running.text).toBe('11');
+    expect(view.stopped.text).toBe('7');
+    expect(view.total.text).toBe('18');
+    expect(view.running.phase).toBe('ready');
+    expect(view.composition.phase).toBe('ready');
+    expect(view.composition.running).toBe(11);
+    expect(view.composition.stopped).toBe(7);
+    expect(view.focusCpu.phase).toBe('ready');
+    expect(view.focusCpu.name).toBe('api');
+    expect(view.focusCpu.figure).toBe('22%');
+    expect(view.focusMem.figure).toBe('40%');
+    expect(view.focusCpu.emptyText).not.toContain('没有运行中的容器');
+  });
+
+  it('centers the no-running message only when running is really zero', () => {
+    const idle = viewOf({
+      runningValue: hostProbe(0),
+      runningTime: hostTime(),
+      stoppedValue: hostProbe(3),
+      stoppedTime: hostTime(),
+      totalValue: hostProbe(3),
+      totalTime: hostTime(),
+      cpuValue: emptyProbe(),
+      cpuTime: emptyProbe(),
+      memPercentValue: emptyProbe(),
+      memPercentTime: emptyProbe(),
+      cpuChart: emptySeries(),
+      memPercentChart: emptySeries(),
+      runningChart: { kind: 'ok', points: [{ time: now - 60, value: 0 }, { time: now, value: 0 }] }
+    });
+    expect(idle.focusCpu.emptyText).toBe('这台主机上没有运行中的容器');
+    expect(idle.focusMem.emptyText).toBe('这台主机上没有运行中的容器');
+    const screen = render(
+      <OverviewPane
+        phase="ready"
+        view={idle}
+        alertPhase="ready"
+        alertCount={0}
+        alertEvents={[]}
+        onOpenAlerts={() => undefined}
+        onOpenContainers={() => undefined}
+        onRetry={() => undefined}
+        onRetryAlerts={() => undefined}
+      />
+    );
+    const note = screen.container.querySelector('[data-docker-focus-empty]');
+    expect(note?.textContent).toBe('这台主机上没有运行中的容器');
+    expect(note?.getAttribute('data-docker-focus-align')).toBe('center');
+    expect(note?.className).toContain('justify-center');
+    expect(note?.closest('[data-docker-focus-plot]')).toBeNull();
+    screen.unmount();
+  });
+
+  it('does not print the same edge axis label twice', () => {
+    const formatDay = dedupeAxisLabels((value) => {
+      const date = new Date(value * 1000);
+      const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+      const day = String(date.getUTCDate()).padStart(2, '0');
+      return `${month}-${day}`;
+    });
+    const noon = Date.parse('2026-11-26T12:00:00Z') / 1000;
+    expect(formatDay(noon)).toBe('11-26');
+    expect(formatDay(noon + 3600)).toBe('');
+    const formatClock = dedupeAxisLabels((value) => {
+      const date = new Date(value * 1000);
+      const hour = String(date.getUTCHours()).padStart(2, '0');
+      const minute = String(date.getUTCMinutes()).padStart(2, '0');
+      return `${hour}:${minute}`;
+    });
+    const end = Date.parse('2026-12-03T06:10:40Z') / 1000;
+    expect(formatClock(end - 30)).toBe('06:10');
+    expect(formatClock(end)).toBe('');
+
+    const weekEnd = Date.parse('2026-11-30T00:00:00Z') / 1000;
+    const weekStart = weekEnd - 7 * 24 * 3600;
+    render(
+      <ProTimeWindowProvider
+        timeValues={{ timeRange: [0, 0] } as TimeValuesProps}
+        queryTimeRange={{ startMs: weekStart * 1000, endMs: weekEnd * 1000 }}
+      >
+        <DockerChartCard
+          title="运行与停止容器数"
+          kind="step"
+          countAxis
+          items={[{ id: 'running', label: '运行', color: '#2f6bff', points: [{ time: weekStart, value: 11 }] }]}
+          formatReading={(value) => String(value)}
+        />
+      </ProTimeWindowProvider>
+    );
+    const stepFormat = seen.options.at(-1)?.xAxis?.axisLabel?.formatter as (value: number) => string;
+    const left = stepFormat(weekStart);
+    expect(left).toMatch(/^\d{2}-\d{2}$/);
+    expect(stepFormat(weekStart + 3600)).toBe('');
+    seen.options.length = 0;
+
+    const shortEnd = Date.parse('2026-12-03T06:10:40Z') / 1000;
+    const shortStart = shortEnd - 15 * 60;
+    render(
+      <ProTimeWindowProvider
+        timeValues={{ timeRange: [0, 0] } as TimeValuesProps}
+        queryTimeRange={{ startMs: shortStart * 1000, endMs: shortEnd * 1000 }}
+      >
+        <DockerChartCard
+          title="网络收发 · 全部容器"
+          items={[{ id: 'rx', label: '接收', color: '#2f6bff', points: [{ time: shortEnd, value: 1 }] }]}
+          formatReading={(value) => String(value)}
+        />
+      </ProTimeWindowProvider>
+    );
+    const lineFormat = seen.options.at(-1)?.xAxis?.axisLabel?.formatter as (value: number) => string;
+    expect(lineFormat(shortEnd - 30)).toMatch(/^\d{2}:\d{2}$/);
+    expect(lineFormat(shortEnd)).toBe('');
   });
 
   it('names the alert drawer empty state for the instance', () => {

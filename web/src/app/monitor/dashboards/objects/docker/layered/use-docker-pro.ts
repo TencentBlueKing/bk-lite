@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type Key } from 'react';
 import useViewApi from '@/app/monitor/api/view';
 import type { TimeValuesProps } from '@/app/monitor/types';
+import { calculateQueryStep } from '@/app/monitor/utils/queryStep';
 import { buildSearchParams, runWithConcurrency } from '../../../shared/utils';
 import { selectProChartWindow } from '../../../shared/utils/pro-chart-window';
 import { DOCKER_PRO_QUERY, type DockerProQueryKey } from './queries';
@@ -87,6 +88,9 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
     const current = argsRef.current;
     const hasInstance = Boolean(current.instanceId) && current.idValues.length > 0 && Boolean(current.monitorObjectId);
     const chart = selectProChartWindow(current.timeValues, current.queryTimeRange);
+    const stepSeconds = chart
+      ? calculateQueryStep(chart.startSec * 1000, chart.endSec * 1000, current.intervalSec)
+      : 0;
     if (!hasInstance) {
       setState({
         phase: 'ready',
@@ -96,6 +100,7 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
           freshSec: freshWindowSec(undefined),
           windowStart: chart?.startSec ?? null,
           windowEnd: chart?.endSec ?? null,
+          stepSeconds,
           runningValue: emptyProbe(),
           runningTime: emptyProbe(),
           runningCapability: emptyProbe(),
@@ -212,6 +217,7 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
           freshSec: freshWindowSec(current.intervalSec),
           windowStart: chart?.startSec ?? null,
           windowEnd: chart?.endSec ?? null,
+          stepSeconds,
           runningValue: probeOf('runningValue'),
           runningTime: probeOf('runningTime'),
           runningCapability: probeOf('runningCapability'),
