@@ -6,7 +6,6 @@ import yaml
 
 from apps.log.utils.plugin_controller import Controller, _build_log_template_env
 
-
 PLUGIN_ROOT = Path(__file__).resolve().parents[1] / "support-files" / "plugins"
 
 
@@ -175,3 +174,73 @@ def test_vector_kafka_subscribe_template_renders_sasl_and_tls():
     assert source["sasl"]["password"] == 'p@ss"word'
     assert source["tls"]["enabled"] is True
     assert parsed["sinks"]["vmlogs_cfg2"]["tls"]["enabled"] is True
+
+
+# 缺陷单时间戳正则含字面反斜杠；模板必须用 TOML 单引号，解析后反斜杠仍在。
+VECTOR_FILE_TIMESTAMP_PATTERN = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}[ ][0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}[ \t]"
+
+
+def _render_vector_file(**overrides) -> str:
+    context = {
+        "instance_id": "file-1",
+        "config_id": "CFG-1",
+        "include": ["/var/log/app.log"],
+        "NATS_PROTOCOL": "nats",
+    }
+    context.update(overrides)
+    return render_plugin_template("Vector/file", "file.child.toml.j2", context)
+
+
+def test_vector_file_template_places_multiline_beside_encoding():
+    rendered = _render_vector_file(
+        encoding_charset="utf-8",
+        multiline={
+            "mode": "halt_before",
+            "condition_pattern": VECTOR_FILE_TIMESTAMP_PATTERN,
+            "start_pattern": VECTOR_FILE_TIMESTAMP_PATTERN,
+            "timeout_ms": 1000,
+        },
+    )
+
+    parsed = toml.loads(rendered)
+    source = parsed["sources"]["file_cfg_1"]
+    multiline = source["multiline"]
+
+    assert multiline["mode"] == "halt_before"
+    assert multiline["timeout_ms"] == 1000
+    assert multiline["condition_pattern"] == VECTOR_FILE_TIMESTAMP_PATTERN
+    assert multiline["start_pattern"] == VECTOR_FILE_TIMESTAMP_PATTERN
+    assert r"\." in multiline["condition_pattern"]
+    assert r"[ \t]" in multiline["condition_pattern"]
+    assert r"\." in multiline["start_pattern"]
+    assert r"[ \t]" in multiline["start_pattern"]
+    assert source["encoding"] == {"charset": "utf-8"}
+    assert "multiline" not in source["encoding"]
+    assert "[sources.file_cfg_1.multiline]" in rendered
+
+
+def test_vector_file_template_omits_multiline_without_multiline_variable():
+    rendered = _render_vector_file(encoding_charset="utf-8")
+
+    parsed = toml.loads(rendered)
+    source = parsed["sources"]["file_cfg_1"]
+
+    assert "multiline" not in source
+    assert source["encoding"] == {"charset": "utf-8"}
+
+
+def test_vector_file_template_renders_multiline_without_encoding():
+    rendered = _render_vector_file(
+        multiline={
+            "mode": "halt_before",
+            "condition_pattern": VECTOR_FILE_TIMESTAMP_PATTERN,
+            "start_pattern": VECTOR_FILE_TIMESTAMP_PATTERN,
+            "timeout_ms": 1000,
+        },
+    )
+
+    parsed = toml.loads(rendered)
+    source = parsed["sources"]["file_cfg_1"]
+
+    assert source["multiline"]["mode"] == "halt_before"
+    assert "encoding" not in source
