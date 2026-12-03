@@ -269,8 +269,22 @@ export class DataMapper {
         // 如果目标是数组(如 agents),包装成数组
         processedValue = to_api.array ? [templateResult] : templateResult;
       }
+      if (to_api.flag) {
+        processedValue = this.formatOptionalFlag(processedValue, to_api.flag);
+      }
     }
     return processedValue;
+  }
+
+  /**
+   * 可选命令行开关：有值才拼成 `--flag value`，留空写成空串，避免把空参数传给进程。
+   * 0 是有效值，不能当成未填写。
+   */
+  private static formatOptionalFlag(value: any, flag: string): string {
+    if (value === undefined || value === null) return '';
+    const text = String(value).trim();
+    if (!text) return '';
+    return `${flag} ${text}`;
   }
 
   /**
@@ -429,6 +443,12 @@ export class DataMapper {
           transform_on_create?.suffix
         ) {
           fieldValue = String(fieldValue) + transform_on_create.suffix;
+        }
+        if (transform_on_create?.flag) {
+          fieldValue = DataMapper.formatOptionalFlag(
+            fieldValue,
+            transform_on_create.flag
+          );
         }
         if (fieldValue !== undefined && transform_on_create?.target_path) {
           // 如果字段有 transform_on_create.target_path 配置，设置到指定路径
