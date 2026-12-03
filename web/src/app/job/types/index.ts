@@ -456,6 +456,15 @@ export interface ExecutionTarget {
 }
 
 export interface JobRecordFile {
+  source_kind?: 'target';
+  source_target_id?: number;
+  source_target_name?: string;
+  source_target_ip?: string;
+  source_region_id?: number;
+  source_file_path?: string;
+  source_dir?: string;
+  group_by_source?: boolean;
+  pull_error?: string;
   name: string;
   file_key: string;
   bucket_name: string;
