@@ -3,7 +3,7 @@ from hashlib import sha256
 from uuid import uuid4
 
 from django.conf import settings
-from django.core.paginator import Paginator
+from django.core.paginator import Page, Paginator
 from django.db import transaction
 from django.db.models import Q
 from django.views.decorators.csrf import csrf_exempt
@@ -13,6 +13,7 @@ from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.web_utils import WebUtils
 from apps.itsm.flowable.client import FlowableClient, FlowableError
 from apps.itsm.models import Ticket, TicketSurvey, TicketTask, WorkflowVersion
+from apps.itsm.models.extend import VipUser
 from apps.itsm.serializers.ticket import TicketListSerializer
 from apps.itsm.services.external_jobs import reconcile_execution, request_retry, result_field, retry_available, review_available
 from apps.itsm.services.form.fetch import walk
@@ -66,7 +67,8 @@ def tickets(request):
         if fields is not None and (not fields or fields - set(COLUMNS)):
             raise ValueError("不支持的展示列")
         try:
-            queryset = filtered_tickets(request, ticket_scope(request), validate_filters(params))
+            filters = validate_filters(params)
+            queryset = filtered_tickets(request, ticket_scope(request), filters, prioritize_vip=False)
         except InvalidFormFilter as exc:
             return WebUtils.response_error(str(exc))
         queryset = project_columns(queryset, fields if fields is not None else set(COLUMNS))
@@ -81,6 +83,17 @@ def tickets(request):
             queryset = queryset.exclude(pk__in=excluded)
         page = Paginator(queryset, max(1, min(100, int(request.GET.get("page_size") or 20))))
         current = page.get_page(int(request.GET.get("page") or 1))
+        if "ordering" not in filters:
+            vip_names = VipUser.objects.filter(domain=domain_of(request), is_enabled=True).values_list("username", flat=True)
+            if vip_names.exists():
+                vip_tickets = queryset.filter(creator__in=vip_names).order_by("-id")
+                vip_count = vip_tickets.count()
+                offset = (current.number - 1) * page.per_page
+                vip_items = list(vip_tickets[offset : offset + page.per_page]) if offset < vip_count else []
+                regular_offset = max(0, offset - vip_count)
+                regular_tickets = queryset.exclude(creator__in=vip_names).order_by("-id")
+                regular_items = list(regular_tickets[regular_offset : regular_offset + page.per_page - len(vip_items)])
+                current = Page(vip_items + regular_items, current.number, page)
         items = [TicketListSerializer(item, context={"fields": fields}).data for item in current]
         return WebUtils.response_success(
             {
