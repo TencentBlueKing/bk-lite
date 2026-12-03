@@ -1,6 +1,6 @@
 # CMDB 118 个采集入口功能验证记录
 
-日期：2026-09-15。此表逐行对应[凭据类型分类 P001–P118](../../cmdb-collection-credential-type-mapping.md#2-全部入口的字段类型与分类)。本地“参数通过”指用模拟仓库 ID 经 NodeParams 工厂解析并渲染节点配置，检查凭据明文不进入配置正文；它不代表目标认证或对象/关系采集成功。
+日期：2026-09-15。此表逐行对应[凭据类型分类 P001–P118](cmdb-collection-credential-type-mapping.md#2-全部入口的字段类型与分类)。本地“参数通过”指用模拟仓库 ID 经 NodeParams 工厂解析并渲染节点配置，检查凭据明文不进入配置正文；它不代表目标认证或对象/关系采集成功。
 
 本次可复现结果：118 项执行路径与凭据类型合同逐项运行；116 项需认证入口的节点配置逐项渲染通过，K8S/IP 探活 2 项认证不适用。Agent 文件与脚本测试覆盖当前仓库全部 120 个清单/123 条执行分支：242 项通过，MySQL JOB 额外分支缺两份脚本 1 项预期失败。Stargazer HTTP→Redis→Runtime→Plugin→NATS 核心链路 14 项通过、1 项跳过。现有采集专项回归复测为 722 通过、48 失败、6 跳过、1 项预期失败；上次同范围运行另有一项 150 目标事件循环延迟阈值失败，复测通过，属于待稳定性核对的波动，不能归并为 118 项通过。
 
@@ -129,7 +129,7 @@
 
 修复前 Stargazer 采集专项回归的 48 项失败中，40 项使用已移除的旧模块或 mock 路径（`core.task_queue`、`core.host_remote_callback`、`core.ansible_rpc` 等），需要按当前执行架构重写测试后再判断行为；其余 8 项是 PC 连接测试/脚本、Windows WMI 指标与主机回调断言不符。本次已单独修复 PC 连接测试超时及 WMI 维度测试；其余失败未在此阶段归并为采集可用。原始复测证据暂存 `/tmp/cmdb-stargazer-functional-20260915.xml` 与同名 `.log`。
 
-可复现测试：[服务端 118 项路径/116 项配置渲染](../../../enterprise/server/apps/cmdb_enterprise/tests/test_new_collect_objects_enterprise_boundary.py)、[Agent 120 个清单及执行分支](../../../agents/stargazer/tests/test_cmdb_manifest_deployability.py)、[18 项虚构成功](../../../agents/stargazer/tests/test_enterprise_placeholder_collectors.py)、[22 项通用 JOB 误发现](../../../agents/stargazer/tests/test_enterprise_generic_job_discovery.py)。后两组按已确认缺陷标记 xfail；修复对应采集器后再解除并补真实目标正向结果测试。需在有目标、部署、凭据管理真实实例、浏览器和回调环境后，对每行填写认证结果、对象/关系字段、失败/超时处理及任务更新后重新下发结果；凭据从环境注入，不写入文档。
+可复现测试：[服务端 118 项路径/116 项配置渲染](../../../../../enterprise/server/apps/cmdb_enterprise/tests/test_new_collect_objects_enterprise_boundary.py)、[Agent 120 个清单及执行分支](../../../../../agents/stargazer/tests/test_cmdb_manifest_deployability.py)、[18 项虚构成功](../../../../../agents/stargazer/tests/test_enterprise_placeholder_collectors.py)、[22 项通用 JOB 误发现](../../../../../agents/stargazer/tests/test_enterprise_generic_job_discovery.py)。后两组按已确认缺陷标记 xfail；修复对应采集器后再解除并补真实目标正向结果测试。需在有目标、部署、凭据管理真实实例、浏览器和回调环境后，对每行填写认证结果、对象/关系字段、失败/超时处理及任务更新后重新下发结果；凭据从环境注入，不写入文档。
 
 ## 问题归因与修复方案
 

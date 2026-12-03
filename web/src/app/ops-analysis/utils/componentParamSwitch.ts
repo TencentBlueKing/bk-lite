@@ -37,6 +37,28 @@ export const getComponentSwitchCandidates = (params?: ParamItem[]): ParamItem[] 
 
 export const findComponentSwitchParams = getComponentSwitchCandidates;
 
+/** 目录参数带上这一路已经保存的值。没有目录时直接用保存的参数。 */
+export const mergeSavedDataSourceParams = (
+  catalog: ParamItem[] | undefined,
+  saved: ParamItem[] | undefined,
+): ParamItem[] => {
+  if (!catalog?.length) return saved ?? [];
+  return catalog.map((param) => {
+    const override = (saved ?? []).find((item) => item.name === param.name);
+    return override ? { ...param, ...override } : param;
+  });
+};
+
+/** 这一路自己的对象切换。普通图和合成图的每一路都走这里。 */
+export const readSourceSwitchParam = (
+  chartType: string | undefined,
+  catalog: ParamItem[] | undefined,
+  saved: ParamItem[] | undefined,
+): ParamItem | undefined => {
+  if (!supportsComponentSwitch(chartType)) return undefined;
+  return findComponentSwitchParams(mergeSavedDataSourceParams(catalog, saved))[0];
+};
+
 export type ComponentSwitchValidationError = 'multipleComponentSwitchParams';
 
 export interface ComponentSwitchValidation {

@@ -1,6 +1,6 @@
 # 凭据补充后的 CMDB 采集接入方案复核
 
-> 本文为前一轮历史复核。其中按 SSH/执行驱动推导类型及“全部入口可用”的结论已被撤回；当前依据见[纠正后的类型目录](../../cmdb-collection-credential-type-mapping.md)和[118 项原表单清单](../../../specs/changes/cmdb-collection-credential-guidance/all-118-entry-credential-audit.md)。
+> 本文为前一轮历史复核。其中按 SSH/执行驱动推导类型及“全部入口可用”的结论已被撤回；当前依据见[纠正后的类型目录](cmdb-collection-credential-type-mapping.md)和[118 项原表单清单](../../../../../specs/changes/cmdb-collection-credential-guidance/all-118-entry-credential-audit.md)。
 
 日期：2026-09-15。最新状态：四项类型/字段补充已进入社区代码；编辑认证方式时的必需秘密校验已在本地修复并通过回归。CMDB 双来源、tree 分类/实际类型、任务引用保存、下发解析与 key 转换、前端额外连接字段、Region/PC 测试/SNMP-IPMI 调试入口及 CMDB 引用统计已在工作区实现，仍未部署或完成真实目标逐插件验收。存量任务凭据统一按“一次性认证”识别、回显、修改和下发，原端口与任务内加密凭据保留；已有凭据在下发时查最新值，不新增自动轮换推送机制。10 项工作及剩余验收见 §7。
 
@@ -19,7 +19,7 @@
 | 对象覆盖 | 当前合并对象树 118 项：社区 45、企业 73；目录外入口、合并平台和多执行器分支继续纳入 |
 | 运行环境 | 未部署服务、未刷新实际业务库的内置目录、未修改实际凭据或连接真实采集目标 |
 
-逐对象类型、分类、剩余字段及实现限制见[全量分类目录](../../cmdb-collection-credential-type-mapping.md)。本轮同步的网络配置文件采集新增 SSH/Telnet 分支，仍使用 `network/network_cli`，不增加对象树条目或独立凭据类型。
+逐对象类型、分类、剩余字段及实现限制见[全量分类目录](cmdb-collection-credential-type-mapping.md)。本轮同步的网络配置文件采集新增 SSH/Telnet 分支，仍使用 `network/network_cli`，不增加对象树条目或独立凭据类型。
 
 ## 2. 凭据管理补充验收与反馈清单
 
@@ -33,7 +33,7 @@
 | CRED-04 | 独立 Redfish 类型 | 新增主机分类 `redfish`，字段为 username/password | 已补；需区分实际类型 key 和 BMC 连接表单参数 |
 | 原有类型 | 分类共用与已有账户类型 | 当前共 13 种类型，7 个分类，16 个分类归属 | 不为每个数据库、每个云资源子对象重复新增相同认证类型 |
 
-证据：[类型定义](../../../server/apps/system_mgmt/services/credential_builtin.py)、[字段校验](../../../server/apps/system_mgmt/services/credential_schema.py)、[加密与公开字段](../../../server/apps/system_mgmt/services/credential_crypto.py)。代码中的定义数量不等于每个部署环境已经成功内置的数量。
+证据：[类型定义](../../../../../server/apps/system_mgmt/services/credential_builtin.py)、[字段校验](../../../../../server/apps/system_mgmt/services/credential_schema.py)、[加密与公开字段](../../../../../server/apps/system_mgmt/services/credential_crypto.py)。代码中的定义数量不等于每个部署环境已经成功内置的数量。
 
 ### 2.2 仍需反馈或落实的事项
 
@@ -53,9 +53,9 @@ R01 修复前最小复现（隔离测试库，未接入真实节点；以下两�
 | SSH 切换方式 | password 模式，已有 username/password，无 private_key | 仅将 auth_method 改为 key，不提交 private_key | 拒绝并要求私钥 | 保存成功 |
 | SNMP 升级安全等级 | v3/noAuthNoPriv，已有 username，无 auth_password/priv_password | 改为 authPriv，选择 SHA/AES，不提交两个秘密 | 拒绝并要求认证和隐私秘密 | 保存成功 |
 
-这两例共用同一根因。修复保留“编辑未改变认证要求，原秘密已存在时可留空”，不会要求所有编辑都重新输入秘密。正式回归用例位于 [test_credential_service.py](../../../server/apps/system_mgmt/tests/test_credential_service.py)，覆盖缺字段、空字符串、部分秘密补齐、已有秘密复用、反向切换与失败记录不变。此前已经保存的不完整凭据不做批量数据修改，再次编辑时需补齐当前模式的必填项；回滚代码不涉及数据格式或迁移。
+这两例共用同一根因。修复保留“编辑未改变认证要求，原秘密已存在时可留空”，不会要求所有编辑都重新输入秘密。正式回归用例位于 [test_credential_service.py](../../../../../server/apps/system_mgmt/tests/test_credential_service.py)，覆盖缺字段、空字符串、部分秘密补齐、已有秘密复用、反向切换与失败记录不变。此前已经保存的不完整凭据不做批量数据修改，再次编辑时需补齐当前模式的必填项；回滚代码不涉及数据格式或迁移。
 
-证据：[凭据服务](../../../server/apps/system_mgmt/services/credential_service.py) 中的 `BUILTIN_KEY_FALLBACKS`、`_builtin_seed_key`、`update_credential`、`_drop_passphrase_after_key_rotation`、`_public_credential`、`resolve_credential`。
+证据：[凭据服务](../../../../../server/apps/system_mgmt/services/credential_service.py) 中的 `BUILTIN_KEY_FALLBACKS`、`_builtin_seed_key`、`update_credential`、`_drop_passphrase_after_key_rotation`、`_public_credential`、`resolve_credential`。
 
 ### 2.3 不需要继续新增的凭据
 
@@ -117,17 +117,17 @@ R01 修复前最小复现（隔离测试库，未接入真实节点；以下两�
 
 | 环节 | 当前证据 | 实施时应完成 |
 |---|---|---|
-| tree 类型关联 | [collect_object_tree](../../../server/apps/cmdb/services/collect_object_tree.py) 按对象/驱动/协议返回 `credential_category` 和目录中真实可用的 `credential_type_keys`；备用 key 及字段契约均校验 | 业务库刷新内置目录后核对实际返回 |
-| 任务引用存储 | [候选池服务](../../../server/apps/cmdb/services/collect_credential_pool_service.py) 与 [序列化](../../../server/apps/cmdb/serializers/collect_serializer.py) 支持双来源、剩余字段与旧数据；切换来源清除旧认证值 | 用实际数据库和多候选任务复测保存/编辑 |
-| 解析与转换 | [下发解析器](../../../server/apps/cmdb/services/collect_vault_resolver.py) 在 BaseNodeParams 构建时解析全部仓库候选，校验目录类型并转换 key；旧手填来源继续原路下发 | 对每个真实采集器核对参数和结果 |
+| tree 类型关联 | [collect_object_tree](../../../../../server/apps/cmdb/services/collect_object_tree.py) 按对象/驱动/协议返回 `credential_category` 和目录中真实可用的 `credential_type_keys`；备用 key 及字段契约均校验 | 业务库刷新内置目录后核对实际返回 |
+| 任务引用存储 | [候选池服务](../../../../../server/apps/cmdb/services/collect_credential_pool_service.py) 与 [序列化](../../../../../server/apps/cmdb/serializers/collect_serializer.py) 支持双来源、剩余字段与旧数据；切换来源清除旧认证值 | 用实际数据库和多候选任务复测保存/编辑 |
+| 解析与转换 | [下发解析器](../../../../../server/apps/cmdb/services/collect_vault_resolver.py) 在 BaseNodeParams 构建时解析全部仓库候选，校验目录类型并转换 key；旧手填来源继续原路下发 | 对每个真实采集器核对参数和结果 |
 | 权限上下文 | 保存绑定操作者、domain/current_team；周期下发按绑定上下文重新由系统管理核验；手工辅助入口按当前操作者核验 | 用户失效、组织变化及多组织联调 |
-| 引用统计 | CMDB responder 已按 `vault_credential_id` 计数；[引用统计服务](../../../server/apps/system_mgmt/services/credential_ref_count.py) 仍依赖真实 Monitor responder | PostgreSQL JSON 查询及 Monitor 联调；不可伪造零引用 |
+| 引用统计 | CMDB responder 已按 `vault_credential_id` 计数；[引用统计服务](../../../../../server/apps/system_mgmt/services/credential_ref_count.py) 仍依赖真实 Monitor responder | PostgreSQL JSON 查询及 Monitor 联调；不可伪造零引用 |
 | 后续下发读取 | 每次参数构建重新 resolve，停用/越权/类型失配拒绝；旧手填任务不关联仓库 | 实际节点下一次下发行为验证 |
 | 前端 | 采集表单已提供来源切换、CredentialPicker 筛选、额外字段与编辑回显；18 个企业旧表单描述已补 | 浏览器交互与全插件逐项测试 |
 
 ## 5. 全版本逐插件验收边界
 
-全量行清单沿用[分类目录 §2、§3](../../cmdb-collection-credential-type-mapping.md)。每一个插件及其实际分支均须记录以下结果，不能用同类代表测试代替：
+全量行清单沿用[分类目录 §2、§3](cmdb-collection-credential-type-mapping.md)。每一个插件及其实际分支均须记录以下结果，不能用同类代表测试代替：
 
 本轮每项的本地证据、确定缺口及真实目标状态已记入[118 项功能验证记录](cmdb-collection-plugin-validation-2026-09-15.md)。其中 Agent 实现缺失、占位采集器虚构成功和通用 JOB 误发现都属于已复现的功能缺陷，不能仅标为“缺测试环境”。
 
@@ -278,33 +278,33 @@ apps/cmdb/tests/test_network_config_file_node_params.py \
 
 ### 9.1 查到的实际依据
 
-- 当前 [credentialDescriptors.ts](../../../web/src/app/cmdb/(pages)/assetManage/autoDiscovery/collection/profess/components/credentialDescriptors.ts) 中 ZStack 已声明 PlatformApiTask，字段 username/password/port/verify_tls，默认端口 8080。
+- 当前 [credentialDescriptors.ts](../../../../../web/src/app/cmdb/(pages)/assetManage/autoDiscovery/collection/profess/components/credentialDescriptors.ts) 中 ZStack 已声明 PlatformApiTask，字段 username/password/port/verify_tls，默认端口 8080。
 - 历史提交 `b1a3fd34c`（凭据描述改造 `cae36df3f` 的父提交）的专业采集 page.tsx 明确按 task_type 分派：cloud→CloudTask，protocol→SQLTask，snmp→SNMPTask，middleware→HostTask。它们分别有 accessKey/accessSecret/regions、user/password/port、SNMP 字段、username/password/port。
-- 18 项的 task_type 来自 [企业对象定义](../../../enterprise/server/apps/cmdb_enterprise/collect/new_collect_object_definitions.py)；各插件 plugin.yml 有连接预检配置；[GenericProtocolNodeParamsMixin](../../../enterprise/server/apps/cmdb_enterprise/collect/remaining_node_params.py) 有通用凭据参数构建。
+- 18 项的 task_type 来自 [企业对象定义](../../../../../enterprise/server/apps/cmdb_enterprise/collect/new_collect_object_definitions.py)；各插件 plugin.yml 有连接预检配置；[GenericProtocolNodeParamsMixin](../../../../../enterprise/server/apps/cmdb_enterprise/collect/remaining_node_params.py) 有通用凭据参数构建。
 - 原先其余 17 项未声明 credential descriptor，现已按旧表单补齐并在前端定向用例中逐个命中；仍需在浏览器和真实目标上逐项核对原表单及执行器的差异。
 
 ### 9.2 逐项接入表
 
 | 编号 | 插件 | 表单依据 | 本次绑定分类/类型 | 字段转换规则 | 表单剩余参数 / 配置对照 |
 |---|---|---|---|---|---|
-| L01 | ZStack `zstack` | 当前 PlatformApiTask：username/password；旧 CloudTask 作为别名兼容 | cloud/platform_api | 仓库 username/password → 当前同名字段；旧 accessKey/accessSecret 归一为账户字段 | 目标地址、port（当前默认 8080）、verify_tls；历史 regions 保留；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/zstack/plugin.yml)端口：8080 |
-| L02 | F5 `f5` | 旧 task_type=snmp → SNMPTask | network/snmp | version v2c→v2；security_level→level；auth_protocol→integrity；auth_password→authkey；priv_protocol→privacy；priv_password→privkey；算法转小写 | snmp_port（旧表单默认 161）、目标；保留已有拓扑选项；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/f5/plugin.yml)预检已改 SNMP/161，自定义端口保留；真实采集器仍待实现 |
-| L03 | 安全设备 `security_device` | 旧 task_type=snmp → SNMPTask | network/snmp | version v2c→v2；security_level→level；auth_protocol→integrity；auth_password→authkey；priv_protocol→privacy；priv_password→privkey；算法转小写 | snmp_port（旧表单默认 161）、目标；保留已有拓扑选项；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/security_device/plugin.yml)端口：161 |
-| L04 | 磁带库 `tape_library` | 旧 task_type=snmp → SNMPTask | network/snmp | version v2c→v2；security_level→level；auth_protocol→integrity；auth_password→authkey；priv_protocol→privacy；priv_password→privkey；算法转小写 | snmp_port（旧表单默认 161）、目标；保留已有拓扑选项；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/tape_library/plugin.yml)端口：161 |
-| L05 | Couchbase `couchbase` | 旧 task_type=protocol → SQLTask：user/password/port | database/sql | username→user；password 保持；Generic NodeParams 接受 user 并派生 username | port、目标；既有库名等专用字段按原表单保留；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/couchbase/plugin.yml)端口：8091 |
-| L06 | SAP HANA `sap_hana` | 旧 task_type=protocol → SQLTask：user/password/port | database/sql | username→user；password 保持；Generic NodeParams 接受 user 并派生 username | port、目标；既有库名等专用字段按原表单保留；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/sap_hana/plugin.yml)端口：未声明 |
-| L07 | InterSystems IRIS `iris` | 旧 task_type=protocol → SQLTask：user/password/port | database/sql | username→user；password 保持；Generic NodeParams 接受 user 并派生 username | port、目标；既有库名等专用字段按原表单保留；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/iris/plugin.yml)端口：未声明 |
-| L08 | TongRDS `tongrds` | 旧 task_type=protocol → SQLTask：user/password/port | database/sql | username→user；password 保持；Generic NodeParams 接受 user 并派生 username | port、目标；既有库名等专用字段按原表单保留；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/tongrds/plugin.yml)端口：6379 |
-| L09 | TDSQL `tdsql` | 旧 task_type=protocol → SQLTask：user/password/port | database/sql | username→user；password 保持；Generic NodeParams 接受 user 并派生 username | port、目标；既有库名等专用字段按原表单保留；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/tdsql/plugin.yml)端口：3306 |
-| L10 | IBM Storwize `ibm_storwize` | 旧 task_type=cloud → CloudTask：accessKey/accessSecret/regions | cloud/cloud（按旧 AK/SK 表单基线） | 仓库 access_key/secret_key 与旧 accessKey/accessSecret 对应；送 Generic NodeParams 时统一为其接受的 access_key/secret_key | regions、目标；已存 port/api_url 等非秘密参数保留；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/ibm_storwize/plugin.yml)端口：443 |
-| L11 | IBM DS `ibm_ds` | 旧 task_type=cloud → CloudTask：accessKey/accessSecret/regions | cloud/cloud（按旧 AK/SK 表单基线） | 仓库 access_key/secret_key 与旧 accessKey/accessSecret 对应；送 Generic NodeParams 时统一为其接受的 access_key/secret_key | regions、目标；已存 port/api_url 等非秘密参数保留；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/ibm_ds/plugin.yml)端口：443 |
-| L12 | EMC Symmetrix `emc_symmetrix` | 旧 task_type=cloud → CloudTask：accessKey/accessSecret/regions | cloud/cloud（按旧 AK/SK 表单基线） | 仓库 access_key/secret_key 与旧 accessKey/accessSecret 对应；送 Generic NodeParams 时统一为其接受的 access_key/secret_key | regions、目标；已存 port/api_url 等非秘密参数保留；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/emc_symmetrix/plugin.yml)端口：443 |
-| L13 | 宏杉存储 `macrosan` | 旧 task_type=cloud → CloudTask：accessKey/accessSecret/regions | cloud/cloud（按旧 AK/SK 表单基线） | 仓库 access_key/secret_key 与旧 accessKey/accessSecret 对应；送 Generic NodeParams 时统一为其接受的 access_key/secret_key | regions、目标；已存 port/api_url 等非秘密参数保留；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/macrosan/plugin.yml)端口：443 |
-| L14 | NetApp Cluster `netapp_cluster` | 旧 task_type=cloud → CloudTask：accessKey/accessSecret/regions | cloud/cloud（按旧 AK/SK 表单基线） | 仓库 access_key/secret_key 与旧 accessKey/accessSecret 对应；送 Generic NodeParams 时统一为其接受的 access_key/secret_key | regions、目标；已存 port/api_url 等非秘密参数保留；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/netapp_cluster/plugin.yml)端口：443 |
-| L15 | Oracle ZFS `oraclezfs` | 旧 task_type=cloud → CloudTask：accessKey/accessSecret/regions | cloud/cloud（按旧 AK/SK 表单基线） | 仓库 access_key/secret_key 与旧 accessKey/accessSecret 对应；送 Generic NodeParams 时统一为其接受的 access_key/secret_key | regions、目标；已存 port/api_url 等非秘密参数保留；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/oraclezfs/plugin.yml)端口：215 |
-| L16 | Infinidat `infinidat` | 旧 task_type=cloud → CloudTask：accessKey/accessSecret/regions | cloud/cloud（按旧 AK/SK 表单基线） | 仓库 access_key/secret_key 与旧 accessKey/accessSecret 对应；送 Generic NodeParams 时统一为其接受的 access_key/secret_key | regions、目标；已存 port/api_url 等非秘密参数保留；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/infinidat/plugin.yml)端口：443 |
-| L17 | XSKY `xsky` | 旧 task_type=cloud → CloudTask：accessKey/accessSecret/regions | cloud/cloud（按旧 AK/SK 表单基线） | 仓库 access_key/secret_key 与旧 accessKey/accessSecret 对应；送 Generic NodeParams 时统一为其接受的 access_key/secret_key | regions、目标；已存 port/api_url 等非秘密参数保留；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/xsky/plugin.yml)端口：8051 |
-| L18 | Ambari `ambari` | 旧 task_type=middleware → HostTask：username/password/port | host/ssh（按旧主机表单基线） | username/password 同名；SSH 密钥方式的 private_key/passphrase 经秘密环境变量引用下发；auth_method 一并下发；驱动仍为 protocol | port（旧主机表单默认 22）、目标；[插件配置](../../../enterprise/agents/stargazer/enterprise/plugins/inputs/ambari/plugin.yml)预检已改远程通道/22，自定义端口保留；真实采集器仍待实现 |
+| L01 | ZStack `zstack` | 当前 PlatformApiTask：username/password；旧 CloudTask 作为别名兼容 | cloud/platform_api | 仓库 username/password → 当前同名字段；旧 accessKey/accessSecret 归一为账户字段 | 目标地址、port（当前默认 8080）、verify_tls；历史 regions 保留；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/zstack/plugin.yml)端口：8080 |
+| L02 | F5 `f5` | 旧 task_type=snmp → SNMPTask | network/snmp | version v2c→v2；security_level→level；auth_protocol→integrity；auth_password→authkey；priv_protocol→privacy；priv_password→privkey；算法转小写 | snmp_port（旧表单默认 161）、目标；保留已有拓扑选项；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/f5/plugin.yml)预检已改 SNMP/161，自定义端口保留；真实采集器仍待实现 |
+| L03 | 安全设备 `security_device` | 旧 task_type=snmp → SNMPTask | network/snmp | version v2c→v2；security_level→level；auth_protocol→integrity；auth_password→authkey；priv_protocol→privacy；priv_password→privkey；算法转小写 | snmp_port（旧表单默认 161）、目标；保留已有拓扑选项；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/security_device/plugin.yml)端口：161 |
+| L04 | 磁带库 `tape_library` | 旧 task_type=snmp → SNMPTask | network/snmp | version v2c→v2；security_level→level；auth_protocol→integrity；auth_password→authkey；priv_protocol→privacy；priv_password→privkey；算法转小写 | snmp_port（旧表单默认 161）、目标；保留已有拓扑选项；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/tape_library/plugin.yml)端口：161 |
+| L05 | Couchbase `couchbase` | 旧 task_type=protocol → SQLTask：user/password/port | database/sql | username→user；password 保持；Generic NodeParams 接受 user 并派生 username | port、目标；既有库名等专用字段按原表单保留；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/couchbase/plugin.yml)端口：8091 |
+| L06 | SAP HANA `sap_hana` | 旧 task_type=protocol → SQLTask：user/password/port | database/sql | username→user；password 保持；Generic NodeParams 接受 user 并派生 username | port、目标；既有库名等专用字段按原表单保留；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/sap_hana/plugin.yml)端口：未声明 |
+| L07 | InterSystems IRIS `iris` | 旧 task_type=protocol → SQLTask：user/password/port | database/sql | username→user；password 保持；Generic NodeParams 接受 user 并派生 username | port、目标；既有库名等专用字段按原表单保留；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/iris/plugin.yml)端口：未声明 |
+| L08 | TongRDS `tongrds` | 旧 task_type=protocol → SQLTask：user/password/port | database/sql | username→user；password 保持；Generic NodeParams 接受 user 并派生 username | port、目标；既有库名等专用字段按原表单保留；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/tongrds/plugin.yml)端口：6379 |
+| L09 | TDSQL `tdsql` | 旧 task_type=protocol → SQLTask：user/password/port | database/sql | username→user；password 保持；Generic NodeParams 接受 user 并派生 username | port、目标；既有库名等专用字段按原表单保留；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/tdsql/plugin.yml)端口：3306 |
+| L10 | IBM Storwize `ibm_storwize` | 旧 task_type=cloud → CloudTask：accessKey/accessSecret/regions | cloud/cloud（按旧 AK/SK 表单基线） | 仓库 access_key/secret_key 与旧 accessKey/accessSecret 对应；送 Generic NodeParams 时统一为其接受的 access_key/secret_key | regions、目标；已存 port/api_url 等非秘密参数保留；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/ibm_storwize/plugin.yml)端口：443 |
+| L11 | IBM DS `ibm_ds` | 旧 task_type=cloud → CloudTask：accessKey/accessSecret/regions | cloud/cloud（按旧 AK/SK 表单基线） | 仓库 access_key/secret_key 与旧 accessKey/accessSecret 对应；送 Generic NodeParams 时统一为其接受的 access_key/secret_key | regions、目标；已存 port/api_url 等非秘密参数保留；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/ibm_ds/plugin.yml)端口：443 |
+| L12 | EMC Symmetrix `emc_symmetrix` | 旧 task_type=cloud → CloudTask：accessKey/accessSecret/regions | cloud/cloud（按旧 AK/SK 表单基线） | 仓库 access_key/secret_key 与旧 accessKey/accessSecret 对应；送 Generic NodeParams 时统一为其接受的 access_key/secret_key | regions、目标；已存 port/api_url 等非秘密参数保留；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/emc_symmetrix/plugin.yml)端口：443 |
+| L13 | 宏杉存储 `macrosan` | 旧 task_type=cloud → CloudTask：accessKey/accessSecret/regions | cloud/cloud（按旧 AK/SK 表单基线） | 仓库 access_key/secret_key 与旧 accessKey/accessSecret 对应；送 Generic NodeParams 时统一为其接受的 access_key/secret_key | regions、目标；已存 port/api_url 等非秘密参数保留；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/macrosan/plugin.yml)端口：443 |
+| L14 | NetApp Cluster `netapp_cluster` | 旧 task_type=cloud → CloudTask：accessKey/accessSecret/regions | cloud/cloud（按旧 AK/SK 表单基线） | 仓库 access_key/secret_key 与旧 accessKey/accessSecret 对应；送 Generic NodeParams 时统一为其接受的 access_key/secret_key | regions、目标；已存 port/api_url 等非秘密参数保留；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/netapp_cluster/plugin.yml)端口：443 |
+| L15 | Oracle ZFS `oraclezfs` | 旧 task_type=cloud → CloudTask：accessKey/accessSecret/regions | cloud/cloud（按旧 AK/SK 表单基线） | 仓库 access_key/secret_key 与旧 accessKey/accessSecret 对应；送 Generic NodeParams 时统一为其接受的 access_key/secret_key | regions、目标；已存 port/api_url 等非秘密参数保留；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/oraclezfs/plugin.yml)端口：215 |
+| L16 | Infinidat `infinidat` | 旧 task_type=cloud → CloudTask：accessKey/accessSecret/regions | cloud/cloud（按旧 AK/SK 表单基线） | 仓库 access_key/secret_key 与旧 accessKey/accessSecret 对应；送 Generic NodeParams 时统一为其接受的 access_key/secret_key | regions、目标；已存 port/api_url 等非秘密参数保留；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/infinidat/plugin.yml)端口：443 |
+| L17 | XSKY `xsky` | 旧 task_type=cloud → CloudTask：accessKey/accessSecret/regions | cloud/cloud（按旧 AK/SK 表单基线） | 仓库 access_key/secret_key 与旧 accessKey/accessSecret 对应；送 Generic NodeParams 时统一为其接受的 access_key/secret_key | regions、目标；已存 port/api_url 等非秘密参数保留；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/xsky/plugin.yml)端口：8051 |
+| L18 | Ambari `ambari` | 旧 task_type=middleware → HostTask：username/password/port | host/ssh（按旧主机表单基线） | username/password 同名；SSH 密钥方式的 private_key/passphrase 经秘密环境变量引用下发；auth_method 一并下发；驱动仍为 protocol | port（旧主机表单默认 22）、目标；[插件配置](../../../../../enterprise/agents/stargazer/enterprise/plugins/inputs/ambari/plugin.yml)预检已改远程通道/22，自定义端口保留；真实采集器仍待实现 |
 
 上述是按用户指定基线确定的接入映射，不是对厂商真实认证协议的重新认定。分类统计为：当前平台账户 1 项、旧 SNMP 表单 3 项、旧 SQL 表单 5 项、旧 CloudTask 8 项、旧 HostTask 1 项，共 18 项；没有新增凭据类型。
 

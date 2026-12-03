@@ -1,4 +1,5 @@
 import json
+import tomllib
 from datetime import timedelta
 
 import pytest
@@ -18,6 +19,8 @@ from apps.monitor.services.collect_detect import (
     REGION_ENV_UNAVAILABLE_MESSAGE,
     STARGAZER_UNREACHABLE_MESSAGE,
     CollectDetectService,
+    inflight_task_is_live,
+    inject_stargazer_collect_detect_header,
     probe_timeout_message,
 )
 from apps.monitor.services.collect_detect_runtime import (
@@ -29,6 +32,7 @@ from apps.monitor.services.collect_detect_runtime import (
 from apps.monitor.services.plugin import MonitorPluginService
 from apps.node_mgmt.models import CloudRegion, Collector, Node
 from apps.rpc.exceptions import RpcTimeoutError
+from apps.rpc.executor import EXECUTE_LOCAL_RPC_TIMEOUT_GRACE_SECONDS
 
 
 class _RegionEnvState:
@@ -1731,3 +1735,362 @@ def test_http_collect_detect_defaults_to_120_seconds(monkeypatch):
     )
 
     assert dispatched == [HTTP_DEFAULT_TIMEOUT_SECONDS, 60, 600]
+
+
+def _telegraf_detect_config(command: str) -> str:
+    marker = "BK_LITE_TELEGRAF_PREFLIGHT_EOF"
+    start = command.index(f"<<'{marker}'\n") + len(f"<<'{marker}'\n")
+    end = command.index(f"\n{marker}\n", start)
+    return command[start:end]
+
+
+def _assert_detect_header(config: str):
+    parsed = tomllib.loads(config)
+    prometheus = parsed["inputs"]["prometheus"]
+    assert prometheus[0]["http_headers"]["X-Collect-Detect"] == "true"
+    return parsed
+
+
+def test_inject_stargazer_collect_detect_header_covers_monitor_url_shapes():
+    subtable = """[[inputs.prometheus]]
+    urls = ["${STARGAZER_URL}/api/monitor/vmware/metrics"]
+    [inputs.prometheus.http_headers]
+        username = "collector"
+        password = "${PASSWORD__cfg}"
+"""
+    inline = """[[inputs.prometheus]]
+    urls = ["${STARGAZER_URL}/api/enterprise/monitor/db/metrics"]
+    http_headers = { username = "collector", password = "secret" }
+"""
+    missing = """[[inputs.prometheus]]
+    urls = ["${STARGAZER_URL}/api/enterprise/monitor/host/metrics"]
+    interval = "60s"
+[[inputs.cpu]]
+    percpu = false
+"""
+    dotted = """[[inputs.prometheus]]
+    urls = ["${STARGAZER_URL}/api/monitor/qcloud/metrics"]
+    http_headers.username = "collector"
+"""
+    multiline = """[[inputs.prometheus]]
+    urls = ["${STARGAZER_URL}/api/monitor/host/metrics"]
+    http_headers = {
+        host = "10.0.0.8",
+    }
+"""
+
+    subtable_once = inject_stargazer_collect_detect_header(subtable)
+    subtable_parsed = _assert_detect_header(subtable_once)
+    assert subtable_parsed["inputs"]["prometheus"][0]["http_headers"]["username"] == "collector"
+    assert subtable_parsed["inputs"]["prometheus"][0]["http_headers"]["password"] == "${PASSWORD__cfg}"
+    assert inject_stargazer_collect_detect_header(subtable_once) == subtable_once
+
+    inline_parsed = _assert_detect_header(inject_stargazer_collect_detect_header(inline))
+    assert inline_parsed["inputs"]["prometheus"][0]["http_headers"]["password"] == "secret"
+
+    missing_text = inject_stargazer_collect_detect_header(missing)
+    missing_parsed = _assert_detect_header(missing_text)
+    assert missing_parsed["inputs"]["cpu"][0]["percpu"] is False
+    assert "X-Collect-Detect" not in missing_text.split("[[inputs.cpu]]", 1)[1]
+
+    dotted_parsed = tomllib.loads(inject_stargazer_collect_detect_header(dotted))
+    assert dotted_parsed["inputs"]["prometheus"][0]["http_headers"]["X-Collect-Detect"] == "true"
+    assert dotted_parsed["inputs"]["prometheus"][0]["http_headers"]["username"] == "collector"
+
+    multiline_parsed = _assert_detect_header(inject_stargazer_collect_detect_header(multiline))
+    assert multiline_parsed["inputs"]["prometheus"][0]["http_headers"]["host"] == "10.0.0.8"
+
+
+def test_inject_stargazer_collect_detect_header_skips_non_stargazer_templates():
+    cpu = "[[inputs.cpu]]\n  percpu = true\n"
+    exporter = '[[inputs.prometheus]]\n  urls = ["http://127.0.0.1:9100/metrics"]\n'
+    other_stargazer = '[[inputs.prometheus]]\n  urls = ["${STARGAZER_URL}/api"]\n'
+    assert inject_stargazer_collect_detect_header(cpu) == cpu
+    assert inject_stargazer_collect_detect_header(exporter) == exporter
+    assert inject_stargazer_collect_detect_header(other_stargazer) == other_stargazer
+    assert "X-Collect-Detect" not in inject_stargazer_collect_detect_header(cpu + "\n" + exporter)
+
+
+@pytest.mark.django_db
+def test_collect_detect_run_injects_header_only_for_stargazer_monitor_templates(monkeypatch, collect_detect_region_env):
+    collect_detect_region_env.region = {"STARGAZER_URL": "http://stargazer.internal"}
+    collect_detect_region_env.public = {}
+    _plugin, monitor_task = _prepare_detect_task(
+        node_id="node-sg-header",
+        plugin_name="StargazerVmware",
+        collect_type="http",
+        templates=[
+            (
+                "vmware",
+                "\n".join(
+                    [
+                        "[[inputs.prometheus]]",
+                        '  urls = ["${STARGAZER_URL}/api/monitor/vmware/metrics"]',
+                        "  [inputs.prometheus.http_headers]",
+                        '    host = "{{ host }}"',
+                        "",
+                    ]
+                ),
+            )
+        ],
+        task_fingerprint="fp-sg-header",
+    )
+    executed = {"called": False}
+    _bind_executor(monkeypatch, executed, result={"success": True, "result": "vmware_up value=1", "error": ""})
+
+    CollectDetectService.run_task(
+        monitor_task.id,
+        {"instance": {"config_id": "detect", "host": "vcenter.local"}, "env": {}, "timeout": 30},
+    )
+
+    command = executed["command"]
+    config = _telegraf_detect_config(command)
+    parsed = tomllib.loads(config)
+    headers = parsed["inputs"]["prometheus"][0]["http_headers"]
+    assert headers["X-Collect-Detect"] == "true"
+    assert headers["host"] == "vcenter.local"
+    assert "${STARGAZER_URL}/api/monitor/vmware/metrics" in config
+
+    enterprise_task = CollectDetectTask.objects.create(
+        status="pending",
+        phase="validate",
+        monitor_plugin_id=monitor_task.monitor_plugin_id,
+        monitor_object_id=1,
+        collector="Telegraf",
+        collect_type="http",
+        node_id="node-sg-header",
+        request_fingerprint="fp-sg-enterprise",
+        created_by="admin",
+        organization=3,
+    )
+    MonitorPluginConfigTemplate.objects.filter(plugin_id=monitor_task.monitor_plugin_id).update(
+        content='[[inputs.prometheus]]\n  urls = ["${STARGAZER_URL}/api/enterprise/monitor/db/metrics"]\n'
+    )
+    CollectDetectService.run_task(enterprise_task.id, {"instance": {"config_id": "detect"}, "env": {}, "timeout": 30})
+    enterprise_config = _telegraf_detect_config(executed["command"])
+    enterprise_parsed = tomllib.loads(enterprise_config)
+    assert enterprise_parsed["inputs"]["prometheus"][0]["http_headers"]["X-Collect-Detect"] == "true"
+
+    cpu_task = CollectDetectTask.objects.create(
+        status="pending",
+        phase="validate",
+        monitor_plugin_id=monitor_task.monitor_plugin_id,
+        monitor_object_id=1,
+        collector="Telegraf",
+        collect_type="http",
+        node_id="node-sg-header",
+        request_fingerprint="fp-sg-cpu",
+        created_by="admin",
+        organization=3,
+    )
+    MonitorPluginConfigTemplate.objects.filter(plugin_id=monitor_task.monitor_plugin_id).update(content="[[inputs.cpu]]\n  percpu = true\n")
+    CollectDetectService.run_task(cpu_task.id, {"instance": {"config_id": "detect"}, "env": {}, "timeout": 30})
+    assert "X-Collect-Detect" not in executed["command"]
+
+
+def _capture_detect_dispatch(monkeypatch):
+    dispatched = {}
+
+    def delay(task_id, runtime_payload):
+        dispatched["task_id"] = task_id
+        dispatched["runtime_payload"] = runtime_payload
+
+    monkeypatch.setattr("apps.monitor.tasks.collect_detect.run_collect_detect_task.delay", delay)
+    return dispatched
+
+
+class _RecordingExecutor:
+    def __init__(self, bucket):
+        self.bucket = bucket
+
+    def __call__(self, node_id):
+        self.bucket["node_id"] = node_id
+        return self
+
+    def execute_local(self, command, timeout=60, shell=None, env=None):
+        self.bucket.update(command=command, timeout=timeout, shell=shell, env=env)
+        return {"success": True, "result": "up value=1", "error": ""}
+
+
+@pytest.mark.django_db
+def test_nonscript_collect_detect_reuses_form_timeout(monkeypatch):
+    dispatched = _capture_detect_dispatch(monkeypatch)
+    cases = [
+        ("ping", {"timeout": 45, "instance": {"timeout": 60, "interval": 300}}, 45),
+        ("http", {"timeout": 9999, "instance": {"interval": 300, "timeout": 60}}, 600),
+        ("ping", {"timeout": "", "instance": {"timeout": 60}}, 70),
+        ("ping", {"instance": {"timeout": 60}}, 70),
+        ("ping", {"instance": {"timeout": 10}}, 20),
+        ("ping", {"instance": {"timeout": "10"}}, 20),
+        ("ping", {"instance": {"timeout": 1}}, 15),
+        ("ping", {"instance": {"timeout": "1s"}}, 15),
+        ("ping", {"instance": {"timeout": "60s"}}, 70),
+        ("ping", {"instance": {"timeout": " 60S "}}, 70),
+        ("snmp", {"instance": {"timeout": "2m"}}, 130),
+        ("snmp", {"instance": {"timeout": "2M"}}, 130),
+        ("ping", {"instance": {"timeout": 60.5}}, 70),
+        ("ping", {"instance": {"timeout": 1000}}, 600),
+        ("ping", {"instance": {"timeout": "20m"}}, 600),
+        ("http", {"instance": {"interval": 300}}, 300),
+        ("http", {"instance": {"interval": "300s"}}, 300),
+        ("http", {"instance": {"interval": "300S"}}, 300),
+        ("http", {"instance": {"interval": "5m"}}, 300),
+        ("http", {"instance": {"interval": 10}}, 15),
+        ("http", {"instance": {"interval": 900}}, 600),
+        ("http", {"instance": {"timeout": "nope", "interval": 300}}, 300),
+        ("http", {"instance": {"timeout": 0, "interval": 300}}, 300),
+        ("http", {"instance": {"timeout": -1, "interval": "300s"}}, 300),
+        ("http", {"instance": {"timeout": "", "interval": 300}}, 300),
+        ("http", {"instance": {"timeout": True, "interval": 300}}, 300),
+        ("http", {"instance": {"host": "10.0.0.8"}}, HTTP_DEFAULT_TIMEOUT_SECONDS),
+        ("ping", {"instance": {"interval": 300}}, 60),
+        ("ping", {"instance": {"host": "10.0.0.9"}}, 60),
+        ("cpu", {"instance": {"timeout": "abc"}}, 60),
+        ("http", {"timeout": 0, "instance": {"interval": 300, "timeout": 60}}, HTTP_DEFAULT_TIMEOUT_SECONDS),
+        ("ping", {"timeout": "bad", "instance": {"timeout": 60}}, 60),
+    ]
+    user = _detect_user()
+    for index, (collect_type, payload, expected) in enumerate(cases):
+        plugin = MonitorPlugin.objects.create(
+            name=f"FormTimeout{index}{collect_type}",
+            collector="Telegraf",
+            collect_type=collect_type,
+            support_collect_detect=True,
+        )
+        task = CollectDetectService.create_task(
+            {
+                "monitor_plugin_id": plugin.id,
+                "monitor_object_id": 1,
+                "node_id": f"node-form-timeout-{index}",
+                **payload,
+            },
+            user=user,
+            organization=3,
+        )
+        assert task.request_snapshot["timeout"] == expected, (index, collect_type, payload)
+        assert dispatched["runtime_payload"]["timeout"] == expected, (index, collect_type, payload)
+        form_timeout = (payload.get("instance") or {}).get("timeout")
+        if form_timeout not in (None, "") and not isinstance(form_timeout, bool):
+            assert task.request_snapshot["instance"]["timeout"] == form_timeout
+
+
+@pytest.mark.django_db
+def test_http_interval_timeout_is_shared_by_create_run_and_inflight_window(monkeypatch):
+    node_id = "node-http-interval"
+    create_collect_detect_node(
+        node_id=node_id,
+        operating_system="linux",
+        executable_path="/opt/fusion-collectors/bin/telegraf",
+    )
+    plugin = MonitorPlugin.objects.create(
+        name="HttpIntervalTimeout",
+        collector="Telegraf",
+        collect_type="http",
+        support_collect_detect=True,
+    )
+    MonitorPluginConfigTemplate.objects.create(
+        plugin=plugin,
+        type="http",
+        config_type="http",
+        file_type="toml",
+        content="[[inputs.http]]\n  urls = [\"http://example\"]\n",
+    )
+    dispatched = _capture_detect_dispatch(monkeypatch)
+    user = _detect_user()
+    payload = {
+        "monitor_plugin_id": plugin.id,
+        "monitor_object_id": 1,
+        "node_id": node_id,
+        "instance": {"interval": 300, "host": "cloud.example"},
+    }
+    first = CollectDetectService.create_task(payload, user=user, organization=3)
+    first_payload = dict(dispatched["runtime_payload"])
+    second = CollectDetectService.create_task(
+        {**payload, "instance": {"interval": "300s", "host": "cloud-2.example"}},
+        user=user,
+        organization=3,
+    )
+
+    assert first.request_snapshot["timeout"] == 300
+    assert first_payload["timeout"] == 300
+    assert first_payload["instance"]["interval"] == 300
+    assert second.request_snapshot["timeout"] == 300
+
+    grace = EXECUTE_LOCAL_RPC_TIMEOUT_GRACE_SECONDS
+    still_live = timezone.now() - timedelta(seconds=200)
+    CollectDetectTask.objects.filter(id__in=[first.id, second.id]).update(created_at=still_live)
+    first.refresh_from_db()
+    assert inflight_task_is_live(first) is True
+    with pytest.raises(Throttled) as raised:
+        CollectDetectService.create_task(
+            {**payload, "instance": {"interval": 300, "host": "cloud-3.example"}},
+            user=user,
+            organization=3,
+        )
+    assert raised.value.status_code == 429
+
+    expired = timezone.now() - timedelta(seconds=300 + grace + 5)
+    CollectDetectTask.objects.filter(id__in=[first.id, second.id]).update(created_at=expired)
+    first.refresh_from_db()
+    assert inflight_task_is_live(first) is False
+    followed = CollectDetectService.create_task(
+        {**payload, "instance": {"interval": 300, "host": "cloud-4.example"}},
+        user=user,
+        organization=3,
+    )
+    assert followed.request_snapshot["timeout"] == 300
+
+    executed = {}
+    monkeypatch.setattr("apps.monitor.services.collect_detect.Executor", _RecordingExecutor(executed))
+    CollectDetectService.run_task(first.id, first_payload)
+    assert executed["timeout"] == first.request_snapshot["timeout"] == 300
+
+
+@pytest.mark.django_db
+def test_script_collect_detect_timeout_stays_on_interval(monkeypatch):
+    node_id = "node-script-timeout"
+    create_collect_detect_node(
+        node_id=node_id,
+        operating_system="linux",
+        executable_path="/opt/fusion-collectors/bin/telegraf",
+    )
+    monitor_object = MonitorObject.objects.create(name="ScriptTimeoutHost")
+    plugin = MonitorPlugin.objects.create(
+        name="ScriptTimeoutDetect",
+        collector="Telegraf",
+        collect_type="script",
+        template_type="script",
+        support_collect_detect=True,
+    )
+    plugin.monitor_object.add(monitor_object)
+    dispatched = _capture_detect_dispatch(monkeypatch)
+    task = CollectDetectService.create_task(
+        {
+            "monitor_plugin_id": plugin.id,
+            "monitor_object_id": 1,
+            "node_id": node_id,
+            "timeout": 30,
+            "instance": {"interval": 60, "timeout": 10, "script": "echo ok", "instance_id": "script-1"},
+        },
+        user=_detect_user(),
+        organization=3,
+    )
+    runtime_payload = dict(dispatched["runtime_payload"])
+    assert task.request_snapshot["timeout"] == 69
+    assert runtime_payload["timeout"] == 69
+    assert "timeout" not in task.request_snapshot["instance"]
+    assert "timeout" not in runtime_payload["instance"]
+
+    grace = EXECUTE_LOCAL_RPC_TIMEOUT_GRACE_SECONDS
+    # 70s 落在默认 60s 窗口之外、interval 推导出的 69s 窗口之内。
+    CollectDetectTask.objects.filter(id=task.id).update(created_at=timezone.now() - timedelta(seconds=70))
+    task.refresh_from_db()
+    assert inflight_task_is_live(task) is True
+    CollectDetectTask.objects.filter(id=task.id).update(created_at=timezone.now() - timedelta(seconds=69 + grace + 5))
+    task.refresh_from_db()
+    assert inflight_task_is_live(task) is False
+
+    executed = {}
+    monkeypatch.setattr("apps.monitor.services.collect_detect.Executor", _RecordingExecutor(executed))
+    CollectDetectService.run_task(task.id, runtime_payload)
+    assert executed["timeout"] == 69

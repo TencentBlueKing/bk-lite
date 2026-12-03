@@ -665,8 +665,8 @@ async def test_monitor_http_uses_the_same_runtime_and_result_pipeline(redis_clie
             headers={**headers, "Authorization": "Bearer current-token"},
         )
 
-    assert accepted.status_code == 202
-    assert next_cycle.status_code == 202
+    assert accepted.status_code == 200
+    assert next_cycle.status_code == 200
     assert next_cycle.headers["x-task-status"] == "accepted"
     assert preflight.targets == ["10.10.24.20"]
     assert plugin.calls == [("10.10.24.20", "credential-1", 1)]

@@ -7,12 +7,15 @@ import {
   referenceLineColor,
   chartDisplayControls,
 } from '@/app/ops-analysis/utils/chartDisplay';
+import type { NamePath } from 'antd/es/form/interface';
 import type { OpsAnalysisWidgetSurface } from '@/app/ops-analysis/utils/chartTypeSurface';
+import { withNamePrefix } from './chartRoleFieldsSection';
 
 interface ChartDisplayFieldsProps {
   t: (key: string) => string;
   chartType?: string;
   surface?: OpsAnalysisWidgetSurface;
+  namePrefix?: NamePath;
 }
 
 const CountLabel = ({
@@ -94,10 +97,12 @@ export const ChartDisplayFields: React.FC<ChartDisplayFieldsProps> = ({
   t,
   chartType,
   surface,
+  namePrefix,
 }) => {
+  const field = (name: string) => withNamePrefix(namePrefix, name);
   const controls = chartDisplayControls(chartType);
   const showAutoScroll = controls.autoScroll && surface === 'screen';
-  const autoScrollOn = Form.useWatch('autoScroll') === true;
+  const autoScrollOn = Form.useWatch(field('autoScroll')) === true;
   const showScrollSeconds = showAutoScroll && autoScrollOn;
   const stackBesideSort = controls.sort && controls.stackBars;
   const rankingCount = Boolean(controls.limit && !controls.sort && !stackBesideSort);
@@ -124,7 +129,7 @@ export const ChartDisplayFields: React.FC<ChartDisplayFieldsProps> = ({
                   tip={chartType === 'bar' ? t(CHART_DISPLAY_I18N.timeIgnored) : undefined}
                 />
               )}
-              name="displayLimit"
+              name={field('displayLimit')}
             >
               <InputNumber
                 min={1}
@@ -137,7 +142,7 @@ export const ChartDisplayFields: React.FC<ChartDisplayFieldsProps> = ({
           <Form.Item
             className="col-span-1 min-w-0"
             label={t(CHART_DISPLAY_I18N.sort)}
-            name="sortByValue"
+            name={field('sortByValue')}
             valuePropName="checked"
           >
             <Switch />
@@ -145,7 +150,7 @@ export const ChartDisplayFields: React.FC<ChartDisplayFieldsProps> = ({
           <Form.Item
             className="col-span-1 min-w-0"
             label={t(CHART_DISPLAY_I18N.stackBars)}
-            name="stackBars"
+            name={field('stackBars')}
             valuePropName="checked"
           >
             <Switch />
@@ -156,7 +161,7 @@ export const ChartDisplayFields: React.FC<ChartDisplayFieldsProps> = ({
           <Form.Item
             className="col-span-2 min-w-0"
             label={t(CHART_DISPLAY_I18N.count)}
-            name="displayLimit"
+            name={field('displayLimit')}
           >
             <InputNumber
               min={1}
@@ -179,7 +184,7 @@ export const ChartDisplayFields: React.FC<ChartDisplayFieldsProps> = ({
                   tip={chartType === 'bar' ? t(CHART_DISPLAY_I18N.timeIgnored) : undefined}
                 />
               )}
-              name="displayLimit"
+              name={field('displayLimit')}
             >
               <InputNumber
                 min={1}
@@ -193,7 +198,7 @@ export const ChartDisplayFields: React.FC<ChartDisplayFieldsProps> = ({
             <Form.Item
               className="min-w-0"
               label={t(CHART_DISPLAY_I18N.sort)}
-              name="sortByValue"
+              name={field('sortByValue')}
               valuePropName="checked"
             >
               <Switch />
@@ -210,7 +215,7 @@ export const ChartDisplayFields: React.FC<ChartDisplayFieldsProps> = ({
       {controls.referenceLines ? (
         <div className="col-span-2 mt-3">
           <Form.Item label={t(CHART_DISPLAY_I18N.referenceLines)} className="!mb-0">
-            <Form.List name="referenceLines">
+            <Form.List name={field('referenceLines')}>
               {(fields, { add, remove }) => (
                 <div className="rounded-xl bg-(--color-fill-2) p-3">
                     {fields.length === 0 ? (

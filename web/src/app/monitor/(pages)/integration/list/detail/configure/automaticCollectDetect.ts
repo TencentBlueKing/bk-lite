@@ -21,6 +21,9 @@ export interface CollectDetectTaskLike {
 
 export const DEFAULT_COLLECT_DETECT_TIMEOUT_SECONDS = 60;
 export const HTTP_COLLECT_DETECT_TIMEOUT_SECONDS = 120;
+export const COLLECT_DETECT_TIMEOUT_MAX_SECONDS = 600;
+export const COLLECT_DETECT_FORM_TIMEOUT_MIN_SECONDS = 15;
+export const COLLECT_DETECT_FORM_TIMEOUT_MARGIN_SECONDS = 10;
 export const COLLECT_DETECT_POLL_INTERVAL_MS = 2000;
 export const COLLECT_DETECT_POLL_MARGIN_SECONDS = 20;
 /** 批量创建必须低于后端 2/second，并发 1 再留启动间隔。 */
@@ -33,6 +36,75 @@ export const defaultCollectDetectTimeoutSeconds = (collectType?: string | null) 
     .toLowerCase() === 'http'
     ? HTTP_COLLECT_DETECT_TIMEOUT_SECONDS
     : DEFAULT_COLLECT_DETECT_TIMEOUT_SECONDS;
+
+const COLLECT_DETECT_DURATION_PATTERN =
+  /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:\s*([sm]))?\s*$/i;
+
+/** 与后端 `_parse_positive_duration_seconds` 同口径。无效或非正数返回 null。 */
+export const parseCollectDetectDurationSeconds = (
+  value: unknown
+): number | null => {
+  if (typeof value === 'boolean' || value == null || value === '') {
+    return null;
+  }
+  let number: number;
+  let multiplier = 1;
+  if (typeof value === 'number') {
+    number = value;
+  } else if (typeof value === 'string') {
+    const matched = COLLECT_DETECT_DURATION_PATTERN.exec(value);
+    if (!matched) return null;
+    number = Number(matched[1]);
+    if ((matched[2] || '').toLowerCase() === 'm') {
+      multiplier = 60;
+    }
+  } else {
+    return null;
+  }
+  const seconds = number * multiplier;
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return null;
+  }
+  return seconds;
+};
+
+const clampFormDetectTimeout = (seconds: number) => {
+  if (seconds < COLLECT_DETECT_FORM_TIMEOUT_MIN_SECONDS) {
+    return COLLECT_DETECT_FORM_TIMEOUT_MIN_SECONDS;
+  }
+  if (seconds > COLLECT_DETECT_TIMEOUT_MAX_SECONDS) {
+    return COLLECT_DETECT_TIMEOUT_MAX_SECONDS;
+  }
+  return Math.trunc(seconds);
+};
+
+/**
+ * 非脚本探测超时，优先级与后端 `_resolve_nonscript_runtime_timeout` 一致：
+ * 表单 timeout（+10s 启动余量，15–600s）→ http 的 interval（15–600s）→ 120/60 默认。
+ * 返回值可直接作为请求体 timeout，后端不会再加一次余量。
+ */
+export const resolveCollectDetectTimeoutSeconds = (
+  collectType?: string | null,
+  instance?: Record<string, unknown> | null
+) => {
+  const formTimeout = parseCollectDetectDurationSeconds(instance?.timeout);
+  if (formTimeout != null) {
+    return clampFormDetectTimeout(
+      formTimeout + COLLECT_DETECT_FORM_TIMEOUT_MARGIN_SECONDS
+    );
+  }
+  if (
+    String(collectType || '')
+      .trim()
+      .toLowerCase() === 'http'
+  ) {
+    const interval = parseCollectDetectDurationSeconds(instance?.interval);
+    if (interval != null) {
+      return clampFormDetectTimeout(interval);
+    }
+  }
+  return defaultCollectDetectTimeoutSeconds(collectType);
+};
 
 export const collectDetectMaxRetries = (
   debugTimeoutSeconds: number,

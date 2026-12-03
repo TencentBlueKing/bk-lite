@@ -1,12 +1,17 @@
+from types import SimpleNamespace
+
 import pytest
 
 from apps.system_mgmt.models import Menu, Role
 from apps.system_mgmt.services.platform_roles import (
     PLATFORM_ADMIN_ROLE_NAMES,
     PLATFORM_AUDITOR_ROLE_NAMES,
+    can_assign_platform_identities,
     ensure_platform_auditor_role,
+    identity_kind_from_role_ids,
     is_platform_admin,
     is_platform_auditor,
+    platform_identity_kind,
     view_permission_map,
 )
 
@@ -20,6 +25,14 @@ def test_role_name_detection():
     assert is_platform_auditor(["admin"]) is False
     assert PLATFORM_ADMIN_ROLE_NAMES == frozenset({"admin", "system-manager--admin"})
     assert PLATFORM_AUDITOR_ROLE_NAMES == frozenset({"auditor", "system-manager--auditor"})
+    assert can_assign_platform_identities(SimpleNamespace(is_superuser=True)) is True
+    assert can_assign_platform_identities(SimpleNamespace(is_superuser=False, is_auditor=True)) is False
+    assert platform_identity_kind(is_superuser=True, is_auditor=True) == "superuser"
+    assert platform_identity_kind(is_superuser=False, is_auditor=True) == "auditor"
+    assert platform_identity_kind(is_superuser=False, is_auditor=False) == "normal"
+    assert identity_kind_from_role_ids([1, 2], 1, 3) == "superuser"
+    assert identity_kind_from_role_ids([3], 1, 3) == "auditor"
+    assert identity_kind_from_role_ids([2], 1, 3) == "normal"
 
 
 @pytest.mark.django_db

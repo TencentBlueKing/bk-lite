@@ -63,6 +63,8 @@ import { cloneDeep } from 'lodash';
 import { fillOptionalFormFields, usePluginFromJson } from '@/app/monitor/hooks/integration/usePluginFromJson';
 import { useConfigRenderer } from '@/app/monitor/hooks/integration/useConfigRenderer';
 import { cloudRegionProviderFromPlugin, useCloudRegionOptions } from '@/app/monitor/hooks/integration/useQcloudRegionOptions';
+import { CloudRegionFormProvider } from '@/app/monitor/hooks/integration/cloudRegionFormContext';
+import { nextCachedPluginForm } from './pluginFormCache';
 import {
   getSnmpFilterMutexConflicts,
   trackSnmpFilterMutexLastChanged
@@ -83,7 +85,7 @@ import {
   collectDetectAlertType,
   collectDetectMaxRetries,
   CollectDetectMode,
-  defaultCollectDetectTimeoutSeconds,
+  resolveCollectDetectTimeoutSeconds,
   getCollectDetectOutputBlocks as buildCollectDetectOutputBlocks,
   getCollectDetectResultPresentation,
   getRowsForBatchCollectDetect,
@@ -547,6 +549,15 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     provider: regionProvider || 'qcloud',
     form,
   });
+  const cloudRegionFormState = useMemo(
+    () => ({
+      regionOptions,
+      loadingRegions,
+      refreshRegions,
+      multiple: regionMultiple,
+    }),
+    [regionOptions, loadingRegions, refreshRegions, regionMultiple]
+  );
 
   // 获取表单配置
   const formConfig = useMemo(() => {
@@ -1250,9 +1261,13 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
       cancelInFlightCollectDetectExcept(rowKey);
     }
     activeCollectDetectFingerprintRef.current[rowKey] = fingerprint;
+    const detectInstance = buildDetectInstance(record);
     const debugTimeout = isScriptTemplate
       ? scriptTimeoutFromInterval(form.getFieldValue('interval'))
-      : defaultCollectDetectTimeoutSeconds(currentConfig?.collect_type);
+      : resolveCollectDetectTimeoutSeconds(
+        currentConfig?.collect_type,
+        detectInstance
+      );
     const maxRetries = isScriptTemplate
       ? Math.max(
         1,
@@ -1272,7 +1287,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
         monitor_object_id: Number(objectId),
         node_id: nodeId,
         instance_key: record.instance_id || record.instance_name || rowKey,
-        instance: buildDetectInstance(record),
+        instance: detectInstance,
         ...(isScriptTemplate ? {} : { timeout: debugTimeout })
       })) as { task_id: React.Key };
       pollCollectDetectTask(
@@ -1556,6 +1571,8 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     isScriptTemplate
   ]);
 
+  // 试运行重渲染不能换掉 formItems，否则 CodeEditor 卸载后脚本被清空。
+  // 地域 options / loading / 刷新回调不进缓存键，改由 CloudRegionFormProvider 实时下发。
   const pluginFormCacheKey = [
     pluginId,
     currentConfig?.collect_type || '',
@@ -1566,14 +1583,12 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     key: '',
     items: null
   });
-  if (!pluginId) {
-    cachedPluginFormRef.current = { key: '', items: null };
-  } else if (cachedPluginFormRef.current.key !== pluginFormCacheKey) {
-    cachedPluginFormRef.current = {
-      key: formConfig?.formItems ? pluginFormCacheKey : '',
-      items: formConfig?.formItems || null
-    };
-  }
+  cachedPluginFormRef.current = nextCachedPluginForm(
+    cachedPluginFormRef.current,
+    pluginId,
+    pluginFormCacheKey,
+    formConfig?.formItems || null
+  );
   const formItems = cachedPluginFormRef.current.items;
   const visibleFormItems =
     !isScriptTemplate || scriptValuesApplied ? formItems : null;
@@ -2445,7 +2460,9 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           {t('monitor.integrations.scriptAttachHelp', '脚本会添加到所选实例上，不会另外新建实例。')}
         </div>
       )}
-      {visibleFormItems}
+      <CloudRegionFormProvider value={cloudRegionFormState}>
+        {visibleFormItems}
+      </CloudRegionFormProvider>
       <Form.Item
         name="policy_group_join"
         valuePropName="checked"
