@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useRef } from 'react';
 import { useUserInfoContext } from '@/context/userInfo';
-import { canAssignModuleRoles, extractModuleRoleIds } from '@/app/system-manager/utils/moduleRoles';
+import { canAssignModuleRoles, canAssignPlatformIdentities, extractModuleRoleIds } from '@/app/system-manager/utils/moduleRoles';
 import type { FormInstance } from 'antd';
 import { message } from 'antd';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
@@ -15,6 +15,7 @@ import {
   type TreeSelectNode,
   type UserDetailResponse,
   processRoleTreeData,
+  clientsForRoleTree,
   extractGroupIds,
   extractPersonalRoleIds,
   buildGroupRulesFromUserDetail,
@@ -75,6 +76,7 @@ interface UseUserModalDataReturn {
   handleConfirm: (onSuccess: () => void) => Promise<void>;
   handleGroupChange: (newGroupIds: React.Key[]) => Promise<void>;
   handleChangeRule: (newKey: number, newRules: { [app: string]: number }) => void;
+  canEditPlatformIdentities: boolean;
   sensitiveBehavior: ReturnType<typeof useSensitiveFieldEditBehavior>;
 }
 
@@ -106,8 +108,9 @@ export function useUserModalData(): UseUserModalDataReturn {
   const privileged = isSuperuser || isAuditor;
 
   const { addUser, editUser, getUserDetail, getRoleList } = useUserApi();
-  const { isSuperUser: currentUserIsSuperUser } = useUserInfoContext();
+  const { isSuperUser: currentUserIsSuperUser, loading: userInfoLoading } = useUserInfoContext();
   const canEditModuleRoles = canAssignModuleRoles(currentUserIsSuperUser);
+  const canEditPlatformIdentities = canAssignPlatformIdentities(currentUserIsSuperUser, !userInfoLoading);
   const allModuleRoleIdsRef = useRef<Set<number>>(new Set());
   const initialPersonalRoleIdsRef = useRef<number[]>([]);
   const { batchGetGroupDetailWithRoles } = useGroupApi();
@@ -119,7 +122,7 @@ export function useUserModalData(): UseUserModalDataReturn {
     async () => {
       try {
         setRoleLoading(true);
-        const roleData = await getRoleList({ client_list: clientData });
+        const roleData = await getRoleList({ client_list: clientsForRoleTree(clientData) });
         allModuleRoleIdsRef.current = new Set(extractModuleRoleIds(roleData));
         const processedRoleData = processRoleTreeData(roleData, t('common.externalApp'), canEditModuleRoles);
         setRoleTreeData(processedRoleData);
@@ -382,6 +385,9 @@ export function useUserModalData(): UseUserModalDataReturn {
 
   const handleUserKindChange = useCallback(
     (value: UserKind) => {
+      if (!canEditPlatformIdentities) {
+        return;
+      }
       const nextPrivileged = value === 'superuser' || value === 'auditor';
       const wasPrivileged = userKind === 'superuser' || userKind === 'auditor';
       setUserKind(value);
@@ -407,7 +413,7 @@ export function useUserModalData(): UseUserModalDataReturn {
         roles: nextSelectedRoles,
       });
     },
-    [personalRoleIds, organizationRoleIds, userKind]
+    [canEditPlatformIdentities, personalRoleIds, organizationRoleIds, userKind]
   );
 
   const handleGroupChange = useCallback(
@@ -464,6 +470,7 @@ export function useUserModalData(): UseUserModalDataReturn {
     handleConfirm,
     handleGroupChange,
     handleChangeRule,
+    canEditPlatformIdentities,
     sensitiveBehavior,
   };
 }

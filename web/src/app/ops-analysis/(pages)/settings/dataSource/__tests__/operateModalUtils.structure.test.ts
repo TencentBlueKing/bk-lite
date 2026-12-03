@@ -15,6 +15,7 @@ import {
   canSaveExcelWithoutNewFile,
   getDatasourceSourceFlags,
   getPreviewFieldNames,
+  sourceShowsDeclaredParamTable,
   normalizeTabularChartTypes,
   resolvePreviewParams,
   validateParams,
@@ -50,6 +51,13 @@ describe('getDatasourceSourceFlags', () => {
     assert.equal(getDatasourceSourceFlags(SOURCE_TYPE_PROMETHEUS).supportsSharedConnection, false);
     assert.equal(getDatasourceSourceFlags(SOURCE_TYPE_ELASTICSEARCH).supportsSharedConnection, true);
     assert.equal(getDatasourceSourceFlags(SOURCE_TYPE_ELASTICSEARCH).supportsTransform, false);
+  });
+});
+
+describe('sourceShowsDeclaredParamTable', () => {
+  it('shows the parameter table for prometheus and nats', () => {
+    assert.equal(sourceShowsDeclaredParamTable(SOURCE_TYPE_PROMETHEUS), true);
+    assert.equal(sourceShowsDeclaredParamTable(SOURCE_TYPE_NATS), true);
   });
 });
 

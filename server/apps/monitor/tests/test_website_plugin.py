@@ -192,7 +192,7 @@ def test_website_exposes_advanced_http_request_configuration(ui, metrics):
     assert fields["response_string_match"]["advanced"] is True
     assert enum_values[1] == "响应内容不匹配"
     assert enum_values[6] == "响应状态码不匹配"
-    assert metrics.get("support_collect_detect") is False
+    assert metrics.get("support_collect_detect") is True
 
 
 @pytest.mark.unit

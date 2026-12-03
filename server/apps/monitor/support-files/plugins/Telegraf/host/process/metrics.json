@@ -1,7 +1,7 @@
 {
   "plugin": "Process",
   "plugin_desc": "Collect per-process CPU, memory, threads, RSS, FDs and optional TCP port liveness via Telegraf procstat (and net_response). Metric instance_id matches the host instance so process data can be shown on the host dashboard.",
-  "support_collect_detect": false,
+  "support_collect_detect": true,
   "status_query": "any({instance_type='process', collect_type='host'}) by (instance_id, process_name)",
   "instance_fact_bindings": [
     {

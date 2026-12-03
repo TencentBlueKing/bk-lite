@@ -1,0 +1,54 @@
+import json
+
+import pytest
+
+from apps.node_mgmt.services.collector_release.errors import PLUGIN_NAME_MISMATCH
+from apps.node_mgmt.services.collector_release.export import load_builtin_plugin_files
+from apps.node_mgmt.services.collector_release.pack import _load_plugin_jsons
+
+pytestmark = pytest.mark.unit
+
+
+def _load(plugin, collector="Telegraf", collect_type="host"):
+    body = {} if plugin is None else {"plugin": plugin}
+    issues = []
+    metrics, *_ = _load_plugin_jsons(
+        {"plugin/metrics.json": json.dumps(body).encode(), "plugin/ui.json": b"{}"},
+        "plugin/metrics.json",
+        "",
+        "plugin/ui.json",
+        "",
+        collector,
+        collect_type,
+        issues,
+    )
+    return metrics, issues
+
+
+def test_multi_plugin_collector_accepts_host():
+    metrics, issues = _load("Host")
+    assert metrics["plugin"] == "Host"
+    assert metrics["collector"] == "Telegraf"
+    assert not any(item.code == PLUGIN_NAME_MISMATCH for item in issues)
+
+
+def test_blank_plugin_is_rejected_without_collector_fallback():
+    for plugin in (None, "", "  "):
+        metrics, issues = _load(plugin)
+        assert str(metrics.get("plugin") or "").strip() != "Telegraf"
+        assert any(item.code == PLUGIN_NAME_MISMATCH for item in issues)
+
+
+def test_single_plugin_collector_stays_compatible():
+    metrics, issues = _load("Oracle-Exporter", collector="Oracle-Exporter", collect_type="exporter")
+    assert metrics["plugin"] == "Oracle-Exporter"
+    assert not any(item.code == PLUGIN_NAME_MISMATCH for item in issues)
+
+
+def test_export_selects_telegraf_host_and_keeps_single_plugin():
+    host = load_builtin_plugin_files("Telegraf", plugin="Host", collect_type="host")
+    assert host["metrics"]["plugin"] == "Host"
+    assert (host["dir"].parent.name, host["dir"].name) == ("host", "os")
+    single = load_builtin_plugin_files("Oracle-Exporter")
+    assert single["metrics"]["plugin"] == "Oracle-Exporter"
+    assert not load_builtin_plugin_files("Telegraf")

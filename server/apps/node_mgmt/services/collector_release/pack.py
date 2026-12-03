@@ -477,16 +477,14 @@ def _load_plugin_jsons(
             metrics_data = {}
         else:
             plugin_name = str(metrics_data.get("plugin") or "").strip()
-            if plugin_name and collector and plugin_name != collector:
+            if collector and not plugin_name:
                 issues.append(
                     issue(
                         PLUGIN_NAME_MISMATCH,
-                        f"metrics.json 的 plugin 为 {plugin_name}，与 manifest.collector {collector} 不一致。",
-                        details={"plugin": plugin_name, "collector": collector},
+                        f"metrics.json 缺少 plugin，不能回落为采集器名 {collector}。",
+                        details={"plugin": "", "collector": collector},
                     )
                 )
-            elif not plugin_name and collector:
-                metrics_data["plugin"] = collector
             metrics_data["collector"] = collector
             metrics_data["collect_type"] = collect_type
     if ui_bytes is not None:

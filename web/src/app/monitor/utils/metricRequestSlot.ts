@@ -3,11 +3,14 @@
  * 弹窗 / 看板 / 列表合计最多 N 路（默认 8），避免一人叠请求打满 PG。
  */
 
+export const SITE_METRIC_REQUEST_SLOT_HARD_CAP = 16;
 export const SITE_METRIC_REQUEST_SLOT_LIMIT = readSlotLimit(
   process.env.NEXT_PUBLIC_MONITOR_METRIC_SLOT_LIMIT,
   8
 );
 export const SITE_METRIC_REQUEST_SLOT_HOLD_TIMEOUT_MS = 60_000;
+/** 过滤无数据时，已经发出的一张查询最多占路约 5 分钟。 */
+export const FILTERED_METRIC_QUERY_HOLD_MS = 5 * 60 * 1000;
 
 type SlotRelease = () => void;
 
@@ -23,6 +26,8 @@ interface LocalWaiter {
   reject: (error: unknown) => void;
   signal?: SlotAbortSignal;
   onAbort?: () => void;
+  holdTimeoutMs?: number;
+  onHoldTimeout?: () => void;
 }
 
 let localInFlight = 0;
@@ -30,6 +35,33 @@ const localWaiters: LocalWaiter[] = [];
 let acquiredTotal = 0;
 let recycledTotal = 0;
 let busyTotal = 0;
+let elevationCount = 0;
+
+function activeSlotLimit(): number {
+  if (elevationCount > 0) {
+    return SITE_METRIC_REQUEST_SLOT_HARD_CAP;
+  }
+  return SITE_METRIC_REQUEST_SLOT_LIMIT;
+}
+
+/** 当前真正生效的同时张数。排队判断要跟它走，不能写死默认上限。 */
+export function getActiveSiteMetricSlotLimit(): number {
+  return activeSlotLimit();
+}
+
+/** 过滤开着查这一页时，把全站同时张数临时用到现有上限 16，查完恢复。 */
+export function elevateSiteMetricSlotLimitToHardCap(): () => void {
+  elevationCount += 1;
+  pumpLocal();
+  let released = false;
+  return () => {
+    if (released) {
+      return;
+    }
+    released = true;
+    elevationCount = Math.max(0, elevationCount - 1);
+  };
+}
 
 function readSlotLimit(raw: string | undefined, fallback: number): number {
   const parsed = raw == null || raw === '' ? fallback : Number(raw);
@@ -85,10 +117,12 @@ function grantLocal(waiter?: LocalWaiter): SlotRelease {
   localInFlight += 1;
   acquiredTotal += 1;
   let released = false;
+  const holdTimeoutMs = waiter?.holdTimeoutMs ?? SITE_METRIC_REQUEST_SLOT_HOLD_TIMEOUT_MS;
   const timer = setTimeout(() => {
     recycledTotal += 1;
+    waiter?.onHoldTimeout?.();
     release();
-  }, SITE_METRIC_REQUEST_SLOT_HOLD_TIMEOUT_MS);
+  }, holdTimeoutMs);
   const release = () => {
     if (released) {
       return;
@@ -103,7 +137,7 @@ function grantLocal(waiter?: LocalWaiter): SlotRelease {
 }
 
 function pumpLocal() {
-  while (localInFlight < SITE_METRIC_REQUEST_SLOT_LIMIT && localWaiters.length) {
+  while (localInFlight < activeSlotLimit() && localWaiters.length) {
     const next = localWaiters.shift();
     if (!next) {
       break;
@@ -119,13 +153,17 @@ function pumpLocal() {
   }
 }
 
-function acquireLocalSlot(signal?: SlotAbortSignal): Promise<SlotRelease> {
+function acquireLocalSlot(
+  signal?: SlotAbortSignal,
+  holdTimeoutMs?: number,
+  onHoldTimeout?: () => void,
+): Promise<SlotRelease> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(abortError());
       return;
     }
-    const waiter: LocalWaiter = { resolve, reject, signal };
+    const waiter: LocalWaiter = { resolve, reject, signal, holdTimeoutMs, onHoldTimeout };
     waiter.onAbort = () => {
       const index = localWaiters.indexOf(waiter);
       if (index >= 0) {
@@ -134,7 +172,7 @@ function acquireLocalSlot(signal?: SlotAbortSignal): Promise<SlotRelease> {
       reject(abortError());
     };
     signal?.addEventListener?.('abort', waiter.onAbort);
-    if (localInFlight < SITE_METRIC_REQUEST_SLOT_LIMIT) {
+    if (localInFlight < activeSlotLimit()) {
       signal?.removeEventListener?.('abort', waiter.onAbort);
       grantLocal(waiter);
       return;
@@ -146,11 +184,13 @@ function acquireLocalSlot(signal?: SlotAbortSignal): Promise<SlotRelease> {
 
 export async function acquireMetricRequestSlot(options?: {
   signal?: SlotAbortSignal;
+  holdTimeoutMs?: number;
+  onHoldTimeout?: () => void;
 }): Promise<SlotRelease> {
   if (options?.signal?.aborted) {
     throw abortError();
   }
-  return acquireLocalSlot(options?.signal);
+  return acquireLocalSlot(options?.signal, options?.holdTimeoutMs, options?.onHoldTimeout);
 }
 
 export async function waitForSiteMetricSlot(
@@ -161,7 +201,7 @@ export async function waitForSiteMetricSlot(
   const sleep =
     options?.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  while (getSiteMetricInFlightCount() >= SITE_METRIC_REQUEST_SLOT_LIMIT) {
+  while (getSiteMetricInFlightCount() >= getActiveSiteMetricSlotLimit()) {
     if (options?.signal?.aborted || !isCurrentGeneration()) {
       return false;
     }

@@ -1125,6 +1125,7 @@
             "runStatus": "Latest Run Status",
             "todoNotice": "This run has {count} item(s) requiring attention. Use the status and stable error code for troubleshooting.",
             "rawSummary": "Raw metrics: {total} total ({host} host, {process} process, {dropped} dropped); {retained} currently retained.",
+            "pullSummary": "This run read {pulled} nodes. The node service reports {reported}. Hosts beyond the limit were not written to CMDB.",
             "health": {
                 "reconciling": "Node Management sync configuration is reconciling. Refresh again shortly."
             },
@@ -1155,6 +1156,8 @@
                 "nodeQueryFailed": "The Node Management query failed. Check the Node Management service.",
                 "nodeQueryTimeout": "The Node Management query timed out. Retry later.",
                 "nodePageLimitExceeded": "The node count exceeds the safe limit for this run. Narrow the scope and retry.",
+                "nodeCountLimitExceeded": "The nodes read in this run exceed the safe count. Narrow the scope and retry.",
+                "nodeBytesLimitExceeded": "The node data read in this run exceeds the size limit. Narrow the scope and retry.",
                 "nodeSourceEmpty": "Node Management returned 0 nodes, so this sync was not marked successful.",
                 "noValidNodes": "All returned nodes lack a valid cloud region, so this sync was not marked successful.",
                 "invalidRegionCode": "The node has an invalid cloud region and cannot be collected.",

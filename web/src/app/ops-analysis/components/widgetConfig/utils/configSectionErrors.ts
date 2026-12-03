@@ -38,8 +38,58 @@ export function sectionForConfigField(
   if (!path || path.length === 0) return null;
   const head = path[0];
   if (head === 'interaction' || head === 'singleStyle') return head;
+  if (head === 'sources') return path[2] === 'interaction' ? 'interaction' : 'data';
   if (typeof head === 'string' && ALWAYS_VISIBLE_FIELDS.has(head)) return 'visible';
   return 'data';
+}
+
+const composedSourceSlot = (name: ConfigFieldName): 0 | 1 | null => (
+  name[0] === 'sources' && (name[1] === 0 || name[1] === 1) ? name[1] : null
+);
+
+/** 当前没显示的那一路有校验错误时，切过去让字段错误露出来。 */
+export function hiddenComposedSourceErrorSlot(
+  error: unknown,
+  current: 0 | 1,
+): 0 | 1 | null {
+  const fields = readConfigFieldErrors(error);
+  if (!fields) return null;
+  const hidden: 0 | 1 = current === 0 ? 1 : 0;
+  const failed = fields.some((field) => composedSourceSlot(field.name) === hidden);
+  return failed ? hidden : null;
+}
+
+/**
+ * 切到某一路之后，页签只看这一路自己的错误。
+ * 另一路已经藏起来的字段不能把页签留在没有红字的那一页。
+ */
+export function planComposedSourceValidationFailure(options: {
+  error: unknown;
+  slot: 0 | 1;
+  current: ConfigSection;
+  available: readonly ConfigSection[];
+}): ValidationFailurePlan | null {
+  const fields = readConfigFieldErrors(options.error);
+  if (!fields) return null;
+  const owned = fields.filter((field) => composedSourceSlot(field.name) === options.slot);
+  if (owned.length === 0) return null;
+  const errored = owned
+    .map((field) => field.section)
+    .filter((section): section is ConfigSection => section !== 'visible');
+  const target = pickConfigErrorSection({
+    current: options.current,
+    errored,
+    available: options.available,
+  });
+  if (!target) return null;
+  return {
+    fallback: false,
+    section: target,
+    namePath: owned.find((field) => field.section === target)?.name,
+    errors: sectionErrorFlagsFromNames(
+      owned.map((field) => ({ name: field.name, errors: ['invalid'] })),
+    ),
+  };
 }
 
 export function availableConfigSections(options: {

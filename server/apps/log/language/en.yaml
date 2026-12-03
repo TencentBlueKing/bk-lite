@@ -154,6 +154,8 @@ error:
   policy_group_by_invalid: Group-by fields are invalid
   policy_sample_limit_range: Sample size must be an integer from 1 to 10
   topn_unsupported: This field does not support TopN statistics
+  scan_timeout: This time range has too many logs and the scan timed out. Narrow the time range and try again.
+  time_range_rejected: The time range exceeds the log store limit. Narrow the time range and try again.
   type_extractor_unsupported: Only syslog and snmp_trap support type-level extractors
   collect_type_missing: Collect type does not exist
   instance_rule_limit: "A collect instance can have at most {count} rules"

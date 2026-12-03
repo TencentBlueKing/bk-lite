@@ -10,7 +10,7 @@ from apps.log.models.log_group import SearchCondition
 from apps.log.serializers.log_group import SearchConditionSerializer
 from apps.log.serializers.search import LogFieldValuesSerializer, LogHitsSerializer, LogSearchSerializer, LogTopStatsSerializer
 from apps.log.services.access_scope import LogAccessScopeService
-from apps.log.services.search import SearchService
+from apps.log.services.search import SearchService, respond_log_scan
 from config.drf.renderers import CustomRenderer, EventStreamRenderer
 
 
@@ -30,16 +30,18 @@ class LogSearchViewSet(ViewSet):
         except ValueError as exc:
             return WebUtils.response_error(error_message=str(exc), status_code=403)
 
-        data = SearchService.field_values(
-            validated_data.get("start_time", ""),
-            validated_data.get("end_time", ""),
-            validated_data["filed"],
-            validated_data.get("limit", 100),
-            query=query,
-            log_groups=scope.log_groups,
-            resolved_groups=scope.resolved_group_objects,
+        return respond_log_scan(
+            request,
+            lambda: SearchService.field_values(
+                validated_data.get("start_time", ""),
+                validated_data.get("end_time", ""),
+                validated_data["filed"],
+                validated_data.get("limit", 100),
+                query=query,
+                log_groups=scope.log_groups,
+                resolved_groups=scope.resolved_group_objects,
+            ),
         )
-        return WebUtils.response_success(data)
 
     @action(methods=["get"], detail=False, url_path="field_names")
     def field_names(self, request):
@@ -68,15 +70,17 @@ class LogSearchViewSet(ViewSet):
         except ValueError as exc:
             return WebUtils.response_error(error_message=str(exc), status_code=403)
 
-        data = SearchService.search_logs(
-            validated_data["query"],
-            validated_data.get("start_time", ""),
-            validated_data.get("end_time", ""),
-            validated_data.get("limit", 10),
-            scope.log_groups,
-            resolved_groups=scope.resolved_group_objects,
+        return respond_log_scan(
+            request,
+            lambda: SearchService.search_logs(
+                validated_data["query"],
+                validated_data.get("start_time", ""),
+                validated_data.get("end_time", ""),
+                validated_data.get("limit", 10),
+                scope.log_groups,
+                resolved_groups=scope.resolved_group_objects,
+            ),
         )
-        return WebUtils.response_success(data)
 
     @action(methods=["post"], detail=False, url_path="hits")
     def hits(self, request):
@@ -93,17 +97,19 @@ class LogSearchViewSet(ViewSet):
         except ValueError as exc:
             return WebUtils.response_error(error_message=str(exc), status_code=403)
 
-        data = SearchService.search_hits(
-            validated_data["query"],
-            validated_data.get("start_time", ""),
-            validated_data.get("end_time", ""),
-            validated_data["field"],
-            validated_data.get("fields_limit", 5),
-            validated_data.get("step", "5m"),
-            scope.log_groups,
-            resolved_groups=scope.resolved_group_objects,
+        return respond_log_scan(
+            request,
+            lambda: SearchService.search_hits(
+                validated_data["query"],
+                validated_data.get("start_time", ""),
+                validated_data.get("end_time", ""),
+                validated_data.get("field", ""),
+                validated_data.get("fields_limit", 5),
+                validated_data.get("step", "5m"),
+                scope.log_groups,
+                resolved_groups=scope.resolved_group_objects,
+            ),
         )
-        return WebUtils.response_success(data)
 
     @action(methods=["post"], detail=False, url_path="top_stats")
     def top_stats(self, request):
@@ -119,16 +125,18 @@ class LogSearchViewSet(ViewSet):
         except ValueError as exc:
             return WebUtils.response_error(error_message=str(exc), status_code=403)
 
-        data = SearchService.top_stats(
-            query=validated_data.get("query", "*"),
-            start_time=validated_data.get("start_time", ""),
-            end_time=validated_data.get("end_time", ""),
-            attr=validated_data["attr"],
-            top_num=validated_data.get("top_num", 5),
-            log_groups=scope.log_groups,
-            resolved_groups=scope.resolved_group_objects,
+        return respond_log_scan(
+            request,
+            lambda: SearchService.top_stats(
+                query=validated_data.get("query", "*"),
+                start_time=validated_data.get("start_time", ""),
+                end_time=validated_data.get("end_time", ""),
+                attr=validated_data["attr"],
+                top_num=validated_data.get("top_num", 5),
+                log_groups=scope.log_groups,
+                resolved_groups=scope.resolved_group_objects,
+            ),
         )
-        return WebUtils.response_success(data)
 
     @action(
         methods=["get"],

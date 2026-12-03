@@ -11,8 +11,9 @@ from apps.log.models import CollectInstance, CollectInstanceOrganization, Collec
 from apps.log.models.log_group import LogGroup, LogGroupOrganization, SearchCondition
 from apps.log.models.policy import Alert, AlertSnapshot, Event, EventRawData, Policy, PolicyOrganization
 from apps.log.serializers.policy import AlertSerializer
+from apps.log.utils.locale_text import log_text
 from apps.log.utils.log_group import LogGroupQueryBuilder
-from apps.log.utils.query_log import VictoriaMetricsAPI
+from apps.log.utils.query_log import LogScanTimeout, LogTimeRangeRejected, VictoriaMetricsAPI
 
 SECRET_SENTINEL = "Accepted-password-do-not-log"
 
@@ -816,8 +817,52 @@ def test_hits_endpoint_uses_explicit_log_groups(api_client, authenticated_user, 
     assert response.status_code == status.HTTP_200_OK
     hits_mock.assert_called_once()
     hits_args = hits_mock.call_args
-    assert hits_args.args == ("*", "", "", "_stream", 5, "5m", ["g-1"])
+    query, start_time, end_time, field, fields_limit, step, log_groups = hits_args.args
+    assert query == "*"
+    assert start_time.endswith("Z") and end_time.endswith("Z")
+    assert start_time < end_time
+    assert field == "_stream"
+    assert fields_limit == 5
+    assert step == "5m"
+    assert log_groups == ["g-1"]
     assert [g.id for g in hits_args.kwargs["resolved_groups"]] == ["g-1"]
+
+
+@pytest.mark.django_db
+def test_hits_timeout_returns_scan_message_instead_of_system_error(api_client, authenticated_user, mocker):
+    LogGroup.objects.create(id="g-1", name="Group 1", rule={"mode": "AND", "conditions": [{"field": "app", "op": "==", "value": "demo"}]})
+    LogGroupOrganization.objects.create(log_group_id="g-1", organization=1)
+    _mock_group_permission(mocker, teams=[1])
+    mocker.patch("apps.log.views.search.SearchService.search_hits", side_effect=LogScanTimeout("hits"))
+
+    api_client.cookies["current_team"] = "1"
+    response = api_client.post(
+        "/api/v1/log/search/hits/",
+        data={"query": "*", "log_groups": ["g-1"], "start_time": "2026-04-22T00:00:00.000Z", "end_time": "2026-04-23T00:00:00.000Z"},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_504_GATEWAY_TIMEOUT
+    assert response.json()["message"] == log_text(authenticated_user.locale, "error.scan_timeout")
+    assert "系统错误" not in response.json()["message"]
+
+
+@pytest.mark.django_db
+def test_hits_time_range_rejection_returns_limit_message(api_client, authenticated_user, mocker):
+    LogGroup.objects.create(id="g-1", name="Group 1", rule={"mode": "AND", "conditions": [{"field": "app", "op": "==", "value": "demo"}]})
+    LogGroupOrganization.objects.create(log_group_id="g-1", organization=1)
+    _mock_group_permission(mocker, teams=[1])
+    mocker.patch("apps.log.views.search.SearchService.search_hits", side_effect=LogTimeRangeRejected("hits"))
+
+    api_client.cookies["current_team"] = "1"
+    response = api_client.post(
+        "/api/v1/log/search/hits/",
+        data={"query": "*", "log_groups": ["g-1"], "start_time": "2026-04-22T00:00:00.000Z", "end_time": "2026-04-23T00:00:00.000Z"},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["message"] == log_text(authenticated_user.locale, "error.time_range_rejected")
 
 
 @pytest.mark.django_db

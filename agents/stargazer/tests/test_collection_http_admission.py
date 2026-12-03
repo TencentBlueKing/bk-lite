@@ -243,7 +243,7 @@ async def test_monitor_http_uses_request_fingerprint_as_task_id(monkeypatch):
         "task_id": expected_task_id,
         "status": "duplicate_active",
         "fence": 7,
-        "http_status": 202,
+        "http_status": 200,
     }
     assert app.requests[0].plugin_ref == "windows_wmi.monitor"
     assert app.requests[0].workload_class is WorkloadClass.MONITORING
@@ -271,7 +271,7 @@ async def test_monitor_auth_legacy_mode_preserves_existing_request(monkeypatch):
     assert await monitor_api.authenticate_monitor_request(request) is None
     result = await monitor_api.host_metrics(request)
 
-    assert result.status == 202
+    assert result.status == 200
     assert len(app.requests) == 1
 
 

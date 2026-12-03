@@ -209,7 +209,9 @@ const OperateModal: React.FC<OperateModalProps> = ({
       ? "paramHintRest"
       : isElasticsearchSource
         ? "paramHintEs"
-        : "paramHintSql";
+        : isPrometheusSource
+          ? "paramHintPrometheus"
+          : "paramHintSql";
   const useSharedConnection =
     supportsSharedConnection && connectionMode !== "inline";
   const connectSubsectionTitle = isExcelSource

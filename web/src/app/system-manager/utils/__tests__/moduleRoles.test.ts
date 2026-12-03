@@ -1,7 +1,7 @@
 import zh from '@/app/system-manager/locales/zh.json';
 import en from '@/app/system-manager/locales/en.json';
 import { describe, expect, it } from 'vitest';
-import { hasModulePrivilege, moduleClientIdFromPath, moduleRoleDescription, canAssignModuleRoles, extractModuleRoleIds, moduleRoleLabel } from '@/app/system-manager/utils/moduleRoles';
+import { hasModulePrivilege, moduleClientIdFromPath, moduleRoleDescription, canAssignModuleRoles, canAssignPlatformIdentities, extractModuleRoleIds, moduleRoleLabel } from '@/app/system-manager/utils/moduleRoles';
 
 describe('module role path mapping', () => {
   it('maps route prefixes onto the role client id', () => {
@@ -40,6 +40,16 @@ describe('module role granting', () => {
     expect(canAssignModuleRoles(false)).toBe(false);
     expect(canAssignModuleRoles(undefined)).toBe(false);
     expect(extractModuleRoleIds([{ children: [{ id: 1, name: 'module_admin' }, { id: 2, name: 'module_auditor' }, { id: 3, name: 'normal' }] }])).toEqual([1, 2]);
+  });
+});
+
+describe('platform identity granting', () => {
+  it('only allows platform superusers after login info is ready', () => {
+    expect(canAssignPlatformIdentities(true)).toBe(true);
+    expect(canAssignPlatformIdentities(false)).toBe(false);
+    expect(canAssignPlatformIdentities(undefined)).toBe(false);
+    expect(canAssignPlatformIdentities(true, false)).toBe(false);
+    expect(canAssignPlatformIdentities(false, false)).toBe(false);
   });
 });
 

@@ -32,6 +32,7 @@ import GroupTreeSelector from '@/components/group-tree-select';
 import { useTranslation } from '@/utils/i18n';
 import FieldGuideTip from '@/components/field-guide-tip';
 import MonitorNodeSelect from './MonitorNodeSelect';
+import { useCloudRegionFormState } from './cloudRegionFormContext';
 import { applyTableChangeHandler } from './tableChangeHandler';
 import { isDependencySatisfied } from './formFieldDependency';
 import {
@@ -125,6 +126,102 @@ const SelectWithRefresh = React.forwardRef<any, SelectWithRefreshProps>(
           />
         </Tooltip>
       </div>
+    );
+  }
+);
+
+interface CloudRegionOption {
+  label?: unknown;
+  value?: unknown;
+}
+
+interface LiveCloudRegionSelectProps {
+  fallbackOptions: CloudRegionOption[];
+  fallbackLoading: boolean;
+  fallbackOnRefresh: () => void;
+  fallbackMultiple?: boolean;
+  selectProps: React.ComponentProps<typeof Select>;
+  rawMaxTagCount?: React.ComponentProps<typeof Select>['maxTagCount'];
+  refreshLabel: string;
+  refreshTip: string;
+}
+
+// 缓存的 formItems 只保留控件骨架。options / loading / 多选 / 刷新回调从 Context 现读，
+// 这样地域下拉能更新，又不会把 CodeEditor 一起重挂载。
+const LiveCloudRegionSelect = React.forwardRef<any, LiveCloudRegionSelectProps>(
+  function LiveCloudRegionSelect(
+    {
+      fallbackOptions,
+      fallbackLoading,
+      fallbackOnRefresh,
+      fallbackMultiple,
+      selectProps,
+      rawMaxTagCount,
+      refreshLabel,
+      refreshTip,
+      ...formControlProps
+    },
+    ref
+  ) {
+    const { t } = useTranslation();
+    const live = useCloudRegionFormState();
+    const multiple = live ? live.multiple : fallbackMultiple;
+    const mode =
+      typeof multiple === 'boolean'
+        ? multiple
+          ? ('multiple' as const)
+          : undefined
+        : selectProps.mode;
+    const loading = live ? live.loadingRegions : fallbackLoading;
+    const onRefresh = live ? live.refreshRegions : fallbackOnRefresh;
+    const optionList = live ? live.regionOptions : fallbackOptions;
+    const maxTagCount =
+      mode === 'multiple' ? rawMaxTagCount || 'responsive' : rawMaxTagCount;
+
+    return (
+      <SelectWithRefresh
+        {...selectProps}
+        {...formControlProps}
+        ref={ref}
+        mode={mode}
+        loading={loading}
+        maxTagCount={maxTagCount}
+        placeholder={
+          selectProps.placeholder ||
+          t('monitor.integrations.selectCloudRegion', '请选择地域')
+        }
+        notFoundContent={
+          loading ? (
+            <div className="flex items-center justify-center gap-2 py-3 text-[var(--color-text-3)]">
+              <Spin size="small" />
+              <span>
+                {t('monitor.integrations.fetchingCloudRegions', '正在获取地域…')}
+              </span>
+            </div>
+          ) : (
+            t(
+              'monitor.integrations.cloudRegionNoOptions',
+              '暂无地域，请先填写密钥后点击刷新'
+            )
+          )
+        }
+        onRefresh={() => {
+          void onRefresh();
+        }}
+        refreshLabel={refreshLabel}
+        refreshTip={refreshTip}
+        regionLoading={loading}
+      >
+        {optionList.map((option) => (
+          <Select.Option
+            key={String(option.value)}
+            value={option.value as string | number}
+            label={option.label as string}
+          >
+            {String(option.label ?? option.value ?? '')}
+          </Select.Option>
+        ))}
+      </SelectWithRefresh>
     );
   }
 );
@@ -591,39 +688,15 @@ export const useConfigRenderer = () => {
                 : widget_props.maxTagCount,
             style: formWidgetWidthStyle(widgetStyle),
           };
-          const optionNodes = options.map((option: any) => (
-            <Select.Option key={option.value} value={option.value} label={option.label}>
-              {option.label}
-            </Select.Option>
-          ));
           if (shouldShowRegionRefresh && optionControl?.onRefresh) {
-            const regionLoading = Boolean(optionControl.loading);
             return (
-              <SelectWithRefresh
-                {...selectProps}
-                placeholder={
-                  selectProps.placeholder ||
-                  t('monitor.integrations.selectCloudRegion', '请选择地域')
-                }
-                notFoundContent={
-                  regionLoading ? (
-                    <div className="flex items-center justify-center gap-2 py-3 text-[var(--color-text-3)]">
-                      <Spin size="small" />
-                      <span>
-                        {t(
-                          'monitor.integrations.fetchingCloudRegions',
-                          '正在获取地域…'
-                        )}
-                      </span>
-                    </div>
-                  ) : (
-                    t(
-                      'monitor.integrations.cloudRegionNoOptions',
-                      '暂无地域，请先填写密钥后点击刷新'
-                    )
-                  )
-                }
-                onRefresh={optionControl.onRefresh}
+              <LiveCloudRegionSelect
+                fallbackOptions={options}
+                fallbackLoading={Boolean(optionControl.loading)}
+                fallbackOnRefresh={optionControl.onRefresh}
+                fallbackMultiple={regionMultiple}
+                selectProps={selectProps}
+                rawMaxTagCount={widget_props.maxTagCount}
                 refreshLabel={t(
                   'monitor.integrations.fetchCloudRegions',
                   '获取地域'
@@ -635,12 +708,14 @@ export const useConfigRenderer = () => {
                     '根据已填密钥刷新可用地域'
                   )
                 }
-                regionLoading={regionLoading}
-              >
-                {optionNodes}
-              </SelectWithRefresh>
+              />
             );
           }
+          const optionNodes = options.map((option: any) => (
+            <Select.Option key={option.value} value={option.value} label={option.label}>
+              {option.label}
+            </Select.Option>
+          ));
           return (
             <Select {...selectProps} className="mr-[10px]">
               {optionNodes}

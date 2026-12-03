@@ -4,8 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ComBar from '@/app/ops-analysis/components/widgets/comBar';
 import ComLine from '@/app/ops-analysis/components/widgets/comLine';
+import ComposedLineBar from '@/app/ops-analysis/components/widgets/composedLineBar';
 import OpsAnalysisBar from '@/app/ops-analysis/components/ops-analysis-widgets/bar';
 import OpsAnalysisLine from '@/app/ops-analysis/components/ops-analysis-widgets/line';
+import { toComposedValueConfig } from '@/app/ops-analysis/composedLineBar/config';
 
 interface ChartUpdate {
   option: echarts.EChartsOption;
@@ -96,5 +98,57 @@ describe('line and bar legend restore', () => {
       chart.dispose();
       host.remove();
     }
+  });
+});
+
+const point = (name: string, at: string, value: number) => ({ [name]: [[at, value]] });
+
+describe('composed line bar legend restore', () => {
+  it('selects every series again after legend selection returns to empty', () => {
+    const saved = toComposedValueConfig({
+      sources: [
+        {
+          chartType: 'line',
+          mergeTitle: '新建',
+          x: 0,
+          y: 0,
+          w: 8,
+          h: 4,
+          groupId: null,
+        },
+        {
+          chartType: 'bar',
+          mergeTitle: '闭环',
+          x: 8,
+          y: 0,
+          w: 8,
+          h: 4,
+          groupId: null,
+        },
+      ],
+    });
+    if (!saved.ok) throw new Error('composed fixture');
+    const at = '2026-09-04 09:11';
+    const view = render(
+      <ComposedLineBar
+        rawData={{
+          payloads: [
+            { rows: { ...point('cpu', at, 1), ...point('mem', at, 3) } },
+            { rows: point('closed', at, 2) },
+          ],
+        }}
+        loading={false}
+        config={saved.valueConfig}
+      />,
+    );
+    fireEvent.click(view.getByText('cpu'));
+    fireEvent.click(view.getByText('cpu'));
+
+    const hidden = updates.at(-2);
+    const restored = updates.at(-1);
+    expect(legendSelected(hidden?.option ?? {})).toMatchObject({ mem: false, closed: false });
+    expect(legendSelected(restored?.option ?? {})).toEqual({});
+    expect(restored?.notMerge).toBe(false);
+    expect(restored?.replaceMerge).toEqual(['series', 'xAxis', 'yAxis', 'legend']);
   });
 });
