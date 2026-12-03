@@ -133,6 +133,22 @@ def test_role_membership_endpoints_block_non_superuser(module_actor, action, is_
     assert user.role_list == [role.id]
 
 
+@pytest.mark.parametrize("action", ["add_user", "delete_user"])
+def test_role_membership_endpoints_block_platform_superuser_flag(module_actor, action):
+    from apps.system_mgmt.viewset.role_viewset import RoleViewSet
+
+    user, *_ = module_actor
+    Role.objects.get_or_create(name="admin", app="")
+    req = SimpleNamespace(
+        data={"user_ids": [user.id], "is_superuser": True},
+        user=SimpleNamespace(is_superuser=False, is_auditor=False, locale="en"),
+    )
+    response = getattr(RoleViewSet, action).__wrapped__(RoleViewSet(), req)
+    assert response.status_code == 403
+    user.refresh_from_db()
+    assert user.role_list == [module_actor[-1].id]
+
+
 @pytest.mark.parametrize("action", ["create_user", "update_user"])
 @pytest.mark.parametrize("is_auditor", [True, False])
 def test_user_endpoints_block_module_role_grants(module_actor, action, is_auditor):

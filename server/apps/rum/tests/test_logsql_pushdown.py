@@ -455,6 +455,43 @@ def _assert_balanced(query: str) -> None:
     assert depth == 0, query
 
 
+def test_landing_page_uses_the_earliest_view_then_url_path():
+    from apps.rum.services.logsql_stats import error_list_query, session_page_query
+
+    named = map_session_row({"entry_view": "/node-manager/cloudregion", "entry_url": "https://example.test/later"})
+    assert named["entryRoute"] == "/node-manager/cloudregion"
+    from_url = map_session_row({"entry_view": "", "entry_url": "https://example.test/node-manager/collector?q=1"})
+    assert from_url["entryRoute"] == "/node-manager/collector"
+    unknown = map_session_row({"entry_view": "", "entry_url": ""})
+    assert unknown["entryRoute"] == ""
+    packed = map_session_row(
+        {"entry_row": '{"_time":"2026-12-01T06:17:33.161Z","rum.view.name":"/no-found","rum.page.url":"http://localhost:3000/no-found"}'}
+    )
+    assert packed["entryRoute"] == "/no-found"
+    time_only = map_session_row({"entry_view": '{"_time":"2026-12-01T06:17:33.161Z"}', "entry_url": '{"_time":"2026-12-01T06:17:33.161Z"}'})
+    assert time_only["entryRoute"] == ""
+    login = map_session_row({"user_login": "admin@example.com", "user_id": "abc"})
+    assert login["userId"] == "admin@example.com"
+    old = map_session_row({"user_id": "a" * 64})
+    assert old["userId"] == ""
+    query = session_page_query("core", _opts(userId="admin"))
+    assert '"rum.user.login":"admin"' in query
+    assert "rum.user.id" not in query.split("count_uniq", 1)[0] or '"rum.user.id":"admin"' not in query
+    hashed = "a" * 64
+    hashed_query = session_page_query("core", _opts(userId=hashed))
+    assert f'"rum.user.login":"{hashed}"' in hashed_query
+    assert f'"rum.user.id":"{hashed}"' in hashed_query
+    issue = map_error_issue({"last_view": "/rum/views", "view_pages": "3", "rum.error.fingerprint": "fp"})
+    assert issue["page"] == "/rum/views"
+    packed_issue = map_error_issue(
+        {"last_view": '{"_time":"2026-12-01T06:22:00Z","rum.view.name":"/node-manager/cloudregion/install"}', "view_pages": "3"}
+    )
+    assert packed_issue["page"] == "/node-manager/cloudregion/install"
+    assert issue["otherPages"] == 2
+    assert "row_max(_time) as last_view" in error_list_query("core", _opts())
+    assert 'row_min(_time) if ("rum.event.type":view) as entry_row' in query
+
+
 def test_sample_text_reads_one_values_element():
     row = map_session_row(
         {

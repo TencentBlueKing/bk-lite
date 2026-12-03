@@ -165,6 +165,28 @@ def test_filter_incident_queryset_scoped():
 
 
 @pytest.mark.django_db
+def test_normal_user_alert_incident_event_scope_reads_request():
+    """普通用户的告警、事故、事件范围都从这次 request 的组织和成员读出。"""
+    from django.utils import timezone
+
+    from apps.alerts.models.alert_source import AlertSource
+    from apps.alerts.models.models import Event
+
+    Alert.objects.create(alert_id="fn-scope-a1", level="0", title="t", content="c", fingerprint="fn-a1", team=[1])
+    Alert.objects.create(alert_id="fn-scope-a2", level="0", title="t", content="c", fingerprint="fn-a2", team=[2])
+    Incident.objects.create(incident_id="fn-scope-i1", level="0", title="t", fingerprint="fn-i1", team=[1])
+    Incident.objects.create(incident_id="fn-scope-i2", level="0", title="t", fingerprint="fn-i2", team=[2])
+    source = AlertSource.objects.create(name="fn-scope", source_id="fn-scope-src", source_type="restful", secret="x")
+    Event.objects.create(source=source, raw_data={}, title="t", level="0", start_time=timezone.now(), event_id="fn-scope-e1", team=[1])
+    Event.objects.create(source=source, raw_data={}, title="t", level="0", start_time=timezone.now(), event_id="fn-scope-e2", team=[2])
+
+    request = _request(current_team="1", is_superuser=False, group_list=[{"id": 1}])
+    assert set(ps.filter_alert_queryset_for_request(Alert.objects.all(), request).values_list("alert_id", flat=True)) == {"fn-scope-a1"}
+    assert set(ps.filter_incident_queryset_for_request(Incident.objects.all(), request).values_list("incident_id", flat=True)) == {"fn-scope-i1"}
+    assert set(ps.filter_event_queryset_for_request(Event.objects.all(), request).values_list("event_id", flat=True)) == {"fn-scope-e1"}
+
+
+@pytest.mark.django_db
 def test_filter_event_queryset_no_user_returns_none():
     from apps.alerts.models.models import Event
 

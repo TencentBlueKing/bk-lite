@@ -229,3 +229,35 @@ class SkillHistoryAnalysis(TimeInfo):
     class Meta:
         constraints = [models.UniqueConstraint(fields=["skill", "team", "creator", "request_id"], name="uniq_skill_history_request")]
         indexes = [models.Index(fields=["skill", "team", "-id"], name="skill_history_team_list")]
+
+
+class SkillChannelToolOrganization(models.Model):
+    """一个技能渠道上一个平台用户的内置工具组织。
+
+    无 team_id 且 waiting 为空是未绑定。team_id 有值且 waiting 为空是已绑定。
+    waiting 有候选且 team_id 为空是等待选择。两条不同时有值。
+    """
+
+    channel = models.ForeignKey(
+        SkillChannel,
+        on_delete=models.CASCADE,
+        related_name="tool_organizations",
+        verbose_name="渠道",
+    )
+    user = models.ForeignKey(
+        "system_mgmt.User",
+        on_delete=models.CASCADE,
+        related_name="skill_channel_tool_organizations",
+        verbose_name="平台用户",
+    )
+    team_id = models.PositiveIntegerField(null=True, blank=True, verbose_name="组织")
+    waiting = models.JSONField(null=True, blank=True, verbose_name="待选组织")
+    announce_pending = models.BooleanField(default=False, verbose_name="待说明组织")
+
+    class Meta:
+        verbose_name = "渠道工具组织"
+        verbose_name_plural = verbose_name
+        db_table = "opspilot_skill_channel_tool_organization"
+        constraints = [
+            models.UniqueConstraint(fields=["channel", "user"], name="uniq_skill_channel_tool_org"),
+        ]

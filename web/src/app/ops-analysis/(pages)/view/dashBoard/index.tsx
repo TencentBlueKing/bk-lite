@@ -20,6 +20,22 @@ import {
   dashboardWidgetValueConfigPatch,
   mergeSanitizedWidgetValueConfig,
 } from '@/app/ops-analysis/components/widgetConfig/utils/submitConfig';
+import {
+  COMPOSED_LINE_BAR_CHART_TYPE,
+  toComposedValueConfig,
+} from '@/app/ops-analysis/composedLineBar';
+import {
+  assessMerge,
+  commitRecordedMerge,
+  listMergeCandidates,
+  splitRecordedChart,
+  type MergeRefuseReason,
+} from '@/app/ops-analysis/composedLineBar/merge';
+import MergeChartPicker, {
+  type MergePickerAssessment,
+} from './components/mergeChartPicker';
+import { fetchCompareData } from '@/app/ops-analysis/utils/compareQuery';
+import { useDataSourceApi } from '@/app/ops-analysis/api/dataSource';
 import DashboardCanvas from './components/dashboardCanvas';
 import ModuleLicenseCanvasEmpty from './components/moduleLicenseCanvasEmpty';
 import DashboardToolbar from './components/dashboardToolbar';
@@ -276,6 +292,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       string | null
     >(null);
     const [configDrawerVisible, setConfigDrawerVisible] = useState(false);
+    const dataSourceApi = useDataSourceApi();
     const [currentConfigItem, setCurrentConfigItem] = useState<LayoutItem>();
     const [isNewComponentConfig, setIsNewComponentConfig] = useState(false);
     const [dashboardReloadVersion, setDashboardReloadVersion] = useState(0);
@@ -1910,24 +1927,35 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       setConfigDrawerVisible(true);
     };
 
-    const handleConfigConfirm = (values: WidgetConfig) => {
+    const handleConfigConfirm = (values: WidgetConfig): void | false => {
       if (isNewComponentConfig && currentConfigItem) {
         handleAddComponent(values, currentConfigItem);
       } else {
         const editedWidgetId = currentConfigItem?.i;
+        const editedItem = layout.find((item) => item.i === editedWidgetId && isDashboardWidgetItem(item));
+        const nextChartType = values.chartType
+          || (editedItem && isDashboardWidgetItem(editedItem) ? editedItem.valueConfig?.chartType : '')
+          || '';
+        const composedSaved = nextChartType === COMPOSED_LINE_BAR_CHART_TYPE
+          ? toComposedValueConfig(values)
+          : null;
+        if (composedSaved && !composedSaved.ok) {
+          message.error(t('dashboard.composedConfigInvalid'));
+          return false;
+        }
         const nextLayout = layout.map((item) => {
           if (item.i === editedWidgetId && isDashboardWidgetItem(item)) {
-            const nextChartType =
-              values.chartType || item.valueConfig?.chartType || '';
             return {
               ...item,
               name: values.name,
               description: values.description,
-              valueConfig: mergeSanitizedWidgetValueConfig(
-                item.valueConfig,
-                dashboardWidgetValueConfigPatch(values),
-                nextChartType,
-              ),
+              valueConfig: composedSaved?.ok
+                ? composedSaved.valueConfig
+                : mergeSanitizedWidgetValueConfig(
+                  item.valueConfig,
+                  dashboardWidgetValueConfigPatch(values),
+                  nextChartType,
+                ),
             };
           }
           return item;
@@ -2079,6 +2107,113 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       });
     }, [removeWidget]);
 
+    const handleSplitWidget = useCallback((id: string) => {
+      setLayout((current) => splitRecordedChart(current, id, () => recordUndoRef.current(), uuidv4));
+    }, []);
+
+    const [mergePickerId, setMergePickerId] = useState<string | null>(null);
+    const [mergeHighlightId, setMergeHighlightId] = useState<string | null>(null);
+    useEffect(() => {
+      if (isEditMode && !shareMode) return;
+      setMergePickerId(null);
+      setMergeHighlightId(null);
+    }, [isEditMode, shareMode]);
+    const closeMergePicker = useCallback(() => {
+      setMergePickerId(null);
+      setMergeHighlightId(null);
+    }, []);
+    const mergePickerCandidates = useMemo(
+      () => (mergePickerId ? listMergeCandidates(layout, mergePickerId) : []),
+      [layout, mergePickerId],
+    );
+    const mergeInitiatorTitle = useMemo(() => {
+      const initiator = layout.find((item) => item.i === mergePickerId);
+      if (!initiator || !('name' in initiator)) return '';
+      return initiator.name?.trim() || initiator.i;
+    }, [layout, mergePickerId]);
+
+    const assessMergeTarget = useCallback(async (partnerId: string): Promise<MergePickerAssessment> => {
+      const initiatorId = mergePickerId;
+      const refuse = (reason: MergeRefuseReason): MergePickerAssessment => ({
+        kind: 'refuse',
+        message: t(reason === 'no-overlap'
+          ? 'dashboard.mergeNoOverlap'
+          : reason === 'query-failed'
+            ? 'dashboard.mergeQueryFailed'
+            : reason === 'already-composed'
+              ? 'dashboard.mergeAlreadyComposed'
+              : 'dashboard.mergeNotConfigured'),
+      });
+      if (!initiatorId || partnerId === initiatorId) return refuse('missing');
+      const initiator = layout.find((item) => item.i === initiatorId && item.itemType !== 'group');
+      const partner = layout.find((item) => item.i === partnerId && item.itemType !== 'group');
+      if (!initiator || !partner || !('valueConfig' in initiator) || !('valueConfig' in partner)) {
+        return refuse('not-configured');
+      }
+      const loadRows = async (widget: typeof initiator) => {
+        const rawId = widget.valueConfig?.dataSource;
+        const dataSourceId = typeof rawId === 'string' ? parseInt(rawId, 10) : rawId;
+        if (typeof dataSourceId !== 'number' || !Number.isFinite(dataSourceId)) {
+          return { failed: true as const };
+        }
+        try {
+          const result = await fetchCompareData({
+            dataSourceId,
+            getSourceDataByApiId: dataSourceApi.getSourceDataByApiId,
+            config: widget.valueConfig,
+            dataSource: dataSourceManager.dataSources.find((source) => source.id === dataSourceId),
+            unifiedFilterValues: appliedFilterValues,
+            filterBindings: widget.valueConfig?.filterBindings,
+            filterDefinitions: appliedFilterDefinitions,
+            chartType: widget.valueConfig?.chartType,
+          });
+          return { rows: result.currentData };
+        } catch {
+          return { failed: true as const };
+        }
+      };
+      const assessment = assessMerge({
+        layout,
+        initiatorId,
+        partnerId,
+        payloads: {
+          initiator: await loadRows(initiator),
+          partner: await loadRows(partner),
+        },
+      });
+      if (assessment.kind === 'refuse') return refuse(assessment.reason);
+      if (assessment.kind === 'confirm') {
+        return {
+          kind: 'confirm',
+          messages: assessment.reasons.map((reason) => t(
+            reason === 'partial-overlap'
+              ? 'dashboard.mergePartialOverlap'
+              : 'dashboard.mergeDifferentUnits',
+          )),
+          committed: assessment.committed,
+        };
+      }
+      return { kind: 'ready', committed: assessment.committed };
+    }, [
+      appliedFilterDefinitions,
+      appliedFilterValues,
+      dataSourceApi.getSourceDataByApiId,
+      dataSourceManager.dataSources,
+      layout,
+      mergePickerId,
+      t,
+    ]);
+
+    const commitMergeTarget = useCallback((committed: Parameters<typeof commitRecordedMerge>[1]) => {
+      setLayout((current) => commitRecordedMerge(
+        current,
+        committed,
+        () => recordUndoRef.current(),
+      ));
+      setMergePickerId(null);
+      setMergeHighlightId(null);
+    }, []);
+
     const handleShare = () => {
       void openShare(selectedDashboard?.data_id);
     };
@@ -2219,6 +2354,9 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
           onEditWidget={handleEdit}
           onCopyWidget={handleCopy}
           onDeleteWidget={handleDelete}
+          onOpenMerge={isEditMode && !shareMode ? setMergePickerId : undefined}
+          mergeHighlightId={mergeHighlightId}
+          onSplitWidget={isEditMode && !shareMode ? handleSplitWidget : undefined}
           onTopologyLayoutChange={
             isEditMode && !shareMode ? handleTopologyLayoutChange : undefined
           }
@@ -2227,6 +2365,18 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
           scrollRootRef={canvasScrollRef}
           onWidgetRenderStatus={handleWidgetRenderStatus}
         />
+        {isEditMode && !shareMode && (
+          <MergeChartPicker
+            key={mergePickerId ?? 'closed'}
+            open={mergePickerId != null}
+            initiatorTitle={mergeInitiatorTitle}
+            candidates={mergePickerCandidates}
+            onAssess={assessMergeTarget}
+            onCommit={commitMergeTarget}
+            onLocate={setMergeHighlightId}
+            onClose={closeMergePicker}
+          />
+        )}
         </DashboardViewAuthProvider>
         )}
       </div>

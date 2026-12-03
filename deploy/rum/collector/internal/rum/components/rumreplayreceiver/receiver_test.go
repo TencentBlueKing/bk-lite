@@ -878,6 +878,37 @@ func FuzzDecodeReplay(f *testing.F) {
 	})
 }
 
+type observingReplayConsumer struct {
+	called bool
+	ctxErr error
+}
+
+func (*observingReplayConsumer) Capabilities() consumer.Capabilities {
+	return consumer.Capabilities{}
+}
+
+func (next *observingReplayConsumer) ConsumeLogs(ctx context.Context, _ plog.Logs) error {
+	next.called = true
+	next.ctxErr = ctx.Err()
+	return nil
+}
+
+func TestReplayPersistsAfterTheBrowserAborts(t *testing.T) {
+	requestCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	next := &observingReplayConsumer{}
+	receiver := newReceiverWithConsumer(t, next)
+	request := httptest.NewRequest(http.MethodPost, replayPath, bytes.NewReader(gzipJSON(t, signedTestEnvelope(t)))).WithContext(requestCtx)
+	for name, value := range validReplayHeaders() {
+		request.Header.Set(name, value)
+	}
+	response := httptest.NewRecorder()
+	receiver.handleReplay(response, request)
+	require.Equal(t, http.StatusAccepted, response.Code)
+	require.True(t, next.called)
+	require.NoError(t, next.ctxErr)
+}
+
 func newReplayTestReceiver(t *testing.T) (*replayReceiver, *consumertest.LogsSink) {
 	t.Helper()
 	sink := new(consumertest.LogsSink)

@@ -979,7 +979,11 @@ export function requiresIdentifierParamName(
 export function sourceShowsDeclaredParamTable(
   sourceType?: DataSourceSourceType,
 ): boolean {
-  return sourceType === SOURCE_TYPE_NATS || isRestrictedDeclaredParamSource(sourceType);
+  return (
+    sourceType === SOURCE_TYPE_NATS
+    || sourceType === SOURCE_TYPE_PROMETHEUS
+    || isRestrictedDeclaredParamSource(sourceType)
+  );
 }
 
 export function getDatasourceSourceFlags(

@@ -32,6 +32,6 @@ OpenStack、SmartX、ManageOne、FusionCompute、Nutanix HCI、InCloud Rail、Az
 
 ## 验证与交付边界
 
-详细测试命令、结果和真机验收条件见 `docs/reviews/cmdb-collection-credentials/cmdb-seven-platform-credentials-2026-09-24.md`。
+详细测试命令、结果和真机验收条件见 `server/apps/cmdb/docs/notes/cmdb-seven-platform-credentials-2026-09-24.md`。
 
 本次没有真实设备地址、版本、已保存凭据 ID 或接入点，因此未在真实环境创建凭据、部署、触发采集或验证最终 CMDB 入库。模拟回放可证明内部链路和预期协议响应的处理，不能保证未提供平台版本、账号权限、网络和证书条件下的实际采集成功。

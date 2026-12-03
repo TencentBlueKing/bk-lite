@@ -216,7 +216,7 @@ export default function RumErrorDetailPage() {
             <div className="flex min-w-0 items-center gap-1.5 text-xs text-[var(--color-text-2)]">
               <UserOutlined className="shrink-0 text-[11px] text-[var(--color-text-4)]" />
               <span className="min-w-0 truncate font-mono" title={user || undefined}>
-                {user ? truncateMiddle(user, 18) : '—'}
+                {user ? truncateMiddle(user, 18) : t('rum.sessions.anonymous', '匿名')}
               </span>
             </div>
           );

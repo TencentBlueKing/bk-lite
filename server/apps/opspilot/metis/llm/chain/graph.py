@@ -59,6 +59,7 @@ from apps.opspilot.metis.llm.common.llm_error_diagnostics import (
     summarize_llm_endpoint,
 )
 from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
+from apps.opspilot.services.skill_channel_tool_organization import OrganizationChoiceRequired
 from apps.opspilot.utils.execution_interrupt import InterruptWatch, is_interrupt_requested_async
 
 # deepagents 引擎内置工具（规划/虚拟文件系统/子代理）。这些是 agent 的内部
@@ -2232,6 +2233,8 @@ class BasicGraph(ABC):
                 )
             )
 
+        except OrganizationChoiceRequired:
+            raise
         except Exception as e:
             classification = classify_llm_error(e)
             logger.exception(
@@ -2383,6 +2386,8 @@ class BasicGraph(ABC):
                 output_truncated=output_truncated,
                 browser_steps=browser_steps_collector,
             )
+        except OrganizationChoiceRequired:
+            raise
         except Exception as e:
             # 处理常规异常，包括 TaskGroup 异常；
             # CancelledError / KeyboardInterrupt 不在此捕获，保持向上传播。

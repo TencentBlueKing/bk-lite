@@ -24,6 +24,7 @@ from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
 from apps.opspilot.models import LLMModel, SkillRequestLog
 from apps.opspilot.services.chat_service import chat_service
 from apps.opspilot.services.conversation_skill_package import try_commit_conversation_skill_package
+from apps.opspilot.services.skill_channel_tool_organization import OrganizationChoiceRequired
 from apps.opspilot.services.wiki.active_generation_query_service import ActiveGenerationReadError
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded
 from apps.opspilot.utils.agent_factory import create_agent_instance
@@ -539,6 +540,8 @@ async def _generate_agui_stream(params, skill_name, skill_type, show_think, fina
 
             threading.Thread(target=log_in_background, daemon=True).start()
 
+    except OrganizationChoiceRequired:
+        raise
     except (WikiBudgetExceeded, ActiveGenerationReadError) as e:
         logger.warning(
             "[AGUI Chat] Wiki request rejected: code=%s details=%s",

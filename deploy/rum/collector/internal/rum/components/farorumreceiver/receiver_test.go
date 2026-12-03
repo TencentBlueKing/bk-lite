@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bk-lite/rum-collector/internal/rum/authority"
 	"github.com/bk-lite/rum-collector/internal/rum/ingress"
 	"github.com/bk-lite/rum-collector/internal/rumprivacy"
 	faro "github.com/grafana/faro/pkg/go"
@@ -285,6 +286,34 @@ func TestCollectAddsServerAcceptedAtAndErasureKeys(t *testing.T) {
 	require.Equal(t, "a1d9afadac79412aba5fda15c64a1ff6d3ccf412b5fe0152d7b05823e99c8f4d", mustStringAttribute(t, attrs, "rum.user.id"))
 	require.Equal(t, "97060f42ec713d31159721df0b7a3d01297eb91b69dfe89ce53764f60fba4445", mustStringAttribute(t, attrs, "rum.erasure.session_key"))
 	require.NotContains(t, mustStringAttribute(t, attrs, "rum.user.id"), "user-42")
+	require.Equal(t, "user-42", mustStringAttribute(t, attrs, "rum.user.login"))
+}
+
+func TestCollectKeepsEmailLoginAndDropsSecretLogin(t *testing.T) {
+	r, logsSink, _ := newTestReceiver(t)
+	emailBody := []byte(`{
+		"meta":{"app":{"name":"storefront"},"session":{"id":"session-1"},"user":{"id":"admin@example.com"}},
+		"events":[{"name":"session_start","timestamp":"2026-07-15T10:00:00Z"}]
+	}`)
+	response := performCollect(r, emailBody, validHeaders())
+	require.Equal(t, http.StatusAccepted, response.Code)
+	attrs := logsSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	require.Equal(t, "admin@example.com", mustStringAttribute(t, attrs, "rum.user.login"))
+	require.Equal(t, authority.DeriveIdentityKey(testIdentityHMACSecret, "user", testTenantID, "admin@example.com"), mustStringAttribute(t, attrs, "rum.user.id"))
+	require.Equal(t, mustStringAttribute(t, attrs, "rum.user.id"), mustStringAttribute(t, attrs, "rum.erasure.user_key"))
+	require.NotContains(t, mustStringAttribute(t, attrs, "rum.user.id"), "@")
+
+	secretBody := []byte(`{
+		"meta":{"app":{"name":"storefront"},"session":{"id":"session-2"},"user":{"id":"eyJhbGciOiJIUzI1NiJ9.payload.signature"}},
+		"events":[{"name":"session_start","timestamp":"2026-07-15T10:00:00Z"}]
+	}`)
+	response = performCollect(r, secretBody, validHeaders())
+	require.Equal(t, http.StatusAccepted, response.Code)
+	secretAttrs := logsSink.AllLogs()[1].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	_, hasLogin := secretAttrs.Get("rum.user.login")
+	require.False(t, hasLogin)
+	_, hasUser := secretAttrs.Get("rum.user.id")
+	require.False(t, hasUser)
 }
 
 func TestCollectClampsUntrustedTimestamp(t *testing.T) {
@@ -596,6 +625,29 @@ func TestSanitizeValuesDropsNonFiniteAndSensitiveMeasurements(t *testing.T) {
 	}, 8)
 
 	require.Equal(t, map[string]float64{"lcp": 123.4}, values)
+}
+
+func TestCollectRecordsEdgeClientIPAndReadableActionNames(t *testing.T) {
+	r, logsSink, _ := newTestReceiver(t)
+	body := []byte(`{
+		"meta":{"app":{"name":"storefront"},"browser":{"ip":"198.51.100.1"}},
+		"events":[{"name":"faro.user.action","action":{"id":"a-1","name":"保存 buyer@example.com token=abc"}}]
+	}`)
+	headers := validHeaders()
+	headers["X-Forwarded-For"] = "198.51.100.1, 203.0.113.9"
+	response := performCollect(r, body, headers)
+	require.Equal(t, http.StatusAccepted, response.Code)
+	attrs := logsSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	require.Equal(t, "203.0.113.9", mustStringAttribute(t, attrs, "rum.client.ip"))
+	require.Equal(t, "保存 [redacted] token=[redacted]", mustStringAttribute(t, attrs, "rum.action.name"))
+	require.NotContains(t, attrs.AsRaw(), "198.51.100.1")
+	require.NotContains(t, attrs.AsRaw(), "buyer@example.com")
+
+	peer, peerSink, _ := newTestReceiver(t)
+	peerResponse := performCollect(peer, []byte(`{"meta":{"app":{"name":"storefront"}},"events":[{"name":"session_start"}]}`), validHeaders())
+	require.Equal(t, http.StatusAccepted, peerResponse.Code)
+	peerAttrs := peerSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	require.Equal(t, "192.0.2.1", mustStringAttribute(t, peerAttrs, "rum.client.ip"))
 }
 
 func TestCollectMapsOfficialFaroResourceFieldsWithoutTrustingClientMethod(t *testing.T) {
@@ -1412,7 +1464,7 @@ func canonicalLogSnapshot(t *testing.T, logs plog.Logs) []byte {
 	keys := []string{
 		"rum.accepted_at_unix_nano", "rum.application", "rum.environment",
 		"rum.erasure.key_version", "rum.erasure.session_key", "rum.erasure.user_key", "rum.event.id", "rum.event.type", "rum.page.url",
-		"rum.release", "rum.session.id", "rum.timestamp.clamped", "rum.user.id", "rum.view.name",
+		"rum.release", "rum.session.id", "rum.timestamp.clamped", "rum.user.id", "rum.user.login", "rum.view.name",
 	}
 	attrs := map[string]any{}
 	for _, key := range keys {

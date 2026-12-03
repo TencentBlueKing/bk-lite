@@ -4,10 +4,14 @@ import { referenceLineColor, type ChartDisplay } from '@/app/ops-analysis/utils/
 /** Stable id of the silent series that carries reference and threshold marks. */
 export const REFERENCE_GUIDE_SERIES_ID = 'ops-reference-guide';
 
+export const isReferenceGuideSeriesId = (id: string | undefined): boolean =>
+  id === REFERENCE_GUIDE_SERIES_ID
+  || (typeof id === 'string' && id.startsWith(`${REFERENCE_GUIDE_SERIES_ID}:`));
+
 export function withoutReferenceGuideSeries<T extends { id?: string }>(
   series: readonly T[],
 ): T[] {
-  return series.filter((item) => item.id !== REFERENCE_GUIDE_SERIES_ID);
+  return series.filter((item) => !isReferenceGuideSeriesId(item.id));
 }
 
 /**
@@ -33,12 +37,24 @@ export interface BarLineGuideSeries {
   markLine?: unknown;
 }
 
+export interface BarLineGuideAxis {
+  min?: number;
+  max?: number;
+}
+
 export interface BarLineGuideOption {
   series: BarLineGuideSeries[];
-  yAxis: {
-    min?: number;
-    max?: number;
-  };
+  yAxis: BarLineGuideAxis;
+  /** Composed charts pass every value axis. Index 0 is the left axis. */
+  yAxes?: BarLineGuideAxis[];
+}
+
+export interface BarLineAxisReferenceLines {
+  readonly yAxisIndex?: number;
+  /** Appended only when this line's name collides with an earlier line. */
+  readonly mergeTitle?: string;
+  readonly lines: readonly { readonly name: string; readonly value: number; readonly color?: string }[];
+  readonly thresholdColors?: readonly { readonly value?: unknown; readonly color?: string }[];
 }
 
 export interface BarLineGuideInput {
@@ -48,6 +64,13 @@ export interface BarLineGuideInput {
   readonly thresholdColors?: readonly { readonly value?: unknown; readonly color?: string }[] | undefined;
   readonly scale: (designPx: number) => number;
   readonly scaleFloat: (designPx: number) => number;
+  /**
+   * When set, replaces the chart-wide stack. Undefined deletes stack.
+   * Aligned with the series array before guide series are appended.
+   */
+  readonly seriesStack?: ReadonlyArray<string | undefined>;
+  /** Used only together with seriesStack. Absent means the single display list on axis 0. */
+  readonly axisReferenceLines?: readonly BarLineAxisReferenceLines[];
 }
 
 interface GuideMark {
@@ -211,7 +234,259 @@ const applyValueAxis = (
 
 const dropGuideSeries = (series: BarLineGuideSeries[]): void => {
   for (let index = series.length - 1; index >= 0; index -= 1) {
-    if (series[index]?.id === REFERENCE_GUIDE_SERIES_ID) series.splice(index, 1);
+    if (isReferenceGuideSeriesId(series[index]?.id)) series.splice(index, 1);
+  }
+};
+
+const guideSeriesId = (axisIndex: number): string => (
+  axisIndex <= 0 ? REFERENCE_GUIDE_SERIES_ID : `${REFERENCE_GUIDE_SERIES_ID}:${axisIndex}`
+);
+
+const readSeriesPoint = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (value && typeof value === 'object' && 'value' in value) {
+    const inner = (value as { value?: unknown }).value;
+    if (typeof inner === 'number' && Number.isFinite(inner)) return inner;
+  }
+  return null;
+};
+
+/**
+ * Stack sums stay inside one stack name. A line is not added into a bar stack,
+ * even when its value equals that stack's total.
+ */
+const composedAxisExtent = (
+  series: readonly BarLineGuideSeries[],
+  axisIndex: number,
+): { min: number; max: number } | undefined => {
+  const onAxis = series.filter((item) => (
+    !isReferenceGuideSeriesId(item.id) && (item.yAxisIndex ?? 0) === axisIndex
+  ));
+  let length = 0;
+  onAxis.forEach((item) => {
+    const size = item.data?.length ?? 0;
+    if (size > length) length = size;
+  });
+
+  const groups = new Map<string, { posMax: number; negMin: number; seen: boolean; negative: boolean }>();
+  const loose: number[] = [];
+  for (let index = 0; index < length; index += 1) {
+    const sums = new Map<string, { positive: number; negative: number; seen: boolean }>();
+    onAxis.forEach((item) => {
+      const value = readSeriesPoint(item.data?.[index]);
+      if (value === null) return;
+      const stack = item.type === 'line' ? undefined : item.stack;
+      if (!stack) {
+        loose.push(value);
+        return;
+      }
+      const bucket = sums.get(stack) ?? { positive: 0, negative: 0, seen: false };
+      bucket.seen = true;
+      if (value > 0) bucket.positive += value;
+      else if (value < 0) bucket.negative += value;
+      sums.set(stack, bucket);
+    });
+    sums.forEach((bucket, name) => {
+      const group = groups.get(name) ?? { posMax: 0, negMin: 0, seen: false, negative: false };
+      group.seen = true;
+      if (bucket.positive > group.posMax) group.posMax = bucket.positive;
+      if (bucket.negative < group.negMin) group.negMin = bucket.negative;
+      if (bucket.negative < 0) group.negative = true;
+      groups.set(name, group);
+    });
+  }
+
+  let seen = false;
+  let extentMin = 0;
+  let extentMax = 0;
+  const add = (min: number, max: number) => {
+    if (!seen) {
+      seen = true;
+      extentMin = min;
+      extentMax = max;
+      return;
+    }
+    if (min < extentMin) extentMin = min;
+    if (max > extentMax) extentMax = max;
+  };
+  groups.forEach((group) => {
+    if (!group.seen) return;
+    add(group.negative ? group.negMin : 0, group.posMax);
+  });
+  loose.forEach((value) => add(value, value));
+  return seen ? { min: extentMin, max: extentMax } : undefined;
+};
+
+const applyAxisEnds = (
+  axis: BarLineGuideAxis | undefined,
+  lines: readonly { readonly value: number }[],
+  extent: { min: number; max: number } | undefined,
+): void => {
+  if (!axis || lines.length === 0) {
+    if (!axis) return;
+    delete axis.min;
+    delete axis.max;
+    return;
+  }
+  const inside = extent !== undefined && lines.every(
+    (line) => line.value >= extent.min && line.value <= extent.max,
+  );
+  if (inside) {
+    delete axis.min;
+    delete axis.max;
+    return;
+  }
+  if (!extent) {
+    const values = lines.map((line) => line.value);
+    axis.min = Math.min(...values);
+    axis.max = Math.max(...values);
+    return;
+  }
+  const below = lines.filter((line) => line.value < extent.min).map((line) => line.value);
+  const above = lines.filter((line) => line.value > extent.max).map((line) => line.value);
+  if (below.length > 0) axis.min = Math.min(...below);
+  else delete axis.min;
+  if (above.length > 0) axis.max = Math.max(...above);
+  else delete axis.max;
+};
+
+const staggerLabelPositions = (
+  lines: readonly { readonly value: number }[],
+  extent: { min: number; max: number } | undefined,
+): Array<GuideMark['label']['position']> => {
+  const positions = lines.map((line) => referenceLabelPosition(line.value, extent, lines));
+  const span = extent ? Math.abs(extent.max - extent.min) : 0;
+  const close = (left: number, right: number) => (
+    left === right || (span > 0 && Math.abs(left - right) <= span * 0.02)
+  );
+  for (let index = 1; index < lines.length; index += 1) {
+    for (let earlier = index - 1; earlier >= 0; earlier -= 1) {
+      if (!close(lines[index].value, lines[earlier].value)) continue;
+      positions[index] = positions[earlier] === 'insideEndTop' ? 'insideEndBottom' : 'insideEndTop';
+      break;
+    }
+  }
+  return positions;
+};
+
+interface LabeledGuideLine {
+  yAxisIndex: number;
+  value: number;
+  color?: string;
+  label: string;
+}
+
+const labelReferenceLines = (
+  groups: readonly BarLineAxisReferenceLines[],
+): Map<number, LabeledGuideLine[]> => {
+  const counts = new Map<string, number>();
+  groups.forEach((group) => {
+    group.lines.forEach((line) => {
+      counts.set(line.name, (counts.get(line.name) ?? 0) + 1);
+    });
+  });
+  const byAxis = new Map<number, LabeledGuideLine[]>();
+  groups.forEach((group) => {
+    const yAxisIndex = group.yAxisIndex ?? 0;
+    const lines = byAxis.get(yAxisIndex) ?? [];
+    const title = group.mergeTitle?.trim();
+    group.lines.forEach((line) => {
+      const collided = (counts.get(line.name) ?? 0) > 1;
+      lines.push({
+        yAxisIndex,
+        value: line.value,
+        color: line.color,
+        label: collided && title ? `${line.name} (${title})` : line.name,
+      });
+    });
+    byAxis.set(yAxisIndex, lines);
+  });
+  return byAxis;
+};
+
+const pushGuideSeries = (
+  option: BarLineGuideOption,
+  axisIndex: number,
+  marks: GuideMark[],
+): void => {
+  if (marks.length === 0) return;
+  option.series.push({
+    id: guideSeriesId(axisIndex),
+    name: '',
+    type: 'line',
+    data: [],
+    yAxisIndex: axisIndex,
+    silent: true,
+    legendHoverLink: false,
+    symbol: 'none',
+    tooltip: { show: false },
+    lineStyle: { opacity: 0, width: 0 },
+    itemStyle: { opacity: 0 },
+    emphasis: { disabled: true },
+    markLine: {
+      silent: true,
+      symbol: 'none',
+      data: marks,
+    },
+  });
+};
+
+const applySeriesStackGuides = (
+  option: BarLineGuideOption,
+  input: BarLineGuideInput,
+): void => {
+  dropGuideSeries(option.series);
+  const stacks = input.seriesStack ?? [];
+  option.series.forEach((series, index) => {
+    const stack = stacks[index];
+    if (typeof stack === 'string' && stack !== '') series.stack = stack;
+    else delete series.stack;
+    delete series.markLine;
+  });
+
+  const groups = input.axisReferenceLines ?? [{
+    yAxisIndex: 0,
+    lines: input.display.referenceLines ?? [],
+    thresholdColors: input.thresholdColors,
+  }];
+  const labeled = labelReferenceLines(groups);
+  const thresholds = new Map<number, GuideMark[]>();
+  groups.forEach((group) => {
+    const axisIndex = group.yAxisIndex ?? 0;
+    const marks = thresholds.get(axisIndex) ?? [];
+    marks.push(...(group.thresholdColors
+      ? group.thresholdColors.flatMap((threshold) => {
+        const value = Number(threshold.value);
+        if (!Number.isFinite(value) || value === 0) return [];
+        return [guideMark(value, threshold.color ?? '', String(value), 'insideEndTop', input)];
+      })
+      : []));
+    thresholds.set(axisIndex, marks);
+  });
+
+  const axes = option.yAxes && option.yAxes.length > 0 ? option.yAxes : [option.yAxis];
+  const lastAxis = Math.max(
+    axes.length - 1,
+    ...labeled.keys(),
+    ...thresholds.keys(),
+    0,
+  );
+  for (let axisIndex = 0; axisIndex <= lastAxis; axisIndex += 1) {
+    const lines = labeled.get(axisIndex) ?? [];
+    const extent = lines.length > 0 ? composedAxisExtent(option.series, axisIndex) : undefined;
+    const positions = staggerLabelPositions(lines, extent);
+    const marks = [
+      ...(thresholds.get(axisIndex) ?? []),
+      ...lines.map((line, index) => guideMark(
+        line.value,
+        line.color ?? referenceLineColor(),
+        line.label,
+        positions[index] ?? 'insideEndTop',
+        input,
+      )),
+    ];
+    if (option.series.length > 0) pushGuideSeries(option, axisIndex, marks);
+    applyAxisEnds(axes[axisIndex], lines, extent);
   }
 };
 
@@ -223,6 +498,10 @@ const dropGuideSeries = (series: BarLineGuideSeries[]): void => {
  * axis on the first series do not move or hide them.
  */
 export function applyBarLineGuides(option: BarLineGuideOption, input: BarLineGuideInput): void {
+  if (input.seriesStack) {
+    applySeriesStackGuides(option, input);
+    return;
+  }
   dropGuideSeries(option.series);
   const stack = input.chart === 'bar' && input.display.stackBars === true;
   option.series.forEach((series) => {

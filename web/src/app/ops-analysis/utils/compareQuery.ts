@@ -35,7 +35,11 @@ interface BuildRequestParamsInput {
   resolutionContext?: DateRangeResolutionContext;
   chartType?: string;
   dataVariableColumns?: Record<string, ColumnResult>;
-  t?: (id: string, defaultMessage?: string) => string;
+  t?: (
+    id: string,
+    defaultMessage?: string,
+    values?: Record<string, string | number>,
+  ) => string;
 }
 
 interface FetchCompareDataInput extends BuildRequestParamsInput {

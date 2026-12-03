@@ -49,7 +49,28 @@ class FileDistributionRunner(ExecutionTaskBaseService):
 
         target_path = execution.target_path
         overwrite = execution.overwrite_strategy == "overwrite"
-        results = self.run_distribution_for_targets(execution, target_list, files, target_path, overwrite, self.task_name)
+        async_pairs, sync_targets = self._partition_distribution_targets(execution, target_list)
+        if async_pairs:
+            from apps.job_mgmt.services.windows_ansible_file_distribution import WindowsAnsibleFileDistributionService
+
+            WindowsAnsibleFileDistributionService.ensure_scheduled(
+                execution,
+                async_pairs,
+                files,
+                target_path,
+                overwrite,
+                sync_expected=bool(sync_targets),
+            )
+        if sync_targets:
+            results = self.run_distribution_for_targets(execution, sync_targets, files, target_path, overwrite, self.task_name)
+        else:
+            results = []
+        if async_pairs:
+            from apps.job_mgmt.services.windows_ansible_file_distribution import WindowsAnsibleFileDistributionService
+
+            WindowsAnsibleFileDistributionService.record_sync_results(execution.id, results)
+            WindowsAnsibleFileDistributionService.arm_fixed_deadline(execution.id, len(files))
+            return
         self.finalize_execution(execution, self.task_name, results)
 
     def run_distribution_for_targets(
@@ -97,6 +118,30 @@ class FileDistributionRunner(ExecutionTaskBaseService):
                 logger.info(f"[{task_name}] 检测到取消，停止提交剩余目标: execution_id={execution.id}")
                 break
         return results
+
+    def _partition_distribution_targets(self, execution: JobExecution, target_list: list) -> tuple[list, list]:
+        """手动 Windows Ansible 目标交给短轮询状态机，其余目标保持原来的同步分发。"""
+        if execution.target_source != TargetSource.MANUAL:
+            return [], list(target_list)
+        numeric_ids = []
+        for info in target_list:
+            try:
+                numeric_ids.append(int(info.get("target_id")))
+            except (TypeError, ValueError):
+                continue
+        found = {target.id: target for target in Target.objects.filter(id__in=numeric_ids)} if numeric_ids else {}
+        async_pairs = []
+        sync_targets = []
+        for info in target_list:
+            try:
+                target = found.get(int(info.get("target_id")))
+            except (TypeError, ValueError):
+                target = None
+            if target is not None and target.os_type == OSType.WINDOWS and target.driver == ExecutorDriver.ANSIBLE:
+                async_pairs.append((info, target))
+            else:
+                sync_targets.append(info)
+        return async_pairs, sync_targets
 
     def _handle_distribution_path_blocked(self, execution: JobExecution, target_list: list, task_name: str) -> bool:
         check_result = DangerousChecker.check_path(execution.target_path, execution.team)
@@ -332,7 +377,7 @@ class FileDistributionRunner(ExecutionTaskBaseService):
             if elapsed >= timeout:
                 raise ValueError("Ansible 文件分发任务未完成" if protected else f"Ansible 文件分发任务未完成: status={task_status}")
 
-            # 轮询间隙检查是否已取消
+            # 直接调用仍在本函数内等待。Celery run() 不会把 Windows Ansible 目标送进这里。
             if hasattr(self, "execution_id") and self.is_cancelled(self.execution_id):
                 raise ValueError("任务已取消，停止等待 Ansible 文件分发结果")
 

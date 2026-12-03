@@ -5,7 +5,7 @@ import { randomColorForLegend } from '@/app/ops-analysis/utils/randomColorForCha
 import { applyBarLineGuides, withoutReferenceGuideSeries } from '@/app/ops-analysis/utils/barLineGuides';
 import { ChartDataTransformer } from '@/app/ops-analysis/utils/chartDataTransform';
 import { readChartDisplay } from '@/app/ops-analysis/utils/chartDisplay';
-import { withChartLinkPoints } from '@/app/ops-analysis/utils/interactionLink';
+import { buildLineBarSeries } from '@/app/ops-analysis/utils/lineBarSeries';
 import {
   resolveDataLinkTooltipTheme,
   shouldShowDataLinkHint,
@@ -46,10 +46,6 @@ import {
   formatVisibleChartValue,
   getLineBarYAxisName,
 } from '@/app/ops-analysis/utils/chartValueFormat';
-import {
-  countRenderableLinePoints,
-  resolveLineSeriesPointMark,
-} from '@/app/ops-analysis/utils/lineSeriesSymbol';
 
 interface EChartsInstance {
   dispatchAction: (payload: Record<string, any>) => void;
@@ -66,59 +62,6 @@ interface TrendLineProps {
 
 // 全部显示时 selected 是 {}。不整段替换 legend，合并会留下之前的 false。
 const LINE_BAR_REPLACE_MERGE = ['series', 'xAxis', 'yAxis', 'legend'];
-
-const LINE_SMOOTHNESS = 0.36;
-
-const linePointMark = (
-  data: unknown,
-  screenRenderContext?: ScreenRenderContext,
-) => {
-  const mark = resolveLineSeriesPointMark(countRenderableLinePoints(data));
-  return {
-    showSymbol: mark.showSymbol,
-    showAllSymbol: mark.showAllSymbol,
-    symbol: mark.symbol,
-    symbolSize: scaleScreenMetric(mark.symbolSize, screenRenderContext),
-  };
-};
-
-const withAlpha = (color: string, alpha: number) => {
-  const normalized = color.trim();
-
-  if (normalized.startsWith('rgba(')) {
-    const parts = normalized
-      .slice(5, -1)
-      .split(',')
-      .map((part) => part.trim());
-    return `rgba(${parts[0]}, ${parts[1]}, ${parts[2]}, ${alpha})`;
-  }
-
-  if (normalized.startsWith('rgb(')) {
-    const parts = normalized
-      .slice(4, -1)
-      .split(',')
-      .map((part) => part.trim());
-    return `rgba(${parts[0]}, ${parts[1]}, ${parts[2]}, ${alpha})`;
-  }
-
-  return color;
-};
-
-const getSeriesAreaColor = (color: string) => {
-  const top = 0.12;
-  return {
-    type: 'linear' as const,
-    x: 0,
-    y: 0,
-    x2: 0,
-    y2: 1,
-    colorStops: [
-      { offset: 0, color: withAlpha(color, top) },
-      { offset: 0.52, color: withAlpha(color, top * 0.4) },
-      { offset: 1, color: withAlpha(color, 0) },
-    ],
-  };
-};
 
 const TrendLine: React.FC<TrendLineProps> = ({
   rawData,
@@ -521,100 +464,31 @@ const TrendLine: React.FC<TrendLineProps> = ({
       built.grid.right = scaleScreenMetric(40, screenRenderContext);
     }
 
-    if (chartData && chartData.series) {
-      built.series = chartData.series.map((item: any, index: number) => ({
-        name: item.name,
-        type: 'line',
-        triggerEvent: 'line',
-        data: withChartLinkPoints(item.data, item.points),
-        smooth: LINE_SMOOTHNESS,
-        smoothMonotone: 'x',
-        ...linePointMark(item.data, screenRenderContext),
-        yAxisIndex: useDualAxis
-          ? largeSeriesIndices.includes(index)
-            ? 0
-            : 1
-          : 0,
-        lineStyle: {
-          width: scaleScreenMetricFloat(chartTheme.lineWidth, screenRenderContext),
-          opacity: chartTheme.lineOpacity,
-          shadowBlur: usesScreenChartTheme
-            ? scaleScreenMetric(chartTheme.lineShadowBlur, screenRenderContext)
-            : 0,
-          shadowColor: usesScreenChartTheme
-            ? chartTheme.lineShadowColor
-            : 'transparent',
-        },
-        itemStyle: {
-          borderColor: chartTheme.panelBg,
-          borderWidth: scaleScreenMetricFloat(1, screenRenderContext),
-        },
-        areaStyle: {
-          color: getSeriesAreaColor(chartColors[index % chartColors.length]),
-        },
-        emphasis: {
-          focus: 'series',
-          lineStyle: {
-            width: scaleScreenMetricFloat(
-              chartTheme.lineWidth + 0.8,
-              screenRenderContext,
-            ),
-            shadowBlur: usesScreenChartTheme
-              ? scaleScreenMetric(chartTheme.lineShadowBlur + 4, screenRenderContext)
-              : 0,
-            shadowColor: usesScreenChartTheme
-              ? chartTheme.lineShadowColor
-              : 'transparent',
-          },
-        },
-      }));
-    } else {
-      built.series = [
-        {
-          name: t('topology.treeValueTitle'),
-          type: 'line',
-          triggerEvent: 'line',
-          data: withChartLinkPoints(
-            chartData && chartData.values ? chartData.values : [],
-            chartData?.points,
-          ),
-          smooth: LINE_SMOOTHNESS,
-          smoothMonotone: 'x',
-          ...linePointMark(chartData?.values, screenRenderContext),
-          lineStyle: {
-            width: scaleScreenMetricFloat(chartTheme.lineWidth, screenRenderContext),
-            opacity: chartTheme.lineOpacity,
-            shadowBlur: usesScreenChartTheme
-              ? scaleScreenMetric(chartTheme.lineShadowBlur, screenRenderContext)
-              : 0,
-            shadowColor: usesScreenChartTheme
-              ? chartTheme.lineShadowColor
-              : 'transparent',
-          },
-          itemStyle: {
-            borderColor: chartTheme.panelBg,
-            borderWidth: scaleScreenMetricFloat(1, screenRenderContext),
-          },
-          areaStyle: {
-            color: getSeriesAreaColor(chartColors[0]),
-          },
-          emphasis: {
-            focus: 'series',
-            lineStyle: {
-              width: scaleScreenMetricFloat(
-                chartTheme.lineWidth + 0.8,
-                screenRenderContext,
-              ),
-              shadowBlur: usesScreenChartTheme
-                ? scaleScreenMetric(chartTheme.lineShadowBlur + 4, screenRenderContext)
-                : 0,
-              shadowColor: usesScreenChartTheme
-                ? chartTheme.lineShadowColor
-                : 'transparent',
-            },
-          },
-        },
-      ];
+    const lineStyle = {
+      scale: (px: number) => scaleScreenMetric(px, screenRenderContext),
+      scaleFloat: (px: number) => scaleScreenMetricFloat(px, screenRenderContext),
+      usesScreenChartTheme,
+      lineWidth: chartTheme.lineWidth,
+      lineOpacity: chartTheme.lineOpacity,
+      lineShadowBlur: chartTheme.lineShadowBlur,
+      lineShadowColor: chartTheme.lineShadowColor,
+      panelBg: chartTheme.panelBg,
+      barShadowBlur: chartTheme.barShadowBlur,
+      barShadowColor: chartTheme.barShadowColor,
+    };
+    built.series = buildLineBarSeries({
+      data: chartData?.series
+        ? chartData
+        : { ...chartData, values: chartData?.values ?? [] },
+      role: 'line',
+      palette: chartColors,
+      singleSeriesName: t('topology.treeValueTitle'),
+      style: lineStyle,
+    });
+    if (chartData?.series) {
+      built.series.forEach((series: { yAxisIndex?: number }, index: number) => {
+        series.yAxisIndex = useDualAxis && !largeSeriesIndices.includes(index) ? 1 : 0;
+      });
     }
 
     applyBarLineGuides({
