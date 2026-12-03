@@ -43,6 +43,10 @@ def packages_include_ppt_master(packages: object) -> bool:
     return any(is_ppt_master_package(package) for package in packages)
 
 
+def turn_uses_ppt(packages: object) -> bool:
+    return packages_include_ppt_master(packages)
+
+
 def overlay_builtin_triggers(package_id: str, triggers: list[str]) -> list[str]:
     """播种时给 ppt-master 补触发词，不回写 SKILL.md。"""
     if str(package_id or "").strip().lower() != PPT_MASTER_PACKAGE_ID:

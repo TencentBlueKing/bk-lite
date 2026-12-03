@@ -23,6 +23,26 @@ from apps.opspilot.utils.pending_question import (
 )
 
 PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL = "prepare_conversation_skill_package"
+
+
+def skill_package_context_window(_graph_request) -> int:
+    return 0
+
+
+def skill_package_output_room(_graph_request, _messages) -> int:
+    return 0
+
+
+def skill_package_rewrite_pending(_graph_request) -> bool:
+    return False
+
+
+def skill_package_rewrite_nudge() -> str:
+    return "技能包正文需要按确认卡改写后再继续。不要声称已经写入。"
+
+
+def skill_package_rewrite_notice() -> str:
+    return "技能包正文还没按确认改完，这一步先停在这里。"
 AUTHORING_EXTRA_KEY = "conversation_skill_package_authoring"
 CONFIRM_OPTION = "确认写入"
 ABANDON_OPTION = "放弃"
