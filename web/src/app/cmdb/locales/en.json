@@ -997,10 +997,87 @@
             "actions": "Actions",
             "detail": "Detail",
             "sync": "Sync",
+            "collectNow": "Collect now",
+            "syncAgain": "Sync again",
+            "uploadSync": "Sync status",
             "modify": "Modify",
             "delete": "Delete",
             "syncing": "Syncing",
             "copy": "Copy Task"
+        },
+        "immediateRun": {
+            "back": "Back to list",
+            "refresh": "Refresh",
+            "title": "Collect now",
+            "open": "View collection progress",
+            "target": "Target",
+            "plugin": "Plugin",
+            "node": "Node",
+            "method": "Method",
+            "manual": "Manual collection",
+            "operator": "Operator",
+            "round": "Round",
+            "progress": "Progress",
+            "upload": "Upload",
+            "records": "Execution log",
+            "time": "Time",
+            "stage": "Stage",
+            "result": "Result",
+            "errorCode": "Detail",
+            "logTarget": "Target",
+            "channel": "Channel",
+            "discovered": "Raw records",
+            "added": "Added",
+            "updated": "Updated",
+            "removed": "Removed",
+            "uploadHint": "The counts come from data this task has already brought back. The page does not show the collection payload. The channel line is this round's upload result.",
+            "noChannel": "This round has no channel result yet.",
+            "noLog": "This round has no log yet.",
+            "missing": "This collection task was not found.",
+            "status": {
+                "running": "Collecting",
+                "done": "Finished",
+                "failed": "Failed",
+                "empty": "Not started"
+            },
+            "captions": {
+                "done": "Done",
+                "current": "Running",
+                "pending": "Waiting",
+                "failed": "Failed"
+            },
+            "stages": {
+                "dispatch": "Dispatch",
+                "collect": "Collect",
+                "upload": "Upload",
+                "sync": "CMDB sync",
+                "finished": "Finished"
+            },
+            "timeline": {
+                "dispatch": "Dispatch instruction",
+                "collect": "Collect resources",
+                "upload": "Receive uploaded data",
+                "sync": "Sync to CMDB",
+                "waiting": "Waiting for the previous stage",
+                "current": {
+                    "dispatch": "Sending the collection instruction",
+                    "collect": "Collecting target resources",
+                    "upload": "Receiving uploaded data",
+                    "sync": "Syncing to CMDB"
+                }
+            },
+            "notes": {
+                "empty": "No immediate collection yet. Start one from the list to follow it here.",
+                "dispatch": "Sending the execution instruction to the node.",
+                "collect": "The collector is running and waiting for this round to return.",
+                "upload": "The result is being uploaded.",
+                "uploadReady": "Data has been uploaded and is waiting to sync into CMDB.",
+                "sync": "Writing this round into CMDB.",
+                "finished": "This round has finished.",
+                "failed": "This round stopped at the current stage. The log has the reason.",
+                "configUpload": "The result has reached CMDB.",
+                "k8s": "Kubernetes does not support immediate collection."
+            }
         },
         "accessCheck": {
             "action": "Test",

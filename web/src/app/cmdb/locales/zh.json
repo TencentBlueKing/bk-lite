@@ -997,10 +997,87 @@
             "actions": "操作",
             "detail": "详情",
             "sync": "同步",
+            "collectNow": "立即采集",
+            "syncAgain": "重新同步",
+            "uploadSync": "同步状态",
             "modify": "编辑",
             "delete": "删除",
             "syncing": "同步中",
             "copy": "复制任务"
+        },
+        "immediateRun": {
+            "back": "返回列表",
+            "refresh": "刷新",
+            "title": "立即采集",
+            "open": "查看立即采集进度",
+            "target": "采集目标",
+            "plugin": "采集插件",
+            "node": "采集节点",
+            "method": "执行方式",
+            "manual": "手动采集",
+            "operator": "操作人",
+            "round": "本轮标识",
+            "progress": "执行进度",
+            "upload": "上报情况",
+            "records": "执行记录",
+            "time": "时间",
+            "stage": "阶段",
+            "result": "结果",
+            "errorCode": "结果说明",
+            "logTarget": "目标",
+            "channel": "通道",
+            "discovered": "原始记录",
+            "added": "新增",
+            "updated": "更新",
+            "removed": "删除",
+            "uploadHint": "数量来自这个任务已经带回的采集结果，页面不展示采集正文。通道一行是这一轮上报的透传结果。",
+            "noChannel": "这一轮还没有通道上报结果。",
+            "noLog": "这一轮还没有执行记录。",
+            "missing": "没有找到这个采集任务。",
+            "status": {
+                "running": "采集中",
+                "done": "已完成",
+                "failed": "失败",
+                "empty": "尚未开始"
+            },
+            "captions": {
+                "done": "已完成",
+                "current": "执行中",
+                "pending": "待执行",
+                "failed": "失败"
+            },
+            "stages": {
+                "dispatch": "指令下发",
+                "collect": "资源采集",
+                "upload": "数据上报",
+                "sync": "CMDB同步",
+                "finished": "执行完成"
+            },
+            "timeline": {
+                "dispatch": "下发采集指令",
+                "collect": "执行资源采集",
+                "upload": "接收上报数据",
+                "sync": "同步至 CMDB",
+                "waiting": "等待前置阶段完成",
+                "current": {
+                    "dispatch": "正在下发采集指令",
+                    "collect": "正在采集目标资源",
+                    "upload": "正在接收上报数据",
+                    "sync": "正在同步至 CMDB"
+                }
+            },
+            "notes": {
+                "empty": "还没有立即采集记录。从列表点立即采集后，会在这里看到这一轮。",
+                "dispatch": "正在把执行指令发到采集节点。",
+                "collect": "采集器正在执行任务，等待本次采集数据返回。",
+                "upload": "采集结果正在上报。",
+                "uploadReady": "数据已上报，等待同步进 CMDB。",
+                "sync": "正在把这一轮写入 CMDB。",
+                "finished": "这一轮已经结束。",
+                "failed": "这一轮停在当前阶段，执行记录里有原因。",
+                "configUpload": "结果已送达 CMDB。",
+                "k8s": "K8s 不支持立即采集。"
+            }
         },
         "accessCheck": {
             "action": "测试",
