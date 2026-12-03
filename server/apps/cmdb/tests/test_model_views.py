@@ -209,6 +209,26 @@ def test_list_models(superuser, monkeypatch):
     assert _body(response)["data"][0]["model_id"] == "host"
 
 
+@pytest.mark.django_db
+def test_list_models_marks_monitor_syncable(superuser, monkeypatch):
+    """模型列表回填联动能力位：监控中心没有对端对象的模型为 False。"""
+    monkeypatch.setattr(
+        f"{VIEWS}.ModelManage.search_model",
+        lambda language=None, permissions_map=None, **kwargs: [
+            {"model_id": "host", "group": [1]},
+            {"model_id": "weblogic", "group": [1]},
+            {"model_id": "system", "group": [1]},
+            {"model_id": "application", "group": [1]},
+        ],
+    )
+    response = ModelViewSet.as_view({"get": "list"})(_req("get", superuser))
+    rows = {row["model_id"]: row["monitor_syncable"] for row in _body(response)["data"]}
+    assert rows["host"] is True
+    assert rows["weblogic"] is True
+    assert rows["system"] is False
+    assert rows["application"] is False
+
+
 # --------------------------------------------------------------------------
 # destroy
 # --------------------------------------------------------------------------

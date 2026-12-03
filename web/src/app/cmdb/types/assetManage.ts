@@ -19,6 +19,8 @@ export interface ModelItem {
   group?: number | number[];
   is_visible?: boolean;
   order_id?: number;
+  /** 监控中心有对端对象（可联动到监控）；台账类模型为 false */
+  monitor_syncable?: boolean;
   [key: string]: any;
 }
 

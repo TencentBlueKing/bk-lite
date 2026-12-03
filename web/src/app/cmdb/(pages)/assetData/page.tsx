@@ -311,6 +311,9 @@ const AssetDataContent = () => {
   const [organization, setOrganization] = useState<number[]>([]);
   const [selectedTreeKeys, setSelectedTreeKeys] = useState<string[]>([]);
   const [expandedTreeKeys, setExpandedTreeKeys] = useState<string[]>([]);
+  // 当前模型能否联动到监控：后端模型列表下发（台账类模型为 false）
+  const monitorSyncable = originModels.find((item) => item.model_id === modelId)?.monitor_syncable;
+  const monitorCapability = { monitorSyncable };
   const preferenceStateRef = useRef(createTreeExpansionPreferenceState());
   const [subscriptionDrawerOpen, setSubscriptionDrawerOpen] = useState(false);
   const [quickSubscribeModalOpen, setQuickSubscribeModalOpen] = useState(false);
@@ -852,6 +855,7 @@ const AssetDataContent = () => {
       modelId,
       rawIds,
       createdCount,
+      monitorCapability,
     );
     if (!offer) return false;
     confirm({
@@ -1399,7 +1403,7 @@ const AssetDataContent = () => {
     setCurrentColumns([...orderedColumns, actionColumn]);
   }, [propertyList, displayFieldKeys, propertyListGroups, modelId, followPendingKey, handleFollowToggle, isFollowed, t, userList]);
 
-  const showBatchSyncMonitor = canOpenMonitorLink(clientData, clientLoading, modelId);
+  const showBatchSyncMonitor = canOpenMonitorLink(clientData, clientLoading, modelId, monitorCapability);
   const batchSyncMonitorItem: NonNullable<MenuProps['items']>[number] = {
     key: 'batchSyncMonitor',
     label: (
@@ -1447,6 +1451,7 @@ const AssetDataContent = () => {
       currentModelId: modelId,
       clientData,
       clientLoading,
+      monitorSyncable,
     });
     if (offer) confirmMonitorFollowUp(offer.ids, offer.ids.length + offer.overflow);
   }, transferPageActive);
