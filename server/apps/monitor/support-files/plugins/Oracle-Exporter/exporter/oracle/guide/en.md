@@ -64,7 +64,7 @@ The views for the default metrics are always required. ASM, RAC, archive, and Da
 
 2. From the actual collector node, validate the database host, port, `service_name`, and monitoring account.
 3. Enter the username, password, service name, database host, and database port. All four switches are off by default. On a single instance without ASM, RAC, or Data Guard, keep those switches off. If that single instance already uses archive logging, Collect Archive Logs can be turned on by itself. Grant the matching views before turning any switch on.
-4. The restart interval defaults to `24h`. Include a unit, such as `24h`, `12h`, or `30m`. Use `h`, `m`, or `s`. Do not enter a number alone. Leave it empty to disable automatic restart. Then enter an unused listen port and the interval (default `60` seconds).
+4. Leave the restart interval empty to skip automatic restart. Include a unit, such as `24h`, `12h`, or `30m`. Use `h`, `m`, or `s`. Do not enter a number alone. Then enter an unused listen port and the interval (default `60` seconds).
 5. In the monitored objects table, select the node and enter the listen port, host, port, instance name, and optional group.
 6. Save the configuration and wait for at least one collection interval.
 
@@ -100,7 +100,7 @@ nc -vz db.example.com 1521
 | Query Timeout | No | Maximum wait for a single query, in seconds. The default is `5`. |
 | Max Open Connections | No | Maximum number of database connections open at once. The default is `10`. |
 | Max Idle Connections | No | Idle connections that may be kept. The default is `0`, which keeps none. |
-| Restart Interval | No | Default `24h`. Include a unit, such as `24h`, `12h`, or `30m`. Use `h`, `m`, or `s`. Do not enter a number alone. Leave it empty to disable automatic restart. |
+| Restart Interval | No | Leave it empty to skip automatic restart. Include a unit, such as `24h`, `12h`, or `30m`. Use `h`, `m`, or `s`. Do not enter a number alone. |
 | Node | Yes | Collector node that runs Oracle-Exporter. |
 | Instance Name | Yes | Display name in the platform. |
 | Group | No | Optional instance group. |
