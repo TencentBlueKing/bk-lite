@@ -312,6 +312,26 @@ def _answered_key(key: str, payload: dict[str, Any]) -> str:
     return f"{_cache_key(key)}:answered:{claim_id}"
 
 
+def _claimed_job_key(key: str) -> str:
+    return f"{_cache_key(key)}:claimed-job"
+
+
+def peek_claimed_job_confirmation(conversation_key: str, choice_id: str) -> dict[str, Any] | None:
+    """返回本会话最近已领取的作业卡证据，只供查回原作业。"""
+    if not isinstance(choice_id, str) or not 0 < len(choice_id) <= 64:
+        return None
+    key = str(conversation_key or "").strip()
+    if not key:
+        return None
+    payload = cache.get(_claimed_job_key(key))
+    if not isinstance(payload, dict):
+        return None
+    marker = payload.get("job_confirmation")
+    if not isinstance(marker, dict) or marker.get("recovery_allowed") is not True or marker.get("choice_id") != choice_id or _is_expired(payload):
+        return None
+    return payload if cache.get(_answered_key(key, payload)) else None
+
+
 def consume_pending_question(conversation_key: str, *, expected: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """只领取读到的这张卡，并发回复不能移除后来签发的卡。"""
     key = str(conversation_key or "").strip()
@@ -320,6 +340,9 @@ def consume_pending_question(conversation_key: str, *, expected: dict[str, Any] 
         return None
     if not cache.add(_answered_key(key, payload), True, PENDING_QUESTION_TTL_SECONDS):
         return None
+    marker = payload.get("job_confirmation")
+    if isinstance(marker, dict) and marker.get("recovery_allowed") is True:
+        cache.set(_claimed_job_key(key), payload, PENDING_QUESTION_TTL_SECONDS)
     logger.info(_HIT_LOG, key, payload.get("kind") or "", _evidence_tokens(payload.get("evidence_messages")))
     return payload
 

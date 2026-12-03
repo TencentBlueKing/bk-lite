@@ -3,7 +3,7 @@ import React from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { applyChatContentEvent, JOB_FOLLOWUP_CHECK_FAILED_EVENT, replayChatContent } from "@bk-lite/chat-content/events";
-import { ChatMarkdown, renderChatMarkdown, ChatContentProvider, ApprovalCard, ContentCards, UserChoiceCard } from "@bk-lite/chat-content/ui";
+import { ChatMarkdown, renderChatMarkdown, ChatContentProvider, ApprovalCard, JobExecutionDetails, UserChoiceCard } from "@bk-lite/chat-content/ui";
 import { loadWikiCitation } from '@bk-lite/chat-content/wikiCitation';
 import { processHistoryMessageWithExtras } from "../historyMessageProcessor";
 import { mapPlatformMessages } from "../../../../../../../webchat/packages/webchat-core/src/platform";
@@ -118,6 +118,39 @@ describe("one content model across live and both history adapters", () => {
     expect(rows[0].metadata?.repairCommands).toHaveLength(1);
   });
 
+  it("keeps job receipts out of live and replayed answer text and updates each job once", () => {
+    const initial = { task_id: 118, status: '仍在执行', targets: [] };
+    const completed = { task_id: 118, status: '成功', targets: [{ name: '测试节点', stdout: '预检通过', exit_code: 0 }] };
+    const verified = { task_id: 119, status: '成功', targets: [{ name: '测试节点', stdout: 'RUNNING', exit_code: 0 }] };
+    const summary = '已重启服务并核验状态。';
+    const jobEvents = [initial, completed, verified].map(value => ({ type: 'CUSTOM' as const, timestamp: 0, name: 'job_script_output', value }));
+    const finalEvents = [
+      ...jobEvents,
+      { type: 'TEXT_MESSAGE_CONTENT' as const, timestamp: 0, delta: summary },
+      { type: 'RUN_FINISHED' as const, timestamp: 0 },
+    ];
+    const bot: CustomChatMessage = { id: 'bot', role: 'bot', content: '' };
+    let messages = [bot];
+    const handler = new AGUIMessageHandler(bot, update => { messages = update(messages); }, new Map());
+
+    for (const event of finalEvents) handler.handle(event);
+
+    const history = processHistoryMessageWithExtras(JSON.stringify(finalEvents), 'bot');
+    expect(messages[0].content).toBe(summary);
+    expect(history.content).toBe(summary);
+    expect(messages[0].jobOutputs).toMatchObject([completed, verified]);
+    expect(history.jobOutputs).toEqual(messages[0].jobOutputs);
+    expect(processHistoryMessageWithExtras(jobEvents, 'bot').content).toBe('');
+    const storedTitle = { type: 'TEXT_MESSAGE_CONTENT', delta: '作业 119：成功' };
+    const storedReceipt = processHistoryMessageWithExtras([jobEvents[2], storedTitle], 'bot');
+    expect(storedReceipt.content).toBe('');
+    expect(storedReceipt.jobOutputs).toMatchObject([verified]);
+    expect(processHistoryMessageWithExtras([storedTitle], 'bot').content).toBe(storedTitle.delta);
+    expect(processHistoryMessageWithExtras([
+      { type: 'CUSTOM', value: { ...verified, name: 'job_script_output' } },
+    ], 'bot').jobOutputs).toMatchObject([verified]);
+  });
+
   it("shows each follow-up failure once during the stream and in both histories", () => {
     const first = { task_id: 42, attempt: 1, stage: "validation", reason: "缺少 **核验**：<b>运行状态</b>" };
     const second = { task_id: 42, attempt: 2, stage: "reviewing", reason: "核验命令的失败未传递给作业。" };
@@ -142,7 +175,8 @@ describe("one content model across live and both history adapters", () => {
     expect(platformHistory).toHaveLength(1);
     expect(platformHistory[0].metadata?.jobFollowupFailures).toEqual(failures);
 
-    const { getAllByRole, getByText, container, rerender } = render(<ContentCards state={debugHistory} />);
+    const { getAllByRole, getByText, container, rerender } = render(<JobExecutionDetails failures={debugHistory.jobFollowupFailures} />);
+    fireEvent.click(getByText(/^执行过程/));
     expect(getAllByRole("listitem").map(row => row.textContent)).toEqual([
       `作业 #42 · 第 1 次校验失败${first.reason}`,
       `作业 #42 · 第 2 次审核失败${second.reason}`,
@@ -151,7 +185,7 @@ describe("one content model across live and both history adapters", () => {
     expect(getByText(first.reason)).toBeTruthy();
     expect(container.querySelector("b, strong")).toBeNull();
 
-    rerender(<ChatContentProvider value={{ locale: "en" }}><ContentCards state={debugHistory} /></ChatContentProvider>);
+    rerender(<ChatContentProvider value={{ locale: "en" }}><JobExecutionDetails failures={debugHistory.jobFollowupFailures} /></ChatContentProvider>);
     expect(getByText("Job #42 · Validation failed on attempt 1")).toBeTruthy();
     expect(getByText(first.reason)).toBeTruthy();
   });

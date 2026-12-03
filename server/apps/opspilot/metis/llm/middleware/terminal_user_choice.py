@@ -227,6 +227,10 @@ def finalize_user_choice(
             "owner": job_confirmation_owner(configurable.get("caller_identity")),
         }
         if existing_result is not None and isinstance(existing_result.artifact, dict):
+            tool_marker = existing_result.artifact.get("job_confirmation")
+            timeout = tool_marker.get("timeout") if isinstance(tool_marker, dict) else None
+            if type(timeout) is int and timeout > 0:
+                marker["recovery_allowed"] = True
             followup_state = existing_result.artifact.get("job_followup_state")
             if isinstance(followup_state, dict):
                 marker["followup_state"] = followup_state

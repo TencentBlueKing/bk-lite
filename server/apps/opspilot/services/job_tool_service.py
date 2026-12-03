@@ -63,6 +63,7 @@ class JobFollowupOrigin(NamedTuple):
     status: str
     timeout: int | None
     verified_preparation: bool = False
+    post_change_check: bool = False
 
 
 job_followup_receipt: ContextVar[JobFollowupOrigin | None] = ContextVar("job_followup_receipt", default=None)
@@ -74,6 +75,7 @@ JOB_OUTPUT_NAME = "job_script_output"
 JOB_RECORD_MARK = '"name": "job_record"'
 # 同一次工具返回后，流式线程从这里取展示块。调试会话没有 SkillConversation 时库里没有这份记录。
 _PENDING_DISPLAYS: dict[int, dict] = {}
+_JOB_CONFIRMATION_ID = re.compile(r"[0-9a-f]{32}")
 STAGED_FILE_DAYS = 7
 WATCH_HOURS = 24
 DEFAULT_WATCH_MINUTES = 60
@@ -233,14 +235,20 @@ def _rpc(action, user_info, body, files=None, timeout=30):
             action,
             type(exc).__name__,
         )
-        return {"result": False, "message": "作业平台暂时不可用"}
+        return _job_rpc_unavailable(action, body)
     if not isinstance(result, dict):
         logger.warning(
             "event=opspilot_job_rpc_failed action=%s failed_stage=rpc error_type=invalid_response",
             action,
         )
-        return {"result": False, "message": "作业平台暂时不可用"}
+        return _job_rpc_unavailable(action, body)
     return result
+
+
+def _job_rpc_unavailable(action, body):
+    if action == ACTION_EXECUTE and body.get("approved_submit_key"):
+        return {"result": False, "error": "approved_submission_unknown", "message": "暂未确认提交结果。请查询此次确认对应的作业。"}
+    return {"result": False, "message": "作业平台暂时不可用"}
 
 
 def _call(action, user_info, body):
@@ -547,8 +555,10 @@ def _has_script_output(payload: dict) -> bool:
     return False
 
 
-def _prepare_display(data: dict, elapsed=None) -> dict:
+def _prepare_display(data: dict, elapsed=None, *, job_name="") -> dict:
     payload = _display_payload(data)
+    if job_name:
+        payload["job_name"] = job_name
     if _has_script_output(payload):
         return payload
     payload["result_url"] = _job_result_url(data["task_id"])
@@ -593,8 +603,8 @@ def _model_script_json(payload: dict, *, execution_status=None, effective_timeou
 
 
 def _write_script_display(user_info, session_key, data, note=None):
-    payload = _prepare_display(data)
     note = note or _find_note(user_info, session_key, task_id=data["task_id"])
+    payload = _prepare_display(data, job_name=note.record.get("job_name") if note else "")
     if note is not None:
         note.status = data["status"]
     _store_display(note, payload)
@@ -688,6 +698,8 @@ def _finish_script(user_info, session_key, anchor, *, timeout, job_name=""):
         data = result["data"]
         anchor.status = data["status"]
         payload = _prepare_display(data, elapsed)
+    if job_name:
+        payload["job_name"] = job_name
     _publish_display(payload)
     _store_display(anchor, payload)
     return _model_script_json(
@@ -698,37 +710,89 @@ def _finish_script(user_info, session_key, anchor, *, timeout, job_name=""):
     )
 
 
-def _submit_script(user_info, session_key, body, user_text, confirmed_rerun):
-    fingerprint = _fingerprint("script", body)
+def _submit_script(user_info, session_key, body, user_text, confirmed_rerun, *, post_change_of=None):
     custom = body["mode"] == "custom"
     job_name = body.get("name", "") if custom else ""
-    legacy_fingerprint = None
-    if custom:
-        # 沿用历史默认名称的执行标识，展示标题的变化不能绕过复用或重跑确认。
-        legacy_fingerprint = fingerprint
-        fingerprint = _fingerprint("script", {**body, "name": "自定义脚本"})
-    existing = _existing_anchor(user_info, session_key, fingerprint, confirmed_rerun, user_text, legacy_fingerprint=legacy_fingerprint)
+    if post_change_of is not None:
+        fingerprint = _fingerprint("post-change-check", {**body, "params": {"original_task_id": post_change_of}})
+        anchor = _find_note(user_info, session_key, fingerprint=fingerprint)
+        existing = {"reuse": anchor} if anchor is not None else None
+    else:
+        legacy_fingerprint = None
+        fingerprint = _fingerprint("script", body)
+        if custom:
+            # 沿用历史默认名称的执行标识，展示标题的变化不能绕过复用或重跑确认。
+            legacy_fingerprint = fingerprint
+            fingerprint = _fingerprint("script", {**body, "name": "自定义脚本"})
+        existing = _existing_anchor(user_info, session_key, fingerprint, confirmed_rerun, user_text, legacy_fingerprint=legacy_fingerprint)
     if isinstance(existing, dict) and existing.get("ask"):
         return existing
     if isinstance(existing, dict) and existing.get("reuse"):
         anchor = existing["reuse"]
         if custom:
-            legacy_name = "自定义脚本" if anchor.record.get("fingerprint") == fingerprint else job_name
+            legacy_name = "自定义脚本" if post_change_of is None and anchor.record.get("fingerprint") == fingerprint else job_name
             job_name = anchor.record.get("job_name") or legacy_name
         return _finish_script(user_info, session_key, anchor, timeout=body.get("timeout"), job_name=job_name)
     result = _call(ACTION_EXECUTE, user_info, body)
+    if body.get("approved_submit_key") and result.get("error") == "approved_submission_unknown":
+        recovered = _call(ACTION_EXECUTE, user_info, {**body, "recover_only": True})
+        if recovered.get("result"):
+            result = recovered
     if not result.get("result"):
         return result
-    anchor = _remember(
-        user_info,
-        session_key,
-        task_id=result["data"]["task_id"],
-        kind=KIND_SCRIPT,
-        fingerprint=fingerprint,
-        status=STATUS_PENDING,
-        job_name=job_name,
-    )
-    return _finish_script(user_info, session_key, anchor, timeout=body.get("timeout"), job_name=job_name)
+    return _finish_submitted_script(user_info, session_key, result["data"], fingerprint, timeout=body.get("timeout"), job_name=job_name)
+
+
+def _finish_submitted_script(user_info, session_key, data, fingerprint, *, timeout, job_name=""):
+    task_id = data["task_id"]
+    job_name = data.get("job_name") or job_name
+    anchor = _find_note(user_info, session_key, task_id=task_id, kind=KIND_SCRIPT)
+    if anchor is None:
+        anchor = _remember(
+            user_info,
+            session_key,
+            task_id=task_id,
+            kind=KIND_SCRIPT,
+            fingerprint=fingerprint,
+            status=STATUS_PENDING,
+            job_name=job_name,
+        )
+    return _finish_script(user_info, session_key, anchor, timeout=timeout, job_name=job_name)
+
+
+def _approved_submit_key(session_key, approval_id):
+    if not isinstance(approval_id, str) or not _JOB_CONFIRMATION_ID.fullmatch(approval_id):
+        return None
+    return hashlib.sha256(json.dumps([session_key, approval_id], ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
+def _recover_approved_script(user_info, session_key, reply, *, script_type, content, source, target_ids, timeout):
+    approved_key = _approved_submit_key(session_key, reply.get("id"))
+    if approved_key is None:
+        return None
+    try:
+        timeout = int(timeout)
+    except (TypeError, ValueError):
+        return None
+    if timeout <= 0:
+        return None
+    body = {
+        "mode": "custom",
+        "script_type": script_type,
+        "script_content": content,
+        "target_source": source,
+        "target_ids": target_ids,
+        "timeout": timeout,
+        "approved_submit_key": approved_key,
+        "recover_only": True,
+    }
+    result = _call(ACTION_EXECUTE, user_info, body)
+    if result.get("result"):
+        fingerprint = _fingerprint("script", body)
+        return _finish_submitted_script(user_info, session_key, result["data"], fingerprint, timeout=timeout)
+    if result.get("code") == "approval_job_not_found":
+        return {"result": False, "error": "approved_submission_unknown", "message": "暂未查到此次确认对应的作业，原提交结果仍未确认。"}
+    return result
 
 
 def list_job_scripts(config, name: str = ""):
@@ -1054,7 +1118,7 @@ _JOB_CONFIRM = re.compile(
 )
 _JOB_CANCEL = re.compile(r"(?:那就)?(?:取消(?:执行)?|算了|不管了|(?:暂时|先)?(?:不要|不用|别|不)(?:再)?(?:执行|运行|跑|继续|重跑|做|管)?(?:了)?|放弃(?:执行)?)(?:吧)?")
 _JOB_OPTION = re.compile(r"(?:选(?:择)?|就选)?第?([12一二两])(?:个选项|项|个)?")
-_PROBE_CONFIRM_OPTIONS = {"preflight": "确认执行预检", "supplement": "确认执行补查"}
+_PROBE_CONFIRM_OPTIONS = {"preflight": "确认执行预检", "supplement": "确认执行补查", "postcheck": "确认执行只读复核"}
 _JOB_YES_OPTIONS = {"确认执行", "确认执行新脚本", "确认高危执行", "确认重跑", *_PROBE_CONFIRM_OPTIONS.values()}
 _JOB_NO_OPTIONS = {"取消", "不重跑"}
 
@@ -1174,6 +1238,7 @@ def _ask_custom_script(
     *,
     target_binding=None,
     phase="operation",
+    post_change_of=None,
     stage="script",
     danger_confirmed=False,
     result=None,
@@ -1192,12 +1257,15 @@ def _ask_custom_script(
             "options": options,
             "name": body["name"],
             "timeout": body["timeout"],
+            **({"post_change_of": post_change_of} if post_change_of is not None else {}),
         },
         timeout=1800,
     )
     result = {**(result or {}), "ask": True, "question": question, "options": options, "job_confirmation_id": confirmation_id}
     if target_binding:
         result["job_confirmed_target_ids"] = target_binding["ids"]
+    if phase == "operation":
+        result["job_confirmed_timeout"] = body["timeout"]
     return result
 
 
@@ -1328,6 +1396,64 @@ def _custom_preflight_issue(script_type, content):
     return None
 
 
+def _recover_or_reject_custom_reply(user_info, session_key, reply, pending, *, script_type, content, source, target_ids, timeout, prepare_followup):
+    recovering = isinstance(reply, dict) and reply.get("recovery_only") is True
+    if reply is not None and (not isinstance(reply, dict) or not reply.get("id") or reply["id"] != pending.get("id") or recovering):
+        if recovering and not prepare_followup and reply.get("decision") == "confirm":
+            recovered = _recover_approved_script(
+                user_info,
+                session_key,
+                reply,
+                script_type=script_type,
+                content=content,
+                source=source,
+                target_ids=target_ids,
+                timeout=timeout,
+            )
+            if recovered is not None:
+                return recovered
+        return {"result": False, "message": "确认卡已失效，请重新获取当前脚本的确认卡。"}
+    return None
+
+
+def _submit_confirmed_custom_script(
+    user_info,
+    session_key,
+    key,
+    body,
+    pending,
+    *,
+    prepare_followup,
+    confirmed_rerun,
+    post_change_of,
+    ask,
+    prompt,
+):
+    body["danger_confirmed"] = pending.get("stage") == "danger" or pending.get("danger_confirmed", False)
+    confirmation = pending["options"][0]
+    if not prepare_followup and (approved_key := _approved_submit_key(session_key, pending.get("id"))):
+        body["approved_submit_key"] = approved_key
+    # 先消耗本次确认。已消耗的确认只允许找回原作业。
+    cache.delete(key)
+    submit_options = {"post_change_of": post_change_of} if post_change_of is not None else {}
+    result = _submit_script(user_info, session_key, body, confirmation, confirmed_rerun or pending.get("stage") == "rerun", **submit_options)
+    if post_change_of is not None and isinstance(result, dict) and (result.get("code") == "confirm" or result.get("ask")):
+        return {"result": False, "message": "只读复核需要额外的作业平台授权，未提交复核作业。"}
+    if isinstance(result, dict) and result.get("code") == "confirm":
+        rules = "、".join(result.get("rules") or [])
+        question = f"当前脚本命中高危规则：{rules}。\n{prompt}"
+        return ask(question, ["确认高危执行", "取消"], stage="danger", result=result)
+    if isinstance(result, dict) and result.get("ask"):
+        return ask(
+            f"{result['question']}\n{prompt}",
+            result["options"],
+            stage="rerun",
+            danger_confirmed=body["danger_confirmed"],
+            result=result,
+        )
+    return result
+
+
 def run_custom_script(
     config,
     *,
@@ -1370,10 +1496,25 @@ def run_custom_script(
         pending = cache.get(key) or {}
         origin = job_followup_receipt.get()
         reply = None if origin else configurable.get("job_confirmation_reply")
-        if reply is not None and (not isinstance(reply, dict) or not reply.get("id") or reply["id"] != pending.get("id")):
-            return {"result": False, "message": "确认卡已失效，请重新获取当前脚本的确认卡。"}
+        reply_issue = _recover_or_reject_custom_reply(
+            user_info,
+            session_key,
+            reply,
+            pending,
+            script_type=script_type,
+            content=content,
+            source=source,
+            target_ids=target_ids,
+            timeout=timeout,
+            prepare_followup=prepare_followup,
+        )
+        if reply_issue is not None:
+            return reply_issue
         timeout_value = _custom_timeout(timeout, origin, reply, pending, user_text)
-        phase = ("supplement" if origin else "preflight") if prepare_followup else "operation"
+        post_change_of = origin.task_id if origin and origin.post_change_check else pending.get("post_change_of") if reply else None
+        if post_change_of is not None and (not prepare_followup or verification or diagnostics):
+            return {"result": False, "message": "变更后复核只允许执行确认卡上的单段只读查询。"}
+        phase = "postcheck" if post_change_of is not None else (("supplement" if origin else "preflight") if prepare_followup else "operation")
         requests = configurable.get("user_requests")
         task_requests = requests if isinstance(requests, (list, tuple)) and requests else (user_text,)
         job_name = resolve_job_title(
@@ -1397,6 +1538,8 @@ def run_custom_script(
         params = {"timeout": timeout_value}
         if prepare_followup:
             params["prepare_followup"] = True
+        if post_change_of is not None:
+            params["post_change_of"] = post_change_of
         try:
             primary_only = bool(origin or configurable.get("_selected_job_target")) or "_opspilot_target_lookup_id" in configurable
             target_ids, binding = _custom_target_scope(user_info, body, params, pending, reply, primary_only=primary_only)
@@ -1411,11 +1554,13 @@ def run_custom_script(
         same_proposal = bool(pending and fingerprint == pending.get("fingerprint"))
         if reply and same_proposal:
             phase = pending.get("phase", phase)
+        elif reply and post_change_of is not None:
+            return {"result": False, "message": "该只读复核的脚本或目标已变化，原确认卡无法授权。"}
         elif reply:
             job_name = resolve_job_title(name, user_text=user_text, pending_title="", phase=phase, script=content, task_requests=task_requests)
             body["name"] = job_name
             fingerprint = _fingerprint("custom-confirm", {**body, "params": params})
-        ask = partial(_ask_custom_script, key, fingerprint, body, target_binding=binding, phase=phase)
+        ask = partial(_ask_custom_script, key, fingerprint, body, target_binding=binding, phase=phase, post_change_of=post_change_of)
         decision = reply.get("decision") if reply else "unclear"
         if same_proposal and decision == "cancel":
             cache.delete(key)
@@ -1456,24 +1601,18 @@ def run_custom_script(
             confirmation = "确认执行新脚本" if pending and not same_proposal else execution_option
             return ask(prompt, [confirmation, "取消"])
 
-        body["danger_confirmed"] = pending.get("stage") == "danger" or pending.get("danger_confirmed", False)
-        confirmation = pending["options"][0]
-        # 先消耗本次确认。作业提交后的轮询可能耗时或中断，重试不得复用同一次授权。
-        cache.delete(key)
-        result = _submit_script(user_info, session_key, body, confirmation, confirmed_rerun or pending.get("stage") == "rerun")
-        if isinstance(result, dict) and result.get("code") == "confirm":
-            rules = "、".join(result.get("rules") or [])
-            question = f"当前脚本命中高危规则：{rules}。\n{prompt}"
-            return ask(question, ["确认高危执行", "取消"], stage="danger", result=result)
-        if isinstance(result, dict) and result.get("ask"):
-            return ask(
-                f"{result['question']}\n{prompt}",
-                result["options"],
-                stage="rerun",
-                danger_confirmed=body["danger_confirmed"],
-                result=result,
-            )
-        return result
+        return _submit_confirmed_custom_script(
+            user_info,
+            session_key,
+            key,
+            body,
+            pending,
+            prepare_followup=prepare_followup,
+            confirmed_rerun=confirmed_rerun,
+            post_change_of=post_change_of,
+            ask=ask,
+            prompt=prompt,
+        )
     finally:
         cache.delete(lock_key)
 
@@ -1847,7 +1986,7 @@ def query_job(config, task_id=None):
     data = result["data"]
     anchor.status = data["status"]
     if anchor.kind == KIND_SCRIPT:
-        payload = _prepare_display(data)
+        payload = _prepare_display(data, job_name=anchor.record.get("job_name"))
         _publish_display(payload)
         _store_display(anchor, payload)
         return _model_script_json(payload)

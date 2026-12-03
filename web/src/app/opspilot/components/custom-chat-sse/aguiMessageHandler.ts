@@ -61,7 +61,6 @@ import {
   unwrapCustomValue,
   tryParseJsonValue,
 } from './plannedExecutionPayload';
-import { parseJobOutput, renderJobOutputHtml } from '@bk-lite/chat-content/jobOutput';
 import { CONTEXT_USAGE_EVENT, parseLlmContextUsage, type LlmContextUsage } from './llmContextUsage';
 import { isToolResultErrorContent } from './toolResultStatus';
 
@@ -922,14 +921,6 @@ export class AGUIMessageHandler {
     this.updateMessageContent(this.getFullContent(), undefined, undefined, this.thinkingContent, this.isThinking);
   }
 
-  handleJobOutput(value: unknown) {
-    const output = parseJobOutput(value);
-    if (!output) return;
-    this.flushCurrentTextBlock();
-    this.contentBlocks.push({ type: 'text', content: renderJobOutputHtml(output) });
-    this.updateMessageContent(this.getFullContent(), undefined, undefined, this.thinkingContent, this.isThinking);
-  }
-
   handleBrowserStepProgress(value: BrowserStepProgressValue) {
     this.stopThinking();
     const stepData = value as BrowserStepProgressData;
@@ -1065,12 +1056,13 @@ export class AGUIMessageHandler {
         const plannedKind = looksLikePlannedExecutionPayload(customValue);
         if (customName === 'stream_keepalive' || customName === 'planned_step_hidden_text') {
           return false;
-        } else if (customName === 'job_script_output' && customValue) {
-          this.handleJobOutput(customValue);
-        } else if (customName === JOB_FOLLOWUP_CHECK_FAILED_EVENT) {
+        } else if (customName === 'job_script_output' || customName === JOB_FOLLOWUP_CHECK_FAILED_EVENT) {
           this.updateMessages(messages => messages.map(message =>
             message.id === this.botMessage.id
-              ? { ...message, ...applyChatContentEvent({ jobFollowupFailures: message.jobFollowupFailures }, customName, customValue, 0) }
+              ? {
+                ...message,
+                ...applyChatContentEvent({ jobOutputs: message.jobOutputs, jobFollowupFailures: message.jobFollowupFailures }, customName, customValue, 0),
+              }
               : message,
           ));
         } else if (customName === 'browser_step_progress' && customValue) {

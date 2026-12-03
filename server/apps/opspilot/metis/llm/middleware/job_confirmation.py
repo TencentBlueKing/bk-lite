@@ -27,12 +27,20 @@ from apps.opspilot.services.job_followup_evidence import (
     followup_evidence_for_review,
     grounded_probe_responses,
     has_unobserved_probe_location,
+    is_direct_probe_query,
     record_followup_evidence,
     response_identifies_object,
 )
 from apps.opspilot.services.job_followup_validation import check_followup_shell
+from apps.opspilot.services.job_native_lifecycle_proof import derive_native_lifecycle_proof
 from apps.opspilot.services.job_probe_redirection import probe_file_redirect_issue
 from apps.opspilot.services.job_read_only_validation import validate_read_only_probe
+from apps.opspilot.services.job_service_lifecycle import (
+    service_discovery_diagnostic,
+    service_discovery_has_ambiguous_owner,
+    service_discovery_script,
+    service_operation_from_receipt,
+)
 from apps.opspilot.services.job_task_outcome import format_job_task_outcome
 from apps.opspilot.services.job_tool_service import (
     STATUS_FAILED,
@@ -51,8 +59,8 @@ FollowupStage = Literal["drafting", "validation", "reviewing"]
 _JOB_SCRIPT_TYPES = ("shell", "python", "powershell", "bat")
 _SCRIPT_FIELDS = ("script_type", "script_content", "verification_script", "diagnostic_script", "transition_probe")
 _FOLLOWUP_PREFLIGHT_REQUIRED = "作业工具要求先补查原目标的运行环境和可用执行方式。"
-_MAX_FOLLOWUP_DRAFTS = 6
-_MAX_SUPPLEMENTAL_PROBES = 1
+_MAX_FOLLOWUP_DRAFTS = 10
+_MAX_SUPPLEMENTAL_PROBES = 2
 _PROBE_BUDGET_EXHAUSTED = "本任务已用完补查次数或须保留起草次数，请用已有回执修订操作脚本。"
 _PROBE_DISCOVERY_GUIDANCE = (
     "若对象由进程实现而归属不明，按稳定名称只读查询该进程及其祖先的 PID、父 PID 和进程名，优先沿实际祖先选择管理接口。"
@@ -77,6 +85,9 @@ class JobFollowupState(BaseModel):
     evidence: dict = Field(default_factory=dict)
     requires_transition: StrictBool = False
     verification_only: StrictBool = False
+    post_change_query: str = Field(default="", strict=True)
+    post_change_check_origin: int | None = Field(default=None, strict=True, gt=0)
+    service_restart: str = Field(default="", strict=True, max_length=128)
 
     @classmethod
     def restore(cls, raw, arguments):
@@ -332,6 +343,7 @@ async def review_job_followup(
     evidence=None,
     verified_evidence_gap=False,
     verified_responses=(),
+    platform_native_proof=False,
 ) -> FollowupIssue | None:
     if not user_requests:
         return FollowupIssue("无法恢复用户的原始操作要求，不能验证草稿的实际效果。")
@@ -367,6 +379,8 @@ async def review_job_followup(
                 "凡主操作或核验要解析输出，先去掉审核添加的行号，把每个字段表达式实际代入对应的回执样例，检查分隔、列号、标点、值类型及取值范围。"
                 "追踪提取值如何用于路径、比较和退出判断，也要反向推演：若真实动作成功、数据格式不变，成功分支能否到达？"
                 "把常量标签当成变化值、空串被当有效值、成功也必然失败，均否决对应项。独立核验中的每个必需条件须来自用户需求或是证明它的必要条件，其余只能作可选诊断。"
+                "platform_native_proof 为 true 时，平台根据已验证的原生响应生成了状态和实例标识检查。平台强制核对同一对象的 RUNNING 状态与前后 PID 变化。"
+                "按此保证判断核验能否覆盖用户的目标并继续审核主操作。平台生成段的字段读取、转义与前后采样时序无需重新推演。"
                 "value_trace 必须展示实际取值而非声称正确。例如原始记录“item ready key 42”按空白切分时，1=item、2=ready、3=key、4=42；第3列去标点仍是 key。"
                 "verification_script 是必需段，其中任一未处理的非零退出都可能使作业失败；只有 diagnostic_script 的退出码不计入作业结果，按代码所在字段判断。"
                 "逐项区分对象已在所请求的状态与对象提供的其他功能是否健康。后者若非用户要求且失败会改变作业结果，unrelated_check_can_fail_job=true。"
@@ -384,6 +398,7 @@ async def review_job_followup(
                     "receipt": data,
                     "candidate": candidate,
                     "verified_responses": verified_responses,
+                    "platform_native_proof": platform_native_proof,
                 },
                 ensure_ascii=False,
             )
@@ -442,10 +457,11 @@ async def review_job_followup(
         if issue:
             return issue
     required_fixes = []
+    runtime_observations_safe = (platform_native_proof and not candidate.get("diagnostic_script")) or review.runtime_observations_safe
     missing_transition = review.requires_transition and not str(candidate.get("transition_probe") or "").strip()
     if missing_transition:
         required_fixes.append("最终状态不能单独证明发生过变化。提供只读的 transition_probe，让平台在操作前后比较同一对象的有效标识。")
-    if not review.runtime_observations_safe:
+    if not runtime_observations_safe:
         required_fixes.append("从受支持接口按稳定名称在执行时读取基线。不可用预检记录中的临时标识作为执行常量。")
     if review.unrelated_check_can_fail_job:
         required_fixes.append("必需核验包含原目标之外的失败条件。请将额外检查移至可选诊断。")
@@ -458,8 +474,9 @@ async def review_job_followup(
         if (
             candidate.get("script_type") == "shell"
             and review.operation_matches_goal
-            and review.runtime_observations_safe
+            and runtime_observations_safe
             and not review.unrelated_check_can_fail_job
+            and not platform_native_proof
         ):
             fields = (("transition_probe",) if missing_transition else ()) + (("verification_script",) if not review.verification_proves_goal else ())
         return FollowupIssue(f"{visible}{review.reason.strip()}", "transition" if missing_transition else "script", visible, fields)
@@ -645,16 +662,17 @@ def saved_job_arguments(pending):
     if not proposal_id:
         return None
     call_id = None
-    confirmed_ids = None
+    confirmed_arguments = {}
     for message in reversed(deserialize_evidence(pending.get("evidence_messages"))):
         if isinstance(message, ToolMessage) and message.name == JOB_TOOL and isinstance(message.artifact, dict):
-            if (message.artifact.get("job_confirmation") or {}).get("id") == proposal_id:
+            confirmation = message.artifact.get("job_confirmation") or {}
+            if confirmation.get("id") == proposal_id:
                 call_id = message.tool_call_id
-                confirmed_ids = message.artifact["job_confirmation"].get("target_ids")
+                confirmed_arguments = {key: confirmation[key] for key in ("target_ids", "timeout") if confirmation.get(key) is not None}
         elif call_id and isinstance(message, AIMessage):
             for call in message.tool_calls:
                 if call["id"] == call_id and call["name"] == JOB_TOOL:
-                    return {**call["args"], "target_ids": confirmed_ids} if confirmed_ids is not None else call["args"]
+                    return {**call["args"], **confirmed_arguments}
     return None
 
 
@@ -685,7 +703,7 @@ def saved_input_replay(pending, selected_option, tools):
 
 
 class ToolCallReplayMiddleware(AgentMiddleware):
-    def __init__(self, tool_name, arguments, *, user_requests=(), user_timezone=None, followup_state=None):
+    def __init__(self, tool_name, arguments, *, user_requests=(), user_timezone=None, followup_state=None, recovery_only=False):
         super().__init__()
         self.tool_name = tool_name
         self.arguments = arguments
@@ -700,6 +718,7 @@ class ToolCallReplayMiddleware(AgentMiddleware):
         self.user_requests = user_requests
         self.receipt = None
         self.task = JobFollowupState.restore(followup_state, arguments)
+        self.recovery_only = recovery_only
         self.reviewed_operation = None
         self.reviewed_probe = None
         self.repairing_supplement = False
@@ -707,6 +726,8 @@ class ToolCallReplayMiddleware(AgentMiddleware):
 
     async def awrap_model_call(self, request: ModelRequest, handler):
         if self.issued:
+            if self.recovery_only:
+                return ModelResponse(result=[AIMessage(content=self.failed_summary or self.receipt_summary or "未查到该确认对应的已提交作业。")])
             if self.unclassified_success is not None:
                 data, self.unclassified_success = self.unclassified_success, None
                 if await _completed_read_only_preparation(request.model, self.user_requests, self.arguments, data):
@@ -718,6 +739,8 @@ class ToolCallReplayMiddleware(AgentMiddleware):
                     return await self._choose_followup(request, handler, available)
             if self.failed_summary or self.receipt_summary:
                 return ModelResponse(result=[AIMessage(content=self.failed_summary or self.receipt_summary)])
+            if self.task.service_restart:
+                return ModelResponse(result=[AIMessage(content="本轮没有取得可继续的作业确认或执行回执。")])
             return await handler(request.override(tools=[]))
         if not any(getattr(tool, "name", None) == self.tool_name for tool in request.tools):
             return ModelResponse(result=[AIMessage(content="当前没有使用该工具的权限。")])
@@ -726,6 +749,12 @@ class ToolCallReplayMiddleware(AgentMiddleware):
 
     async def _choose_followup(self, request, handler, job_tool):
         scope = {key: self.arguments[key] for key in ("target_source", "target_ids")}
+        if self.task.verification_only:
+            return await self._choose_post_change_check(scope)
+        service = self.task.service_restart
+        response, discovery_detail = self._choose_service_followup(scope)
+        if response is not None:
+            return response
         fields = {
             k: (f.annotation, f)
             for k, f in job_tool.tool_call_schema.model_fields.items()
@@ -754,8 +783,10 @@ class ToolCallReplayMiddleware(AgentMiddleware):
             "原作业终态失败。若变更已有生效证据而核验失败，仅拟基于管理接口的只读复核，设 prepare_followup=true，不要再次执行变更。" "用户只要求观察失败或查询结果时以 reported_failure 结束。有实际阻碍时选 blocked。"
         )
         failed_operation = bool(self.failed_summary and not self.arguments.get("prepare_followup"))
-        if failed_operation or self.task.verification_only:
+        if failed_operation:
             instruction += failure_guidance
+        if discovery_detail:
+            instruction += f"平台对当前查证回执的判定为：{discovery_detail}只补查缺失的归属证据，避免重复已完成的查询。"
         data = _bound_job_payload(self.receipt)
         targets = (
             followup_evidence_for_review(self.task.evidence, receipt=data, executed_args=self.arguments)
@@ -780,32 +811,11 @@ class ToolCallReplayMiddleware(AgentMiddleware):
         remaining = _MAX_FOLLOWUP_DRAFTS - self.task.attempts
         receipts = self.task.evidence.get("receipts", [])
         scoped_evidence = bool(receipts)
-        bound_probe = self.arguments.get("prepare_followup") is True and any(batch["task_id"] == task_id for batch in receipts)
-        verified_responses = ()
-        evidence_gap = None
-        if (bound_probe or (self.arguments.get("prepare_followup") is True and self.task.supplements)) and not self.task.verification_only:
-            self.grounded_followup = True
-            await _emit_followup_progress(task_id, "reviewing")
-            if bound_probe:
-                responses = grounded_probe_responses(self.task.evidence, receipt=data, executed_args=self.arguments)
-                result = await _review_probe_result(request.model, self.user_requests, self.arguments, data, targets, responses)
-            else:
-                result = FollowupIssue("补查没有可供核验的原目标回执。")
-            if isinstance(result, FollowupIssue):
-                issue = result
-                if issue.kind == "prerequisite":
-                    evidence_gap = issue
-                    self.repairing_supplement = bool(self.task.supplements)
-                if self.task.attempts:
-                    await _emit_followup_failure(task_id, self.task.attempts, "reviewing", issue.reason)
-                if not evidence_gap or not self._probe_available(reserve=1):
-                    self.followup = None
-                    summary = self.failed_summary or f"作业 #{task_id} 已返回。"
-                    limit = "本任务的补查或起草额度已用完。" if evidence_gap else ""
-                    return ModelResponse(result=[AIMessage(content=f"{summary}\n\n{issue.reason}{limit}未提交后续作业。")])
-            else:
-                verified_responses = result
-                messages.append(HumanMessage(content=json.dumps({"confirmed_prerequisite_output_in_target_order": result}, ensure_ascii=False)))
+        issue, evidence_gap, verified_responses, response = await self._review_followup_evidence(
+            request.model, task_id, data, targets, receipts, issue, messages
+        )
+        if response is not None:
+            return response
         unproven_failure = self.failed_summary and not scoped_evidence
         round_limit = remaining if scoped_evidence or self.task.supplements >= _MAX_SUPPLEMENTAL_PROBES else 3
         if failed_operation or unproven_failure or not self.user_requests or not targets:
@@ -846,15 +856,17 @@ class ToolCallReplayMiddleware(AgentMiddleware):
                 stage = "validation"
                 args = calls[0]["args"]
                 candidate = _evidence_probe_arguments(self.arguments, args) if evidence_only else args
-                feedback = await self._validate_followup_candidate(
-                    candidate,
-                    scope,
-                    probe_available=probe_available,
-                    issue=None if evidence_only else issue,
-                    previous_script=rejected_draft.get("script_content"),
-                    evidence_gap=evidence_gap,
-                    targets=targets,
-                )
+                candidate, native_proof, feedback = self._bind_native_lifecycle_proof(candidate, verified_responses, service)
+                if feedback is None:
+                    feedback = await self._validate_followup_candidate(
+                        candidate,
+                        scope,
+                        probe_available=probe_available,
+                        issue=None if evidence_only else issue,
+                        previous_script=rejected_draft.get("script_content"),
+                        evidence_gap=evidence_gap,
+                        targets=targets,
+                    )
                 if not feedback and candidate is not None:
                     stage = "reviewing"
                     bound = {**candidate, **scope}
@@ -871,10 +883,14 @@ class ToolCallReplayMiddleware(AgentMiddleware):
                         evidence=self.task.evidence,
                         verified_evidence_gap=evidence_gap is not None,
                         verified_responses=verified_responses,
+                        platform_native_proof=native_proof is not None,
                     )
                     if not feedback:
                         if candidate.get("prepare_followup") is not True:
                             self.reviewed_operation = bound
+                            commands = {response["command"] for response in verified_responses}
+                            if len(commands) == 1:
+                                self.task.post_change_query = commands.pop()
                         else:
                             self.reviewed_probe = bound
                         return ModelResponse(result=[message.model_copy(update={"tool_calls": [{**calls[0], "args": bound}]})])
@@ -894,7 +910,13 @@ class ToolCallReplayMiddleware(AgentMiddleware):
                 reason = issue.visible_reason or issue.reason
             elif len(calls) == 1 and calls[0]["name"] == _finish_job_followup.name:
                 response, finish_reason = self._finish_followup_draft(
-                    calls[0]["args"], attempt=attempt, issue=issue, evidence_only=evidence_only, failed_operation=failed_operation, task_id=task_id
+                    calls[0]["args"],
+                    attempt=attempt,
+                    issue=issue,
+                    evidence_only=evidence_only,
+                    failed_operation=failed_operation,
+                    task_id=task_id,
+                    can_continue_discovery=bool(evidence_gap and probe_available),
                 )
                 if response is not None:
                     return response
@@ -908,7 +930,118 @@ class ToolCallReplayMiddleware(AgentMiddleware):
         summary = self.failed_summary or f"作业 #{task_id} 已返回。"
         return ModelResponse(result=[AIMessage(content=f"{summary}\n\n后续脚本最后一次{phase}失败。{last_failure}未提交后续作业。")])
 
-    def _finish_followup_draft(self, args, *, attempt, issue, evidence_only, failed_operation, task_id):
+    async def _choose_post_change_check(self, scope):
+        task_id, status = self.followup
+        if self.task.post_change_check_origin is not None:
+            reason = "本任务已发出变更后只读复核的确认卡。"
+        elif self.task.attempts >= _MAX_FOLLOWUP_DRAFTS and not self.task.service_restart:
+            reason = "本任务的后续起草次数已用完，无法发出变更后只读复核。"
+        elif not isinstance(operation := self.arguments.get("script_content"), str) or not operation.strip():
+            reason = "无法恢复已执行的脚本，未发出变更后只读复核确认卡。"
+        else:
+            responses = grounded_probe_responses(self.task.evidence, receipt=_bound_job_payload(self.receipt), executed_args=self.arguments)
+            queries = set.intersection(*({row["command"] for row in target} for target in responses)) if responses else set()
+            if self.task.service_restart and self.task.post_change_query:
+                queries = {self.task.post_change_query}
+            elif self.task.post_change_query:
+                queries.intersection_update({self.task.post_change_query})
+            else:
+                verified_script = self.arguments.get("verification_script") or ""
+                queries = {query for query in queries if query in verified_script}
+            queries.discard(operation.strip())
+            if status == STATUS_FAILED and len(queries) == 1:
+                query = queries.pop()
+                if not await asyncio.to_thread(validate_read_only_probe, query):
+                    if not self.task.service_restart:
+                        self.task.attempts += 1
+                    self.reviewed_probe = {**scope, "script_type": "shell", "script_content": query, "prepare_followup": True}
+                    call = {"id": uuid.uuid4().hex, "name": JOB_TOOL, "args": self.reviewed_probe}
+                    return ModelResponse(result=[AIMessage(content="", tool_calls=[call])])
+            reason = "现有回执无法确定可在全部原目标上使用的只读复核命令。"
+        self.followup = None
+        summary = self.failed_summary or f"作业 #{task_id} 已返回。"
+        return ModelResponse(result=[AIMessage(content=f"{summary}\n\n{reason}未提交后续作业。")])
+
+    def _choose_service_followup(self, scope):
+        service = self.task.service_restart
+        discovery_detail = ""
+        if service and self.arguments.get("script_content") == service_discovery_script(service):
+            data = _bound_job_payload(self.receipt)
+            operation = service_operation_from_receipt(service, data)
+            if operation and self.task.attempts < _MAX_FOLLOWUP_DRAFTS:
+                self.grounded_followup = True
+                self.task.attempts += 1
+                self.task.post_change_query = operation.status_query
+                self.reviewed_operation = {**scope, **operation.arguments}
+                call = {"id": uuid.uuid4().hex, "name": JOB_TOOL, "args": self.reviewed_operation}
+                return ModelResponse(result=[AIMessage(content="", tool_calls=[call])]), discovery_detail
+            discovery_detail = service_discovery_diagnostic(service, data)
+            if service_discovery_has_ambiguous_owner(service, data):
+                original_task = self.followup[0]
+                self.followup = None
+                response = ModelResponse(result=[AIMessage(content=f"作业 #{original_task} 已完成查证。{discovery_detail}待用户明确管理方式。")])
+                return response, discovery_detail
+        return None, discovery_detail
+
+    async def _review_followup_evidence(self, model, task_id, data, targets, receipts, issue, messages):
+        bound_probe = self.arguments.get("prepare_followup") is True and any(batch["task_id"] == task_id for batch in receipts)
+        verified_responses = ()
+        evidence_gap = None
+        if bound_probe or (self.arguments.get("prepare_followup") is True and self.task.supplements):
+            self.grounded_followup = True
+            await _emit_followup_progress(task_id, "reviewing")
+            if bound_probe:
+                responses = grounded_probe_responses(self.task.evidence, receipt=data, executed_args=self.arguments)
+                result = await _review_probe_result(model, self.user_requests, self.arguments, data, targets, responses)
+            else:
+                result = FollowupIssue("补查没有可供核验的原目标回执。")
+            if isinstance(result, FollowupIssue):
+                issue = result
+                if issue.kind == "prerequisite":
+                    evidence_gap = issue
+                    self.repairing_supplement = bool(self.task.supplements) and (
+                        self.followup[1] == STATUS_FAILED or not is_direct_probe_query(self.arguments.get("script_content", ""))
+                    )
+                if self.task.attempts:
+                    await _emit_followup_failure(task_id, self.task.attempts, "reviewing", issue.reason)
+                if not evidence_gap or not self._probe_available(reserve=1):
+                    self.followup = None
+                    summary = self.failed_summary or f"作业 #{task_id} 已返回。"
+                    if not evidence_gap:
+                        limit = ""
+                    elif self.repairing_supplement and self.task.supplement_retry_issued:
+                        limit = "本任务已用完补查失败后的修订次数。"
+                    elif self.task.supplements >= _MAX_SUPPLEMENTAL_PROBES and not self.repairing_supplement:
+                        limit = "本任务已用完变更前的补查次数。"
+                    else:
+                        limit = "剩余起草次数不足以完成补查和操作脚本。"
+                    response = ModelResponse(result=[AIMessage(content=f"{summary}\n\n{issue.reason}{limit}未提交后续作业。")])
+                return issue, evidence_gap, verified_responses, response
+            else:
+                verified_responses = result
+                messages.append(HumanMessage(content=json.dumps({"confirmed_prerequisite_output_in_target_order": result}, ensure_ascii=False)))
+        return issue, evidence_gap, verified_responses, None
+
+    def _bind_native_lifecycle_proof(self, candidate, verified_responses, service):
+        native_proof = None
+        if verified_responses and candidate and candidate.get("script_type") == "shell" and candidate.get("prepare_followup") is not True:
+            native_proof = derive_native_lifecycle_proof(verified_responses, candidate.get("script_content", ""))
+            if native_proof:
+                candidate = {
+                    **candidate,
+                    "verification_script": native_proof.verification_script,
+                    "transition_probe": native_proof.transition_probe,
+                }
+        if (
+            service
+            and candidate
+            and candidate.get("prepare_followup") is not True
+            and (native_proof is None or any(response.get("object_name") != service for response in verified_responses))
+        ):
+            return candidate, native_proof, FollowupIssue("还没有可可靠核验该服务的管理方式，只允许继续查证。", "prerequisite")
+        return candidate, native_proof, None
+
+    def _finish_followup_draft(self, args, *, attempt, issue, evidence_only, failed_operation, task_id, can_continue_discovery=False):
         outcome = args.get("outcome")
         summary = args.get("summary")
         if (self.failed_summary or self.task.verification_only) and outcome == "goal_met":
@@ -917,6 +1050,8 @@ class ToolCallReplayMiddleware(AgentMiddleware):
             self.followup = None
             return ModelResponse(result=[AIMessage(content=self.failed_summary)]), None
         if outcome == "blocked":
+            if can_continue_discovery:
+                return None, "当前只读证据仍可补查。请根据实际失败另拟一条只读查询，再按回执判断是否受阻。"
             if attempt == 0 or (issue and not evidence_only):
                 return None, "仅有预检回执，模型尚未提交后续草稿或可独立核实的执行前提。"
             self.followup = None
@@ -1096,7 +1231,7 @@ class ToolCallReplayMiddleware(AgentMiddleware):
 
     def _carry_task_to_card(self, result):
         artifact = result.artifact if isinstance(result, ToolMessage) and isinstance(result.artifact, dict) else {}
-        if not artifact.get("job_confirmation") or not (self.task.attempts or self.task.evidence):
+        if not artifact.get("job_confirmation") or not (self.task.attempts or self.task.evidence or self.task.service_restart):
             return result
         return result.model_copy(update={"artifact": {**artifact, "job_followup_state": self.task.model_dump()}})
 
@@ -1109,36 +1244,51 @@ class ToolCallReplayMiddleware(AgentMiddleware):
         data = _bound_job_payload(result)
         status = artifact.get("execution_status")
         verified = bool(self.arguments.get("verification_script"))
+        preparation = self.arguments.get("prepare_followup") is True
+        post_change_check = preparation and self.task.verification_only
         outcome = ""
-        if data.get("job_name") and verified and not self.arguments.get("prepare_followup") and data.get("execution_status") == status:
+        if data.get("job_name") and (status is None or data.get("execution_status") == status):
             ids = self.arguments.get("target_ids")
             ids = ids.split(",") if isinstance(ids, str) else ids
             summary_payload = {**data, "expected_target_count": len(ids)} if isinstance(ids, (list, tuple)) else data
+            verified_operation = verified and not preparation
+            phase = "read" if post_change_check else "operation" if verified_operation else "script"
             outcome = format_job_task_outcome(
                 data["job_name"],
-                "operation",
+                phase,
                 summary_payload,
-                verified=True,
-                requires_transition=bool(self.arguments.get("transition_probe")) or self.task.requires_transition,
+                verified=verified_operation,
+                requires_transition=not preparation and (bool(self.arguments.get("transition_probe")) or self.task.requires_transition),
             )
-        details = confirmed_job_summary(task_id, data, user_timezone=self.user_timezone, verified=verified)
-        self.receipt_summary = f"{outcome}\n\n{details}" if outcome else details
-        if self.arguments.get("prepare_followup") is True and status in {STATUS_SUCCESS, STATUS_FAILED}:
+        self.receipt_summary = outcome or confirmed_job_summary(task_id, data, user_timezone=self.user_timezone, verified=verified)
+        if post_change_check:
+            self.followup = None
+            origin = self.task.post_change_check_origin
+            if outcome:
+                original_job = f"原作业 #{origin} " if origin else "原作业"
+                self.receipt_summary = f"{outcome}\n\n{original_job}的核验结论仍以原回执为准。本次没有再次执行变更。"
+            else:
+                label = f"变更后只读复核（原作业 #{origin}）" if origin else "变更后只读复核"
+                observation = "以下为复核时的当前状态，原作业的核验结论仍以原回执为准。" if status == STATUS_SUCCESS else "本次复核未确认当前状态。"
+                self.receipt_summary = f"{label}。{observation}没有再次执行变更。\n\n{self.receipt_summary}"
+            return
+        if preparation and status in {STATUS_SUCCESS, STATUS_FAILED}:
             self._record_preparation(data)
         if status == STATUS_FAILED:
             if any(self.arguments.get(key) for key in ("verification_script", "diagnostic_script", "transition_probe")):
                 self.task.verification_only = True
             self.followup = (task_id, status)
-            self.failed_summary = f"作业 #{task_id} 执行失败。"
-            if self.arguments.get("verification_script"):
-                self.failed_summary += "当前回执无法确认主操作和独立核验均已成功。"
-            self.failed_summary += "本轮没有再次执行。"
-            if data.get("targets"):
-                self.failed_summary += "\n\n" + details.partition("\n\n")[2]
             if outcome:
-                self.failed_summary = f"{outcome}\n\n{self.failed_summary}"
+                self.failed_summary = f"{outcome}\n\n本轮没有再次执行。"
+            else:
+                self.failed_summary = f"作业 #{task_id} 执行失败。"
+                if verified:
+                    self.failed_summary += "当前回执无法确认主操作和独立核验均已成功。"
+                self.failed_summary += "本轮没有再次执行。"
+                if data.get("targets"):
+                    self.failed_summary += "\n\n" + self.receipt_summary.partition("\n\n")[2]
         elif status == STATUS_SUCCESS:
-            if self.arguments.get("prepare_followup") is True:
+            if preparation:
                 self.followup = (task_id, status)
             elif (
                 not self.task.verification_only
@@ -1154,6 +1304,18 @@ class ToolCallReplayMiddleware(AgentMiddleware):
             result = await handler(request)
             if self.tool_name == JOB_TOOL:
                 self._remember_job_receipt(result)
+                if (
+                    (self.task.service_restart or self.recovery_only)
+                    and isinstance(result, ToolMessage)
+                    and not self.receipt
+                    and not (result.artifact or {}).get("job_confirmation")
+                ):
+                    try:
+                        failure = json.loads(result.content)
+                    except (TypeError, ValueError):
+                        failure = None
+                    if isinstance(failure, dict) and isinstance(failure.get("message"), str):
+                        self.receipt_summary = failure["message"]
             return self._carry_task_to_card(result)
         origin, self.followup = self.followup, None
         args = call["args"]
@@ -1161,7 +1323,11 @@ class ToolCallReplayMiddleware(AgentMiddleware):
         probe = args.get("prepare_followup") is True and not (
             args.get("verification_script") or args.get("diagnostic_script") or args.get("transition_probe")
         )
-        probe_allowed = self._probe_available() and (not self.repairing_supplement or self.reviewed_probe == args)
+        post_change_check = self.task.verification_only and probe
+        if post_change_check:
+            probe_allowed = origin and origin[1] == STATUS_FAILED and self.task.post_change_check_origin is None and self.reviewed_probe == args
+        else:
+            probe_allowed = self._probe_available() and (not self.repairing_supplement or self.reviewed_probe == args)
         reviewed = self.reviewed_probe if probe else self.reviewed_operation
         if (
             origin
@@ -1182,7 +1348,7 @@ class ToolCallReplayMiddleware(AgentMiddleware):
             # 原确认只供第一次回放。后续调用在服务端只可生成新卡，仍经过原工具的权限及其他中间件。
             confirmed_timeout = _bound_job_payload(self.receipt).get("effective_timeout")
             verified_preparation = args == self.reviewed_operation and bool(self.task.evidence.get("receipts"))
-            token = job_followup_receipt.set(JobFollowupOrigin(*origin, confirmed_timeout, verified_preparation))
+            token = job_followup_receipt.set(JobFollowupOrigin(*origin, confirmed_timeout, verified_preparation, post_change_check=post_change_check))
             try:
                 result = await handler(request)
             finally:
@@ -1192,7 +1358,9 @@ class ToolCallReplayMiddleware(AgentMiddleware):
                 self.followup = origin
                 await _emit_followup_failure(origin[0], self.task.attempts, "validation", _FOLLOWUP_PREFLIGHT_REQUIRED)
             if isinstance(result, ToolMessage) and (result.artifact or {}).get("job_confirmation"):
-                if probe:
+                if post_change_check:
+                    self.task.post_change_check_origin = origin[0]
+                elif probe:
                     if self.repairing_supplement:
                         self.task.supplement_retry_issued = True
                     else:

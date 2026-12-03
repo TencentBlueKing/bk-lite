@@ -5,7 +5,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import re
 from datetime import datetime, timedelta
 from ipaddress import ip_address
 
@@ -18,10 +21,10 @@ from rest_framework.exceptions import PermissionDenied
 
 from apps.core.logger import job_logger as logger
 from apps.core.utils.viewset_utils import build_json_membership_query
-from apps.job_mgmt.constants import ExecutionStatus, TriggerSource
+from apps.job_mgmt.constants import ExecutionStatus, JobType, TriggerSource
 from apps.job_mgmt.models import DistributionFile, JobExecution, Playbook, Script, Target
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
-from apps.job_mgmt.services.execution_service import ExecutionAuthorizationError, ExecutionDispatchError, ExecutionService
+from apps.job_mgmt.services.execution_service import ExecutionAlreadySubmitted, ExecutionAuthorizationError, ExecutionDispatchError, ExecutionService
 from apps.job_mgmt.services.opspilot_execution_history import list_executions
 from apps.job_mgmt.services.param_crypto import MASKED_DEFAULT, ParamCrypto
 from apps.job_mgmt.services.target_list_v2 import query_target_list_v2
@@ -55,6 +58,7 @@ OS_SCRIPT_TYPES = {"linux": "shell、python", "windows": "powershell、bat"}
 CUSTOM_TIMEOUT_SECONDS = 600
 MAX_PAGE_SIZE = 20
 SEARCH_LIMIT = 20
+_APPROVED_SUBMIT_KEY = re.compile(r"[0-9a-f]{64}")
 
 
 def _int_env(name, default):
@@ -663,14 +667,56 @@ def _os_mismatch_message(script_type, target_list):
     return f"脚本类型 {script_type} 只能在 {OS_LABEL[expected]} 上执行，" f"该系统可执行 {OS_SCRIPT_TYPES[expected]}。不匹配：{'；'.join(rejected)}。没有提交作业。"
 
 
+def _approved_execution_key(actor, confirmation_key):
+    identity = json.dumps([actor["user"], actor["domain"], actor["team"], confirmation_key], ensure_ascii=False, separators=(",", ":"))
+    return "opspilot:approved-custom:" + hashlib.sha256(identity.encode()).hexdigest()
+
+
+def _find_approved_execution(request_id):
+    return JobExecution.objects.filter(client_request_id=request_id).first() if request_id else None
+
+
+def _approved_execution_result(execution, data, team, actor_scope):
+    pk_field = "node_id" if data["target_source"] == "node_mgmt" else "target_id"
+    if not (
+        execution.job_type == JobType.SCRIPT
+        and execution.script_id is None
+        and execution.team == team
+        and execution.credential_actor == actor_scope
+        and execution.target_source == data["target_source"]
+        and execution.script_type == data["script_type"]
+        and execution.script_content == data["script_content"]
+        and execution.timeout == data["timeout"]
+        and [item.get(pk_field) for item in execution.target_list] == [item.get(pk_field) for item in data["target_list"]]
+    ):
+        return {"result": False, "code": "approval_payload_mismatch", "message": "该确认对应的脚本或目标范围不一致。"}
+    return {
+        "result": True,
+        "data": {"task_id": execution.id, "job_name": execution.name, "idempotent_replay": True},
+    }
+
+
 def execute_script(actor, body):
+    mode = body.get("mode")
+    confirmation_key = body.get("approved_submit_key")
+    recovery = body.get("recover_only", False)
+    if (
+        type(recovery) is not bool
+        or (recovery and confirmation_key is None)
+        or (
+            "approved_submit_key" in body
+            and (mode != "custom" or not isinstance(confirmation_key, str) or not _APPROVED_SUBMIT_KEY.fullmatch(confirmation_key))
+        )
+    ):
+        return {"result": False, "message": "作业确认提交键无效。"}
+    request_id = _approved_execution_key(actor, confirmation_key) if confirmation_key is not None else None
     source = body.get("target_source")
     target_list, error = _resolve_targets(actor, source, body.get("target_ids"))
     if error:
         return {"result": False, "message": error}
     confirmed = body.get("danger_confirmed") is True
     team = [actor["team"]]
-    mode = body.get("mode")
+    actor_scope = credential_actor(actor["user"], actor["domain"], actor["team"])
     if mode == "library":
         script_id = _positive_ids([body.get("script_id")])
         if not script_id:
@@ -701,12 +747,6 @@ def execute_script(actor, body):
         script_content = body.get("script_content")
         if script_type not in ALLOWED_SCRIPT_TYPES or not isinstance(script_content, str) or not script_content.strip():
             return {"result": False, "message": "自定义脚本只接受 shell、python、powershell、bat，并且要有正文"}
-        mismatch = _os_mismatch_message(script_type, target_list)
-        if mismatch:
-            return {"result": False, "message": mismatch}
-        gate = _danger_gate(DangerousChecker.check_command(script_content, team), confirmed)
-        if gate:
-            return gate
         try:
             timeout = int(body.get("timeout") or CUSTOM_TIMEOUT_SECONDS)
         except (TypeError, ValueError):
@@ -723,6 +763,16 @@ def execute_script(actor, body):
             "timeout": timeout,
         }
         timeout_explicit = True
+        if (existing := _find_approved_execution(request_id)) is not None:
+            return _approved_execution_result(existing, data, team, actor_scope)
+        if recovery:
+            return {"result": False, "code": "approval_job_not_found", "message": "未查到这次确认对应的作业。"}
+        mismatch = _os_mismatch_message(script_type, target_list)
+        if mismatch:
+            return {"result": False, "message": mismatch}
+        gate = _danger_gate(DangerousChecker.check_command(script_content, team), confirmed)
+        if gate:
+            return gate
     else:
         return {"result": False, "message": "不支持的执行方式"}
     try:
@@ -731,15 +781,20 @@ def execute_script(actor, body):
             team=team,
             authorized_team_ids={actor["team"]},
             username=actor["user"][:32],
-            credential_actor=credential_actor(actor["user"], actor["domain"], actor["team"]),
+            credential_actor=actor_scope,
             timeout_explicit=timeout_explicit,
+            client_request_id=request_id,
         )
+    except ExecutionAlreadySubmitted as exc:
+        return _approved_execution_result(exc.execution, data, team, actor_scope)
     except ExecutionAuthorizationError as exc:
         return {"result": False, "message": exc.message}
     except serializers.ValidationError:
         return {"result": False, "message": "参数不符合脚本定义"}
     except ExecutionDispatchError:
         logger.warning("event=opspilot_job_dispatch_failed failed_stage=execute mode=%s", mode)
+        if (existing := _find_approved_execution(request_id)) is not None:
+            return _approved_execution_result(existing, data, team, actor_scope)
         return {"result": False, "code": "dispatch_failed", "message": "作业调度失败"}
     _stamp_actor(execution, actor)
     return _created(execution)

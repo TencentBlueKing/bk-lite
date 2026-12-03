@@ -81,6 +81,71 @@ def _library_body(script, target, **extra):
     return body
 
 
+def test_approved_custom_submit_key_replays_only_the_same_actor_scope_and_payload(mocker):
+    target = _target([1, 2])
+    other = _target([1], name="web-2", ip="10.0.0.9")
+    dispatch = mocker.patch("apps.job_mgmt.services.celery_dispatch.dispatch_celery_task", return_value="queued")
+    body = {
+        "mode": "custom",
+        "script_type": "shell",
+        "script_content": "echo approved",
+        "target_source": "manual",
+        "target_ids": [target.pk],
+        "timeout": 47,
+        "approved_submit_key": "a" * 64,
+    }
+    assert _execute({**body, "recover_only": True})["result"] is False
+    first = _execute(body)
+    assert first["result"] is True, first
+    task = JobExecution.objects.get(pk=first["data"]["task_id"])
+    assert task.client_request_id and task.converge_deadline_at and task.converge_deadline_at > task.created_at
+    for retry in (body, {**body, "recover_only": True}):
+        replay = _execute(retry)
+        assert replay["result"] is True and replay["data"]["task_id"] == task.pk
+    for different in (
+        {"script_content": "echo not-approved"},
+        {"target_ids": [other.pk]},
+        {"timeout": 46},
+    ):
+        assert _execute({**body, **different})["result"] is False
+        assert _execute({**body, **different, "recover_only": True})["result"] is False
+    for actor in ({**ACTOR, "user": "bob"}, {**ACTOR, "domain": "foreign.example"}, {**ACTOR, "team": 2}):
+        assert _execute({**body, "recover_only": True}, actor)["result"] is False
+    dispatch.assert_called_once()
+    assert JobExecution.objects.count() == 1
+
+
+def test_different_approved_custom_keys_can_create_separately_approved_runs(mocker):
+    dispatch = mocker.patch("apps.job_mgmt.services.celery_dispatch.dispatch_celery_task", return_value="queued")
+    target = _target([1])
+    body = {"mode": "custom", "script_type": "shell", "script_content": "echo approved", "target_source": "manual", "target_ids": [target.pk]}
+    first = _execute({**body, "approved_submit_key": "a" * 64})
+    second = _execute({**body, "approved_submit_key": "b" * 64})
+    assert first["data"]["task_id"] != second["data"]["task_id"]
+    assert JobExecution.objects.filter(client_request_id__isnull=False).count() == 2
+    assert dispatch.call_count == 2
+
+
+def test_approved_custom_submission_race_never_dispatches_the_reused_row(mocker):
+    dispatch = mocker.patch("apps.job_mgmt.services.celery_dispatch.dispatch_celery_task", return_value="queued")
+    target = _target([1])
+    body = {
+        "mode": "custom",
+        "script_type": "shell",
+        "script_content": "echo approved",
+        "target_source": "manual",
+        "target_ids": [target.pk],
+        "approved_submit_key": "c" * 64,
+    }
+    first = _execute(body)
+    # Another caller can reach creation after an initial miss on the same committed key.
+    mocker.patch("apps.job_mgmt.services.opspilot_gateway._find_approved_execution", return_value=None)
+    assert _execute(body)["data"]["task_id"] == first["data"]["task_id"]
+    assert _execute({**body, "script_content": "echo changed"})["result"] is False
+    assert JobExecution.objects.count() == 1
+    dispatch.assert_called_once()
+
+
 def test_target_discovery_returns_the_recorded_type_only_for_authorized_nodes(mocker):
     from apps.node_mgmt.models import Node
     from apps.node_mgmt.models.cloud_region import CloudRegion

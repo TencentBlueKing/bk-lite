@@ -2,7 +2,7 @@ import { findRegenerationMessage } from '@bk-lite/chat-content/regeneration';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Image, Input, message as antMessage, Modal, Popconfirm, Tooltip, Upload} from 'antd';
 import {DeleteOutlined, DownloadOutlined, FullscreenExitOutlined, FullscreenOutlined, LoadingOutlined, PaperClipOutlined, RightOutlined, SendOutlined} from '@ant-design/icons';
-import { ChatContentProvider, JobFollowupFailures, renderChatMarkdown, sanitizeChatHtml as sanitizeHtml } from '@bk-lite/chat-content/ui';
+import { ChatContentProvider, JobExecutionDetails, renderChatMarkdown, sanitizeChatHtml as sanitizeHtml } from '@bk-lite/chat-content/ui';
 import '@bk-lite/chat-content/style.css';
 import useApiClient from '@/utils/request';
 import { useWikiApi } from '@/app/opspilot/api/wiki';
@@ -272,6 +272,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
         (target.reportFileDownloads && target.reportFileDownloads.length > 0) ||
         (target.repairCommands && target.repairCommands.length > 0) ||
         (target.plannedExecutionSteps && target.plannedExecutionSteps.length > 0) ||
+        target.jobOutputs?.length ||
         target.jobFollowupFailures?.length ||
         (target.browserStepsHistory && target.browserStepsHistory.steps.length > 0)
       );
@@ -1056,11 +1057,11 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
             isStreaming={Boolean(isStreamingTools)}
           />
         )}
-        <JobFollowupFailures failures={msg.jobFollowupFailures} />
         {browserStepsHistory && browserStepsHistory.steps.length > 0 && (
           <BrowserStepProgress history={browserStepsHistory} />
         )}
         {renderContentWithInlineComponents()}
+        <JobExecutionDetails outputs={msg.jobOutputs} failures={msg.jobFollowupFailures} />
         {isAwaitingAssistant && (
           <div
             className="my-1.5 flex items-center gap-1.5 py-0.5 text-xs text-[var(--color-text-3)]"
@@ -1354,7 +1355,8 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
               const hasThinking = Boolean(normalizeThinkingText(msg.thinking)) || Boolean(msg.isThinking);
               const hasPlanStatus = isActivePlannedExecutionStatus(msg.plannedExecutionStatus?.phase);
               const hasPlanSteps = Array.isArray(msg.plannedExecutionSteps) && msg.plannedExecutionSteps.length > 0;
-              const isEmptyMessage = !msg.content && !hasBrowserSteps && !hasThinking && !hasPlanStatus && !hasPlanSteps && !msg.jobFollowupFailures?.length;
+              const hasJobDetails = Boolean(msg.jobOutputs?.length || msg.jobFollowupFailures?.length);
+              const isEmptyMessage = !msg.content && !hasBrowserSteps && !hasThinking && !hasPlanStatus && !hasPlanSteps && !hasJobDetails;
               const isCurrentBotLoading = loading && currentBotMessageRef.current?.id === msg.id;
 
               if (isUser) {

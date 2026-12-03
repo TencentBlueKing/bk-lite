@@ -902,7 +902,17 @@ async def test_successful_probe_can_report_a_missing_fact_without_claiming_syste
 
 
 @pytest.mark.asyncio
-async def test_confirmed_formal_job_answers_with_task_outcome_before_raw_job_details():
+@pytest.mark.parametrize(
+    ("execution_status", "status", "verification_exit", "transition", "expected_conclusion"),
+    [
+        ("success", "成功", 0, "对象标识变化：3601 → 3770\n", "已完成"),
+        ("failed", "失败", 1, "对象标识变化：3601 → 3770\n", "主操作已完成，核验未通过"),
+        ("success", "成功", 0, "", "未能确认"),
+    ],
+)
+async def test_confirmed_formal_job_answers_with_task_outcome_without_repeating_the_receipt(
+    execution_status, status, verification_exit, transition, expected_conclusion
+):
     from langchain.agents import create_agent
 
     from apps.opspilot.metis.llm.middleware.job_confirmation import ToolCallReplayMiddleware
@@ -921,29 +931,75 @@ async def test_confirmed_formal_job_answers_with_task_outcome_before_raw_job_det
         return json.dumps(
             {
                 "task_id": 103,
-                "status": "成功",
-                "execution_status": "success",
+                "status": status,
+                "execution_status": execution_status,
                 "job_name": name,
+                "finished_at": "2026-05-01T08:10:15Z",
                 "targets": [
                     {
                         "name": "管理节点",
                         "ip": "192.0.2.7",
-                        "exit_code": 0,
+                        "exit_code": verification_exit,
                         "timed_out": False,
-                        "stdout": "[主操作退出码] 0\nwidget RUNNING\n对象标识变化：3601 → 3770\n[必需核验退出码] 0\n",
+                        "stdout": f"[主操作退出码] 0\nwidget RUNNING\n{transition}[必需核验退出码] {verification_exit}\n",
                     }
                 ],
             },
             ensure_ascii=False,
-        ), {"task_id": 103, "execution_status": "success"}
+        ), {"task_id": 103, "execution_status": execution_status}
 
     agent = create_agent(Model(responses=[]), tools=[run], middleware=[ToolCallReplayMiddleware(JOB_TOOL, arguments)])
     result = await agent.ainvoke({"messages": [HumanMessage(content="确认执行")]})
     answer = result["messages"][-1].content
-    conclusion, _, details = answer.partition("\n\n作业 #103")
-    assert name in conclusion and "核验" in conclusion
-    assert "管理节点" in conclusion and "3601" in conclusion and "3770" in conclusion
-    assert "查看作业记录" in details
+    assert name in answer and expected_conclusion in answer
+    assert "管理节点" in answer and "widget RUNNING" in answer
+    if transition:
+        assert "3601" in answer and "3770" in answer
+    assert "作业 #103" not in answer
+    assert "结束时间" not in answer and "查看作业记录" not in answer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failed", [False, True])
+async def test_confirmed_named_script_reports_actual_outcome_without_duplicating_logs(failed):
+    from langchain.agents import create_agent
+
+    from apps.opspilot.metis.llm.middleware.job_confirmation import ToolCallReplayMiddleware
+
+    arguments = {"target_source": "manual", "target_ids": "7", "script_content": "bundle-admin inspect widget"}
+    status = "failed" if failed else "success"
+
+    @tool(JOB_TOOL, response_format="content_and_artifact")
+    def run(target_source: str, target_ids: str, script_content: str):
+        """返回已执行脚本的结果。"""
+        return json.dumps(
+            {
+                "task_id": 104,
+                "job_name": "检查 widget 状态",
+                "status": "失败" if failed else "成功",
+                "execution_status": status,
+                "finished_at": "2026-05-01T08:10:15Z",
+                "targets": [
+                    {
+                        "name": "管理节点",
+                        "exit_code": int(failed),
+                        "stdout": "widget ready\nfull log placed in receipt",
+                        "stderr": "connection refused\nfull diagnostic placed in receipt" if failed else "",
+                    }
+                ],
+            }
+        ), {"task_id": 104, "execution_status": status}
+
+    agent = create_agent(Model(responses=[]), tools=[run], middleware=[ToolCallReplayMiddleware(JOB_TOOL, arguments, recovery_only=failed)])
+    result = await agent.ainvoke({"messages": [HumanMessage(content="确认执行")]})
+    answer = result["messages"][-1].content
+    assert "检查 widget 状态" in answer and "管理节点" in answer
+    if failed:
+        assert "执行失败" in answer and "connection refused" in answer and "widget ready" not in answer
+    else:
+        assert "已执行" in answer and "widget ready" in answer
+    assert "full log" not in answer and "full diagnostic" not in answer
+    assert "结束时间" not in answer and "查看作业记录" not in answer
 
 
 @pytest.mark.asyncio
