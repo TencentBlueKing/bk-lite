@@ -49,6 +49,7 @@ def install_idempotent_schema_editor():
 
     # 常驻进程（含 Celery）把带 LIMIT 的 select_for_update 改成按主键加锁。
     # 去掉 FOR UPDATE 的编译器兜底仍然只在 migrate / batch_init 安装。
+    from migrate_patch.patches.dameng_identity import install_dameng_identity_insert_compat
     from migrate_patch.patches.lock_compat import (
         install_select_for_update_limit_compat_for_schema_init,
         install_select_for_update_window_compat,
@@ -56,6 +57,8 @@ def install_idempotent_schema_editor():
 
     install_select_for_update_window_compat()
     install_select_for_update_limit_compat_for_schema_init()
+    # 显式主键写入时的 SET IDENTITY_INSERT 必须用大写表名，否则整条 INSERT 失败。
+    install_dameng_identity_insert_compat()
 
     # 达梦不能回滚 DDL。保持 False 时 Django 会把 RunPython 包进事务并拒绝其中的 DDL，
     # cmdb.0061 在 RunPython 里建备份表会直接失败。
