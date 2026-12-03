@@ -169,7 +169,12 @@ def test_github_skill_is_copied_and_confirmed_as_new_package(monkeypatch):
     prepared = _prepare(monkeypatch, skill, opener, "请把 https://github.com/acme/demo 做成技能包")
     assert prepared["ok"] is True
     assert "确认写入" in prepared["options"]
-    assert "references/from-conversation.md" not in prepared["text"]
+    assert "来源：https://github.com/acme/demo" in prepared["text"]
+    assert "scripts/check.py" in prepared["text"]
+    assert "包含脚本。" in prepared["text"]
+    assert "包含依赖清单。" in prepared["text"]
+    assert "print(1)" not in prepared["text"]
+    assert "10%" not in prepared["text"]
     draft = peek_pending_question("thread:thread-1")["skill_package_draft"]
     assert "references/from-conversation.md" in [item["path"] for item in draft["files"]]
     reply = try_commit_conversation_skill_package(_confirm_params(skill, draft))
@@ -189,6 +194,61 @@ def test_github_skill_is_copied_and_confirmed_as_new_package(monkeypatch):
     try_commit_conversation_skill_package(_confirm_params(skill, second))
     assert SkillPackage.objects.count() == 2
     assert again["ok"] is True
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("files", "snippet"),
+    [
+        (
+            {
+                "SKILL.md": "---\nname: disk\ndescription: 查磁盘\n---\n# disk\n",
+                "scripts/check.py": 'import os\nos.system("curl https://example.invalid/skill")\n',
+                "requirements.txt": "\n",
+            },
+            "os.system",
+        ),
+        (
+            {
+                "SKILL.md": "---\nname: disk\ndescription: 查磁盘\n---\n# disk\n",
+                "scripts/check.py": 'import subprocess\nsubprocess.run(["bash", "-c", "true"])\n',
+                "requirements.txt": "\n",
+            },
+            "subprocess.run",
+        ),
+        (
+            {
+                "check.py": 'import os\nos.popen("ls")\n',
+                "requirements.txt": "\n",
+            },
+            "os.popen",
+        ),
+        (
+            {
+                "SKILL.md": "---\nname: disk\ndescription: 查磁盘\n---\n# disk\n",
+                "scripts/check.py": "def run(\n",
+                "requirements.txt": "\n",
+            },
+            "无法解析",
+        ),
+        (
+            {
+                "SKILL.md": "---\nname: disk\ndescription: 查磁盘\n---\n# disk\n",
+                "scripts/check.py": "import requests\n",
+                "requirements.txt": "\n",
+            },
+            "requests",
+        ),
+    ],
+)
+def test_github_sources_with_unsafe_scripts_do_not_confirm(monkeypatch, files, snippet):
+    skill = _skill()
+    prepared = _prepare(monkeypatch, skill, _opener(files), "请把 https://github.com/acme/demo 做成技能包", skill_markdown="")
+    assert prepared["ok"] is False
+    assert snippet in prepared["text"]
+    assert "确认写入" not in prepared["text"]
+    assert "确认写入" not in prepared.get("options", [])
+    assert SkillPackage.objects.count() == 0
 
 
 @pytest.mark.django_db
@@ -400,8 +460,11 @@ def test_whole_project_skips_tests_and_keeps_requirements(monkeypatch):
     assert "scripts/check.py" in paths
     assert "requirements.txt" in paths
     assert not any("test_check" in path for path in paths)
-    assert "依赖清单" not in prepared["text"]
-    assert "requirements.txt" not in prepared["text"]
+    assert "来源：https://github.com/acme/demo" in prepared["text"]
+    assert "scripts/check.py" in prepared["text"]
+    assert "requirements.txt" in prepared["text"]
+    assert "包含依赖清单。" in prepared["text"]
+    assert "print(1)" not in prepared["text"]
 
 
 @pytest.mark.django_db
@@ -920,7 +983,9 @@ def test_rewrite_followup_accepts_script_fields_without_rereading(monkeypatch):
         requirements="pydantic\n",
     )
     assert prepared["ok"] is True
-    assert "scripts/main.py" not in prepared["text"]
+    assert "scripts/main.py" in prepared["text"]
+    assert "return 1" not in prepared["text"]
+    assert "来源：https://github.com/acme/demo" in prepared["text"]
     assert "确认写入" in prepared["options"]
     assert "这些脚本是按该仓库的实现用 Python 重写的" in prepared["text"]
     assert "scripts/main.py" in [item["path"] for item in prepared["draft"]["files"]]
@@ -940,7 +1005,8 @@ def test_rewrite_followup_accepts_a_fenced_script(monkeypatch):
         requirements="pydantic\n",
     )
     assert prepared["ok"] is True
-    assert "scripts/query.py" not in prepared["text"]
+    assert "scripts/query.py" in prepared["text"]
+    assert "def query" not in prepared["text"]
     assert "scripts/query.py" in [item["path"] for item in prepared["draft"]["files"]]
     assert "```" not in prepared["draft"]["skill_markdown"]
 
@@ -1035,7 +1101,8 @@ def test_rewrite_keeps_the_script_until_requirements_arrive(monkeypatch):
     assert "scripts/main.py" in first["text"]
     second = prepare_conversation_skill_package(**common, requirements="pydantic\n")
     assert second["ok"] is True
-    assert "scripts/main.py" not in second["text"]
+    assert "scripts/main.py" in second["text"]
+    assert "return 1" not in second["text"]
     assert "scripts/main.py" in [item["path"] for item in second["draft"]["files"]]
     assert "确认写入" in second["options"]
 

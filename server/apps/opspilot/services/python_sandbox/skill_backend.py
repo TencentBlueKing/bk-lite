@@ -26,7 +26,7 @@ from apps.opspilot.services.ppt_master_runtime import is_ppt_master_package, ppt
 from apps.opspilot.services.python_sandbox.runtime import SandboxUnavailable
 from apps.opspilot.services.python_sandbox.virtual_paths import to_virtual_path, virtualize_text
 from apps.opspilot.services.skill_executor.path_rewriting_backend import extract_skill_names_from_text
-from apps.opspilot.services.skill_package.skill_deps import script_dependencies
+from apps.opspilot.services.skill_package.skill_deps import SkillDependencyRejected, requirement_specs, script_dependencies, server_root
 
 # write/read/edit 的实现会再调用 execute("python3 -c ...")。那是文件协议，不是模型在探测。
 _FILE_PROTOCOL = contextvars.ContextVar("opspilot_skill_file_protocol", default=False)
@@ -85,6 +85,12 @@ class LocalSkillBackend(BaseSandbox):
         for name in names:
             self._install_dependencies(name)
         env = self._params_by_package.get(names[0], {}) if len(names) == 1 else {}
+        if not isinstance(env, dict):
+            env = {}
+        else:
+            env = dict(env)
+        if "bklite_entry.py" in command:
+            env.update(self._entry_runtime_env(names))
         if self._ppt_workspace:
             # Relative project paths in the skill scripts resolve from the shell cwd, which is the sandbox root.
             command = "cd " + shlex.quote(ppt_root) + " && " + command
@@ -111,10 +117,10 @@ class LocalSkillBackend(BaseSandbox):
         root = shlex.quote(f"{self.sandbox.workspace}/skills/{name}")
         declared = package.get("required_python_packages") or []
         installer = "python -m pip install" if importlib.util.find_spec("pip") else 'uv pip install --target "$PIP_TARGET"'
-        commands = [
-            f"if [ -f {root}/requirements.txt ]; then {installer} -r {root}/requirements.txt; fi",
-            f"if [ -f {root}/package.json ]; then cd {root} && npm install; fi",
-        ]
+        commands = [f"if [ -f {root}/package.json ]; then cd {root} && npm install; fi"]
+        specs = self._requirement_specs(name)
+        if specs:
+            commands.insert(0, installer + " " + " ".join(shlex.quote(spec) for spec in specs))
         if declared:
             commands.append(installer + " " + " ".join(shlex.quote(str(dep)) for dep in declared))
         for package_name in self._script_installs(name):
@@ -123,6 +129,33 @@ class LocalSkillBackend(BaseSandbox):
         if result.exit_code:
             raise SandboxUnavailable("技能依赖安装失败，请检查沙箱网络和依赖声明")
         self._installed.add(name)
+
+    def _entry_runtime_env(self, names: list[str]) -> dict[str, str]:
+        """把依赖目录和导入根交给入口进程。这些路径不写进技能包文件。"""
+        env = {"BKLITE_SERVER_ROOT": str(server_root())}
+        if len(names) != 1:
+            return env
+        package = self._packages.get(names[0])
+        extracted = package.get("extracted_root") if isinstance(package, dict) else None
+        if isinstance(extracted, Path):
+            env["BKLITE_SKILL_DEPS"] = str(extracted.parent / "deps")
+        return env
+
+    def _requirement_specs(self, name: str) -> list[str]:
+        """沙箱里的 requirements.txt 先收成包名和版本约束。不合规则就不调用 pip。"""
+        path = Path(self.sandbox.workspace) / "skills" / name / "requirements.txt"
+        if not path.is_file():
+            return []
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise SandboxUnavailable("技能依赖清单无法读取") from exc
+        if not text.strip():
+            return []
+        try:
+            return requirement_specs(text)
+        except SkillDependencyRejected as exc:
+            raise SandboxUnavailable(str(exc)) from exc
 
     def _script_installs(self, name: str) -> list[str]:
         """脚本里能对应到 pip 项目、且清单未声明的依赖。本地模块名不在这里安装。"""
