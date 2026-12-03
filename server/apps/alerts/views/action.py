@@ -16,6 +16,7 @@ from rest_framework.views import APIView
 
 from apps.alerts.action.exceptions import ConfigError
 from apps.alerts.action.handlers.registry import get_handler
+from apps.alerts.action.job_result import apply_job_result
 from apps.alerts.action.overrides import validate_manual_param_overrides
 from apps.alerts.constants.constants import AlertStatus, LogAction, LogTargetType
 from apps.alerts.itsm.config import ItsmError
@@ -93,33 +94,14 @@ class ActionCallbackView(APIView):
             return Response({"result": False, "message": "invalid signature"}, status=403)
 
         data = request.data if isinstance(request.data, dict) else {}
-        task_id = data.get("task_id")
-        # 缺失 task_id 时不能按 job_task_id IS NULL 查询，否则会改写尚未回写的执行记录。
-        if task_id is None or task_id == "":
+        outcome = apply_job_result(data)
+        if outcome == "ignored":
+            # 缺失或非法 task_id 不能按 job_task_id IS NULL 查询。
             return Response({"result": False}, status=status.HTTP_400_BAD_REQUEST)
-
-        execution = ActionExecution.objects.filter(job_task_id=task_id).order_by("-id").first()
-        if not execution:
-            logger.info("[callback] 未找到对应的 ActionExecution: job_task_id=%s", task_id)
+        if outcome == "missing":
+            logger.info("[callback] 未找到对应的 ActionExecution: job_task_id=%s", data.get("task_id"))
             # do_callback_task 把 2xx 当成已送达。缺行返回 503，沿用发送端最多 5 次重试。
             return Response({"result": False}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-
-        status_val = "success" if data.get("status") == "success" else "failed"
-        execution.status = status_val
-        execution.result = {
-            "total_count": data.get("total_count"),
-            "success_count": data.get("success_count"),
-            "failed_count": data.get("failed_count"),
-            "finished_at": data.get("finished_at"),
-            "raw_status": data.get("status"),
-        }
-        execution.save(update_fields=["status", "result", "updated_at"])
-        logger.info(
-            "[callback] ActionExecution 状态已更新: id=%s, job_task_id=%s, status=%s",
-            execution.id,
-            task_id,
-            status_val,
-        )
         return Response({"result": True})
 
 

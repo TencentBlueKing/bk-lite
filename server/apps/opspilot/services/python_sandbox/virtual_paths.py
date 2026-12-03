@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import os
 import re
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+
+VIRTUAL_PREFIXES = ("/skills", "/attachments", "/large_tool_results", "/ppt-workspace")
 
 
 def to_virtual_path(path: str, workspace: str) -> str:
@@ -72,7 +74,7 @@ def rewrite_tool_paths(tool_call: dict, workspace: str) -> dict:
         return tool_call
     updated = dict(args)
     changed = False
-    for key in ("file_path", "path"):
+    for key in ("file_path", "path", "sandbox_path"):
         value = updated.get(key)
         if not isinstance(value, str):
             continue
@@ -85,3 +87,27 @@ def rewrite_tool_paths(tool_call: dict, workspace: str) -> dict:
     if not changed:
         return tool_call
     return {**tool_call, "args": updated}
+
+
+def resolve_workspace_path(path: str, root: Path) -> Path:
+    """虚拟前缀映射进任务目录。已经位于目录内的绝对路径保持原文件。"""
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError("文件路径必须位于当前任务工作目录")
+    text = path.replace("\\", "/").strip()
+    if ".." in PurePosixPath(text).parts:
+        raise ValueError("文件路径必须位于当前任务工作目录")
+    root = Path(root).resolve()
+    candidate = Path(text)
+    if candidate.is_absolute() and (candidate == root or candidate.is_relative_to(root)):
+        return candidate
+    virtual = text.rstrip("/") or "/"
+    for prefix in VIRTUAL_PREFIXES:
+        if virtual == prefix or virtual.startswith(prefix + "/"):
+            relative = virtual[1:]
+            return root.joinpath(*PurePosixPath(relative).parts)
+    if text.startswith("/"):
+        raise ValueError("文件路径必须位于当前任务工作目录")
+    target = Path(path)
+    if target.is_absolute():
+        return target
+    return root.joinpath(*PurePosixPath(text).parts)

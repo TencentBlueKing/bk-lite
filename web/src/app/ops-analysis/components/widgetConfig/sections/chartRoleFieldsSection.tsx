@@ -20,6 +20,13 @@ export interface ChartRoleField {
   optionScope?: 'all' | 'values' | 'series';
 }
 
+export const withNamePrefix = (prefix: NamePath | undefined, name: NamePath): NamePath => {
+  if (prefix == null || (Array.isArray(prefix) && prefix.length === 0)) return name;
+  const head = Array.isArray(prefix) ? prefix : [prefix];
+  const tail = Array.isArray(name) ? name : [name];
+  return [...head, ...tail];
+};
+
 interface ChartRoleFieldsSectionProps {
   t: (key: string) => string;
   selectedDataSource?: DatasourceItem;
@@ -29,6 +36,8 @@ interface ChartRoleFieldsSectionProps {
   roles: ChartRoleField[];
   loadingFields?: boolean;
   onRefreshFields?: () => void;
+  /** 缺省时字段名仍是 dimensionField / valueFields / seriesField。 */
+  namePrefix?: NamePath;
 }
 
 export const buildChartRoleFields = (
@@ -174,12 +183,16 @@ export const ChartRoleFieldsSection: React.FC<ChartRoleFieldsSectionProps> = ({
   roles,
   loadingFields = false,
   onRefreshFields,
+  namePrefix,
 }) => {
   const form = Form.useFormInstance();
   const lineBar = roles.some((role) => role.optionScope === 'series');
-  const dimensionValue = Form.useWatch('dimensionField', form);
-  const watchedValues = Form.useWatch('valueFields', form);
-  const watchedSeries = Form.useWatch('seriesField', form);
+  const dimensionName = withNamePrefix(namePrefix, 'dimensionField');
+  const valueFieldsName = withNamePrefix(namePrefix, 'valueFields');
+  const seriesFieldName = withNamePrefix(namePrefix, 'seriesField');
+  const dimensionValue = Form.useWatch(dimensionName, form);
+  const watchedValues = Form.useWatch(valueFieldsName, form);
+  const watchedSeries = Form.useWatch(seriesFieldName, form);
   const dimension = trimLineBarField(
     typeof dimensionValue === 'string' ? dimensionValue : undefined,
   );
@@ -203,29 +216,29 @@ export const ChartRoleFieldsSection: React.FC<ChartRoleFieldsSectionProps> = ({
     }
     const allowed = new Set(numericOptions.map((option) => String(option.value)));
     const current = normalizeLineBarFieldList(
-      Array.isArray(form.getFieldValue('valueFields'))
-        ? form.getFieldValue('valueFields')
+      Array.isArray(form.getFieldValue(valueFieldsName))
+        ? form.getFieldValue(valueFieldsName)
         : [],
     );
     const next = current.filter((field) => allowed.has(field));
     if (next.length !== current.length) {
-      form.setFieldValue('valueFields', next);
+      form.setFieldValue(valueFieldsName, next);
     }
-  }, [form, lineBar, numericOptions, options.length]);
+  }, [form, lineBar, numericOptions, options.length, valueFieldsName]);
 
   useEffect(() => {
     if (!lineBar || !seriesValue) {
       return;
     }
     const values = normalizeLineBarFieldList(
-      Array.isArray(form.getFieldValue('valueFields'))
-        ? form.getFieldValue('valueFields')
+      Array.isArray(form.getFieldValue(valueFieldsName))
+        ? form.getFieldValue(valueFieldsName)
         : [],
     );
     if (values.length >= 2 || values.includes(seriesValue) || seriesValue === dimension) {
-      form.setFieldValue('seriesField', undefined);
+      form.setFieldValue(seriesFieldName, undefined);
     }
-  }, [dimension, form, lineBar, selectedValueKey, seriesLocked, seriesValue]);
+  }, [dimension, form, lineBar, selectedValueKey, seriesFieldName, seriesLocked, seriesValue, valueFieldsName]);
 
   return (
     <div className="mb-4">
@@ -252,7 +265,7 @@ export const ChartRoleFieldsSection: React.FC<ChartRoleFieldsSectionProps> = ({
         return (
           <Form.Item
             key={Array.isArray(role.name) ? role.name.join('.') : String(role.name)}
-            name={role.name}
+            name={withNamePrefix(namePrefix, role.name)}
             label={<ChartRoleLabel text={role.label} tip={role.tip} />}
             rules={role.required
               ? [{ required: true, message: role.requiredMessage }]

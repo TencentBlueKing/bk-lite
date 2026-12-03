@@ -35,6 +35,10 @@ import {
   relabelApplicationTopologyFilters,
   withApplicationTopologyFilterBinding,
 } from '@/app/ops-analysis/utils/applicationTopologyCanvasFilter';
+import {
+  applyQuerySourcePatch,
+  readWidgetQuerySources,
+} from '@/app/ops-analysis/composedLineBar/querySources';
 
 export const resolveWidgetBindableParams = (
   valueConfig: DashboardWidgetLayoutItem['valueConfig'] | undefined,
@@ -76,25 +80,32 @@ export const buildFiltersFromDashboardLayout = ({
 }): UnifiedFilterDefinition[] => {
   const discoveredParams = discoverFollowedFilterParams(
     [
-      ...layout.filter(isDashboardWidgetItem).map((item) => {
-        const dataSourceId = item.valueConfig?.dataSource;
-        const normalizedId = typeof dataSourceId === 'string'
-          ? parseInt(dataSourceId, 10)
-          : dataSourceId;
-        const dataSource = dataSources.find(
-          (source) => source.id === normalizedId,
-        );
-        const resolvedSourceId = typeof normalizedId === 'number' && Number.isFinite(normalizedId)
-          ? normalizedId
-          : undefined;
-        return {
-          params: resolveWidgetBindableParams(item.valueConfig, dataSource),
-          filterBindings: item.valueConfig?.filterBindings,
-          sourceLabel: dataSource?.name || dataSource?.rest_api,
-          dataSourceId: resolvedSourceId,
-          catalogParams: dataSource?.params,
-        };
-      }),
+      ...layout.filter(isDashboardWidgetItem).flatMap((item) => (
+        readWidgetQuerySources(item.valueConfig).map((querySource) => {
+          const dataSourceId = querySource.dataSource;
+          const normalizedId = typeof dataSourceId === 'string'
+            ? parseInt(dataSourceId, 10)
+            : dataSourceId;
+          const dataSource = dataSources.find(
+            (source) => source.id === normalizedId,
+          );
+          const resolvedSourceId = typeof normalizedId === 'number' && Number.isFinite(normalizedId)
+            ? normalizedId
+            : undefined;
+          const sourceConfig = {
+            dataSource: querySource.dataSource,
+            dataSourceParams: querySource.dataSourceParams,
+            filterBindings: querySource.filterBindings,
+          };
+          return {
+            params: resolveWidgetBindableParams(sourceConfig, dataSource),
+            filterBindings: querySource.filterBindings,
+            sourceLabel: dataSource?.name || dataSource?.rest_api,
+            dataSourceId: resolvedSourceId,
+            catalogParams: dataSource?.params,
+          };
+        })
+      )),
       ...dataVariableFilterSources(dataVariables, dataSources),
     ],
     previousDefinitions,
@@ -175,6 +186,35 @@ export const syncDashboardLayoutFilterBindings = (
   return nextLayout.map((item) => {
     if (!isDashboardWidgetItem(item)) {
       return item;
+    }
+
+    const querySources = readWidgetQuerySources(item.valueConfig);
+    if (querySources.some((source) => source.slot !== 'only')) {
+      const patches = querySources.map((source) => {
+        const synced = syncDashboardLayoutFilterBindings(
+          [{
+            ...item,
+            valueConfig: {
+              chartType: source.chartType,
+              dataSource: source.dataSource,
+              dataSourceParams: source.dataSourceParams,
+              filterBindings: source.filterBindings,
+            },
+          }],
+          definitions,
+          dataSources,
+        )[0];
+        const valueConfig = synced && 'valueConfig' in synced ? synced.valueConfig : undefined;
+        return {
+          slot: source.slot,
+          dataSourceParams: valueConfig?.dataSourceParams,
+          filterBindings: valueConfig?.filterBindings,
+        };
+      });
+      return {
+        ...item,
+        valueConfig: applyQuerySourcePatch(item.valueConfig, patches),
+      };
     }
 
     const rewrittenParams = rewriteParamQueryRefs(

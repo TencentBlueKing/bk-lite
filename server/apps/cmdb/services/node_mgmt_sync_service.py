@@ -16,6 +16,7 @@ from django.utils import timezone
 from django.utils.timezone import localtime, now
 
 from apps.cmdb.constants.constants import CollectRunStatusType
+from apps.cmdb.language.service import present_collect_digest
 from apps.cmdb.models import NodeMgmtSyncConfig, NodeMgmtSyncRegionSnapshot, NodeMgmtSyncRegionState, NodeMgmtSyncRun, NodeMgmtSyncSnapshotRow
 from apps.cmdb.models.collect_model import CollectModels
 from apps.cmdb.services.host_sync_identity import (
@@ -63,6 +64,11 @@ def _get_bounded_positive_int_env(name, default, hard_max):
 class NodeMgmtSyncError(RuntimeError):
     """节点管理同步的稳定、可安全外显错误。"""
 
+    def __init__(self, message, *, source_pulled=None, source_reported=None):
+        super().__init__(message)
+        self.source_pulled = source_pulled
+        self.source_reported = source_reported
+
 
 class NodeMgmtSyncService:
     ACTIVE_SCOPE = "node_mgmt_sync"
@@ -78,6 +84,10 @@ class NodeMgmtSyncService:
     REASON_NODE_SOURCE_EMPTY = "NODE_SOURCE_EMPTY"
     REASON_NO_VALID_NODES = "NO_VALID_NODES"
     REASON_PUSH_LINKAGE_REPLACES_PULL = "PUSH_LINKAGE_REPLACES_PULL"
+    REASON_PAGE_LIMIT = "NODE_PAGE_LIMIT_EXCEEDED"
+    REASON_COUNT_LIMIT = "NODE_COUNT_LIMIT_EXCEEDED"
+    REASON_BYTES_LIMIT = "NODE_BYTES_LIMIT_EXCEEDED"
+    SOURCE_LIMIT_REASONS = frozenset({REASON_PAGE_LIMIT, REASON_COUNT_LIMIT, REASON_BYTES_LIMIT})
     TERMINAL_STATUSES = (
         NodeMgmtSyncRun.STATUS_SUCCESS,
         NodeMgmtSyncRun.STATUS_PARTIAL_SUCCESS,
@@ -185,6 +195,13 @@ class NodeMgmtSyncService:
             return 0
 
     @classmethod
+    def _bounded_source_count(cls, value: Any) -> int:
+        count = cls._safe_count(value)
+        if count < 0:
+            return 0
+        return min(count, 10_000_000)
+
+    @classmethod
     def _normalize_detail_bucket(cls, payload: Any) -> dict[str, Any]:
         if isinstance(payload, dict):
             data = payload.get("data", [])
@@ -228,7 +245,7 @@ class NodeMgmtSyncService:
                 message[success_key] = max(message[key] - message[error_key], 0)
 
         if summary.get("message"):
-            message["message"] = str(summary.get("message") or "")
+            message["message"] = str(present_collect_digest(summary).get("message") or "")
         if summary.get("last_time"):
             message["last_time"] = str(summary.get("last_time") or "")
         for key in ("raw_total", "raw_host", "raw_process", "raw_dropped", "raw_retained"):
@@ -260,6 +277,9 @@ class NodeMgmtSyncService:
         todo = detail.get("todo")
         normalized["todo"] = todo if isinstance(todo, list) else []
         normalized["collect_diagnoses"] = cls._normalize_collect_diagnoses(detail.get("collect_diagnoses"))
+        if "source_pulled" in detail or "source_reported" in detail:
+            normalized["source_pulled"] = cls._bounded_source_count(detail.get("source_pulled"))
+            normalized["source_reported"] = cls._bounded_source_count(detail.get("source_reported"))
         return normalized
 
     @classmethod
@@ -830,6 +850,14 @@ class NodeMgmtSyncService:
         action_label = "采集" if run_type == NodeMgmtSyncRun.RUN_TYPE_COLLECT else "同步"
         # 透传到页面的错误信息：带上动作语义，去掉裸异常类名噪声，便于运维定位
         page_message = "节点管理{}失败：{}".format(action_label, type(error).__name__)
+        error_text = str(error)
+        reason_code = error_text if isinstance(error, NodeMgmtSyncError) and error_text in cls.SOURCE_LIMIT_REASONS else "RUN_FAILED"
+        detail_json = None
+        if reason_code in cls.SOURCE_LIMIT_REASONS:
+            detail_json = {
+                "source_pulled": cls._bounded_source_count(getattr(error, "source_pulled", 0)),
+                "source_reported": cls._bounded_source_count(getattr(error, "source_reported", 0)),
+            }
         logger.error(
             "[NodeMgmtSync] 运行记录标记失败 run_id=%s, run_type=%s, error=%s",
             getattr(run, "id", None),
@@ -840,7 +868,8 @@ class NodeMgmtSyncService:
             cls.finish_run(
                 run,
                 status=NodeMgmtSyncRun.STATUS_FAILED,
-                reason_code="RUN_FAILED",
+                reason_code=reason_code,
+                detail_json=detail_json,
                 error=error,
             )
             if run.status == NodeMgmtSyncRun.STATUS_FAILED:
@@ -928,6 +957,7 @@ class NodeMgmtSyncService:
         encoded_bytes = 2  # JSON 数组的方括号；节点正文使用流式编码，避免整页二次拷贝。
         encoder = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
         client = cls._node_mgmt_client()
+        reported = 0
         for page in range(1, max_pages + 1):
             if run is not None:
                 cls.heartbeat_run(run)
@@ -947,20 +977,33 @@ class NodeMgmtSyncService:
                 cls.heartbeat_run(run)
             cls._raise_for_node_response(rows)
             page_nodes = cls._extract_nodes(rows)
+            reported = cls._bounded_source_count(rows.get("count") if isinstance(rows, dict) else len(page_nodes))
             if len(nodes) + len(page_nodes) > cls.MAX_NODE_COUNT:
-                raise NodeMgmtSyncError("NODE_COUNT_LIMIT_EXCEEDED")
+                raise NodeMgmtSyncError(
+                    cls.REASON_COUNT_LIMIT,
+                    source_pulled=len(nodes) + len(page_nodes),
+                    source_reported=reported,
+                )
             for node in page_nodes:
                 if encoded_bytes > 2:
                     encoded_bytes += 1
                 for chunk in encoder.iterencode(node):
                     encoded_bytes += len(chunk.encode("utf-8"))
                     if encoded_bytes > cls.MAX_NODE_BYTES:
-                        raise NodeMgmtSyncError("NODE_BYTES_LIMIT_EXCEEDED")
+                        raise NodeMgmtSyncError(
+                            cls.REASON_BYTES_LIMIT,
+                            source_pulled=len(nodes) + len(page_nodes),
+                            source_reported=reported,
+                        )
             nodes.extend(page_nodes)
-            count = cls._safe_count(rows.get("count") if isinstance(rows, dict) else len(page_nodes))
+            count = reported
             if not page_nodes or (count > 0 and len(nodes) >= count) or len(page_nodes) < page_size:
                 return nodes
-        raise NodeMgmtSyncError("NODE_PAGE_LIMIT_EXCEEDED")
+        raise NodeMgmtSyncError(
+            cls.REASON_PAGE_LIMIT,
+            source_pulled=len(nodes),
+            source_reported=reported,
+        )
 
     @classmethod
     def _fetch_non_container_nodes(
@@ -2170,9 +2213,10 @@ class NodeMgmtSyncService:
             if task_digest.get("last_time"):
                 collect_times.append(task_digest["last_time"])
             if task_digest.get("message"):
-                message["message"] = task_digest["message"]
-                if collect_task.exec_status != CollectRunStatusType.SUCCESS:
-                    error_messages.append(str(task_digest["message"]))
+                presented_message = str(present_collect_digest(task_digest).get("message") or "")
+                message["message"] = presented_message
+                if collect_task.exec_status != CollectRunStatusType.SUCCESS and presented_message:
+                    error_messages.append(presented_message)
 
         latest_collect_time = cls._latest_collect_time(collect_times)
         if latest_collect_time:

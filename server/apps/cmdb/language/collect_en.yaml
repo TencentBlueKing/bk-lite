@@ -391,6 +391,11 @@ COLLECT:
   DOCUMENT_NOT_FOUND: Documentation not found.
 COLLECT_MESSAGE:
   未发现任何有效数据，请检查采集目标连通性、凭据与采集范围配置: No valid data found. Check target connectivity, credentials, and collection scope.
+  IP 扫描未执行探活：所选网段没有可扫描地址，本次未发送 ICMP: IP scan did not probe. The selected subnet has no scannable addresses, so ICMP was not sent.
+  IP 扫描未执行探活：所选网段没有可扫描地址，本次未拨测 TCP 端口: IP scan did not probe. The selected subnet has no scannable addresses, so TCP ports were not dialed.
+  IP 扫描 ICMP 探活失败：探测调用异常，没有地址回报: IP scan ICMP probe failed. The probe call raised an error and no address was reported.
+  IP 扫描没有发现在线地址：已发送 ICMP，地址均无应答: IP scan found no online address. ICMP was sent and no address replied.
+  IP 扫描没有发现在线地址：已拨测 TCP 端口，地址均无应答: IP scan found no online address. TCP ports were dialed and no address replied.
   未发现 PC 最新上报结果，请检查目标采集是否已完成及数据上报时间: No latest PC report found. Check whether collection finished and data was reported.
   本轮采集结果全部失败，请检查原始数据中的采集错误: All results in this round failed. Check collection errors in the raw data.
   实例数据写入全部失败，请检查 add/update/delete 错误数: All instance writes failed. Check add/update/delete error counts.

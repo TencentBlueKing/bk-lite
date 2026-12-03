@@ -22,6 +22,7 @@ import {
   type OptionsSourceIdentity,
 } from '@/app/ops-analysis/utils/optionsSourceIdentity';
 import { migrateParamItemsFromStringList } from '@/app/ops-analysis/utils/stringParamMultipleMigrate';
+import { readWidgetQuerySources } from '@/app/ops-analysis/composedLineBar/querySources';
 
 export interface FilterParamScanInput {
   name: string;
@@ -234,10 +235,14 @@ export const scanDataSourceFilterParams = (
 ): AssignedFilterGroup[] => {
   const usedDataSourceIds = new Set<number>();
   layoutItems.forEach((item) => {
-    const dataSourceId = item.valueConfig?.dataSource;
-    if (dataSourceId == null || dataSourceId === '') return;
-    const normalized = typeof dataSourceId === 'string' ? parseInt(dataSourceId, 10) : dataSourceId;
-    if (Number.isFinite(normalized)) usedDataSourceIds.add(normalized);
+    readWidgetQuerySources(item.valueConfig).forEach((source) => {
+      const dataSourceId = source.dataSource;
+      if (dataSourceId == null || dataSourceId === '') return;
+      const normalized = typeof dataSourceId === 'string' ? parseInt(dataSourceId, 10) : dataSourceId;
+      if (typeof normalized === 'number' && Number.isFinite(normalized)) {
+        usedDataSourceIds.add(normalized);
+      }
+    });
   });
 
   const inputs: FilterParamScanInput[] = [];

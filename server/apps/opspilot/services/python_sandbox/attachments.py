@@ -85,7 +85,7 @@ def resolve_attachment_grant(token):
     return entries
 
 
-ATTACHMENT_README = """当前会话授权附件清单：attachments/index.json（名称、ID、大小、只读下载地址）。
+ATTACHMENT_README = """当前会话授权附件清单：/attachments/index.json（名称、ID、大小、只读下载地址）。
 不必把清单中的下载地址输出给用户。按需读取文件：
 python attachments/read.py <附件ID>
 命令返回已下载文件路径；用 Python 或技能 execute 读取、修改，另存到当前任务目录。

@@ -81,6 +81,11 @@ export const hasRenderableChartData = (
       ) !== null
     );
   }
+  if (chartType === 'composedLineBar') {
+    // 合成图是同步绘制。空轴和对不齐的分类由组件自己报 empty，不能在这里返回 true，
+    // 否则 onReady(false) 会被当成还在画，订阅一直停在 loading。
+    return false;
+  }
   if (chartType === 'line' || chartType === 'bar') {
     return (
       ChartDataTransformer.transformToLineBarData(

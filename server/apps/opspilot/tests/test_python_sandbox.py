@@ -301,6 +301,35 @@ def test_skill_listing_and_read_use_virtual_paths():
         sandbox.close()
 
 
+def test_host_skill_path_and_virtual_path_are_the_same_file():
+    sandbox = PythonSandbox()
+    try:
+        host = sandbox.workspace + "/skills/pkg/roll.gif"
+        sandbox.write_workspace_file(host, b"GIF89a")
+        assert sandbox.read_workspace_file("/skills/pkg/roll.gif") == b"GIF89a"
+        assert sandbox._file_path(host).resolve() == sandbox._file_path("/skills/pkg/roll.gif").resolve()
+        assert sandbox._file_path(host).read_bytes() == b"GIF89a"
+    finally:
+        sandbox.close()
+
+
+def test_attachment_turn_prompt_does_not_leak_workspace():
+    from pathlib import Path
+
+    from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_README
+
+    sandbox = PythonSandbox(attachments=[{"id": "upload-1", "name": "notes.txt", "size": 4, "url": "http://127.0.0.1/notes"}])
+    try:
+        turn_prompt = "你是助手。\n" + ATTACHMENT_README
+        assert "{workspace}" not in turn_prompt
+        assert sandbox.workspace.casefold() not in turn_prompt.casefold()
+        assert "/attachments/index.json" in turn_prompt
+        assert "python attachments/read.py" in turn_prompt
+        assert (Path(sandbox.workspace) / "attachments" / "index.json").is_file()
+    finally:
+        sandbox.close()
+
+
 def test_skill_environment_is_scoped_and_output_is_redacted():
     from apps.opspilot.services.python_sandbox.skill_backend import LocalSkillBackend
 

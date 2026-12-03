@@ -7,7 +7,7 @@ import importlib.util
 import re
 import shlex
 import uuid
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from deepagents.backends.protocol import (
     EditResult,
@@ -91,7 +91,8 @@ class LocalSkillBackend(BaseSandbox):
         result = self.sandbox.execute_command(command, timeout=timeout if timeout is not None else 120, env=env)
         for secret in sorted(self._secrets, key=len, reverse=True):
             result.output = result.output.replace(secret, "***")
-        result.output = virtualize_text(result.output, self.sandbox.workspace)
+        if not _FILE_PROTOCOL.get():
+            result.output = virtualize_text(result.output, self.sandbox.workspace)
         return result
 
     def set_packages(self, packages):
@@ -159,16 +160,11 @@ class LocalSkillBackend(BaseSandbox):
         text = str(path).replace("\\", "/")
         ppt = self._ppt_workspace.replace("\\", "/") if self._ppt_workspace else ""
         if ppt and (text == ppt or text.startswith(ppt + "/")):
-            return self.sandbox.workspace + "/ppt-workspace" + text[len(ppt) :]
-        virtual = to_virtual_path(text, self.sandbox.workspace).replace("\\", "/")
-        if ".." in PurePosixPath(virtual).parts:
-            raise ValueError("文件路径必须位于当前任务工作目录")
-        if virtual.startswith("/") and not re.match(r"^[A-Za-z]:", virtual):
-            relative = virtual[1:]
-            return self.sandbox.workspace if not relative else str(Path(self.sandbox.workspace) / relative)
-        if Path(path).is_absolute():
-            raise ValueError("文件路径必须位于当前任务工作目录")
-        return str(Path(self.sandbox.workspace) / path)
+            text = "/ppt-workspace" + text[len(ppt) :]
+        try:
+            return str(self.sandbox._file_path(text))
+        except ValueError:
+            raise ValueError("只能访问本轮任务目录") from None
 
     def _virtualize(self, result):
         workspace = self.sandbox.workspace

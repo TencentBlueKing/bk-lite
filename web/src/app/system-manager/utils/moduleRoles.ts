@@ -37,6 +37,10 @@ export function canAssignModuleRoles(isSuperUser?: boolean): boolean {
   return Boolean(isSuperUser);
 }
 
+export function canAssignPlatformIdentities(isSuperUser?: boolean, loginInfoReady = true): boolean {
+  return Boolean(isSuperUser) && loginInfoReady;
+}
+
 export function resolveOperableGroupTree(
   groupTree: Group[] | undefined,
   moduleGroupTree: Group[] | undefined,

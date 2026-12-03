@@ -74,6 +74,7 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
     handleRoleChange,
     handleUserKindChange,
     handleChangeRule,
+    canEditPlatformIdentities,
     sensitiveBehavior,
   } = useUserModalData();
 
@@ -338,13 +339,15 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
             tooltip={t('system.user.form.rolePermissionTip')}
             required={type === 'edit' && userKind === 'normal'}
           >
-            <Form.Item name="user_kind" style={{ marginBottom: 8 }}>
-              <Radio.Group onChange={(e) => handleUserKindChange(e.target.value)}>
-                <Radio value="normal">{t('system.user.form.normalUser')}</Radio>
-                <Radio value="superuser">{t('system.user.form.superuser')}</Radio>
-                <Radio value="auditor">{t('system.user.form.auditor')}</Radio>
-              </Radio.Group>
-            </Form.Item>
+            {canEditPlatformIdentities ? (
+              <Form.Item name="user_kind" style={{ marginBottom: 8 }}>
+                <Radio.Group onChange={(e) => handleUserKindChange(e.target.value)}>
+                  <Radio value="normal">{t('system.user.form.normalUser')}</Radio>
+                  <Radio value="superuser">{t('system.user.form.superuser')}</Radio>
+                  <Radio value="auditor">{t('system.user.form.auditor')}</Radio>
+                </Radio.Group>
+              </Form.Item>
+            ) : null}
             {userKind === 'normal' ? (
               visible ? (
                 <RoleTransfer

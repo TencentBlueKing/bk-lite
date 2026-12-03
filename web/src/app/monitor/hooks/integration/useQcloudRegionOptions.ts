@@ -313,6 +313,41 @@ function seedSelectedRegionOptions(
   });
 }
 
+/** 点击刷新时现读表单。接入页会把首次渲染的回调冻住，不能用当时的 useWatch 闭包。 */
+function readLiveCloudRegionFields(form: FormInstance) {
+  return {
+    username: form.getFieldValue('username'),
+    password: form.getFieldValue('ENV_PASSWORD'),
+    credentialSource: form.getFieldValue('credential_source'),
+    vaultCredentialId: form.getFieldValue('vault_credential_id'),
+  };
+}
+
+function liveVaultCredentialId(
+  credentialSource: CloudRegionCredentialSource,
+  formCredentialSource: unknown,
+  formVaultCredentialId: unknown
+) {
+  if (credentialSource === 'stored' || formCredentialSource !== 'vault') {
+    return undefined;
+  }
+  return formVaultCredentialId;
+}
+
+function livePreferFormCredentials(
+  credentialSource: CloudRegionCredentialSource,
+  password: unknown,
+  initialPassword: string | null
+) {
+  return (
+    credentialSource === 'form' ||
+    (!looksLikeStoredCloudSecret(password) &&
+      isUsableSecret(password) &&
+      initialPassword !== null &&
+      secretText(password) !== initialPassword)
+  );
+}
+
 /**
  * 云监控接入：密钥齐全后按账号动态拉取可用地域。
  * 腾讯云可多选；阿里云一配置一地域，只保留单选。
@@ -349,9 +384,6 @@ export function useCloudRegionOptions(options: {
   const regionValue = Form.useWatch('region', form);
   const formCredentialSource = Form.useWatch('credential_source', form);
   const formVaultCredentialId = Form.useWatch('vault_credential_id', form);
-  const vaultCredentialId = credentialSource === 'stored' || formCredentialSource !== 'vault'
-    ? undefined
-    : formVaultCredentialId;
 
   useEffect(() => {
     if (!enabled) {
@@ -363,25 +395,31 @@ export function useCloudRegionOptions(options: {
     }
   }, [enabled, password]);
 
-  const preferFormCredentials =
-    credentialSource === 'form' ||
-    (!looksLikeStoredCloudSecret(password) &&
-      isUsableSecret(password) &&
-      initialPasswordRef.current !== null &&
-      password.trim() !== initialPasswordRef.current);
+  const buildLiveRequest = useCallback(() => {
+    const live = readLiveCloudRegionFields(form);
+    return buildCloudRegionRequest({
+      credentialSource,
+      collectConfigId,
+      username: live.username,
+      password: live.password,
+      cloudRegionId,
+      preferFormCredentials: livePreferFormCredentials(
+        credentialSource,
+        live.password,
+        initialPasswordRef.current
+      ),
+      vaultCredentialId: liveVaultCredentialId(
+        credentialSource,
+        live.credentialSource,
+        live.vaultCredentialId
+      ),
+    });
+  }, [cloudRegionId, collectConfigId, credentialSource, form]);
 
   const fetchRegions = useCallback(
     async (opts?: { silent?: boolean }) => {
       if (!enabled) return;
-      const request = buildCloudRegionRequest({
-        credentialSource,
-        collectConfigId,
-        username,
-        password,
-        cloudRegionId,
-        preferFormCredentials,
-        vaultCredentialId,
-      });
+      const request = buildLiveRequest();
       if (!request) {
         seedSelectedRegionOptions(form, setRegionOptions);
         if (!opts?.silent) {
@@ -461,8 +499,7 @@ export function useCloudRegionOptions(options: {
       }
     },
     [
-      cloudRegionId,
-      collectConfigId,
+      buildLiveRequest,
       copy.empty,
       copy.fetchFailed,
       copy.fetched,
@@ -474,14 +511,17 @@ export function useCloudRegionOptions(options: {
       listAliyunRegions,
       listQcloudRegions,
       multiple,
-      password,
-      preferFormCredentials,
       provider,
       t,
-      username,
-      vaultCredentialId,
     ]
   );
+
+  // 身份保持稳定，内部永远调用最新的 fetchRegions。缓存住的刷新按钮因此也不会误报未填密钥。
+  const fetchRegionsRef = useRef(fetchRegions);
+  fetchRegionsRef.current = fetchRegions;
+  const refreshRegions = useCallback(() => {
+    return fetchRegionsRef.current({ silent: false });
+  }, []);
 
   useEffect(() => {
     if (!enabled) {
@@ -489,15 +529,7 @@ export function useCloudRegionOptions(options: {
       lastAutoKey.current = '';
       return;
     }
-    const request = buildCloudRegionRequest({
-      credentialSource,
-      collectConfigId,
-      username,
-      password,
-      cloudRegionId,
-      preferFormCredentials,
-      vaultCredentialId,
-    });
+    const request = buildLiveRequest();
     if (!request) {
       seedSelectedRegionOptions(form, setRegionOptions);
       return;
@@ -520,17 +552,18 @@ export function useCloudRegionOptions(options: {
     lastAutoKey.current = autoKey;
     void fetchRegions({ silent: true });
   }, [
+    buildLiveRequest,
     cloudRegionId,
     collectConfigId,
     credentialSource,
     enabled,
     fetchRegions,
     form,
+    formCredentialSource,
+    formVaultCredentialId,
     password,
-    preferFormCredentials,
     provider,
     username,
-    vaultCredentialId,
   ]);
 
   useEffect(() => {
@@ -541,7 +574,7 @@ export function useCloudRegionOptions(options: {
   return {
     regionOptions,
     loadingRegions,
-    refreshRegions: () => fetchRegions({ silent: false }),
+    refreshRegions,
     multiple,
   };
 }
