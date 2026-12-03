@@ -252,9 +252,13 @@ class FileDistributionSerializer(serializers.Serializer):
     """
 
     name = serializers.CharField(max_length=256, help_text="作业名称")
-    file_source = serializers.ChoiceField(choices=["upload", "target"], required=False, default="upload", help_text="文件来源: upload=本地上传, target=已有目标上的文件")
+    file_source = serializers.ChoiceField(
+        choices=["upload", "target"], required=False, default="upload", help_text="文件来源: upload=本地上传, target=已有目标上的文件"
+    )
     file_ids = serializers.ListField(child=serializers.IntegerField(), required=False, default=list, help_text="已上传文件ID列表。本地上传时必填")
     source_target_id = serializers.IntegerField(required=False, help_text="源目标 ID。来源为已有目标时必填")
+    source_target_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False, allow_empty=False)
+    group_by_source = serializers.BooleanField(required=False)
     source_file_path = serializers.CharField(required=False, allow_blank=True, max_length=512, help_text="源文件绝对路径。来源为已有目标时必填")
     target_source = serializers.ChoiceField(choices=["node_mgmt", "manual", "sync"], help_text="目标来源: node_mgmt=节点管理, manual=手动添加, sync=同步")
     target_list = serializers.ListField(
@@ -272,32 +276,16 @@ class FileDistributionSerializer(serializers.Serializer):
         attrs["file_source"] = file_source
         if file_source == "target":
             if attrs.get("file_ids"):
-                raise serializers.ValidationError(
-                    {"file_ids": serializer_message(self, "error.source_and_upload_exclusive", "源目标和本地上传只能选一种")}
-                )
-            if not attrs.get("source_target_id"):
-                raise serializers.ValidationError(
-                    {"source_target_id": serializer_message(self, "error.source_target_required", "请选择一台已有目标作为源")}
-                )
+                raise serializers.ValidationError({"file_ids": serializer_message(self, "error.source_and_upload_exclusive", "源目标和本地上传只能选一种")})
+            ids = attrs.get("source_target_ids", [attrs["source_target_id"]] if attrs.get("source_target_id") else [])
+            if not ids:
+                raise serializers.ValidationError({"source_target_id": serializer_message(self, "error.source_target_required", "请选择一台已有目标作为源")})
             source_path = str(attrs.get("source_file_path") or "").strip()
             if not source_path:
-                raise serializers.ValidationError(
-                    {"source_file_path": serializer_message(self, "error.source_file_path_required", "请填写源文件路径")}
-                )
+                raise serializers.ValidationError({"source_file_path": serializer_message(self, "error.source_file_path_required", "请填写源文件路径")})
             attrs["source_file_path"] = source_path
-            source_id = int(attrs["source_target_id"])
-            for item in attrs.get("target_list") or []:
-                raw_id = item.get("target_id") if isinstance(item, dict) else None
-                if raw_id not in (None, "") and int(raw_id) == source_id:
-                    raise serializers.ValidationError(
-                        {
-                            "source_target_id": serializer_message(
-                                self,
-                                "error.source_target_also_destination",
-                                "源目标不能同时作为接收目标，请先从接收目标中移除",
-                            )
-                        }
-                    )
+            attrs["source_target_ids"] = list(dict.fromkeys(ids))
+            attrs.setdefault("group_by_source", len(attrs["source_target_ids"]) > 1)
             return attrs
         if not attrs.get("file_ids"):
             raise serializers.ValidationError({"file_ids": serializer_message(self, "error.upload_files_required", "请先上传文件")})
