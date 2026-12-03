@@ -29,9 +29,9 @@
       "recovery": "Recovery",
       "notification": "Notification",
       "nodataRecover": "minutes, the 'No Data Alert' will automatically recover.",
-      "executionTime": "Last completed scan",
+      "executionTime": "Last finished",
       "lastScan": "Latest scan",
-      "scanCounts": "Covered {covered} · Hit {hit} · New alerts {alerts}",
+      "scanCounts": "Instances {covered} · Data {hit} · New alerts {alerts}",
       "scanConclusion": "Result",
       "scanStageLabel": "Stage",
       "scanReasonLabel": "Reason",
@@ -39,12 +39,12 @@
       "scanNextStepLabel": "Next step",
       "scanInstancesTotal": "{total} covered instances (up to 50 listed)",
       "scanResult": {
-        "ok": "Scanned",
-        "below_threshold": "Below threshold",
-        "zero_hit": "Zero hits",
+        "ok": "Triggered",
+        "below_threshold": "Not triggered",
+        "zero_hit": "No data",
         "no_instance": "No instances",
         "failed": "Failed",
-        "locked": "Skipped (locked)"
+        "locked": "Skipped"
       },
       "scanStage": {
         "pre_check": "Pre-check",
@@ -57,16 +57,16 @@
         "query_timeout": "Query timed out",
         "timeout": "Timed out",
         "business_error": "Validation failed",
-        "locked": "Previous scan still running",
-        "no_instance": "Policy covers no instances"
+        "locked": "Scan lock still held",
+        "no_instance": "No instances covered"
       },
       "scanNextStep": {
-        "ok": "Alert events were produced; check the alert list",
-        "below_threshold": "Data is present but below threshold; no action needed",
-        "zero_hit": "No covered instance has data; open an instance below to check the data step",
-        "no_instance": "Check the policy instance scope or policy group members",
-        "failed": "Follow the stage and reason; for query timeouts check time-series DB load or narrow the policy query",
-        "locked": "The previous scan is still running; check this policy's query time and whether Celery workers are stuck"
+        "ok": "This round triggered an alert event; check the alert list",
+        "below_threshold": "Data is present, and this round triggered no alert",
+        "zero_hit": "Instances have no data; open one below to check data",
+        "no_instance": "Check the instance scope or policy group members",
+        "failed": "Follow the stage and reason",
+        "locked": "This round did not scan; the lock is still held"
       },
       "lockedRounds": "Skipped {rounds} rounds in a row",
       "scanProblemsOnly": "Problems only",
@@ -621,7 +621,19 @@
       "chainBlocker": "Blocker",
       "chainNormal": "Normal",
       "chainLost": "Lost",
-      "chainProblemsOnly": "Problems only",
+      "chainProblemsOnly": "Only blockers",
+      "chainBlockerAll": "All",
+      "chainBlockerLabel": {
+        "nodeRemoved": "Node removed",
+        "configMissing": "Config missing",
+        "nodeLost": "Node lost",
+        "collectorAbnormal": "Collector abnormal",
+        "partialReport": "Partial report",
+        "noData": "No data",
+        "notInGroup": "Not in group",
+        "joinFailed": "Join failed",
+        "ok": "Collecting normally"
+      },
       "chainDiagnose": "Check",
       "chainIntro": "Access and collector are shown first. Data, scan, and notification are checked after you run a check.",
       "chainCachedAt": "Data check cached at",

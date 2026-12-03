@@ -158,29 +158,49 @@ const Strategy: React.FC = () => {
       title: t('monitor.events.lastScan'),
       dataIndex: 'last_scan_result',
       key: 'last_scan_result',
-      render: (_, record) => (
-        <Button type="link" className="h-auto px-0" onClick={() => setScanPolicy(record)}>
-          <span className="block text-left">
-            <ScanResultBadge result={record.last_scan_result} t={t} />
-            {record.last_scan_result === 'locked' && record.last_scan_detail?.locked_rounds ? (
-              <span className="block text-[12px] text-[var(--color-text-3)]">
-                {t('monitor.events.lockedRounds', undefined, {
-                  rounds: Number(record.last_scan_detail.locked_rounds)
-                })}
-              </span>
-            ) : null}
-            <span className="mt-0.5 block text-[12px] text-[var(--color-text-3)]">
-              {record.last_scan_at ? convertToLocalizedTime(record.last_scan_at) : '--'}
-              {' · '}
-              {t('monitor.events.scanCounts', undefined, {
-                covered: String(record.last_scan_detail?.covered ?? '--'),
-                hit: String(record.last_scan_detail?.hit ?? '--'),
-                alerts: String(record.last_scan_detail?.new_alerts ?? '--')
-              })}
+      width: 220,
+      onCell: () => ({
+        style: { maxWidth: 220, overflow: 'hidden', whiteSpace: 'normal' }
+      }),
+      render: (_, record) => {
+        const detail = record.last_scan_detail;
+        const hasCounts = Boolean(
+          detail &&
+            (detail.covered != null || detail.hit != null || detail.new_alerts != null)
+        );
+        return (
+          <Button
+            type="link"
+            className="!h-auto !w-full !max-w-full !whitespace-normal !px-0 text-left"
+            onClick={() => setScanPolicy(record)}
+          >
+            <span className="block max-w-full whitespace-normal text-left leading-5">
+              <ScanResultBadge result={record.last_scan_result} t={t} />
+              {record.last_scan_result === 'locked' && detail?.locked_rounds ? (
+                <span className="block text-[12px] text-[var(--color-text-3)]">
+                  {t('monitor.events.lockedRounds', undefined, {
+                    rounds: Number(detail.locked_rounds)
+                  })}
+                </span>
+              ) : null}
+              {record.last_scan_at || hasCounts ? (
+                <span className="mt-0.5 block whitespace-normal text-[12px] text-[var(--color-text-3)]">
+                  {record.last_scan_at ? convertToLocalizedTime(record.last_scan_at) : '--'}
+                  {hasCounts ? (
+                    <span className="block">
+                      {t('monitor.events.scanCounts', undefined, {
+                        covered: String(detail?.covered ?? '--'),
+                        hit: String(detail?.hit ?? '--'),
+                        alerts: String(detail?.new_alerts ?? '--')
+                      })}
+                    </span>
+                  ) : null}
+                </span>
+              ) : null}
             </span>
-          </span>
-        </Button>
-      )
+          </Button>
+        );
+      }
     },
     {
       title: t('monitor.events.effective'),

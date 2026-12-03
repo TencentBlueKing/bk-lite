@@ -367,6 +367,7 @@ const useIntegrationApi = () => {
           unassigned?: boolean;
           need_update?: boolean;
           monitor_plugin_id?: React.Key;
+          chain_problem?: 1 | boolean;
         } = {},
         config?: AxiosRequestConfig
       ) => {

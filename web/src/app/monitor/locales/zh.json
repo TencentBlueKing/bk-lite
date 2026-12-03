@@ -29,10 +29,10 @@
       "recovery": "自动恢复",
       "notification": "通知",
       "nodataRecover": "分钟内恢复上报时，“无数据告警” 将自动恢复。",
-      "executionTime": "上次扫成至",
+      "executionTime": "上次完成",
       "lastScan": "最近扫描",
       "lockedRounds": "已连续跳过 {rounds} 轮",
-      "scanCounts": "覆盖 {covered} · 命中 {hit} · 新告警 {alerts}",
+      "scanCounts": "实例 {covered} · 数据 {hit} · 新告警 {alerts}",
       "scanConclusion": "结论",
       "scanStageLabel": "阶段",
       "scanReasonLabel": "原因",
@@ -40,12 +40,12 @@
       "scanNextStepLabel": "下一步",
       "scanInstancesTotal": "覆盖实例共 {total} 个（最多列出 50 个）",
       "scanResult": {
-        "ok": "扫成",
-        "below_threshold": "已判定未过线",
-        "zero_hit": "命中 0",
-        "no_instance": "无覆盖实例",
+        "ok": "已触发",
+        "below_threshold": "未触发",
+        "zero_hit": "无数据",
+        "no_instance": "无实例",
         "failed": "失败",
-        "locked": "被锁跳过"
+        "locked": "被跳过"
       },
       "scanStage": {
         "pre_check": "预检查",
@@ -58,16 +58,16 @@
         "query_timeout": "查询超时",
         "timeout": "超时",
         "business_error": "业务校验失败",
-        "locked": "上一轮扫描还没结束",
-        "no_instance": "策略没有覆盖任何实例"
+        "locked": "扫描锁还被占着",
+        "no_instance": "没有覆盖实例"
       },
       "scanNextStep": {
-        "ok": "已产生告警事件，到告警列表查看",
-        "below_threshold": "有数据但没有过阈值，无需处理",
-        "zero_hit": "覆盖的实例都没有数据，点下方实例查看数据这一步",
-        "no_instance": "检查策略的实例范围或策略组成员",
-        "failed": "按阶段和原因排查；查询超时先检查时序库负载或缩小策略查询范围",
-        "locked": "上一轮扫描仍在执行，检查该策略查询耗时和 Celery worker 是否卡住"
+        "ok": "这轮触发了告警事件，去告警列表看",
+        "below_threshold": "有数据，这轮没有触发告警",
+        "zero_hit": "实例没有数据，点下方实例看数据",
+        "no_instance": "检查实例范围或策略组成员",
+        "failed": "按阶段和原因排查",
+        "locked": "这轮没有扫描，锁还被占着"
       },
       "scanProblemsOnly": "只看异常",
       "noticeSetting": "通知设置",
@@ -621,7 +621,19 @@
       "chainBlocker": "卡点",
       "chainNormal": "正常",
       "chainLost": "失联",
-      "chainProblemsOnly": "只看有问题",
+      "chainProblemsOnly": "仅卡点",
+      "chainBlockerAll": "全部",
+      "chainBlockerLabel": {
+        "nodeRemoved": "节点已删除",
+        "configMissing": "配置缺失",
+        "nodeLost": "节点失联",
+        "collectorAbnormal": "采集器异常",
+        "partialReport": "部分无上报",
+        "noData": "无数据",
+        "notInGroup": "未入组",
+        "joinFailed": "加入失败",
+        "ok": "采集正常"
+      },
       "chainDiagnose": "排查",
       "chainIntro": "先看接入和采集器。点排查后才会核对数据、扫描和通知。",
       "chainCachedAt": "数据核对缓存于",

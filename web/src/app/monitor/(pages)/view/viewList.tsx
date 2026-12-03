@@ -1,6 +1,6 @@
 'use client';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
-import { Alert, Button, Checkbox, Dropdown, Form, Input, Modal, Select, message } from 'antd';
+import { Alert, Button, Dropdown, Form, Input, Modal, Select, message } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
 import CatalogScopeSegmented from '@/components/catalog-scope-segmented';
 import useApiClient from '@/utils/request';
@@ -46,9 +46,7 @@ import {
   resolveViewColumns
 } from './viewColumnPreference';
 import {
-  CHAIN_COLUMN_KEYS,
   INSTANCE_VIEW_ACTION_KEY,
-  buildChainStatusColumns,
   buildInstanceViewColumns,
   buildReportTimeColumn,
   displayFieldKey,
@@ -74,7 +72,6 @@ const ViewList: React.FC<ViewListProps> = ({
   const {
     getInstanceSearch,
     getInstanceDisplayMetrics,
-    getInstanceChainStatus,
     getInstanceQueryParams,
     getViewColumnPreference,
     saveViewColumnPreference
@@ -109,8 +106,6 @@ const ViewList: React.FC<ViewListProps> = ({
   } | null>(null);
   const [searchText, setSearchText] = useState<string>('');
   const [unassignedOnly, setUnassignedOnly] = useState(false);
-  const [chainProblem, setChainProblem] = useState(false);
-  const chainProblemRef = useRef(false);
   const openedChainRef = useRef('');
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
@@ -191,9 +186,6 @@ const ViewList: React.FC<ViewListProps> = ({
   useEffect(() => {
     unassignedOnlyRef.current = unassignedOnly;
   }, [unassignedOnly]);
-  useEffect(() => {
-    chainProblemRef.current = chainProblem;
-  }, [chainProblem]);
 
   useEffect(() => {
     setSelectedInstanceIds([]);
@@ -345,25 +337,13 @@ const ViewList: React.FC<ViewListProps> = ({
   }, [isProcess, showTab, isPod, isNode, showMultipleConditions]);
 
   const resolvedColumns = useMemo(() => {
-    const resolved = resolveViewColumns(
+    return resolveViewColumns(
       tableColumn,
       columnPreference,
       ['action'],
       fixedColumnPreference,
       DEFAULT_VIEW_FIXED_FIELD_KEYS
     );
-    const chainColumns = tableColumn.filter((column) =>
-      CHAIN_COLUMN_KEYS.includes(String(column.key))
-    );
-    const withoutChain = resolved.columns.filter(
-      (column) => !CHAIN_COLUMN_KEYS.includes(String(column.key))
-    );
-    const actionColumns = withoutChain.filter((column) => column.key === 'action');
-    const leadingColumns = withoutChain.filter((column) => column.key !== 'action');
-    return {
-      ...resolved,
-      columns: [...leadingColumns, ...chainColumns, ...actionColumns]
-    };
   }, [tableColumn, columnPreference, fixedColumnPreference]);
 
   // 动态处理进度条列宽度；列头过滤的 filteredValue 与状态同步（服务端过滤）。
@@ -593,7 +573,7 @@ const ViewList: React.FC<ViewListProps> = ({
     if (objectId && objects?.length && !isLoading) {
       onRefresh();
     }
-  }, [colony, node, columnFilters, unassignedOnly, chainProblem]);
+  }, [colony, node, columnFilters, unassignedOnly]);
 
   // 组件卸载时取消未完成的请求
   useEffect(() => {
@@ -631,8 +611,7 @@ const ViewList: React.FC<ViewListProps> = ({
       add_metrics: false,
       name: searchTextRef.current,
       vm_params,
-      ...(unassignedOnlyRef.current ? { unassigned: true } : {}),
-      ...(chainProblemRef.current ? { chain_problem: 1 } : {})
+      ...(unassignedOnlyRef.current ? { unassigned: true } : {})
     };
     if (tableSortRef.current) {
       return {
@@ -764,10 +743,6 @@ const ViewList: React.FC<ViewListProps> = ({
             ipFilterOptions: nextIpOptions,
             fieldFilterOptions: nextFieldOptions,
             includeDimensionTooltip: true
-          }),
-          ...buildChainStatusColumns({
-            t,
-            onOpen: (row) => openViewModal(row, String(row.blocker?.hop || 'data'))
           }),
           ...(actionColumn ? [actionColumn] : [])
         ]);
@@ -921,17 +896,6 @@ const ViewList: React.FC<ViewListProps> = ({
           total: data.count || 0
         }));
         setTableLoading(false);
-        const chainRowsPromise: Promise<TableDataItem[]> = getInstanceChainStatus(
-          objectId,
-          {
-            instance_ids: results
-              .map((item: TableDataItem) => String(item.instance_id || ''))
-              .filter(Boolean)
-          },
-          { signal: abortController.signal }
-        )
-          .then((payload: { results?: TableDataItem[] }) => payload?.results || [])
-          .catch(() => []);
         const filled = await fillInstanceListDisplayMetrics({
           rows: results,
           signal: abortController.signal,
@@ -956,18 +920,6 @@ const ViewList: React.FC<ViewListProps> = ({
           !abortController.signal.aborted;
         if (stillCurrent()) {
           setTableData(filled);
-        }
-        const chainRows = await chainRowsPromise;
-        if (chainRows.length && stillCurrent()) {
-          const byId = new Map<string, TableDataItem>(
-            chainRows.map((item: TableDataItem) => [String(item.instance_id || ''), item])
-          );
-          setTableData(
-            filled.map((row) => {
-              const extra = byId.get(String(row.instance_id || ''));
-              return extra ? { ...row, ...extra, instance_id: row.instance_id } : row;
-            })
-          );
         }
       }
     } finally {
@@ -1179,16 +1131,6 @@ const ViewList: React.FC<ViewListProps> = ({
           />
         </div>
         <div className="flex items-center gap-2">
-          <Checkbox
-            checked={chainProblem}
-            onChange={(event) => {
-              chainProblemRef.current = event.target.checked;
-              setChainProblem(event.target.checked);
-              setPagination((prev) => ({ ...prev, current: 1 }));
-            }}
-          >
-            {t('monitor.views.chainProblemsOnly')}
-          </Checkbox>
           <CatalogScopeSegmented
             unassignedOnly={unassignedOnly}
             onChange={(checked) => {

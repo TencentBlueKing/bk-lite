@@ -16,6 +16,7 @@ from apps.monitor.models.plugin import MonitorPlugin
 from apps.monitor.services.chain_status import CHAIN_PROBLEM_TOO_MANY, decide_blocker, load_chain_statuses
 from apps.monitor.services.generic_query import GenericQueryError
 from apps.monitor.services.generic_query_limits import INSTANCE_LIST_MAX
+from apps.monitor.services.monitor_instance import InstanceSearch
 from apps.monitor.services.monitor_object import MonitorObjectService
 from apps.monitor.views import monitor_instance as monitor_instance_view
 from apps.node_mgmt.models.sidecar import ChildConfig, Collector, CollectorConfiguration, Node, NodeCollectorConfiguration
@@ -270,6 +271,80 @@ def test_chain_problem_rejects_an_unbounded_scope_and_honors_the_name_filter(mon
         chain_problem=True,
     )
     assert [item["instance_id"] for item in listed["results"]] == [wanted.id]
+
+
+def test_primary_object_chain_problem_counts_after_name_and_upgrade_filters(monkeypatch):
+    monitor_object = _object()
+    MonitorInstance.objects.bulk_create(
+        [MonitorInstance(id=f"('bulk-{index}',)", name=f"bulk-{index}", monitor_object=monitor_object) for index in range(INSTANCE_LIST_MAX + 1)]
+    )
+    problem = _instance(monitor_object, "alpha-problem")
+    healthy = _instance(monitor_object, "alpha-healthy")
+    plugin = MonitorPlugin.objects.create(
+        name="chain-stale-pack",
+        collector="Telegraf",
+        collect_type="cpu",
+        pack_content_sha256="new-sha",
+    )
+    CollectConfig.objects.create(
+        id="collect-alpha-problem",
+        monitor_instance=problem,
+        monitor_plugin=plugin,
+        collector="Telegraf",
+        collect_type="cpu",
+        config_type="toml",
+        file_type="toml",
+        applied_content_sha256="old-sha",
+    )
+    loaded = []
+
+    def fake_load(instances, **kwargs):
+        loaded.append({instance.id for instance in instances})
+        rows = {}
+        for instance in instances:
+            healthy_row = str(instance.name).endswith("-healthy")
+            rows[instance.id] = {
+                "instance_id": instance.id,
+                "report_status": "normal" if healthy_row else "lost",
+                "collect_status": "normal",
+                "last_sample_at": None,
+                "lost_plugins": [],
+                "blocker": {"code": "ok", "hop": "ok", "label": "采集正常"} if healthy_row else {"code": "no_data", "hop": "data", "label": "无本实例数据"},
+            }
+        return rows
+
+    monkeypatch.setattr("apps.monitor.services.chain_status.load_chain_statuses", fake_load)
+
+    def search(extra, qs=None):
+        return InstanceSearch(
+            monitor_object,
+            {"page": 1, "page_size": 10, "chain_problem": 1, **extra},
+            qs=MonitorInstance.objects.all() if qs is None else qs,
+        ).get_objs_v2()
+
+    with pytest.raises(ValidationAppException) as raised:
+        search({})
+    assert str(raised.value) == CHAIN_PROBLEM_TOO_MANY
+    assert loaded == []
+
+    with pytest.raises(ValidationAppException) as still_wide:
+        search({"name": "bulk-"})
+    assert str(still_wide.value) == CHAIN_PROBLEM_TOO_MANY
+    assert loaded == []
+
+    listed = search({"name": "alpha"})
+    assert loaded == [{problem.id, healthy.id}]
+    assert listed["count"] == 1
+    assert [item["instance_id"] for item in listed["results"]] == [problem.id]
+
+    upgraded = search({"need_update": True})
+    assert loaded[-1] == {problem.id}
+    assert [item["instance_id"] for item in upgraded["results"]] == [problem.id]
+
+    scoped = search({}, qs=MonitorInstance.objects.filter(id=healthy.id))
+    assert loaded[-1] == {healthy.id}
+    assert scoped["count"] == 0
+    assert scoped["results"] == []
 
 
 def test_chain_status_drops_instances_outside_the_team_and_instance_grant(monkeypatch):
