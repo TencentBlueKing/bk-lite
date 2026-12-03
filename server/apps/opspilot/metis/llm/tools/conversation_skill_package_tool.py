@@ -34,7 +34,7 @@ def build_prepare_conversation_skill_package_tool():
         triggers: list[str],
         skill_markdown: str,
         config: RunnableConfig = None,
-    ) -> str:
+    ) -> tuple[str, dict | None]:
         configurable = {}
         if isinstance(config, dict):
             configurable = dict(config.get("configurable") or {})
@@ -48,18 +48,19 @@ def build_prepare_conversation_skill_package_tool():
             config=config if isinstance(config, dict) else {"configurable": configurable},
         )
         if not prepared.get("ok"):
-            return str(prepared.get("text") or "")
-        visible, _tool_message = publish_conversation_skill_package_choice(
+            return str(prepared.get("text") or ""), None
+        visible, tool_message = publish_conversation_skill_package_choice(
             prepared,
             graph_request=graph_request,
             config=config if isinstance(config, dict) else {"configurable": configurable},
             messages=[],
             tool_call_id="",
         )
-        return visible
+        return visible, tool_message.artifact
 
     return StructuredTool.from_function(
         coroutine=_prepare,
+        response_format="content_and_artifact",
         name=PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL,
         description=_TOOL_DESCRIPTION,
         args_schema=ConversationSkillPackageDraft,

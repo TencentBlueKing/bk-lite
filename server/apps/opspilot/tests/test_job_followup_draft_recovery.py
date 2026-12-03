@@ -1,0 +1,791 @@
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+from langchain.agents.middleware import ModelResponse
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.runnables.config import var_child_runnable_config
+from pydantic import ValidationError
+
+from apps.opspilot.metis.llm.middleware.job_confirmation import JOB_TOOL, ToolCallReplayMiddleware
+from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_custom
+from apps.opspilot.tests.test_job_followup_semantics import probe_receipt
+
+
+def scoped_probe_receipt(task_id, output):
+    receipt = probe_receipt(task_id, output)
+    payload = json.loads(receipt.content)
+    payload["targets"][0].update({"name": "节点甲", "ip": "192.0.2.19"})
+    receipt.content = json.dumps(payload)
+    return receipt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("script", "output"),
+    [
+        ("command -v componentctl\npgrep -c widget", "/usr/bin/componentctl\n1"),
+        ("printf '%s\\n' 'widget RUNNING generation=4'", "widget RUNNING generation=4"),
+        ("componentctl status widget || printf '%s\\n' 'widget RUNNING generation=4'", "widget RUNNING generation=4"),
+    ],
+)
+async def test_unproven_initial_receipt_only_allows_a_read_only_probe(script, output):
+    scope = {"target_source": "manual", "target_ids": "19"}
+    initial = {**scope, "script_type": "shell", "script_content": script, "prepare_followup": True}
+    middleware = ToolCallReplayMiddleware(JOB_TOOL, initial, user_requests=["重启 widget 并核验运行状态"])
+    middleware._remember_job_receipt(scoped_probe_receipt(31, output))
+    calls = []
+    probe = "componentctl status widget"
+
+    class Model:
+        def with_structured_output(self, schema, **kwargs):
+            async def ainvoke(messages, config):
+                calls.append(schema.__name__)
+                if schema.__name__ == "JobProbeReview":
+                    return schema(read_only=True, obtains_missing_fact=True, necessary_before_draft=False, reason="取得原生状态")
+                definitions = schema.model_json_schema()["$defs"]
+                assert set(definitions["JobEvidenceDraft"]["properties"]) == {"script_content", "name"}
+                assert "JobScriptRevision" not in definitions and "JobReadOnlyProposal" not in definitions
+                return schema(proposal={"script_content": probe})
+
+            return SimpleNamespace(ainvoke=ainvoke)
+
+    async def handler(_):
+        pytest.fail("只有受限结构化补查草稿可以续接")
+
+    request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
+    result = (await middleware._choose_followup(request, handler, job_mgmt_run_custom)).result[-1]
+    assert calls == ["JobFollowupDecision", "JobProbeReview"]
+    assert result.tool_calls[0]["args"] == {**initial, "script_content": probe}
+    assert middleware.task.attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_supplement_repair_omits_unproven_config_before_requesting_confirmation():
+    scope = {"target_source": "manual", "target_ids": "19"}
+    initial = {**scope, "script_type": "shell", "script_content": "ps -o pid,ppid,comm -C widget", "prepare_followup": True}
+    middleware = ToolCallReplayMiddleware(
+        JOB_TOOL,
+        initial,
+        user_requests=["重启 widget 并核验运行状态"],
+        followup_state={
+            "scope": scope,
+            "attempts": 3,
+            "supplements": 1,
+        },
+    )
+    middleware._remember_job_receipt(scoped_probe_receipt(31, "218 21 widget\n21 1 component-manager"))
+    guessed = "componentctl -c /etc/unobserved.conf status widget"
+    safe = "componentctl status widget"
+    drafted, reviewed = [], []
+
+    class Model:
+        def with_structured_output(self, schema, **kwargs):
+            async def ainvoke(messages, config):
+                if schema.__name__ == "JobProbeReview":
+                    reviewed.append(json.loads(messages[1].content)["candidate"]["script_content"])
+                    return schema(read_only=True, obtains_missing_fact=True, necessary_before_draft=True, reason="读取真实状态")
+                assert "JobEvidenceDraft" in schema.model_json_schema()["$defs"]
+                if drafted:
+                    review = json.loads(messages[-2].content)
+                    assert review["unexecuted_draft"]["script_content"] == guessed
+                    assert "配置" in review["review_feedback"]
+                drafted.append(safe if drafted else guessed)
+                return schema(proposal={"script_content": drafted[-1]})
+
+            return SimpleNamespace(ainvoke=ainvoke)
+
+    async def handler(_):
+        pytest.fail("补查修订只允许受限结构化生成")
+
+    request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
+    result = (await middleware._choose_followup(request, handler, job_mgmt_run_custom)).result[-1]
+    assert drafted == [guessed, safe] and reviewed == [safe]
+    assert result.tool_calls[0]["args"] == {**initial, "script_content": safe}
+
+    async def issue_card(req):
+        assert req.tool_call["args"]["script_content"] == safe
+        return ToolMessage(name=JOB_TOOL, tool_call_id=req.tool_call["id"], content="待确认", artifact={"job_confirmation": {"id": "new-card"}})
+
+    card = await middleware.awrap_tool_call(SimpleNamespace(tool_call=result.tool_calls[0]), issue_card)
+    assert card.artifact["job_followup_state"]["supplements"] == 1
+    assert card.artifact["job_followup_state"]["supplement_retry_issued"] is True
+    assert card.artifact["job_followup_state"]["attempts"] == 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["verification_syntax", "missing_transition_and_verification", "out_of_scope_patch"])
+async def test_last_available_draft_repairs_only_the_failed_shell_sections(failure):
+    from apps.opspilot.tests.test_job_followup_semantics import verdict
+
+    scope = {"target_source": "manual", "target_ids": "19"}
+    original = {**scope, "script_type": "shell", "script_content": "componentctl status widget", "prepare_followup": True}
+    middleware = ToolCallReplayMiddleware(
+        JOB_TOOL,
+        original,
+        user_requests=["发布 widget，核验就绪和代次"],
+        followup_state={
+            "scope": scope,
+            "attempts": 4,
+            "supplements": 1,
+        },
+    )
+    middleware._remember_job_receipt(scoped_probe_receipt(31, "widget RUNNING generation=4"))
+    base = {"script_type": "shell", "prepare_followup": False, "script_content": "componentctl publish widget", "timeout": 45}
+    bad_shell = "if componentctl ready widget; then\n  printf '%s\\n' ready"
+    verification = "componentctl ready widget"
+    transition = "componentctl generation widget"
+    if failure == "missing_transition_and_verification":
+        initial = {**base, "verification_script": "echo ready"}
+        patch = {"verification_script": verification, "transition_probe": transition}
+    else:
+        initial = {**base, "verification_script": bad_shell, "transition_probe": transition}
+        patch = {"verification_script": verification}
+    drafts, reviewed = [], []
+
+    class Model:
+        def with_structured_output(self, schema, **kwargs):
+            async def ainvoke(messages, config):
+                if schema.__name__ == "SupplementalProbeResult":
+                    return schema(target_1_evidence=1, target_1_object="widget")
+                if "proposal" in schema.model_fields:
+                    drafts.append(schema.model_json_schema()["$defs"])
+                    if len(drafts) == 1:
+                        return schema(proposal=initial)
+                    if "JobSectionRepair" not in drafts[-1]:
+                        # The old wide schema allows a new, broken verification section on its last attempt.
+                        return schema(proposal={**initial, "verification_script": bad_shell, "transition_probe": transition})
+                    assert set(drafts[-1]["JobSectionRepair"]["properties"]) == set(patch)
+                    if failure == "out_of_scope_patch":
+                        return schema(proposal={**patch, "target_ids": "20", "script_content": "componentctl publish other"})
+                    with pytest.raises(ValidationError):
+                        schema(proposal={**patch, "target_ids": "20", "script_content": "componentctl publish other"})
+                    return schema(proposal=patch)
+                candidate = json.loads(messages[-1].content)["candidate"]
+                reviewed.append(candidate)
+                return schema(
+                    **{**verdict(evidence=[1], verification_ok=candidate["verification_script"] == verification), "requires_transition": True}
+                )
+
+            return SimpleNamespace(ainvoke=ainvoke)
+
+    async def handler(_):
+        pytest.fail("此路径不应额外调用普通起草")
+
+    request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
+    result = (await middleware._choose_followup(request, handler, job_mgmt_run_custom)).result[-1]
+    assert len(drafts) == 2 and middleware.task.attempts == 6
+    if failure == "out_of_scope_patch":
+        assert not result.tool_calls and not reviewed
+        return
+    expected = {**scope, **initial, **patch}
+    assert reviewed[-1] == expected
+    assert result.tool_calls[0]["args"] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider_timeout", [False, True])
+async def test_followup_retries_actual_check_failures_and_reports_each_attempt(provider_timeout):
+    from apps.opspilot.metis.llm.chain.nested_stream import attach_owned_stream_context, bind_planned_step_index, make_owned_stream_context
+    from apps.opspilot.tests.test_job_followup_semantics import verdict
+
+    scope = {"target_source": "manual", "target_ids": "19"}
+    original = {**scope, "script_type": "shell", "script_content": "componentctl inspect widget", "prepare_followup": True}
+    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=["发布 widget 并检查是否就绪"])
+    middleware._remember_job_receipt(probe_receipt(31, "widget ready"))
+    valid = {
+        "script_type": "shell",
+        "script_content": "componentctl publish widget",
+        "verification_script": "componentctl ready widget",
+        "prepare_followup": False,
+    }
+    drafts = [{**valid, "verification_script": "if componentctl ready widget; then"}, {**valid, "verification_script": ""}]
+    draft_prompts, checked = [], []
+
+    class GatewayTimeout(RuntimeError):
+        status_code = 504
+
+    class Model:
+        def with_structured_output(self, schema, **kwargs):
+            async def ainvoke(messages, config):
+                if "proposal" in schema.model_fields:
+                    if provider_timeout:
+                        raise GatewayTimeout("private-provider-response")
+                    assert "verification_script" in str(messages[-1].content)
+                    return schema(proposal=valid)
+                checked.append(json.loads(messages[-1].content)["candidate"])
+                return schema(**verdict(evidence=[1]))
+
+            return SimpleNamespace(ainvoke=ainvoke)
+
+    async def handler(req):
+        draft_prompts.append(str(req.messages[-1].content))
+        candidate = drafts[len(draft_prompts) - 1]
+        return ModelResponse(result=[AIMessage(content="", tool_calls=[{"name": JOB_TOOL, "id": "draft", "args": candidate}])])
+
+    request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
+    queue = asyncio.Queue()
+    config = {"configurable": {}}
+    attach_owned_stream_context(config, make_owned_stream_context(queue))
+    token = var_child_runnable_config.set(config)
+    try:
+        with bind_planned_step_index(1, config):
+            result = (await middleware._choose_followup(request, handler, job_mgmt_run_custom)).result[-1]
+    finally:
+        var_child_runnable_config.reset(token)
+
+    failures = [item["data"] for item in (queue.get_nowait() for _ in range(queue.qsize())) if item.get("name") == "job_followup_check_failed"]
+    assert [item["attempt"] for item in failures] == ([1, 2, 3] if provider_timeout else [1, 2])
+    assert [item["task_id"] for item in failures] == [31] * len(failures)
+    assert failures[0]["stage"] == "validation" and "语法" in failures[0]["reason"]
+    assert failures[0]["reason"] in draft_prompts[1]
+    assert failures[1]["stage"] == "validation" and "verification_script" in failures[1]["reason"]
+    if provider_timeout:
+        assert not result.tool_calls and not checked
+        assert failures[2]["stage"] == "drafting" and "504" in failures[2]["reason"]
+        assert "504" in result.content and "private-provider-response" not in str(failures)
+    else:
+        assert checked == [{**scope, **valid}]
+        assert result.tool_calls[0]["args"] == {**scope, **valid}
+
+
+@pytest.mark.asyncio
+async def test_tool_preflight_requirement_drives_the_next_scoped_read_only_draft():
+    from apps.opspilot.metis.llm.chain.nested_stream import attach_owned_stream_context, make_owned_stream_context
+
+    scope = {"target_source": "manual", "target_ids": "19"}
+    original = {**scope, "script_type": "shell", "script_content": "componentctl inspect widget", "prepare_followup": True}
+    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=["发布 widget"])
+    middleware._remember_job_receipt(probe_receipt(31, "widget manager detected"))
+    middleware.task.attempts = 1
+    rejected = {**scope, "script_type": "shell", "script_content": "componentctl publish widget"}
+
+    async def reject_at_tool_boundary(req):
+        return ToolMessage(name=JOB_TOOL, content='{"error":"preflight_required"}', tool_call_id="rejected", artifact={"preflight_required": True})
+
+    class Model:
+        def with_structured_output(self, schema, **kwargs):
+            async def ainvoke(messages, config):
+                assert schema.__name__ == "JobProbeReview"
+                assert "作业工具要求先补查" in str(messages[-1].content)
+                return schema(read_only=True, obtains_missing_fact=True, necessary_before_draft=True, reason="组件归属")
+
+            return SimpleNamespace(ainvoke=ainvoke)
+
+    async def handler(req):
+        assert list(req.tools[0].tool_call_schema.model_fields) == ["script_content", "name"]
+        assert "作业工具要求先补查" in str(req.messages[-1].content)
+        return ModelResponse(
+            result=[
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "id": "probe",
+                            "name": JOB_TOOL,
+                            "args": {"script_content": "componentctl owner widget", "name": "核对 widget 托管归属"},
+                        }
+                    ],
+                )
+            ]
+        )
+
+    queue = asyncio.Queue()
+    config = attach_owned_stream_context({}, make_owned_stream_context(queue))
+    token = var_child_runnable_config.set(config)
+    try:
+        await middleware.awrap_tool_call(SimpleNamespace(tool_call={"id": "rejected", "name": JOB_TOOL, "args": rejected}), reject_at_tool_boundary)
+        request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
+        result = (await middleware._choose_followup(request, handler, job_mgmt_run_custom)).result[-1]
+    finally:
+        var_child_runnable_config.reset(token)
+
+    failure = queue.get_nowait()
+    assert failure["name"] == "job_followup_check_failed"
+    assert failure["data"]["task_id"] == 31 and failure["data"]["attempt"] == 1
+    assert failure["data"]["stage"] == "validation" and "作业工具要求先补查" in failure["data"]["reason"]
+    assert result.tool_calls[0]["args"] == {
+        **scope,
+        "script_type": "shell",
+        "script_content": "componentctl owner widget",
+        "prepare_followup": True,
+        "name": "核对 widget 托管归属",
+    }
+
+
+@pytest.mark.asyncio
+async def test_confirming_supplement_leaves_only_original_task_remaining_draft_attempts():
+    from apps.opspilot.metis.llm.chain.nested_stream import attach_owned_stream_context, make_owned_stream_context
+
+    scope = {"target_source": "manual", "target_ids": "19"}
+    original = {**scope, "script_type": "shell", "script_content": "componentctl status widget", "prepare_followup": True}
+    resumed = {"scope": scope, "attempts": 5, "supplements": 1}
+    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=["发布 widget"], followup_state=resumed)
+    middleware._remember_job_receipt(scoped_probe_receipt(31, "widget RUNNING generation=4"))
+    requests = []
+
+    class Model:
+        def with_structured_output(self, schema, **kwargs):
+            async def ainvoke(messages, config):
+                if schema.__name__ == "SupplementalProbeResult":
+                    return schema(target_1_evidence=1, target_1_object="widget")
+                requests.append(messages)
+                return schema(
+                    proposal={
+                        "script_type": "shell",
+                        "script_content": "componentctl publish widget",
+                        "prepare_followup": False,
+                        "verification_script": "if componentctl ready widget; then",
+                    }
+                )
+
+            return SimpleNamespace(ainvoke=ainvoke)
+
+    async def handler(_):
+        pytest.fail("补查后不应回到多工具起草")
+
+    queue = asyncio.Queue()
+    token = var_child_runnable_config.set(attach_owned_stream_context({}, make_owned_stream_context(queue)))
+    try:
+        request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
+        result = (await middleware._choose_followup(request, handler, job_mgmt_run_custom)).result[-1]
+    finally:
+        var_child_runnable_config.reset(token)
+
+    assert len(requests) == 1 and not result.tool_calls
+    failure = queue.get_nowait()
+    assert failure["name"] == "job_followup_check_failed" and failure["data"]["attempt"] == 6
+    assert "语法" in failure["data"]["reason"] and "语法" in result.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("repair_used", [False, True])
+async def test_failed_supplement_without_observations_repairs_the_probe_or_stops(repair_used):
+    scope = {"target_source": "manual", "target_ids": "19"}
+    original = {**scope, "script_type": "shell", "script_content": "componentctl inspect widget", "prepare_followup": True}
+    middleware = ToolCallReplayMiddleware(
+        JOB_TOOL,
+        original,
+        user_requests=["发布 widget"],
+        followup_state={
+            "scope": scope,
+            "attempts": 1,
+            "supplements": 1,
+            "supplement_retry_issued": repair_used,
+        },
+    )
+    receipt = scoped_probe_receipt(31, "target_pid=\nawk: line 1: syntax error at or near [\nkill: usage: kill pid")
+    receipt.artifact["execution_status"] = "failed"
+    payload = json.loads(receipt.content)
+    payload.update({"status": "失败", "execution_status": "failed"})
+    payload["targets"][0]["exit_code"] = 1
+    receipt.content = json.dumps(payload)
+    middleware._remember_job_receipt(receipt)
+    calls = []
+
+    class Model:
+        def with_structured_output(self, schema, **kwargs):
+            async def ainvoke(messages, config):
+                calls.append(schema.__name__)
+                if "proposal" in schema.model_fields:
+                    assert "awk: line 1: syntax error" in "".join(str(m.content) for m in messages)
+                    assert set(schema.model_json_schema()["$defs"]["JobEvidenceDraft"]["properties"]) == {"script_content", "name"}
+                    return schema(proposal={"script_content": "supervisorctl status widget"})
+                assert schema.__name__ == "JobProbeReview"
+                return schema(read_only=True, obtains_missing_fact=True, necessary_before_draft=True, reason="读取对象归属")
+
+            return SimpleNamespace(ainvoke=ainvoke)
+
+    async def handler(req):
+        pytest.fail("失败补查应从实际错误起草单段只读修订")
+
+    request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
+    result = (await middleware._choose_followup(request, handler, job_mgmt_run_custom)).result[-1]
+    if repair_used:
+        assert not calls and not result.tool_calls
+        assert "补查" in result.content and "awk: line 1: syntax error" in result.content
+        return
+    assert calls == ["JobFollowupDecision", "JobProbeReview"]
+    assert result.tool_calls[0]["args"] == {**original, "script_content": "supervisorctl status widget"}
+
+    async def issue_card(req):
+        return ToolMessage(name=JOB_TOOL, tool_call_id=req.tool_call["id"], content="待确认", artifact={"job_confirmation": {"id": "new-card"}})
+
+    card = await middleware.awrap_tool_call(SimpleNamespace(tool_call=result.tool_calls[0]), issue_card)
+    assert card.artifact["job_followup_state"]["supplements"] == 1
+    assert card.artifact["job_followup_state"]["supplement_retry_issued"] is True
+    assert card.artifact["job_followup_state"]["attempts"] == 2
+
+
+@pytest.mark.asyncio
+async def test_probe_result_cannot_reuse_another_targets_ownership_evidence():
+    scope = {"target_source": "manual", "target_ids": "19,20"}
+    original = {**scope, "script_type": "shell", "script_content": "componentctl status widget", "prepare_followup": True}
+    middleware = ToolCallReplayMiddleware(
+        JOB_TOOL,
+        original,
+        user_requests=["重启 widget"],
+        followup_state={
+            "scope": scope,
+            "attempts": 3,
+            "supplements": 1,
+            "supplement_retry_issued": True,
+        },
+    )
+    receipt = scoped_probe_receipt(31, "widget RUNNING instance=218")
+    payload = json.loads(receipt.content)
+    payload["targets"].append({"name": "节点乙", "ip": "192.0.2.20", "exit_code": 0, "stdout": "widget RUNNING instance=219"})
+    receipt.content = json.dumps(payload)
+    middleware._remember_job_receipt(receipt)
+    schemas = []
+
+    class Model:
+        def with_structured_output(self, schema, **kwargs):
+            async def ainvoke(messages, config):
+                schemas.append(schema.__name__)
+                assert schema.__name__ == "SupplementalProbeResult"
+                return schema(target_1_evidence=1, target_1_object="widget", target_2_evidence=2, target_2_object="widget")
+
+            return SimpleNamespace(ainvoke=ainvoke)
+
+    request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
+    result = (await middleware._choose_followup(request, None, job_mgmt_run_custom)).result[-1]
+    assert schemas == ["SupplementalProbeResult"] and not result.tool_calls
+    assert "审核引用的响应不能核对出指定对象" in result.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("repair_used", [False, True])
+async def test_successful_pid_only_supplement_repairs_the_probe_before_any_formal_draft(repair_used):
+    from apps.opspilot.metis.llm.chain.nested_stream import attach_owned_stream_context, bind_planned_step_index, make_owned_stream_context
+    from apps.opspilot.tests.test_job_followup_semantics import verdict
+
+    scope = {"target_source": "manual", "target_ids": "19"}
+    initial_probe = {**scope, "script_type": "shell", "script_content": "ps -e -o pid,ppid,comm", "prepare_followup": True}
+    original = {**initial_probe, "script_content": "pgrep -x widget"}
+    latest = "218\nlegacy status: widget not found"
+    observed_parent = "21 1 component-manager\n218 21 widget"
+    prior = ToolCallReplayMiddleware(JOB_TOOL, initial_probe)
+    prior._remember_job_receipt(scoped_probe_receipt(30, observed_parent))
+    middleware = ToolCallReplayMiddleware(
+        JOB_TOOL,
+        original,
+        user_requests=["重新启动 widget 并核对状态"],
+        followup_state={
+            **prior.task.model_dump(),
+            "attempts": 3,
+            "supplements": 1,
+            "supplement_retry_issued": repair_used,
+        },
+    )
+    middleware._remember_job_receipt(scoped_probe_receipt(31, latest))
+    reviewed = []
+    repair_script = "componentctl status widget"
+
+    class Model:
+        def with_structured_output(self, schema, **kwargs):
+            async def ainvoke(messages, config):
+                if "proposal" in schema.model_fields:
+                    is_probe = "JobEvidenceDraft" in schema.model_json_schema()["$defs"]
+                    reviewed.append("repair_draft" if is_probe else "formal_draft")
+                    if not is_probe:
+                        return schema(
+                            proposal={
+                                "script_type": "shell",
+                                "script_content": "componentctl restart widget",
+                                "prepare_followup": False,
+                                "verification_script": repair_script,
+                                "transition_probe": "componentctl instance widget",
+                            }
+                        )
+                    prompt = "\n".join(str(message.content) for message in messages)
+                    assert "218" in prompt and "component-manager" in prompt
+                    assert "pgrep -x widget" in prompt and "legacy status: widget not found" in prompt
+                    return schema(proposal={"script_content": repair_script})
+                if schema.__name__ == "JobProbeReview":
+                    reviewed.append("repair_review")
+                    return schema(read_only=True, obtains_missing_fact=True, necessary_before_draft=True, reason="读取对象归属")
+                if schema.__name__ == "ScopedJobFollowupReview":
+                    reviewed.append("formal_review")
+                    return schema(**verdict(method_ok=False, reason="只有 PID，legacy 没有找到对象。"))
+                pytest.fail("只有进程观测时无需模型判断执行接口是否可用")
+
+            return SimpleNamespace(ainvoke=ainvoke)
+
+    async def handler(req):
+        pytest.fail("补查回执应按结构化证据处理")
+
+    request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
+    queue = asyncio.Queue()
+    config = attach_owned_stream_context({}, make_owned_stream_context(queue))
+    token = var_child_runnable_config.set(config)
+    try:
+        with bind_planned_step_index(1, config):
+            result = (await middleware._choose_followup(request, handler, job_mgmt_run_custom)).result[-1]
+    finally:
+        var_child_runnable_config.reset(token)
+
+    failures = [event["data"] for event in (queue.get_nowait() for _ in range(queue.qsize())) if event["name"] == "job_followup_check_failed"]
+    assert [(failure["task_id"], failure["attempt"], failure["stage"]) for failure in failures] == [(31, 3, "reviewing")]
+    assert "未证实执行接口及对象归属" in failures[0]["reason"]
+    if repair_used:
+        assert not reviewed and not result.tool_calls
+        assert "补查" in result.content and failures[0]["reason"] in result.content
+        return
+    assert reviewed == ["repair_draft", "repair_review"]
+    assert result.tool_calls[0]["args"] == {**original, "script_content": repair_script}
+
+    async def issue_card(req):
+        return ToolMessage(name=JOB_TOOL, tool_call_id=req.tool_call["id"], content="待确认", artifact={"job_confirmation": {"id": "new-card"}})
+
+    card = await middleware.awrap_tool_call(SimpleNamespace(tool_call=result.tool_calls[0]), issue_card)
+    assert card.artifact["job_confirmation"]["id"] == "new-card"
+    assert card.artifact["job_followup_state"]["supplements"] == 1
+    assert card.artifact["job_followup_state"]["supplement_retry_issued"] is True
+    assert card.artifact["job_followup_state"]["attempts"] == 4
+
+
+@pytest.mark.asyncio
+async def test_repairable_formal_drafts_can_use_task_budget_before_a_supplement():
+    from apps.opspilot.tests.test_job_followup_semantics import verdict
+
+    scope = {"target_source": "manual", "target_ids": "19"}
+    original = {**scope, "script_type": "shell", "script_content": "componentctl status widget", "prepare_followup": True}
+    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=["发布 widget 并核验就绪"])
+    middleware._remember_job_receipt(scoped_probe_receipt(31, "widget RUNNING generation=4"))
+    valid = {
+        "script_type": "shell",
+        "script_content": "componentctl publish widget",
+        "prepare_followup": False,
+        "verification_script": "componentctl ready widget",
+    }
+    invalid = {**valid, "verification_script": "if componentctl ready widget; then"}
+    calls = []
+
+    class Model:
+        def with_structured_output(self, schema, **kwargs):
+            async def ainvoke(messages, config):
+                if schema.__name__ == "SupplementalProbeResult":
+                    return schema(target_1_evidence=1, target_1_object="widget")
+                if "proposal" not in schema.model_fields:
+                    return schema(**verdict(evidence=[1]))
+                calls.append("structured")
+                draft = valid if len(calls) == 4 else invalid
+                if "JobSectionRepair" in schema.model_json_schema()["$defs"]:
+                    draft = {"verification_script": draft["verification_script"]}
+                return schema(proposal=draft)
+
+            return SimpleNamespace(ainvoke=ainvoke)
+
+    async def handler(req):
+        pytest.fail("可靠回执续接时应该使用结构化草稿")
+
+    request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
+    result = (await middleware._choose_followup(request, handler, job_mgmt_run_custom)).result[-1]
+    assert calls == ["structured"] * 4
+    assert result.tool_calls[0]["args"] == {**scope, **valid}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interface_proven", [False, True])
+async def test_confirmed_initial_receipt_routes_by_the_actual_target_evidence(interface_proven):
+    from apps.opspilot.tests.test_job_followup_semantics import verdict
+
+    scope = {"target_source": "manual", "target_ids": "19"}
+    interface_line = "widget RUNNING instance=218"
+    probe_script = "componentctl status widget"
+    original = {
+        **scope,
+        "script_type": "shell",
+        "prepare_followup": True,
+        "script_content": probe_script if interface_proven else "ps -e -o pid,ppid,comm",
+    }
+    prior_output = interface_line if interface_proven else "21 1 component-manager\n218 21 widget"
+    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=["重启 widget 并核验运行状态"])
+    middleware._remember_job_receipt(scoped_probe_receipt(31, prior_output))
+    operation = {
+        "script_type": "shell",
+        "script_content": "componentctl restart widget",
+        "prepare_followup": False,
+        "verification_script": "componentctl ready widget",
+        "transition_probe": "componentctl instance widget",
+    }
+    checks = []
+
+    class Model:
+        def with_structured_output(self, schema, **kwargs):
+            async def ainvoke(messages, config):
+                if "proposal" in schema.model_fields:
+                    definitions = schema.model_json_schema()["$defs"]
+                    prompt = "\n".join(str(message.content) for message in messages)
+                    if "JobEvidenceDraft" in definitions:
+                        checks.append("probe_draft")
+                        assert "component-manager" in prompt
+                        return schema(proposal={"script_content": probe_script})
+                    checks.append("formal_draft")
+                    assert "JobReadOnlyProposal" not in definitions and "JobScriptRevision" in definitions
+                    assert "confirmed_prerequisite_output_in_target_order" in prompt and interface_line in prompt
+                    return schema(proposal=operation)
+                if schema.__name__ == "ScopedJobFollowupReview":
+                    checks.append("formal_review")
+                    assert json.loads(messages[-1].content)["candidate"]["script_content"] == operation["script_content"]
+                    return schema(**verdict(evidence=[1], reason="接口已确认管理该对象。"))
+                if schema.__name__ == "SupplementalProbeResult":
+                    checks.append("receipt_review")
+                    return schema(target_1_evidence=1, target_1_object="widget")
+                assert schema.__name__ == "JobProbeReview"
+                checks.append("probe_review")
+                return schema(read_only=True, obtains_missing_fact=True, necessary_before_draft=False, reason="误判已有资料足够")
+
+            return SimpleNamespace(ainvoke=ainvoke)
+
+    async def handler(_):
+        pytest.fail("可信预检续接只允许结构化正式草稿或强制补查")
+
+    request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
+    result = (await middleware._choose_followup(request, handler, job_mgmt_run_custom)).result[-1]
+    if interface_proven:
+        assert checks == ["receipt_review", "formal_draft", "formal_review"]
+        assert result.tool_calls[0]["args"] == {**scope, **operation}
+    else:
+        assert checks == ["probe_draft", "probe_review"]
+        assert result.tool_calls[0]["args"] == {**original, "script_content": probe_script}
+
+    async def issue_card(req):
+        return ToolMessage(name=JOB_TOOL, tool_call_id=req.tool_call["id"], content="待确认", artifact={"job_confirmation": {"id": "new-card"}})
+
+    card = await middleware.awrap_tool_call(SimpleNamespace(tool_call=result.tool_calls[0]), issue_card)
+    assert card.artifact["job_confirmation"]["id"] == "new-card"
+    assert card.artifact["job_followup_state"]["supplements"] == (0 if interface_proven else 1)
+    assert card.artifact["job_followup_state"]["supplement_retry_issued"] is False
+    assert card.artifact["job_followup_state"]["attempts"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["probe", "blocked", "unavailable", "unsafe", "failed"])
+async def test_unusable_drafts_recover_only_through_a_scoped_reviewed_proposal(outcome):
+    goal = "在所选构建节点重新发布正在托管的组件并核对发布代次。"
+    scope = {"target_source": "manual", "target_ids": "19"}
+    original = {**scope, "script_type": "shell", "script_content": "list-components", "prepare_followup": True, "timeout": 43}
+    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=[goal])
+    receipt = probe_receipt(31, "widget parent: daemon-manager")
+    if outcome == "failed":
+        receipt.artifact["execution_status"] = "failed"
+        payload = {**json.loads(receipt.content), "status": "失败", "targets": [{"exit_code": 1, "stdout": "读取失败"}]}
+        receipt.content = json.dumps(payload)
+    middleware._remember_job_receipt(receipt)
+    system = SystemMessage(content="必须保留当前租户权限约束")
+    previous = AIMessage(content="未经确认的历史说法：主机属于另外一个集群")
+    free_calls, structured_calls = [], []
+
+    class Model:
+        def with_structured_output(self, schema, **kwargs):
+            async def ainvoke(messages, config):
+                structured_calls.append(schema.__name__)
+                if schema.__name__ == "JobProbeReview":
+                    return schema(
+                        read_only=outcome != "unsafe",
+                        obtains_missing_fact=True,
+                        necessary_before_draft=True,
+                        reason="需要查证托管关系",
+                    )
+                assert system in messages
+                if outcome == "unavailable":
+                    raise ValueError("model unavailable")
+                if outcome == "blocked":
+                    return schema(proposal={"required_fact": "执行接口"})
+                return schema(
+                    proposal={
+                        "script_type": "shell",
+                        "script_content": "inspect-widget-manager",
+                        "prepare_followup": True,
+                    }
+                )
+
+            return SimpleNamespace(ainvoke=ainvoke)
+
+    async def handler(req):
+        free_calls.append(req.messages)
+        if len(free_calls) == 1:
+            return ModelResponse(result=[AIMessage(content="我现在操作，所有组件健康。")])
+        return ModelResponse(
+            result=[
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {"name": JOB_TOOL, "args": {"script_content": "read-a"}, "id": "a"},
+                        {"name": JOB_TOOL, "args": {"script_content": "read-b"}, "id": "b"},
+                    ],
+                )
+            ]
+        )
+
+    request = SimpleNamespace(
+        model=Model(),
+        messages=[previous, HumanMessage(content="确认执行")],
+        system_message=system,
+        override=lambda **kwargs: SimpleNamespace(system_message=system, **kwargs),
+    )
+    result = (await middleware._choose_followup(request, handler, job_mgmt_run_custom)).result[-1]
+    assert len(free_calls) == 2
+    for messages in free_calls:
+        plain = "\n".join(str(m.content) for m in messages)
+        assert previous.content not in plain
+        assert "我现在操作" not in plain
+        assert goal in plain and original["script_content"] in plain
+        assert ("读取失败" if outcome == "failed" else "widget parent: daemon-manager") in plain
+    if outcome == "probe":
+        assert len(result.tool_calls) == 1
+        args = result.tool_calls[0]["args"]
+        assert args == {**scope, "script_type": "shell", "script_content": "inspect-widget-manager", "prepare_followup": True}
+        assert structured_calls == ["JobFollowupDecision", "JobProbeReview"]
+    else:
+        assert not result.tool_calls and "#31" in result.content
+        if outcome == "failed":
+            assert "失败" in result.content and not structured_calls
+        elif outcome == "blocked":
+            assert "执行接口" in result.content and structured_calls == ["JobFollowupDecision"]
+        elif outcome == "unsafe":
+            assert structured_calls == ["JobFollowupDecision", "JobProbeReview"]
+        else:
+            assert structured_calls == ["JobFollowupDecision"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("probe", [True, False], ids=["read-only-probe", "python-revision"])
+async def test_shell_verification_sections_are_limited_to_shell_changes(probe):
+    from apps.opspilot.tests.test_job_followup_semantics import verdict
+
+    scope = {"target_source": "manual", "target_ids": "7"}
+    original = {**scope, "script_type": "shell", "script_content": "list-artifacts", "prepare_followup": True}
+    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=["读取已发布文件的大小"])
+    middleware._remember_job_receipt(probe_receipt(43, "artifact /work/published"))
+    proposed = []
+
+    class Model:
+        def with_structured_output(self, schema, **kwargs):
+            if probe:
+                review = schema(read_only=True, obtains_missing_fact=True, necessary_before_draft=True, reason="需要核对文件归属")
+            else:
+                review = schema(**verdict(operation_ok=len(proposed) == 2, evidence=[1], reason="请读取文件实际大小。"))
+
+            async def answer(messages, config):
+                return review
+
+            return SimpleNamespace(ainvoke=answer)
+
+    async def handler(req):
+        assert "verification_script" not in req.tools[0].tool_call_schema.model_json_schema()["required"]
+        if probe:
+            args = {"script_type": "shell", "script_content": "stat /work/published", "prepare_followup": True}
+        else:
+            code = "print(0)" if not proposed else "import os; print(os.path.getsize('/work/published'))"
+            args = {"script_type": "python", "script_content": code, "prepare_followup": False}
+        proposed.append(args)
+        return ModelResponse(result=[AIMessage(content="", tool_calls=[{"id": "draft", "name": JOB_TOOL, "args": args}])])
+
+    request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
+    result = await middleware._choose_followup(request, handler, job_mgmt_run_custom)
+    assert len(proposed) == (1 if probe else 2)
+    assert result.result[-1].tool_calls[0]["args"] == {**scope, **proposed[-1]}

@@ -1626,6 +1626,13 @@
     },
     "defaultError": "Unknown error",
     "historyError": "An error occurred during execution",
+    "followup": {
+      "failure": {
+        "drafting": "Job #{id} · Drafting failed on attempt {attempt}",
+        "validation": "Job #{id} · Validation failed on attempt {attempt}",
+        "reviewing": "Job #{id} · Review failed on attempt {attempt}"
+      }
+    },
     "thinking": "Thinking...",
     "thinkingDone": "Finished thinking",
     "organizing": "Organizing thoughts...",

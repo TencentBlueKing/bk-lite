@@ -258,8 +258,7 @@ def test_kubernetes_guard_allows_real_cluster_options():
 @pytest.mark.asyncio
 async def test_choice_tool_blocks_single_k8s_instance_fabricated_cluster_options(mocker):
     choice_tool = ToolsNodes()._build_choice_tool()
-    choice_func = choice_tool._request_choice_func
-    choice_func._configurable = {
+    configurable = {
         "kubernetes_instances": [
             {
                 "id": "k8s-1",
@@ -271,10 +270,13 @@ async def test_choice_tool_blocks_single_k8s_instance_fabricated_cluster_options
 
     finalize_mock = mocker.patch("apps.opspilot.metis.llm.chain.approval_tools.finalize_user_choice")
 
-    result = await choice_func(
-        question="当前环境下有多个 Kubernetes 集群，请选择需要检查配置健康的集群：",
-        question_type="single_select",
-        options=["集群A", "集群B", "集群C"],
+    result = await choice_tool.ainvoke(
+        {
+            "question": "当前环境下有多个 Kubernetes 集群，请选择需要检查配置健康的集群：",
+            "question_type": "single_select",
+            "options": ["集群A", "集群B", "集群C"],
+        },
+        config={"configurable": configurable},
     )
 
     assert "当前仅配置 1 个 Kubernetes 集群" in result

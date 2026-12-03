@@ -1,4 +1,4 @@
-import type { BrowserStepProgressData, BrowserStepsHistory, AgentStepProgressData } from '@bk-lite/chat-content/types';
+import type { BrowserStepProgressData, BrowserStepsHistory, AgentStepProgressData, JobFollowupCheckFailure } from '@bk-lite/chat-content/types';
 export type { BrowserStepAction, BrowserStepProgressData, BrowserStepsHistory, AgentStepProgressData } from '@bk-lite/chat-content/types';
 import type { ApprovalRequest, UserChoiceRequest, WikiCitation, WikiMaterialWrite, SkillViewItem, ConfigDiffReport, ConfigAnalysisReport, ReportFileDownload, RepairCommands } from '@bk-lite/chat-content/types';
 export type { ApprovalRequest, UserChoiceOption, UserChoiceRequest, WikiSearchExplanation, WikiCitation, WikiMaterialWrite, SkillViewItem, ConfigDiffItem, A2UIAction, A2UIReportContract, ConfigDiffReport, ConfigAnalysisReportItem, ConfigAnalysisReportScope, ConfigAnalysisReportScanRange, ConfigAnalysisReportSummary, ConfigAnalysisSeveritySection, ConfigAnalysisRecommendation, ConfigAnalysisReport, ReportFileDownload, RepairCommands } from '@bk-lite/chat-content/types';
@@ -82,6 +82,7 @@ export interface CustomChatMessage {
   repairCommands?: RepairCommands[];
   agentStepProgress?: AgentStepProgressData[];
   plannedExecutionSteps?: PlannedExecutionStepView[];
+  jobFollowupFailures?: JobFollowupCheckFailure[];
   /** 规划阶段状态：planning/replanning 时展示「正在规划」反馈 */
   plannedExecutionStatus?: {
     phase: 'planning' | 'replanning' | 'planned' | 'idle' | string;

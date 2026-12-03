@@ -83,5 +83,12 @@
   "configSeverity.warning": "Warning",
   "configSeverity.info": "Info",
   "configSeverity.unknown": "Unknown",
-  "chat.plannedStep.unnamed": "Step {index}"
+  "chat.plannedStep.unnamed": "Step {index}",
+  "chat.followup.drafting": "Drafting a follow-up script from job #{id} results",
+  "chat.followup.reviewing": "Reviewing the follow-up script for job #{id}",
+  "chat.followup.revising": "Revising the follow-up script for job #{id}",
+  "chat.followup.elapsed": "{seconds}s elapsed",
+  "chat.followup.failure.drafting": "Job #{id} · Drafting failed on attempt {attempt}",
+  "chat.followup.failure.validation": "Job #{id} · Validation failed on attempt {attempt}",
+  "chat.followup.failure.reviewing": "Job #{id} · Review failed on attempt {attempt}"
 }

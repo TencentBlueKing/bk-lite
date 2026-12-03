@@ -9,7 +9,6 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from apps.opspilot.utils.pending_question import (
     consume_pending_question,
     format_choice_text,
-    is_answer_after_choice_prompt,
     resolve_conversation_key,
     save_pending_question,
     splice_evidence_messages,
@@ -106,42 +105,75 @@ def test_splice_evidence_before_question_text():
     assert [type(message).__name__ for message in spliced] == ["HumanMessage", "ToolMessage", "AIMessage"]
 
 
-def test_answer_after_choice_prompt_detects_numbered_question():
-    messages = [
-        HumanMessage(content="查 cpu"),
-        AIMessage(content="请选择对象类型\n\n1. 主机\n2. Pod"),
-        HumanMessage(content="主机"),
-    ]
-    assert is_answer_after_choice_prompt(messages) is True
-    assert is_answer_after_choice_prompt([HumanMessage(content="查 cpu")]) is False
-
-
 def test_terminal_choice_messages_are_detected():
     from apps.opspilot.utils.pending_question import messages_include_terminal_choice
 
-    assert messages_include_terminal_choice(
+    assert not messages_include_terminal_choice(
         [
             AIMessage(content="", tool_calls=[{"id": "1", "name": "request_user_choice", "args": {}}]),
         ]
     )
-    assert messages_include_terminal_choice([AIMessage(content="请选择\n\n1. 主机\n2. Pod")])
+    assert not messages_include_terminal_choice([AIMessage(content="请选择\n\n1. 主机\n2. Pod")])
     assert not messages_include_terminal_choice([AIMessage(content="CPU 使用率是 12%")])
+    assert not messages_include_terminal_choice([ToolMessage(content="查询结果\n\n1. 数据一\n2. 数据二", tool_call_id="list")])
     assert format_choice_text("继续吗", "confirm", None) == "继续吗\n\n1. 是\n2. 否"
     assert format_choice_text("补充说明", "text", None) == "补充说明"
 
 
 @pytest.mark.parametrize(("choice_id", "option", "selected"), [("", "", False), ("card", "a", True), ("card", "unknown", False)])
 def test_free_reply_and_selected_option_are_distinct(choice_id, option, selected):
-    from types import SimpleNamespace
-
-    from apps.opspilot.metis.llm.chain.node import BasicNode
     from apps.opspilot.services.chat_service import _attach_pending_question
 
     question = "请选择来源\n\n1. A\n2. B"
     save_pending_question("thread:reply", {"kind": "user_choice", "choice_id": "card", "question_text": question, "options": [{"key": "a"}]})
     chat = {}
     _attach_pending_question(chat, {"thread_id": "reply", "choice_id": choice_id, "choice_option": option})
-    request = SimpleNamespace(user_message="A" if selected else "我说的是另一个来源", extra_config=chat["extra_config"], enable_query_rewrite=False)
-    state = {"messages": [AIMessage(content=question)]}
-    BasicNode().user_message_node(state, {"configurable": {"graph_request": request}})
-    assert is_answer_after_choice_prompt(state["messages"]) is selected
+    assert (chat["extra_config"].get("selected_choice") is True) is selected
+
+
+def test_tool_question_uses_saved_option_once_and_preserves_free_text():
+    from apps.opspilot.services.chat_service import _attach_pending_question
+
+    card = {"kind": "user_choice", "choice_id": "metric-card", "tool_input_call_id": "lookup", "options": [{"key": "cpu", "label": "CPU 使用率"}]}
+    save_pending_question("thread:metrics", card)
+    click = {"thread_id": "metrics", "choice_id": "metric-card", "choice_option": "cpu"}
+    invalid = {"user_message": "未列出的指标"}
+    _attach_pending_question(invalid, {**click, "choice_option": "unknown"})
+    assert invalid["extra_config"]["stale_choice"]
+
+    chat = {"user_message": "是"}
+    _attach_pending_question(chat, click)
+    assert chat["user_message"] == "CPU 使用率"
+    assert chat["extra_config"]["selected_choice"]
+    replay = {}
+    _attach_pending_question(replay, click)
+    assert replay["extra_config"]["stale_choice"]
+
+    save_pending_question("thread:metrics", card)
+    exact_reply = {"user_message": "CPU 使用率"}
+    _attach_pending_question(exact_reply, {"thread_id": "metrics", "reply_to_choice_id": "metric-card"})
+    assert exact_reply["extra_config"]["choice_option"] == "cpu"
+
+    save_pending_question("thread:metrics", {**card, "choice_id": "path-card", "options": []})
+    typed = {"user_message": "/tmp/metrics"}
+    _attach_pending_question(typed, {"thread_id": "metrics", "reply_to_choice_id": "path-card"})
+    assert typed["extra_config"]["pending_question"]["choice_id"] == "path-card"
+    assert typed["user_message"] == "/tmp/metrics"
+    assert not typed["extra_config"].get("selected_choice")
+
+
+def test_free_text_cannot_bind_a_stale_or_consumed_card():
+    from apps.opspilot.services.chat_service import _attach_pending_question
+
+    card = {"kind": "user_choice", "choice_id": "current", "question": "使用哪台机器？", "options": [], "user_requests": ["执行检查。"]}
+    save_pending_question("thread:target", card)
+    incoming = {"thread_id": "target", "user_message": "节点 A"}
+    stale = {}
+    _attach_pending_question(stale, {**incoming, "reply_to_choice_id": "older"})
+    assert stale["extra_config"]["stale_choice"] and "pending_question" not in stale["extra_config"]
+    first = {}
+    _attach_pending_question(first, {**incoming, "reply_to_choice_id": "current"})
+    assert first["extra_config"]["pending_question"]["text_reply"] == "节点 A"
+    repeated = {}
+    _attach_pending_question(repeated, {**incoming, "reply_to_choice_id": "current"})
+    assert repeated["extra_config"]["stale_choice"] and "pending_question" not in repeated["extra_config"]

@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs';
+import { JobFollowupFailures } from '@bk-lite/chat-content/ui';
 import EntityCard from '@/app/opspilot/components/opspilot-entity-card';
 import SectionHeader from '@/components/section-header';
 import SkillCard from '@/app/opspilot/components/opspilot-skill-card';
@@ -178,3 +179,14 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Overview: Story = {};
+
+export const JobFollowupCheckFailures: Story = {
+  render: () => (
+    <div className="max-w-xs">
+      <JobFollowupFailures failures={[
+        { task_id: 42, attempt: 1, stage: 'validation', reason: '脚本缺少检查服务运行状态的命令。' },
+        { task_id: 42, attempt: 2, stage: 'reviewing', reason: '检查失败时脚本仍成功退出。' },
+      ]} />
+    </div>
+  ),
+};
