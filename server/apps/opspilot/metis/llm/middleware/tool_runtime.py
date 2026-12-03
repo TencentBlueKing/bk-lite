@@ -480,10 +480,18 @@ def _request_messages(request: Any) -> list[Any]:
 class SkillExecutionGuardMiddleware(AgentMiddleware):
     """纯技能步：拦住扫包工具，脚本成功或失败探文件后收掉工具，避免读到 10 次上限。"""
 
-    def __init__(self, *, enabled: bool = False, max_script_attempts: int = 2) -> None:
+    def __init__(self, *, enabled: bool = False, max_script_attempts: int = 2, readable_skill_ids=None) -> None:
         super().__init__()
         self.enabled = enabled
         self.max_script_attempts = max(1, int(max_script_attempts))
+        self.readable_skill_ids = {str(item) for item in (readable_skill_ids or []) if str(item)}
+
+    def _authored_read_allowed(self, call: dict) -> bool:
+        path = str((call.get("args") or {}).get("file_path") or "").replace("\\", "/")
+        for pkg_id in self.readable_skill_ids:
+            if path == f"/skills/{pkg_id}/SKILL.md" or path.startswith(f"/skills/{pkg_id}/references/"):
+                return True
+        return False
 
     def _has_unrecoverable_script_failure(self, messages: Sequence[Any] | None) -> bool:
         for message in messages or []:
@@ -533,6 +541,9 @@ class SkillExecutionGuardMiddleware(AgentMiddleware):
         terminal = self._terminal(script_ok, script_fail, last_kind, messages)
 
         if is_result_read(call):
+            return None
+
+        if name == "read_file" and self._authored_read_allowed(call):
             return None
 
         if name in PLANNED_EXECUTION_ALWAYS_VISIBLE_FS_TOOLS:

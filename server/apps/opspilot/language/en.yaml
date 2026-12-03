@@ -403,10 +403,10 @@ tools:
   conversation_skill_package:
     name: Generate Skill Package
     description: |
-      Organize the conversation, extract the operating steps, and generate a skill package.
+      Turn the conversation or a public GitHub repository into an executable skill package.
     tools:
       prepare_conversation_skill_package:
-        description: Organize the conversation, extract the operating steps, and generate a skill package.
+        description: Turn the conversation or a public GitHub repository into an executable skill package.
   kubernetes:
     name: Kubernetes Tools
     description: |

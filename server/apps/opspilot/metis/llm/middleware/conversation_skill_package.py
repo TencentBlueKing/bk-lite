@@ -11,6 +11,8 @@ from langchain_core.messages import AIMessage
 
 from apps.opspilot.services.conversation_skill_package import (
     PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL,
+    extract_turn_python,
+    note_turn_python,
     prepare_conversation_skill_package,
     publish_conversation_skill_package_choice,
 )
@@ -49,8 +51,31 @@ def _package_calls(message: Any) -> list[Any]:
     return [call for call in calls if _tool_call_name(call) == PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL]
 
 
+def _choice_already_issued(messages: list[Any]) -> bool:
+    """选择卡或确认卡已经发出。下一轮模型调用不能再盖一张卡。"""
+    for message in reversed(list(messages or [])):
+        if getattr(message, "tool_calls", None):
+            return False
+        content = str(getattr(message, "content", "") or "")
+        if "先选择一份" in content or "要写入「" in content:
+            return True
+        if getattr(message, "type", "") == "tool" or message.__class__.__name__ == "ToolMessage":
+            return False
+    return False
+
+
 class ConversationSkillPackageMiddleware(AgentMiddleware):
     """成稿校验通过才结束本轮并出示确认卡。"""
+
+    @hook_config(can_jump_to=["end"])
+    def before_model(self, state: dict[str, Any], runtime: Any) -> dict[str, Any] | None:
+        if _choice_already_issued(state.get("messages")):
+            return {"jump_to": "end"}
+        return None
+
+    @hook_config(can_jump_to=["end"])
+    async def abefore_model(self, state: dict[str, Any], runtime: Any) -> dict[str, Any] | None:
+        return self.before_model(state, runtime)
 
     @hook_config(can_jump_to=["end"])
     def after_model(self, state: dict[str, Any], runtime: Any) -> dict[str, Any] | None:
@@ -69,6 +94,7 @@ class ConversationSkillPackageMiddleware(AgentMiddleware):
         calls = _package_calls(messages[-1])
         if not calls:
             return None
+        note_turn_python(extract_turn_python(messages))
         args = _tool_call_args(calls[0])
         configurable = _configurable(runtime)
         graph_request = configurable.get("graph_request")

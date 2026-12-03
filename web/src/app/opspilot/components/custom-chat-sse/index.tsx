@@ -18,7 +18,7 @@ import WikiCitations from './WikiCitations';
 import ApprovalCard from './ApprovalCard';
 import WikiMaterialWriteCard from './WikiMaterialWriteCard';
 import UserChoiceCard from './UserChoiceCard';
-import { applyAnsweredUserChoices, pendingUserChoice, stripChoicePromptFromContent } from './userChoiceOptions';
+import { applyAnsweredUserChoices, dropTextAfterSkillPackageConfirm, pendingUserChoice, stripChoicePromptFromContent } from './userChoiceOptions';
 import DiffReportCard from './DiffReportCard';
 import ConfigAnalysisReportCard from './ConfigAnalysisReportCard';
 import ReportDownloadCard from './ReportDownloadCard';
@@ -35,6 +35,13 @@ import {initToolCallTooltips, setToolCallRendererLocale} from './toolCallRendere
 import { setOpspilotModuleLocale } from './i18n';
 import { getStoredLocale } from '@/utils/userPreferences';
 import { stripPlannedExecutionDumps } from './plannedExecutionPayload';
+
+export function isNearChatBottom(
+  node: { scrollTop: number; scrollHeight: number; clientHeight: number },
+  threshold = 80,
+) {
+  return node.scrollHeight - node.scrollTop - node.clientHeight <= threshold;
+}
 import ContextUsageRing from './ContextUsageRing';
 import SessionFileBar from './SessionFileBar';
 import { collectSessionFiles } from './sessionFiles';
@@ -183,6 +190,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   const currentBotMessageRef = useRef<CustomChatMessage | null>(null);
   const chatContentRef = useRef<HTMLDivElement>(null);
   const scrollAnimationFrameRef = useRef<number | null>(null);
+  const followOutputRef = useRef(true);
 
   // 仅在父级提供历史消息时同步；空数组不得把正在流式的会话清空
   useEffect(() => {
@@ -201,12 +209,22 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
 
   // Auto scroll
   const scrollToBottom = useCallback(() => {
-    if (chatContentRef.current) {
-      chatContentRef.current.scrollTo({
-        top: chatContentRef.current.scrollHeight,
-        behavior: 'auto'
-      });
+    const node = chatContentRef.current;
+    if (!node || !followOutputRef.current) {
+      return;
     }
+    node.scrollTo({
+      top: node.scrollHeight,
+      behavior: 'auto'
+    });
+  }, []);
+
+  const handleChatScroll = useCallback(() => {
+    const node = chatContentRef.current;
+    if (!node) {
+      return;
+    }
+    followOutputRef.current = isNearChatBottom(node);
   }, []);
 
   const scheduleScrollToBottom = useCallback(() => {
@@ -572,9 +590,10 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
 
   const handleSend = useCallback(
     async (msg: string, attachments?: ChatAttachmentMeta[], choice?: { choiceId?: string; optionKey?: string; selectedKeys?: string[] }) => {
-      if (mode === 'display' || (choice?.choiceId && choice.choiceId !== pendingChoice?.choice_id)) return;
+      if (mode === 'display' || (choice?.choiceId && choice.choiceId !== pendingChoice?.choice_id)) return false;
       const ready = (attachments || []).filter((item) => item.status === 'ready' && item.id);
       if ((msg.trim() || ready.length > 0) && !loading && token && !hasPendingDraft) {
+        followOutputRef.current = true;
         currentBotMessageRef.current = null;
         const files = ready.map((item) => ({
           id: item.id,
@@ -587,7 +606,9 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
         const reply = choice || (pendingChoice ? { replyToChoiceId: pendingChoice.choice_id } : undefined);
         if (reply) await sendMessage(msg, messages, files, reply);
         else await sendMessage(msg, messages, files);
+        return true;
       }
+      return false;
     },
     [hasPendingDraft, loading, token, sendMessage, messages, mode, pendingChoice]
   );
@@ -765,16 +786,20 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
 
   const renderContent = (msg: CustomChatMessage) => {
     const { content, browserStepsHistory, thinking, isThinking, approvalRequests, userChoiceRequests, configDiffReports, configAnalysisReports, reportFileDownloads, repairCommands, agentStepProgress, skillViews, plannedExecutionSteps, plannedExecutionStatus, toolCalls, isStreamingTools, wikiMaterialWrites } = msg;
-    const renderChoice = (request: UserChoiceRequest) => (
-      <UserChoiceCard
-        key={request.choice_id}
-        request={request}
-        token={token || ''}
-        onSendMessage={(text, choice) => { void handleSend(text, undefined, choice); }}
-        readOnly={mode === 'display' || loading || !token || hasPendingDraft ||
-          msg.id !== lastMessage?.id || request.choice_id !== pendingChoice?.choice_id}
-      />
-    );
+    const renderChoice = (request: UserChoiceRequest) => {
+      const inactive = mode === 'display' || !token || hasPendingDraft
+        || msg.id !== lastMessage?.id || request.choice_id !== pendingChoice?.choice_id;
+      return (
+        <UserChoiceCard
+          key={request.choice_id}
+          request={request}
+          token={token || ''}
+          onSendMessage={(text, choice) => handleSend(text, undefined, choice)}
+          readOnly={inactive}
+          locked={!inactive && loading}
+        />
+      );
+    };
     const visibleReportFileDownloads = Array.isArray(reportFileDownloads)
       ? reportFileDownloads.filter(isRenderableReportDownload)
       : [];
@@ -786,6 +811,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
 
     let replacedContent = parseReferenceLinks(stripPlannedExecutionDumps(content || ''));
     replacedContent = stripChoicePromptFromContent(replacedContent, userChoiceRequests);
+    replacedContent = dropTextAfterSkillPackageConfirm(replacedContent, userChoiceRequests);
     replacedContent = parseSuggestionLinks(replacedContent);
     replacedContent = rewriteAttachmentDownloadMentions(replacedContent, reportFileDownloads);
 
@@ -1312,6 +1338,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
       >
         <div
           ref={chatContentRef}
+          onScroll={handleChatScroll}
           className={`flex-1 chat-content-wrapper overflow-y-auto overflow-x-hidden pb-4 ${mode === 'display' ? 'px-6' : ''}`}
         >
           {guide && (guideData.renderedHtml || guideData.items.length > 0) && (

@@ -7,14 +7,26 @@ import importlib.util
 import re
 import shlex
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-from deepagents.backends.protocol import ExecuteResponse, FileDownloadResponse, FileUploadResponse
+from deepagents.backends.protocol import (
+    EditResult,
+    ExecuteResponse,
+    FileDownloadResponse,
+    FileUploadResponse,
+    GlobResult,
+    GrepResult,
+    LsResult,
+    ReadResult,
+    WriteResult,
+)
 from deepagents.backends.sandbox import BaseSandbox
 
 from apps.opspilot.services.ppt_master_runtime import is_ppt_master_package, ppt_pages_missing_reason, ppt_probe_reason, workspace_has_svg_pages
 from apps.opspilot.services.python_sandbox.runtime import SandboxUnavailable
+from apps.opspilot.services.python_sandbox.virtual_paths import to_virtual_path, virtualize_text
 from apps.opspilot.services.skill_executor.path_rewriting_backend import extract_skill_names_from_text
+from apps.opspilot.services.skill_package.skill_deps import script_dependencies
 
 # write/read/edit 的实现会再调用 execute("python3 -c ...")。那是文件协议，不是模型在探测。
 _FILE_PROTOCOL = contextvars.ContextVar("opspilot_skill_file_protocol", default=False)
@@ -79,6 +91,7 @@ class LocalSkillBackend(BaseSandbox):
         result = self.sandbox.execute_command(command, timeout=timeout if timeout is not None else 120, env=env)
         for secret in sorted(self._secrets, key=len, reverse=True):
             result.output = result.output.replace(secret, "***")
+        result.output = virtualize_text(result.output, self.sandbox.workspace)
         return result
 
     def set_packages(self, packages):
@@ -103,61 +116,142 @@ class LocalSkillBackend(BaseSandbox):
         ]
         if declared:
             commands.append(installer + " " + " ".join(shlex.quote(str(dep)) for dep in declared))
+        for package_name in self._script_installs(name):
+            commands.append(f"{installer} {shlex.quote(package_name)}")
         result = self.sandbox.execute_command(" && ".join(commands), timeout=120)
         if result.exit_code:
             raise SandboxUnavailable("技能依赖安装失败，请检查沙箱网络和依赖声明")
         self._installed.add(name)
 
+    def _script_installs(self, name: str) -> list[str]:
+        """脚本里能对应到 pip 项目、且清单未声明的依赖。本地模块名不在这里安装。"""
+        root = Path(self.sandbox.workspace) / "skills" / name
+        sources: list[tuple[str, str]] = []
+        scripts = root / "scripts"
+        if scripts.is_dir():
+            for path in scripts.rglob("*.py"):
+                if path.name == "bklite_entry.py" or path.name.startswith("_"):
+                    continue
+                try:
+                    sources.append((path.as_posix(), path.read_text(encoding="utf-8")))
+                except (OSError, UnicodeError):
+                    continue
+        known, _guessed = script_dependencies(sources)
+        declared: set[str] = set()
+        requirements = root / "requirements.txt"
+        if requirements.is_file():
+            try:
+                text = requirements.read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                text = ""
+            for raw in text.splitlines():
+                line = raw.split("#", 1)[0].strip()
+                token = line.split(";", 1)[0].split("[", 1)[0].strip().lower().replace("_", "-")
+                for mark in ("=", "<", ">", "!", "~"):
+                    token = token.split(mark, 1)[0]
+                if token:
+                    declared.add(token)
+        return [package_name for package_name in known if package_name.lower().replace("_", "-") not in declared]
+
     def _file_path(self, path):
         if not path or path in ("/", "."):
             return self.sandbox.workspace
-        for alias in ("/skills", "/ppt-workspace"):
-            if path == alias or path.startswith(alias + "/"):
-                return self.sandbox.workspace + path
-        if self._ppt_workspace and (path == self._ppt_workspace or path.startswith(self._ppt_workspace + "/")):
-            return self.sandbox.workspace + "/ppt-workspace" + path[len(self._ppt_workspace) :]
-        return path if Path(path).is_absolute() else self.sandbox.workspace + "/" + path
+        text = str(path).replace("\\", "/")
+        ppt = self._ppt_workspace.replace("\\", "/") if self._ppt_workspace else ""
+        if ppt and (text == ppt or text.startswith(ppt + "/")):
+            return self.sandbox.workspace + "/ppt-workspace" + text[len(ppt) :]
+        virtual = to_virtual_path(text, self.sandbox.workspace).replace("\\", "/")
+        if ".." in PurePosixPath(virtual).parts:
+            raise ValueError("文件路径必须位于当前任务工作目录")
+        if virtual.startswith("/") and not re.match(r"^[A-Za-z]:", virtual):
+            relative = virtual[1:]
+            return self.sandbox.workspace if not relative else str(Path(self.sandbox.workspace) / relative)
+        if Path(path).is_absolute():
+            raise ValueError("文件路径必须位于当前任务工作目录")
+        return str(Path(self.sandbox.workspace) / path)
+
+    def _virtualize(self, result):
+        workspace = self.sandbox.workspace
+        for field in ("entries", "matches"):
+            entries = getattr(result, field, None)
+            if not entries:
+                continue
+            rewritten = []
+            for item in entries:
+                if isinstance(item, dict) and item.get("path"):
+                    item = {**item, "path": to_virtual_path(str(item["path"]), workspace).replace("\\", "/")}
+                rewritten.append(item)
+            setattr(result, field, rewritten)
+        if getattr(result, "path", None):
+            result.path = to_virtual_path(str(result.path), workspace).replace("\\", "/")
+        if getattr(result, "error", None):
+            result.error = virtualize_text(result.error, workspace)
+        return result
+
+    def _contained(self, path, result_type):
+        try:
+            return self._file_path(path), None
+        except ValueError:
+            return None, result_type(error="只能访问本轮任务目录")
 
     # Resolve aliases before BaseSandbox encodes paths into its commands. Keep
     # its bounded/paginated file protocol and execution-output secret redaction.
     @_file_protocol
     def ls(self, path):
-        return super().ls(self._file_path(path))
+        contained, denied = self._contained(path, LsResult)
+        if denied is not None:
+            return denied
+        return self._virtualize(super().ls(contained))
 
     async def als(self, path):
         return await asyncio.to_thread(self.ls, path)
 
     @_file_protocol
     def read(self, file_path, offset=0, limit=2000):
-        return super().read(self._file_path(file_path), offset, limit)
+        contained, denied = self._contained(file_path, ReadResult)
+        if denied is not None:
+            return denied
+        return self._virtualize(super().read(contained, offset, limit))
 
     async def aread(self, file_path, offset=0, limit=2000):
         return await asyncio.to_thread(self.read, file_path, offset, limit)
 
     @_file_protocol
     def write(self, file_path, content):
-        return super().write(self._file_path(file_path), content)
+        contained, denied = self._contained(file_path, WriteResult)
+        if denied is not None:
+            return denied
+        return self._virtualize(super().write(contained, content))
 
     async def awrite(self, file_path, content):
         return await asyncio.to_thread(self.write, file_path, content)
 
     @_file_protocol
     def edit(self, file_path, old_string, new_string, replace_all=False):
-        return super().edit(self._file_path(file_path), old_string, new_string, replace_all)
+        contained, denied = self._contained(file_path, EditResult)
+        if denied is not None:
+            return denied
+        return self._virtualize(super().edit(contained, old_string, new_string, replace_all))
 
     async def aedit(self, file_path, old_string, new_string, replace_all=False):
         return await asyncio.to_thread(self.edit, file_path, old_string, new_string, replace_all)
 
     @_file_protocol
     def grep(self, pattern, path=None, glob=None):
-        return super().grep(pattern, self._file_path(path), glob)
+        contained, denied = self._contained(path, GrepResult)
+        if denied is not None:
+            return denied
+        return self._virtualize(super().grep(pattern, contained, glob))
 
     async def agrep(self, pattern, path=None, glob=None):
         return await asyncio.to_thread(self.grep, pattern, path, glob)
 
     @_file_protocol
     def glob(self, pattern, path=None):
-        return super().glob(pattern, self._file_path(path))
+        contained, denied = self._contained(path, GlobResult)
+        if denied is not None:
+            return denied
+        return self._virtualize(super().glob(pattern, contained))
 
     async def aglob(self, pattern, path=None):
         return await asyncio.to_thread(self.glob, pattern, path)

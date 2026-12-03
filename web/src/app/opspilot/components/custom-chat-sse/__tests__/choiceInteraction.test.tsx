@@ -3,7 +3,7 @@ import React from 'react';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { replayChatContent } from '@bk-lite/chat-content/events';
-import CustomChatSSE from '..';
+import CustomChatSSE, { isNearChatBottom } from '..';
 import type { CustomChatMessage } from '@/app/opspilot/types/global';
 
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: null }) }));
@@ -45,6 +45,26 @@ it('技能对话只续接最后一张真实卡，发送失败后允许再次点�
   fireEvent.keyDown(view.getByPlaceholderText('输入你的回答...'), { key: 'Enter', code: 'Enter', keyCode: 13 });
   await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
   expect(JSON.parse(post.mock.calls[2][1].body)).toEqual({ content: '二', reply: 'active' });
+});
+
+it('确认请求进行中仍是按钮，不会收成纯文字', async () => {
+  let release: (response: Response) => void = () => {};
+  const post = vi.fn(() => new Promise<Response>((resolve) => {
+    release = resolve;
+  }));
+  vi.stubGlobal('fetch', post);
+  const send = vi.fn(async () => ({ url: '/fixture', payload: {} }));
+  const view = render(<CustomChatSSE {...props} handleSendMessage={send} />);
+  fireEvent.click(view.getByRole('button', { name: '确认执行' }));
+  await waitFor(() => expect(post).toHaveBeenCalledOnce());
+  await waitFor(() => expect(view.getByRole('button', { name: '确认执行' }).hasAttribute('disabled')).toBe(true));
+  release(new Response(null, { status: 503 }));
+  await waitFor(() => expect(view.getByRole('button', { name: '确认执行' }).hasAttribute('disabled')).toBe(false));
+});
+
+it('离开底部后不再跟着输出滚动', () => {
+  expect(isNearChatBottom({ scrollTop: 900, scrollHeight: 1000, clientHeight: 100 })).toBe(true);
+  expect(isNearChatBottom({ scrollTop: 400, scrollHeight: 1000, clientHeight: 100 })).toBe(false);
 });
 
 it('只读技能历史无法操作待确认问题', () => {

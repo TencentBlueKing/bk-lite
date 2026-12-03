@@ -11,7 +11,7 @@ export interface PptSkillFoldCopy {
   action: string;
 }
 
-const PPT_SKILL_MARKERS = ['ppt-master', 'ppt-workspace', 'svg_output'] as const;
+const PPT_SKILL_MARKERS = ['ppt-master', 'svg_output'] as const;
 const PPT_SHELL_TOOLS = new Set(['execute', 'shell', 'execute_command']);
 
 export function isPptSkillToolCall(tool: { name?: string; args?: string }): boolean {

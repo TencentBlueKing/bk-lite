@@ -125,6 +125,7 @@ def test_terminal_choice_messages_are_detected():
         ]
     )
     assert messages_include_terminal_choice([AIMessage(content="请选择\n\n1. 主机\n2. Pod")])
+    assert messages_include_terminal_choice([AIMessage(content="仓库里有多份内容，先选择一份。这一步不写入技能包。")])
     assert not messages_include_terminal_choice([AIMessage(content="CPU 使用率是 12%")])
     assert format_choice_text("继续吗", "confirm", None) == "继续吗\n\n1. 是\n2. 否"
     assert format_choice_text("补充说明", "text", None) == "补充说明"

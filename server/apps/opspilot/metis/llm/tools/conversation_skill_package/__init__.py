@@ -1,4 +1,4 @@
-"""整理对话提炼操作步骤生成技能包。"""
+"""把对话内容或公开 GitHub 仓库做成可执行的技能包。"""
 
 from apps.opspilot.metis.llm.tools.conversation_skill_package_tool import build_prepare_conversation_skill_package_tool
 
