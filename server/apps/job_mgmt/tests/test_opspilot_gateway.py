@@ -8,10 +8,13 @@ from apps.job_mgmt.models import DangerousPath, DangerousRule, DistributionFile,
 from apps.job_mgmt.nats_opspilot import job_opspilot_action
 from apps.job_mgmt.services.opspilot_auth import sign_opspilot_job_request
 from apps.job_mgmt.services.opspilot_gateway import (
+    ACTION_DESCRIBE_SCRIPT,
     ACTION_DISTRIBUTE,
     ACTION_EXECUTE,
     ACTION_LIST_PLAYBOOK_SCRIPTS,
+    ACTION_LIST_TARGETS,
     ACTION_QUERY,
+    ACTION_SEARCH_TARGETS,
     run_opspilot_action,
     run_opspilot_distribute,
 )
@@ -50,6 +53,17 @@ def _script(team, content="echo opspilot-ok", script_type="shell", timeout=77, p
     )
 
 
+def test_unavailable_node_inventory_does_not_report_an_empty_page(monkeypatch):
+    def unavailable(actor):
+        raise ConnectionError("backend unavailable")
+
+    monkeypatch.setattr("apps.node_mgmt.nats.node._authorized_node_queryset", unavailable)
+    signed = sign_opspilot_job_request(ACTION_LIST_TARGETS, ACTOR)
+    result = run_opspilot_action(ACTION_LIST_TARGETS, signed, ACTOR, {"source": "node_mgmt", "os_type": "linux"})
+    assert result["result"] is False and "节点管理" in result["message"]
+    assert "data" not in result
+
+
 def _execute(body, actor=ACTOR, token=None):
     signed = token if token is not None else sign_opspilot_job_request(ACTION_EXECUTE, actor)
     return run_opspilot_action(ACTION_EXECUTE, signed, actor, body)
@@ -65,6 +79,163 @@ def _library_body(script, target, **extra):
     }
     body.update(extra)
     return body
+
+
+def test_target_discovery_returns_the_recorded_type_only_for_authorized_nodes(mocker):
+    from apps.node_mgmt.models import Node
+    from apps.node_mgmt.models.cloud_region import CloudRegion
+    from apps.node_mgmt.models.sidecar import NodeOrganization
+
+    mocker.patch("apps.node_mgmt.services.node.SystemMgmt.get_authorized_groups_scoped", return_value={"result": True, "data": [1]})
+    mocker.patch("apps.node_mgmt.services.node.get_permission_rules", return_value={"team": [1]})
+    region = CloudRegion.objects.create(name="discovery-region")
+    for node_id, node_type, team in [("alpha", "container", 1), ("beta", "host", 1), ("other", "host", 2)]:
+        node = Node.objects.create(
+            id=node_id, name=f"fleet-{node_id}", ip="10.0.0.12", operating_system="linux", node_type=node_type, cloud_region=region
+        )
+        NodeOrganization.objects.create(node=node, organization=team)
+    manual = _target([1], name="fleet-container")
+    list_token = sign_opspilot_job_request(ACTION_LIST_TARGETS, ACTOR)
+    search_token = sign_opspilot_job_request(ACTION_SEARCH_TARGETS, ACTOR)
+    hits = run_opspilot_action(ACTION_SEARCH_TARGETS, search_token, ACTOR, {"keyword": "fleet"})["data"]["hits"]
+    listed = run_opspilot_action(ACTION_LIST_TARGETS, list_token, ACTOR, {"source": "node_mgmt"})["data"]["items"]
+    for rows in (listed, [row for row in hits if row["source"] == "node_mgmt"]):
+        assert {row["id"]: row["node_type"] for row in rows} == {"alpha": "container", "beta": "host"}
+    manual_list = run_opspilot_action(ACTION_LIST_TARGETS, list_token, ACTOR, {"source": "manual"})["data"]["items"]
+    assert [row for row in hits if row["source"] == "manual"] == manual_list
+    assert manual_list[0]["id"] == str(manual.id)
+    assert "node_type" not in manual_list[0]
+    manual_search = mocker.patch("apps.job_mgmt.services.opspilot_gateway._manual_hits", side_effect=AssertionError("不能搜索其他来源"))
+    scoped = run_opspilot_action(ACTION_SEARCH_TARGETS, search_token, ACTOR, {"keyword": "fleet", "source": "node_mgmt"})["data"]["hits"]
+    assert {row["id"] for row in scoped} == {"alpha", "beta"}
+    assert run_opspilot_action(ACTION_SEARCH_TARGETS, search_token, ACTOR, {"keyword": "fleet", "source": "all"})["result"] is False
+    manual_search.assert_not_called()
+
+
+def test_target_list_filters_by_os_before_pagination_for_both_sources(mocker):
+    from apps.node_mgmt.models import Node
+    from apps.node_mgmt.models.cloud_region import CloudRegion
+    from apps.node_mgmt.models.sidecar import NodeOrganization
+
+    mocker.patch("apps.job_mgmt.services.opspilot_gateway.MAX_PAGE_SIZE", 1)
+    mocker.patch("apps.node_mgmt.services.node.SystemMgmt.get_authorized_groups_scoped", return_value={"result": True, "data": [1]})
+    mocker.patch("apps.node_mgmt.services.node.get_permission_rules", return_value={"team": [1]})
+    region = CloudRegion.objects.create(name="os-scope")
+    records = [("a", OSType.WINDOWS, 1), ("b", OSType.LINUX, 1), ("c", OSType.LINUX, 2), ("d", OSType.LINUX, 1)]
+    for name, os_type, team in records:
+        node = Node.objects.create(id=name, name=name, ip="10.0.0.12", operating_system=os_type, cloud_region=region)
+        NodeOrganization.objects.create(node=node, organization=team)
+    for i, (name, os_type, team) in enumerate(reversed(records)):
+        _target([team], name=name, ip=f"10.0.0.{i + 1}", os_type=os_type)
+
+    token = sign_opspilot_job_request(ACTION_LIST_TARGETS, ACTOR)
+    for source in ("manual", "node_mgmt"):
+        query = {"source": source, "os_type": "linux"}
+        first = run_opspilot_action(ACTION_LIST_TARGETS, token, ACTOR, query)["data"]
+        assert [(row["name"], row["os"]) for row in first["items"]] == [("b", "linux")]
+        assert first["has_more"] is True
+        second = run_opspilot_action(ACTION_LIST_TARGETS, token, ACTOR, {**query, "cursor": first["next_cursor"]})["data"]
+        assert [(row["name"], row["os"]) for row in second["items"]] == [("d", "linux")]
+        assert second["has_more"] is False and second["next_cursor"] is None
+        unfiltered = run_opspilot_action(ACTION_LIST_TARGETS, token, ACTOR, {"source": source})["data"]
+        assert unfiltered["items"][0]["os"] == "windows"
+
+
+def test_exact_references_require_distinct_authorized_same_source_targets(mocker):
+    from apps.node_mgmt.models import Node
+    from apps.node_mgmt.models.cloud_region import CloudRegion
+    from apps.node_mgmt.models.sidecar import NodeOrganization
+
+    mocker.patch("apps.node_mgmt.services.node.SystemMgmt.get_authorized_groups_scoped", return_value={"result": True, "data": [1]})
+    mocker.patch("apps.node_mgmt.services.node.get_permission_rules", return_value={"team": [1]})
+    token = sign_opspilot_job_request(ACTION_SEARCH_TARGETS, ACTOR)
+
+    def lookup(source, *refs, primary_only=False):
+        return run_opspilot_action(ACTION_SEARCH_TARGETS, token, ACTOR, {"exact_refs": list(refs), "source": source, "primary_only": primary_only})
+
+    region = CloudRegion.objects.create(name="reference-region")
+    for node_id, ip, team in [
+        ("node-a", "10.0.0.8", 1),
+        ("node-b", "10.0.0.8", 2),
+        ("10.0.0.9", "10.0.1.1", 1),
+        ("node-other", "10.0.0.9", 1),
+        ("node-v6", "2001:0DB8:0::a", 1),
+        ("would-match-prefix", "10.0.0.81", 1),
+    ]:
+        node = Node.objects.create(id=node_id, name=node_id, ip=ip, operating_system="linux", cloud_region=region)
+        NodeOrganization.objects.create(node=node, organization=team)
+    manual = _target([1], ip="10.0.0.8", name="数据节点-A")
+    Node.objects.filter(pk="node-a").update(name=manual.name)
+    Node.objects.filter(pk="node-b").update(name=manual.name)
+    Node.objects.filter(pk="node-other").update(name="node-a")
+    manual_lookup = lookup("manual", manual.name)["data"]
+    assert manual_lookup["ids"] == {manual.name: str(manual.pk)}
+    assert manual_lookup["targets"] == [{"name": manual.name, "ip": str(manual.ip)}]
+    assert lookup("node_mgmt", manual.name, "node-other")["data"]["ids"] == {manual.name: "node-a", "node-other": "node-other"}
+    assert lookup("node_mgmt", "node-a", primary_only=True)["data"]["ids"] == {"node-a": "node-a"}
+    assert lookup("node_mgmt", "node-a")["data"]["ids"] == {"node-a": "node-a"}
+    assert lookup("manual", str(manual.pk), primary_only=True)["data"]["ids"] == {str(manual.pk): str(manual.pk)}
+    assert lookup("node_mgmt", manual.name, primary_only=True)["result"] is False
+    _target([2], ip="10.0.0.8")
+    manual_v6 = _target([1], ip="2001:db8::a")
+    noncanonical_v6 = "2001:0db8:0000:0000:0000:0000:0000:000a"
+    assert lookup("node_mgmt", "10.0.0.8", "10.0.0.9", noncanonical_v6) == {
+        "result": True,
+        "data": {
+            "ids": {"10.0.0.8": "node-a", "10.0.0.9": "10.0.0.9", noncanonical_v6: "node-v6"},
+            "targets": [{"name": manual.name, "ip": "10.0.0.8"}, {"name": "10.0.0.9", "ip": "10.0.1.1"}, {"name": "node-v6", "ip": "2001:0DB8:0::a"}],
+        },
+    }
+    assert lookup("manual", "10.0.0.8", noncanonical_v6) == {
+        "result": True,
+        "data": {
+            "ids": {"10.0.0.8": str(manual.pk), noncanonical_v6: str(manual_v6.pk)},
+            "targets": [{"name": manual.name, "ip": "10.0.0.8"}, {"name": manual_v6.name, "ip": "2001:db8::a"}],
+        },
+    }
+
+    _target([1], ip="10.0.0.8", name="duplicate")
+    duplicate = Node.objects.create(id="duplicate-v6", name="duplicate", ip="2001:db8::a", operating_system="linux", cloud_region=region)
+    NodeOrganization.objects.create(node=duplicate, organization=1)
+    _target([2], ip="10.0.0.70", name="foreign")
+    Node.objects.filter(pk="duplicate-v6").update(name=manual.name)
+    _target([1], ip="10.0.0.85", name="address owner")
+    _target([1], ip="10.0.0.86", name="10.0.0.85")
+    for source, refs in [
+        ("manual", [manual.name, str(manual.pk)]),
+        ("manual", [manual.name, manual.name]),
+        ("manual", ["10.0.0.85"]),
+        ("manual", ["foreign"]),
+        ("manual", [manual.name, "missing-name"]),
+        ("manual", [manual.name[:2]]),
+        ("node_mgmt", [manual.name]),
+        ("node_mgmt", ["node-b"]),
+        ("manual", ["10.0.0.8"]),
+        ("node_mgmt", [noncanonical_v6]),
+        ("manual", ["10.0.0.70"]),
+        ("manual", ["10.0.0.9"]),
+        ("node_mgmt", ["10.0.0.8", "10.0.0.80"]),
+        ("node_mgmt", ["10.0.0"]),
+        ("all", ["10.0.0.8"]),
+    ]:
+        result = lookup(source, *refs)
+        assert result["result"] is False and result["error"] == "invalid_target_reference"
+        assert "data" not in result
+
+
+def test_library_target_preflight_grants_no_execution_access():
+    script = _script([1])
+    target = _target([1])
+    body = _library_body(script, target)
+    token = sign_opspilot_job_request(ACTION_DESCRIBE_SCRIPT, ACTOR)
+    description = run_opspilot_action(ACTION_DESCRIBE_SCRIPT, token, ACTOR, body)
+    assert description["data"]["id"] == script.pk
+    assert not JobExecution.objects.exists()
+
+    target.team = [2]
+    target.save(update_fields=["team"])
+    assert _execute(body)["result"] is False
+    assert not JobExecution.objects.exists()
 
 
 def test_unsigned_request_creates_nothing():

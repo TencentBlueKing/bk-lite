@@ -2,7 +2,7 @@
 
 import { pendingUserChoice } from '@bk-lite/chat-content/userChoiceOptions';
 
-import { ChatContentProvider } from '@bk-lite/chat-content/ui';
+import { ChatContentProvider, JobFollowupProgress } from '@bk-lite/chat-content/ui';
 import { applyChatContentEvent, isChatContentEvent, type ChatContentState } from '@bk-lite/chat-content/core';
 import { setContentLocale } from '@bk-lite/chat-content/translation';
 import { loadWikiCitation } from '@bk-lite/chat-content/wikiCitation';
@@ -40,7 +40,7 @@ import { ConversationSkeleton } from './components/ConversationSkeleton';
 import { PillComposer } from './components/PillComposer';
 import ContextUsageRing from './components/ContextUsageRing';
 import { collectSessionAttachmentFiles } from './sessionFiles';
-import { applyPlannedExecutionStep, createPlannedExecutionState } from './plannedExecution';
+import { applyPlannedExecutionActivity, applyPlannedExecutionStep, createPlannedExecutionState, type PlannedExecutionActivity } from './plannedExecution';
 import { attachmentMetadata, chatAttachmentEndpoints, fetchChatAttachmentStatus, isAllowedChatFile, listJobDistributeFiles, uploadChatFile, uploadJobDistributeFile, type StoredChatAttachment } from './chatAttachments';
 import {
   pendingImagesReducer,
@@ -69,6 +69,21 @@ const MessageBubble = React.lazy(async () => {
   const mod = await import('./components/MessageBubble');
   return { default: mod.MessageBubble };
 });
+
+function ScrollToLatestMessage({ messagesScrollerRef, messages, activeChoiceId, activity }: {
+  messagesScrollerRef: React.RefObject<HTMLDivElement>;
+  messages: Message[];
+  activeChoiceId: string | null;
+  activity?: PlannedExecutionActivity;
+}) {
+  useEffect(() => {
+    // Keep the outer panel and its composer in place.
+    const scroller = messagesScrollerRef.current;
+    if (!scroller) return;
+    scroller.scrollTop = scroller.scrollHeight;
+  }, [messagesScrollerRef, messages, activeChoiceId, activity]);
+  return null;
+}
 
 // 图片大小上限（字节），默认 4MB，可通过 NEXT_PUBLIC_MAX_IMAGE_SIZE 环境变量覆盖
 const MAX_IMAGE_SIZE =
@@ -166,6 +181,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
   }, [onAnswerFeedback]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [liveActivity, setLiveActivity] = useState<PlannedExecutionActivity>();
   const [isThinking, setIsThinking] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
@@ -428,18 +444,27 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
       }
       return;
     }
+    if (event.name === 'planned_execution_activity') {
+      const stepIndex = plannedStateRef.current.currentStepIndex;
+      const receivedAt = Date.now();
+      setLiveActivity(previous => applyPlannedExecutionActivity(stepIndex, previous, event.value, receivedAt));
+      return;
+    }
     if (event.name === 'planned_execution_step' && event.value && typeof event.value === 'object') {
       plannedStateRef.current = applyPlannedExecutionStep(
         plannedStateRef.current,
         event.value as Record<string, unknown>,
       );
       const steps = plannedStateRef.current.steps;
+      const currentStepIndex = plannedStateRef.current.currentStepIndex;
+      setLiveActivity(previous => previous?.stepIndex === currentStepIndex ? previous : undefined);
       const messageId = currentMessageIdRef.current;
       setMessages((prev) => prev.map((message) => (
         message.id === messageId
           ? { ...message, metadata: { ...message.metadata, plannedSteps: steps } }
           : message
       )));
+      return;
     }
     if (event.name === 'assistant_text_retract') {
       handleAGUIEvent.retractLiveText();
@@ -749,6 +774,8 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     : undefined;
   const canAnswerChoice = Boolean(sseUrl && !historyLoading && !isLoading &&
     !documentChips.some(item => item.status && item.status !== 'ready'));
+  const activeChoiceId = canAnswerChoice ? pendingChoice?.choice_id ?? null : null;
+  const visibleActivity = isLoading && !historyLoading && !hitlEvent && !pendingChoice ? liveActivity : undefined;
 
   // Send message. 第二个参数要么是待分发文件 id，要么是选择卡点击。
   const handleSendMessage = useCallback(async (
@@ -767,6 +794,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     if (choice?.choiceId && choice.choiceId !== pendingChoice?.choice_id) return;
     if (!distributeFileIds.length && activeDocuments.some((item) => item.status && item.status !== 'ready')) return;
     plannedStateRef.current = createPlannedExecutionState();
+    setLiveActivity(undefined);
 
     // Build message content
     let messageContent: string | MessageContent[];
@@ -1093,13 +1121,6 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     onFullscreenChange?.(next);
   }, [onFullscreenChange, panelFullscreen]);
 
-  // 只滚动消息区。scrollIntoView 会连外层 overflow 一起滚，侧栏撑开后输入框会被顶到对话区顶部。
-  useEffect(() => {
-    const scroller = messagesScrollerRef.current;
-    if (!scroller) return;
-    scroller.scrollTop = scroller.scrollHeight;
-  }, [messages]);
-
   const handleApprovalDecision = (id: string, status: 'approved' | 'rejected') => {
     setMessages(prev => prev.map(item => {
       const cards = (item.metadata as ChatContentState | undefined)?.approvalRequests;
@@ -1232,12 +1253,13 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
               <MessageBubble
                 key={msg.id}
                 message={msg}
+                isStreaming={isLoading && !historyLoading && !hitlEvent && msg.id === currentMessageIdRef.current}
                 onFeedback={onAnswerFeedback && handleAnswerFeedback}
                 isLastBotMessage={isPartOfLastQA}
                 fillWidth={wideLayout || panelFullscreen}
                 contentReadOnly={!hitlEvent || msg.id !== currentMessageIdRef.current}
                 onApproval={handleApprovalDecision}
-                activeChoiceId={msg === lastMessage && canAnswerChoice ? pendingChoice?.choice_id ?? null : null}
+                activeChoiceId={msg === lastMessage ? activeChoiceId : null}
                 onSendMessage={handleSendMessage}
                 onRegenerate={handleRegenerate}
                 onCopy={handleCopy}
@@ -1254,12 +1276,19 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
               />
             );
               })}
+              <ScrollToLatestMessage
+                messagesScrollerRef={messagesScrollerRef}
+                messages={messages}
+                activeChoiceId={activeChoiceId}
+                activity={visibleActivity}
+              />
             </React.Suspense>
           );
         })()}
         
         {/* Show loading/thinking state */}
-        {shouldShowTypingPlaceholder(isLoading, isThinking, messages) && (
+        {visibleActivity && <JobFollowupProgress progress={visibleActivity} />}
+        {!visibleActivity && shouldShowTypingPlaceholder(isLoading, isThinking, messages) && (
           <div className="flex w-full items-center gap-1.5" role="status" aria-live="polite">
             <span
               className={`text-xs font-medium ${isThinking ? 'webchat-thinking-shimmer' : ''}`}
@@ -1276,7 +1305,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
         )}
 
         {/* Tools done, model still analyzing: otherwise the turn looks frozen */}
-        {shouldShowAnalyzingIndicator(isLoading, isThinking, messages) && (
+        {!visibleActivity && shouldShowAnalyzingIndicator(isLoading, isThinking, messages) && (
           <div className="flex w-full items-center gap-1.5" role="status" aria-live="polite">
             <span className="text-xs font-medium webchat-thinking-shimmer">{t('chat.analyzingToolResult', '正在分析工具结果')}</span>
             <span className="webchat-thinking-dots" aria-hidden>

@@ -11,15 +11,19 @@ const SKIP_CUSTOM_EVENTS = new Set([
   'browser_step_progress',
   'browser_task_received',
   'planned_execution_step',
+  'planned_execution_activity',
   'planned_execution_status',
   'skill_view',
   'wiki_citations',
   'wiki_material_write',
+  'user_choice_request',
   'user_choice_result',
   'assistant_text_retract',
   'stream_keepalive',
   'planned_step_hidden_text',
   'llm_context_usage',
+  'job_script_output',
+  'job_record',
 ]);
 
 /**
@@ -457,7 +461,7 @@ export function assembleAguiHistoryParts(
     if (event.type === 'TOOL_CALL_START') plan = attachToolCallToCurrentStep(plan, String(event.toolCallId || ''), plannedStepIndexFromToolEvent(event));
   }
   return {
-    plannedSteps: finalizePlannedExecutionSteps(plan).steps,
+    plannedSteps: events.some(event => event.type === 'RUN_FINISHED') ? finalizePlannedExecutionSteps(plan).steps : plan.steps,
     structured: replayChatContent(events),
     text: assembleTextFromEvents(events),
     thinking: assembleThinkingFromEvents(events),

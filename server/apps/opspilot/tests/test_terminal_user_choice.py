@@ -1,6 +1,7 @@
 """request_user_choice 发出即结束；校验失败不终止。"""
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -9,7 +10,12 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from apps.opspilot.metis.llm.chain.nested_stream import OWNED_EVENT_QUEUE_KEY
 from apps.opspilot.metis.llm.middleware.terminal_user_choice import TerminalUserChoiceMiddleware
-from apps.opspilot.utils.pending_question import consume_pending_question
+from apps.opspilot.utils.pending_question import (
+    TERMINAL_CHOICE_METADATA,
+    consume_pending_question,
+    deserialize_evidence,
+    messages_include_terminal_choice,
+)
 
 _LOCMEM = {
     "default": {
@@ -60,14 +66,93 @@ def test_valid_choice_ends_run_and_writes_visible_text():
     pending = consume_pending_question("thread:thread-ut")
     assert pending["kind"] == "user_choice"
     assert pending["question_text"] == result["messages"][1].content
+    assert result["messages"][1].response_metadata[TERMINAL_CHOICE_METADATA] == pending["choice_id"]
+    assert messages_include_terminal_choice(result["messages"])
 
 
-def test_guard_rejection_does_not_end_run(monkeypatch):
+@pytest.mark.asyncio
+async def test_direct_choice_tool_only_stops_for_a_resumable_question():
+    from apps.opspilot.metis.llm.chain.approval_tools import ApprovalToolsMixin
+
+    tool = ApprovalToolsMixin()._build_choice_tool()
+    call = {"id": "where", "name": tool.name, "type": "tool_call", "args": {"question": "请输入目标路径", "question_type": "text"}}
+    queue = asyncio.Queue()
+    config = {"configurable": {"thread_id": "direct", OWNED_EVENT_QUEUE_KEY: queue}}
+    issued = await tool.ainvoke(call, config=config)
+    pending = consume_pending_question("thread:direct")
+    assert issued.content == "请输入目标路径"
+    assert queue.get_nowait()["data"]["choice_id"] == pending["choice_id"] == issued.artifact[TERMINAL_CHOICE_METADATA]
+    assert messages_include_terminal_choice([issued])
+    assert not messages_include_terminal_choice([issued.model_copy(update={"name": "inventory_list"})])
+    assert not messages_include_terminal_choice([issued.model_copy(update={"status": "error"})])
+    assert not messages_include_terminal_choice([AIMessage(content="两点提示\n1. 核对环境\n2. 取得授权")])
+    no_session = await tool.ainvoke(call, config={"configurable": {OWNED_EVENT_QUEUE_KEY: queue}})
+    assert not messages_include_terminal_choice([no_session])
+    assert queue.empty()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extra", [{"unattended": True}, {"reply_channel": "WECOM_BOT"}])
+async def test_direct_tool_does_not_issue_question_on_one_way_channel(extra):
+    from apps.opspilot.metis.llm.chain.approval_tools import ApprovalToolsMixin
+
+    tool = ApprovalToolsMixin()._build_choice_tool()
+    queue = asyncio.Queue()
+    config = {"configurable": {"thread_id": "one-way", OWNED_EVENT_QUEUE_KEY: queue, "graph_request": SimpleNamespace(extra_config=extra)}}
+    call = {"id": "blocked", "name": tool.name, "type": "tool_call", "args": {"question": "是否继续？", "question_type": "confirm"}}
+    result = await tool.ainvoke(call, config=config)
+
+    assert not messages_include_terminal_choice([result])
+    assert consume_pending_question("thread:one-way") is None
+    assert queue.empty()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"question": "", "question_type": "confirm"},
+        {"question": "选哪一个？", "question_type": "single_select", "options": []},
+        {"question": "选哪些？", "question_type": "multi_select", "options": ["a", "a"]},
+    ],
+)
+async def test_unanswerable_model_and_direct_choice_requests_do_not_issue_cards(args):
+    from apps.opspilot.metis.llm.chain.approval_tools import ApprovalToolsMixin
+
+    tool = ApprovalToolsMixin()._build_choice_tool()
+    queue = asyncio.Queue()
+    runtime = _Runtime({"thread_id": "invalid", OWNED_EVENT_QUEUE_KEY: queue})
+    call = {"id": "invalid", "name": tool.name, "type": "tool_call", "args": args}
+    state = {"messages": [AIMessage(content="", tool_calls=[call])]}
+    assert TerminalUserChoiceMiddleware().after_model(state, runtime) is None
+
+    result = await tool.ainvoke(call, config=runtime.config)
+    assert not messages_include_terminal_choice([*state["messages"], result])
+    assert consume_pending_question("thread:invalid") is None
+    assert queue.empty()
+
+
+def test_missing_session_and_failed_save_never_emit_an_unresumable_question(monkeypatch):
     middleware = TerminalUserChoiceMiddleware()
-    monkeypatch.setattr(
-        "apps.opspilot.metis.llm.middleware.terminal_user_choice.guard_rejection",
-        lambda call, configurable: "选项不可信",
-    )
+    queue = asyncio.Queue()
+    call = {"id": "ask", "name": "request_user_choice", "args": {"question": "继续吗？", "question_type": "confirm"}}
+    state = {"messages": [AIMessage(content="", tool_calls=[call])]}
+    outcome = middleware.after_model(state, _Runtime({OWNED_EVENT_QUEUE_KEY: queue}))
+    assert "未发出提问" in outcome["messages"][-1].content
+    assert not messages_include_terminal_choice(outcome["messages"])
+    assert queue.empty()
+
+    def fail_save(*args):
+        raise ConnectionError("cache unavailable")
+
+    monkeypatch.setattr("apps.opspilot.metis.llm.middleware.terminal_user_choice.save_pending_question", fail_save)
+    with pytest.raises(ConnectionError, match="cache unavailable"):
+        middleware.after_model(state, _Runtime({"thread_id": "failed-save", OWNED_EVENT_QUEUE_KEY: queue}))
+    assert queue.empty()
+
+
+def test_guard_rejection_does_not_end_run():
+    middleware = TerminalUserChoiceMiddleware()
     state = {
         "messages": [
             AIMessage(
@@ -114,29 +199,39 @@ def test_choice_tool_description_mentions_turn_end():
     assert "本轮对话结束" in tool.description
 
 
-def test_answering_drops_choice_plan_and_skips_another_question():
-    from langchain_core.messages import HumanMessage, ToolMessage
-
-    from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, ToolExecutionStep, drop_type_choice_when_declared
+def test_only_the_answered_question_is_suppressed_and_new_missing_input_can_be_requested():
     from apps.opspilot.metis.llm.common.tool_failure import step_has_unasked_missing_params
+    from apps.opspilot.services.chat_service import _attach_pending_question
+    from apps.opspilot.utils.pending_question import peek_pending_question
 
-    history = [
-        HumanMessage(content="查 cpu"),
-        AIMessage(content="请选择对象类型\n\n1. 主机\n2. Pod"),
-        HumanMessage(content="先看看别的"),
-    ]
-    plan = ToolExecutionPlan(
-        goal="查",
-        steps=[
-            ToolExecutionStep(objective="问类型", tools=["request_user_choice"]),
-            ToolExecutionStep(objective="查指标", tools=["monitor_query_metric_data", "request_user_choice"]),
-        ],
-    )
-    cleaned = drop_type_choice_when_declared(plan, "先看看别的", history)
-    assert [step.tools for step in cleaned.steps] == [["monitor_query_metric_data"]]
-    missing = [ToolMessage(content="instance_ids is required", tool_call_id="1", name="query")]
-    assert step_has_unasked_missing_params(missing, conversation_messages=history) is False
-    assert step_has_unasked_missing_params(missing) is True
+    def ask(question, options, extra):
+        call = {"id": "ask", "name": "request_user_choice", "args": {"question": question, "question_type": "single_select", "options": options}}
+        state = {"messages": [AIMessage(content="", tool_calls=[call])]}
+        runtime = _Runtime({"thread_id": "parameters", "graph_request": SimpleNamespace(extra_config=extra)})
+        return TerminalUserChoiceMiddleware().after_model(state, runtime)
+
+    instances = ["数据库", "应用"]
+    initial = ask("请选择实例", instances, {})
+    card = peek_pending_question("thread:parameters")
+    assert initial["jump_to"] == "end"
+    chat = {}
+    _attach_pending_question(chat, {"thread_id": "parameters", "choice_id": card["choice_id"], "choice_option": "数据库"})
+    extra = chat["extra_config"]
+    assert ask("请选择实例", instances, extra) is None
+    assert peek_pending_question("thread:parameters") is None
+
+    missing = ToolMessage(content="metric is required", tool_call_id="m", name="query")
+    assert step_has_unasked_missing_params([missing])
+    followup = ask("请选择指标", ["吞吐量", "延迟"], extra)
+    assert followup["jump_to"] == "end"
+    assert peek_pending_question("thread:parameters")["question"] == "请选择指标"
+    assert not step_has_unasked_missing_params([missing, *followup["messages"]])
+
+    free_reply = {"user_message": "先解释一下区别"}
+    _attach_pending_question(free_reply, {"thread_id": "parameters"})
+    assert not free_reply["extra_config"].get("selected_choice")
+    clarification = ask("请选择指标", ["吞吐量", "延迟"], free_reply["extra_config"])
+    assert clarification["jump_to"] == "end"
 
 
 def test_pending_node_skips_intent_and_missing_node_falls_through():
@@ -242,6 +337,7 @@ def test_job_confirmation_ends_turn_with_original_script_and_current_card(monkey
     assert [option["label"] for option in events[0]["options"]] == proposal["options"]
     stored = consume_pending_question("thread:job-card")
     assert stored["job_confirmation"] == {"id": "proposal-A", "choice_id": events[0]["choice_id"], "owner": owner}
+    assert answer["messages"][-1].response_metadata[TERMINAL_CHOICE_METADATA] == stored["choice_id"]
     assert "1. 确认执行" in answer["messages"][-1].content == stored["question_text"]
     assert len(stored["evidence_messages"]) == 2
 
@@ -250,6 +346,81 @@ def test_job_confirmation_ends_turn_with_original_script_and_current_card(monkey
     other = result.model_copy(update={"name": "unrelated_tool"})
     assert TerminalUserChoiceMiddleware().before_model({"messages": [other]}, runtime) is None
     assert TerminalUserChoiceMiddleware().before_model({"messages": [result, other]}, runtime)["jump_to"] == "end"
+
+
+_JOB_OWNER = {"username": "tester", "domain": "test", "team_id": 1}
+_JOB_TARGET = {"source": "node_mgmt", "id": "default-container", "name": "默认容器节点", "ip": "172.19.0.13"}
+
+
+def _ask_about_job_target(question, question_type, options, *, selected=None):
+    call = {"id": "ask", "name": "request_user_choice", "args": {"question": question, "question_type": question_type, "options": options}}
+    listing = ToolMessage(
+        content=json.dumps({"result": True, "data": {"items": [_JOB_TARGET]}}),
+        name="job_mgmt_list_targets",
+        tool_call_id="inventory",
+        artifact={"produced_resource": True},
+    )
+    runtime = _Runtime(
+        {
+            "thread_id": "job-target-picker",
+            "caller_identity": _JOB_OWNER,
+            "_selected_job_target": selected,
+        }
+    )
+    state = {"messages": [listing, AIMessage(content="", tool_calls=[call])]}
+    return TerminalUserChoiceMiddleware().after_model(state, runtime)
+
+
+def test_model_target_picker_binds_the_authorized_id_on_the_first_click():
+    from apps.opspilot.services.chat_service import _attach_pending_question
+    from apps.opspilot.utils.pending_question import peek_pending_question
+
+    answer = _ask_about_job_target(
+        "这次作业在哪台主机执行？",
+        "single_select",
+        ["默认容器节点（172.19.0.13，Linux，容器类型）", "取消本次任务，暂不执行"],
+    )
+    pending = peek_pending_question("thread:job-target-picker")
+    choice = pending["options"][0]
+    assert answer["jump_to"] == "end"
+    assert choice["label"] == "默认容器节点 172.19.0.13 (node_mgmt:default-container)"
+    assert pending["options"][-1]["label"] == "取消"
+    assert pending["job_target_choice"]["options"][choice["key"]] == _JOB_TARGET
+
+    request = {"extra_config": {"caller_identity": _JOB_OWNER}}
+    _attach_pending_question(request, {"thread_id": "job-target-picker", "choice_id": pending["choice_id"], "choice_option": choice["key"]})
+    resumed = request["extra_config"]["pending_question"]
+    assert resumed["selected_job_target"] == {**_JOB_TARGET, "owner": _JOB_OWNER}
+    assert "job_target_inventory" not in resumed
+
+
+def test_model_target_picker_does_not_bind_conflicting_model_metadata():
+    answer = _ask_about_job_target("这次作业在哪台主机执行？", "single_select", ["默认容器节点（192.0.2.55，Linux）", "取消（不执行）"])
+    assert answer["jump_to"] == "end"
+    pending = consume_pending_question("thread:job-target-picker")
+    assert "job_target_choice" not in pending
+
+
+def test_bound_target_blocks_a_reworded_host_picker_and_preserves_other_questions():
+    selected = {**_JOB_TARGET, "owner": _JOB_OWNER}
+    answer = _ask_about_job_target("请选择本次任务的执行主机。", "single_select", ["默认容器节点（172.19.0.13，Linux）", "取消（不执行）"], selected=selected)
+    assert answer is None
+    assert consume_pending_question("thread:job-target-picker") is None
+
+    answer = _ask_about_job_target("要保存核验报告吗？", "confirm", ["是", "否"], selected=selected)
+    pending = consume_pending_question("thread:job-target-picker")
+    assert answer["jump_to"] == "end"
+    assert [option["label"] for option in pending["options"]] == ["是", "否"]
+    assert pending["selected_job_target"] == selected
+    assert "job_target_choice" not in pending
+
+
+def test_single_inventory_target_does_not_turn_an_unrelated_confirmation_into_a_target_picker():
+    answer = _ask_about_job_target("要保存核验报告吗？", "confirm", ["是", "否"])
+    pending = consume_pending_question("thread:job-target-picker")
+    assert answer["jump_to"] == "end"
+    assert [option["label"] for option in pending["options"]] == ["是", "否"]
+    assert "job_target_choice" not in pending
 
 
 @pytest.mark.asyncio
@@ -295,3 +466,67 @@ def test_delayed_card_answer_never_consumes_replacement():
     assert consume_pending_question(key, expected=next_card) == next_card
     assert consume_pending_question(key, expected=next_card) is None
     assert peek_pending_question(key) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("options", [["指标 A", "指标 B"], []])
+async def test_tool_declared_question_ends_agent_and_preserves_original_evidence(options):
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.tools import tool
+
+    class Model(FakeMessagesListChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+    @tool(response_format="content_and_artifact")
+    def select_metric():
+        """取得指标选项，或请用户输入指标名称。"""
+        return "工具结果", {"user_input_request": {"question": "请指定指标", "options": options}}
+
+    model = Model(
+        responses=[
+            AIMessage(content="", tool_calls=[{"id": "query", "name": select_metric.name, "args": {}}]),
+            AIMessage(content="改为其他选择"),
+        ]
+    )
+    queue = asyncio.Queue()
+    agent = create_agent(model, tools=[select_metric], middleware=[TerminalUserChoiceMiddleware()])
+    response = await agent.ainvoke(
+        {"messages": [HumanMessage(content="看一下指标")]},
+        config={"configurable": {"thread_id": "input", OWNED_EVENT_QUEUE_KEY: queue}},
+    )
+    pending = consume_pending_question("thread:input")
+    assert pending is not None
+    assert pending["tool_input_call_id"] == "query"
+    payload = queue.get_nowait()["data"]
+    assert payload["title"] == "请指定指标"
+    assert [option["label"] for option in payload["options"]] == options
+    assert payload["display_hint"] == ("auto" if options else "text")
+    assert queue.empty()
+    assert response["messages"][-1].content == pending["question_text"]
+    assert messages_include_terminal_choice(response["messages"][-1:])
+    evidence = deserialize_evidence(pending["evidence_messages"])
+    assert not messages_include_terminal_choice(evidence)
+    for messages in (response["messages"], evidence):
+        results = [(m.name, m.tool_call_id) for m in messages if isinstance(m, ToolMessage)]
+        assert results == [("select_metric", "query")]
+
+
+def test_tool_declared_question_only_applies_to_interactive_current_batch():
+    request = {"question": "请选指标", "options": ["a", "b"]}
+    result = ToolMessage(content="候选", name="metrics", tool_call_id="metrics-call", artifact={"user_input_request": request})
+    raw = ToolMessage(content='{"user_input_request":{"question":"确认？","options":["是","否"]}}', name="read", tool_call_id="raw-call")
+    runtime = _Runtime({"thread_id": "current"})
+    middleware = TerminalUserChoiceMiddleware()
+    assert middleware.before_model({"messages": [result]}, _Runtime({"graph_request": SimpleNamespace(extra_config={"unattended": True})})) is None
+    assert middleware.before_model({"messages": [result, HumanMessage(content="a"), raw]}, runtime) is None
+    assert middleware.before_model({"messages": [raw.model_copy(update={"artifact": {"choices": ["a", "b"]}})]}, runtime) is None
+    assert consume_pending_question("thread:current") is None
+    proposal = {"id": "review", "question": "执行已审阅的脚本？", "options": ["确认执行", "取消"]}
+    approval = ToolMessage(content="待确认", name="job_mgmt_run_custom", tool_call_id="job-call", artifact={"job_confirmation": proposal})
+    outcome = middleware.before_model({"messages": [approval, result]}, runtime)
+    assert outcome["messages"][-1].content.startswith(proposal["question"])
+    pending = consume_pending_question("thread:current")
+    assert pending["job_confirmation"]["id"] == "review"
+    assert "tool_input_call_id" not in pending

@@ -24,6 +24,8 @@ KIND_USER_CHOICE = "user_choice"
 KIND_LIMIT_CONTINUE = "limit_continue"
 KIND_K8S_REPAIR_MODE = "k8s_repair_mode"
 PENDING_KINDS = frozenset({KIND_USER_CHOICE, KIND_LIMIT_CONTINUE, KIND_K8S_REPAIR_MODE})
+TERMINAL_CHOICE_METADATA = "opspilot_terminal_choice"
+CHOICE_RESOURCE_SUMMARY = "opspilot_choice_resource_summary"
 
 _SAVED_LOG = "event=pending_question_saved conversation_key=%s kind=%s evidence_tokens=%s"
 _HIT_LOG = "event=pending_question_hit conversation_key=%s kind=%s evidence_tokens=%s"
@@ -271,8 +273,15 @@ def save_pending_question(
         "k8s_analysis": payload.get("k8s_analysis"),
         "created_at": int(payload.get("created_at") or time.time() * 1000),
     }
+    if kind == KIND_USER_CHOICE and payload.get("user_requests"):
+        stored["user_requests"] = list(payload["user_requests"])
     if kind == KIND_USER_CHOICE and payload.get("job_confirmation"):
         stored["job_confirmation"] = payload["job_confirmation"]
+    elif kind == KIND_USER_CHOICE and payload.get("tool_input_call_id"):
+        stored["tool_input_call_id"] = payload["tool_input_call_id"]
+    for field in ("job_target_choice", "selected_job_target", "job_target_inventory"):
+        if payload.get(field):
+            stored[field] = payload[field]
     draft = _skill_package_draft(payload.get("skill_package_draft"))
     if draft is not None:
         stored["skill_package_draft"] = draft
@@ -358,46 +367,22 @@ def is_numbered_question(text: str) -> bool:
     return False
 
 
-def is_choice_prompt_text(text: str) -> bool:
-    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
-    if any(line.startswith("1.") or line.startswith("1、") for line in lines):
-        return True
-    return False
-
-
 def messages_include_terminal_choice(messages: list[Any] | None) -> bool:
-    """本步已经向用户发出选择，外层不应再总结或进入后续步骤。"""
+    """只有本步发卡产生的回执可以暂停外层计划。"""
     for message in messages or []:
-        for call in getattr(message, "tool_calls", None) or []:
-            name = call.get("name") if isinstance(call, dict) else getattr(call, "name", "")
-            if str(name or "") == "request_user_choice":
-                return True
-        if str(getattr(message, "name", "") or "") == "request_user_choice":
-            return True
-        if is_choice_prompt_text(str(getattr(message, "content", "") or "")):
-            return True
-    return False
-
-
-def is_answer_after_choice_prompt(messages: list[Any] | None) -> bool:
-    """上一条助手是提问文本，本条用户消息是回答。"""
-    items = list(messages or [])
-    last_human = -1
-    for index, message in enumerate(items):
-        if isinstance(message, HumanMessage) or getattr(message, "type", "") == "human":
-            last_human = index
-    if last_human <= 0:
-        return False
-    metadata = getattr(items[last_human], "response_metadata", {}) or {}
-    if "selected_choice" in metadata:
-        return metadata["selected_choice"] is True
-    for message in reversed(items[:last_human]):
-        message_type = str(getattr(message, "type", "") or "")
-        if message_type in {"tool", "system"} or isinstance(message, ToolMessage):
+        if isinstance(message, AIMessage):
+            receipt = message.response_metadata
+        elif (
+            isinstance(message, ToolMessage)
+            and message.status == "success"
+            and message.name in {"request_user_choice", "prepare_conversation_skill_package"}
+        ):
+            receipt = message.artifact
+        else:
             continue
-        if message_type not in {"ai", "AIMessage"} and not isinstance(message, AIMessage):
-            return False
-        return is_choice_prompt_text(str(getattr(message, "content", "") or ""))
+        choice_id = receipt.get(TERMINAL_CHOICE_METADATA) if isinstance(receipt, dict) else None
+        if isinstance(choice_id, str) and choice_id:
+            return True
     return False
 
 

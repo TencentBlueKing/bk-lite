@@ -4,6 +4,7 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Input, message as antMessage, Select, Spin} from 'antd';
 import {ClockCircleOutlined, LoadingOutlined} from '@ant-design/icons';
 import {useTranslation} from './host';
+import {ChatMarkdown} from './Markdown';
 import {UserChoiceOption, UserChoiceRequest} from './types';
 import {isUserChoiceRequestClosed, normalizeUserChoiceOptions} from './userChoiceOptions';
 import { useImeEnterGuard } from './imeKeyboard';
@@ -275,9 +276,15 @@ const UserChoiceCard: React.FC<UserChoiceCardProps> = ({ request, onSubmit, onSe
       )}
 
       {/* Title */}
-      <div className="mb-2.5 whitespace-pre-wrap break-words text-[13px] font-semibold text-[var(--color-text-1)]">
-        {request.title}
-      </div>
+      {/^ {0,3}(?:`{3,}|~{3,})/m.test(request.title) ? (
+        <div className="mb-2.5 [&_pre]:max-h-48">
+          <ChatMarkdown content={request.title} />
+        </div>
+      ) : (
+        <div className="mb-2.5 whitespace-pre-wrap break-words text-[13px] font-semibold text-[var(--color-text-1)]">
+          {request.title}
+        </div>
+      )}
 
       {/* Description */}
       {request.description && (

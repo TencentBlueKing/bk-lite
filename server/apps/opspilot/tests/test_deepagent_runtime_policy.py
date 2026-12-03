@@ -1244,6 +1244,7 @@ def test_drop_type_choice_when_declared_strips_monitor_type_ask(caplog):
         steps=[
             ToolExecutionStep(objective="列类型并确认", tools=["monitor_list_objects", "request_user_choice"]),
             ToolExecutionStep(objective="列实例", tools=["monitor_list_object_instances"]),
+            ToolExecutionStep(objective="确认采样时间范围", tools=["request_user_choice"]),
         ],
     )
     k8s = ToolExecutionPlan(
@@ -1269,6 +1270,7 @@ def test_drop_type_choice_when_declared_strips_monitor_type_ask(caplog):
     assert [step.tools for step in mixed_stripped.steps] == [
         ["monitor_list_objects"],
         ["monitor_list_object_instances"],
+        ["request_user_choice"],
     ]
 
     undeclared = drop_type_choice_when_declared(plan, "fusion-collector-default 的 CPU")
@@ -1666,9 +1668,9 @@ def test_missing_query_params_ask_user_instead_of_cli_fallback():
 
     missing = ToolMessage(content='{"error": "metric is required"}', name="monitor_query_metric_data", tool_call_id="c1")
     uvx_reply = AIMessage(content="建议采用替代方案：uvx fusion-monitor --target fusion-")
-    choice = ToolMessage(content="用户回答: CPU使用率", name="request_user_choice", tool_call_id="c2")
+    choice = ToolMessage(content="请求选项无效", name="request_user_choice", tool_call_id="c2", status="error")
     assert step_has_unasked_missing_params([missing, uvx_reply])
-    assert not step_has_unasked_missing_params([missing, choice])
+    assert step_has_unasked_missing_params([missing, choice])
     assert is_substitute_plan_message(uvx_reply)
     assert not is_substitute_plan_message(choice)
 
@@ -1712,16 +1714,21 @@ def test_compact_planned_execution_messages_truncates_tool_and_ai_text():
     from langchain_core.messages import AIMessage, ToolMessage
 
     from apps.opspilot.metis.llm.agent.tool_execution_planner import compact_planned_execution_messages
+    from apps.opspilot.metis.llm.common.tool_input import tool_input_request, user_input_artifact
+    from apps.opspilot.utils.pending_question import TERMINAL_CHOICE_METADATA, messages_include_terminal_choice
 
+    question = "请选择要查询的指标"
     messages = [
-        ToolMessage(content="t" * 5000, tool_call_id="c1", name="diagnose_kubernetes_pod_issues"),
-        AIMessage(content="a" * 3000),
+        ToolMessage(content="t" * 5000, tool_call_id="c1", name="lookup", artifact=user_input_artifact(question, ["CPU", "内存"])),
+        AIMessage(content="a" * 3000, response_metadata={TERMINAL_CHOICE_METADATA: "card-id"}),
         AIMessage(content="keep tool call", tool_calls=[{"id": "1", "name": "x", "args": {}}]),
     ]
     out = compact_planned_execution_messages(messages, max_tool_chars=120, max_ai_chars=80)
     assert len(out[0].content) <= 120
     assert out[0].content.endswith("...(truncated)")
+    assert tool_input_request(out[0]) == {"question": question, "options": ["CPU", "内存"]}
     assert len(out[1].content) <= 80
+    assert messages_include_terminal_choice([out[1]])
     assert out[2].content == "keep tool call"
 
 

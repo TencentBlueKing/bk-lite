@@ -1,4 +1,7 @@
+import re
+
 from apps.rpc.base import RpcClient
+from apps.rpc.sensitive import sanitize_sensitive_data
 
 RPC_TIMEOUT_GRACE_SECONDS = 1
 # 本地执行的 NATS 等待要比子进程 execute_timeout 多留一段，避免 telegraf 还在跑时 RPC 先超时。
@@ -67,10 +70,12 @@ class Executor(object):
         )
         return return_data
 
-    def execute_local_stream(self, command, timeout=60, shell=None, execution_id=None, stream_log_topic=None, env=None, bat_args=None):
+    def execute_local_stream(
+        self, command, timeout=60, shell=None, execution_id=None, stream_log_topic=None, env=None, bat_args=None, *, with_status=False
+    ):
         """
         执行本地命令（流式）：在阻塞返回全量结果的同时，agent 按行 publish stdout/stderr
-        到 stream_log_topic。返回值与 execute_local 一致。
+        到 stream_log_topic。with_status 保留进程退出码和执行器错误分类。
 
         :param command: 要执行的命令
         :param timeout: 执行超时时间(秒)
@@ -90,8 +95,35 @@ class Executor(object):
             request_data["execution_id"] = execution_id
         if stream_log_topic:
             request_data["stream_log_topic"] = stream_log_topic
-        return_data = self.local_client.run(self.instance_id, request_data, _timeout=timeout)
-        return return_data
+        if not with_status:
+            return self.local_client.run(self.instance_id, request_data, _timeout=timeout)
+        response = self.local_client.run(self.instance_id, request_data, _timeout=_resolve_rpc_timeout(timeout), _raw=True)
+        success = response.get("success")
+        if type(success) is not bool:
+            raise ValueError("节点执行器回执缺少有效的布尔状态")
+        if success and isinstance(response.get("result"), dict):
+            return response["result"]
+        if not success:
+            response = sanitize_sensitive_data(response)
+        code = response.get("code")
+        error = response.get("error") or ""
+        exit_code = response.get("exit_code")
+        if exit_code is not None and type(exit_code) is not int:
+            raise ValueError("节点执行器回执的退出码无效")
+        if exit_code is None:
+            exit_code = 0 if success else None
+            if not success and code in (None, "", "execution_failure"):
+                # 旧节点在协议的 error 字段写进程退出码。result 是脚本输出，不能用来判定状态。
+                match = re.match(r"^Command execution failed with exit code (-?[0-9]{1,10}): ", error)
+                if match:
+                    exit_code = int(match[1])
+        return {
+            "success": success,
+            "code": code,
+            "exit_code": exit_code,
+            "stdout": response.get("stdout", response.get("result", "")),
+            "stderr": response.get("stderr") or error,
+        }
 
     def execute_ssh(
         self,

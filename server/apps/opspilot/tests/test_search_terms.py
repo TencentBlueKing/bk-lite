@@ -2,7 +2,8 @@
 
 import json
 
-from langchain_core.messages import ToolMessage
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from apps.core.utils.loader import LanguageLoader
 from apps.opspilot.metis.llm.middleware.tool_runtime import repeated_or_search_denial, terminal_success_denial
@@ -328,6 +329,54 @@ def test_non_empty_success_can_query_again_with_different_args():
         },
     )()
     assert repeated_or_search_denial(request) is None
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "allowed"),
+    [
+        ({"source": "manual"}, {"source": "node_mgmt"}, True),
+        ({"source": "节点管理目标"}, {"source": "job_mgmt"}, True),
+        ({"source": "job_mgmt", "os_type": "linux"}, {"source": "作业管理目标", "os_type": "windows"}, False),
+        ({"source": "节点管理目标", "cursor": "node-4"}, {"source": "node_mgmt", "cursor": "node-4", "os_type": "windows"}, False),
+        ({"source": "manual", "cursor": "9"}, {"source": "manual", "cursor": "3"}, True),
+    ],
+)
+def test_empty_inventory_only_blocks_new_filters_within_the_same_source_and_page(monkeypatch, first, second, allowed):
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+
+    from apps.opspilot.metis.llm.middleware.tool_runtime import ToolVisibilityMiddleware
+    from apps.opspilot.metis.llm.tools.job_mgmt import tools
+
+    class InventoryModel(FakeMessagesListChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+    invoked = []
+
+    def list_page(config, source, cursor, os_type):
+        invoked.append(source)
+        items = [] if len(invoked) == 1 else [{"id": "inventory-hit"}]
+        return {"result": True, "data": {"items": items}}
+
+    monkeypatch.setattr(tools, "list_job_targets", list_page)
+    inventory = tools.job_mgmt_list_targets
+    calls = [
+        AIMessage(content="", tool_calls=[{"name": inventory.name, "id": str(index), "args": args}]) for index, args in enumerate((first, second))
+    ]
+    agent = create_agent(
+        InventoryModel(responses=[*calls, AIMessage(content="完成")]),
+        tools=[inventory],
+        middleware=[ToolVisibilityMiddleware(business_tools=[inventory], active_tools=[inventory])],
+    )
+    state = agent.invoke({"messages": [HumanMessage(content="列出可用目标")]})
+    actual = [message for message in state["messages"] if isinstance(message, ToolMessage)][-1]
+    if allowed:
+        assert invoked == [first["source"], second["source"]]
+        assert "inventory-hit" in actual.content
+    else:
+        assert invoked == [first["source"]]
+        assert actual.status == "error" and "空结果" in actual.content
 
 
 def test_empty_result_blocks_any_tool_retry():

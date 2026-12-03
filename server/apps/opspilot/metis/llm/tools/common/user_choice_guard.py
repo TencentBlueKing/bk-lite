@@ -1,5 +1,18 @@
 from dataclasses import dataclass, field
-from typing import Iterable, Optional
+from typing import Iterable, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+
+class AskUserInput(BaseModel):
+    question: str = Field(description="完整的一句问句，具体、引用用户原话或当前上下文里的关键词。脱离上下文用户也能看懂。")
+    question_type: Literal["single_select", "multi_select", "confirm", "text"] = Field(
+        description="single_select=N选1; multi_select=N选若干; confirm=是/否; text=开放式输入"
+    )
+    options: list[str] | None = Field(
+        default=None,
+        description="single_select/multi_select 必填，选项必须来自真实查询结果，至少 2 项；类型很多时也要全部放入，前端会显示下拉框。confirm/text 必须为 None。禁止用纯文本列出选项。",
+    )
 
 
 @dataclass(frozen=True)
@@ -41,17 +54,10 @@ def validate_user_choice_options(
     if len(allowed_options) == 1 and guard.single_option_message:
         return guard.single_option_message
 
-    invalid_options = [
-        option for option in normalized_options
-        if not _option_matches_allowed(option, allowed_options, guard.allowed_aliases)
-    ]
+    invalid_options = [option for option in normalized_options if not _option_matches_allowed(option, allowed_options, guard.allowed_aliases)]
     if not invalid_options:
         return ""
 
     allowed = "、".join(allowed_options)
     invalid = "、".join(invalid_options)
-    return (
-        f"检测到 {guard.target_label}选择项不是来自真实配置，已阻止向用户展示。"
-        f"真实可用{guard.target_label}只有：{allowed}。无效选项：{invalid}。"
-        "请先调用工具查询真实目标位置，或仅使用真实名称重新发起选择。"
-    )
+    return f"检测到 {guard.target_label}选择项不是来自真实配置，已阻止向用户展示。" f"真实可用{guard.target_label}只有：{allowed}。无效选项：{invalid}。" "请先调用工具查询真实目标位置，或仅使用真实名称重新发起选择。"

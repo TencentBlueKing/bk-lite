@@ -8,12 +8,42 @@ export interface JobOutputTarget {
 }
 
 export interface JobOutputValue {
-  task_id?: number | string;
-  status?: string;
-  targets?: JobOutputTarget[];
+  task_id: number;
+  status: string;
+  targets: JobOutputTarget[];
   result_url?: string;
   waited_seconds?: number;
   kind?: string;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const asText = (value: unknown) => typeof value === 'string' ? value : '';
+
+export function parseJobOutput(value: unknown): JobOutputValue | undefined {
+  if (!isRecord(value)) return undefined;
+  const rawId = value.task_id;
+  const taskId = typeof rawId === 'string' && /^\d+$/.test(rawId) ? Number(rawId) : rawId;
+  if (typeof taskId !== 'number' || !Number.isSafeInteger(taskId) || taskId <= 0) return undefined;
+
+  const targets = Array.isArray(value.targets) ? value.targets.filter(isRecord).map(target => ({
+    name: asText(target.name),
+    ip: asText(target.ip),
+    stdout: asText(target.stdout),
+    stderr: asText(target.stderr),
+    exit_code: typeof target.exit_code === 'number' && Number.isInteger(target.exit_code) ? target.exit_code : null,
+    timed_out: target.timed_out === true,
+  })) : [];
+
+  return {
+    task_id: taskId,
+    status: asText(value.status),
+    targets,
+    result_url: typeof value.result_url === 'string' ? value.result_url : undefined,
+    waited_seconds: typeof value.waited_seconds === 'number' ? value.waited_seconds : undefined,
+    kind: typeof value.kind === 'string' ? value.kind : undefined,
+  };
 }
 
 const JOB_RESULT_URL = /^\/job\/execution\/job-record\?id=\d+$/;
@@ -45,15 +75,16 @@ const fileWaitText = (seconds: number | undefined) => {
   return waited ? `${waited}。${action}` : action;
 };
 
-export const renderJobOutputHtml = (value: JobOutputValue | null | undefined) => {
-  if (!value) return '';
-  const targets = Array.isArray(value.targets) ? value.targets : [];
+export const jobOutputTitle = (value: JobOutputValue) => `作业 ${value.task_id}：${value.status}`;
+
+export const renderJobOutputHtml = (value: JobOutputValue) => {
+  const targets = value.targets;
   const produced = targets.some((target) => Boolean(target.stdout || target.stderr || target.timed_out));
-  const heading = `作业 ${escapeHtml(String(value.task_id || ''))}：${escapeHtml(value.status || '')}`;
+  const heading = escapeHtml(jobOutputTitle(value));
   if (!produced) {
-    const url = typeof value.result_url === 'string' && JOB_RESULT_URL.test(value.result_url) ? value.result_url : '';
+    const url = value.result_url && JOB_RESULT_URL.test(value.result_url) ? value.result_url : '';
     const link = url
-      ? `<p><a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">查看作业 ${escapeHtml(String(value.task_id || ''))} 的结果</a></p>`
+      ? `<p><a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">查看作业 ${value.task_id} 的结果</a></p>`
       : '';
     const detail = value.kind === 'file' ? fileWaitText(value.waited_seconds) : waitText(value.waited_seconds);
     return `<div class="job-script-output"><p>${heading}。${escapeHtml(detail)}</p>${link}</div>`;

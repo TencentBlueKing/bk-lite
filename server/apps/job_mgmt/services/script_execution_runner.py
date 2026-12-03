@@ -305,6 +305,7 @@ class ScriptExecutionRunner(ExecutionTaskBaseService):
                     bat_args=bat_args,
                     execution_id=str(execution_id),
                     stream_log_topic=build_stream_topic(execution_id, target_key),
+                    with_status=True,
                 )
             else:
                 target_id = target_info.get("target_id")
@@ -354,7 +355,7 @@ class ScriptExecutionRunner(ExecutionTaskBaseService):
                 is_timeout = str(exec_result.get("code", "")) == "timeout" or exec_result.get("category") == "remote_timeout"
                 if is_timeout:
                     result["status"] = ExecutionStatus.TIMEOUT
-                elif result["exit_code"] == 0:
+                elif result["exit_code"] == 0 and exec_result.get("success") is not False:
                     result["status"] = ExecutionStatus.SUCCESS
                 else:
                     result["status"] = ExecutionStatus.FAILED
