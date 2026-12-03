@@ -24,10 +24,19 @@ from apps.monitor.tasks.services.policy_scan import MonitorPolicyScan
 from apps.monitor.tasks.utils.policy_methods import period_to_seconds, source_has_dispatch_targets
 
 _pending_policy_id = ContextVar("monitor_scan_policy_id", default=None)
+_pending_scan_call = ContextVar("monitor_scan_lock_call", default=None)
+
+_RELEASE_OWN_LOCK_SCRIPT = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end"
+
+
+class _PolicyScanRedisUnavailable(Exception):
+    """singleton backend 上没有可用的 redis 客户端。"""
 
 
 class PolicyScanSingleton(Singleton):
-    """重复投递时记下被锁跳过，不改变 Singleton 的锁语义。"""
+    """重复投递时记下被锁跳过。锁会过期；结束时只释放自己仍持有的锁。"""
+
+    lock_expiry = 30 * 60
 
     def apply_async(self, args=None, kwargs=None, **options):
         policy_id = None
@@ -36,16 +45,107 @@ class PolicyScanSingleton(Singleton):
         elif kwargs:
             policy_id = kwargs.get("policy_id")
         token = _pending_policy_id.set(policy_id)
+        call_token = _pending_scan_call.set((list(args or []), dict(kwargs or {})))
         try:
             return super().apply_async(args=args, kwargs=kwargs, **options)
         finally:
             _pending_policy_id.reset(token)
+            _pending_scan_call.reset(call_token)
 
     def on_duplicate(self, existing_task_id):
         policy_id = _pending_policy_id.get()
         if policy_id not in (None, ""):
+            _expire_legacy_policy_scan_lock(self, policy_id)
             record_scan_locked(policy_id)
         return super().on_duplicate(existing_task_id)
+
+    def on_success(self, retval, task_id, args, kwargs):
+        _release_policy_scan_lock_if_owner(self, task_id, args, kwargs)
+
+    def on_failure(self, exc, task_id, args, kwargs, einfo):
+        _release_policy_scan_lock_if_owner(self, task_id, args, kwargs)
+
+
+def _policy_scan_redis(task):
+    try:
+        backend = task.singleton_backend
+        client = getattr(backend, "redis", None)
+    except Exception as exc:
+        raise _PolicyScanRedisUnavailable() from exc
+    if client is None:
+        raise _PolicyScanRedisUnavailable()
+    return client
+
+
+def _duplicate_policy_scan_lock(task, policy_id):
+    pending = _pending_scan_call.get()
+    if pending is None:
+        args, kwargs = [policy_id], {}
+    else:
+        args, kwargs = pending
+    return task.generate_lock(task.name, args, kwargs)
+
+
+def _running_policy_scan_lock(task, policy_id):
+    request = task.request
+    args = getattr(request, "args", None)
+    kwargs = getattr(request, "kwargs", None)
+    if args or kwargs:
+        return task.generate_lock(task.name, list(args), dict(kwargs or {}))
+    return task.generate_lock(task.name, [policy_id], {})
+
+
+def _expire_legacy_policy_scan_lock(task, policy_id):
+    """旧锁 TTL 恰好为 -1 时补上过期时间，不删除。失败只记类型，然后照常被锁跳过。"""
+    try:
+        client = _policy_scan_redis(task)
+        lock = _duplicate_policy_scan_lock(task, policy_id)
+        if client.ttl(lock) == -1:
+            client.expire(lock, task.lock_expiry)
+            logger.info("event=policy_scan_lock_expiry_set policy_id=%s", policy_id)
+    except Exception as exc:
+        logger.warning(
+            "event=policy_scan_lock_expiry_failed policy_id=%s error_type=%s",
+            policy_id,
+            type(exc).__name__,
+        )
+
+
+def _release_policy_scan_lock_if_owner(task, task_id, args, kwargs):
+    """比较本次回调的 task_id 后删除。不调用 Singleton.on_success / on_failure。"""
+    if not task_id:
+        return
+    try:
+        client = _policy_scan_redis(task)
+    except _PolicyScanRedisUnavailable:
+        return
+    lock = task.generate_lock(task.name, args, kwargs)
+    client.eval(_RELEASE_OWN_LOCK_SCRIPT, 1, lock, task_id)
+
+
+def _policy_scan_still_owned(task, policy_id, task_id):
+    try:
+        client = _policy_scan_redis(task)
+    except _PolicyScanRedisUnavailable:
+        return False
+    lock = _running_policy_scan_lock(task, policy_id)
+    owner = client.get(lock)
+    if owner == task_id:
+        return True
+    if owner is not None:
+        return False
+    return bool(task.aquire_lock(lock, task_id))
+
+
+def _policy_scan_lock_lost_result(policy_id, started_at):
+    """request.id 为空时不查 Redis。锁不是本任务的则本轮不扫描。"""
+    task_id = getattr(scan_policy_task.request, "id", None)
+    if not task_id:
+        return None
+    if _policy_scan_still_owned(scan_policy_task, policy_id, task_id):
+        return None
+    logger.info("event=policy_scan_lock_lost policy_id=%s", policy_id)
+    return {"success": False, "duration": time.time() - started_at, "message": "lock lost"}
 
 
 def _run_scan_and_record_success(policy_obj, scan_time, *, record_outcome=True):
@@ -94,6 +194,9 @@ def scan_policy_task(policy_id):
         dict: 执行结果 {"success": bool, "duration": float, "message": str}
     """
     start_time = time.time()
+    stopped = _policy_scan_lock_lost_result(policy_id, start_time)
+    if stopped is not None:
+        return stopped
     logger.info(f"开始执行监控策略扫描任务，策略ID: {policy_id}")
 
     try:
