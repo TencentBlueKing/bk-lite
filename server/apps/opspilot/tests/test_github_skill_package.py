@@ -8,6 +8,7 @@ import pytest
 from django.core.cache import cache
 from django.test import override_settings
 
+from apps.opspilot.metis.llm.middleware.conversation_skill_package import ConversationSkillPackageMiddleware
 from apps.opspilot.models import SkillPackage
 from apps.opspilot.services import github_skill_source
 from apps.opspilot.services.conversation_skill_package import (
@@ -17,8 +18,6 @@ from apps.opspilot.services.conversation_skill_package import (
     note_turn_python,
     prepare_conversation_skill_package,
     publish_conversation_skill_package_choice,
-    skill_package_context_window,
-    skill_package_output_room,
     skill_package_rewrite_pending,
     try_commit_conversation_skill_package,
 )
@@ -342,13 +341,13 @@ def test_github_failures_do_not_write(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_project_without_python_asks_for_a_python_rewrite(monkeypatch):
+def test_project_without_python_does_not_send_the_source(monkeypatch):
     skill = _skill()
     opener = _opener({"README.md": "这是一个 Node 工具\n", "src/main.js": "console.log(1)\n"})
     prepared = _prepare(monkeypatch, skill, opener, "请把 https://github.com/acme/demo 做成技能包", skill_markdown="")
     assert prepared["ok"] is False
-    assert "用 Python 重写" in prepared["text"]
-    assert "console.log(1)" in prepared["text"]
+    assert prepared["text"] == "当前只会安装 Python 依赖，这个项目不能在技能里直接跑。"
+    assert "console.log(1)" not in prepared["text"]
     assert SkillPackage.objects.count() == 0
     rewritten = _prepare(
         monkeypatch,
@@ -500,12 +499,12 @@ def test_missing_master_uses_default_branch_even_if_model_sends_master(monkeypat
         skill_markdown="",
     )
     assert prepared["ok"] is False
-    assert "用 Python 重写" in prepared["text"]
-    assert "Java 项目" in prepared["text"]
+    assert prepared["text"] == "当前只会安装 Python 依赖，这个项目不能在技能里直接跑。"
+    assert "Java 项目" not in prepared["text"]
 
 
 @pytest.mark.django_db
-def test_large_listing_asks_for_a_subdirectory_without_downloading_bodies(monkeypatch):
+def test_large_non_python_listing_does_not_download_source(monkeypatch):
     skill = _skill()
     seen = []
 
@@ -522,13 +521,14 @@ def test_large_listing_asks_for_a_subdirectory_without_downloading_bodies(monkey
                 ],
             }
             return 200, json.dumps(tree).encode()
+        if url.endswith("/README.md"):
+            return 200, b"readme\n"
         return 404, b""
 
     prepared = _prepare(monkeypatch, skill, opener, "请把 https://github.com/acme/demo 做成技能包", skill_markdown="")
     assert prepared["ok"] is False
-    assert "20 MB" in prepared["text"]
-    assert "请指定子目录" in prepared["text"]
-    assert not any(url.startswith("https://raw.githubusercontent.com/") for url in seen)
+    assert prepared["text"] == "当前只会安装 Python 依赖，这个项目不能在技能里直接跑。"
+    assert not any("Main.java" in url for url in seen)
     assert SkillPackage.objects.count() == 0
 
 
@@ -933,7 +933,7 @@ def test_download_budget_asks_for_a_subdirectory(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_non_python_excerpt_includes_the_whole_implementation(monkeypatch):
+def test_non_python_repo_does_not_send_source_to_the_model(monkeypatch):
     skill = _skill()
     big = "A" * 50000
     opener = _opener({"README.md": "说明\n", "src/Main.java": big, "src/Other.java": "TAIL_MARKER\n"})
@@ -945,8 +945,10 @@ def test_non_python_excerpt_includes_the_whole_implementation(monkeypatch):
         skill_markdown="",
     )
     assert prepared["ok"] is False
-    assert big in prepared["text"]
-    assert "TAIL_MARKER" in prepared["text"]
+    assert prepared["code"] == "unusable"
+    assert prepared["text"] == "当前只会安装 Python 依赖，这个项目不能在技能里直接跑。"
+    assert big not in prepared["text"]
+    assert "TAIL_MARKER" not in prepared["text"]
 
 
 def test_rewrite_reply_is_not_a_confirm_card():
@@ -1072,13 +1074,6 @@ def test_extract_turn_python_uses_the_last_script_and_ignores_prose():
     assert consume_turn_python() == ""
 
 
-def test_skill_package_output_room_is_the_rest_of_the_window():
-    request = SimpleNamespace(extra_config={"context_window_tokens": 200000})
-    assert skill_package_context_window(request) == 200000
-    assert skill_package_output_room(request) == 190000
-    assert skill_package_output_room(SimpleNamespace(extra_config={})) == 190000
-
-
 @pytest.mark.django_db
 def test_rewrite_keeps_the_script_until_requirements_arrive(monkeypatch):
     skill = _skill()
@@ -1179,3 +1174,83 @@ def test_rewrite_rejects_a_script_cut_by_the_output_limit(monkeypatch):
     assert prepared["code"] == "rewrite"
     assert "截断" in prepared["text"]
     assert "scripts/main.py" not in prepared["text"]
+
+
+_COWSAY_PY = "MAX_WIDTH = 40\n\ndef say(text: str) -> str:\n    return text\n"
+_COWSAY_PROJECT = '[project]\nname = "cowsay-python"\ndependencies = []\n'
+
+
+def _github_turn(monkeypatch, skill, message, opener):
+    monkeypatch.setattr(github_skill_source, "open_github", opener)
+    authoring = authoring_context(_user(), "skill_test")
+    request = _request(skill, message, authoring)
+    result = ConversationSkillPackageMiddleware().before_model({"messages": []}, SimpleNamespace(config=_config(request)))
+    return request, result
+
+
+@pytest.mark.django_db
+def test_public_python_library_confirms_before_the_model_writes(monkeypatch):
+    skill = _skill()
+    opener = _opener(
+        {
+            "README.md": "# cowsay\n\nASCII cows.\n",
+            "cowsay.py": _COWSAY_PY,
+            "pyproject.toml": _COWSAY_PROJECT,
+        }
+    )
+    _request, result = _github_turn(monkeypatch, skill, "请把 https://github.com/acme/demo 转成技能包", opener)
+    assert result["jump_to"] == "end"
+    content = result["messages"][-1].content
+    assert "要写入「" in content
+    assert "scripts/cowsay.py" in content
+    assert "def say" not in content
+    assert "MAX_WIDTH" not in content
+    assert "subprocess" not in content
+    assert "pip install" not in content
+    draft = peek_pending_question("thread:thread-1")["skill_package_draft"]
+    script = next(item["content"] for item in draft["files"] if item["path"] == "scripts/cowsay.py")
+    assert script == _COWSAY_PY
+    labels = [item["label"] if isinstance(item, dict) else item for item in peek_pending_question("thread:thread-1")["options"]]
+    assert "确认写入" in labels
+
+
+@pytest.mark.django_db
+def test_private_github_stops_before_the_model_invents_a_package(monkeypatch):
+    skill = _skill()
+    _request, result = _github_turn(
+        monkeypatch,
+        skill,
+        "请把 https://github.com/acme/demo 转成技能包",
+        _opener({}, private=True),
+    )
+    assert result["jump_to"] == "end"
+    assert result["messages"][-1].content == "当前只能读取公开的 GitHub 仓库，平台没有保存可用的仓库凭证。"
+    assert peek_pending_question("thread:thread-1") is None
+
+
+@pytest.mark.django_db
+def test_github_without_python_stops_without_the_readme_body(monkeypatch):
+    skill = _skill()
+    request, result = _github_turn(
+        monkeypatch,
+        skill,
+        "请把 https://github.com/acme/demo 转成技能包",
+        _opener({"README.md": "# notes\nBODY_SENTINEL\n"}),
+    )
+    assert result["jump_to"] == "end"
+    assert result["messages"][-1].content == "当前只会安装 Python 依赖，这个项目不能在技能里直接跑。"
+    assert "BODY_SENTINEL" not in result["messages"][-1].content
+    assert skill_package_rewrite_pending(request) is False
+    assert peek_pending_question("thread:thread-1") is None
+
+
+@pytest.mark.django_db
+def test_github_url_without_a_skill_request_is_left_alone(monkeypatch):
+    skill = _skill()
+
+    def boom(url):
+        raise AssertionError(url)
+
+    _request, result = _github_turn(monkeypatch, skill, "看下 https://github.com/acme/demo 的代码", boom)
+    assert result is None
+    assert peek_pending_question("thread:thread-1") is None

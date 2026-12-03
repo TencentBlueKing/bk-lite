@@ -18,8 +18,8 @@ from apps.opspilot.utils.pending_question import peek_pending_question
 _TOOL_DESCRIPTION = (
     "把当前对话或一个公开 GitHub 仓库整理成一条技能包成稿，并发出确认卡。"
     "用户是在要求制作技能包时才能调用，不要求固定说法。"
-    "用户给了 GitHub 地址时，source_url 填该地址后直接调用，不要先追问。服务端会读取公开仓库。"
-    "如果返回要求用 Python 重写，或返回还没有收到可运行的 Python，或返回脚本还不能在服务器上运行，就把改完的 Python 全文放进 python_script，依赖全文放进 requirements，并立刻再次调用。不要用说明代替脚本，也不要把源码贴给用户。"
+    "用户给了 GitHub 地址时，source_url 填该地址后直接调用，不要先追问。服务端只读 SKILL.md，纯 Python 文件直接收进技能包。"
+    "不要把仓库文件正文写进参数或回复。如果返回项目不能在技能里直接跑，把这句话告诉用户，不要改写源码。"
     "没有 GitHub 地址时，必须同时给出名称、何时使用的说明、至少一条触发词，以及包含步骤和完成标准的正文。"
     "有计算、处理文件或要跑命令时，files 里给出 scripts 下的 Python 脚本和 requirements.txt。"
     "用户说过的规则、样例和阈值放在 references 下。没有命令可执行时不要给脚本。"

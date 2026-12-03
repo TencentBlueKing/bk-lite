@@ -136,8 +136,6 @@ from apps.opspilot.metis.llm.middleware.tool_runtime import (
 from apps.opspilot.metis.llm.tools.tools_loader import ToolsLoader
 from apps.opspilot.services.conversation_skill_package import (
     PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL,
-    skill_package_context_window,
-    skill_package_output_room,
     skill_package_rewrite_notice,
     skill_package_rewrite_nudge,
     skill_package_rewrite_pending,
@@ -3264,10 +3262,7 @@ class ToolsNodes(
                     if "alerts_list_alerts" in step.tools:
                         step_guidance += "\n查询活跃或未关闭的告警，调用 alerts_list_alerts 时明确传 status='active'。" "空参数查询会包含已恢复与关闭的工单，其 count 不能作为活跃数。按查询返回的数据汇总。"
                     if PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL in (step.tools or []):
-                        step_guidance += (
-                            "\n【技能包】如果工具要求用 Python 重写，必须在本步内把重写后的 Python 全文放进 python_script，依赖全文放进 requirements，"
-                            "再次调用该工具。不要用说明代替脚本，不要把源码贴给用户，也不要停下来追问。"
-                        )
+                        step_guidance += "\n【技能包】有 GitHub 地址时直接调用准备工具，source_url 填该地址。服务端只读 SKILL.md，纯 Python 文件直接收进技能包。不要读取或粘贴文件正文。"
                     step_guidance += auto_instruction
                     if attachments:
                         step_guidance += "\n" + ATTACHMENT_README
@@ -3390,13 +3385,6 @@ class ToolsNodes(
                             restore_max_tokens = False
                             saved_max_tokens = getattr(llm, "max_tokens", None)
                             saved_request_max_tokens = getattr(graph_request, "max_output_tokens", None)
-                            saved_single_message = None
-                            trim_config = getattr(graph_request, "message_trim_config", None)
-                            if PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL in (step.tools or []) and trim_config is not None:
-                                saved_single_message = getattr(trim_config, "max_single_message_tokens", None)
-                                window = skill_package_context_window(graph_request)
-                                if int(saved_single_message or 0) < window:
-                                    trim_config.max_single_message_tokens = window
                             try:
                                 step_started = monotonic_ms()
                                 step_payload["messages"] = await self._prepare_messages_for_llm(
@@ -3404,14 +3392,7 @@ class ToolsNodes(
                                     graph_request,
                                     tools=active_tools,
                                 )
-                                long_output = 0
-                                if "generate_attachment_file" in (step.tools or []):
-                                    long_output = 8000
-                                if PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL in (step.tools or []):
-                                    long_output = max(
-                                        long_output,
-                                        skill_package_output_room(graph_request, step_payload.get("messages")),
-                                    )
+                                long_output = 8000 if "generate_attachment_file" in (step.tools or []) else 0
                                 if long_output:
                                     try:
                                         current_limit = int(saved_max_tokens or 0)
@@ -3436,8 +3417,6 @@ class ToolsNodes(
                                 if restore_max_tokens:
                                     llm.max_tokens = saved_max_tokens
                                     graph_request.max_output_tokens = saved_request_max_tokens
-                                if saved_single_message is not None:
-                                    trim_config.max_single_message_tokens = saved_single_message
                                 log_stage_timing(
                                     "plan_step",
                                     elapsed_ms(step_started),

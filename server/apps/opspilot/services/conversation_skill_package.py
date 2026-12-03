@@ -21,13 +21,11 @@ from langchain_core.messages import HumanMessage
 from apps.core.logger import opspilot_logger as logger
 from apps.core.models.maintainer_info import maintainer_kwargs
 from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
-from apps.opspilot.metis.llm.chain.token_utils import count_message_tokens
 from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory, resolve_gateway_temperature
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
 from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_user_choice
 from apps.opspilot.models import LLMModel, LLMSkill, SkillPackage
 from apps.opspilot.services.github_skill_source import download_selected_github, find_github_url, load_public_github
-from apps.opspilot.services.llm_context_budget import DEFAULT_CONTEXT_WINDOW_TOKENS
 from apps.opspilot.services.skill_package.importer import DEFAULT_SKILL_PACKAGE_ROOT
 from apps.opspilot.services.skill_package.skill_deps import script_dependencies
 from apps.opspilot.utils.pending_question import (
@@ -579,16 +577,6 @@ def try_commit_conversation_skill_package(params) -> str | dict | None:  # noqa:
     return _offer_attach(key, skill, package, params)
 
 
-_REWRITE_ASK = (
-    "这个仓库没有可以直接运行的 Python 入口。请根据下面的实现，用 Python 重写同样的行为，"
-    "然后再次调用 prepare_conversation_skill_package。"
-    "把重写后的 Python 全文放进 python_script，依赖全文放进 requirements。"
-    "多个文件时在 python_script 里用 markdown 代码块，并在语言行写上路径，例如 scripts/run.py。"
-    "重写结果要在服务器的 Python 里运行。第三方库写进 requirements，且必须是 pip 包。"
-    "不要调用 Java、Node 或其他本机运行时。正文里的脚本路径必须和提交的文件一致。"
-    "回复正文里的 Python 源码也会收下。"
-    "不要用说明代替脚本，不要向用户索要源码，也不要停下来。\n\n"
-)
 _REWRITE_NEED_FILES = (
     "还没有收到可运行的 Python。请再次调用 prepare_conversation_skill_package，"
     "把重写后的 Python 全文放进 python_script，依赖全文放进 requirements。"
@@ -632,25 +620,6 @@ def skill_package_rewrite_nudge() -> str:
 
 def skill_package_rewrite_notice() -> str:
     return _REWRITE_NOT_ISSUED
-
-
-def skill_package_context_window(graph_request) -> int:
-    extra = getattr(graph_request, "extra_config", None) or {}
-    window = 0
-    if isinstance(extra, dict):
-        try:
-            window = int(extra.get("context_window_tokens") or 0)
-        except (TypeError, ValueError):
-            window = 0
-    return window if window > 0 else DEFAULT_CONTEXT_WINDOW_TOKENS
-
-
-def skill_package_output_room(graph_request, messages=None) -> int:
-    """技能生成不另设输出上限。只留下上下文窗口扣掉当前提示后的剩余位置。"""
-    window = skill_package_context_window(graph_request)
-    safety = max(256, window * 5 // 100)
-    used = count_message_tokens(list(messages or []))
-    return max(window - safety - used, 1)
 
 
 def note_turn_python(text: str) -> None:
@@ -789,7 +758,7 @@ def _prepare_github(
     loaded = load_public_github(github_url, user_text=_user_message(graph_request), version=version)
     if loaded.get("error"):
         return _rejected(str(loaded.get("code") or "github"), skill_id, str(loaded["error"]))
-    if loaded.get("notice") and str(loaded.get("rewrite_source") or "").strip():
+    if loaded.get("notice"):
         _remember_github_name(graph_request, str(loaded.get("name") or ""))
         if has_script:
             return _accept_rewrite_scripts(
@@ -804,7 +773,7 @@ def _prepare_github(
                 graph_request=graph_request,
                 skill_id=skill_id,
             )
-        return _rejected("rewrite", skill_id, _REWRITE_ASK + str(loaded["rewrite_source"]))
+        return _rejected("unusable", skill_id, str(loaded["notice"]))
     if loaded.get("selection"):
         text = "仓库里有多份内容，先选择一份。这一步不写入技能包。"
         return {

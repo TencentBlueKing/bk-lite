@@ -36,8 +36,6 @@ _DOWNLOAD_INTERRUPTED = "仓库下载中断，请再试一次。"
 _EMPTY_REPLY = "里面没有可用代码。"
 _SHA_REPLY = "不接受 commit SHA。请指定分支名或 tag 名。"
 _NO_PYTHON_REPLY = "当前只会安装 Python 依赖，这个项目不能在技能里直接跑。"
-_IMPL_SUFFIXES = {".java", ".kt", ".kts", ".go", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".cs", ".rb", ".php", ".rs", ".scala", ".py", ".gradle"}
-_IMPL_NAMES = {"pom.xml", "package.json", "go.mod", "build.gradle", "requirements.txt", "pyproject.toml", "README.md"}
 _SKILL_SUFFIXES = {".py", ".md", ".txt", ".toml", ".json", ".yaml", ".yml"}
 _FETCH_BUDGET_SECONDS = 60
 _MAX_SOURCE_BYTES = 20 * 1024 * 1024
@@ -253,9 +251,6 @@ def _from_project(root: Path, *, selected: str, notes: str, repo_name: str, user
     entries = _python_entries(root)
     if not entries:
         files: list[dict[str, str]] = []
-        readme = root / "README.md"
-        if readme.is_file():
-            files.append({"path": "references/README.md", "content": readme.read_text(encoding="utf-8")})
         _add_notes(files, notes)
         name = _project_name(root, repo_name)
         return {
@@ -265,7 +260,6 @@ def _from_project(root: Path, *, selected: str, notes: str, repo_name: str, user
             "skill_markdown": f"# {name}\n\n{_NO_PYTHON_REPLY}\n",
             "files": files,
             "notice": _NO_PYTHON_REPLY,
-            "rewrite_source": _implementation_excerpts(root),
         }
     whole = "整个项目" in user_text or "全部能力" in user_text
     named = selected or _named_entry(user_text, entries)
@@ -460,7 +454,7 @@ def _plan_download(listing: list[tuple[str, int]], *, selected: str, user_text: 
         return _sized(_skill_files(paths, ""), sizes)
     entries = _python_entry_names(paths)
     if not entries:
-        return _sized(_impl_paths(paths), sizes)
+        return _sized([name for name in ("README.md",) if name in sizes], sizes)
     whole = "整个项目" in user_text or "全部能力" in user_text
     named = _named_entry(user_text, entries)
     if not whole and not named and len(entries) > 1:
@@ -600,17 +594,6 @@ def _skill_files(paths: list[str], skill_dir: str) -> list[str]:
     return chosen
 
 
-def _impl_paths(paths: list[str]) -> list[str]:
-    chosen = []
-    for path in paths:
-        if _skipped(path):
-            continue
-        pure = PurePosixPath(path)
-        if pure.name in _IMPL_NAMES or pure.suffix.lower() in _IMPL_SUFFIXES:
-            chosen.append(path)
-    return chosen
-
-
 def _entry_files(paths: list[str], entry: str) -> list[str]:
     chosen = [entry]
     for name in ("requirements.txt", "pyproject.toml", "README.md"):
@@ -680,40 +663,6 @@ def _find_named(root: Path, skills: list[Path], selected: str) -> Path | None:
             return skill
     candidate = root / wanted
     return candidate if candidate.is_dir() else None
-
-
-def _implementation_excerpts(root: Path) -> str:
-    """把 README 和实现文件的全文交给模型，供它改写成 Python。不设字符上限。"""
-    chosen = []
-    readme = root / "README.md"
-    if readme.is_file():
-        chosen.append(readme)
-    for path in sorted(root.rglob("*")):
-        if not path.is_file() or path in chosen:
-            continue
-        relative = path.relative_to(root)
-        if any(part in _SKIP_DIRS or part.startswith(".") for part in relative.parts):
-            continue
-        if path.name not in _IMPL_NAMES and path.suffix.lower() not in _IMPL_SUFFIXES:
-            continue
-        chosen.append(path)
-
-    def _rank(path: Path) -> tuple[int, str]:
-        rel = path.relative_to(root).as_posix()
-        if rel == "README.md":
-            return (0, rel)
-        if rel.startswith("src/"):
-            return (1, rel)
-        return (2, rel)
-
-    chunks = []
-    for path in sorted(chosen, key=_rank):
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        chunks.append(f"### {path.relative_to(root).as_posix()}\n{text}")
-    return "\n\n".join(chunks)
 
 
 def _python_entries(root: Path) -> list[str]:
