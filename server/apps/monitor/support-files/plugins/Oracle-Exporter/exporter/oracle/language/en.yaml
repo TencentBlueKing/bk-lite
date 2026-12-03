@@ -139,17 +139,17 @@ monitor_object_metric:
       desc: Cumulative number of write requests for the disk
     oracledb_asm_disk_stat_read_time_counter:
       name: Disk Read Time
-      desc: Cumulative time spent on disk read requests
+      desc: Cumulative time spent on disk read requests. A value of 100000 equals 1 second.
     oracledb_asm_disk_stat_write_time_counter:
       name: Disk Write Time
-      desc: Cumulative time spent on disk write requests
+      desc: Cumulative time spent on disk write requests. A value of 100000 equals 1 second.
     oracledb_asm_disk_stat_bytes_read_counter:
       name: Disk Bytes Read
       desc: Cumulative amount of data read from the disk
     oracledb_asm_disk_stat_bytes_written_counter:
       name: Disk Bytes Written
       desc: Cumulative amount of data written to the disk
-    oracledb_asm_disk_stat_iops_counter:
+    oracledb_asm_disk_stat_io_gauge:
       name: Disk I/O Requests
       desc: Cumulative number of read and write requests for the disk
     oracledb_asm_space_consumers_size_mb_gauge:

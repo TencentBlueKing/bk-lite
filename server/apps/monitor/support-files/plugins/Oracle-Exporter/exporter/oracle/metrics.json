@@ -602,7 +602,7 @@
     "display_name": "Disk Read Time",
     "instance_id_keys": ["instance_id"],
     "data_type": "Number",
-    "unit": "ms",
+    "unit": "",
     "dimensions": [
         {
             "name": "inst_id",
@@ -633,7 +633,7 @@
             "description": "Disk Path"
         }
     ],
-    "description": "Cumulative time spent on disk read requests.",
+    "description": "Cumulative time spent on disk read requests. A value of 100000 equals 1 second.",
     "query": "oracledb_asm_disk_stat_read_time_counter{__$labels__}"
   },
   {
@@ -642,7 +642,7 @@
     "display_name": "Disk Write Time",
     "instance_id_keys": ["instance_id"],
     "data_type": "Number",
-    "unit": "ms",
+    "unit": "",
     "dimensions": [
         {
             "name": "inst_id",
@@ -673,7 +673,7 @@
             "description": "Disk Path"
         }
     ],
-    "description": "Cumulative time spent on disk write requests.",
+    "description": "Cumulative time spent on disk write requests. A value of 100000 equals 1 second.",
     "query": "oracledb_asm_disk_stat_write_time_counter{__$labels__}"
   },
   {
@@ -758,7 +758,7 @@
   },
   {
     "metric_group": "ASM",
-    "name": "oracledb_asm_disk_stat_iops_counter",
+    "name": "oracledb_asm_disk_stat_io_gauge",
     "display_name": "Disk I/O Requests",
     "instance_id_keys": ["instance_id"],
     "data_type": "Number",
@@ -794,7 +794,7 @@
         }
     ],
     "description": "Cumulative number of read and write requests for the disk.",
-    "query": "oracledb_asm_disk_stat_iops_counter{__$labels__}"
+    "query": "oracledb_asm_disk_stat_io_gauge{__$labels__}"
   },
   {
     "metric_group": "ASM",
