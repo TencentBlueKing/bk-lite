@@ -27,13 +27,12 @@ charset = "{{ encoding_charset }}"
 {% endif %}
 
 {% if multiline %}
-# ====================================
-# 多行日志处理
-# ====================================
-multiline.condition_pattern = '{{ multiline.condition_pattern }}'
-multiline.mode = "{{ multiline.mode }}"
-multiline.start_pattern = '{{ multiline.start_pattern }}'
-multiline.timeout_ms = {{ multiline.timeout_ms }}
+# 点号键会落入当前已打开的表；多行合并必须是独立表，否则会进入 `encoding`，Vector 报 `unknown field multiline`。
+[sources.file_{{ component_suffix }}.multiline]
+condition_pattern = '{{ multiline.condition_pattern }}'
+mode = "{{ multiline.mode }}"
+start_pattern = '{{ multiline.start_pattern }}'
+timeout_ms = {{ multiline.timeout_ms }}
 {% endif %}
 
 {% set file_input = "file_" ~ component_suffix %}

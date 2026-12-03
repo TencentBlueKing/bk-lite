@@ -1128,6 +1128,11 @@ class InstanceSearch:
 
         # 去除重复，并按创建时间倒序，避免无 ORDER BY 时分页顺序漂移。
         qs = order_monitor_instances(qs.distinct())
+        # 名称和可升级已经收窄。超过 500 仍拒绝，不截断。
+        if str(self.query_data.get("chain_problem") or "").lower() in {"1", "true", "yes"}:
+            from apps.monitor.services.chain_status import restrict_queryset_to_chain_problems
+
+            qs = restrict_queryset_to_chain_problems(qs)
 
         count = qs.count()
         if count == 0:

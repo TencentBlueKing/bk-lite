@@ -39,6 +39,7 @@ class Executor(object):
         self.transfer_file_to_remote_client = ExecutorRpcClient("upload.remote")
         self.unzip_local_client = ExecutorRpcClient("unzip.local")
         self.health_check_client = ExecutorRpcClient("health.check")
+        self.read_probe_log_client = ExecutorRpcClient("local.read_probe_log")
 
     def health_check(self, timeout=5):
         """
@@ -49,6 +50,20 @@ class Executor(object):
         request_data = {"execute_timeout": timeout}
         return_data = self.health_check_client.run(self.instance_id, request_data, _timeout=timeout)
         return return_data
+
+    def read_probe_log(self, collector, configuration_ids, minutes, timeout=15):
+        """读取节点上 Telegraf stderr 的合并结果。失败响应保留 code。"""
+        request_data = {
+            "collector": collector,
+            "configuration_ids": list(configuration_ids),
+            "minutes": minutes,
+        }
+        return self.read_probe_log_client.run(
+            self.instance_id,
+            request_data,
+            _timeout=timeout,
+            _raw=True,
+        )
 
     def execute_local(self, command, timeout=60, shell=None, env=None):
         """

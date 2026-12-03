@@ -611,6 +611,48 @@ def test_failed_result_message_uses_fixed_stage_templates(region, package):
         assert "客户端原文" not in item["message"]
 
 
+def test_failed_result_records_allowlisted_step_and_error_type(region, package):
+    batch = _create_batch(region, package)
+    token = _token(batch)
+    accepted = _enroll(token, ip="10.7.3.1", hostname="clock-host")
+    assert accepted.status_code == 200, accepted.content
+    node_id = accepted.content.decode().splitlines()[1]
+    result = _report(
+        token,
+        node_id,
+        stage="install",
+        exit_code=1,
+        step="clock_check",
+        error_type="clock_skew",
+        message="不要采用这段自由文本",
+    )
+    assert result.status_code == 200, result.content
+
+    item = json.loads(_progress(batch["batch_id"]).content)["data"]["items"][0]
+    assert item["status"] == "failed"
+    assert item["message"] == "校验节点时间失败：节点与 Server 的时钟偏差超过允许阈值（退出码 1）"
+    assert "自由文本" not in item["message"]
+    assert Node.objects.filter(id=node_id).exists() is False
+
+    rejected = _enroll(token, ip="10.7.3.2", hostname="hostile")
+    assert rejected.status_code == 200, rejected.content
+    rejected_id = rejected.content.decode().splitlines()[1]
+    hostile = _report(
+        token,
+        rejected_id,
+        stage="install",
+        exit_code=1,
+        step="clock_check;injected",
+        error_type=["disk"],
+    )
+    assert hostile.status_code == 200, hostile.content
+    by_ip = {item["ip"]: item for item in json.loads(_progress(batch["batch_id"]).content)["data"]["items"]}
+    hostile_item = by_ip["10.7.3.2"]
+    assert hostile_item["status"] == "failed"
+    assert hostile_item["message"] == "安装器执行失败（退出码 1）"
+    assert "injected" not in hostile_item["message"]
+
+
 def test_success_result_ignores_stage_and_exit_code(region, package):
     batch = _create_batch(region, package)
     token = _token(batch)
@@ -938,7 +980,11 @@ case "$*" in
         if [ "${INSTALLER_MODE:-exit}" = "sleep" ]; then
           printf '#!/bin/sh\\nsleep 60\\n' > "$arg"
         else
-          printf '#!/bin/sh\\nexit %s\\n' "${INSTALLER_RC:-0}" > "$arg"
+          printf '#!/bin/sh\\n' > "$arg"
+          printf 'if [ -n "${BKLITE_BULK_DIAG:-}" ] && [ -n "${DIAG_STEP:-}" ]; then\\n' >> "$arg"
+          printf '  printf "step=%%s\\n" "$DIAG_STEP" > "$BKLITE_BULK_DIAG"\\n' >> "$arg"
+          printf '  if [ -n "${DIAG_ERROR:-}" ]; then printf "error_type=%%s\\n" "$DIAG_ERROR" >> "$BKLITE_BULK_DIAG"; fi\\n' >> "$arg"
+          printf 'fi\\nexit %s\\n' "${INSTALLER_RC:-0}" >> "$arg"
         fi
       fi
       prev="$arg"
@@ -1051,6 +1097,30 @@ def test_bootstrap_script_retries_result_report_without_changing_exit_code(tmp_p
     assert all("stage=install" in line.split() for line in failed_lines)
     assert all("exit_code=3" in line.split() for line in failed_lines)
     _assert_report_curl_timeouts(failed_log)
+
+    detailed, detailed_log = _run_bootstrap(
+        tmp_path / "detail",
+        {"INSTALLER_RC": "1", "DIAG_STEP": "clock_check", "DIAG_ERROR": "clock_skew"},
+        sleep_override=True,
+    )
+    detailed_fields = _result_lines(detailed_log)[0].split()
+    assert detailed.returncode == 1, detailed.stderr
+    assert "step=clock_check" in detailed_fields
+    assert "error_type=clock_skew" in detailed_fields
+    assert "stage=install" in detailed_fields
+
+    hostile, hostile_log = _run_bootstrap(
+        tmp_path / "hostile",
+        {"INSTALLER_RC": "1", "DIAG_STEP": "clock_check;injected", "DIAG_ERROR": "disk space"},
+        sleep_override=True,
+    )
+    hostile_fields = _result_lines(hostile_log)[0].split()
+    assert hostile.returncode == 1, hostile.stderr
+    assert "stage=install" in hostile_fields
+    assert "exit_code=1" in hostile_fields
+    assert all(not field.startswith("step=") for field in hostile_fields)
+    assert all(not field.startswith("error_type=") for field in hostile_fields)
+    assert "injected" not in hostile_log
 
 
 @pytest.mark.parametrize("stop_signal", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])

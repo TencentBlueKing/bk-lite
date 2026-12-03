@@ -32,6 +32,7 @@ import { useMonitorObjectQuery } from '@/app/monitor/hooks/useMonitorObjectQuery
 import { MODULE_OBJECT_QUERY_PARAM, resolveMonitorObjectQueryId, resolveMonitorObjectTreeKey } from '@/app/monitor/utils/monitorObjectQuery';
 import { buildMonitorObjectSidebarTree } from '@/app/monitor/utils/monitorObject';
 import assetStyle from '../strategy/index.module.scss';
+import ScanResultDrawer from '@/app/monitor/components/scanResultDrawer';
 import SelectCard from '../strategy/detail/selectCard';
 import { seedNoticeUsersFromHandlers, shouldRequireNoticeUsers } from '../strategy/detail/strategyDetailUtils';
 import { buildPolicyGroupNoticePayload, policyGroupListBadges } from './policyGroupNotice';
@@ -257,6 +258,7 @@ const PolicyGroupPage: React.FC = () => {
   const [noticeLoading, setNoticeLoading] = useState(false);
   const [noticeSaving, setNoticeSaving] = useState(false);
   const [copySource, setCopySource] = useState<PolicyGroupRow | null>(null);
+  const [scanPolicy, setScanPolicy] = useState<PolicyGroupRule | null>(null);
   const [copyName, setCopyName] = useState('');
 
   const loadGroups = async (
@@ -971,6 +973,7 @@ const PolicyGroupPage: React.FC = () => {
         pluginFilter: rulePluginFilter,
         nameClassName: 'font-medium text-[var(--color-text-1)]',
         onEdit: (record) => openRuleEditor(currentGroup, record),
+        onScan: (record) => setScanPolicy(record),
       }),
     [t, findUnitNameById, ruleNoData, rulePluginFilter, availablePlugins, currentGroup, objectId, treeData]
   );
@@ -1673,6 +1676,18 @@ const PolicyGroupPage: React.FC = () => {
           </Spin>
         </div>
       </Drawer>
+      <ScanResultDrawer
+        open={Boolean(scanPolicy)}
+        policy={scanPolicy ? {
+          id: scanPolicy.policy_id,
+          name: scanPolicy.name,
+          monitor_object: objectId,
+          last_scan_result: scanPolicy.last_scan_result,
+          last_scan_at: scanPolicy.last_scan_at,
+          last_scan_detail: scanPolicy.last_scan_detail,
+        } : null}
+        onClose={() => setScanPolicy(null)}
+      />
       <Modal
         title="复制策略组"
         open={Boolean(copySource)}

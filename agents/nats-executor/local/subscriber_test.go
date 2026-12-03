@@ -479,6 +479,7 @@ func TestLocalSubscriptionSeams(t *testing.T) {
 			subFn   func(*stubSubscriber) error
 		}{
 			{name: "execute", subject: "local.execute.instance-1", subFn: func(sub *stubSubscriber) error { return subscribeLocalExecutor(sub, stringPointer("instance-1")) }},
+			{name: "probe-log", subject: "local.read_probe_log.instance-1", subFn: func(sub *stubSubscriber) error { return subscribeReadProbeLog(sub, stringPointer("instance-1")) }},
 			{name: "download", subject: "download.local.instance-1", subFn: func(sub *stubSubscriber) error {
 				return subscribeDownloadToLocal(sub, nil, stringPointer("instance-1"))
 			}},

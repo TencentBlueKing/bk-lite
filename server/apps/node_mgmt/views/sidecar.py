@@ -700,6 +700,8 @@ exit "$installer_status"
             outcome=str(request.data.get("outcome") or ""),
             stage=request.data.get("stage"),
             exit_code=request.data.get("exit_code"),
+            step=request.data.get("step"),
+            error_type=request.data.get("error_type"),
         )
         if not outcome.accepted:
             return HttpResponse(f"{outcome.message}\n", status=400, content_type="text/plain; charset=utf-8")

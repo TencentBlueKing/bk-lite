@@ -47,6 +47,7 @@ from apps.node_mgmt.services.node_status_filter import (
     hosted_collectors_for_filter,
     node_matches_collector_filter,
 )
+from apps.node_mgmt.services.probe_log import build_probe_log_payload, parse_probe_log_minutes
 from apps.node_mgmt.services.sidecar_cache import invalidate_node_configuration_etags
 from apps.node_mgmt.tasks.sidecar_config import sync_node_properties_to_sidecar, sync_nodes_organizations_to_sidecar
 from apps.node_mgmt.utils.permission import (
@@ -60,6 +61,11 @@ from apps.node_mgmt.utils.permission import (
 )
 from apps.node_mgmt.utils.task_result_schema import normalize_task_result_for_read, project_task_status_from_summary
 from config.drf.pagination import CustomPageNumberPagination
+
+
+def _probe_log_response(response):
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 class NodeFilterHandler:
@@ -490,6 +496,25 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
             sync_node_properties_to_sidecar.delay(node_id=node.id, name=name, organizations=organizations)
 
         return WebUtils.response_success()
+
+    @action(methods=["get"], detail=True, url_path="probe_log")
+    @HasPermission("cloud_region_node-View")
+    def probe_log(self, request, pk=None):
+        node = get_catalog_node_queryset(request, get_node_permission(request)).filter(pk=pk).first()
+        if node is None:
+            return _probe_log_response(WebUtils.response_error(error_message="node not found", status_code=404))
+
+        collector_id = str(request.query_params.get("collector_id") or "").strip()
+        if not collector_id:
+            return _probe_log_response(WebUtils.response_error(error_message="collector_id is required"))
+        minutes = parse_probe_log_minutes(request.query_params.get("minutes"))
+        if minutes is None:
+            return _probe_log_response(WebUtils.response_error(error_message="minutes must be 5, 15, 30, or 60"))
+
+        collector = Collector.objects.filter(id=collector_id).only("id", "name").first()
+        if collector is None:
+            return _probe_log_response(WebUtils.response_error(error_message="collector not found"))
+        return _probe_log_response(WebUtils.response_success(build_probe_log_payload(node, collector, minutes)))
 
     @action(methods=["post"], detail=False, url_path="batch_update_organizations")
     @HasPermission("cloud_region_node-Edit")

@@ -41,6 +41,38 @@ TERMINAL_BATCH_MESSAGES = {
     InstallerConstants.BULK_STATUS_DISABLED: "批量命令已停用",
 }
 _RESULT_STAGES = frozenset({"download", "install", "interrupted"})
+_RESULT_STEPS = {
+    "fetch_session": "获取安装会话",
+    "clock_check": "校验节点时间",
+    "prepare_directories": "准备目录",
+    "prepare_dirs": "准备目录",
+    "download_package": "下载安装包",
+    "download": "下载安装包",
+    "stop_service": "停止控制器服务",
+    "extract_package": "解压安装包",
+    "extract": "解压安装包",
+    "configure_runtime": "写入运行配置",
+    "write_config": "写入运行配置",
+    "run_package_installer": "执行安装程序",
+    "install": "执行安装程序",
+    "install_complete": "完成安装",
+    "complete": "完成安装",
+}
+_RESULT_ERRORS = {
+    "object_missing": "对象存储中未找到所需安装包",
+    "bucket_missing": "对象存储桶缺失或未初始化",
+    "auth": "访问所需资源时认证失败",
+    "connection": "安装过程中连接所需服务失败",
+    "timeout": "安装步骤在完成前超时",
+    "certificate": "证书不受信任",
+    "file_busy": "目标文件正被运行中的进程占用，无法替换",
+    "permission": "权限不足，安装步骤被阻止",
+    "disk": "目标主机磁盘空间不足",
+    "package_invalid": "下载的安装包无效或已损坏",
+    "manual_recovery_required": "已保留原安装，但需要人工恢复后才能继续",
+    "arch_mismatch": "安装包架构与目标主机不匹配",
+    "clock_skew": "节点与 Server 的时钟偏差超过允许阈值",
+}
 
 
 def _validated_stage(value) -> str:
@@ -63,20 +95,40 @@ def _validated_exit_code(value) -> int | None:
     return None
 
 
-def _failed_attempt_message(stage, exit_code, operating_system: str = NodeConstants.LINUX_OS) -> str:
+def _validated_token(value, allowed: dict[str, str]) -> str:
+    if isinstance(value, str) and value in allowed:
+        return value
+    return ""
+
+
+def _without_exit_code(message: str) -> str:
+    marker = "（退出码 "
+    if marker in message and message.endswith("）"):
+        return message[: message.index(marker)]
+    return message
+
+
+def _failed_attempt_message(stage, exit_code, operating_system: str = NodeConstants.LINUX_OS, step=None, error_type=None) -> str:
     normalized = _validated_stage(stage)
     code = _validated_exit_code(exit_code)
     if normalized == "download":
-        if operating_system == NodeConstants.WINDOWS_OS:
-            return "下载控制器包失败"
-        return "下载安装脚本失败"
-    if normalized == "install":
-        if code is None:
-            return "安装器执行失败"
-        return f"安装器执行失败（退出码 {code}）"
-    if normalized == "interrupted":
+        base = "下载控制器包失败" if operating_system == NodeConstants.WINDOWS_OS else "下载安装脚本失败"
+    elif normalized == "install":
+        base = "安装器执行失败" if code is None else f"安装器执行失败（退出码 {code}）"
+    elif normalized == "interrupted":
         return "安装被中断"
-    return "安装失败"
+    else:
+        base = "安装失败"
+    step_label = _RESULT_STEPS.get(_validated_token(step, _RESULT_STEPS), "")
+    error_label = _RESULT_ERRORS.get(_validated_token(error_type, _RESULT_ERRORS), "")
+    if not step_label and not error_label:
+        return base
+    text = f"{step_label}失败" if step_label else _without_exit_code(base)
+    if error_label:
+        text = f"{text}：{error_label}"
+    if code is not None:
+        text = f"{text}（退出码 {code}）"
+    return text[:500]
 
 
 @dataclass
@@ -315,7 +367,7 @@ class BulkInstallService:
         return EnrollOutcome(True, install_token=install_token, node_id=node_id)
 
     @staticmethod
-    def report(*, token: str, node_id: str, outcome: str, stage=None, exit_code=None) -> EnrollOutcome:
+    def report(*, token: str, node_id: str, outcome: str, stage=None, exit_code=None, step=None, error_type=None) -> EnrollOutcome:
         batch = ControllerBulkBatch.objects.filter(token=token).first()
         if batch is None:
             return EnrollOutcome(False, "批量命令不存在")
@@ -338,7 +390,13 @@ class BulkInstallService:
                 logger.debug("bulk install enroll batch_id=%s outcome=installed", locked.id)
                 return EnrollOutcome(True, node_id=node_id)
             BulkInstallService._delete_placeholder_node(attempt.node_id)
-            message = _failed_attempt_message(stage, exit_code, _package_operating_system(locked.package_version_id))
+            message = _failed_attempt_message(
+                stage,
+                exit_code,
+                _package_operating_system(locked.package_version_id),
+                step=step,
+                error_type=error_type,
+            )
             attempt.status = InstallerConstants.BULK_ATTEMPT_FAILED
             attempt.message = message
             attempt.counts_toward_disable = True
@@ -537,6 +595,9 @@ RESULT_URL={result}
 BOOTSTRAP_PREFIX={prefix}
 NODE_IP=""
 REPORTED=0
+BULK_STEP=""
+BULK_ERROR=""
+DIAG_FILE=""
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "--node_ip" ]; then
     if [ "$#" -lt 2 ]; then
@@ -596,6 +657,32 @@ cleanup() {{
   if [ -n "$BOOTSTRAP_FILE" ]; then
     rm -f "$BOOTSTRAP_FILE"
   fi
+  if [ -n "$DIAG_FILE" ]; then
+    rm -f "$DIAG_FILE"
+  fi
+}}
+read_bulk_diag() {{
+  BULK_STEP=""
+  BULK_ERROR=""
+  if [ ! -f "$DIAG_FILE" ]; then
+    return 0
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      step=*)
+        _value=${{line#step=}}
+        if printf '%s' "$_value" | grep -Eq '^[a-z_]{{1,64}}$'; then
+          BULK_STEP="$_value"
+        fi
+        ;;
+      error_type=*)
+        _value=${{line#error_type=}}
+        if printf '%s' "$_value" | grep -Eq '^[a-z_]{{1,64}}$'; then
+          BULK_ERROR="$_value"
+        fi
+        ;;
+    esac
+  done < "$DIAG_FILE"
 }}
 report_outcome() {{
   if [ "$REPORTED" -eq 1 ]; then
@@ -603,14 +690,22 @@ report_outcome() {{
   fi
   REPORTED=1
   _outcome="$1"
+  read_bulk_diag
+  set -- curl -sSLk -o /dev/null -X POST "$RESULT_URL" \
+    --connect-timeout 5 --max-time 15 \
+    --data-urlencode "token=$BATCH_TOKEN" \
+    --data-urlencode "node_id=$NODE_ID" \
+    --data-urlencode "outcome=$_outcome" \
+    --data-urlencode "stage=$STAGE" \
+    --data-urlencode "exit_code=$installer_status"
+  if [ "$_outcome" = "failed" ] && [ -n "$BULK_STEP" ]; then
+    set -- "$@" --data-urlencode "step=$BULK_STEP"
+  fi
+  if [ "$_outcome" = "failed" ] && [ -n "$BULK_ERROR" ]; then
+    set -- "$@" --data-urlencode "error_type=$BULK_ERROR"
+  fi
   for _try in 1 2 3 4; do
-    if curl -sSLk -o /dev/null -X POST "$RESULT_URL" \
-      --connect-timeout 5 --max-time 15 \
-      --data-urlencode "token=$BATCH_TOKEN" \
-      --data-urlencode "node_id=$NODE_ID" \
-      --data-urlencode "outcome=$_outcome" \
-      --data-urlencode "stage=$STAGE" \
-      --data-urlencode "exit_code=$installer_status"; then
+    if "$@"; then
       return 0
     fi
     if [ "$_try" -lt 4 ]; then
@@ -644,6 +739,8 @@ fi
 installer_status=0
 STAGE=download
 trap 'on_interrupt' HUP INT TERM
+DIAG_FILE=$(mktemp)
+export BKLITE_BULK_DIAG="$DIAG_FILE"
 BOOTSTRAP_FILE=$(mktemp)
 curl -fsSLk "$BOOTSTRAP_PREFIX$INSTALL_TOKEN" -o "$BOOTSTRAP_FILE" || installer_status=$?
 if [ "$installer_status" -eq 0 ]; then
