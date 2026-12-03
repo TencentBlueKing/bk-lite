@@ -152,6 +152,47 @@ def test_manifest_not_recorded_when_session_missing():
     assert manifest["recordings"] == []
 
 
+def test_manifest_missing_when_index_has_no_playable_segment():
+    from apps.rum.services.replay_store import RedisReplayIndex
+
+    redis = FakeRedis()
+    application = "local-demo"
+    session_key = "d334781a5de70001265c68b0f5e7b082"
+    slot = f"ops:rum:v2:replay:idx:{application}:{session_key}:rec-gone:0"
+    redis.kv[slot] = json.dumps({"Status": "inconsistent", "RecordingId": "rec-gone", "Application": application})
+    redis.sets[f"ops:rum:v2:replay:sess:{application}:{session_key}"] = {slot}
+    index = RedisReplayIndex(redis, object_store=FakeObjectStore())
+
+    manifest = index.replay_manifest("core", application, session_key)
+    assert manifest["state"] == "missing"
+    assert manifest["recordings"] == []
+    assert index.has_ready(application, session_key) is False
+
+
+def test_manifest_pending_is_not_missing():
+    from apps.rum.services.replay_store import RedisReplayIndex
+
+    redis = FakeRedis()
+    application = "local-demo"
+    session_key = "d334781a5de70001265c68b0f5e7b082"
+    slot = f"ops:rum:v2:replay:idx:{application}:{session_key}:rec-wait:0"
+    redis.kv[slot] = json.dumps(
+        {
+            "Status": "pending",
+            "RecordingId": "rec-wait",
+            "Application": application,
+            "Sequence": 0,
+            "ObjectKey": "mock/pending",
+        }
+    )
+    redis.sets[f"ops:rum:v2:replay:sess:{application}:{session_key}"] = {slot}
+    index = RedisReplayIndex(redis, object_store=FakeObjectStore())
+
+    manifest = index.replay_manifest("core", application, session_key)
+    assert manifest["state"] == "pending"
+    assert manifest["recordings"][0]["recordingId"] == "rec-wait"
+
+
 def test_replay_bucket_is_registered_with_platform_minio():
     from django.conf import settings
 

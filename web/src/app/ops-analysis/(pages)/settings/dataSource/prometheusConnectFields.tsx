@@ -191,7 +191,7 @@ export const PrometheusConnectFields: React.FC<PrometheusConnectFieldsProps> = (
                   >
                     <InputNumber
                       min={1}
-                      max={50}
+                      max={500}
                       className="w-full"
                       disabled={definitionReadOnly}
                     />

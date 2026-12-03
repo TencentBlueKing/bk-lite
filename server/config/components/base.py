@@ -24,7 +24,23 @@ ALLOWED_HOSTS = ["*"]
 ASGI_APPLICATION = "asgi.application"
 
 DEBUG = os.getenv("DEBUG", "0").lower() in ["1", "true"]
-WEB_BASE_URL = os.getenv("WEB_BASE_URL", "").rstrip("/")
+
+
+def resolve_web_base_url(web_base_url=None, host_ip=None, traefik_web_port=None):
+    """浏览器/通知可点的前端 origin。显式 WEB_BASE_URL 优先；否则与 WXC Compose 一致。"""
+    explicit = (os.getenv("WEB_BASE_URL", "") if web_base_url is None else web_base_url).strip().rstrip("/")
+    if explicit:
+        return explicit
+    host = (os.getenv("HOST_IP", "") if host_ip is None else host_ip).strip()
+    if not host:
+        return ""
+    port = (os.getenv("TRAEFIK_WEB_PORT", "") if traefik_web_port is None else traefik_web_port).strip() or "443"
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    return f"https://{host}:{port}"
+
+
+WEB_BASE_URL = resolve_web_base_url()
 # 告警作业完成后 job_mgmt 回调 alerts 的本服务入口。Celery 走 HTTP，不能写
 # 127.0.0.1/localhost（SSRFValidator.validate_callback 会拦 loopback）。
 # K8s Service 名与 Docker Compose 服务名都是 server:8000；未设置或留空时用该默认值。

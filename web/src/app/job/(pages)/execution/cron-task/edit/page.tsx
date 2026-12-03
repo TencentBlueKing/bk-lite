@@ -27,10 +27,10 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import dayjs from 'dayjs';
 import HostSelectionModal, { HostItem, TargetSourceType } from '@/app/job/components/jobHostSelectionModalRuntime';
 import { AddTargetHostButton, TargetSourceSelector } from '@/app/job/components/target-selection-controls';
-import { buildScheduledTaskTemplatePayload, buildTemplateParamsPayload, resolveScheduledTaskConcurrencyPolicy, restoreScheduledTaskTemplateUi } from '@/app/job/utils/scheduledTaskPayload';
+import { buildScheduledTaskTemplatePayload, buildTemplateParamsPayload, resolveScheduledTaskConcurrencyPolicy, restoreScheduledTaskTemplateUi, toSingleScheduledTeam } from '@/app/job/utils/scheduledTaskPayload';
+import ScheduledTaskTeamField from '@/app/job/components/scheduled-task-team-field';
 import { replayTemplateParamFields } from '@/app/job/utils/execution-record';
 import { TemplateParamFields } from '@/app/job/components/template-param-fields';
-import { useUserInfoContext } from '@/context/userInfo';
 import Permission from '@/components/permission';
 
 const CRON_TASK_PERMISSION_PATH = '/job/execution/cron-task';
@@ -50,7 +50,6 @@ const EditCronTaskContent = () => {
     getPlaybookDetail,
     getCrontabPreview,
   } = useJobApi();
-  const { selectedGroup } = useUserInfoContext();
 
   const [form] = Form.useForm();
   const [submitting, setSubmitting] = useState(false);
@@ -160,6 +159,7 @@ const EditCronTaskContent = () => {
         script: (task as any).script,
         playbook: (task as any).playbook,
         target_path: (task as any).target_path,
+        team: toSingleScheduledTeam(task.team)?.[0],
       });
 
       // Set host selection from target_list
@@ -311,6 +311,11 @@ const EditCronTaskContent = () => {
   const handleSubmit = async (enableAfterSave: boolean = false) => {
     try {
       const values = await form.validateFields();
+      const team = toSingleScheduledTeam(values.team);
+      if (!team) {
+        form.setFields([{ name: 'team', errors: [t('job.scheduledTaskSingleTeamRequired')] }]);
+        return;
+      }
       setSubmitting(true);
 
       let scheduleData: { cron_expression?: string; scheduled_time?: string; schedule_type: ScheduleType };
@@ -355,7 +360,7 @@ const EditCronTaskContent = () => {
         params: buildTemplateParamsPayload(templateParams, values, editedTemplateParams),
         is_enabled: enableAfterSave,
         concurrency_policy: resolveScheduledTaskConcurrencyPolicy(values.concurrency_policy),
-        team: selectedGroup ? [Number(selectedGroup.id)] : [],
+        team,
       };
 
       await updateScheduledTask(taskId, formData);
@@ -461,6 +466,8 @@ const EditCronTaskContent = () => {
               placeholder={t('job.descriptionPlaceholder')}
             />
           </Form.Item>
+
+          <ScheduledTaskTeamField />
 
           <Form.Item label={t('job.targetSource')} required>
             <TargetSourceSelector

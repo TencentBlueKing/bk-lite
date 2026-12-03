@@ -1125,6 +1125,7 @@
             "runStatus": "最近运行状态",
             "todoNotice": "本次运行有 {count} 项需要关注，请根据状态和稳定错误码排查。",
             "rawSummary": "原始指标：共 {total} 条（主机 {host}、进程 {process}、丢弃 {dropped}），当前保留 {retained} 条。",
+            "pullSummary": "本次从节点侧读取 {pulled} 台，节点侧共 {reported} 台。超过上限的主机没有写入 CMDB。",
             "health": {
                 "reconciling": "节点管理同步配置正在对账，请稍候刷新。"
             },
@@ -1155,6 +1156,8 @@
                 "nodeQueryFailed": "节点管理查询失败，请检查节点管理服务状态。",
                 "nodeQueryTimeout": "节点管理查询超时，请稍后重试。",
                 "nodePageLimitExceeded": "节点数量超过本次同步安全上限，请缩小范围后重试。",
+                "nodeCountLimitExceeded": "本次读取的节点数超过同步安全上限，请缩小范围后重试。",
+                "nodeBytesLimitExceeded": "本次读取的节点数据超过大小上限，请缩小范围后重试。",
                 "nodeSourceEmpty": "节点管理当前返回 0 个节点，本次同步未标记成功。",
                 "noValidNodes": "节点管理返回的节点均缺少有效云区域，本次同步未标记成功。",
                 "invalidRegionCode": "节点所属云区域无效，无法提交采集。",

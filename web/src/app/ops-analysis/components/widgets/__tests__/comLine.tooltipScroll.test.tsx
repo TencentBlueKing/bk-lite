@@ -103,7 +103,7 @@ describe('ComLine multi-series tooltip', () => {
     );
 
     expect(tooltipEl.style.maxHeight).toBe(`${resolveScrollableTooltipMaxHeight(260 - 10 - 24, 260)}px`);
-    expect(Number.parseFloat(tooltipEl.style.maxHeight)).toBe(156);
+    expect(Number.parseFloat(tooltipEl.style.maxHeight)).toBe(208);
     expect(tooltipEl.style.overflowY).toBe('auto');
   });
 

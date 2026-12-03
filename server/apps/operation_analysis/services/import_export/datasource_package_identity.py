@@ -415,17 +415,17 @@ def _canonical_config(payload: dict, alias_to_handle: dict[str, str], *, id_to_h
 
 
 def _canonical_transform(config: Any) -> dict:
-    """空转换配置和导入时补上的默认关闭脚本看成同一份。"""
+    """关闭且没有查询的配置看成同一份，不管历史上有没有留下空脚本。"""
     if not isinstance(config, dict):
         config = {}
     enabled = bool(config.get("enabled"))
+    query = config.get("query") if isinstance(config.get("query"), str) else ""
     script = config.get("script") if isinstance(config.get("script"), str) else ""
-    language = config.get("language") if isinstance(config.get("language"), str) and config.get("language") else "python"
-    if enabled and not script.strip():
-        return {"enabled": False, "language": "python", "script": ""}
-    if not enabled and not script and language == "python":
-        return {"enabled": False, "language": "python", "script": ""}
-    return {"enabled": enabled, "language": language, "script": script}
+    if enabled and script.strip() and not query.strip():
+        return {"enabled": True, "query": "", "legacy_python": True}
+    if not enabled and not query.strip():
+        return {"enabled": False, "query": ""}
+    return {"enabled": enabled, "query": query}
 
 
 def _strip_sensitive(value: Any) -> Any:

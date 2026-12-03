@@ -29,7 +29,7 @@ import type { UploadFile } from "antd/es/upload/interface";
 import ParamTable, { ParamTableRef } from "./paramTable";
 import FieldSchemaTable, { FieldSchemaTableRef } from "./fieldSchemaTable";
 import PreviewPanel from "./previewPanel";
-import TransformScriptPanel from "@/app/ops-analysis/components/ops-analysis-transform-script-panel";
+import TransformQueryPanel from "@/app/ops-analysis/components/ops-analysis-transform-query-panel";
 import { ExcelMaterializationState } from "@/app/ops-analysis/components/ops-analysis-excel-materialization-status";
 import {
   buildBuiltinGroupsPayload,
@@ -125,6 +125,9 @@ const OperateModal: React.FC<OperateModalProps> = ({
   const [transformPreviewError, setTransformPreviewError] = React.useState<
     string | null
   >(null);
+  const [filterPreviewError, setFilterPreviewError] = React.useState<
+    string | null
+  >(null);
   const [sourceInlineError, setSourceInlineError] = React.useState<string | null>(
     null,
   );
@@ -206,7 +209,9 @@ const OperateModal: React.FC<OperateModalProps> = ({
       ? "paramHintRest"
       : isElasticsearchSource
         ? "paramHintEs"
-        : "paramHintSql";
+        : isPrometheusSource
+          ? "paramHintPrometheus"
+          : "paramHintSql";
   const useSharedConnection =
     supportsSharedConnection && connectionMode !== "inline";
   const connectSubsectionTitle = isExcelSource
@@ -221,6 +226,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
     setPreviewData(null);
     setRawPreviewData(null);
     setTransformPreviewError(null);
+    setFilterPreviewError(null);
     setPreviewInlineError(null);
   }, []);
 
@@ -770,6 +776,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
     try {
       setPreviewLoading(true);
       setTransformPreviewError(null);
+      setFilterPreviewError(null);
       const previewFields = getPreviewFieldNames({
         sourceType,
         useSharedConnection,
@@ -777,7 +784,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
         elasticsearchAuthType,
       });
       if (supportsTransform && transformEnabled) {
-        previewFields.push(["transform_config", "script"]);
+        previewFields.push(["transform_config", "query"]);
       }
       await form.validateFields(previewFields);
       const values = form.getFieldsValue(true);
@@ -794,6 +801,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
         } else {
           setRawPreviewData(null);
         }
+        setFilterPreviewError(result.filter_error?.message || null);
         if (result.transform_error?.message) {
           setTransformPreviewError(result.transform_error.message);
           setPreviewData({
@@ -1122,7 +1130,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
       }
 
       if (supportsTransform && transformEnabled) {
-        await form.validateFields([["transform_config", "script"]]);
+        await form.validateFields([["transform_config", "query"]]);
       }
 
       const fieldSchema = normalizeFieldSchema(schemaFields);
@@ -1518,11 +1526,11 @@ const OperateModal: React.FC<OperateModalProps> = ({
             extra={supportsTransform ? null : previewActions}
           >
             {supportsTransform ? (
-              <TransformScriptPanel
+              <TransformQueryPanel
                 enabled={transformEnabled}
                 readOnly={definitionReadOnly}
                 onEnabledChange={clearPreviewState}
-                onScriptChange={clearPreviewState}
+                onQueryChange={clearPreviewState}
               />
             ) : null}
             {supportsTransform ? previewActions : null}
@@ -1530,6 +1538,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
               previewData={previewData}
               rawPreviewData={rawPreviewData}
               transformPreviewError={transformPreviewError}
+              filterPreviewError={filterPreviewError}
               previewActionError={previewInlineError}
               showTransformTabs={supportsTransform && transformEnabled}
             />

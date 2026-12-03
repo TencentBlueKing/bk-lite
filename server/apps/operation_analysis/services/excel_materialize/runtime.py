@@ -8,11 +8,14 @@ from apps.operation_analysis.models.excel_materialization_models import ExcelMat
 from apps.operation_analysis.services.datasource_preview.base import ConnectorError
 from apps.operation_analysis.services.datasource_preview.schema import infer_fields
 from apps.operation_analysis.services.excel_materialize.materializer import load_slot_result_rows, resolve_excel_runtime_status
+from apps.operation_analysis.services.transform.config import is_legacy_enabled_python, legacy_python_message
 from apps.operation_analysis.services.user_messages import oa_message
 
 
 def load_excel_runtime(datasource, *, limit: int = 1000, param_specs=None, resolved_params=None) -> dict[str, Any]:
     """返回与 preview/get_source_data 兼容的 items/count/fields/warnings。"""
+    if is_legacy_enabled_python(getattr(datasource, "transform_config", None)):
+        raise ConnectorError(legacy_python_message(), code="transform_legacy_python", status_code=400)
     safe_limit = min(max(int(limit or 100), 1), 1000)
     status = resolve_excel_runtime_status(datasource)
     warnings: list[str] = []
@@ -38,9 +41,11 @@ def load_excel_runtime(datasource, *, limit: int = 1000, param_specs=None, resol
 
     rows: list[dict[str, Any]] = []
     fields: list[dict[str, str]] | None = None
+    transform_enabled = False
 
     if success and getattr(success, "status", None) == ExcelMaterializationSlot.STATUS_SUCCEEDED:
         rows = load_slot_result_rows(success)
+        transform_enabled = bool(getattr(success, "transform_enabled", False))
         fields = success.field_schema if isinstance(success.field_schema, list) else None
         if status == "processing":
             warnings.append(oa_message("messages.excel_updating_previous", "Excel 正在更新，当前使用上次成功结果"))
@@ -73,7 +78,7 @@ def load_excel_runtime(datasource, *, limit: int = 1000, param_specs=None, resol
     if param_specs and resolved_params:
         from apps.operation_analysis.services.datasource_params.binding import filter_excel_rows
 
-        rows = filter_excel_rows(rows, param_specs, resolved_params)
+        rows = filter_excel_rows(rows, param_specs, resolved_params, transform_enabled=transform_enabled)
 
     if not isinstance(fields, list) or not fields:
         fields = infer_fields(rows[:safe_limit])

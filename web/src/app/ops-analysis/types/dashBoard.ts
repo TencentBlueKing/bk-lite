@@ -123,6 +123,8 @@ export interface TableConfig {
 
 export interface ValueConfig {
   chartType?: string;
+  /** 折线柱状合成图的两路来源。普通图表没有这个字段。 */
+  sources?: unknown[];
   sceneWidgetType?: SceneWidgetType;
   networkStatusTopology?: NetworkStatusTopologyConfig;
   relatedTopology?: RelatedTopologyConfig;

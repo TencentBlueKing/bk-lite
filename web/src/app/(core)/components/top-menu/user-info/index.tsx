@@ -16,8 +16,8 @@ import {
 } from './homepageSwitcher';
 import { useUserInfoContext } from '@/context/userInfo';
 import { clearAuthToken } from '@/utils/crossDomainAuth';
-import Cookies from 'js-cookie';
 import type { Group } from '@/types/index';
+import { moduleRootPath } from '@/app/(core)/orgScopeRefresh';
 import UserInformation from './userInformation'
 import { clearUserTeamPreference } from '@/utils/userTeamPreference';
 import { containsAuthorizedGroup, hasModulePrivilege } from '@/app/system-manager/utils/moduleRoles';
@@ -49,7 +49,18 @@ const UserInfo: React.FC = () => {
   const { t } = useTranslation();
   const pathname = usePathname();
   const router = useRouter();
-  const { groups, groupTree, selectedGroup, setSelectedGroup, displayName, isSuperUser, roles } = useUserInfoContext();
+  const {
+    groups,
+    groupTree,
+    selectedGroup,
+    setSelectedGroup,
+    displayName,
+    isSuperUser,
+    roles,
+    includeChildren,
+    setIncludeChildren,
+    beginOrgSwitch,
+  } = useUserInfoContext();
   const modulePrivileged = hasModulePrivilege(roles, pathname);
   const orgPickerTree = useOperableGroupTree();
   const unrestrictedOrgPicker = isSuperUser || roles.includes('auditor') || modulePrivileged;
@@ -65,19 +76,10 @@ const UserInfo: React.FC = () => {
   const [homepagePanelPos, setHomepagePanelPos] = useState({ top: 50, right: 200 });
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [consoleVersion, setConsoleVersion] = useState<string>('--');
-  const [includeChildren, setIncludeChildren] = useState<boolean>(false);
   const [searchValue, setSearchValue] = useState<string>('');
   const [userExpandedKeys, setUserExpandedKeys] = useState<string[]>([]);
 
   const username = displayName || (session?.user as any)?.username || 'Test';
-
-  // 初始化时从 cookie 读取 include_children 状态
-  useEffect(() => {
-    const savedValue = Cookies.get('include_children');
-    if (savedValue === '1') {
-      setIncludeChildren(true);
-    }
-  }, []);
 
   useEffect(() => {
     const locale = typeof window !== 'undefined' && localStorage.getItem('locale') === 'en' ? 'en' : 'zh';
@@ -95,7 +97,6 @@ const UserInfo: React.FC = () => {
       });
   }, []);
 
-  // 初始化时默认展开所有节点
   useEffect(() => {
     if (orgPickerTree.length > 0 && userExpandedKeys.length === 0) {
       const collectAllKeys = (groups: Group[]): string[] => {
@@ -142,15 +143,13 @@ const UserInfo: React.FC = () => {
     prevSearchValueRef.current = searchValue;
   }, [searchValue, orgPickerTree]);
 
-  // 刷新页面逻辑
-  const refreshPage = useCallback(() => {
-    const pathSegments = pathname ? pathname.split('/').filter(Boolean) : [];
-    if (pathSegments.length > 2) {
-      router.push(`/${pathSegments.slice(0, 2).join('/')}`);
-    } else {
-      window.location.reload();
+  const applyOrgScope = useCallback((nextScopeKey: string) => {
+    const root = moduleRootPath(pathname || '');
+    beginOrgSwitch(nextScopeKey, Boolean(root));
+    if (root) {
+      router.push(root);
     }
-  }, [pathname, router]);
+  }, [beginOrgSwitch, pathname, router]);
 
   useEffect(() => {
     if (modulePrivileged || !selectedGroup || groupTree.length === 0) return;
@@ -160,15 +159,13 @@ const UserInfo: React.FC = () => {
       || null;
     if (!fallback || String(fallback.id) === String(selectedGroup.id)) return;
     setSelectedGroup(fallback);
-    refreshPage();
-  }, [modulePrivileged, selectedGroup, groupTree, groups, setSelectedGroup, refreshPage]);
+    applyOrgScope(`${fallback.id}:${includeChildren ? '1' : '0'}`);
+  }, [applyOrgScope, groups, groupTree, includeChildren, modulePrivileged, selectedGroup, setSelectedGroup]);
 
-  // 处理复选框变化
   const handleIncludeChildrenChange = useCallback((checked: boolean) => {
     setIncludeChildren(checked);
-    Cookies.set('include_children', checked ? '1' : '0', { expires: 365 });
-    refreshPage();
-  }, [refreshPage]);
+    applyOrgScope(`${selectedGroup?.id ?? ''}:${checked ? '1' : '0'}`);
+  }, [applyOrgScope, selectedGroup?.id, setIncludeChildren]);
 
   const toggleLayoutPanel = useCallback(() => {
     if (layoutPanelVisible) {
@@ -268,8 +265,8 @@ const UserInfo: React.FC = () => {
     setSelectedGroup(nextGroup);
     setDropdownVisible(false);
     setGroupPanelVisible(false);
-    refreshPage();
-  }, [orgPickerTree, pathname, router, setSelectedGroup, refreshPage]);
+    applyOrgScope(`${nextGroup.id}:${includeChildren ? '1' : '0'}`);
+  }, [applyOrgScope, includeChildren, orgPickerTree, setSelectedGroup]);
 
   // 组选择面板内容
   const groupPanelContent = useMemo(() => {
@@ -328,11 +325,9 @@ const UserInfo: React.FC = () => {
             size="small"
           />
         </div>
-        <div
-          className="w-full px-2 py-2"
-          style={{ flex: 1, overflow: 'auto', maxHeight: '300px' }}
-        >
+        <div className="h-[300px] w-full overflow-hidden px-2 py-2">
           <Tree
+            height={260}
             treeData={treeData}
             selectedKeys={selectedGroup ? [selectedGroup.id] : []}
             expandedKeys={userExpandedKeys}

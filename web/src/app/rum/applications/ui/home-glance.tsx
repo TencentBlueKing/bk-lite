@@ -26,7 +26,7 @@ export default function HomeGlance({
   const kinds: { kind: GlanceKind; label: string }[] = [
     { kind: 'poor', label: t('rum.analytics.health.danger', '差') },
     { kind: 'watch', label: t('rum.analytics.health.warning', '需关注') },
-    { kind: 'observing', label: t('rum.analytics.health.success', '观察中') },
+    { kind: 'observing', label: t('rum.analytics.health.success', '良好') },
     { kind: 'empty', label: t('rum.analytics.health.neutral', '无样本') },
   ];
   return (

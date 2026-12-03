@@ -8,11 +8,14 @@ import os
 import re
 
 from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+from core.logger import logger
 
 DEFAULT_PORTS = [22, 80, 443, 3389]
 CONCURRENCY = 50
 MAX_PORTS = 64
 PROBE_TIMEOUT_SECONDS = 5
+# 未设置 MAX_TARGETS_PER_RUN 时的网段展开上限。/16 约 65534 个主机地址。
+DEFAULT_MAX_SCAN_TARGETS = 100_000
 
 
 class IPDiscoveryScanner:
@@ -23,7 +26,7 @@ class IPDiscoveryScanner:
         if len(self.ports) > MAX_PORTS:
             raise ValueError(f"port count exceeds {MAX_PORTS}")
         self.subnets = self._normalize_json_list(kwargs.get("subnets") or [])
-        self.max_targets = int(os.getenv("MAX_TARGETS_PER_RUN", "10000"))
+        self.max_targets = int(os.getenv("MAX_TARGETS_PER_RUN", str(DEFAULT_MAX_SCAN_TARGETS)))
         if self.max_targets <= 0:
             raise ValueError("MAX_TARGETS_PER_RUN must be greater than zero")
         self.concurrency = CONCURRENCY
@@ -124,11 +127,8 @@ class IPDiscoveryScanner:
     async def _icmp_probe(self, ip: str, timeout: float) -> bool:
         from icmplib import async_ping
 
-        try:
-            host = await async_ping(ip, count=1, timeout=timeout, privileged=True)
-            return host.is_alive
-        except Exception:
-            return False
+        host = await async_ping(ip, count=1, timeout=timeout, privileged=True)
+        return bool(host.is_alive)
 
     async def _read_mac(self, ip: str) -> str:
         """best-effort：仅同二层可得（读 ARP 表）。跨三层返回空。规格 §13.3。"""
@@ -154,28 +154,83 @@ class IPDiscoveryScanner:
             return ""
         return ""
 
+    def _effective_scan_method(self) -> str:
+        return "tcp" if self.scan_method == "tcp" else "icmp"
+
+    @staticmethod
+    def _error_type_name(error: BaseException) -> str:
+        cleaned = "".join(char for char in type(error).__name__ if char.isalnum() or char == "_")[:80]
+        return cleaned or "Exception"
+
+    def _scan_summary(self, target_count: int, alive_count: int, probe_error_count: int, error_type: str) -> dict:
+        if target_count == 0:
+            outcome = "no_targets"
+        elif alive_count == 0 and probe_error_count > 0:
+            outcome = "probe_error"
+        elif alive_count == 0:
+            outcome = "no_reply"
+        else:
+            outcome = "ok"
+        summary = {
+            "scan_method": self._effective_scan_method(),
+            "scan_outcome": outcome,
+            "target_count": target_count,
+            "alive_count": alive_count,
+            "probe_error_count": probe_error_count,
+        }
+        if outcome == "probe_error" and error_type:
+            summary["error_type"] = error_type
+        return summary
+
+    def _log_scan(self, summary: dict) -> None:
+        template = "event=ip_scan_finished scan_method=%s outcome=%s target_count=%s alive_count=%s probe_error_count=%s error_type=%s"
+        args = (
+            summary["scan_method"],
+            summary["scan_outcome"],
+            summary["target_count"],
+            summary["alive_count"],
+            summary["probe_error_count"],
+            summary.get("error_type") or "-",
+        )
+        if summary["scan_outcome"] == "ok":
+            logger.info(template, *args)
+            return
+        logger.warning(template, *args)
+
+    def _result(self, alive: list, summary: dict) -> dict:
+        self._log_scan(summary)
+        return {"success": True, "result": {self.model_id: alive, "ip_scan": [summary]}}
+
     async def _probe_one(self, target: dict, sem: asyncio.Semaphore):
         ip = target["ip"]
+        error_type = ""
         async with sem:
-            alive = (await self._tcp_alive(ip)) if self.scan_method == "tcp" else (await self._icmp_probe(ip, self.timeout))
+            if self.scan_method == "tcp":
+                alive = await self._tcp_alive(ip)
+            else:
+                try:
+                    alive = await self._icmp_probe(ip, self.timeout)
+                except Exception as error:
+                    alive = False
+                    error_type = self._error_type_name(error)
             if not alive:
-                return None
+                return None, error_type
             mac = await self._read_mac(ip)
         if not target.get("subnet_uuid"):
-            return {"ip": ip, "mac": mac}
+            return {"ip": ip, "mac": mac}, ""
         return {
             "ip_addr": ip,
             "ip_status": "online",
             "subnet_uuid": target["subnet_uuid"],
             "subnet_cidr": target["subnet_cidr"],
-            "scan_method": self.scan_method,
+            "scan_method": self._effective_scan_method(),
             "auto_collect": "true",
             "mac": mac,
-        }
+        }, ""
 
     async def list_all_resources(self) -> dict:
         if not self.targets:
-            return {"success": True, "result": {self.model_id: []}}
+            return self._result([], self._scan_summary(0, 0, 0, ""))
         sem = asyncio.Semaphore(self.concurrency)
         results = [None] * len(self.targets)
         next_index = 0
@@ -193,5 +248,14 @@ class IPDiscoveryScanner:
 
         workers = [asyncio.create_task(worker()) for _ in range(min(self.concurrency, len(self.targets)))]
         await asyncio.gather(*workers)
-        alive = [r for r in results if r]
-        return {"success": True, "result": {self.model_id: alive}}
+        alive = []
+        probe_error_count = 0
+        error_type = ""
+        for row, row_error in results:
+            if row_error:
+                probe_error_count += 1
+                error_type = error_type or row_error
+            if row:
+                alive.append(row)
+        summary = self._scan_summary(len(self.targets), len(alive), probe_error_count, error_type)
+        return self._result(alive, summary)

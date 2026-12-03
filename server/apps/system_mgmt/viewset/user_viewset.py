@@ -29,7 +29,12 @@ from apps.core.utils.platform_scope import has_unrestricted_org_scope
 from apps.rpc.cmdb import CMDB
 from apps.system_mgmt.models import Channel, ChannelChoices, Group, GroupDataRule, Role, SystemSettings, User, UserRule
 from apps.system_mgmt.serializers.user_serializer import UserSerializer
-from apps.system_mgmt.services.platform_roles import ensure_platform_auditor_role
+from apps.system_mgmt.services.platform_roles import (
+    can_assign_platform_identities,
+    ensure_platform_auditor_role,
+    identity_kind_from_role_ids,
+    platform_identity_kind,
+)
 from apps.system_mgmt.services.user_profile import (
     ProfileInputError,
     custom_field_details,
@@ -521,6 +526,9 @@ class UserViewSet(ViewSetUtils):
         is_superuser = kwargs.pop("is_superuser", False)
         is_auditor = kwargs.pop("is_auditor", False)
         privileged = bool(is_superuser) or bool(is_auditor)
+        requested_identity = platform_identity_kind(is_superuser=bool(is_superuser), is_auditor=bool(is_auditor))
+        if not can_assign_platform_identities(request.user) and requested_identity != "normal":
+            return JsonResponse({"result": False, "message": loader.get("error.platform_identity_grant_forbidden")}, status=403)
 
         groups = kwargs.get("groups", [])
         if not privileged:
@@ -993,6 +1001,12 @@ class UserViewSet(ViewSetUtils):
         is_superuser = params.pop("is_superuser", False)
         is_auditor = params.pop("is_auditor", False)
         privileged = bool(is_superuser) or bool(is_auditor)
+        admin_role_id = Role.objects.get(name="admin", app="").id
+        auditor_role_id = ensure_platform_auditor_role().id
+        requested_identity = platform_identity_kind(is_superuser=bool(is_superuser), is_auditor=bool(is_auditor))
+        existing_identity = identity_kind_from_role_ids(target_user.role_list, admin_role_id, auditor_role_id)
+        if not can_assign_platform_identities(request.user) and requested_identity != existing_identity:
+            return JsonResponse({"result": False, "message": loader.get("error.platform_identity_grant_forbidden")}, status=403)
         submitted_groups = target_user.group_list if is_synced_user else params.get("groups", [])
         groups_to_validate = _filter_active_group_ids(submitted_groups) if is_synced_user else submitted_groups
         if not privileged:
@@ -1015,8 +1029,6 @@ class UserViewSet(ViewSetUtils):
         if group_scope_error:
             return group_scope_error
         params["groups"] = groups
-        admin_role_id = Role.objects.get(name="admin", app="").id
-        auditor_role_id = ensure_platform_auditor_role().id
         if "email" in params:
             email_value = params.get("email")
             if not isinstance(email_value, str) or not email_value.strip():

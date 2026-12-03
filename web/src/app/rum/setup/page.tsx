@@ -10,7 +10,7 @@ import RumIconAction from '@/app/rum/components/rum-icon-action';
 import RumListToolbar from '@/app/rum/components/rum-list-toolbar';
 import { RumSingleWorkbench } from '@/app/rum/components/rum-dual-workbench';
 import RumRefreshButton from '@/app/rum/components/rum-refresh-button';
-import PipelineDegradedBanner from '@/app/rum/components/pipeline-degraded';
+import PipelineDegradedBanner, { RumDegradedEmpty } from '@/app/rum/components/pipeline-degraded';
 import { RumTableSkeleton, rumSkeletonColumns } from '@/app/rum/components/rum-skeleton';
 import {
   compareRumIngestStatus,
@@ -214,6 +214,8 @@ export default function RumSetupIndexPage() {
       >
         {pending && apps.length === 0 ? (
           <RumTableSkeleton columns={rumSkeletonColumns(columns)} />
+        ) : !pending && apps.length === 0 && controlUnavailable ? (
+          <RumDegradedEmpty reason="analytics" />
         ) : !pending && apps.length === 0 ? (
           <Empty
             image={

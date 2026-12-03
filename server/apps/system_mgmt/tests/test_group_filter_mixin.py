@@ -6,10 +6,14 @@ request 用 SimpleNamespace + cookies dict 构造真实形态。
 import types
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework.exceptions import PermissionDenied
 
-from apps.system_mgmt.models import Group, OperationLog, User, UserLoginLog
+from apps.system_mgmt.models import ErrorLog, Group, OperationLog, User, UserLoginLog
 from apps.system_mgmt.utils.group_filter_mixin import GroupFilterMixin, GroupPermissionMixin
+from apps.system_mgmt.viewset.error_log_viewset import ErrorLogViewSet
+from apps.system_mgmt.viewset.operation_log_viewset import OperationLogViewSet
 from apps.system_mgmt.viewset.user_login_log_viewset import UserLoginLogViewSet
 
 pytestmark = pytest.mark.django_db
@@ -179,13 +183,46 @@ def test_validate_current_team_permission_member_ok():
     assert m._validate_current_team_permission(req) == team.id
 
 
-def test_get_child_group_ids_recurses():
-    m = GroupFilterMixin()
-    g1 = Group.objects.create(name="P", parent_id=0)
-    g2 = Group.objects.create(name="C1", parent_id=g1.id)
-    g3 = Group.objects.create(name="C2", parent_id=g2.id)
-    ids = m._get_child_group_ids(g1.id, Group)
-    assert ids == {g1.id, g2.id, g3.id}
+def _member(username, group_id, domain="domain.com"):
+    return User.objects.create(
+        username=username,
+        password="p",
+        display_name=username,
+        email=f"{username}@x.com",
+        domain=domain,
+        group_list=[group_id],
+    )
+
+
+def _chain(prefix, length):
+    parent_id = 0
+    nodes = []
+    for index in range(length):
+        node = Group.objects.create(name=f"{prefix}-{index}", parent_id=parent_id)
+        nodes.append(node)
+        parent_id = node.id
+    return nodes
+
+
+def _evaluated_query_count(viewset):
+    with CaptureQueriesContext(connection) as captured:
+        list(viewset.get_queryset().values_list("id", flat=True))
+    return len(captured)
+
+
+def test_include_children_query_count_stays_constant_as_the_tree_grows():
+    short_root = _chain("short", 2)[0]
+    long_root = _chain("long", 7)[0]
+    _member("short-user", short_root.id)
+    _member("long-user", long_root.id)
+    OperationLog.objects.create(username="short-user", domain="domain.com", source_ip="127.0.0.1", app="cmdb", action_type="create", summary="s")
+    OperationLog.objects.create(username="long-user", domain="domain.com", source_ip="127.0.0.1", app="cmdb", action_type="create", summary="s")
+
+    short_count = _evaluated_query_count(_DummyOpLogViewSet(_request(current_team=str(short_root.id), include_children="1")))
+    long_count = _evaluated_query_count(_DummyOpLogViewSet(_request(current_team=str(long_root.id), include_children="1")))
+
+    assert short_count == long_count
+    assert short_count <= 8
 
 
 def test_get_queryset_filters_logs_by_team_users():
@@ -214,6 +251,95 @@ def test_get_queryset_empty_team_returns_none():
     viewset = _DummyOpLogViewSet(_request(current_team=str(team.id), is_superuser=True))
     qs = viewset.get_queryset()
     assert qs.count() == 0
+
+
+def _log_view(view_cls, current_team, include_children="0", is_superuser=True, group_list=None):
+    view = view_cls()
+    view.request = _request(
+        current_team=str(current_team),
+        include_children=include_children,
+        is_superuser=is_superuser,
+        group_list=group_list if group_list is not None else [{"id": current_team}],
+    )
+    view.format_kwarg = None
+    return view
+
+
+def test_include_children_keeps_active_descendant_logs_and_drops_archived_branches():
+    root, active_l2, active_l3, active_l4, _active_l5, _active_l6, active_leaf = _chain("keep", 7)
+    archived_mid = Group.objects.create(name="keep-archived-mid", parent_id=active_l3.id, is_delete=True)
+    hidden_under_archived = Group.objects.create(name="keep-hidden", parent_id=archived_mid.id)
+    archived_leaf = Group.objects.create(name="keep-archived-leaf", parent_id=active_l4.id, is_delete=True)
+    outside = Group.objects.create(name="keep-outside", parent_id=0)
+
+    _member("root-user", root.id)
+    _member("leaf-user", active_leaf.id)
+    _member("hidden-user", hidden_under_archived.id)
+    _member("archived-user", archived_leaf.id)
+    _member("outside-user", outside.id)
+    _member("other-domain", active_l2.id, domain="other.example")
+
+    visible = {
+        OperationLog: (
+            _operation("root-user"),
+            _operation("leaf-user"),
+            _operation("other-domain", domain="other.example"),
+        ),
+        ErrorLog: (_error("root-user"), _error("leaf-user")),
+        UserLoginLog: (_login("root-user"), _login("leaf-user")),
+    }
+    _operation("hidden-user")
+    _operation("archived-user")
+    _operation("outside-user")
+    _operation("other-domain")
+    _error("hidden-user")
+    _error("outside-user")
+    _login("hidden-user")
+    _login("outside-user")
+
+    for view_cls, model in (
+        (OperationLogViewSet, OperationLog),
+        (ErrorLogViewSet, ErrorLog),
+        (UserLoginLogViewSet, UserLoginLog),
+    ):
+        rows = visible[model]
+        on_ids = set(_log_view(view_cls, root.id, include_children="1").get_queryset().values_list("id", flat=True))
+        off_ids = set(_log_view(view_cls, root.id, include_children="0").get_queryset().values_list("id", flat=True))
+        assert on_ids == {row.id for row in rows}
+        assert off_ids == {rows[0].id}
+
+    member_ids = set(
+        _log_view(OperationLogViewSet, root.id, include_children="1", is_superuser=False, group_list=[{"id": root.id}])
+        .get_queryset()
+        .values_list("id", flat=True)
+    )
+    assert member_ids == {row.id for row in visible[OperationLog]}
+
+
+def test_get_queryset_rejects_team_outside_user_groups():
+    team = Group.objects.create(name="closed", parent_id=0)
+    viewset = _DummyOpLogViewSet(_request(current_team=str(team.id), is_superuser=False, group_list=[{"id": team.id + 1}]))
+    with pytest.raises(PermissionDenied):
+        viewset.get_queryset()
+
+
+def _operation(username, domain="domain.com"):
+    return OperationLog.objects.create(
+        username=username,
+        domain=domain,
+        source_ip="127.0.0.1",
+        app="cmdb",
+        action_type="create",
+        summary=username,
+    )
+
+
+def _error(username, domain="domain.com"):
+    return ErrorLog.objects.create(username=username, domain=domain, app="cmdb", module="tree", error_message=username)
+
+
+def _login(username, domain="domain.com"):
+    return UserLoginLog.objects.create(username=username, domain=domain, source_ip="127.0.0.1", status=UserLoginLog.STATUS_SUCCESS)
 
 
 def test_get_queryset_include_children():

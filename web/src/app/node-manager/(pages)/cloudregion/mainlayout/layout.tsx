@@ -39,6 +39,12 @@ const CollectorLayout = ({
         name: 'cloud_region_node'
       },
       {
+        title: t('node-manager.cloudregion.pageConfig.install.title'),
+        url: '/node-manager/cloudregion/install',
+        icon: 'renwu',
+        name: 'cloud_region_node'
+      },
+      {
         title: t('node-manager.cloudregion.pageConfig.environment.title'),
         url: '/node-manager/cloudregion/environment',
         icon: 'windows',
@@ -58,6 +64,10 @@ const CollectorLayout = ({
     node: {
       title: t('node-manager.cloudregion.pageConfig.node.title'),
       description: t('node-manager.cloudregion.pageConfig.node.description')
+    },
+    install: {
+      title: t('node-manager.cloudregion.pageConfig.install.title'),
+      description: t('node-manager.cloudregion.pageConfig.install.description')
     },
     environment: {
       title: t('node-manager.cloudregion.pageConfig.environment.title'),
