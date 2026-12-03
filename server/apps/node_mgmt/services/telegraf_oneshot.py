@@ -41,7 +41,9 @@ class TelegrafOneShotService:
     LOCK_DIR = "/tmp/bklite-cmdb-telegraf-oneshot.lock"
     TEMP_DIR_TEMPLATE = "/tmp/bklite-cmdb-telegraf-oneshot.XXXXXX"
     WATCHDOG_SECONDS = 70
-    _CONFIG_ID_PATTERN = re.compile(r"^cmdb_[1-9][0-9]*(?:_topology)?$")
+    _CONFIG_ID_PATTERN = re.compile(r"^cmdb_[1-9][0-9]*(?:_topology)?(?:_test)?$")
+    _PROBE_URL = "${STARGAZER_URL}/api/collect/probe"
+    _COLLECT_URL = "${STARGAZER_URL}/api/collect/collect_info"
     _ALLOWED_PROMETHEUS_KEYS = frozenset(
         {
             "urls",
@@ -69,6 +71,7 @@ class TelegrafOneShotService:
                 config_ids=config_ids,
                 expected_node_id=expected_node_id,
                 organization_ids=organization_ids,
+                request_id=request_id,
             )
         except TelegrafOneShotError as exc:
             return cls._failure_result(request_id, normalized_ids, retryable=exc.retryable, error_type=type(exc).__name__)
@@ -146,20 +149,29 @@ class TelegrafOneShotService:
         }
 
     @classmethod
-    def _build_runtime(cls, config_ids: list[str], expected_node_id: str, organization_ids: list[int]) -> _Runtime:
+    def _build_runtime(
+        cls,
+        config_ids: list[str],
+        expected_node_id: str,
+        organization_ids: list[int],
+        request_id: str = "",
+    ) -> _Runtime:
         ids = [str(item) for item in (config_ids or [])]
         if not 1 <= len(ids) <= cls.MAX_CONFIGS or len(set(ids)) != len(ids):
             raise TelegrafOneShotError("Telegraf one-shot 配置数量无效")
         if any(not cls._CONFIG_ID_PATTERN.fullmatch(config_id) for config_id in ids):
             raise TelegrafOneShotError("Telegraf one-shot 配置 ID 无效")
-        task_scopes = {config_id.removesuffix("_topology") for config_id in ids}
+        task_scopes = {config_id.removesuffix("_test").removesuffix("_topology") for config_id in ids}
         if len(task_scopes) != 1:
             raise TelegrafOneShotError("Telegraf one-shot 子配置不属于同一 CMDB 任务")
 
+        stored_ids = [config_id.removesuffix("_test") for config_id in ids]
         children = list(
-            ChildConfig.objects.filter(id__in=ids).select_related("collector_config__collector", "collector_config__cloud_region").order_by("id")
+            ChildConfig.objects.filter(id__in=stored_ids)
+            .select_related("collector_config__collector", "collector_config__cloud_region")
+            .order_by("id")
         )
-        if len(children) != len(ids):
+        if len(children) != len(set(stored_ids)):
             raise TelegrafOneShotError("Telegraf one-shot 子配置不存在")
 
         parents = {child.collector_config_id for child in children}
@@ -183,14 +195,16 @@ class TelegrafOneShotService:
 
         rendered_inputs = []
         total_bytes = 0
-        for child in children:
+        children_by_id = {child.id: child for child in children}
+        for config_id in ids:
+            child = children_by_id[config_id.removesuffix("_test")]
             if child.collect_type != "http":
                 raise TelegrafOneShotError("Telegraf one-shot 子配置采集类型无效")
             encoded = child.content.encode("utf-8")
             total_bytes += len(encoded)
             if total_bytes > cls.MAX_CONFIG_BYTES:
                 raise TelegrafOneShotError("Telegraf one-shot 配置超过大小限制")
-            rendered_inputs.append(cls._convert_child_config(child.id, child.content))
+            rendered_inputs.append(cls._convert_child_config(config_id, child.content, request_id=request_id))
 
         config = {
             "inputs": {"http": rendered_inputs},
@@ -255,7 +269,7 @@ class TelegrafOneShotService:
         }
 
     @classmethod
-    def _convert_child_config(cls, config_id: str, content: str) -> dict:
+    def _convert_child_config(cls, config_id: str, content: str, request_id: str = "") -> dict:
         try:
             parsed = toml.loads(content)
         except (TypeError, toml.TomlDecodeError):
@@ -272,7 +286,7 @@ class TelegrafOneShotService:
         if set(source) - cls._ALLOWED_PROMETHEUS_KEYS:
             raise TelegrafOneShotError("Telegraf one-shot 子配置包含未知字段")
         urls = source.get("urls")
-        if not isinstance(urls, list) or urls != ["${STARGAZER_URL}/api/collect/collect_info"]:
+        if not isinstance(urls, list) or urls != [cls._COLLECT_URL]:
             raise TelegrafOneShotError("Telegraf one-shot Stargazer 地址无效")
 
         raw_tags = source.get("tags") or {}
@@ -281,13 +295,20 @@ class TelegrafOneShotService:
             raise TelegrafOneShotError("Telegraf one-shot tags 或 headers 类型无效")
         tags = dict(raw_tags)
         tags["oneshot_channel_id"] = config_id
+        headers = dict(raw_headers)
+        target_url = cls._COLLECT_URL
+        if config_id.endswith("_test"):
+            target_url = cls._PROBE_URL
+            check_id = re.fullmatch(r"access-check-([1-9][0-9]*)", str(request_id or ""))
+            if check_id:
+                headers["cmdbcheck_id"] = check_id.group(1)
         converted = {
-            "urls": [str(urls[0])],
+            "urls": [target_url],
             "timeout": cls._bounded_timeout(source.get("timeout")),
             "success_status_codes": [202],
             "data_format": "prometheus",
             "prometheus_metric_version": 2,
-            "headers": dict(raw_headers),
+            "headers": headers,
             "tags": tags,
         }
         return converted
@@ -442,11 +463,15 @@ class TelegrafOneShotService:
             status = tags.get("status")
             task_id = (tags.get("task_id") or "")[:128]
             if channel_id in channels and accepted and status in cls.ACCEPTED_STATUSES and task_id:
-                channels[channel_id] = {
+                parsed = {
                     "status": status,
                     "task_id": task_id,
                     "retryable": False,
                 }
+                round_key = str(tags.get("round_key") or "")[:128]
+                if round_key:
+                    parsed["round_key"] = round_key
+                channels[channel_id] = parsed
         return channels
 
     @staticmethod

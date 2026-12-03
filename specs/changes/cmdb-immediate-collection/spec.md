@@ -1,0 +1,467 @@
+# CMDB 配置采集立即采集
+
+Status: 实施中
+
+## Problem Statement
+
+配置采集任务保存后，只能等常驻 Telegraf 的下一个周期，或在列表上点「同步」。列表上的「同步」只把 VictoriaMetrics 里已经上报的一轮写入 CMDB，不会叫醒采集。
+
+连通测试走 NATS 直接调用 Stargazer。节点上的 Telegraf 没起来、子配置没推上去、节点到 Stargazer 的 HTTP 不通时，测试仍可能通过，随后正式采集失败。
+
+管理员需要一次可离开的立即采集，看到指令下发、资源采集、数据上报、CMDB 同步做到哪一步，并在失败时看到该步的日志。
+
+## Solution
+
+列表用「立即采集」替换「同步」。「同步」移到任务详情，只把已上报的一轮写入 CMDB，不再叫醒 Telegraf。
+
+立即采集和连通测试都在采集节点上执行 `telegraf --once`。立即采集使用已下发的正式配置。测试使用单独的临时配置，不修改正式配置，也不进入常驻 Telegraf。测试做完后，Stargazer 仍用 NATS 把探测结果送回 CMDB。
+
+去掉保存后自动打出的首次采集。保存并启用后，数据要等下一个周期，或有人点击立即采集。
+
+K8s 采集不进入这套进度，列表上的同步表现保持现状。
+
+## User Stories
+
+1. As a 配置采集管理员, I want to start an immediate collection from the task list, so that I do not wait for the next period to see this task's data.
+2. As a 配置采集管理员, I want to leave the progress page and come back to the same run, so that a long collection does not depend on the browser staying open.
+3. As a 配置采集管理员, I want a second click by me or another operator to open the run already in progress, so that the same task is not collected twice at once.
+4. As a 配置采集管理员, I want each stage to keep a log, and a failure to name the stage and the stable error, so that I can tell a dead Telegraf from a bad credential or a stuck upload.
+5. As a 配置采集管理员, I want the connectivity test to enter through the same node Telegraf, so that a broken collector cannot show a green test.
+6. As a 配置采集管理员, I want the test to keep per-credential results and not write CMDB instances, so that a test does not become a full collection.
+7. As a 配置采集管理员, I want sync status on the list to describe only the latest uploaded round, so that I can see whether CMDB has caught up.
+8. As a 配置采集管理员, I want host and network config-file tasks to use the same progress words, with their result path unchanged, so that one page covers both VM reconciliation and direct callback.
+9. As a 配置采集管理员, I want to open the latest connectivity test without starting another one, so that I can see whether the channel and credentials already passed.
+
+## 链路
+
+### 三条入口
+
+```mermaid
+flowchart TD
+  save[保存任务]
+  period[周期到点]
+  clickRun[点击立即采集]
+  clickTest[点击测试]
+  resident[常驻 Telegraf]
+  onceRun["telegraf --once 正式配置"]
+  onceTest["telegraf --once 测试配置"]
+  collect[Stargazer 正式采集]
+  probe[Stargazer 探测]
+  vm[指标进入 VictoriaMetrics]
+  natsTest[NATS 送回探测结果]
+  sync[CMDB 同步]
+  testRows[测试结果表]
+
+  save --> resident
+  period --> resident
+  resident --> collect
+  clickRun --> onceRun
+  onceRun --> collect
+  collect --> vm
+  vm --> sync
+  clickTest --> onceTest
+  onceTest --> probe
+  probe --> natsTest
+  natsTest --> testRows
+```
+
+创建任务时下发的是常驻配置。立即采集这一轮的指令，是点击之后的 `--once`。
+
+### 立即采集
+
+```mermaid
+sequenceDiagram
+  participant User as 管理员
+  participant CMDB as CMDB
+  participant Node as 采集节点
+  participant SG as Stargazer
+  participant VM as VictoriaMetrics
+
+  User->>CMDB: 立即采集
+  CMDB->>CMDB: 写下这一轮运行记录
+  CMDB->>Node: 执行正式配置的 --once
+  Node->>SG: HTTP collect_info
+  SG-->>Node: 202 接纳
+  Node-->>CMDB: 接纳结果
+  Note over CMDB: 指令下发完成
+  SG->>SG: 资源采集
+  Note over CMDB: 目标结束前停在资源采集
+  SG->>VM: 发布指标和完成标记
+  Note over CMDB: 数据上报完成，同步状态变为待同步
+  CMDB->>CMDB: 自动守门或详情里手动同步
+  Note over CMDB: 同步成功或同步失败，执行完成
+```
+
+同一份正式配置已经有一轮在跑时，Stargazer 回已在运行。这一轮进度挂到那一轮上，从资源采集接着看，不再打第二枪。周期到点若撞上这一轮，同样不再开新轮。
+
+### 连通测试
+
+```mermaid
+sequenceDiagram
+  participant User as 管理员
+  participant CMDB as CMDB
+  participant Node as 采集节点
+  participant SG as Stargazer
+
+  User->>CMDB: 测试
+  CMDB->>CMDB: 先写下测试记录
+  CMDB->>Node: 执行测试配置的 --once
+  Node->>SG: 探测入口
+  SG-->>Node: 202 接纳
+  Node-->>CMDB: 通道已接通
+  Note over CMDB: 指令下发完成
+  SG->>SG: 对每个目标、每条凭据做探测
+  SG->>CMDB: NATS 送回探测行
+  Note over CMDB: 凭据和网络结论以回程为准
+```
+
+`--once` 没有打出去、节点正忙、没有接纳指标时，CMDB 在指令下发记失败，不等 NATS。回程没到则记探测超时。
+
+测试情况可以单独查询。查询只读该任务当前这一条测试记录，不执行 `--once`，不新建记录。一个任务仍只有一条测试记录，不做历史列表。从未测试时返回尚未测试。进行中返回状态和完成数。结束后返回通道结论；通道成功才带凭据行。通道失败时记录里有状态和错误码，页面只显示失败原因，不把未探测的行显示成凭据结论。
+
+### 配置文件
+
+主机配置文件和网络配置文件仍由 Telegraf 叫醒 Stargazer。结果不进 VictoriaMetrics，由 NATS 直接回 CMDB 并落库。
+
+```mermaid
+sequenceDiagram
+  participant Node as 采集节点
+  participant SG as Stargazer
+  participant CMDB as CMDB
+
+  Node->>SG: 叫醒这一轮
+  SG->>SG: 采集配置文件
+  SG->>CMDB: NATS 送回采集结果
+  Note over CMDB: 数据上报完成
+  CMDB->>CMDB: 落库
+  Note over CMDB: 落库成功即同步成功，失败即同步失败
+```
+
+## 进度和同步状态
+
+服务端按运行记录推进阶段。页面可以离开，回来仍读同一条记录。每一段完成或失败追加一条日志：时间、阶段、结果、稳定错误码、目标。不记录口令、密钥和采集正文。失败后，后面的阶段保持待执行。
+
+| 阶段 | 完成 | 失败日志 |
+|---|---|---|
+| 指令下发 | 这一轮 `--once` 被 Stargazer 接纳 | 节点正忙、Telegraf 未执行、没有接纳指标 |
+| 资源采集 | 已接单的目标采集结束 | 凭据失败、网络失败、目标超时，带完成数和总数 |
+| 数据上报 | VictoriaMetrics 出现这一轮的完成标记 | 采集已结束但标记未到 |
+| CMDB 同步 | 自动守门或详情同步写完这一轮 | 入库异常，写明失败对象 |
+| 执行完成 | 同步进入成功或失败 | 终态与同步状态一致 |
+
+列表「同步状态」只在数据上报成功之后变化。采集进行中时，这一列保留上一轮的结果。
+
+| 列表显示 | 存储值 | 含义 |
+|---|---|---|
+| 空 | 空字符串 | 还没有任何一轮上报成功 |
+| 待同步 | `pending` | 这一轮已上报，同步还没开始。详情可以点同步 |
+| 正在同步 | `running` | 自动或手动同步已开始，还没写完。不可再点 |
+| 成功 | `success` | 写入完成，没有实例写入错误 |
+| 失败 | `failed` | 同步没完成，或有实例没写进。日志分开成功条数和失败条数 |
+
+有的实例写上、有的没写上时，状态是失败，不标成功。同步不重新叫醒 Telegraf。
+
+自动守门正常时，待同步往往很短，接着进入正在同步。待同步留给还没领走的一轮，以及失败后的重试。
+
+配置文件没有单独的待同步窗口：NATS 回程视为数据上报完成，同一次落库的结果直接是成功或失败。
+
+网络设备同时有拓扑通道时，两个通道属于同一轮。一个通道上报失败，数据上报记失败并写明通道。残缺一轮不参与删除。
+
+## Implementation Decisions
+
+- 去掉保存后的自动首次采集。已排队、尚未执行的首次采集不再打出。
+- 正式一次性配置身份保持 `cmdb_<任务 id>`，拓扑通道保持 `cmdb_<任务 id>_topology`。
+- 测试一次性配置身份为 `cmdb_<任务 id>_test`，拓扑测试为 `cmdb_<任务 id>_topology_test`。它只存在于这一次执行的临时文件中，不写入常驻 Telegraf。
+- 测试配置以节点上当前正式配置为底，只改成探测入口。不按数据库另算一套可能和节点不一致的参数。
+- 测试请求进入 Stargazer 的探测，不进入正式采集，不发布指标，不写实例，不改凭据冷冻和亲和。
+- 立即采集和周期采集使用同一份正式请求身份。已有一轮则跟随，不另开指纹，不中途取消。
+- 一个采集任务同时只有一轮正在产生数据的采集。第二个人打开同一条运行记录。
+- 测试进行中不能开始该任务的立即采集。立即采集或周期这一轮进行中，不能开始该任务的测试。
+- 同一采集节点同时只有一个 CMDB `--once`。另一枪停在指令下发，原因是节点正忙。
+- 运行记录在下发之前就创建，使测试回程和采集阶段都能对上这一次。
+- 接纳结果和完成标记携带同一次运行身份，进度不靠「这个任务的下一枚标记」猜测轮次。
+- 资源采集的完成数、总数和稳定错误码可查询，不从日志尾部解析。
+- 阶段由服务端推进。页面只读取运行记录。
+- 某一段超时后，运行停在该段。第一版没有「放弃本轮并重采」。超时前该任务不能再开一轮产数据采集。
+- 立即采集要求任务已启用，权限与现在的执行权限相同。记录操作者。
+- 连通测试的对象范围保持现有范围。SNMP、IPMI 的采集工具不改。
+- 测试情况查询沿用现有读取接口。它只返回该任务当前这一条测试记录，不发起测试。
+- `--once` 仍只支持 Linux 节点。其他系统在指令下发失败，并写明原因。
+- K8s 不使用这套进度，也不改用这四个同步状态。
+- 走 VictoriaMetrics 对账的协议、SNMP、云、主机、数据库、中间件、自定义脚本使用五段进度。
+- 主机配置文件、网络配置文件使用同一套阶段名称。数据上报的完成信号是 NATS 结果回程，CMDB 同步的完成信号是这次落库。
+- 列表上的「采集状态」不新增列。进行中的立即采集看运行记录的阶段；周期采集的成败仍看现有 `exec_status`。
+
+## 表结构
+
+只动两处。存量任务的 `sync_status` 和 `sync_round` 为空，不把历史 `exec_status` 回填成待同步。
+
+### 采集任务新增列
+
+`exec_status` 继续只给内部入库认领使用。列表「同步状态」改读 `sync_status`。
+
+| 列 | 含义 | 取值 |
+|---|---|---|
+| `sync_status` | 最近一轮已经上报的同步结果 | 空、`pending`、`running`、`success`、`failed` |
+| `sync_round` | 该状态属于哪一轮 | 接纳时带回的轮次身份；还没有则为空 |
+
+写入规则：
+
+- 还没有任何一轮上报成功：`sync_status` 为空。
+- 数据上报成功：改为 `pending`，并写上这一轮的 `sync_round`。
+- 自动守门或详情里点同步：改为 `running`。
+- 写入完成且没有实例错误：`success`。有实例没写上，或同步任务本身失败：`failed`。
+- 新一轮还在采集，或在同步前失败：这两列不动。
+- 配置文件由落库结果直接写成 `success` 或 `failed`。
+- K8s 不写这两列。
+
+「数据上报时间」继续用现有 `collect_digest.last_time`。「同步时间」继续用现有 `exec_time`。不为这两个时间加列。
+
+### 新增运行记录
+
+一次立即采集一行。页面离开后仍读这一行。
+
+| 列 | 含义 |
+|---|---|
+| `collect_task` | 属于哪条采集任务 |
+| `stage` | `dispatch` 指令下发、`collect` 资源采集、`upload` 数据上报、`sync` CMDB 同步、`finished` 执行完成、`failed` 停在当前段 |
+| `round_key` | 与 Stargazer 接纳和完成标记相同的那一次身份；还没接纳时为空 |
+| `operator` | 谁点击的 |
+| `started_at` / `finished_at` | 开始、结束 |
+| `error_stage` / `error_code` | 失败停在哪一段、稳定错误码 |
+| `logs` | 有界日志。每条包含时间、阶段、结果、错误码、目标、通道。不放口令、密钥和采集正文 |
+
+同一个采集任务同时只能有一行 `finished_at` 为空。结束后保留；下次再点立即采集才新建。周期采集不写这张表。
+
+### 不改的表
+
+| 表 | 原因 |
+|---|---|
+| 连通测试表和测试行 | 通道失败用现有状态和错误码；凭据结论仍写行 |
+| 首次采集运行表 | 不再写入，结构不动 |
+| 节点子配置 | 测试配置只在一次 `--once` 的临时文件里，不落库 |
+| `exec_status`、`exec_time`、`collect_digest` | 不改列 |
+
+## 前端设计
+
+原型可在 `specs/changes/cmdb-immediate-collection/prototype.html` 里点击。原型数据只在浏览器本地，用来确认页面和状态，不是正式实现。
+
+页面变化在列表、立即采集进度页、任务详情里的同步、测试情况查询和连通测试抽屉。进度页是任务下的独立页面，带任务编号，可以返回列表；运行记录仍在服务端，回来看到的是同一轮。列表、进度页和详情同步已按原型确认。测试情况查询是确认后补上的：保留现有「测试情况」列，查看不重新测试。
+
+```mermaid
+flowchart LR
+  list[任务列表]
+  progress[立即采集进度页]
+  detail[任务详情]
+  test[测试结果抽屉]
+  list -->|立即采集| progress
+  list -->|详情| detail
+  list -->|测试情况 · 查看| test
+  list -->|测试| test
+  detail -->|同步已上报的一轮| progress
+```
+
+### 列表
+
+现有「状态」列改名为「采集状态」，仍读 `exec_status`。在它旁边新增「同步状态」，读 `sync_status`。数据上报时间、同步时间沿用现有列。
+
+| 同步状态 | 显示 |
+|---|---|
+| 空 | — |
+| `pending` | 待同步 |
+| `running` | 正在同步 |
+| `success` | 成功 |
+| `failed` | 失败 |
+
+操作列改为：详情、立即采集、测试、更多。列表上不再放「同步」。
+
+保留现有「测试情况」列，放在操作列之前。范围内的任务显示「查看」，范围外显示 —。查看打开同一抽屉，只读最近一次测试。
+
+- 任务未启用：立即采集不可点，提示任务已关闭。
+- 这一轮还没结束：再点立即采集，打开同一进度页，不新开一轮。
+- 测试进行中：立即采集不可点。立即采集或周期这一轮进行中：测试不可点。
+- K8s 行没有立即采集，同步状态显示 —，不使用待同步、正在同步、成功、失败。
+- 没有测试按钮的对象保持今天的范围。SNMP、IPMI 仍走采集工具，不在这列加测试。
+
+采集进行中时，同步状态保持上一轮的成功或失败。只有这一轮数据上报成功，才变成待同步。
+
+### 进度页
+
+标题为「立即采集 · 任务名」。右侧是当前阶段。下面四项：采集目标、采集插件、采集节点、执行方式。执行方式固定为手动采集。
+
+五步从左到右：指令下发、资源采集、数据上报、CMDB 同步、执行完成。完成的步骤打勾，当前步骤转动，失败停在该步并标红，后面的步骤保持待执行。
+
+说明条只写当前阶段在等什么。例如资源采集中写「正在采集目标资源」；上报完成后、同步还没开始写「数据已上报，等待同步」。
+
+执行记录按时间倒序可看，实际展示按发生顺序排列。每一行是阶段、一句结果、时间。失败行带稳定错误码，不出现口令、密钥和采集正文。
+
+配置文件的第三步名称仍是数据上报，说明写成「结果已送达 CMDB」，不写 VictoriaMetrics。送达后直接进入同步结果，列表上不出现待同步。
+
+非 Linux 节点、节点正忙、没有接纳指标，都停在指令下发，同步状态不变。
+
+进度页不提供「放弃本轮并重采」，也不提供「重新采集」。
+
+### 详情里的同步
+
+详情保留现有任务信息，增加同步动作。
+
+| 同步状态 | 按钮 |
+|---|---|
+| 待同步 | 可点「同步」 |
+| 失败 | 可点「重新同步」 |
+| 正在同步 | 不可点，文案为同步中 |
+| 成功 | 不可点 |
+| 空 | 不可点，说明尚无已上报数据 |
+
+点击之后只把已上报的那一轮写入 CMDB，不执行 `--once`。若该任务正开着进度页，页面进入 CMDB 同步，完成后进入执行完成。
+
+### 连通测试
+
+测试仍从列表的「测试」进入，结果仍用现在的抽屉，不打开五步进度页。「测试」会发起一次。进行中再点「测试」不开第二枪。
+
+「测试情况」里的「查看」不发起测试。它读取该任务当前这一条记录：
+
+| 记录 | 抽屉 |
+|---|---|
+| 没有记录 | 尚未测试 |
+| 进行中 | 测试中，以及已完成数和总数。关掉再打开仍是这一条 |
+| 通道已接通且探测结束 | 通道结论，下面是目标、凭据、结论、说明 |
+| 通道失败 | 只有失败原因，不出现凭据可用 |
+
+抽屉先给出通道结论：这一枪是否被 Stargazer 接纳。通道失败时只显示失败原因，不出现「凭据可用」。通道成功后，下面仍是目标、凭据、结论、说明。查看和测试都不改列表上的采集状态和同步状态。立即采集进行中仍可查看，但不能发起新的测试。
+
+## 实施过程
+
+前一步验收通过，再做下一步。每一步按「TDD 方案」里对应切片先写一条失败测试，再写刚好让它通过的实现。完整性方案在这些切片都通过之后收口，不在开工时把全部场景一次写成测试。
+
+1. 表结构。加上面两列和运行记录表。存量同步状态为空。确认其他表没有迁移。
+2. 轮次身份。接纳结果和完成标记携带同一次身份。这一步完成前，不把进度挂到「下一枚标记」上。
+3. 立即采集后端。点击后先写运行记录，再执行正式配置的 `--once`。服务端推进五个阶段，并按规则写 `sync_status`。覆盖单飞、跟随已有轮次、节点正忙和段超时。此步只要求接口能读到记录、阶段和日志。
+4. 停掉自动首次采集。保存任务不再创建首次采集运行。已经排队、尚未打出的不再执行。
+5. 连通测试改前门。测试记录先于 `--once`。临时配置不进入常驻 Telegraf，也不改正式配置。探测结果仍走现有 NATS 回程。与立即采集互斥。读取接口仍返回这一条记录；通道失败在 `--once` 返回后即可查到，不必等 NATS。
+6. 配置文件。主机配置文件和网络配置文件使用同一套阶段名。NATS 回程完成数据上报，落库结果直接写同步成功或失败。残缺的网络双通道不参与删除。
+7. 页面。按「前端设计」实现列表、进度页、详情同步、测试情况查询和测试抽屉。K8s 不出现立即采集，也不显示这四个同步状态。K8s 和配置文件的测试情况列为 —。
+
+## Testing Decisions
+
+测外部可观察的行为：点一次只产生一轮，第二个人看到同一轮，周期不把同一任务再采一遍，测试不写实例。行为清单见下面两节；本节只锁断言口径。
+
+- 期望值使用独立字面量，例如同步状态 `pending`、配置身份 `cmdb_15`、错误码 `node_busy`。
+- 立即采集、进度、详情同步、测试发起和测试情况查询都从 HTTP 响应断言。节点、Stargazer、完成标记和配置文件回程在进程边界用替身注入。
+- 日志断言稳定错误码，并断言口令和采集正文不出现。
+- 改动代码覆盖率不低于 75%。切片循环跑对应文件；收口时跑「完整性测试方案」里的命令。
+
+## 完整性测试方案
+
+本节约定收口时必须同时为绿的场景。它证明整条需求闭合，包含组合路径和既有行为。开发过程中不把这些场景提前全部写成测试。
+
+不启动真实 Telegraf、VictoriaMetrics 或 NATS broker。完成标记、探测回程和配置文件回程由测试替身按既有协议注入。
+
+收口文件：
+
+| 层 | 文件 |
+|---|---|
+| 接口旅程 | `server/apps/cmdb/tests/bdd/immediate_collection.feature` 与同目录 `test_immediate_collection_bdd.py` |
+| 页面规则 | `web/src/app/cmdb/(pages)/assetManage/autoDiscovery/collection/profess/__tests__/immediateCollectionActions.test.ts` |
+
+中文 Gherkin，`# language: zh-CN`。一个 feature 覆盖下面全部场景。
+
+正常路径：
+
+1. MySQL 任务立即采集被接纳，进度进入资源采集。注入同一 `round_key` 的完成标记后，列表同步状态为待同步，采集状态为成功。详情同步后同步状态为成功，运行记录为执行完成，节点没有被再调一次。
+2. 另一人再次立即采集，读到的运行记录编号与第一次相同。
+3. 测试情况：从未测试为尚未测试；发起后查看为进行中；通道接通且回程到达后能看到凭据行；通道失败只有失败原因。查看不改变采集状态和同步状态。
+4. 配置文件任务在结果回程并落库成功后，同步状态直接为成功，响应里没有待同步。
+5. 保存并启用任务后，没有新的首次采集运行。
+
+边界：
+
+1. 任务关闭时立即采集被拒绝，节点没有收到执行。
+2. 非 Linux、节点正忙、没有接纳指标，都停在指令下发，同步状态保持上一轮。
+3. 周期一轮尚未结束时立即采集挂到该轮，正式请求身份仍是 `cmdb_<任务 id>`。
+4. 测试进行中不能立即采集。立即采集或周期一轮进行中不能发起测试，仍可查看上一次测试。
+5. 网络双通道有一个通道上报失败时，数据上报为失败，不产生删除。
+6. 有实例没写上时同步状态为失败，日志中的成功条数和失败条数与替身给出的字面量一致。
+7. 某一段超时后，该任务不能再开一轮产生数据的采集。
+8. 无执行权限得到 403。
+9. 存量任务的同步状态为空，不从旧的 `exec_status` 回填。
+10. K8s 任务没有立即采集进度，同步状态保持空。配置文件和 K8s 的测试情况为不可查。
+
+既有用例保持通过：`test_collect_access_check.py`、`test_telegraf_oneshot_service.py`、`test_round_complete.py`。首次采集相关用例改为断言保存后不打出。
+
+收口命令：
+
+```bash
+cd server && uv run pytest apps/cmdb/tests/test_immediate_collection_views.py apps/cmdb/tests/test_immediate_collection_round_pure.py apps/cmdb/tests/bdd/test_immediate_collection_bdd.py apps/cmdb/tests/test_collect_access_check.py apps/cmdb/tests/test_first_collection_task.py apps/node_mgmt/tests/test_telegraf_oneshot_service.py --no-cov
+cd agents/stargazer && uv run pytest tests/test_round_complete.py --no-cov
+cd web && pnpm exec vitest run "src/app/cmdb/(pages)/assetManage/autoDiscovery/collection/profess/__tests__/immediateCollectionActions.test.ts"
+```
+
+合并前再跑 `cd server && make test`。数据库用例沿用现有 PostgreSQL 测试库。
+
+## TDD 方案
+
+一次只红一条。该条变绿后才写下一条。重构留到该切片的行为稳定之后。下面的顺序就是实施顺序。
+
+### 接缝
+
+| 接缝 | 观察方式 |
+|---|---|
+| 立即采集 | `POST /api/collect/{id}/collect_now/` |
+| 进度 | `GET /api/collect/{id}/collect_run/`，进行中返回这一轮，结束后返回最近一轮 |
+| 详情同步 | 现有 `POST /api/collect/{id}/exec_task/`，只消费已上报的一轮 |
+| 发起测试 | 现有 `POST /api/collect/{id}/access_check/` |
+| 测试情况查询 | 现有 `GET /api/collect/{id}/access_check/` |
+| 列表同步状态 | 采集任务列表里的 `sync_status` |
+| 轮次配对 | 纯函数：接纳与完成标记的 `round_key` 相同才算同一轮 |
+| 节点一次执行 | 现有节点入口的返回：已接纳、节点正忙、非 Linux。测试配置只出现在这一次调用的临时内容里 |
+| 完成标记 | Stargazer 完成标记带上与接纳相同的 `round_key` |
+| 探测回程 | 现有 `receive_access_check_result` |
+| 配置文件回程 | 现有 `receive_config_file_result` |
+| 页面可点规则 | 纯函数：给定任务行，返回立即采集、测试、查看是否可点，以及同步状态文案 |
+
+页面组件、Redis 租约字段、日志拼接函数和原型 HTML 不是接缝。
+
+### 切片
+
+1. 表结构。红：新任务列表的 `sync_status` 为空，进度接口没有运行记录。绿：迁移。文件 `test_immediate_collection_views.py`。
+2. 轮次身份。红：`round_key` 同为 `round-15` 时配成一对；任务相同但 `round_key` 一个是 `round-15`、一个是 `round-16` 时不配对。绿：配对函数，以及 Stargazer 完成标记写出 `round_key`。文件 `test_immediate_collection_round_pure.py`、`agents/stargazer/tests/test_round_complete.py`。
+3. 立即采集，仍在 `test_immediate_collection_views.py`，每条单独变绿：
+   - 点击后进度为指令下发，节点收到正式配置 `cmdb_15`，同步状态保持点击前的成功。
+   - 注入接纳后进度为资源采集。
+   - 注入 `round_key=round-15` 的完成标记后，同步状态为 `pending`。
+   - 详情同步后同步状态为 `success`，进度为执行完成，节点调用次数仍是 1。
+   - 替身给出成功 2 条、失败 1 条时，同步状态为 `failed`，日志含这两个数。
+   - 未结束时再次点击，两次进度的运行编号都是 `run-15`。
+   - 任务关闭被拒绝，节点调用次数为 0。
+   - 非 Linux 与节点正忙都停在指令下发，同步状态仍是点击前的成功。
+   - 无执行权限为 403。
+   - 段超时后再次点击仍返回 `run-15`。
+4. 停首次采集。先把现有首次采集测试改成期望「保存后没有新运行」，看到失败，再去掉自动打出。已排队、尚未执行的运行被跳过。
+5. 连通测试，补在 `test_collect_access_check.py`：
+   - 发起后立刻查看为进行中，节点收到临时配置 `cmdb_15_test`，正式配置原文不变，没有新增常驻子配置。
+   - 节点正忙时查看为通道失败，响应里没有凭据可用。
+   - 探测回程写入凭据行，实例数不变。
+   - 从未测试的查看为尚未测试，节点调用次数为 0。
+   - 立即采集进行中不能发起测试；测试进行中不能立即采集。两种情况下查看仍返回已有记录。
+6. 配置文件，仍走进度接口：
+   - 回程且落库成功后同步状态为 `success`，进度响应没有 `pending`。
+   - 落库失败时进度已过数据上报，同步状态为 `failed`。
+   - 两个通道里一个失败时，不产生删除。
+7. 页面。红：K8s 行没有立即采集；关闭的任务立即采集不可点；测试进行中立即采集不可点；采集进行中测试不可点、查看可点；同步状态 `pending` 显示待同步，空显示 —。绿：页面规则纯函数，再接到列表和详情。文件为上面的 `immediateCollectionActions.test.ts`。
+
+切片 7 开始前，切片 1 到 6 的接口已经可单独读到记录、阶段和日志。
+
+## Out of Scope
+
+- 修改 K8s 采集的触发、进度和同步状态。
+- 修改常驻 Telegraf 的正式采集配置形态。
+- 修改 SNMP、IPMI 采集工具。
+- 中途取消正在采集的一轮，或自动抢占周期轮次。
+- 在执行记录中展示采集正文。
+- 把连通测试扩展到当前范围以外的对象。
+- 保存任务时自动打出一轮采集。
+
+## Further Notes
+
+产品行为、完整性测试方案和 TDD 方案已于 2026-12-02 确认。切片 1 到 6 的接口和切片 7 的列表规则已落地。进度页、详情里的五步展示和收口 Gherkin 还没做。单飞范围是一个采集任务一轮；若要改成全系统同时只许一个立即采集，先改本文。

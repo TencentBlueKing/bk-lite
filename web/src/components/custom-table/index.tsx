@@ -135,10 +135,12 @@ const CustomTable = <T extends object>({
   }, [scrollY, hasPagination, size]);
 
   const enhanceColumnRender = (column: any) => {
-    if (column.render) return column;
+    const { headerTitle, ...columnFields } = column ?? {};
+    const display = headerTitle != null ? { ...columnFields, title: headerTitle } : column;
+    if (display?.render) return display;
 
     return {
-      ...column,
+      ...display,
       render: (text: any) => {
         if ([null, undefined, ''].includes(text)) return '--';
         if (typeof text === 'string') {

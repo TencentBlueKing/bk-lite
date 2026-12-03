@@ -27,6 +27,12 @@ export const useCollectApi = () => {
   const executeCollect = (collectId: string) =>
     post(`/cmdb/api/collect/${collectId}/exec_task/`);
 
+  const collectNow = (collectId: string) =>
+    post(`/cmdb/api/collect/${collectId}/collect_now/`, {});
+
+  const getCollectRun = (collectId: string) =>
+    get(`/cmdb/api/collect/${collectId}/collect_run/`);
+
   const setCollectEnabled = (collectId: string, enabled: boolean) =>
     post(`/cmdb/api/collect/${collectId}/set_enabled/`, { enabled });
 
@@ -114,6 +120,8 @@ export const useCollectApi = () => {
     updateCollect,
     deleteCollect,
     executeCollect,
+    collectNow,
+    getCollectRun,
     setCollectEnabled,
     startAccessCheck,
     getAccessCheck,

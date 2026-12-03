@@ -5,6 +5,116 @@ import openpyxl
 from apps.cmdb.utils.Import import Import
 
 
+def test_header_only_legacy_sheet_yields_no_rows(monkeypatch):
+    monkeypatch.setattr("apps.cmdb.services.model.ModelManage.model_association_search", lambda *a, **k: [])
+    importer = Import(
+        "host",
+        [{"attr_id": "inst_name", "attr_name": "实例名", "attr_type": "str"}],
+        [],
+        "admin",
+    )
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "host"
+    for row in (
+        ["字段名(请勿编辑)", "实例名"],
+        ["字段类型(请勿编辑)", "字符串"],
+        ["字段标识(请勿编辑)", "inst_name"],
+    ):
+        sheet.append(row)
+    stream = io.BytesIO()
+    book.save(stream)
+    stream.seek(0)
+    assert list(importer.iter_transfer_rows(stream, [1])) == []
+
+
+def test_blank_field_notes_still_import(monkeypatch):
+    monkeypatch.setattr("apps.cmdb.services.model.ModelManage.model_association_search", lambda *a, **k: [])
+    importer = Import(
+        "host",
+        [{"attr_id": "inst_name", "attr_name": "实例名", "attr_type": "str", "user_prompt": "   "}],
+        [],
+        "admin",
+    )
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "host"
+    for row in (
+        ["字段名(请勿编辑)", "实例名"],
+        ["字段类型(请勿编辑)", "字符串"],
+        ["字段标识(请勿编辑)", "inst_name"],
+        ["字段说明(请勿编辑)", None],
+        [None, "web-01"],
+    ):
+        sheet.append(row)
+    stream = io.BytesIO()
+    book.save(stream)
+    stream.seek(0)
+    rows = list(importer.iter_transfer_rows(stream, [1]))
+    assert rows[0][1] == {"model_id": "host", "inst_name": "web-01"}
+    stream.seek(0)
+    result, _asso = importer.format_excel_data(stream, [1])
+    assert result == [{"model_id": "host", "inst_name": "web-01"}]
+
+
+def test_edited_field_note_does_not_change_the_attribute_prompt(monkeypatch):
+    monkeypatch.setattr("apps.cmdb.services.model.ModelManage.model_association_search", lambda *a, **k: [])
+    attrs = [{"attr_id": "inst_name", "attr_name": "实例名", "attr_type": "str", "user_prompt": "原提示"}]
+    importer = Import("host", attrs, [], "admin")
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "host"
+    for row in (
+        ["字段名(请勿编辑)", "实例名"],
+        ["字段类型(请勿编辑)", "字符串"],
+        ["字段标识(请勿编辑)", "inst_name"],
+        ["字段说明(请勿编辑)", "被人改过的说明"],
+        [None, "web-01"],
+    ):
+        sheet.append(row)
+    stream = io.BytesIO()
+    book.save(stream)
+    stream.seek(0)
+    result, _asso = importer.format_excel_data(stream, [1])
+    assert result == [{"model_id": "host", "inst_name": "web-01"}]
+    assert attrs[0]["user_prompt"] == "原提示"
+
+
+def test_field_note_row_is_not_imported_as_an_instance(monkeypatch):
+    monkeypatch.setattr("apps.cmdb.services.model.ModelManage.model_association_search", lambda *a, **k: [])
+    importer = Import(
+        "host",
+        [
+            {"attr_id": "inst_name", "attr_name": "实例名", "attr_type": "str", "user_prompt": "用于区分不同实例的唯一名称"},
+            {"attr_id": "count", "attr_name": "数量", "attr_type": "int"},
+        ],
+        [],
+        "admin",
+    )
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "host"
+    for row in (
+        ["字段名(请勿编辑)", "实例名(必填)", "数量"],
+        ["字段类型(请勿编辑)", "字符串", "整数"],
+        ["字段标识(请勿编辑)", "inst_name", "count"],
+        ["字段说明(请勿编辑)", "用于区分不同实例的唯一名称", None],
+        [None, "web-01", 2],
+    ):
+        sheet.append(row)
+    stream = io.BytesIO()
+    book.save(stream)
+    stream.seek(0)
+    rows = list(importer.iter_transfer_rows(stream, [1]))
+    assert len(rows) == 1
+    assert rows[0][0] == 5
+    assert rows[0][1] == {"model_id": "host", "inst_name": "web-01", "count": 2}
+
+    stream.seek(0)
+    result, _asso = importer.format_excel_data(stream, [1])
+    assert result == [{"model_id": "host", "inst_name": "web-01", "count": 2}]
+
+
 def test_transfer_rows_preserve_zero_and_name_the_failing_column(monkeypatch):
     monkeypatch.setattr("apps.cmdb.services.model.ModelManage.model_association_search", lambda *a, **k: [])
     importer = Import(

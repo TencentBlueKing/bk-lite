@@ -1,0 +1,191 @@
+export const IMMEDIATE_STAGE_IDS = ['dispatch', 'collect', 'upload', 'sync', 'finished'] as const;
+
+export type ImmediateStageId = (typeof IMMEDIATE_STAGE_IDS)[number];
+export type ImmediateStepVisual = 'done' | 'current' | 'pending' | 'failed';
+
+export interface ImmediateRunLog {
+  time: string;
+  stage: string;
+  result: string;
+  error_code: string;
+  target?: string;
+  channel?: string;
+}
+
+export interface ImmediateRun {
+  id: string;
+  stage: string;
+  round_key: string;
+  operator: string;
+  started_at: string;
+  finished_at: string;
+  error_stage: string;
+  error_code: string;
+  logs: ImmediateRunLog[];
+}
+
+export interface ImmediateTaskView {
+  name?: string;
+  model_id?: string;
+  task_type?: string;
+  driver_type?: string;
+  ip_range?: string | null;
+  params?: Record<string, unknown> | null;
+  instances?: Array<Record<string, unknown>> | null;
+  credential?: Array<Record<string, unknown>> | Record<string, unknown> | null;
+  access_point?: Array<{ id?: string; name?: string }> | null;
+}
+
+const ERROR_TEXT: Record<string, string> = {
+  node_busy: '节点正在执行另一次采集',
+  dispatch_failed: '指令没有下发到节点',
+  channel_upload_failed: '数据上报失败',
+  stage_timeout: '这一段超时',
+  sync_failed: '写入 CMDB 失败',
+  marker_not_paired: '完成标记没有配上这一轮',
+  acceptance_missing: '采集结果没有返回',
+  not_linux: '节点不是 Linux',
+};
+
+const TARGET_KEYS = ['ip', 'host', 'hostname', 'address', 'url', 'inst_name', 'instance_name'];
+
+function stageIndex(stage: string) {
+  const index = IMMEDIATE_STAGE_IDS.indexOf(stage as ImmediateStageId);
+  return index < 0 ? 0 : index;
+}
+
+function textValue(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return '';
+}
+
+export function unwrapImmediateRun(body: unknown): ImmediateRun | null {
+  if (!body || typeof body !== 'object') return null;
+  const record = body as Record<string, unknown>;
+  const payload = record.result === true && 'data' in record ? record.data : body;
+  if (!payload || typeof payload !== 'object') return null;
+  const run = payload as Partial<ImmediateRun>;
+  if (!run.id || !run.stage) return null;
+  return {
+    id: String(run.id),
+    stage: String(run.stage),
+    round_key: String(run.round_key || ''),
+    operator: String(run.operator || ''),
+    started_at: String(run.started_at || ''),
+    finished_at: String(run.finished_at || ''),
+    error_stage: String(run.error_stage || ''),
+    error_code: String(run.error_code || ''),
+    logs: Array.isArray(run.logs) ? run.logs : [],
+  };
+}
+
+export function progressSteps(run: ImmediateRun | null) {
+  if (!run) {
+    return IMMEDIATE_STAGE_IDS.map((id) => ({ id, visual: 'pending' as const }));
+  }
+  if (run.stage === 'failed') {
+    const failedAt = stageIndex(run.error_stage || 'dispatch');
+    return IMMEDIATE_STAGE_IDS.map((id, index) => ({
+      id,
+      visual: (index < failedAt ? 'done' : index === failedAt ? 'failed' : 'pending') as ImmediateStepVisual,
+    }));
+  }
+  const current = stageIndex(run.stage);
+  const finished = run.stage === 'finished';
+  return IMMEDIATE_STAGE_IDS.map((id, index) => ({
+    id,
+    visual: (finished || index < current ? 'done' : index === current ? 'current' : 'pending') as ImmediateStepVisual,
+  }));
+}
+
+export function progressNoteKey(run: ImmediateRun | null, taskType: string) {
+  if (!run) return 'empty';
+  if (run.stage === 'failed') return 'failed';
+  const configFile = taskType === 'config_file' || taskType === 'network_config_file';
+  if (configFile && (run.stage === 'upload' || run.stage === 'finished')) return 'configUpload';
+  if (run.stage === 'upload') return 'uploadReady';
+  if (run.stage === 'dispatch') return 'dispatch';
+  if (run.stage === 'sync') return 'sync';
+  if (run.stage === 'finished') return 'finished';
+  return 'collect';
+}
+
+export const EXECUTION_RECORD_IDS = ['dispatch', 'collect', 'upload', 'sync'] as const;
+
+export function executionRecords(run: ImmediateRun | null) {
+  const visuals = new Map(progressSteps(run).map((step) => [step.id, step.visual]));
+  return EXECUTION_RECORD_IDS.map((id) => {
+    const visual = visuals.get(id) || 'pending';
+    const latest = [...(run?.logs || [])].reverse().find((log) => log.stage === id);
+    return {
+      id,
+      visual,
+      time: latest?.time || '',
+      detail: visual === 'pending' ? '' : String(latest?.result || ''),
+    };
+  });
+}
+
+export function progressStatus(run: ImmediateRun | null) {
+  if (!run) return 'empty';
+  if (run.stage === 'failed') return 'failed';
+  if (run.stage === 'finished') return 'done';
+  return 'running';
+}
+
+export function errorCodeText(code: string) {
+  if (!code) return '';
+  return ERROR_TEXT[code] || code;
+}
+
+export function uploadChannels(run: ImmediateRun | null) {
+  const seen = new Map<string, { channel: string; result: string; errorCode: string }>();
+  for (const log of run?.logs || []) {
+    const channel = String(log.channel || '').trim();
+    if (!channel) continue;
+    seen.set(channel, {
+      channel,
+      result: String(log.result || ''),
+      errorCode: String(log.error_code || ''),
+    });
+  }
+  return [...seen.values()];
+}
+
+export function isKubernetesTask(task: ImmediateTaskView | null) {
+  return task?.model_id === 'k8s' || task?.model_id === 'k8s_cluster' || task?.task_type === 'k8s';
+}
+
+function firstCredential(task: ImmediateTaskView | null) {
+  const raw = task?.credential;
+  if (Array.isArray(raw)) return raw[0] && typeof raw[0] === 'object' ? raw[0] : null;
+  return raw && typeof raw === 'object' ? raw : null;
+}
+
+function credentialText(task: ImmediateTaskView | null, key: 'port' | 'host' | 'ip') {
+  const item = firstCredential(task);
+  return item ? textValue(item[key]) : '';
+}
+
+export function collectTargetLabel(task: ImmediateTaskView | null) {
+  const params = task?.params || {};
+  const range = textValue(task?.ip_range) || textValue(params.ip_range);
+  if (range) return range;
+  const instance = (task?.instances || []).find((item) => item && typeof item === 'object') || null;
+  const host =
+    TARGET_KEYS.map((key) => textValue(params[key])).find(Boolean) ||
+    textValue(instance?.ip_addr) ||
+    textValue(instance?.ip) ||
+    credentialText(task, 'host') ||
+    credentialText(task, 'ip');
+  const port = textValue(params.port) || credentialText(task, 'port');
+  if (host && port) return `${host}:${port}`;
+  if (host) return host;
+  return textValue(instance?.inst_name) || textValue(instance?.name) || '—';
+}
+
+export function collectNodeLabel(task: ImmediateTaskView | null) {
+  const point = task?.access_point?.[0];
+  return textValue(point?.name) || textValue(point?.id) || '—';
+}

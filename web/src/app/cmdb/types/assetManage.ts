@@ -96,6 +96,7 @@ export interface ModelIconItem {
 }
 export interface ColumnItem {
   title: string;
+  headerTitle?: React.ReactNode;
   dataIndex: string;
   key: string;
   render?: (_: unknown, record: any) => React.ReactElement;
