@@ -100,8 +100,8 @@ _MAX_COPY_BYTES = 20 * 1024 * 1024
 _SCRIPT_FILE_RE = re.compile(r"^scripts/[^/]+\.py$")
 
 
-def _confirm_prompt(name: str, *, notice: str = "", duplicate: bool = False) -> str:
-    """确认卡只问是否写入。正文、触发词和文件清单留在待写入的成稿里。"""
+def _confirm_prompt(name: str, *, notice: str = "", duplicate: bool = False, source_url: str = "", files=None) -> str:
+    """确认卡说明将写入什么。不贴文件正文、触发词和能力说明。"""
     lines = []
     if duplicate:
         lines.append(_DUPLICATE_WARNING)
@@ -109,8 +109,33 @@ def _confirm_prompt(name: str, *, notice: str = "", duplicate: bool = False) -> 
     if notice_text:
         lines.append(notice_text)
     lines.append(f"要写入「{name}」。")
+    url = str(source_url or "").strip()
+    if url:
+        lines.append(f"来源：{url}")
+    paths = _draft_paths(files)
+    has_script = any(_is_user_script(path) for path in paths)
+    has_manifest = any(path in {"requirements.txt", "pyproject.toml"} for path in paths)
+    if has_manifest and "scripts/bklite_entry.py" not in paths:
+        paths = [*paths, "scripts/bklite_entry.py"]
+    lines.append("包含脚本。" if has_script else "不包含脚本。")
+    lines.append("包含依赖清单。" if has_manifest else "不包含依赖清单。")
+    shown = ["SKILL.md", *paths]
+    lines.append("将写入的文件：\n" + "\n".join(f"- {path}" for path in shown))
     lines.append(_CARD_FOOTER)
     return "\n\n".join(lines)
+
+
+def _draft_paths(files) -> list[str]:
+    paths: list[str] = []
+    for item in files or []:
+        if isinstance(item, dict):
+            path = item.get("path")
+        else:
+            path = getattr(item, "path", "")
+        rel = str(path or "").strip()
+        if rel:
+            paths.append(rel)
+    return paths
 
 
 def user_can_add_skill_package(user) -> bool:
@@ -264,7 +289,7 @@ def prepare_conversation_skill_package(
         return _rejected("missing_team", skill_id, _TEAM_REPLY)
 
     duplicate = _same_name_exists(name=fields["name"], domain=_actor_domain(authoring), team_ids=team_ids)
-    prompt = _confirm_prompt(fields["name"], duplicate=duplicate)
+    prompt = _confirm_prompt(fields["name"], duplicate=duplicate, files=fields["files"])
     return {
         "ok": True,
         "text": prompt,
@@ -1459,6 +1484,11 @@ def _ready_draft(loaded: dict[str, Any], *, skill, authoring, team_ids: list[int
             loaded["skill_markdown"] = _strip_generated_frontmatter(str(loaded.get("skill_markdown") or fields["skill_markdown"]))
             _declare_parameters(loaded)
             fields["skill_markdown"] = str(loaded.get("skill_markdown") or "")
+    usable_error, aligned_markdown = _align_executable_scripts(normalized_files, fields["skill_markdown"])
+    if usable_error:
+        return _rejected("unusable", skill.id, usable_error)
+    if not loaded.get("preserve_sources"):
+        fields["skill_markdown"] = aligned_markdown
     if not all(fields[key] for key, _label in _FIELD_LABELS):
         return _rejected("empty", skill.id, "里面没有可用代码。")
     copy_bytes = len(fields["skill_markdown"].encode("utf-8")) + sum(len(item["content"].encode("utf-8")) for item in normalized_files)
@@ -1466,7 +1496,13 @@ def _ready_draft(loaded: dict[str, Any], *, skill, authoring, team_ids: list[int
         return _rejected("too_large", skill.id, f"源码、正文和引用合计 {copy_bytes} 字节，超过 20 MB 上限。请改用子目录或单个入口。")
     fields["files"] = normalized_files
     duplicate = _same_name_exists(name=fields["name"], domain=_actor_domain(authoring), team_ids=team_ids)
-    prompt = _confirm_prompt(fields["name"], notice=str(loaded.get("notice") or ""), duplicate=duplicate)
+    prompt = _confirm_prompt(
+        fields["name"],
+        notice=str(loaded.get("notice") or ""),
+        duplicate=duplicate,
+        source_url=str(loaded.get("source_url") or ""),
+        files=normalized_files,
+    )
     return {
         "ok": True,
         "text": prompt,
@@ -1515,25 +1551,8 @@ def _draft_fields(name, description, triggers, skill_markdown) -> dict[str, Any]
 
 
 _FOREIGN_MODULES = frozenset({"jpype", "jnius", "jep", "py4j", "jaydebeapi"})
-_FOREIGN_COMMANDS = frozenset({"java", "javac", "node", "npm", "npx", "mvn", "gradle", "dotnet"})
-_FOREIGN_CALLS = frozenset(
-    {
-        "os.system",
-        "os.popen",
-        "os.execv",
-        "os.execvp",
-        "os.execl",
-        "os.execve",
-        "os.execvpe",
-        "subprocess.run",
-        "subprocess.call",
-        "subprocess.check_call",
-        "subprocess.check_output",
-        "subprocess.popen",
-        "subprocess.getoutput",
-        "subprocess.getstatusoutput",
-    }
-)
+_OS_PROCESS_FUNCS = frozenset({"system", "popen"})
+_SUBPROCESS_FUNCS = frozenset({"run", "call", "popen", "getoutput", "getstatusoutput"})
 _PIP_ALIASES = {
     "mysql": frozenset({"mysql-connector-python"}),
     "mysqldb": frozenset({"mysqlclient"}),
@@ -1639,15 +1658,58 @@ def _foreign_runtime(tree: ast.AST) -> set[str]:
     for module in _imported_roots(tree):
         if module.lower() in _FOREIGN_MODULES:
             found.add(module.lower())
+    found.update(_blocked_process_calls(tree))
+    return found
+
+
+def _os_process_blocked(name: str) -> bool:
+    lowered = name.lower()
+    return lowered in _OS_PROCESS_FUNCS or lowered.startswith("exec")
+
+
+def _subprocess_blocked(name: str) -> bool:
+    lowered = name.lower()
+    return lowered in _SUBPROCESS_FUNCS or lowered.startswith("check_")
+
+
+def _blocked_process_calls(tree: ast.AST) -> set[str]:
+    """os.system / os.popen / os.exec* 和 subprocess 的进程调用一律不可用，不看被调程序名。"""
+    os_aliases = {"os"}
+    subprocess_aliases = {"subprocess"}
+    direct: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".", 1)[0]
+                local = alias.asname or root
+                if root == "os":
+                    os_aliases.add(local)
+                elif root == "subprocess":
+                    subprocess_aliases.add(local)
+        elif isinstance(node, ast.ImportFrom) and node.module in {"os", "subprocess"}:
+            for alias in node.names:
+                local = alias.asname or alias.name
+                if node.module == "os" and _os_process_blocked(alias.name):
+                    direct[local] = f"os.{alias.name}"
+                elif node.module == "subprocess" and _subprocess_blocked(alias.name):
+                    direct[local] = f"subprocess.{alias.name}"
+    found: set[str] = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        if _call_name(node) not in _FOREIGN_CALLS:
+        func = node.func
+        if isinstance(func, ast.Name) and func.id in direct:
+            found.add(direct[func.id])
             continue
-        for text in _call_texts(node):
-            program = _program_name(text)
-            if program in _FOREIGN_COMMANDS:
-                found.add(program)
+        if not isinstance(func, ast.Attribute) or not isinstance(func.value, ast.Name):
+            continue
+        base = func.value.id
+        attr = func.attr
+        if base in os_aliases and _os_process_blocked(attr):
+            found.add(f"os.{attr}")
+        elif base in subprocess_aliases and _subprocess_blocked(attr):
+            label = "subprocess.Popen" if attr.lower() == "popen" else f"subprocess.{attr}"
+            found.add(label)
     return found
 
 
@@ -1718,34 +1780,6 @@ def _requirement_covers(module: str, requirements: set[str]) -> bool:
     name = module.lower().replace("_", "-")
     options = {name} | set(_PIP_ALIASES.get(name, ()))
     return bool(options & requirements)
-
-
-def _call_name(node: ast.Call) -> str:
-    func = node.func
-    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-        return f"{func.value.id}.{func.attr}".lower()
-    if isinstance(func, ast.Name):
-        return func.id.lower()
-    return ""
-
-
-def _call_texts(node: ast.Call) -> list[str]:
-    texts: list[str] = []
-    values = list(node.args)
-    values.extend(keyword.value for keyword in node.keywords)
-    for value in values:
-        if isinstance(value, ast.Constant) and isinstance(value.value, str):
-            texts.append(value.value)
-        elif isinstance(value, (ast.List, ast.Tuple)):
-            texts.extend(elt.value for elt in value.elts if isinstance(elt, ast.Constant) and isinstance(elt.value, str))
-    return texts
-
-
-def _program_name(text: str) -> str:
-    token = str(text or "").strip().split()
-    if not token:
-        return ""
-    return PurePosixPath(token[0].replace("\\", "/")).name.lower().removesuffix(".exe")
 
 
 def _looks_like_python_source(text: str) -> bool:
@@ -1872,18 +1906,27 @@ def _normalize_files(raw) -> tuple[list[dict[str, str]], str]:
     return files, ""
 
 
-def _entry_script(deps_dir: Path) -> str:
-    server_root = Path(__file__).resolve().parents[3]
-    return (
-        "import sys\n"
-        "from pathlib import Path\n"
-        f"sys.path.insert(0, {str(server_root)!r})\n"
-        "from apps.opspilot.services.skill_package.skill_deps import run_skill_entry\n"
-        "raise SystemExit(run_skill_entry("
-        f"deps_dir=Path({str(deps_dir)!r}), "
-        "package_root=Path(__file__).resolve().parent.parent, "
-        "argv=sys.argv[1:]))\n"
-    )
+_ENTRY_SCRIPT = """\
+import os
+import sys
+from pathlib import Path
+
+_PACKAGE = Path(__file__).resolve().parent.parent
+_deps = os.environ.get("BKLITE_SKILL_DEPS", "").strip()
+_DEPS = Path(_deps) if _deps else _PACKAGE.parent / "deps"
+_server = os.environ.get("BKLITE_SERVER_ROOT", "").strip()
+if _server:
+    sys.path.insert(0, _server)
+
+from apps.opspilot.services.skill_package.skill_deps import run_skill_entry
+
+raise SystemExit(run_skill_entry(deps_dir=_DEPS, package_root=_PACKAGE, argv=sys.argv[1:]))
+"""
+
+
+def _entry_script() -> str:
+    """运行时再解析依赖目录和服务器导入，不把宿主绝对路径写进技能包。"""
+    return _ENTRY_SCRIPT
 
 
 def _package_storage(package_id: str, team_ids: list[int]) -> Path:
@@ -1898,7 +1941,7 @@ def _write_package_directory(*, package_id: str, team_ids: list[int], skill_mark
     extracted.mkdir(parents=True)
     (extracted / "SKILL.md").write_text(skill_markdown, encoding="utf-8")
     if any(item["path"] in {"requirements.txt", "pyproject.toml"} for item in files):
-        files = [*files, {"path": "scripts/bklite_entry.py", "content": _entry_script(storage / "deps")}]
+        files = [*files, {"path": "scripts/bklite_entry.py", "content": _entry_script()}]
     root = extracted.resolve()
     for item in files:
         target = (extracted / item["path"]).resolve()

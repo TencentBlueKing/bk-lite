@@ -247,7 +247,10 @@ def test_confirm_writes_scripts_and_references():
     paths = [item["path"] for item in prepared["draft"]["files"]]
     assert "scripts/check.py" in paths
     assert "requirements.txt" in paths
-    assert "scripts/check.py" not in prepared["text"]
+    assert "scripts/check.py" in prepared["text"]
+    assert "import shutil" not in prepared["text"]
+    assert "包含脚本。" in prepared["text"]
+    assert "包含依赖清单。" in prepared["text"]
     draft = peek_pending_question("thread:thread-1")["skill_package_draft"]
     try_commit_conversation_skill_package(_confirm_params(skill, draft))
     created = SkillPackage.objects.get()
@@ -258,9 +261,33 @@ def test_confirm_writes_scripts_and_references():
     assert (extracted / "requirements.txt").read_text(encoding="utf-8") == ""
     assert (extracted / "references" / "rule.md").read_text(encoding="utf-8") == "剩余低于 10% 要告警"
     entry = (extracted / "scripts" / "bklite_entry.py").read_text(encoding="utf-8")
+    from apps.opspilot.services.conversation_skill_package import DEFAULT_SKILL_PACKAGE_ROOT
+    from apps.opspilot.services.skill_package.importer import DEFAULT_SKILL_PACKAGE_ROOT as installed_root
+    from apps.opspilot.services.skill_package.skill_deps import server_root
+
     assert "run_skill_entry" in entry
-    assert repr(str(Path(created.storage_path) / "deps")) in entry
+    assert str(server_root()) not in entry
+    assert str(installed_root.resolve()) not in entry
+    assert str(DEFAULT_SKILL_PACKAGE_ROOT.resolve()) not in entry
+    assert str(Path(created.storage_path).resolve()) not in entry
     assert not (extracted / "deps").exists()
+    import os
+    import subprocess
+    import sys
+
+    completed = subprocess.run(
+        [sys.executable, str(extracted / "scripts" / "bklite_entry.py")],
+        cwd=extracted,
+        env={
+            **os.environ,
+            "BKLITE_SERVER_ROOT": str(server_root()),
+            "BKLITE_SKILL_DEPS": str(Path(created.storage_path) / "deps"),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
     skill.refresh_from_db()
     assert skill.skill_packages == ["keep-me"]
 
@@ -305,7 +332,26 @@ def test_rejects_a_script_the_server_cannot_run():
         thread_id="thread-foreign",
     )
     assert foreign["ok"] is False
-    assert "java" in foreign["text"]
+    assert "subprocess.run" in foreign["text"]
+    assert "确认写入" not in foreign.get("options", [])
+
+    for thread_id, source, snippet in (
+        ("thread-curl", 'import os\nos.system("curl https://example.invalid/x")\n', "os.system"),
+        ("thread-bash", 'import subprocess\nsubprocess.run(["bash", "-c", "true"])\n', "subprocess.run"),
+        ("thread-popen", 'import os\nos.popen("ls")\n', "os.popen"),
+        ("thread-exec", 'import os\nos.execv("/bin/echo", ["echo"])\n', "os.execv"),
+    ):
+        blocked, _request = _issue(
+            skill,
+            files=[
+                {"path": "scripts/check.py", "content": source},
+                {"path": "requirements.txt", "content": "\n"},
+            ],
+            thread_id=thread_id,
+        )
+        assert blocked["ok"] is False
+        assert snippet in blocked["text"]
+        assert "确认写入" not in blocked.get("options", [])
 
     broken, _request = _issue(
         skill,
