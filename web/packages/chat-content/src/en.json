@@ -90,5 +90,18 @@
   "chat.followup.elapsed": "{seconds}s elapsed",
   "chat.followup.failure.drafting": "Job #{id} · Drafting failed on attempt {attempt}",
   "chat.followup.failure.validation": "Job #{id} · Validation failed on attempt {attempt}",
-  "chat.followup.failure.reviewing": "Job #{id} · Review failed on attempt {attempt}"
+  "chat.followup.failure.reviewing": "Job #{id} · Review failed on attempt {attempt}",
+  "chat.jobProcess.title": "Execution details",
+  "chat.jobProcess.jobCount": "Jobs: {count}",
+  "chat.jobProcess.failureCount": "Failed attempts: {count}",
+  "chat.jobProcess.receipt": "Job #{id} · {status}",
+  "chat.jobProcess.running": "Still running",
+  "chat.jobProcess.success": "Succeeded",
+  "chat.jobProcess.failed": "Failed",
+  "chat.jobProcess.partiallyFailed": "Partially failed",
+  "chat.jobProcess.noOutput": "No script output.",
+  "chat.jobProcess.target": "Target",
+  "chat.jobProcess.exitCode": "Exit code {code}",
+  "chat.jobProcess.timedOut": "Timed out",
+  "chat.jobProcess.recordLink": "View job #{id} details"
 }

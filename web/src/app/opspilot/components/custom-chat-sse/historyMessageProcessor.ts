@@ -33,7 +33,7 @@ import {
 import { isToolResultErrorContent } from './toolResultStatus';
 import type { PlannedExecutionStepValue } from '@/app/opspilot/types/chat';
 import { isRecord, looksLikePlannedExecutionPayload, unwrapCustomValue } from './plannedExecutionPayload';
-import { parseJobOutput, renderJobOutputHtml } from '@bk-lite/chat-content/jobOutput';
+import { jobOutputTitle } from '@bk-lite/chat-content/jobOutput';
 
 const escapeNewlinesInStrings = (raw: string) => {
   let result = '';
@@ -544,17 +544,6 @@ const buildFromEvents = (events: any[], finalize = true) => {
           if (customName === 'stream_keepalive' || customName === 'planned_step_hidden_text') {
             break;
           }
-          if (customName === 'job_script_output') {
-            const output = parseJobOutput(customValue);
-            if (!output) break;
-            if (currentText) {
-              parts.push(currentText);
-              currentText = '';
-            }
-            parts.push(renderJobOutputHtml(output));
-            lastBlockType = 'text';
-            break;
-          }
           if (customName === 'browser_step_progress' && customValue) {
             upsertStep(customValue as BrowserStepProgressData);
           } else if (customName === 'browser_task_received' && customValue) {
@@ -683,10 +672,15 @@ const buildFromEvents = (events: any[], finalize = true) => {
       }))
       : undefined;
 
-  const sharedContent = replayChatContent(events.map(event => ({ ...event, value: unwrapCustomValue(event.value) })));
+  const sharedContent = replayChatContent(events.map(event => {
+    const value = unwrapCustomValue(event.value);
+    const name = event.name || (isRecord(value) ? value.name : undefined);
+    return { ...event, name, value };
+  }));
+  const isReceiptTitle = sharedContent.jobOutputs?.some(output => jobOutputTitle(output) === contentText.trim());
   return {
     ...sharedContent,
-    content: contentText,
+    content: isReceiptTitle ? '' : contentText,
     thinking,
     isThinking: finalize ? false : isThinking,
     browserStepProgress: lastStep,
@@ -760,6 +754,7 @@ const buildHistoryMessageExtras = (
   repairCommands?: RepairCommands[];
   reportFileDownloads?: ReportFileDownload[];
   plannedExecutionSteps?: PlannedExecutionStepView[];
+  jobOutputs?: ChatContentState['jobOutputs'];
   jobFollowupFailures?: ChatContentState['jobFollowupFailures'];
   wikiCitations?: WikiCitation[];
   wikiMaterialWrites?: WikiMaterialWrite[];

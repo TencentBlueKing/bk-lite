@@ -41,6 +41,37 @@ def test_verified_terminal_operation_shows_actual_state_and_changed_identifier()
     assert "查看作业记录" not in text
 
 
+def test_failed_verifier_separates_successful_main_action_from_unproven_transition():
+    observed = "widgetRUNNINGpid4090,uptime0:00:01核验失败：未能证实对象标识发生变化"
+    stdout = f"widget: stopped\nwidget: started\n\n[主操作退出码] 0\n{observed}\n\n[必需核验退出码] 1\n"
+    result = _payload(_target(exit_code=1, stdout=stdout), status="失败", execution_status="failed")
+    text = format_job_task_outcome("重启组件并核验状态", "operation", result, verified=True, requires_transition=True)
+
+    assert "主操作已完成" in text and "核验未通过" in text
+    assert "作业状态为失败" in text and "核验退出码 1" in text
+    assert observed in text and "核验输出" in text
+    assert "未能确认对象标识发生变化" in text
+    assert "已完成「重启组件并核验状态」" not in text and "对象标识从" not in text
+
+
+def test_failed_verifier_preserves_separately_proven_transition_and_actual_output():
+    observed = "widget widget RUNNING pid 3854, uptime 0:00:01"
+    stdout = _wrapped(
+        observed,
+        observed,
+        "widget TIMEOUT_PID_NOT_CHANGED",
+        "对象标识变化：widget RUNNING 3827, → widget RUNNING 3854,",
+        verification_rc=1,
+    )
+    result = _payload(_target(exit_code=1, stdout=stdout), status="失败", execution_status="failed")
+    text = format_job_task_outcome("重启组件并核验状态", "operation", result, verified=True, requires_transition=True)
+
+    assert "主操作已完成" in text and "核验未通过" in text and "作业状态为失败" in text
+    assert observed in text and "核验输出" in text
+    assert "对象标识从" in text and "widget RUNNING 3827," in text and "widget RUNNING 3854," in text
+    assert "已完成「重启组件并核验状态」" not in text
+
+
 @pytest.mark.parametrize(
     "stdout",
     [
@@ -73,6 +104,19 @@ def test_partial_operation_names_success_failed_and_missing_targets():
     assert "节点丙" in text and "缺少" in text
 
 
+def test_multi_target_outcome_does_not_apply_one_targets_main_success_to_every_target():
+    result = _payload(
+        _target("节点甲", exit_code=1, stdout=_wrapped("widget RUNNING", verification_rc=1)),
+        _target("节点乙", exit_code=2, stdout=_wrapped("widget STOPPED", operation_rc=2, verification_rc=1)),
+        status="失败",
+        execution_status="failed",
+    )
+    text = format_job_task_outcome("设置组件", "operation", result, verified=True, requires_transition=False)
+    assert "主操作已完成" not in text.splitlines()[0]
+    assert "节点甲，主操作已完成，核验未通过" in text
+    assert "节点乙，主操作退出码 2" in text
+
+
 def test_success_label_with_missing_target_or_unverified_operation_does_not_claim_task_success():
     for result, verified in (
         (_payload(_target(stdout=_wrapped("widget RUNNING")), expected_target_count=2), True),
@@ -100,6 +144,14 @@ def test_timeout_is_never_reported_as_completed_even_with_success_markers():
     result = _payload(_target(timed_out=True, stdout=_wrapped("widget RUNNING")), status="失败")
     text = format_job_task_outcome("设置组件", "operation", result, verified=True, requires_transition=False)
     assert "超时" in text and "已完成「设置组件」" not in text
+
+
+@pytest.mark.parametrize("target_override", [{"name": ""}, {"output_limited": True}])
+def test_failed_verification_with_untrusted_target_output_does_not_claim_main_completion(target_override):
+    stdout = _wrapped("widget RUNNING", "对象标识变化：372 → 418", verification_rc=1)
+    result = _payload({**_target(exit_code=1, stdout=stdout), **target_override}, status="失败", execution_status="failed")
+    text = format_job_task_outcome("重启组件", "operation", result, verified=True, requires_transition=True)
+    assert "主操作已完成" not in text and "对象标识从" not in text
 
 
 @pytest.mark.parametrize(

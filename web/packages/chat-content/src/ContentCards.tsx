@@ -67,7 +67,6 @@ export function ContentCards({
       {state.plannedExecutionStatus && (
         <PlannedExecutionStatus status={state.plannedExecutionStatus} />
       )}
-      <JobFollowupFailures failures={state.jobFollowupFailures} />
       <SkillView items={state.skillViews} />
       {state.configDiffReports?.map((report) => (
         <DiffReportCard key={report.report_id} report={report} />
