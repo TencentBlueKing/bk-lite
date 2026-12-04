@@ -1385,6 +1385,14 @@ class InstanceManage(object):
         return created
 
     @staticmethod
+    def _reproject_collect_tasks_for_asset(before, update_attr):
+        if not isinstance(update_attr, dict) or not update_attr:
+            return
+        from apps.cmdb.services.collect_service import CollectModelService
+
+        CollectModelService.reproject_tasks_for_asset(before)
+
+    @staticmethod
     def instance_update(
         user_groups: list,
         roles: list,
@@ -1521,6 +1529,7 @@ class InstanceManage(object):
                     changed_fields=list(update_attr),
                 )
 
+            InstanceManage._reproject_collect_tasks_for_asset(inst_info, update_attr)
             return result[0]
 
     @staticmethod
@@ -1698,6 +1707,8 @@ class InstanceManage(object):
             model_id=model_info["model_id"],
             changed_fields=list(update_attr),
         )
+        for before in inst_list:
+            InstanceManage._reproject_collect_tasks_for_asset(before, update_attr)
 
         return result
 
