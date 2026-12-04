@@ -1,12 +1,20 @@
 import os
 
+from apps.core.utils.internal_event_auth import build_internal_event_payload, sign_internal_event
 from apps.rpc.base import AppClient, BaseOperationAnaRpc, RpcClient
+
+ALERT_CENTER_CALLER = "lite-alerts"
 
 
 class Log(object):
     def __init__(self, is_local_client=False):
         is_local_client = os.getenv("IS_LOCAL_RPC", "0") == "1" or is_local_client
-        self.client = AppClient("apps.log.nats.permission") if is_local_client else RpcClient()
+        if is_local_client:
+            self.client = AppClient("apps.log.nats.permission")
+            self.ingest_client = AppClient("apps.log.nats.log")
+        else:
+            self.client = RpcClient()
+            self.ingest_client = self.client
 
     def get_module_data(self, **kwargs):
         """
@@ -26,6 +34,28 @@ class Log(object):
         """
         return_data = self.client.run("get_log_module_list", **kwargs)
         return return_data
+
+    def query_active_alerts_from_alert_center(self, alert_ids):
+        """告警中心关闭前查询仍活跃的日志告警 ID。"""
+        scope = "log.query_active_alerts_from_alert_center"
+        request_payload = build_internal_event_payload(scope, {"alert_ids": alert_ids})
+        return self.ingest_client.run(
+            "log_query_active_alerts_from_alert_center",
+            params={**request_payload, "internal_auth": sign_internal_event(scope, request_payload, caller=ALERT_CENTER_CALLER)},
+            **({"_timeout": 1} if isinstance(self.ingest_client, RpcClient) else {}),
+        )
+
+    def close_alerts_from_alert_center(self, alert_ids, operator="", reason="alert_center_manual_close"):
+        """告警中心人工关闭后系统关闭对应日志告警。"""
+        scope = "log.close_alerts_from_alert_center"
+        request_payload = build_internal_event_payload(
+            scope,
+            {"alert_ids": alert_ids, "operator": operator, "reason": reason},
+        )
+        return self.ingest_client.run(
+            "log_close_alerts_from_alert_center",
+            params={**request_payload, "internal_auth": sign_internal_event(scope, request_payload, caller=ALERT_CENTER_CALLER)},
+        )
 
 
 class LogOperationAnaRpc(BaseOperationAnaRpc):

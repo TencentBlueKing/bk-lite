@@ -3949,5 +3949,39 @@ def get_monitor_effective_plugins(monitor_object_id=None, instance_id=None, user
     return {"result": True, "data": data, "message": ""}
 
 
+@nats_client.register
+def monitor_query_active_alerts_from_alert_center(params):
+    params = dict(params or {})
+    auth = params.pop("internal_auth", None)
+    from apps.core.utils.internal_event_auth import build_internal_event_payload, verify_internal_event
+
+    payload = build_internal_event_payload("monitor.query_active_alerts_from_alert_center", params)
+    if not verify_internal_event(
+        "monitor.query_active_alerts_from_alert_center", payload, auth, caller="lite-alerts"
+    ):
+        return {"result": False, "message": "internal_auth_required"}
+    from apps.monitor.services.alert_center_writeback import query_active_alert_ids
+
+    return query_active_alert_ids(payload.get("alert_ids"))
+
+
+@nats_client.register
+def monitor_close_alerts_from_alert_center(params):
+    params = dict(params or {})
+    auth = params.pop("internal_auth", None)
+    from apps.core.utils.internal_event_auth import build_internal_event_payload, verify_internal_event
+
+    payload = build_internal_event_payload("monitor.close_alerts_from_alert_center", params)
+    if not verify_internal_event("monitor.close_alerts_from_alert_center", payload, auth, caller="lite-alerts"):
+        return {"result": False, "message": "internal_auth_required"}
+    from apps.monitor.services.alert_center_writeback import close_alerts_from_alert_center
+
+    return close_alerts_from_alert_center(
+        payload.get("alert_ids"),
+        payload.get("operator"),
+        payload.get("reason"),
+    )
+
+
 from apps.monitor.nats import host_health as _host_health_nats  # noqa: E402,F401
 from apps.monitor.nats import process_health as _process_health_nats  # noqa: E402,F401

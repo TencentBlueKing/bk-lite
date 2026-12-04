@@ -5,6 +5,7 @@ TASK_ROUTES = {
     "apps.alerts.tasks.itsm_tasks.scan_itsm_tickets": "background",
     "apps.alerts.tasks.tasks.async_auto_assignment_for_alerts": "critical",
     "apps.alerts.tasks.tasks.beat_close_alert": "critical",
+    "apps.alerts.tasks.tasks.close_source_alerts_from_alert_center": "state",
     "apps.alerts.tasks.tasks.beat_retry_unassigned_assignment": "state",
     "apps.alerts.tasks.tasks.build_instant_alerts": "critical",
     "apps.alerts.tasks.tasks.check_and_send_escalations": "critical",
