@@ -8,6 +8,7 @@ import { useTranslation } from '@/utils/i18n';
 import CodeEditor from '@/components/code-editor';
 import {
   SCRIPT_MIN_INTERVAL_SECONDS,
+  SCRIPT_MISSING_INTERVAL_SECONDS,
   parseScriptDurationSeconds
 } from './scriptCollectTimeout';
 import {
@@ -268,14 +269,14 @@ export const ScriptIntervalField: React.FC<{
                 throw new Error(
                   t(
                     'monitor.integrations.intervalMin60',
-                    '采集间隔不能小于 60 秒'
+                    '采集间隔不能小于 10 秒'
                   )
                 );
               }
             }
           }
         ]}
-        initialValue={intervalField?.default_value ?? SCRIPT_MIN_INTERVAL_SECONDS}
+        initialValue={intervalField?.default_value ?? SCRIPT_MISSING_INTERVAL_SECONDS}
       >
         <InputNumber
           min={SCRIPT_MIN_INTERVAL_SECONDS}

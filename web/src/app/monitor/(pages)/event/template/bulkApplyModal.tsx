@@ -38,6 +38,8 @@ import {
   getMetricLabel,
   getPrimaryNoticeType,
   getTemplateKey,
+  bulkDurationNumberBounds,
+  bulkDurationValueAfterUnitChange,
   normalizeBulkConfig,
   buildAssetScopeLabel,
   formatTemplateListName,
@@ -63,6 +65,14 @@ const renderConfigLabel = (text: string, tip: string) => (
       <QuestionCircleOutlined className={templateStyle.fieldLabelIcon} />
     </Tooltip>
   </span>
+);
+
+const BulkUnitSelect: React.FC<{
+  value?: string;
+  options: Array<{ label: string; value: string }>;
+  onPick: (next: string) => void;
+}> = ({ value, options, onPick }) => (
+  <Select className="w-[96px]" value={value} options={options} onChange={onPick} />
 );
 
 interface BulkApplyModalProps {
@@ -152,6 +162,7 @@ const BulkApplyModal: React.FC<BulkApplyModalProps> = ({
     push_alert_center: false
   }), [t]);
   const timeUnitOptions = [
+    { label: t('monitor.events.seconds', '秒'), value: 'sec' },
     { label: t('monitor.events.minutes', '分钟'), value: 'min' },
     { label: t('monitor.events.hours', '小时'), value: 'hour' }
   ];
@@ -178,6 +189,9 @@ const BulkApplyModal: React.FC<BulkApplyModalProps> = ({
   const [config, setConfig] = useState<BulkConfig>(defaultConfig);
   const noDataEnabled = Form.useWatch('no_data_enabled', form);
   const noticeEnabled = Form.useWatch('notice', form);
+  const scheduleType = Form.useWatch(['schedule', 'type'], form);
+  const periodType = Form.useWatch(['period', 'type'], form);
+  const noDataPeriodType = Form.useWatch(['no_data_period', 'type'], form);
   const assetAbortControllerRef = useRef<AbortController | null>(null);
   const assetRequestIdRef = useRef(0);
 
@@ -347,6 +361,20 @@ const BulkApplyModal: React.FC<BulkApplyModalProps> = ({
     }
     invalidateAssetRequest();
     setAssetPagination(nextPagination);
+  };
+
+  const commitDurationUnit = (
+    field: 'schedule' | 'period' | 'no_data_period',
+    next: string
+  ) => {
+    const current = form.getFieldValue(field) || {};
+    const value = bulkDurationValueAfterUnitChange(current.value, next);
+    const nextDuration = { ...current, type: next, value };
+    form.setFieldsValue({ [field]: nextDuration });
+    syncPreviewConfig({
+      ...form.getFieldsValue(true),
+      [field]: nextDuration
+    });
   };
 
   const syncPreviewConfig = (values: BulkConfig = form.getFieldsValue(true)) => {
@@ -677,10 +705,13 @@ const BulkApplyModal: React.FC<BulkApplyModalProps> = ({
                           noStyle
                           rules={[{ required: true, message: t('monitor.events.testingFrequencyRequired', '请输入检测频率') }]}
                         >
-                          <InputNumber min={1} className="w-full" />
+                          <InputNumber {...bulkDurationNumberBounds(scheduleType)} className="w-full" />
                         </Form.Item>
                         <Form.Item name={['schedule', 'type']} noStyle>
-                          <Select className="w-[96px]" options={timeUnitOptions} />
+                          <BulkUnitSelect
+                            options={timeUnitOptions}
+                            onPick={(next) => commitDurationUnit('schedule', next)}
+                          />
                         </Form.Item>
                       </Space.Compact>
                     </Form.Item>
@@ -691,10 +722,13 @@ const BulkApplyModal: React.FC<BulkApplyModalProps> = ({
                           noStyle
                           rules={[{ required: true, message: t('monitor.events.convergenceCycleRequired', '请输入汇聚周期') }]}
                         >
-                          <InputNumber min={1} className="w-full" />
+                          <InputNumber {...bulkDurationNumberBounds(periodType)} className="w-full" />
                         </Form.Item>
                         <Form.Item name={['period', 'type']} noStyle>
-                          <Select className="w-[96px]" options={timeUnitOptions} />
+                          <BulkUnitSelect
+                            options={timeUnitOptions}
+                            onPick={(next) => commitDurationUnit('period', next)}
+                          />
                         </Form.Item>
                       </Space.Compact>
                     </Form.Item>
@@ -746,10 +780,13 @@ const BulkApplyModal: React.FC<BulkApplyModalProps> = ({
                             noStyle
                             rules={[{ required: true, message: t('monitor.events.noDataPeriodRequired', '请输入无数据周期') }]}
                           >
-                            <InputNumber min={1} className="w-full" />
+                            <InputNumber {...bulkDurationNumberBounds(noDataPeriodType)} className="w-full" />
                           </Form.Item>
                           <Form.Item name={['no_data_period', 'type']} noStyle>
-                            <Select className="w-[96px]" options={timeUnitOptions} />
+                            <BulkUnitSelect
+                              options={timeUnitOptions}
+                              onPick={(next) => commitDurationUnit('no_data_period', next)}
+                            />
                           </Form.Item>
                         </Space.Compact>
                       </Form.Item>
