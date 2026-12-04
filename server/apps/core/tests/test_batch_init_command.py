@@ -52,6 +52,26 @@ def calls(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _stub_cmdb_seed_gate(monkeypatch):
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.seed_is_current", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.stage_completed", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.mark_seed", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.mark_stage_complete", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.repair_model_organization", lambda: True)
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.model_config_fingerprint", lambda: "model")
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.oid_fingerprint", lambda: "oid")
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.port_catalog_fingerprint", lambda: "port")
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.process_catalog_fingerprint", lambda: "process")
+    monkeypatch.setattr("apps.cmdb.tasks.display_field_backfill.display_backfill_pending", lambda: False)
+    monkeypatch.setattr("apps.cmdb.services.instance_shape_repair.instance_shape_repair_pending", lambda: False)
+    monkeypatch.setattr(
+        "apps.cmdb.tasks.ci_context.ensure_ci_context_rebuild_periodic_task",
+        lambda: SimpleNamespace(enabled=False),
+    )
+    monkeypatch.setattr("apps.cmdb.tasks.uuid_migration.disable_uuid_migration_periodic_task", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _stub_critical_schema_gate(monkeypatch):
     monkeypatch.setattr(bi.Command, "_verify_critical_schema", lambda self: None)
     monkeypatch.setattr(bi.Command, "_any_admin_username_exists", lambda _self: False)

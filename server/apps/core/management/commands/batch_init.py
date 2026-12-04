@@ -231,18 +231,65 @@ class Command(BaseCommand):
         raise CommandError("BK_INIT_ADMIN_PASSWORD_MIGRATE_EXISTING 仅支持 true/false")
 
     def _init_cmdb(self):
-        """CMDB资源初始化"""
+        """CMDB资源初始化。种子哈希没变、一次性阶段已完成时不再执行对应命令。"""
+        from apps.cmdb.services.startup_seed import (
+            SEED_MODEL,
+            SEED_OID,
+            SEED_PORT,
+            SEED_PROCESS,
+            STAGE_COLLECT_TASK_TEAM,
+            STAGE_FIELD_CONSTRAINTS,
+            STAGE_FIELD_GROUPS,
+            STAGE_MODEL_ORGANIZATION,
+            mark_seed,
+            mark_stage_complete,
+            model_config_fingerprint,
+            oid_fingerprint,
+            port_catalog_fingerprint,
+            process_catalog_fingerprint,
+            repair_model_organization,
+            seed_is_current,
+            stage_completed,
+            startup_step_succeeded,
+        )
+
         self.stdout.write("CMDB资源初始化...")
-        call_command("model_init")
-        call_command("init_oid")
-        call_command("init_port_fingerprint")
-        call_command("init_process_fingerprint")
-        call_command("update_collect_task_data")
-        call_command("init_field_groups")
-        call_command("init_display_fields", models_only=True)
+        model_fingerprint = model_config_fingerprint()
+        if not seed_is_current(SEED_MODEL, model_fingerprint):
+            call_command("model_init", skip_seed_record=True)
+            display_ready = call_command("init_display_fields", models_only=True)
+            if startup_step_succeeded(display_ready):
+                mark_seed(SEED_MODEL, model_fingerprint)
+            else:
+                self.stdout.write(self.style.WARNING("CMDB 展示字段定义未完成，下次启动会再导入模型种子"))
+        if not stage_completed(STAGE_FIELD_GROUPS):
+            if startup_step_succeeded(call_command("init_field_groups", missing_only=True)):
+                mark_stage_complete(STAGE_FIELD_GROUPS)
+        if not stage_completed(STAGE_FIELD_CONSTRAINTS):
+            if startup_step_succeeded(call_command("migrate_field_constraints")):
+                mark_stage_complete(STAGE_FIELD_CONSTRAINTS)
+        if not stage_completed(STAGE_MODEL_ORGANIZATION):
+            if repair_model_organization():
+                mark_stage_complete(STAGE_MODEL_ORGANIZATION)
+            else:
+                self.stdout.write(self.style.WARNING("CMDB 模型组织修补未完成，下次启动会再执行"))
+        if not stage_completed(STAGE_COLLECT_TASK_TEAM):
+            call_command("update_collect_task_data")
+            mark_stage_complete(STAGE_COLLECT_TASK_TEAM)
+        oid_hash = oid_fingerprint()
+        if not seed_is_current(SEED_OID, oid_hash):
+            call_command("init_oid")
+            mark_seed(SEED_OID, oid_hash)
+        port_hash = port_catalog_fingerprint()
+        if not seed_is_current(SEED_PORT, port_hash):
+            call_command("init_port_fingerprint")
+            mark_seed(SEED_PORT, port_hash)
+        process_hash = process_catalog_fingerprint()
+        if not seed_is_current(SEED_PROCESS, process_hash):
+            call_command("init_process_fingerprint")
+            mark_seed(SEED_PROCESS, process_hash)
         self._schedule_display_field_backfill()
         self._schedule_instance_shape_repair()
-        call_command("migrate_field_constraints")
         call_command("reconcile_node_mgmt_sync")
         self._schedule_ci_context_rebuild()
         # UUID 存量清洗改为手工 manage.py；启动只拆除历史周期任务，禁止同步 --apply。

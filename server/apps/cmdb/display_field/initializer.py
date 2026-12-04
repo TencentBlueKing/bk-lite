@@ -338,10 +338,10 @@ class DisplayFieldInitializer:
                 ag.set_entity_properties(MODEL, [model_internal_id], {"attrs": new_attrs_json}, {}, [], False)
 
             from apps.cmdb.display_field.cache import ExcludeFieldsCache
-            from apps.cmdb.models.repair_state import mark_display_backfill_dirty
+            from apps.cmdb.services.startup_seed import defer_display_model_backfill
 
             ExcludeFieldsCache.invalidate_model_attrs(model_id)
-            mark_display_backfill_dirty()
+            defer_display_model_backfill(model_id)
             self._display_def_written = True
 
             logger.info(
@@ -360,7 +360,7 @@ class DisplayFieldInitializer:
 
         return attrs
 
-    def backfill_bounded(self, *, max_instances: int, cursor: dict | None) -> dict:
+    def backfill_bounded(self, *, max_instances: int, cursor: dict | None, only_model_id: str | None = None) -> dict:
         """单次最多扫描 max_instances 个实例。已有且相同的 _display 不写。
 
         新游标按实例 id 一条流扫过带展示字段的模型。游标里还带着模型 id 的旧断点，按模型走完。
@@ -372,6 +372,8 @@ class DisplayFieldInitializer:
             model_id = model.get("model_id")
             attrs = self._parse_model_attrs(model)
             if model_id and self._has_instance_display_fields(attrs):
+                if only_model_id and model_id != only_model_id:
+                    continue
                 prepared.append((model_id, attrs))
         if cursor and cursor.get("model_id"):
             return self._backfill_models_in_order(prepared, max_instances, cursor)
