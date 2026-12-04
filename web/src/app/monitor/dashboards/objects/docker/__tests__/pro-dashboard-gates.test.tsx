@@ -27,11 +27,14 @@ import {
   dockerOverviewAlertParams
 } from '../layered/docker-alert';
 import { DOCKER_PRO_QUERY } from '../layered/queries';
+import { buildSearchParams } from '../../../shared/utils';
 import { connectWithinQueryStep, readNamedSeries, readPoints } from '../layered/samples';
 import {
   buildDockerProView,
   bytesText,
   combineContainerRates,
+  pinDockerQueryWindow,
+  rankTrendNames,
   cpuRankRows,
   emptyPoints,
   emptyProbe,
@@ -1446,10 +1449,139 @@ describe('docker pro dashboard gates', () => {
     idleList.unmount();
 
     const summed = combineContainerRates(
-      [{ name: 'api', points: [{ time: 1, value: 10 }, { time: 2, value: null }] }],
-      [{ name: 'api', points: [{ time: 1, value: 5 }, { time: 2, value: null }] }]
+      [{ name: 'api', points: [{ time: 0, value: 10 }, { time: 20, value: null }] }],
+      [{ name: 'api', points: [{ time: 0, value: 5 }, { time: 20, value: null }] }],
+      10
     );
-    expect(summed[0]?.points).toEqual([{ time: 1, value: 15 }, { time: 2, value: null }]);
+    expect(summed[0]?.points).toEqual([{ time: 0, value: 15 }, { time: 20, value: null }]);
+  });
+
+  it('aligns staggered rate points, matches rank top 5, and folds dynamic legends', () => {
+    const staggered = combineContainerRates(
+      [{ name: 'api', points: [{ time: 60, value: 10 }, { time: 120, value: 20 }, { time: 180, value: 30 }] }],
+      [{ name: 'api', points: [{ time: 61, value: 0 }, { time: 121, value: 0 }, { time: 181, value: 0 }] }],
+      60
+    );
+    expect(staggered[0]?.points).toHaveLength(3);
+    expect(staggered[0]?.points.map((point) => point.value)).toEqual([10, 20, 30]);
+    expect(staggered[0]?.points.every((point) => point.value !== 0)).toBe(true);
+    const gap = combineContainerRates(
+      [{ name: 'api', points: [{ time: 60, value: null }] }],
+      [{ name: 'api', points: [{ time: 61, value: null }] }],
+      60
+    );
+    expect(gap[0]?.points).toEqual([{ time: 60, value: null }]);
+
+    const at = (name: string, rx: number, tx: number, rxTime = 100, txTime = 100) => ({
+      netRxSeries: {
+        kind: 'ok' as const,
+        series: [] as { name: string; points: { time: number; value: number | null }[] }[]
+      },
+      name,
+      rx,
+      tx,
+      rxTime,
+      txTime
+    });
+    const specs = [
+      at('collector', 1400 * 1024, 0, 100, 400),
+      at('telegraf', 750 * 1024, 0, 100, 400),
+      at('steady-a', 100, 100),
+      at('steady-b', 80, 80),
+      at('steady-c', 60, 60),
+      at('steady-d', 40, 40)
+    ];
+    const ranked = viewOf({
+      stepSeconds: 20,
+      cpuValue: emptyProbe(),
+      cpuTime: emptyProbe(),
+      memPercentValue: emptyProbe(),
+      memPercentTime: emptyProbe(),
+      memBytesValue: emptyProbe(),
+      memBytesTime: emptyProbe(),
+      netRxValue: emptyProbe(),
+      netTxValue: emptyProbe(),
+      diskReadValue: emptyProbe(),
+      diskWriteValue: emptyProbe(),
+      cpuChart: {
+        kind: 'ok',
+        series: specs.map((item) => ({ name: item.name, points: [{ time: 100, value: 10 }] }))
+      },
+      netRxSeries: {
+        kind: 'ok',
+        series: specs.map((item) => ({ name: item.name, points: [{ time: item.rxTime, value: item.rx }] }))
+      },
+      netTxSeries: {
+        kind: 'ok',
+        series: specs.map((item) => ({ name: item.name, points: [{ time: item.txTime, value: item.tx }] }))
+      },
+      diskReadSeries: {
+        kind: 'ok',
+        series: [
+          { name: 'wide', points: [{ time: 100, value: 100 }] },
+          { name: 'mid', points: [{ time: 100, value: 80 }] },
+          { name: 'low', points: [{ time: 100, value: 10 }] }
+        ]
+      },
+      diskWriteSeries: {
+        kind: 'ok',
+        series: [
+          { name: 'wide', points: [{ time: 100, value: 90 }] },
+          { name: 'mid', points: [{ time: 100, value: 80 }] },
+          { name: 'low', points: [{ time: 100, value: 10 }] }
+        ]
+      }
+    });
+    const expectedNet = rankTrendNames(ranked.netRank, ranked.netTotalSeries);
+    expect(expectedNet).toEqual(['collector', 'telegraf', 'steady-a', 'steady-b', 'steady-c']);
+    const netPane = render(<DockerNetworkDiskPane phase="ready" view={ranked} onRetry={() => undefined} />);
+    const netNames = seen.options
+      .map((option) => (option.series ?? []).map((series: { name?: string }) => series.name))
+      .find((names: string[]) => names.includes('collector'));
+    expect(netNames).toEqual(expectedNet);
+    const diskBars = [...netPane.container.querySelectorAll('[data-docker-rank="磁盘读写排行"] [data-docker-dual-bar]')]
+      .map((node) => Number.parseFloat((node as HTMLElement).style.width));
+    expect(diskBars[0]).toBe(100);
+    expect(diskBars[1]).toBeLessThan(100);
+    expect(diskBars[2]).toBeLessThan(diskBars[1]);
+    expect(netPane.container.querySelector('[data-docker-chart="容器网络收发趋势"] [data-docker-legend] button')?.textContent).toBe('+1');
+    expect(netPane.container.querySelector('[data-docker-chart="容器磁盘读写趋势"] [data-docker-legend] button')).toBeNull();
+    netPane.unmount();
+    seen.options.length = 0;
+
+    const cpuPane = render(<DockerCpuMemoryPane phase="ready" view={ranked} onRetry={() => undefined} />);
+    expect(cpuPane.container.querySelector('[data-docker-chart="容器 CPU 占用率趋势"] [data-docker-legend] button')?.textContent).toBe('+1');
+    expect(cpuPane.container.querySelector('[data-docker-chart="容器内存使用率趋势"] [data-docker-legend]')).toBeNull();
+    cpuPane.unmount();
+
+    const overview = render(
+      <OverviewPane
+        phase="ready"
+        view={viewOf()}
+        alertPhase="ready"
+        alertCount={0}
+        alertEvents={[]}
+        onOpenAlerts={() => undefined}
+        onOpenCpuMemory={() => undefined}
+        onRetry={() => undefined}
+        onRetryAlerts={() => undefined}
+      />
+    );
+    expect(overview.container.querySelector('[data-docker-chart="运行与停止容器数"] [data-docker-legend] button')).toBeNull();
+    expect(overview.container.querySelector('[data-docker-chart="网络收发 · 全部容器"] [data-docker-legend] button')).toBeNull();
+    expect(overview.container.querySelector('[data-docker-chart="运行与停止容器数"] [data-docker-legend]')).not.toBeNull();
+    overview.unmount();
+
+    const pinned = pinDockerQueryWindow({ originValue: 15, timeRange: [1, 2] }, 1_700_000_000_000);
+    expect(pinned.originValue).toBeNull();
+    expect(pinned.timeRange).toEqual([1_700_000_000_000 - 15 * 60_000, 1_700_000_000_000]);
+    const context = { monitorObjectId: 'obj', instanceId: 'docker-a' };
+    const first = buildSearchParams('max(up{__$labels__})', 'none', [], [], pinned, undefined, false, 60, context);
+    const second = buildSearchParams('max(up{__$labels__})', 'none', [], [], pinned, undefined, false, 60, context);
+    expect(first.start).toBe(pinned.timeRange[0]);
+    expect(first.end).toBe(pinned.timeRange[1]);
+    expect(second.start).toBe(first.start);
+    expect(second.end).toBe(first.end);
   });
 });
 

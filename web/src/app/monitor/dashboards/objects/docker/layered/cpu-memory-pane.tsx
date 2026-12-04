@@ -74,7 +74,6 @@ export default function DockerCpuMemoryPane({
               onRetry={onRetry}
               percent
               baselineEvenAxis
-              unfoldLegend
             />
           </Half>
           <Half>
@@ -103,7 +102,6 @@ export default function DockerCpuMemoryPane({
                 onRetry={onRetry}
                 percent
                 baselineEvenAxis
-                unfoldLegend
               />
             </Half>
             <Half>
@@ -128,7 +126,6 @@ export default function DockerCpuMemoryPane({
                 emptyText="暂无数据"
                 onRetry={onRetry}
                 baselineEvenAxis
-                unfoldLegend
               />
             </Half>
             <Half>

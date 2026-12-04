@@ -7,7 +7,7 @@ import { DockerChartCard, DockerRankCard, dockerSeriesColor } from './docker-car
 import type { DockerSeriesItem } from './docker-card';
 import type { NamedSeries } from './samples';
 import {
-  plottedCpuNames,
+  rankTrendNames,
   rateText,
   type CardPhase,
   type DockerProView,
@@ -15,7 +15,7 @@ import {
 } from './view';
 
 const rankScale = (rows: readonly RankRow[]) => (
-  rows.reduce((max, row) => Math.max(max, row.primary ?? 0, row.secondary ?? 0), 0)
+  rows.reduce((max, row) => Math.max(max, (row.primary ?? 0) + (row.secondary ?? 0)), 0)
 );
 
 const linesOf = (series: readonly NamedSeries[], names: readonly string[]): DockerSeriesItem[] => (
@@ -51,8 +51,8 @@ export default function DockerNetworkDiskPane({
   onRetry: () => void;
 }) {
   const loading = phase !== 'ready' || !view;
-  const netLines = loading ? [] : linesOf(view.netTotalSeries, plottedCpuNames(view.netTotalSeries, new Set()));
-  const diskLines = loading ? [] : linesOf(view.diskTotalSeries, plottedCpuNames(view.diskTotalSeries, new Set()));
+  const netLines = loading ? [] : linesOf(view.netTotalSeries, rankTrendNames(view.netRank, view.netTotalSeries));
+  const diskLines = loading ? [] : linesOf(view.diskTotalSeries, rankTrendNames(view.diskRank, view.diskTotalSeries));
   const netRank = loading ? [] : view.netRank;
   const diskRank = loading ? [] : view.diskRank;
   return (
@@ -69,7 +69,6 @@ export default function DockerNetworkDiskPane({
               emptyText="暂无数据"
               onRetry={onRetry}
               baselineEvenAxis
-              unfoldLegend
             />
           </Half>
           <Half>
@@ -97,7 +96,6 @@ export default function DockerNetworkDiskPane({
               emptyText="暂无数据"
               onRetry={onRetry}
               baselineEvenAxis
-              unfoldLegend
             />
           </Half>
           <Half>

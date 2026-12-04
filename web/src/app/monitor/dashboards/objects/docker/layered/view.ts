@@ -1,3 +1,4 @@
+import type { TimeValuesProps } from '@/app/monitor/types';
 import { formatMetricValue } from '../../../shared/utils/format';
 import {
   containerNames,
@@ -339,11 +340,30 @@ export const plottedCpuNames = (
   return ranked.map((item) => item.name).filter((name) => selected.has(name) && known.has(name));
 };
 
-/** 同一容器的两条速率按时间对齐后相加。缺的一侧不补 0，两侧都空则保持缺口。 */
+const finiteSample = (value: number | null | undefined): number | null => (
+  typeof value === 'number' && Number.isFinite(value) ? value : null
+);
+
+const alignRateTolerance = (stepSeconds: number) => Math.max(Math.floor(stepSeconds / 2), 5);
+
+const sumAlignedPoint = (
+  time: number,
+  left: number | null | undefined,
+  right: number | null | undefined
+): NamedPoint => {
+  const leftValue = finiteSample(left);
+  const rightValue = finiteSample(right);
+  if (leftValue == null && rightValue == null) return { time, value: null };
+  return { time, value: (leftValue ?? 0) + (rightValue ?? 0) };
+};
+
+/** 错开不超过半个步长的左右点合成一个时间戳再相加。两侧都空保持缺口，不补 0。 */
 export const combineContainerRates = (
   left: readonly NamedSeries[],
-  right: readonly NamedSeries[]
+  right: readonly NamedSeries[],
+  stepSeconds = 0
 ): NamedSeries[] => {
+  const tolerance = alignRateTolerance(stepSeconds);
   const paired = new Map<string, { left?: NamedSeries; right?: NamedSeries }>();
   left.forEach((item) => {
     paired.set(item.name, { ...(paired.get(item.name) ?? {}), left: item });
@@ -352,23 +372,68 @@ export const combineContainerRates = (
     paired.set(item.name, { ...(paired.get(item.name) ?? {}), right: item });
   });
   return [...paired.entries()].map(([name, pair]) => {
-    const at = new Map<number, { left?: number | null; right?: number | null }>();
-    pair.left?.points.forEach((point) => {
-      at.set(point.time, { ...(at.get(point.time) ?? {}), left: point.value });
-    });
-    pair.right?.points.forEach((point) => {
-      at.set(point.time, { ...(at.get(point.time) ?? {}), right: point.value });
-    });
-    const points = [...at.entries()]
-      .sort((one, other) => one[0] - other[0])
-      .map(([time, sides]) => {
-        const leftValue = typeof sides.left === 'number' && Number.isFinite(sides.left) ? sides.left : null;
-        const rightValue = typeof sides.right === 'number' && Number.isFinite(sides.right) ? sides.right : null;
-        if (leftValue == null && rightValue == null) return { time, value: null };
-        return { time, value: (leftValue ?? 0) + (rightValue ?? 0) };
+    const leftPoints = [...(pair.left?.points ?? [])].sort((one, other) => one.time - other.time);
+    const rightPoints = [...(pair.right?.points ?? [])].sort((one, other) => one.time - other.time);
+    const usedRight = new Array<boolean>(rightPoints.length).fill(false);
+    const nearestRight = (time: number) => {
+      let best = -1;
+      let bestDelta = Infinity;
+      rightPoints.forEach((point, index) => {
+        if (usedRight[index]) return;
+        const delta = Math.abs(point.time - time);
+        if (delta <= tolerance && delta < bestDelta) {
+          best = index;
+          bestDelta = delta;
+        }
       });
+      if (best >= 0) usedRight[best] = true;
+      return best;
+    };
+    const points: NamedPoint[] = [];
+    leftPoints.forEach((point) => {
+      const match = nearestRight(point.time);
+      const other = match >= 0 ? rightPoints[match] : undefined;
+      const time = other && other.time < point.time ? other.time : point.time;
+      points.push(sumAlignedPoint(time, point.value, other?.value));
+    });
+    rightPoints.forEach((point, index) => {
+      if (usedRight[index]) return;
+      points.push(sumAlignedPoint(point.time, null, point.value));
+    });
+    points.sort((one, other) => one.time - other.time);
     return { name, points };
   });
+};
+
+/** 左图前 5 名直接跟右图排行走，避免合计线的最后一个点把纯读容器挤出趋势。 */
+export const rankTrendNames = (
+  rows: readonly RankRow[],
+  series: readonly NamedSeries[],
+  limit = 5
+): string[] => {
+  const known = new Set(series.map((item) => item.name));
+  return rows
+    .filter((row) => !row.stale && known.has(row.name))
+    .slice(0, limit)
+    .map((row) => row.name);
+};
+
+/** 同一轮刷新只算一次起止，避免每条范围查询各自取现在。 */
+export const pinDockerQueryWindow = (
+  timeValues: TimeValuesProps,
+  nowMs = Date.now()
+): TimeValuesProps => {
+  if (timeValues.originValue) {
+    const end = nowMs;
+    const start = end - timeValues.originValue * 60 * 1000;
+    return { ...timeValues, originValue: null, timeRange: [start, end] };
+  }
+  const start = timeValues.timeRange?.[0];
+  const end = timeValues.timeRange?.[1];
+  if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end)) {
+    return timeValues;
+  }
+  return { ...timeValues, originValue: null, timeRange: [start, end] };
 };
 
 const countCard = (
@@ -504,8 +569,8 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
   const netTxSeries = namedSeries(input.netTxSeries);
   const diskReadSeries = namedSeries(input.diskReadSeries);
   const diskWriteSeries = namedSeries(input.diskWriteSeries);
-  const netTotalSeries = combineContainerRates(netRxSeries, netTxSeries);
-  const diskTotalSeries = combineContainerRates(diskReadSeries, diskWriteSeries);
+  const netTotalSeries = combineContainerRates(netRxSeries, netTxSeries, stepSeconds);
+  const diskTotalSeries = combineContainerRates(diskReadSeries, diskWriteSeries, stepSeconds);
   [memBytesSeries, restartSeries, netRxSeries, netTxSeries, diskReadSeries, diskWriteSeries]
     .forEach((series) => {
       series.forEach((item) => {

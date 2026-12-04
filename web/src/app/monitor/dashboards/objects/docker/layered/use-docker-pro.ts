@@ -12,6 +12,7 @@ import { freshWindowSec, type Probe } from './reading';
 import { readInstantSamples, readNamedSeries, readPoints, type NamedPoint, type NamedSeries } from './samples';
 import {
   buildDockerProView,
+  pinDockerQueryWindow,
   emptyPoints,
   emptyProbe,
   emptySeries,
@@ -94,7 +95,8 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
   useEffect(() => {
     const current = argsRef.current;
     const hasInstance = Boolean(current.instanceId) && current.idValues.length > 0 && Boolean(current.monitorObjectId);
-    const chart = selectProChartWindow(current.timeValues, current.queryTimeRange);
+    const timeValues = pinDockerQueryWindow(current.timeValues);
+    const chart = selectProChartWindow(timeValues, current.queryTimeRange);
     const stepSeconds = chart
       ? calculateQueryStep(chart.startSec * 1000, chart.endSec * 1000, current.intervalSec)
       : 0;
@@ -162,7 +164,7 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
           unitOf(key),
           current.idValues,
           current.instanceIdKeys,
-          current.timeValues,
+          timeValues,
           undefined,
           false,
           current.intervalSec,
@@ -180,7 +182,7 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
           unitOf(key),
           current.idValues,
           current.instanceIdKeys,
-          current.timeValues,
+          timeValues,
           undefined,
           false,
           current.intervalSec,
@@ -198,7 +200,7 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
           unitOf(key),
           current.idValues,
           current.instanceIdKeys,
-          current.timeValues,
+          timeValues,
           undefined,
           false,
           current.intervalSec,
