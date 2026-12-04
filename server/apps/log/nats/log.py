@@ -778,3 +778,46 @@ def log_search_structured(query_data=None, user_info=None, **kwargs):
         user_info,
         query_data.get("log_group_ids"),
     )
+
+
+def _alert_center_writeback_params(params, scope):
+    """校验告警中心回写调用的内部签名。"""
+    from apps.core.utils.internal_event_auth import build_internal_event_payload, verify_internal_event
+
+    payload = dict(params or {})
+    internal_auth = payload.pop("internal_auth", None)
+    request_payload = build_internal_event_payload(scope, payload)
+    if not verify_internal_event(scope, request_payload, internal_auth, caller="lite-alerts"):
+        logger.warning("[AlertCenterWriteback] 拒绝未认证的告警中心回写调用: scope=%s", scope)
+        return None
+    return request_payload
+
+
+@nats_client.register
+def log_query_active_alerts_from_alert_center(params):
+    """告警中心关闭前查询仍活跃的日志告警 ID。签名为 (params)，须整包。"""
+    from apps.log.services.alert_center_writeback import query_active_alert_ids
+
+    request_payload = _alert_center_writeback_params(params, "log.query_active_alerts_from_alert_center")
+    if request_payload is None:
+        return {"result": False, "message": "unauthorized", "data": {"active_ids": []}}
+    return {
+        "result": True,
+        "message": "",
+        "data": {"active_ids": query_active_alert_ids(request_payload.get("alert_ids"))},
+    }
+
+
+@nats_client.register
+def log_close_alerts_from_alert_center(params):
+    """告警中心人工关闭后系统关闭对应日志告警。签名为 (params)，须整包。"""
+    from apps.log.services.alert_center_writeback import close_alerts_from_alert_center
+
+    request_payload = _alert_center_writeback_params(params, "log.close_alerts_from_alert_center")
+    if request_payload is None:
+        return {"result": False, "message": "unauthorized", "data": {"closed_count": 0, "closed_ids": []}}
+    return close_alerts_from_alert_center(
+        request_payload.get("alert_ids"),
+        operator=request_payload.get("operator") or "",
+        reason=request_payload.get("reason") or "alert_center_manual_close",
+    )

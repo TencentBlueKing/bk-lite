@@ -167,6 +167,7 @@ _MONITOR_TEMPLATE_ALLOWED_VARIABLES = {
     "upsun_host",
     "user_domain_id",
     "verify_ssl",
+    "verify_tls",
     "warp10_host",
 }
 
