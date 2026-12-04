@@ -55,10 +55,10 @@ export function ScheduleRunHistory({ target, onClose }: { target: ScheduleHistor
     return () => { active = false; };
   }, [load, revision]);
 
-  return <ItsmDrawer open title={target.name ? `执行记录 · ${target.name}` : '定时任务执行记录'} onCancel={onClose}>
-    <div className="mb-3 flex justify-end"><Button onClick={() => refresh(value => value + 1)}>刷新记录</Button></div>
-    {error && <Alert className="mb-3" type="error" message={error} />}
-    <CustomTable<ScheduleRun> rowKey="id" loading={loading} dataSource={rows}
+  return <ItsmDrawer fill open title={target.name ? `执行记录 · ${target.name}` : '定时任务执行记录'} onCancel={onClose}>
+    <div className="mb-3 flex shrink-0 justify-end"><Button onClick={() => refresh(value => value + 1)}>刷新记录</Button></div>
+    {error && <Alert className="mb-3 shrink-0" type="error" message={error} />}
+    <div className="min-h-0 flex-1"><CustomTable<ScheduleRun> rowKey="id" loading={loading} dataSource={rows}
       pagination={{ current: page, pageSize: 20, total: count, showSizeChanger: false, onChange: setPage }}
       columns={[
         { title: '任务', dataIndex: 'schedule_name' },
@@ -68,6 +68,6 @@ export function ScheduleRunHistory({ target, onClose }: { target: ScheduleHistor
         { title: '工单', dataIndex: 'ticket_id', render: (_value, row) => row.ticket_id ? <Link href={`/itsp/tickets/${row.ticket_id}`}>查看工单</Link> : '—' },
         { title: '执行说明', dataIndex: 'message', render: value => value || '—' },
       ]}
-    />
+    /></div>
   </ItsmDrawer>;
 }

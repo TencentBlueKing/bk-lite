@@ -19,7 +19,10 @@ it('公告按实际启停状态分组，切换分组保留搜索条件', async (
   fireEvent.click(screen.getByRole('tab',{name:'停用'}));
   expect(screen.queryByText('维护通知')).toBeNull();
   expect(screen.getByText('历史通知')).toBeTruthy();
-  fireEvent.change(screen.getByRole('searchbox'),{target:{value:'维护'}});
+  const search = screen.getByRole('searchbox');
+  fireEvent.change(search,{target:{value:'维护'}});
+  fireEvent.keyDown(search,{key:'Enter',code:'Enter',charCode:13});
+  fireEvent.keyUp(search,{key:'Enter',code:'Enter',charCode:13});
   expect(screen.queryByText('历史通知')).toBeNull();
   fireEvent.click(screen.getByRole('tab',{name:'启用'}));
   expect(screen.getByText('维护通知')).toBeTruthy();

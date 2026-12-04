@@ -15,6 +15,20 @@ Object.defineProperty(window, 'matchMedia', { writable: true, value: () => ({ ma
 afterEach(cleanup);
 const fields=[{key:'section',label:'申请信息',type:'section',children:[{key:'title',label:'申请标题',type:'input'}]}];
 const data:CanvasNodeData={label:'审批',nodeType:'approval',assignees:[],orSign:false};
+it('批量按钮一次改完全部字段，按钮本身不保持选中', async () => {
+  const change = vi.fn();
+  render(<NodeSettings data={data} fields={fields} onChange={change} />);
+  fireEvent.click(screen.getByRole('button', { name: '配置节点' }));
+  fireEvent.click(await screen.findByRole('tab', { name: '字段配置' }));
+  fireEvent.click(screen.getByRole('button', { name: '只读' }));
+  expect(screen.getByRole('cell', { name: '申请信息状态' }).textContent).toContain('只读');
+  expect(screen.getByRole('button', { name: '只读' }).getAttribute('aria-pressed')).toBeNull();
+  expect(screen.getByText('全部设为')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '应用到流程草稿' }));
+  await waitFor(() => expect(change).toHaveBeenCalledWith(expect.objectContaining({
+    fieldPerm: { section: 'read', title: 'read' },
+  })));
+});
 it('节点配置分处理人操作和字段，并显示字段分组', async()=>{
   render(<NodeSettings data={data} fields={fields} onChange={vi.fn()} />);
   fireEvent.click(screen.getByRole('button',{name:'配置节点'}));
@@ -25,7 +39,7 @@ it('节点配置分处理人操作和字段，并显示字段分组', async()=>{
 });
 it('节点预览使用配置的权限，审批节点不提供提交按钮',async()=>{
   render(<NodeSettings data={{...data,fieldPerm:{title:'read'},actions:['approve','reject']}} fields={fields} onChange={vi.fn()} />);
-  fireEvent.click(screen.getByRole('button',{name:'预览该节点'}));
+  fireEvent.click(screen.getByRole('button',{name:'预览节点'}));
   const dialog=await screen.findByRole('dialog');
   expect(within(dialog).getByTestId('preview').textContent).toContain('"title":"read"');
   expect(within(dialog).queryByRole('button',{name:/提\s*交/})).toBeNull();
@@ -52,7 +66,8 @@ it('转交启用时才显示范围，指定人员后才应用配置', async () =
   expect(listWorkflowHandlerGroupOptions).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('radio', { name: '指定人员' }));
   const apply = screen.getByRole('button', { name: '应用到流程草稿' });
-  expect(screen.getByText('请至少选择一名可接收转交的人员')).toBeTruthy();
+  expect(screen.queryByText('请至少选择一名可接收转交的人员')).toBeNull();
+  expect(screen.getByTitle('必填')).toBeTruthy();
   expect(apply).toHaveProperty('disabled', true);
   fireEvent.click(screen.getByRole('button', { name: '可接收转交的人员' }));
   fireEvent.click(apply);
@@ -80,7 +95,8 @@ it('旧的缺项转交配置可在抽屉里修正', async () => {
   render(<NodeSettings data={node} fields={fields} onChange={change} />);
   fireEvent.click(screen.getByRole('button', { name: '配置节点' }));
   fireEvent.click(await screen.findByRole('tab', { name: '操作按钮' }));
-  expect(screen.getByText('请至少选择一个可接收转交的处理组')).toBeTruthy();
+  expect(screen.queryByText('请至少选择一个可接收转交的处理组')).toBeNull();
+  expect(screen.getByTitle('必填')).toBeTruthy();
   const apply = screen.getByRole('button', { name: '应用到流程草稿' });
   expect(apply).toHaveProperty('disabled', true);
   fireEvent.click(screen.getByRole('radio', { name: '本组织不限' }));
@@ -127,6 +143,22 @@ it('在同一节点编辑按钮名称与顺序，预览生效并移除停用按�
   })));
 });
 
+it('删除按钮行会停用该操作并清掉名称与必填意见', async () => {
+  const change = vi.fn();
+  render(<NodeSettings data={{ ...data, actions: ['approve', 'return'], actionDisplay: [{ action: 'return', label: '发回' }, { action: 'approve' }], requiredOpinionActions: ['return'] }} fields={fields} onChange={change} />);
+  fireEvent.click(screen.getByRole('button', { name: '配置节点' }));
+  fireEvent.click(await screen.findByRole('tab', { name: '操作按钮' }));
+  fireEvent.click(screen.getByRole('button', { name: '删除回退' }));
+  expect(screen.queryByRole('textbox', { name: '回退按钮名称' })).toBeNull();
+  expect(screen.getByRole('checkbox', { name: '回退' })).toHaveProperty('checked', false);
+  fireEvent.click(screen.getByRole('button', { name: '应用到流程草稿' }));
+  await waitFor(() => expect(change).toHaveBeenCalledWith(expect.objectContaining({
+    actions: ['approve'],
+    actionDisplay: [{ action: 'approve' }],
+    requiredOpinionActions: [],
+  })));
+});
+
 it('只改旧节点名称时保留隐式启用规则，清空名称后恢复默认名称', async () => {
   const change = vi.fn();
   render(<NodeSettings data={data} fields={fields} onChange={change} />);
@@ -151,5 +183,6 @@ it('服务处理组来源显示在节点抽屉，由服务配置办理人', asyn
   const drawer = await screen.findByRole('dialog');
   expect(within(drawer).getByText('使用服务处理组')).toBeTruthy();
   expect(within(drawer).getByText('办理人来自提单服务在服务管理中绑定的处理组。')).toBeTruthy();
+  expect(within(drawer).queryByRole('button', { name: '处理人来源说明' })).toBeNull();
   expect(within(drawer).queryByText('用户选择器')).toBeNull();
 });

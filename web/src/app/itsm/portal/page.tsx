@@ -2,12 +2,13 @@
 
 import { AppstoreOutlined, ArrowDownOutlined, ArrowUpOutlined, BellOutlined, CaretRightOutlined, CheckCircleOutlined, ClockCircleOutlined, DeleteOutlined, EditOutlined, FileTextOutlined, HolderOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, SettingOutlined, StarOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { getItsmInlineError, showItsmError, useItsmErrorText } from '@/app/itsm/components/error-feedback';
-import { Alert, App, Button, Empty, Input, Select, Skeleton, Tooltip } from 'antd';
+import { Alert, App, Button, Empty, Input, Select, Tooltip } from 'antd';
 import Link from 'next/link';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useItsmApi } from '../api/useItsmApi';
 import { defaultBasicSettings, useItsmRuntimeSettings } from '../settings/runtime-settings';
 import type { PortalData } from '../types';
+import { alignPortalRow } from './portal-row';
 import { widgetNames } from './workbench-types';
 import type { PortalDashboard, PortalLayout, WidgetType } from './workbench-types';
 import { useTranslation } from '@/utils/i18n';
@@ -88,44 +89,69 @@ export default function PortalPage() {
     const grid = gridRef.current;
     if (!grid) return;
     let frame = 0;
-    let width = -1;
-    const naturalHeight = (card: HTMLElement) => {
-      const header = card.querySelector<HTMLElement>(':scope > .portal-head');
+    let fitting = false;
+    const release = (card: HTMLElement) => {
+      card.style.height = '';
+      card.style.maxHeight = '';
+      card.classList.remove('is-capped');
+    };
+    // 先放开写死的高度和内部滚动，再量内容。否则 flex:1 + overflow 的目录会把可视高度当成内容高度。
+    const contentHeight = (card: HTMLElement) => {
       const body = card.querySelector<HTMLElement>(':scope > .portal-body');
-      if (!header || !body) return card.offsetHeight;
-      const style = getComputedStyle(card);
-      const border = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0);
-      return header.offsetHeight + body.scrollHeight + (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0) + (parseFloat(style.rowGap || style.gap) || 0) + border;
+      const lists = [...card.querySelectorAll<HTMLElement>('.portal-directory-list')];
+      const saved = {
+        height: card.style.height, maxHeight: card.style.maxHeight, capped: card.classList.contains('is-capped'),
+        bodyFlex: body?.style.flex ?? '', bodyOverflow: body?.style.overflow ?? '', bodyMin: body?.style.minHeight ?? '',
+        lists: lists.map(el => ({ el, flex: el.style.flex, overflow: el.style.overflow, minHeight: el.style.minHeight })),
+      };
+      release(card);
+      if (body) { body.style.flex = '0 0 auto'; body.style.overflow = 'visible'; body.style.minHeight = 'auto'; }
+      lists.forEach(el => { el.style.flex = '0 0 auto'; el.style.overflow = 'visible'; el.style.minHeight = 'auto'; });
+      const height = card.offsetHeight;
+      const cap = Number.parseFloat(getComputedStyle(card).maxHeight);
+      card.style.height = saved.height;
+      card.style.maxHeight = saved.maxHeight;
+      card.classList.toggle('is-capped', saved.capped);
+      if (body) { body.style.flex = saved.bodyFlex; body.style.overflow = saved.bodyOverflow; body.style.minHeight = saved.bodyMin; }
+      saved.lists.forEach(item => { item.el.style.flex = item.flex; item.el.style.overflow = item.overflow; item.el.style.minHeight = item.minHeight; });
+      return { height, cap: Number.isFinite(cap) ? cap : Number.POSITIVE_INFINITY };
     };
     const fit = () => {
-      if (grid.clientWidth === 0) return;
       const cards = [...grid.querySelectorAll<HTMLElement>(':scope > section.portal-card')];
-      cards.forEach(card => { card.style.height = 'auto'; card.style.maxHeight = ''; });
+      if (search.trim() || grid.clientWidth === 0) {
+        cards.forEach(release);
+        return;
+      }
       const groups = new Map<number, HTMLElement[]>();
       cards.forEach(card => {
-        const top = Math.round(card.offsetTop);
+        const top = Math.round(card.getBoundingClientRect().top);
         const list = groups.get(top) ?? [];
         list.push(card);
         groups.set(top, list);
       });
       groups.forEach(list => {
-        const specs = list.map(card => {
-          const style = getComputedStyle(card);
-          const max = Number.parseFloat(style.maxHeight);
-          const min = Number.parseFloat(style.minHeight);
-          return { card, max: Number.isFinite(max) ? max : Number.POSITIVE_INFINITY, min: Number.isFinite(min) ? min : 0, natural: naturalHeight(card) };
+        const measured = list.map(card => ({ card, ...contentHeight(card) }));
+        const cap = Math.min(...measured.map(item => item.cap));
+        const aligned = alignPortalRow(measured.map(item => item.height), cap);
+        measured.forEach((item, index) => {
+          const next = aligned[index];
+          if (!next || item.height <= 0) { release(item.card); return; }
+          const height = `${Math.ceil(next.height)}px`;
+          if (item.card.style.height === height && item.card.classList.contains('is-capped') === next.scroll) return;
+          item.card.style.height = height;
+          item.card.style.maxHeight = height;
+          item.card.classList.toggle('is-capped', next.scroll);
         });
-        const row = Math.max(...specs.map(item => Math.min(Math.max(item.natural, item.min), item.max)));
-        const height = `${Math.round(row)}px`;
-        specs.forEach(item => { item.card.style.maxHeight = height; item.card.style.height = height; });
       });
-      width = grid.clientWidth;
     };
     const schedule = () => {
-      if (grid.clientWidth === width) return;
-      width = grid.clientWidth;
+      if (fitting) return;
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(fit);
+      frame = requestAnimationFrame(() => {
+        fitting = true;
+        fit();
+        fitting = false;
+      });
     };
     schedule();
     if (typeof ResizeObserver === 'undefined') return () => cancelAnimationFrame(frame);
@@ -134,7 +160,7 @@ export default function PortalPage() {
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
-      grid.querySelectorAll<HTMLElement>(':scope > section.portal-card').forEach(card => { card.style.height = ''; card.style.maxHeight = ''; });
+      grid.querySelectorAll<HTMLElement>(':scope > section.portal-card').forEach(release);
     };
   }, [draft, portal, dashboard, search]);
   if (error) return <div className="itsm-portal is-plain"><Alert type="error" message={error} action={<Button onClick={() => void load()}>重试</Button>} /></div>;
@@ -142,7 +168,7 @@ export default function PortalPage() {
   const current = draft || layout;
   const isImage = current.background.startsWith('data:image/');
   const canvas = isImage ? 'is-image' : current.background === 'blue' || current.background === 'violet' || current.background === 'mint' ? `is-${current.background}` : 'is-plain';
-  const rowLimit = 'max-h-[380px]';
+  const rowLimit = search.trim() ? '' : 'max-h-[380px]';
   const widget = (type: WidgetType, half: boolean) => {
     switch (type) {
       case 'services': return <ServiceBrowser portal={portal} search={search} onFavorite={favorite} pending={favoriteBusy} filterSlot={serviceFilterSlot} promptSlot={servicePromptSlot} hideInlineFilter compact={half} tiles />;

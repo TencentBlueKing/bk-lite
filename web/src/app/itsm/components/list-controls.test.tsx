@@ -40,13 +40,19 @@ it('只有一项低频操作时仍用文字显示，两项及以上才收进更�
   expect(more.textContent).toContain('导出');
   expect(more.textContent).toContain('删除');
 });
-it('普通列表搜索与公共操作成组靠右，搜索在操作之前', () => {
+it('普通列表搜索与公共操作成组靠右，回车后才搜索，清空立即恢复', () => {
   const change = vi.fn();
   render(<ItsmListToolbar search={{value:'',onChange:change,placeholder:'搜索名称'}} actions={<button>新建</button>}/>);
-  fireEvent.change(screen.getByPlaceholderText('搜索名称'),{target:{value:'金额'}});
+  const input = screen.getByPlaceholderText('搜索名称');
+  fireEvent.change(input,{target:{value:'金额'}});
+  expect(change).not.toHaveBeenCalled();
+  fireEvent.keyDown(input,{key:'Enter',code:'Enter',charCode:13});
+  fireEvent.keyUp(input,{key:'Enter',code:'Enter',charCode:13});
   expect(change).toHaveBeenCalledWith('金额');
+  fireEvent.change(input,{target:{value:''}});
+  expect(change).toHaveBeenLastCalledWith('');
   expect(screen.getByRole('button',{name:'新建'})).toBeTruthy();
-  expect(screen.getByPlaceholderText('搜索名称').compareDocumentPosition(screen.getByRole('button',{name:'新建'})) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(input.compareDocumentPosition(screen.getByRole('button',{name:'新建'})) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 it('有分组时分组居前，搜索与公共操作居后', () => {
   render(<ItsmListToolbar leading={<button>全部</button>} search={{value:'',onChange:vi.fn()}} actions={<button>新建</button>} />);

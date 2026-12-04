@@ -22,7 +22,7 @@ function JsonInput({ label, value, onChange }: { label: string; value: Record<st
   const [error, setError] = useState(false);
   const editing = useRef(false);
   useEffect(() => { if (!editing.current) setText(JSON.stringify(value, null, 2)); }, [value]);
-  return <label className="flex flex-col gap-1 text-xs">{label}<Input.TextArea aria-label={label} rows={3} value={text} onFocus={() => { editing.current = true; }} onBlur={() => { editing.current = false; }} status={error ? 'error' : undefined} onChange={e => {
+  return <label className="flex flex-col gap-2 text-xs">{label}<Input.TextArea aria-label={label} rows={3} value={text} onFocus={() => { editing.current = true; }} onBlur={() => { editing.current = false; }} status={error ? 'error' : undefined} onChange={e => {
     setText(e.target.value);
     try { const next = JSON.parse(e.target.value); if (!next || Array.isArray(next) || typeof next !== 'object') throw Error(); setError(false); onChange(next); } catch { setError(true); }
   }} />{error && <span className="text-red-500">请输入 JSON 对象，当前内容尚未保存</span>}</label>;
@@ -44,7 +44,7 @@ export function FieldFetchEditor({ field, fields, patch, tableKey }: EditorProps
   if ((tableKey ? !capability.sources.includes('api') : !capability.sources.length) || (cfg && (!capability.sources.includes(source) || cfg.mode !== capability.mode))) return cfg ? <Alert type="warning" message="此字段不支持当前取数配置" action={<Button onClick={() => patch(field.key, { fetch: undefined })}>移除无效配置</Button>} /> : null;
   const resource = cfg?.source === 'integration' ? catalog?.integrations.find(i => i.id === cfg.integration_id)?.name : (cfg?.source === 'dictionary' ? catalog?.dictionaries : catalog?.tables)?.find(i => i.key === cfg?.resource_key)?.name;
   const replaceDraft = (items: FormFieldSchema[]): FormFieldSchema[] => items.map(item => item.key === field.key ? draft! : item.children ? { ...item, children: replaceDraft(item.children) } : item);
-  return <div className="flex flex-col gap-3">
+  return <div className="flex flex-col gap-4">
     <span className="text-xs font-medium">{title}</span>
     <Select aria-label={title} value={source} options={[{ value: 'static', label: capability.mode === 'options' ? '自定义' : '手动填写' }, { value: 'api', label: 'API' }, { value: 'python', label: 'Python 动作' }, { value: 'dictionary', label: '数据字典' }, { value: 'table', label: '数据表' }].filter(i => i.value === 'static' || ((!tableKey || i.value === 'api') && capability.sources.includes(i.value)))} onChange={value => {
       if (value === 'static') { patch(field.key, { fetch: undefined }); return; }
@@ -88,7 +88,7 @@ export function FieldFetchSettings({ field, fields, patch, initialCatalog, table
   const scope = tableKey ? fields.find(item => item.key === tableKey)?.children || [] : fields;
   const dependencyFields = scope.filter(f => f.key !== field.key && f.state !== 'hidden');
   const sourceValue = cfg?.source === 'integration' ? kind : cfg?.source || 'static';
-  const row = (label: string, child: React.ReactNode) => <label key={label} className="flex flex-col gap-1 text-xs">{label}{child}</label>;
+  const row = (label: string, child: React.ReactNode) => <label key={label} className="flex flex-col gap-2 text-xs">{label}{child}</label>;
   const sourceOptions = [{ value: 'static', label: choices ? '自定义' : '手动填写' }, { value: 'api', label: 'API' }, { value: 'python', label: 'Python 动作' }, { value: 'dictionary', label: '数据字典' }, { value: 'table', label: '数据表' }].filter(i => i.value === 'static' || ((!tableKey || i.value === 'api') && capability?.sources.includes(i.value)));
   const targetColumns = String(field.props?.columns || '').split('\n').filter(line => line.includes(':')).map(line => { const [label, key, type] = line.split(':').map(v => v.trim()); return { label, key, type: type === 'number' ? 'number' : 'string' }; });
   const paths = sample ? samplePaths(sample.data) : [];
@@ -132,7 +132,7 @@ export function FieldFetchSettings({ field, fields, patch, initialCatalog, table
     } catch (e) { if (seq === request.current) setError(e instanceof Error ? e.message : '测试失败'); }
     finally { if (seq === request.current) setBusy(false); }
   };
-  return <div className="flex flex-col gap-3">
+  return <div className="flex flex-col gap-4">
     <span className="text-xs font-medium">{title}</span>
     <Select aria-label={title} showSearch optionFilterProp="label" value={sourceValue} options={sourceOptions} onChange={source => {
       reset(); patch(field.key, { fetch: source === 'static' ? undefined : { source: ['api', 'python'].includes(source) ? 'integration' : source, integration_kind: ['api', 'python'].includes(source) ? source : undefined, mode: capability.mode, trigger: 'change', inputs: source === 'python' ? { rows: [], params: {} } : {}, label_path: source === 'dictionary' ? 'label' : '', value_path: source === 'dictionary' ? 'value' : '' } as FieldFetchBinding, source: { type: 'static', options: field.source?.options || [] } });
@@ -185,7 +185,7 @@ export function FieldFetchSettings({ field, fields, patch, initialCatalog, table
       <Button disabled={busy} onClick={() => void test(false)}>验证映射</Button>
       {output && <Alert type="success" showIcon message={choices ? `映射成功，返回 ${(output.options as unknown[])?.length || 0} 个选项` : isTable ? `映射成功，返回 ${(output.value as unknown[])?.length || 0} 行` : `填充值：${String(output.value)}`} />}
       {error && <Alert type="error" showIcon message={error} />}
-      <details className="rounded border border-[var(--color-border)] p-2"><summary className="cursor-pointer text-xs font-medium">高级设置</summary><div className="mt-3 flex flex-col gap-3">
+      <details className="rounded border border-[var(--color-border)] p-2"><summary className="cursor-pointer text-xs font-medium">高级设置</summary><div className="mt-3 flex flex-col gap-4">
         <FieldFetchGuide mode={cfg.mode} advanced />
         {python && row('输入行数据', <Select aria-label="输入行数据" showSearch optionFilterProp="label" value={typeof cfg.inputs?.rows === 'string' ? cfg.inputs.rows : ''} options={[{ value: '', label: '空数据，仅使用参数' }, ...dependencyFields.filter(f => ['table', 'nestedTable'].includes(f.type)).map(f => ({ value: '${form.' + f.key + '}', label: f.label }))]} onChange={rows => { reset(); update({ inputs: { ...cfg.inputs, rows: rows || [] } }); }} />)}
         {python && <FieldParameterBindings tableLayout value={(cfg.inputs?.params as Record<string, unknown>) || {}} fields={dependencyFields} onChange={params => { reset(); update({ inputs: { ...cfg.inputs, rows: cfg.inputs?.rows || [], params } }); }} />}
