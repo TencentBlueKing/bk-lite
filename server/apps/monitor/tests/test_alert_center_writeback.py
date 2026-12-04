@@ -54,7 +54,7 @@ class TestQueryActiveAlertIds:
         result = query_active_alert_ids([active.id, recovered.id, closed.id, missing_id])
 
         assert result["result"] is True
-        assert result["active_ids"] == [active.id]
+        assert result["data"]["active_ids"] == [active.id]
 
     @pytest.mark.parametrize("alert_ids", [[], "not-a-list", list(range(101))])
     def test_invalid_batch_is_rejected(self, alert_ids):
@@ -222,7 +222,7 @@ class TestNatsAlertCenterWritebackHandlers:
         result = monitor_query_active_alerts_from_alert_center(params)
 
         assert result["result"] is True
-        assert result["active_ids"] == [active.id]
+        assert result["data"]["active_ids"] == [active.id]
 
     def test_close_rejects_missing_internal_auth(self):
         from apps.monitor.nats.monitor import monitor_close_alerts_from_alert_center
