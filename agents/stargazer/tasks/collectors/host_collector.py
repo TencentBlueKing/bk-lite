@@ -345,6 +345,46 @@ def _append_gauge(lines: List[str], name: str, labels: str, value: Any, timestam
     lines.append(f"{name}{{{labels}}} {value} {timestamp}")
 
 
+def _group_metric_exposition(lines: List[str]) -> List[str]:
+    """同一个指标名只写一次 HELP/TYPE，再写全部样本。"""
+    order: List[str] = []
+    grouped: Dict[str, Dict[str, Any]] = {}
+
+    def slot(name: str) -> Dict[str, Any]:
+        found = grouped.get(name)
+        if found is None:
+            found = {"help": None, "type": None, "samples": []}
+            grouped[name] = found
+            order.append(name)
+        return found
+
+    for line in lines:
+        if line.startswith("# HELP "):
+            name, _, _text = line[7:].partition(" ")
+            item = slot(name)
+            if item["help"] is None:
+                item["help"] = line
+            continue
+        if line.startswith("# TYPE "):
+            name, _, _text = line[7:].partition(" ")
+            item = slot(name)
+            if item["type"] is None:
+                item["type"] = line
+            continue
+        if not line:
+            continue
+        name = line.split("{", 1)[0].split(" ", 1)[0]
+        slot(name)["samples"].append(line)
+
+    out: List[str] = []
+    for name in order:
+        item = grouped[name]
+        out.append(item["help"] or f"# HELP {name} {name}")
+        out.append(item["type"] or f"# TYPE {name} gauge")
+        out.extend(item["samples"])
+    return out
+
+
 def _append_gauge_if_present(
     lines: List[str],
     name: str,
@@ -556,6 +596,7 @@ def parse_metrics_to_prometheus(
                 "Windows service running state",
             )
 
+    lines = _group_metric_exposition(lines)
     return "\n".join(lines) + "\n"
 
 
