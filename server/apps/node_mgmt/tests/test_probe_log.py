@@ -221,7 +221,7 @@ def test_invalid_query_returns_400_without_executor(monkeypatch):
 @pytest.mark.parametrize(
     ("name", "seconds", "status", "configs", "expected"),
     [
-        ("Filebeat", 10, ONLINE, 1, "unsupported"),
+        ("NodeExporter", 10, ONLINE, 1, "unsupported"),
         ("Telegraf", 60, ONLINE, 1, "offline"),
         ("Telegraf", 120, STOPPED, 0, "offline"),
         ("Telegraf", 10, STOPPED, 0, "executor_stopped"),
@@ -431,3 +431,77 @@ def test_unexpected_exception_logs_one_traceback_without_the_sentinel(monkeypatc
     assert EXC_SECRET not in formatted
     assert EXC_SECRET not in json.dumps(body)
     assert infos[0].args[-2:] == ("read_failed", 0)
+
+
+EXTENDED_COLLECTORS = (
+    "Filebeat",
+    "Auditbeat",
+    "Packetbeat",
+    "Winlogbeat",
+    "Vector",
+    "Ansible-Executor",
+    "NATS-Executor",
+    "OTel-Collector",
+    "Snmptrapd",
+)
+
+
+def test_extended_collectors_use_server_configuration_ids_and_mask_secrets(monkeypatch, caplog):
+    team_a, team_b, region = _world(monkeypatch)
+    node = _node(region, "node-a", team_a.id)
+    _age(node, 10, ONLINE)
+    hidden = _node(region, "node-b", team_b.id)
+    _age(hidden, 10, ONLINE)
+    secret_message = f"dial https://alice:{URL_SECRET}@logs.example/db password={PW_SECRET} token={TOKEN_SECRET}"
+    group = {
+        "level": "E",
+        "plugin": "agent",
+        "message": secret_message,
+        "count": 1,
+        "first_at": STAMP,
+        "last_at": STAMP,
+    }
+
+    for index, name in enumerate(EXTENDED_COLLECTORS):
+        collector = _collector(f"ext-{index}", name)
+        _bind(node, collector, f"id-{index}-b")
+        _bind(node, collector, f"id-{index}-a")
+        _bind(hidden, collector, f"id-{index}-hidden")
+        _reset_recorder(payload=_ready_raw([group]))
+        caplog.clear()
+        with caplog.at_level(logging.DEBUG, logger="node"):
+            response, body = _call("node-a", team_a.id, collector_id=f"ext-{index}", minutes=15)
+
+        assert response.status_code == 200
+        assert body["data"]["groups"][0]["message"] == "dial https://***@logs.example/db password=*** token=***"
+        rendered = json.dumps(body)
+        formatted = "\n".join(logging.Formatter().format(record) for record in caplog.records)
+        for secret in (URL_SECRET, PW_SECRET, TOKEN_SECRET):
+            assert secret not in rendered
+            assert secret not in caplog.text
+            assert secret not in formatted
+        assert _reads() == [
+            {
+                "instance_id": "node-a",
+                "collector": name,
+                "configuration_ids": [f"id-{index}-a", f"id-{index}-b"],
+                "minutes": 15,
+                "timeout": 15,
+            }
+        ]
+
+    for name in ("NodeExporter", "filebeat"):
+        collector = _collector(f"no-{name}", name)
+        _bind(node, collector, f"no-{name}-cfg")
+        _reset_recorder(payload=_ready_raw())
+        _, body = _call("node-a", team_a.id, collector_id=collector.id, minutes=15)
+        assert body["data"] == {"status": "unsupported"}
+        assert _reads() == []
+
+    _reset_recorder(payload=_ready_raw())
+    hidden_response, hidden_body = _call("node-b", team_a.id, collector_id="ext-0", minutes=15)
+    missing_response, missing_body = _call("missing-node", team_a.id, collector_id="ext-0", minutes=15)
+    assert hidden_response.status_code == missing_response.status_code == 404
+    assert hidden_body == missing_body
+    assert hidden_response["Cache-Control"] == "no-store"
+    assert _reads() == []

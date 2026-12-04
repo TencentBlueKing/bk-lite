@@ -129,9 +129,33 @@ describe('ProbeLogPanel', () => {
     expect(request.get).not.toHaveBeenCalled();
   });
 
-  it('shows unsupported locally for a non-telegraf collector', async () => {
-    renderPanel({ collectorName: 'Filebeat' });
-    expect(screen.getByText('暂只支持 Telegraf')).toBeTruthy();
+  it('requests logs for the extended collectors', async () => {
+    const names = [
+      'Filebeat',
+      'Auditbeat',
+      'Packetbeat',
+      'Winlogbeat',
+      'Vector',
+      'Ansible-Executor',
+      'NATS-Executor',
+      'OTel-Collector',
+      'Snmptrapd',
+    ];
+    for (const name of names) {
+      request.get.mockResolvedValueOnce(ready());
+      const view = renderPanel({ collectorName: name, collectorId: 'collector-1' });
+      expect(await screen.findByText('write failed')).toBeTruthy();
+      view.unmount();
+    }
+    expect(request.get).toHaveBeenCalledTimes(names.length);
+    for (const call of request.get.mock.calls) {
+      expect(String(call[0])).toBe('/node_mgmt/api/node/node-1/probe_log/?collector_id=collector-1&minutes=15');
+    }
+  });
+
+  it('shows unsupported locally for a collector outside the supported set', async () => {
+    renderPanel({ collectorName: 'NodeExporter' });
+    expect(screen.getByText('暂不支持该探针')).toBeTruthy();
     await act(async () => {
       await Promise.resolve();
     });
@@ -175,6 +199,18 @@ describe('ProbeLogPanel', () => {
     });
     expect(await screen.findByText('fresh-message')).toBeTruthy();
     expect(screen.queryByText('stale-message')).toBeNull();
+  });
+
+  it('does not show partial coverage when covered_from equals window_start', async () => {
+    request.get.mockResolvedValueOnce(
+      ready({
+        window_start: '2026-12-02T07:45:00Z',
+        covered_from: '2026-12-02T07:45:00Z',
+      })
+    );
+    renderPanel({ collectorName: 'Filebeat', collectorId: 'filebeat_linux' });
+    expect(await screen.findByText('write failed')).toBeTruthy();
+    expect(screen.queryByText(/只覆盖/)).toBeNull();
   });
 
   it('shows partial coverage and truncation hints', async () => {

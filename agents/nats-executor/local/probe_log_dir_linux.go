@@ -2,4 +2,4 @@
 
 package local
 
-const probeLogDir = "/opt/fusion-collectors/log"
+var probeLogDir, probeLogBeatsRoot = probeLogDirsForOS("linux")

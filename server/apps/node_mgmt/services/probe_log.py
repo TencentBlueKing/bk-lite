@@ -15,7 +15,20 @@ from apps.rpc.sensitive import sanitize_sensitive_data
 
 PROBE_LOG_MIN_MINUTES = 1
 PROBE_LOG_MAX_MINUTES = 60
-PROBE_LOG_COLLECTOR = "Telegraf"
+PROBE_LOG_COLLECTORS = frozenset(
+    {
+        "Telegraf",
+        "Filebeat",
+        "Auditbeat",
+        "Packetbeat",
+        "Winlogbeat",
+        "Vector",
+        "Ansible-Executor",
+        "NATS-Executor",
+        "OTel-Collector",
+        "Snmptrapd",
+    }
+)
 PROBE_LOG_OFFLINE_SECONDS = 60
 PROBE_LOG_MAX_CONFIGS = 5
 PROBE_LOG_MAX_GROUPS = 50
@@ -61,7 +74,7 @@ def mask_probe_log_message(message):
 
 
 def _build_probe_log_payload(node, collector, minutes):
-    if collector.name != PROBE_LOG_COLLECTOR:
+    if collector.name not in PROBE_LOG_COLLECTORS:
         return {"status": "unsupported"}, 0
     if _node_offline(node, timezone.now()):
         return {"status": "offline"}, 0
@@ -76,7 +89,7 @@ def _build_probe_log_payload(node, collector, minutes):
 
     try:
         raw = Executor(node.id).read_probe_log(
-            collector=PROBE_LOG_COLLECTOR,
+            collector=collector.name,
             configuration_ids=config_ids,
             minutes=minutes,
             timeout=PROBE_LOG_TIMEOUT_SECONDS,
