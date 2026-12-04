@@ -3,6 +3,9 @@ import shlex
 from unittest.mock import Mock, patch
 
 import pytest
+from django.core.cache import cache
+from django.test import override_settings
+from django.utils import timezone
 
 from apps.itsm.models import Ticket, TicketLog, TicketTask, Workflow, WorkflowVersion
 from apps.itsm.services.external_jobs import process_job
@@ -36,6 +39,206 @@ def flow():
     client.list_tasks_including_children.return_value = []
     client.get_process_instance.return_value = {"id": "parent"}
     return ticket, script, target, client, {"id": "fj1", "processInstanceId": "parent", "elementId": "inspect"}
+
+
+def test_waiting_template_is_reconciled_while_flowable_lock_is_owned(flow):
+    from datetime import timedelta
+
+    from apps.itsm.services.external_jobs import poll_awaiting_job_templates
+
+    ticket, _, _, client, job = flow
+    cache.delete("itsm:awaiting-template-cursor")
+    client.get_external_job.return_value = {**job, "lockOwner": "itsm", "lockExpirationTime": (timezone.now() + timedelta(seconds=30)).isoformat()}
+    with (
+        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
+        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise") as dispatch,
+    ):
+        assert not process_job(client, job)
+        jobs = list(JobExecution.objects.order_by("pk"))
+        JobExecution.objects.filter(pk__in=[item.pk for item in jobs]).update(status="success")
+        assert poll_awaiting_job_templates(client) == 1
+        assert poll_awaiting_job_templates(client) == 0
+        assert dispatch.call_count == len(jobs)
+    assert ticket.auto_executions.get().status == "done"
+    client.complete_external_job.assert_called_once()
+
+
+@pytest.mark.parametrize("engine_job", [None, "wrong_owner", "wrong_node", "wrong_process"])
+def test_waiting_template_skips_unowned_or_invalid_flowable_jobs(flow, engine_job):
+    from datetime import timedelta
+
+    from apps.itsm.flowable.client import FlowableError
+    from apps.itsm.services.external_jobs import poll_awaiting_job_templates
+
+    ticket, _, _, client, job = flow
+    cache.delete("itsm:awaiting-template-cursor")
+    if engine_job is None:
+        client.get_external_job.side_effect = FlowableError(404, "gone")
+    else:
+        client.get_external_job.return_value = {
+            **job,
+            "lockOwner": "someone-else" if engine_job == "wrong_owner" else "itsm",
+            "lockExpirationTime": (timezone.now() + timedelta(seconds=30)).isoformat(),
+            "processInstanceId": "other" if engine_job == "wrong_process" else job["processInstanceId"],
+            "elementId": "other" if engine_job == "wrong_node" else job["elementId"],
+        }
+    with (
+        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
+        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise"),
+    ):
+        assert not process_job(client, job)
+        JobExecution.objects.update(status="success")
+        assert poll_awaiting_job_templates(client) == 0
+    assert ticket.auto_executions.get().status == "awaiting_job"
+    client.complete_external_job.assert_not_called()
+
+
+def test_waiting_template_acks_expired_lock_still_owned_by_same_worker(flow):
+    from datetime import timedelta
+
+    from apps.itsm.services.external_jobs import poll_awaiting_job_templates
+
+    ticket, _, _, client, job = flow
+    cache.delete("itsm:awaiting-template-cursor")
+    client.get_external_job.return_value = {**job, "lockOwner": "itsm", "lockExpirationTime": (timezone.now() - timedelta(seconds=5)).isoformat()}
+    with (
+        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
+        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise"),
+    ):
+        assert not process_job(client, job)
+        JobExecution.objects.update(status="success")
+        assert poll_awaiting_job_templates(client) == 1
+    assert ticket.auto_executions.get().status == "done"
+    client.complete_external_job.assert_called_once()
+
+
+def test_waiting_template_does_not_read_engine_while_local_jobs_run(flow):
+    from apps.itsm.services.external_jobs import poll_awaiting_job_templates
+
+    ticket, _, _, client, job = flow
+    cache.delete("itsm:awaiting-template-cursor")
+    with (
+        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
+        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise"),
+    ):
+        assert not process_job(client, job)
+        assert poll_awaiting_job_templates(client) == 0
+    assert ticket.auto_executions.get().status == "awaiting_job"
+    client.get_external_job.assert_not_called()
+
+
+def test_waiting_template_reconciles_missing_local_job_record(flow):
+    from datetime import timedelta
+
+    from apps.itsm.services.external_jobs import poll_awaiting_job_templates
+
+    ticket, _, _, client, job = flow
+    cache.delete("itsm:awaiting-template-cursor")
+    client.get_external_job.return_value = {**job, "lockOwner": "itsm", "lockExpirationTime": (timezone.now() + timedelta(seconds=30)).isoformat()}
+    with (
+        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
+        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise"),
+    ):
+        assert not process_job(client, job)
+        JobExecution.objects.order_by("pk").first().delete()
+        assert poll_awaiting_job_templates(client) == 0
+    assert ticket.auto_executions.get().status == "failed"
+    client.get_external_job.assert_called_once_with(job["id"])
+
+
+def test_waiting_template_dispatches_next_batch_only_after_current_batch_finishes(flow):
+    from datetime import timedelta
+
+    from apps.itsm.services.external_jobs import poll_awaiting_job_templates
+
+    ticket, _, _, client, job = flow
+    configure_execution(ticket, mode="each", collection="form.hosts", batch_size=1, params={"spec": {"source": "item", "key": ""}})
+    ticket.form_data = {"hosts": ["first", "second"]}
+    ticket.save()
+    cache.delete("itsm:awaiting-template-cursor")
+    client.get_external_job.return_value = {**job, "lockOwner": "itsm", "lockExpirationTime": (timezone.now() + timedelta(seconds=30)).isoformat()}
+    with (
+        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
+        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise") as dispatch,
+    ):
+        assert not process_job(client, job)
+        first = JobExecution.objects.get()
+        assert poll_awaiting_job_templates(client) == 0
+        client.get_external_job.assert_not_called()
+        JobExecution.objects.filter(pk=first.pk).update(status="success")
+        assert poll_awaiting_job_templates(client) == 0
+        second = JobExecution.objects.latest("pk")
+        assert second.pk != first.pk
+        assert shlex.split(second.params) == ["second"]
+        assert dispatch.call_count == 2
+        assert poll_awaiting_job_templates(client) == 0
+        JobExecution.objects.filter(pk=second.pk).update(status="success")
+        assert poll_awaiting_job_templates(client) == 1
+    assert ticket.auto_executions.get().status == "done"
+    client.complete_external_job.assert_called_once()
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
+def test_waiting_template_keeps_unchecked_job_after_budget_expires(flow):
+    from datetime import timedelta
+
+    from apps.itsm.services.external_jobs import poll_awaiting_job_templates
+
+    ticket, _, _, client, job = flow
+    cache.delete("itsm:awaiting-template-cursor")
+    client.get_external_job.return_value = {**job, "lockOwner": "itsm", "lockExpirationTime": (timezone.now() + timedelta(seconds=30)).isoformat()}
+    with (
+        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
+        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise"),
+    ):
+        assert not process_job(client, job)
+        JobExecution.objects.update(status="success")
+        assert poll_awaiting_job_templates(client, limit=1, deadline=0) == 0
+        client.get_external_job.assert_not_called()
+        assert poll_awaiting_job_templates(client, limit=1) == 1
+    assert ticket.auto_executions.get().status == "done"
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
+def test_waiting_template_poll_rotates_past_long_running_jobs(flow):
+    from datetime import timedelta
+
+    from apps.itsm.services.external_jobs import poll_awaiting_job_templates
+
+    first, _, _, client, first_job = flow
+    second = Ticket.objects.create(
+        workflow=first.workflow,
+        workflow_version=first.workflow_version,
+        creator=first.creator,
+        team=[1],
+        sn="REQ-2",
+        process_instance_id="second",
+        form_data=first.form_data,
+    )
+    second_task = TicketTask.objects.create(ticket=second, node_id="review", process_instance_id="second", status="done", assignee="operator")
+    TicketLog.objects.create(ticket=second, task=second_task, action="approve", operator="operator")
+    second_job = {**first_job, "id": "fj2", "processInstanceId": "second"}
+    cache.delete("itsm:awaiting-template-cursor")
+    expiry = (timezone.now() + timedelta(seconds=30)).isoformat()
+    client.get_external_job.side_effect = lambda job_id: {
+        **(first_job if job_id == "fj1" else second_job),
+        "lockOwner": "itsm",
+        "lockExpirationTime": expiry,
+    }
+    with (
+        patch("apps.itsm.services.job_template_delivery.require_job_permission"),
+        patch("apps.job_mgmt.services.execution_service.ExecutionService._dispatch_or_raise"),
+    ):
+        assert not process_job(client, first_job)
+        assert not process_job(client, second_job)
+        second_ids = [row["job_id"] for row in second.auto_executions.get().detail["job_template"]["rows"]]
+        JobExecution.objects.filter(pk__in=second_ids).update(status="success")
+        assert poll_awaiting_job_templates(client, limit=1) == 0
+        assert poll_awaiting_job_templates(client, limit=1) == 1
+    assert first.auto_executions.get().status == "awaiting_job"
+    assert second.auto_executions.get().status == "done"
+    client.complete_external_job.assert_called_once()
+    assert [item.args[0] for item in client.get_external_job.call_args_list] == ["fj2"]
 
 
 @pytest.mark.parametrize("lost_ack", [False, True])
@@ -190,7 +393,10 @@ def test_failed_row_can_be_confirmed_success_without_new_job(flow):
         execution = ticket.auto_executions.get()
         assert review_available(ticket, execution)
         assert reconcile_execution(
-            ticket, execution.pk, "operator", {"review_token": execution.updated_at.isoformat(), "outcome": "executed", "row": 1, "note": "已核对目标系统流水"}
+            ticket,
+            execution.pk,
+            "operator",
+            {"review_token": execution.updated_at.isoformat(), "outcome": "executed", "row": 1, "note": "已核对目标系统流水"},
         )
         assert process_job(client, job)
         assert dispatch.call_count == 2

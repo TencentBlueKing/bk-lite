@@ -1,5 +1,6 @@
 """外部作业执行与 ACK 分离；失败不推进，重复领取不重复业务动作。"""
 
+import time
 from datetime import timedelta
 from uuid import uuid4
 
@@ -8,12 +9,14 @@ from django.utils import timezone
 
 from apps.core.logger import itsm_logger as logger
 from apps.core.logger import safe_exception_info, safe_log_value
-from apps.itsm.flowable.client import FlowableError
+from apps.itsm.flowable.client import EXTERNAL_WORKER_ID, FlowableError
 from apps.itsm.models import AutoExecution, DecisionTable, KnowledgeArticle, Ticket, TicketLog
 from apps.itsm.services.auto_runner import run_auto_action
 from apps.itsm.services.form.rules import match_when
 from apps.itsm.services.ticket.actions import validated_opinion
 from apps.itsm.services.ticket.service import TicketService, _find_node, _form_variables
+from apps.job_mgmt.constants import ExecutionStatus
+from apps.job_mgmt.models import JobExecution
 
 TERMINAL = {"finished", "terminated", "cancelled", "suspended"}
 LOCAL_ACTIONS = {"table", "cmdb"}
@@ -520,6 +523,66 @@ def process_job(client, job):
     service.sync_ticket(ticket)
     service.finish_if_ended(ticket)
     return True
+
+
+def poll_awaiting_job_templates(client, limit=100, deadline=None):
+    from django.core.cache import cache
+
+    key = "itsm:awaiting-template-cursor"
+    cursor = int(cache.get(key) or 0)
+    waiting = AutoExecution.objects.filter(kind="external", status="awaiting_job", detail__job_template__isnull=False)
+    ids = list(waiting.filter(pk__gt=cursor).order_by("pk").values_list("pk", flat=True)[:limit])
+    if not ids:
+        ids = list(waiting.order_by("pk").values_list("pk", flat=True)[:limit])
+    if deadline is not None and time.monotonic() >= deadline:
+        return 0
+    executions = list(AutoExecution.objects.filter(pk__in=ids).order_by("pk").values("pk", "ticket_id", "ticket__domain", "detail"))
+    job_ids = {
+        row["job_id"]
+        for execution in executions
+        for row in (execution["detail"].get("job_template") or {}).get("rows", [])
+        if isinstance(row, dict) and type(row.get("job_id")) is int
+    }
+    job_states = {pk: (status, domain) for pk, status, domain in JobExecution.objects.filter(pk__in=job_ids).values_list("pk", "status", "domain")}
+    completed = 0
+    last_id = cursor
+    for execution in executions:
+        if deadline is not None and time.monotonic() >= deadline:
+            break
+        last_id = execution["pk"]
+        detail = execution["detail"]
+        job_id = detail.get("job_id")
+        if not job_id or not detail.get("process_id") or not detail.get("node_id"):
+            continue
+        rows = (detail.get("job_template") or {}).get("rows") or []
+        if rows:
+            states = [job_states.get(row.get("job_id")) if isinstance(row, dict) else None for row in rows]
+            if all(state is not None and state[1] == execution["ticket__domain"] for state in states) and any(
+                state[0] not in ExecutionStatus.TERMINAL_STATES and not row.get("confirmed_success") for state, row in zip(states, rows)
+            ):
+                continue
+        try:
+            job = client.get_external_job(job_id)
+        except FlowableError as exc:
+            if exc.status != 404:
+                logger.warning(
+                    "event=itsm_waiting_job_check_failed ticket_id=%s execution_id=%s failed_stage=read_engine_job error_type=%s status_code=%s",
+                    execution["ticket_id"],
+                    execution["pk"],
+                    type(exc).__name__,
+                    exc.status,
+                )
+            continue
+        if (
+            job.get("id") != job_id
+            or job.get("processInstanceId") != detail["process_id"]
+            or job.get("elementId") not in {detail["node_id"], f"{detail['node_id']}__action"}
+            or job.get("lockOwner") != EXTERNAL_WORKER_ID
+        ):
+            continue
+        completed += bool(process_job(client, job))
+    cache.set(key, last_id if ids else 0, timeout=600)
+    return completed
 
 
 def reconcile_tickets(client, limit=100):
