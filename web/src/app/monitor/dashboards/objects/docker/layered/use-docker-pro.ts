@@ -9,16 +9,18 @@ import { buildSearchParams, runWithConcurrency } from '../../../shared/utils';
 import { selectProChartWindow } from '../../../shared/utils/pro-chart-window';
 import { DOCKER_PRO_QUERY, type DockerProQueryKey } from './queries';
 import { freshWindowSec, type Probe } from './reading';
-import { readInstantSamples, readNamedSeries, readPoints, type NamedPoint, type NamedSeries } from './samples';
+import { readInstantSamples, readNamedSeries, readPoints, readStatusSeries, type NamedPoint, type NamedSeries } from './samples';
 import {
   buildDockerProView,
   pinDockerQueryWindow,
   emptyPoints,
   emptyProbe,
   emptySeries,
+  emptyStatus,
   type DockerProView,
   type PointsProbe,
-  type SeriesProbe
+  type SeriesProbe,
+  type StatusSeriesProbe
 } from './view';
 
 interface DockerProArgs {
@@ -54,7 +56,7 @@ const NAMED_RANGE_KEYS = [
 const POINT_RANGE_KEYS = ['runningChart', 'stoppedChart', 'netRxChart', 'netTxChart'] as const;
 
 const unitOf = (key: string): string => {
-  if (key.includes('Time') || key.includes('Capability') || key.endsWith('Chart')) return 'none';
+  if (key.includes('Time') || key.includes('Capability') || key.endsWith('Chart') || key === 'statusSeries') return 'none';
   if (key.startsWith('memBytes')) return 'bytes';
   if (key.startsWith('cpu') || key.startsWith('memPercent')) return 'percent';
   if (key.startsWith('net') || key.startsWith('disk')) return 'byteps';
@@ -147,7 +149,8 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
           diskReadValue: emptyProbe(),
           diskWriteValue: emptyProbe(),
           diskReadSeries: emptySeries(),
-          diskWriteSeries: emptySeries()
+          diskWriteSeries: emptySeries(),
+          statusSeries: emptyStatus()
         })
       });
       return undefined;
@@ -193,6 +196,24 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
         return { key, probe: { kind: 'error', series: [] } };
       }
     };
+    const loadStatus = async (): Promise<StatusSeriesProbe> => {
+      try {
+        const result = await getInstanceQuery(buildSearchParams(
+          DOCKER_PRO_QUERY.statusSeries,
+          unitOf('statusSeries'),
+          current.idValues,
+          current.instanceIdKeys,
+          timeValues,
+          undefined,
+          false,
+          current.intervalSec,
+          context
+        ));
+        return { kind: 'ok', series: readStatusSeries(result) };
+      } catch {
+        return { kind: 'error', series: [] };
+      }
+    };
     const loadPoints = async (key: typeof POINT_RANGE_KEYS[number]): Promise<{ key: typeof POINT_RANGE_KEYS[number]; probe: PointsProbe }> => {
       try {
         const result = await getInstanceQuery(buildSearchParams(
@@ -214,8 +235,9 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
     Promise.all([
       runWithConcurrency([...INSTANT_KEYS], 4, loadInstant),
       runWithConcurrency([...NAMED_RANGE_KEYS], 4, loadNamed),
-      runWithConcurrency([...POINT_RANGE_KEYS], 4, loadPoints)
-    ]).then(([instantRows, namedRows, pointRows]) => {
+      runWithConcurrency([...POINT_RANGE_KEYS], 4, loadPoints),
+      loadStatus()
+    ]).then(([instantRows, namedRows, pointRows, statusSeries]) => {
       if (!active) return;
       const probeOf = (key: typeof INSTANT_KEYS[number]): Probe => (
         instantRows.find((row) => row.key === key)?.probe ?? { kind: 'error', samples: [] }
@@ -272,7 +294,8 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
           diskReadValue: probeOf('diskReadValue'),
           diskWriteValue: probeOf('diskWriteValue'),
           diskReadSeries: namedOf('diskReadSeries'),
-          diskWriteSeries: namedOf('diskWriteSeries')
+          diskWriteSeries: namedOf('diskWriteSeries'),
+          statusSeries
         })
       });
     });

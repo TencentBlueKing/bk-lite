@@ -4138,6 +4138,7 @@
         "dockerCategoryViewCpuMemory": "查看 CPU 与内存",
         "dockerCategoryAlertDrawerTitle": "告警",
         "dockerCategoryAlertEmptyHint": "该实例在所选时间范围内没有告警",
+        "dockerUnreportedStopped": "另有 {count} 个已停止容器未上报明细",
         "mysqlCategoryViewHost": "查看",
         "mysqlCategoryCpu": "CPU",
         "mysqlCategoryMemory": "内存",

@@ -2302,6 +2302,13 @@
       "template": "apache_scboard_waiting{__$labels__}"
     },
     {
+      "id": "dashboard:v1:457a40cd",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "max by (container_name, container_status) (docker_container_status_container_id{__$labels__})"
+    },
+    {
       "id": "dashboard:v1:45a1d079",
       "object_names": [
         "RabbitMQ"

@@ -8,7 +8,14 @@ import {
   type GaugeReading,
   type Probe
 } from './reading';
-import { batchNow, connectWithinQueryStep, type InstantSample, type NamedPoint, type NamedSeries } from './samples';
+import {
+  batchNow,
+  connectWithinQueryStep,
+  type InstantSample,
+  type NamedPoint,
+  type NamedSeries,
+  type StatusSeries
+} from './samples';
 
 export const DOCKER_EMPTY = '--';
 
@@ -45,8 +52,32 @@ export interface RankRow {
   sourceSec: number | null;
 }
 
+export const DOCKER_CONTAINER_STATUSES = [
+  'running',
+  'exited',
+  'paused',
+  'restarting',
+  'created',
+  'removing',
+  'dead'
+] as const;
+
+export const containerStatusLabel = (status: string): string => {
+  switch (status) {
+    case 'running': return '运行中';
+    case 'exited': return '已停止';
+    case 'paused': return '已暂停';
+    case 'restarting': return '重启中';
+    case 'created': return '已创建';
+    case 'removing': return '移除中';
+    case 'dead': return '异常终止';
+    default: return status;
+  }
+};
+
 export interface InventoryRow {
   name: string;
+  status: string;
   cpu: number | null;
   memPercent: number | null;
   memBytes: number | null;
@@ -67,6 +98,11 @@ export interface PointsProbe {
 export interface SeriesProbe {
   kind: 'ok' | 'error';
   series: readonly NamedSeries[];
+}
+
+export interface StatusSeriesProbe {
+  kind: 'ok' | 'error';
+  series: readonly StatusSeries[];
 }
 
 export interface DockerProView {
@@ -160,6 +196,7 @@ export interface DockerProInput {
   diskWriteValue: Probe;
   diskReadSeries: SeriesProbe;
   diskWriteSeries: SeriesProbe;
+  statusSeries: StatusSeriesProbe;
 }
 
 const BYTE_STEPS = [
@@ -489,14 +526,35 @@ const instantOf = (probe: Probe, name: string): InstantSample[] => (
 export const emptyProbe = (): Probe => ({ kind: 'ok', samples: [] });
 export const emptyPoints = (): PointsProbe => ({ kind: 'ok', points: [] });
 export const emptySeries = (): SeriesProbe => ({ kind: 'ok', series: [] });
+export const emptyStatus = (): StatusSeriesProbe => ({ kind: 'ok', series: [] });
+
+/** 窗口里同一容器出现过多种状态时，取时间最晚的那条。没有状态序列则交给调用方推断。 */
+export const latestContainerStatus = (
+  series: readonly StatusSeries[],
+  name: string
+): string | null => {
+  let best: { status: string; time: number } | null = null;
+  series.forEach((item) => {
+    if (item.name !== name) return;
+    const point = latestWindowPoint(item.points);
+    if (!point) return;
+    if (!best || point.time >= best.time) best = { status: item.status, time: point.time };
+  });
+  return best?.status ?? null;
+};
+
+export const compareInventoryRows = (left: InventoryRow, right: InventoryRow): number => {
+  const leftRunning = left.status === 'running' ? 0 : 1;
+  const rightRunning = right.status === 'running' ? 0 : 1;
+  if (leftRunning !== rightRunning) return leftRunning - rightRunning;
+  const leftCpu = left.cpu == null ? Number.NEGATIVE_INFINITY : left.cpu;
+  const rightCpu = right.cpu == null ? Number.NEGATIVE_INFINITY : right.cpu;
+  if (leftCpu !== rightCpu) return rightCpu - leftCpu;
+  return left.name.localeCompare(right.name, 'zh');
+};
 export const okProbe = (samples: readonly InstantSample[]): Probe => ({ kind: 'ok', samples });
 
 export const buildDockerProView = (input: DockerProInput): DockerProView => {
-  const clock = (sec: number) => readingClock(
-    sec,
-    input.clockNowSec ?? Date.now() / 1000,
-    input.formatClock
-  );
   const now = batchNow([
     input.runningValue.samples,
     input.runningTime.samples,
@@ -577,6 +635,11 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
         if (item.name && !names.includes(item.name)) names.push(item.name);
       });
     });
+  const resourceNames = [...names];
+  const statusSeries = input.statusSeries.kind === 'error' ? [] : input.statusSeries.series;
+  statusSeries.forEach((item) => {
+    if (item.name && !names.includes(item.name)) names.push(item.name);
+  });
   const runningLatest = latestWindowPoint(runningPoints);
   const stoppedLatest = latestWindowPoint(stoppedPoints);
   const confirmedNoRunning = runningLatest?.value === 0
@@ -611,7 +674,7 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
   const rangedOrFresh = (rangeValue: number | null, fresh: number | null) => (
     rangeValue != null ? rangeValue : fresh
   );
-  const cpuRows = names.map((name) => {
+  const cpuRows = resourceNames.map((name) => {
     const reading = readGauge(input.cpuValue, input.cpuTime, name);
     const value = rangedOrFresh(latestWindowValue(pointsOf(cpuSeries, name)), freshValue(reading));
     return {
@@ -629,15 +692,10 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     ? { phase: 'error' as const, name: '', figure: '', sub: '', points: [], emptyText: '' }
     : focusOf(cpuSeries, () => {
       if (!bestCpu || bestCpu.primary == null) return null;
-      const points = pointsOf(cpuSeries, bestCpu.name);
-      const peak = peakPoint(points);
-      const sub = peak && typeof peak.value === 'number'
-        ? `这段时间最高 ${percentText(peak.value)} · ${clock(peak.time)}`
-        : '';
-      return { name: bestCpu.name, figure: percentText(bestCpu.primary), sub };
+      return { name: bestCpu.name, figure: percentText(bestCpu.primary), sub: '' };
     });
 
-  const memRows = names.map((name) => {
+  const memRows = resourceNames.map((name) => {
     const reading = readGauge(input.memPercentValue, input.memPercentTime, name);
     const bytes = readGauge(input.memBytesValue, input.memBytesTime, name);
     const value = rangedOrFresh(latestWindowValue(pointsOf(memSeries, name)), freshValue(reading));
@@ -741,7 +799,7 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     rangedOrFresh(latestWindowValue(pointsOf(series, name)), instantNumber(probe, name))
   );
 
-  const netRank = bySum(names.map((name) => {
+  const netRank = bySum(resourceNames.map((name) => {
     const left = rangedRate(netRxSeries, input.netRxValue, name);
     const right = rangedRate(netTxSeries, input.netTxValue, name);
     const stale = left == null && right == null;
@@ -756,7 +814,7 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
         ?? null
     };
   }));
-  const diskRank = bySum(names.map((name) => {
+  const diskRank = bySum(resourceNames.map((name) => {
     const left = rangedRate(diskReadSeries, input.diskReadValue, name);
     const right = rangedRate(diskWriteSeries, input.diskWriteValue, name);
     const stale = left == null && right == null;
@@ -779,7 +837,7 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     stale: row.stale,
     sourceSec: row.sourceSec
   })));
-  const memBytesRank = byPrimary(names.map((name) => {
+  const memBytesRank = byPrimary(resourceNames.map((name) => {
     const reading = readGauge(input.memBytesValue, input.memBytesTime, name);
     const value = rangedGauge(memBytesSeries, name, freshValue(reading));
     const point = latestWindowPoint(pointsOf(memBytesSeries, name));
@@ -807,8 +865,10 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
       ?? latestWindowPoint(pointsOf(memBytesSeries, name))
       ?? latestWindowPoint(pointsOf(restartSeries, name));
     const gauge = [cpu, memPercent, memBytes, restarts].find((item) => item.kind !== 'missing');
+    const reported = latestContainerStatus(statusSeries, name);
     return {
       name,
+      status: reported ?? 'running',
       cpu: cpuValue,
       memPercent: memPercentValue,
       memBytes: memBytesValue,
@@ -820,12 +880,7 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
       stale: cpuValue == null,
       sourceSec: source?.time ?? (gauge ? gauge.sourceSec : null)
     } satisfies InventoryRow;
-  }).sort((left, right) => {
-    if (left.stale !== right.stale) return left.stale ? 1 : -1;
-    const delta = (right.cpu ?? Number.NEGATIVE_INFINITY) - (left.cpu ?? Number.NEGATIVE_INFINITY);
-    if (delta !== 0) return delta;
-    return left.name.localeCompare(right.name, 'zh');
-  });
+  }).sort(compareInventoryRows);
 
   const resourceErrors = [
     input.cpuValue,

@@ -12,7 +12,8 @@ export const DOCKER_COPY = {
   tabContainers: [textId('dockerCategoryTabContainers'), '容器清单'],
   viewCpuMemory: [textId('dockerCategoryViewCpuMemory'), '查看 CPU 与内存'],
   alertDrawerTitle: [textId('dockerCategoryAlertDrawerTitle'), '告警'],
-  alertEmptyHint: [textId('dockerCategoryAlertEmptyHint'), '该实例在所选时间范围内没有告警']
+  alertEmptyHint: [textId('dockerCategoryAlertEmptyHint'), '该实例在所选时间范围内没有告警'],
+  unreportedStopped: [textId('dockerUnreportedStopped'), '另有 {count} 个已停止容器未上报明细']
 } as const;
 
 export type DockerCopyKey = keyof typeof DOCKER_COPY;
@@ -29,7 +30,7 @@ export const DOCKER_HINTS = {
   stopped: [line('已停止的容器', '这台主机上没有在运行、也没有暂停的容器数量，包括已退出、已创建但未启动的容器。')],
   total: [line('容器总数', '这台主机上全部容器的数量，运行、暂停、停止的都算在内。')],
   alerts: [line('告警数量', '按顶栏所选时间范围统计，已恢复和未恢复的告警都算在内。')],
-  cpuFocus: [line('CPU 最高的容器', '当前 CPU 占用最高的运行中容器，以及它这段时间里的最高值。')],
+  cpuFocus: [line('CPU 最高的容器', '当前 CPU 占用最高的运行中容器。')],
   memFocus: [line('内存使用率最高的容器', '当前内存使用率最高的运行中容器，以及它实际占用的内存。')],
   counts: [
     line('运行与停止容器数', '运行中、已停止容器数量的走势。'),
@@ -47,6 +48,6 @@ export const DOCKER_HINTS = {
   memBytes: [line('内存使用量排行', '各容器当前实际占用的内存，从大到小。')],
   netRank: [line('网络收发排行', '各容器当前每秒接收、发送的网络数据量，按两者之和从大到小。')],
   diskRank: [line('磁盘读写排行', '各容器当前每秒从磁盘读取、写入的数据量，按两者之和从大到小。')],
-  inventory: [line('容器清单', '这台主机上运行中容器的当前读数。容器停止后不再上报资源数据，只在底部给出数量。')],
+  inventory: [line('容器清单', '这台主机上的容器，包含已停止和暂停的。没有资源读数的格子留空。采集器尚未上报明细时，底部说明还有多少已停止容器。')],
   restart: [line('重启次数', '该容器自创建以来累计重启的次数。')]
 } as const;

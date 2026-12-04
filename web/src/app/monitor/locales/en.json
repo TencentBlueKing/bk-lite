@@ -4138,6 +4138,7 @@
         "dockerCategoryViewCpuMemory": "View CPU & Memory",
         "dockerCategoryAlertDrawerTitle": "Alerts",
         "dockerCategoryAlertEmptyHint": "No alerts for this instance in the selected time range",
+        "dockerUnreportedStopped": "{count} more stopped containers have no reported detail",
         "mysqlCategoryViewHost": "View",
         "mysqlCategoryCpu": "CPU",
         "mysqlCategoryMemory": "Memory",

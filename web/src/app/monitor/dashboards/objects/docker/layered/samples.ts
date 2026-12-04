@@ -15,6 +15,12 @@ export interface NamedSeries {
   points: NamedPoint[];
 }
 
+export interface StatusSeries {
+  name: string;
+  status: string;
+  points: NamedPoint[];
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> => (
   typeof value === 'object' && value !== null && !Array.isArray(value)
 );
@@ -89,6 +95,32 @@ export const readInstantSamples = (payload: unknown): InstantSample[] => {
     });
   });
   return samples;
+};
+
+/** 同一容器的不同 container_status 各自成序列，后面按最后一个实点决定当前状态。 */
+export const readStatusSeries = (payload: unknown): StatusSeries[] => {
+  const grouped = new Map<string, { name: string; status: string; points: Map<number, number | null> }>();
+  resultRows(payload).forEach((row) => {
+    if (!isRecord(row)) return;
+    const labels = labelMap(row.metric);
+    const name = labels.container_name?.trim();
+    const status = labels.container_status?.trim();
+    if (!name || !status) return;
+    const key = `${name}\u0000${status}`;
+    const bucket = grouped.get(key) ?? { name, status, points: new Map<number, number | null>() };
+    const values = Array.isArray(row.values) ? row.values : (row.value != null ? [row.value] : []);
+    values.forEach((item) => {
+      const parsed = rangePoint(item);
+      if (!parsed) return;
+      bucket.points.set(parsed.time, preferPoint(bucket.points.get(parsed.time), parsed.value));
+    });
+    grouped.set(key, bucket);
+  });
+  return Array.from(grouped.values(), (bucket) => ({
+    name: bucket.name,
+    status: bucket.status,
+    points: Array.from(bucket.points, ([time, value]) => ({ time, value })).sort((left, right) => left.time - right.time)
+  }));
 };
 
 export const readNamedSeries = (payload: unknown, label: string): NamedSeries[] => {

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -28,7 +28,7 @@ import {
 } from '../layered/docker-alert';
 import { DOCKER_PRO_QUERY } from '../layered/queries';
 import { buildSearchParams } from '../../../shared/utils';
-import { connectWithinQueryStep, readNamedSeries, readPoints } from '../layered/samples';
+import { connectWithinQueryStep, readNamedSeries, readPoints, readStatusSeries } from '../layered/samples';
 import {
   buildDockerProView,
   bytesText,
@@ -39,6 +39,7 @@ import {
   emptyPoints,
   emptyProbe,
   emptySeries,
+  emptyStatus,
   lastFinite,
   plottedCpuNames,
   readingClock,
@@ -80,14 +81,19 @@ vi.mock('../../../shared/widgets/useECharts', () => ({
 
 vi.mock('@/utils/i18n', () => ({
   useTranslation: () => ({
-    t: (id: string, fallback?: string) => {
+    t: (id: string, fallback?: string, values?: Record<string, string | number>) => {
+      let message = fallback ?? id;
       if (id === 'monitor.dashboards.text.hostIdentityName') {
-        return i18n.locale === 'en' ? 'Hostname: ' : '主机名：';
+        message = i18n.locale === 'en' ? 'Hostname: ' : '主机名：';
+      } else if (id === 'monitor.dashboards.text.hostIdentityIp') {
+        message = i18n.locale === 'en' ? 'IP: ' : 'IP：';
+      } else if (i18n.locale === 'en' && id === 'monitor.dashboards.text.dockerUnreportedStopped') {
+        message = '{count} more stopped containers have no reported detail';
       }
-      if (id === 'monitor.dashboards.text.hostIdentityIp') {
-        return i18n.locale === 'en' ? 'IP: ' : 'IP：';
-      }
-      return fallback ?? id;
+      if (!values) return message;
+      return message.replace(/\{(\w+)\}/g, (match, key: string) => (
+        values[key] == null ? match : String(values[key])
+      ));
     }
   })
 }));
@@ -217,6 +223,7 @@ const input = (patch: Partial<DockerProInput> = {}): DockerProInput => ({
   diskWriteValue: namedProbe('minio', 0),
   diskReadSeries: emptySeries(),
   diskWriteSeries: emptySeries(),
+  statusSeries: emptyStatus(),
   ...patch
 });
 
@@ -692,7 +699,8 @@ describe('docker pro dashboard gates', () => {
     expect(sameDay.running.sub).toBe('');
     expect(sameDay.stopped.sub).toBe('');
     expect(sameDay.total.sub).toBe('');
-    expect(sameDay.focusCpu.sub).toBe('这段时间最高 100.6% · 07:12');
+    expect(sameDay.focusCpu.sub).toBe('');
+    expect(sameDay.focusCpu.name).toBe('api');
     const previousDay = viewOf({
       clockNowSec: today,
       formatClock: formatUtc,
@@ -714,7 +722,8 @@ describe('docker pro dashboard gates', () => {
       }
     });
     expect(previousDay.running.sub).toBe('');
-    expect(previousDay.focusCpu.sub).toBe('这段时间最高 100.6% · 12-02 17:50');
+    expect(previousDay.focusCpu.sub).toBe('');
+    expect(previousDay.focusCpu.name).toBe('api');
   });
 
   it('puts units in table headers and exports CSV without unit suffixes in cells', () => {
@@ -732,7 +741,8 @@ describe('docker pro dashboard gates', () => {
           diskWrite: 0,
           restarts: 3,
           stale: false,
-          sourceSec: now
+          sourceSec: now,
+          status: 'running'
         }, {
           name: 'pause',
           cpu: 0,
@@ -744,32 +754,33 @@ describe('docker pro dashboard gates', () => {
           diskWrite: 0,
           restarts: 0,
           stale: false,
-          sourceSec: now
+          sourceSec: now,
+          status: 'running'
         }]}
       />
     );
     const text = view.container.textContent ?? '';
     expect(text).toContain('导出 CSV');
     expect(text).toContain('CPU (%)');
+    expect(text).toContain('状态');
     expect(text).toContain('网络收');
     expect(view.container.querySelector('[data-docker-table-search]')).not.toBeNull();
     const cell = view.container.querySelector('td');
     expect(cell?.textContent ?? '').not.toMatch(/次\/秒|毫秒/);
-    expect(text).toContain('另有 2 个已停止的容器');
+    expect(text).toContain('另有 2 个已停止容器未上报明细');
     expect(text).toContain('16.0');
     expect(text).toContain('0.0');
     expect(text).toContain('3');
     expect(text).not.toMatch(/3\s*次/);
-    const note = view.container.querySelector('[data-summary-span="all"]');
-    expect(note?.textContent).toContain('另有 2 个已停止的容器');
-    expect(note?.closest('td')?.getAttribute('colspan')).toBe('9');
+    const note = view.container.querySelector('[data-docker-unreported-stopped]');
+    expect(note?.textContent).toBe('另有 2 个已停止容器未上报明细');
     expect(text).toContain('内存使用量 (MiB)');
     expect(text).toContain('网络收 (KiB/s)');
     fireEvent.change(view.container.querySelector('input') as HTMLInputElement, {
       target: { value: 'zzz-no-match' }
     });
     expect(view.container.textContent).toContain('没有匹配的容器');
-    expect(view.container.textContent).not.toContain('另有 2 个已停止的容器');
+    expect(view.container.textContent).not.toContain('另有 2 个已停止容器未上报明细');
     expect(view.container.textContent).toContain('内存使用量 (MiB)');
     expect(view.container.textContent).toContain('网络收 (KiB/s)');
   });
@@ -1582,6 +1593,175 @@ describe('docker pro dashboard gates', () => {
     expect(first.end).toBe(pinned.timeRange[1]);
     expect(second.start).toBe(first.start);
     expect(second.end).toBe(first.end);
+  });
+
+  it('lists non-running containers with status, and leaves the CPU focus caption empty', async () => {
+    expect(DOCKER_PRO_QUERY.statusSeries).toContain('container_name');
+    expect(DOCKER_PRO_QUERY.statusSeries).toContain('container_status');
+    expect(DOCKER_PRO_QUERY.statusSeries).toContain('docker_container_status_container_id');
+    const status = readStatusSeries({
+      data: {
+        result: [
+          {
+            metric: { container_name: 'old', container_status: 'running' },
+            values: [[100, '0'], [200, '0']]
+          },
+          {
+            metric: { container_name: 'old', container_status: 'exited' },
+            values: [[300, '0']]
+          },
+          {
+            metric: { container_name: 'paused-box', container_status: 'paused' },
+            values: [[300, '1']]
+          },
+          {
+            metric: { container_name: 'loop', container_status: 'restarting' },
+            values: [[300, '1']]
+          }
+        ]
+      }
+    });
+    expect(status.find((item) => item.name === 'old' && item.status === 'exited')?.points).toHaveLength(1);
+    const quiet = {
+      cpuValue: emptyProbe(),
+      cpuTime: emptyProbe(),
+      memPercentValue: emptyProbe(),
+      memPercentTime: emptyProbe(),
+      memBytesValue: emptyProbe(),
+      memBytesTime: emptyProbe(),
+      restartValue: emptyProbe(),
+      restartTime: emptyProbe(),
+      netRxValue: emptyProbe(),
+      netTxValue: emptyProbe(),
+      diskReadValue: emptyProbe(),
+      diskWriteValue: emptyProbe(),
+      stoppedValue: emptyProbe(),
+      stoppedTime: emptyProbe()
+    };
+    const view = viewOf({
+      ...quiet,
+      stoppedChart: { kind: 'ok', points: [{ time: now, value: 5 }] },
+      cpuChart: {
+        kind: 'ok',
+        series: [
+          { name: 'api', points: [{ time: now, value: 20 }] },
+          { name: 'ghost', points: [{ time: now, value: 5 }] },
+          { name: 'low', points: [{ time: now, value: 1 }] }
+        ]
+      },
+      memPercentChart: {
+        kind: 'ok',
+        series: [{ name: 'api', points: [{ time: now, value: 40 }] }]
+      },
+      memBytesValue: namedProbe('api', 1024 * 1024),
+      memBytesTime: { kind: 'ok', samples: [{ labels: { container_name: 'api' }, evalSec: now, sample: now }] },
+      memBytesChart: {
+        kind: 'ok',
+        series: [{ name: 'api', points: [{ time: now, value: 1024 * 1024 }] }]
+      },
+      statusSeries: { kind: 'ok', series: status }
+    });
+    expect(view.focusCpu.sub).toBe('');
+    expect(view.focusCpu.name).toBe('api');
+    expect(view.focusMem.sub).toContain('已用');
+    expect(view.inventory.map((row) => row.name)).toEqual(['api', 'ghost', 'low', 'loop', 'old', 'paused-box']);
+    expect(view.inventory.find((row) => row.name === 'ghost')?.status).toBe('running');
+    expect(view.inventory.find((row) => row.name === 'old')).toMatchObject({
+      status: 'exited',
+      cpu: null,
+      memPercent: null,
+      memBytes: null,
+      netRx: null,
+      netTx: null,
+      diskRead: null,
+      diskWrite: null,
+      restarts: null
+    });
+    expect(view.cpuCandidates.map((row) => row.name)).not.toContain('old');
+    expect(view.memPercentRank.map((row) => row.name)).not.toContain('old');
+    expect(view.netRank.map((row) => row.name)).not.toContain('paused-box');
+    expect(view.diskRank.map((row) => row.name)).not.toContain('loop');
+    const overview = render(
+      <OverviewPane
+        phase="ready"
+        view={view}
+        alertPhase="ready"
+        alertCount={0}
+        alertEvents={[]}
+        onOpenAlerts={() => undefined}
+        onOpenCpuMemory={() => undefined}
+        onRetry={() => undefined}
+        onRetryAlerts={() => undefined}
+      />
+    );
+    expect(overview.container.textContent).not.toContain('这段时间最高');
+    expect(overview.container.querySelector('[data-docker-focus-name]')?.textContent).toBe('api');
+    expect(overview.container.textContent).toContain('已用');
+    expect(overview.container.querySelector('[data-docker-jump="查看 CPU 与内存"]')).not.toBeNull();
+    overview.unmount();
+
+    const list = render(<DockerInventory rows={view.inventory} stoppedCount={view.stoppedCount} />);
+    const rowNames = () => [...list.container.querySelectorAll('tbody tr')]
+      .filter((row) => row.querySelector('[data-docker-status]'))
+      .map((row) => row.querySelector('td')?.textContent);
+    expect(rowNames()).toEqual(['api', 'ghost', 'low', 'loop', 'old', 'paused-box']);
+    const oldRow = [...list.container.querySelectorAll('tbody tr')].find((row) => row.textContent?.includes('old'));
+    expect(oldRow?.querySelector('[data-docker-status]')?.getAttribute('data-docker-status')).toBe('exited');
+    expect(oldRow?.textContent).toContain('已停止');
+    expect(oldRow?.textContent).toContain('—');
+    expect(oldRow?.textContent).not.toContain('0.0');
+    expect(list.container.textContent).toContain('已暂停');
+    expect(list.container.textContent).toContain('重启中');
+    expect(list.container.querySelector('[data-docker-unreported-stopped]')?.textContent).toBe('另有 2 个已停止容器未上报明细');
+
+    const cpuHeader = [...list.container.querySelectorAll('th')].find((cell) => cell.textContent?.includes('CPU'));
+    const sortCpu = () => fireEvent.click(cpuHeader?.querySelector('.ant-table-column-sorters') as Element);
+    sortCpu();
+    if (cpuHeader?.getAttribute('aria-sort') !== 'ascending') sortCpu();
+    expect(cpuHeader?.getAttribute('aria-sort')).toBe('ascending');
+    expect(rowNames()).toEqual(['low', 'ghost', 'api', 'loop', 'old', 'paused-box']);
+
+    const blobs: Blob[] = [];
+    if (typeof URL.createObjectURL !== 'function') {
+      Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: () => 'blob:csv' });
+    }
+    if (typeof URL.revokeObjectURL !== 'function') {
+      Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: () => undefined });
+    }
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+      blobs.push(blob as Blob);
+      return 'blob:docker-csv';
+    });
+    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    fireEvent.click(list.getByText('导出 CSV'));
+    const csv = await blobs[0].text();
+    expect(csv.split('\n')[0]).toContain('状态');
+    expect(csv).toContain('已停止');
+    expect(csv).toContain('运行中');
+    createUrl.mockRestore();
+    revokeUrl.mockRestore();
+    click.mockRestore();
+
+    const statusHeader = [...list.container.querySelectorAll('th')].find((cell) => cell.textContent?.includes('状态'));
+    fireEvent.click(statusHeader?.querySelector('.ant-table-filter-trigger') as Element);
+    fireEvent.click(screen.getByRole('menuitem', { name: '运行中' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '已暂停' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '重启中' }));
+    fireEvent.click(screen.getByRole('button', { name: /确\s*定|OK/ }));
+    expect(rowNames()).toEqual(['old']);
+
+    list.unmount();
+    const covered = render(<DockerInventory rows={view.inventory} stoppedCount={3} />);
+    expect(covered.container.querySelector('[data-docker-unreported-stopped]')).toBeNull();
+    covered.unmount();
+
+    i18n.locale = 'en';
+    const english = render(<DockerInventory rows={view.inventory} stoppedCount={5} />);
+    expect(english.container.querySelector('[data-docker-unreported-stopped]')?.textContent)
+      .toBe('2 more stopped containers have no reported detail');
+    english.unmount();
+    i18n.locale = 'zh';
   });
 });
 

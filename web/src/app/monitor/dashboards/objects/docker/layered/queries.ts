@@ -39,7 +39,8 @@ export const DOCKER_PRO_QUERY = {
   diskReadValue: 'sum by (container_name) (rate(docker_container_blkio_io_service_bytes_recursive_read{__$labels__}[__$rate_window__]))',
   diskWriteValue: 'sum by (container_name) (rate(docker_container_blkio_io_service_bytes_recursive_write{__$labels__}[__$rate_window__]))',
   diskReadSeries: 'sum by (container_name) (rate(docker_container_blkio_io_service_bytes_recursive_read{__$labels__}[__$rate_window__]))',
-  diskWriteSeries: 'sum by (container_name) (rate(docker_container_blkio_io_service_bytes_recursive_write{__$labels__}[__$rate_window__]))'
+  diskWriteSeries: 'sum by (container_name) (rate(docker_container_blkio_io_service_bytes_recursive_write{__$labels__}[__$rate_window__]))',
+  statusSeries: 'max by (container_name, container_status) (docker_container_status_container_id{__$labels__})'
 } as const;
 
 export type DockerProQueryKey = keyof typeof DOCKER_PRO_QUERY;
