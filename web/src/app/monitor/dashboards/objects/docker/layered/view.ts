@@ -86,6 +86,15 @@ export interface DockerProView {
   cpuSeries: NamedSeries[];
   cpuPhase: CardPhase;
   cpuCandidates: RankRow[];
+  memPercentSeries: NamedSeries[];
+  memPercentPhase: CardPhase;
+  memBytesSeries: NamedSeries[];
+  memBytesPhase: CardPhase;
+  /** 每个容器一条收发合计线，避免收、发各画一条拧在一起。 */
+  netTotalSeries: NamedSeries[];
+  netTotalPhase: CardPhase;
+  diskTotalSeries: NamedSeries[];
+  diskTotalPhase: CardPhase;
   memPercentRank: RankRow[];
   memBytesRank: RankRow[];
   netRank: RankRow[];
@@ -330,22 +339,48 @@ export const plottedCpuNames = (
   return ranked.map((item) => item.name).filter((name) => selected.has(name) && known.has(name));
 };
 
-export const cpuUsesSideReadout = (count: number) => count > 3;
+/** 同一容器的两条速率按时间对齐后相加。缺的一侧不补 0，两侧都空则保持缺口。 */
+export const combineContainerRates = (
+  left: readonly NamedSeries[],
+  right: readonly NamedSeries[]
+): NamedSeries[] => {
+  const paired = new Map<string, { left?: NamedSeries; right?: NamedSeries }>();
+  left.forEach((item) => {
+    paired.set(item.name, { ...(paired.get(item.name) ?? {}), left: item });
+  });
+  right.forEach((item) => {
+    paired.set(item.name, { ...(paired.get(item.name) ?? {}), right: item });
+  });
+  return [...paired.entries()].map(([name, pair]) => {
+    const at = new Map<number, { left?: number | null; right?: number | null }>();
+    pair.left?.points.forEach((point) => {
+      at.set(point.time, { ...(at.get(point.time) ?? {}), left: point.value });
+    });
+    pair.right?.points.forEach((point) => {
+      at.set(point.time, { ...(at.get(point.time) ?? {}), right: point.value });
+    });
+    const points = [...at.entries()]
+      .sort((one, other) => one[0] - other[0])
+      .map(([time, sides]) => {
+        const leftValue = typeof sides.left === 'number' && Number.isFinite(sides.left) ? sides.left : null;
+        const rightValue = typeof sides.right === 'number' && Number.isFinite(sides.right) ? sides.right : null;
+        if (leftValue == null && rightValue == null) return { time, value: null };
+        return { time, value: (leftValue ?? 0) + (rightValue ?? 0) };
+      });
+    return { name, points };
+  });
+};
 
 const countCard = (
   value: Probe,
   time: Probe,
-  reading: GaugeReading,
-  clock: (sec: number) => string
+  reading: GaugeReading
 ): CountCard => {
   if (value.kind === 'error' || time.kind === 'error') return { phase: 'error', text: '', sub: '' };
   if (reading.kind === 'fresh') {
-    return { phase: 'ready', text: integerText(reading.value), sub: `最近读数 ${clock(reading.sourceSec)}` };
+    return { phase: 'ready', text: integerText(reading.value), sub: '' };
   }
-  if (reading.kind === 'stale') {
-    return { phase: 'empty', text: '暂无数据', sub: `最近读数 ${clock(reading.sourceSec)}` };
-  }
-  return { phase: 'empty', text: DOCKER_EMPTY, sub: '暂无数据' };
+  return { phase: 'empty', text: DOCKER_EMPTY, sub: '' };
 };
 
 const freshValue = (reading: GaugeReading): number | null => (
@@ -469,6 +504,8 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
   const netTxSeries = namedSeries(input.netTxSeries);
   const diskReadSeries = namedSeries(input.diskReadSeries);
   const diskWriteSeries = namedSeries(input.diskWriteSeries);
+  const netTotalSeries = combineContainerRates(netRxSeries, netTxSeries);
+  const diskTotalSeries = combineContainerRates(diskReadSeries, diskWriteSeries);
   [memBytesSeries, restartSeries, netRxSeries, netTxSeries, diskReadSeries, diskWriteSeries]
     .forEach((series) => {
       series.forEach((item) => {
@@ -589,13 +626,13 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
       return {
         phase: 'ready',
         text: integerText(latest.value),
-        sub: `最近读数 ${clock(latest.time)}`
+        sub: ''
       };
     }
     if (chart.kind === 'error' && (valueProbe.kind === 'error' || timeProbe.kind === 'error')) {
       return { phase: 'error', text: '', sub: '' };
     }
-    return countCard(valueProbe, timeProbe, reading, clock);
+    return countCard(valueProbe, timeProbe, reading);
   };
   const runningCard = countFromRange(
     input.runningChart,
@@ -615,9 +652,9 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     ? {
       phase: 'ready',
       text: integerText(totalFromRange),
-      sub: `最近读数 ${clock(Math.max(runningLatest.time, stoppedLatest.time))}`
+      sub: ''
     }
-    : countCard(input.totalValue, input.totalTime, totalReading, clock);
+    : countCard(input.totalValue, input.totalTime, totalReading);
   const hasNumber = (points: readonly NamedPoint[]) => points.some((point) => typeof point.value === 'number');
   const countPhase: CardPhase = hasNumber(runningPoints) || hasNumber(stoppedPoints)
     ? 'ready'
@@ -754,6 +791,18 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     cpuSeries,
     cpuPhase: input.cpuChart.kind === 'error' ? 'error' : (cpuSeries.length ? 'ready' : 'empty'),
     cpuCandidates: cpuRankRows(cpuSeries),
+    memPercentSeries: memSeries,
+    memPercentPhase: input.memPercentChart.kind === 'error' ? 'error' : (memSeries.length ? 'ready' : 'empty'),
+    memBytesSeries,
+    memBytesPhase: input.memBytesChart.kind === 'error' ? 'error' : (memBytesSeries.length ? 'ready' : 'empty'),
+    netTotalSeries,
+    netTotalPhase: input.netRxSeries.kind === 'error' && input.netTxSeries.kind === 'error'
+      ? 'error'
+      : (netTotalSeries.length ? 'ready' : 'empty'),
+    diskTotalSeries,
+    diskTotalPhase: input.diskReadSeries.kind === 'error' && input.diskWriteSeries.kind === 'error'
+      ? 'error'
+      : (diskTotalSeries.length ? 'ready' : 'empty'),
     memPercentRank,
     memBytesRank,
     netRank,

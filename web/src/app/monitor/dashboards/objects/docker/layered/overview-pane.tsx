@@ -1,10 +1,11 @@
 'use client';
 
+import { useDashboardText } from '../../../shared/utils/content-i18n';
 import EventsRail, { type HostAlertRailEvent } from '../../host/layered/events-rail';
 import { proChromeClass } from '../../host/layered/focus-card';
 import { ProSection } from '../../host/layered/section-title';
-import { DOCKER_HINTS } from './copy';
-import { DockerChartCard, DockerFocusCard, DockerKpiTile, DockerPie } from './docker-card';
+import { DOCKER_HINTS, dockerText } from './copy';
+import { DockerChartCard, DockerFocusCard, DockerKpiTile } from './docker-card';
 import type { DockerSeriesItem } from './docker-card';
 import { integerText, percentText, rateText, type DockerProView } from './view';
 
@@ -27,7 +28,7 @@ export default function DockerOverviewPane({
   alertCount,
   alertEvents,
   onOpenAlerts,
-  onOpenContainers,
+  onOpenCpuMemory,
   onRetry,
   onRetryAlerts
 }: {
@@ -37,10 +38,12 @@ export default function DockerOverviewPane({
   alertCount: number | null;
   alertEvents: HostAlertRailEvent[];
   onOpenAlerts: () => void;
-  onOpenContainers: () => void;
+  onOpenCpuMemory: () => void;
   onRetry: () => void;
   onRetryAlerts: () => void;
 }) {
+  const { t } = useDashboardText();
+  const openLabel = dockerText(t, 'viewCpuMemory');
   const loading = phase !== 'ready' || !view;
   const alertFigure = alertPhase === 'error' ? '' : alertCount == null ? '--' : String(alertCount);
   const counts = !loading && view.countPhase === 'ready'
@@ -64,7 +67,6 @@ export default function DockerOverviewPane({
               label="运行中的容器"
               hint={DOCKER_HINTS.running}
               figure={loading ? '' : view.running.text}
-              sub={loading ? undefined : view.running.sub}
               phase={loading ? 'loading' : view.running.phase}
               onRetry={onRetry}
             />
@@ -74,7 +76,6 @@ export default function DockerOverviewPane({
               label="已停止的容器"
               hint={DOCKER_HINTS.stopped}
               figure={loading ? '' : view.stopped.text}
-              sub={loading ? undefined : view.stopped.sub}
               phase={loading ? 'loading' : view.stopped.phase}
               onRetry={onRetry}
             />
@@ -84,7 +85,6 @@ export default function DockerOverviewPane({
               label="容器总数"
               hint={DOCKER_HINTS.total}
               figure={loading ? '' : view.total.text}
-              sub={loading ? undefined : view.total.sub}
               phase={loading ? 'loading' : view.total.phase}
               onRetry={onRetry}
             />
@@ -121,8 +121,9 @@ export default function DockerOverviewPane({
       </ProSection>
       <ProSection title="重点关注">
         <div className={proChromeClass.shortcutGrid} data-docker-focus-row="">
-          <DockerFocusCard
+            <DockerFocusCard
               label="CPU 最高的容器"
+              containerName={loading ? '' : view.focusCpu.name}
               hint={DOCKER_HINTS.cpuFocus}
               figure={loading ? '' : view.focusCpu.figure}
               sub={loading ? '' : view.focusCpu.sub}
@@ -132,10 +133,12 @@ export default function DockerOverviewPane({
               emptyText={loading ? '暂无数据' : view.focusCpu.emptyText}
               formatReading={percentText}
               onRetry={onRetry}
-              onOpen={onOpenContainers}
+              onOpen={onOpenCpuMemory}
+              openLabel={openLabel}
             />
           <DockerFocusCard
               label="内存使用率最高的容器"
+              containerName={loading ? '' : view.focusMem.name}
               hint={DOCKER_HINTS.memFocus}
               figure={loading ? '' : view.focusMem.figure}
               sub={loading ? '' : view.focusMem.sub}
@@ -145,23 +148,14 @@ export default function DockerOverviewPane({
               emptyText={loading ? '暂无数据' : view.focusMem.emptyText}
               formatReading={percentText}
               onRetry={onRetry}
-              onOpen={onOpenContainers}
+              onOpen={onOpenCpuMemory}
+              openLabel={openLabel}
             />
         </div>
       </ProSection>
       <ProSection title="趋势">
-        <div className="grid grid-cols-1 gap-3 min-[1280px]:grid-cols-4">
-          <div className="min-[1280px]:col-span-1" data-docker-width="1/4">
-            <DockerPie
-              phase={loading ? 'loading' : view.composition.phase}
-              running={view?.composition.running ?? null}
-              stopped={view?.composition.stopped ?? null}
-              allRunning={view?.composition.allRunning ?? false}
-              hint={DOCKER_HINTS.composition}
-              onRetry={onRetry}
-            />
-          </div>
-          <div className="min-[1280px]:col-span-3" data-docker-width="3/4">
+        <div className="grid grid-cols-1 gap-3 min-[1280px]:grid-cols-2">
+          <div data-docker-width="1/2">
             <DockerChartCard
               title="运行与停止容器数"
               hint={DOCKER_HINTS.counts}
@@ -176,14 +170,14 @@ export default function DockerOverviewPane({
               unfoldLegend
             />
           </div>
-          <div className="min-[1280px]:col-span-4" data-docker-width="1/1">
+          <div data-docker-width="1/2">
             <DockerChartCard
               title="网络收发 · 全部容器"
               hint={DOCKER_HINTS.traffic}
               items={traffic}
               formatReading={rateText}
               phase={loading ? 'loading' : view.netPhase}
-              emptyText={loading ? '暂无数据' : '暂无数据'}
+              emptyText="暂无数据"
               onRetry={onRetry}
               baselineEvenAxis
               unfoldLegend

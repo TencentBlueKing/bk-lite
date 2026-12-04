@@ -7,7 +7,10 @@ const textId = (suffix: string) => `monitor.dashboards.text.${suffix}`;
 
 export const DOCKER_COPY = {
   tabOverview: [textId('dockerCategoryTabOverview'), '概览'],
-  tabContainers: [textId('dockerCategoryTabContainers'), '容器'],
+  tabCpuMemory: [textId('dockerCategoryTabCpuMemory'), 'CPU 与内存'],
+  tabNetworkDisk: [textId('dockerCategoryTabNetworkDisk'), '网络与磁盘'],
+  tabContainers: [textId('dockerCategoryTabContainers'), '容器清单'],
+  viewCpuMemory: [textId('dockerCategoryViewCpuMemory'), '查看 CPU 与内存'],
   alertDrawerTitle: [textId('dockerCategoryAlertDrawerTitle'), '告警'],
   alertEmptyHint: [textId('dockerCategoryAlertEmptyHint'), '该实例在所选时间范围内没有告警']
 } as const;
@@ -28,19 +31,14 @@ export const DOCKER_HINTS = {
   alerts: [line('告警数量', '按顶栏所选时间范围统计，已恢复和未恢复的告警都算在内。')],
   cpuFocus: [line('CPU 最高的容器', '当前 CPU 占用最高的运行中容器，以及它这段时间里的最高值。')],
   memFocus: [line('内存使用率最高的容器', '当前内存使用率最高的运行中容器，以及它实际占用的内存。')],
-  composition: [
-    line('容器构成', '运行中和已停止的容器各占多少。'),
-    line('停止占比', '已停止的容器 ÷ 容器总数 × 100%。'),
-    line('停止偏多', '停止的容器多，常见于跑完即退出的任务或被替换下来的旧版本。')
-  ],
   counts: [
     line('运行与停止容器数', '运行中、已停止容器数量的走势。'),
     line('运行数下降', '运行数突然减少，说明有容器退出了。')
   ],
   traffic: [line('网络收发', '所有运行中容器每秒接收、发送的网络数据量相加。')],
   cpu: [
-    line('容器 CPU 占用率', '各容器占用的 CPU。按单核计，占满多个核时可以超过 100%。'),
-    line('图上的线', '默认画当前时间窗里最新读数最高的 5 个容器，和右侧排行的前 5 名一致。')
+    line('容器 CPU 占用率趋势', '各容器占用的 CPU。按单核计，占满多个核时可以超过 100%。'),
+    line('图上的线', '默认画当前时间窗里最新读数最高的 5 个容器。右侧排行列出全部容器。')
   ],
   memPercent: [
     line('内存使用率排行', '各容器已用内存占它可用上限的比例，从高到低。'),

@@ -18,6 +18,8 @@ import { DockerInventory } from '../layered/docker-inventory';
 import OverviewPane from '../layered/overview-pane';
 import DockerCategoryLayout from '../layered/category-layout';
 import DockerContainersPane from '../layered/containers-pane';
+import DockerCpuMemoryPane from '../layered/cpu-memory-pane';
+import DockerNetworkDiskPane from '../layered/network-disk-pane';
 import { dockerText } from '../layered/copy';
 import {
   DOCKER_ALERT_DRAWER_COPY,
@@ -29,6 +31,7 @@ import { connectWithinQueryStep, readNamedSeries, readPoints } from '../layered/
 import {
   buildDockerProView,
   bytesText,
+  combineContainerRates,
   cpuRankRows,
   emptyPoints,
   emptyProbe,
@@ -231,13 +234,13 @@ describe('docker pro dashboard gates', () => {
         alertCount={0}
         alertEvents={[]}
         onOpenAlerts={() => undefined}
-        onOpenContainers={() => undefined}
+        onOpenCpuMemory={() => undefined}
         onRetry={() => undefined}
         onRetryAlerts={() => undefined}
       />
     );
     const titles = titlesOf(view.container);
-    expect(titles.length).toBeGreaterThan(4);
+    expect(titles.length).toBeGreaterThan(3);
     titles.forEach((title) => {
       expect(title).not.toMatch(UNIT_IN_TITLE);
       expect(title).not.toMatch(/变化|是否/);
@@ -246,9 +249,14 @@ describe('docker pro dashboard gates', () => {
     expect(focus?.textContent ?? '').not.toMatch(/升\s*[\d.]+%|降\s*[\d.]+%/);
     expect(view.container.textContent).not.toContain('采集状态');
     expect(view.container.textContent).not.toContain('所属主机');
-    expect(view.container.querySelector('[data-docker-jump="查看容器"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-docker-jump="查看 CPU 与内存"]')).not.toBeNull();
     expect(view.container.querySelector('[data-docker-width="1/4"]')).not.toBeNull();
-    expect(view.container.querySelector('[data-docker-pie]')).not.toBeNull();
+    expect(view.container.querySelector('[data-docker-pie]')).toBeNull();
+    expect(view.container.querySelector('[data-docker-chart="运行与停止容器数"]')?.closest('[data-docker-width="1/2"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-docker-chart="网络收发 · 全部容器"]')?.closest('[data-docker-width="1/2"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-docker-focus-name]')?.textContent).toBe('minio');
+    expect(view.container.querySelector('[data-docker-tile="运行中的容器"]')?.textContent).not.toContain('最近读数');
+    expect(view.container.textContent).not.toContain('Last reading');
   });
 
   it('hides a single-line legend and unfolds a fixed two-line legend', () => {
@@ -436,7 +444,7 @@ describe('docker pro dashboard gates', () => {
         alertCount={0}
         alertEvents={[]}
         onOpenAlerts={() => undefined}
-        onOpenContainers={() => undefined}
+        onOpenCpuMemory={() => undefined}
         onRetry={() => undefined}
         onRetryAlerts={() => undefined}
       />
@@ -601,7 +609,7 @@ describe('docker pro dashboard gates', () => {
     expect(showDockerContainersTab('ready', false, false)).toBe(true);
   });
 
-  it('keeps the containers tab when the list is empty and opens it from 查看容器', () => {
+  it('keeps all four tabs and opens CPU 与内存 from the focus card', () => {
     const layoutProps = {
       instanceId: 'docker-a',
       monitorObjectId: 'obj',
@@ -611,37 +619,35 @@ describe('docker pro dashboard gates', () => {
       queryTimeRange: null,
       reloadKey: 0
     };
-    dockerHarness.phase = 'ready';
-    dockerHarness.view = viewOf({
-      cpuCapability: emptyProbe(),
-      memPercentCapability: emptyProbe(),
-      memBytesCapability: emptyProbe(),
-      cpuValue: emptyProbe(),
-      cpuTime: emptyProbe(),
-      memPercentValue: emptyProbe(),
-      memPercentTime: emptyProbe(),
-      cpuChart: emptySeries(),
-      memPercentChart: emptySeries()
-    });
-    expect(dockerHarness.view.containersVisible).toBe(false);
-    const empty = render(<DockerCategoryLayout {...layoutProps} />);
-    expect(empty.container.querySelector('[data-docker-tab="containers"]')).not.toBeNull();
-    fireEvent.click(empty.container.querySelector('[data-docker-tab="containers"]') as Element);
-    expect(empty.container.querySelector('[data-docker-containers]')).not.toBeNull();
-    expect(empty.container.querySelector('[data-docker-chart="容器 CPU 占用率"]')?.textContent).toContain('暂无数据');
-    empty.unmount();
+    dockerHarness.phase = 'loading';
+    dockerHarness.view = null;
+    const loading = render(<DockerCategoryLayout {...layoutProps} />);
+    expect(loading.container.querySelector('[data-docker-tab="overview"]')).not.toBeNull();
+    expect(loading.container.querySelector('[data-docker-tab="cpu-memory"]')).not.toBeNull();
+    expect(loading.container.querySelector('[data-docker-tab="network-disk"]')).not.toBeNull();
+    expect(loading.container.querySelector('[data-docker-tab="containers"]')).not.toBeNull();
+    loading.unmount();
 
+    dockerHarness.phase = 'ready';
     dockerHarness.view = viewOf({
       cpuCapability: emptyProbe(),
       memPercentCapability: emptyProbe(),
       memBytesCapability: emptyProbe()
     });
     const focused = render(<DockerCategoryLayout {...layoutProps} />);
-    expect(focused.container.querySelector('[data-docker-tab="containers"]')).not.toBeNull();
     expect(focused.container.querySelector('[data-docker-overview]')).not.toBeNull();
-    fireEvent.click(focused.container.querySelector('[data-docker-jump="查看容器"]') as Element);
-    expect(focused.container.querySelector('[data-docker-containers]')).not.toBeNull();
+    expect(focused.container.querySelector('[data-docker-focus-name]')?.textContent).toBe('minio');
+    fireEvent.click(focused.container.querySelector('[data-docker-jump="查看 CPU 与内存"]') as Element);
+    expect(focused.container.querySelector('[data-docker-cpu-memory]')).not.toBeNull();
     expect(focused.container.querySelector('[data-docker-overview]')).toBeNull();
+    expect(focused.container.querySelector('[data-docker-chart="容器 CPU 占用率趋势"]')).not.toBeNull();
+    expect(focused.container.querySelector('[data-docker-rank="CPU 占用率排行"]')).not.toBeNull();
+    fireEvent.click(focused.container.querySelector('[data-docker-tab="network-disk"]') as Element);
+    expect(focused.container.querySelector('[data-docker-network-disk]')).not.toBeNull();
+    fireEvent.click(focused.container.querySelector('[data-docker-tab="containers"]') as Element);
+    expect(focused.container.querySelector('[data-docker-containers]')).not.toBeNull();
+    expect(focused.container.querySelector('[data-docker-table="容器清单"]')).not.toBeNull();
+    expect(focused.container.querySelector('[data-docker-rank]')).toBeNull();
     focused.unmount();
   });
 
@@ -680,7 +686,9 @@ describe('docker pro dashboard gates', () => {
         series: [{ name: 'api', points: [{ time: today - 3600, value: 4 }, { time: today, value: 100.6 }] }]
       }
     });
-    expect(sameDay.running.sub).toBe('最近读数 07:12');
+    expect(sameDay.running.sub).toBe('');
+    expect(sameDay.stopped.sub).toBe('');
+    expect(sameDay.total.sub).toBe('');
     expect(sameDay.focusCpu.sub).toBe('这段时间最高 100.6% · 07:12');
     const previousDay = viewOf({
       clockNowSec: today,
@@ -702,7 +710,7 @@ describe('docker pro dashboard gates', () => {
         series: [{ name: 'api', points: [{ time: yesterday - 3600, value: 4 }, { time: yesterday, value: 100.6 }] }]
       }
     });
-    expect(previousDay.running.sub).toBe('最近读数 12-02 17:50');
+    expect(previousDay.running.sub).toBe('');
     expect(previousDay.focusCpu.sub).toBe('这段时间最高 100.6% · 12-02 17:50');
   });
 
@@ -836,17 +844,20 @@ describe('docker pro dashboard gates', () => {
     expect(view.netRank[0]?.primary).toBe(97.1 * 1024);
     expect(view.diskRank[0]?.primary).toBe(4096);
     expect(view.diskRank[0]?.secondary).toBe(8192);
-    const pane = render(<DockerContainersPane phase="ready" view={view} onRetry={() => undefined} />);
-    const text = pane.container.textContent ?? '';
-    expect(pane.container.querySelector('[data-docker-table="容器清单"]')?.textContent).toContain('54.0');
-    expect(pane.container.querySelector('[data-docker-table="容器清单"]')?.textContent).toContain('73.5');
-    expect(pane.container.querySelector('[data-docker-rank="内存使用量排行"]')?.textContent).toContain(bytesText(512 * 1024 * 1024));
-    expect(pane.container.querySelector('[data-docker-rank="内存使用量排行"]')?.textContent).not.toContain('暂无数据');
-    expect(pane.container.querySelector('[data-docker-rank="网络收发排行"]')?.textContent).not.toContain('暂无数据');
-    expect(pane.container.querySelector('[data-docker-rank="磁盘读写排行"]')?.textContent).not.toContain('暂无数据');
-    expect(text).toContain('收');
-    expect(text).toContain('读');
-    pane.unmount();
+    const list = render(<DockerContainersPane phase="ready" view={view} onRetry={() => undefined} />);
+    expect(list.container.querySelector('[data-docker-table="容器清单"]')?.textContent).toContain('54.0');
+    expect(list.container.querySelector('[data-docker-table="容器清单"]')?.textContent).toContain('73.5');
+    list.unmount();
+    const memory = render(<DockerCpuMemoryPane phase="ready" view={view} onRetry={() => undefined} />);
+    expect(memory.container.querySelector('[data-docker-rank="内存使用量排行"]')?.textContent).toContain(bytesText(512 * 1024 * 1024));
+    expect(memory.container.querySelector('[data-docker-rank="内存使用量排行"]')?.textContent).not.toContain('暂无数据');
+    memory.unmount();
+    const network = render(<DockerNetworkDiskPane phase="ready" view={view} onRetry={() => undefined} />);
+    expect(network.container.querySelector('[data-docker-rank="网络收发排行"]')?.textContent).not.toContain('暂无数据');
+    expect(network.container.querySelector('[data-docker-rank="磁盘读写排行"]')?.textContent).not.toContain('暂无数据');
+    expect(network.container.textContent).toContain('收');
+    expect(network.container.textContent).toContain('读');
+    network.unmount();
   });
 
   it('says 暂无数据 on an empty container list and the no-running line only when running is zero', () => {
@@ -894,8 +905,10 @@ describe('docker pro dashboard gates', () => {
     expect(emptyNote?.getAttribute('data-docker-inventory-align')).toBe('center');
     expect(emptyNote?.className).toContain('justify-center');
     expect(emptyPane.container.textContent).not.toContain('这台主机上没有运行中的容器');
-    expect(emptyPane.container.querySelector('[data-docker-rank="内存使用量排行"]')?.textContent).toContain('暂无数据');
     emptyPane.unmount();
+    const emptyMemory = render(<DockerCpuMemoryPane phase="ready" view={blank} onRetry={() => undefined} />);
+    expect(emptyMemory.container.querySelector('[data-docker-rank="内存使用量排行"]')?.textContent).toContain('暂无数据');
+    emptyMemory.unmount();
 
     const idle = viewOf({
       ...quiet,
@@ -1029,7 +1042,9 @@ describe('docker pro dashboard gates', () => {
       stepSeconds: 9
     });
     expect(view.running.text).toBe('--');
-    expect(view.running.sub).toBe('暂无数据');
+    expect(view.running.sub).toBe('');
+    expect(view.stopped.sub).toBe('');
+    expect(view.total.sub).toBe('');
     expect(view.stopped.text).toBe('--');
     expect(view.total.text).toBe('--');
     expect(view.countPhase).toBe('empty');
@@ -1048,7 +1063,7 @@ describe('docker pro dashboard gates', () => {
         alertCount={0}
         alertEvents={[]}
         onOpenAlerts={() => undefined}
-        onOpenContainers={() => undefined}
+        onOpenCpuMemory={() => undefined}
         onRetry={() => undefined}
         onRetryAlerts={() => undefined}
       />
@@ -1200,7 +1215,7 @@ describe('docker pro dashboard gates', () => {
         alertCount={0}
         alertEvents={[]}
         onOpenAlerts={() => undefined}
-        onOpenContainers={() => undefined}
+        onOpenCpuMemory={() => undefined}
         onRetry={() => undefined}
         onRetryAlerts={() => undefined}
       />
@@ -1282,6 +1297,159 @@ describe('docker pro dashboard gates', () => {
     expect(enMessages.monitor.dashboards.text.dockerCategoryAlertEmptyHint).toBe(
       'No alerts for this instance in the selected time range'
     );
+    expect(enMessages.monitor.dashboards.text.dockerCategoryViewCpuMemory).toBe('View CPU & Memory');
+    expect(enMessages.monitor.dashboards.text.dockerCategoryTabContainers).toBe('Containers');
+    expect(enMessages.monitor.dashboards.text.dockerCategoryTabCpuMemory).toBe('CPU & Memory');
+    expect(enMessages.monitor.dashboards.text.dockerCategoryTabNetworkDisk).toBe('Network & Disk');
+  });
+
+  it('names the focus container on the card and in the sparkline series', () => {
+    const screen = render(
+      <OverviewPane
+        phase="ready"
+        view={viewOf()}
+        alertPhase="ready"
+        alertCount={0}
+        alertEvents={[]}
+        onOpenAlerts={() => undefined}
+        onOpenCpuMemory={() => undefined}
+        onRetry={() => undefined}
+        onRetryAlerts={() => undefined}
+      />
+    );
+    const names = [...screen.container.querySelectorAll('[data-docker-focus-name]')].map((node) => node.textContent);
+    expect(names).toContain('minio');
+    names.forEach((name) => {
+      expect(name).not.toBe('CPU 最高的容器');
+      expect(name).not.toBe('内存使用率最高的容器');
+    });
+    const seriesNames = seen.options.flatMap((option) => (
+      (option.series ?? []).map((series: { name?: string }) => series.name)
+    ));
+    expect(seriesNames).toContain('minio');
+    expect(seriesNames).not.toContain('CPU 最高的容器');
+    expect(seriesNames).not.toContain('内存使用率最高的容器');
+    screen.container.querySelectorAll('[data-docker-tile]').forEach((tile) => {
+      expect(tile.textContent).not.toContain('最近读数');
+      expect(tile.textContent).not.toContain('Last reading');
+    });
+  });
+
+  it('pairs trends with rankings and keeps an empty window blank', () => {
+    const stoppedAt = Date.parse('2026-12-02T05:45:00Z') / 1000;
+    const filled = viewOf({
+      cpuValue: emptyProbe(),
+      cpuTime: emptyProbe(),
+      memPercentValue: emptyProbe(),
+      memPercentTime: emptyProbe(),
+      memBytesValue: emptyProbe(),
+      memBytesTime: emptyProbe(),
+      netRxValue: emptyProbe(),
+      netTxValue: emptyProbe(),
+      diskReadValue: emptyProbe(),
+      diskWriteValue: emptyProbe(),
+      cpuChart: { kind: 'ok', series: [{ name: 'api', points: [{ time: stoppedAt, value: 54 }] }] },
+      memPercentChart: { kind: 'ok', series: [{ name: 'api', points: [{ time: stoppedAt, value: 73.5 }] }] },
+      memBytesChart: { kind: 'ok', series: [{ name: 'api', points: [{ time: stoppedAt, value: 512 * 1024 * 1024 }] }] },
+      netRxSeries: { kind: 'ok', series: [{ name: 'api', points: [{ time: stoppedAt, value: 1000 }] }] },
+      netTxSeries: { kind: 'ok', series: [{ name: 'api', points: [{ time: stoppedAt, value: 2000 }] }] },
+      diskReadSeries: { kind: 'ok', series: [{ name: 'api', points: [{ time: stoppedAt, value: 3000 }] }] },
+      diskWriteSeries: { kind: 'ok', series: [{ name: 'api', points: [{ time: stoppedAt, value: 4000 }] }] }
+    });
+    expect(filled.netTotalSeries[0]?.name).toBe('api');
+    expect(filled.netTotalSeries[0]?.points[0]?.value).toBe(3000);
+    expect(filled.diskTotalSeries[0]?.points[0]?.value).toBe(7000);
+    const cpu = render(<DockerCpuMemoryPane phase="ready" view={filled} onRetry={() => undefined} />);
+    expect(cpu.container.querySelector('[data-docker-chart="容器 CPU 占用率趋势"]')?.closest('[data-docker-width="1/2"]')).not.toBeNull();
+    expect(cpu.container.querySelector('[data-docker-rank="CPU 占用率排行"]')?.textContent).toContain('54%');
+    expect(cpu.container.querySelector('[data-docker-chart="容器内存使用率趋势"]')).not.toBeNull();
+    expect(cpu.container.querySelector('[data-docker-chart="容器内存使用量趋势"]')).not.toBeNull();
+    expect(cpu.container.querySelector('[data-docker-title]')?.textContent).not.toMatch(UNIT_IN_TITLE);
+    const cpuSeries = seen.options.at(-1)?.series?.[0];
+    expect(cpuSeries?.showSymbol).toBe(false);
+    expect(cpuSeries?.showAllSymbol).not.toBe(true);
+    expect(cpu.container.querySelector('[data-docker-legend]')).toBeNull();
+    cpu.unmount();
+    seen.options.length = 0;
+
+    const net = render(<DockerNetworkDiskPane phase="ready" view={filled} onRetry={() => undefined} />);
+    expect(net.container.querySelector('[data-docker-chart="容器网络收发趋势"]')?.closest('[data-docker-width="1/2"]')).not.toBeNull();
+    expect(net.container.querySelector('[data-docker-rank="网络收发排行"] [data-docker-dual-bar]')).not.toBeNull();
+    expect(net.container.querySelector('[data-docker-chart="容器磁盘读写趋势"]')).not.toBeNull();
+    expect(net.container.querySelector('[data-docker-rank="磁盘读写排行"]')?.textContent).not.toContain('暂无数据');
+    net.unmount();
+
+    const blank = viewOf({
+      runningValue: emptyProbe(),
+      runningTime: emptyProbe(),
+      stoppedValue: emptyProbe(),
+      stoppedTime: emptyProbe(),
+      totalValue: emptyProbe(),
+      totalTime: emptyProbe(),
+      cpuValue: emptyProbe(),
+      cpuTime: emptyProbe(),
+      memPercentValue: emptyProbe(),
+      memPercentTime: emptyProbe(),
+      memBytesValue: emptyProbe(),
+      memBytesTime: emptyProbe(),
+      restartValue: emptyProbe(),
+      restartTime: emptyProbe(),
+      netRxValue: emptyProbe(),
+      netTxValue: emptyProbe(),
+      diskReadValue: emptyProbe(),
+      diskWriteValue: emptyProbe(),
+      cpuChart: emptySeries(),
+      memPercentChart: emptySeries(),
+      memBytesChart: emptySeries(),
+      restartChart: emptySeries(),
+      netRxSeries: emptySeries(),
+      netTxSeries: emptySeries(),
+      diskReadSeries: emptySeries(),
+      diskWriteSeries: emptySeries(),
+      runningChart: emptyPoints(),
+      stoppedChart: emptyPoints()
+    });
+    const emptyCpu = render(<DockerCpuMemoryPane phase="ready" view={blank} onRetry={() => undefined} />);
+    expect(emptyCpu.container.querySelector('[data-docker-chart="容器 CPU 占用率趋势"]')?.textContent).toContain('暂无数据');
+    expect(emptyCpu.container.querySelector('[data-docker-rank="内存使用量排行"]')?.textContent).toContain('暂无数据');
+    emptyCpu.unmount();
+    const emptyList = render(<DockerContainersPane phase="ready" view={blank} onRetry={() => undefined} />);
+    expect(emptyList.container.querySelector('[data-docker-inventory-empty]')?.textContent).toBe('暂无数据');
+    expect(emptyList.container.querySelector('[data-docker-table-search]')).not.toBeNull();
+    expect(emptyList.container.textContent).toContain('导出 CSV');
+    expect(emptyList.container.querySelector('[data-docker-inventory-fit]')?.getAttribute('data-docker-inventory-fit')).toBe('viewport');
+    emptyList.unmount();
+
+    const idle = viewOf({
+      ...{
+        cpuValue: emptyProbe(),
+        cpuTime: emptyProbe(),
+        memPercentValue: emptyProbe(),
+        memPercentTime: emptyProbe(),
+        memBytesValue: emptyProbe(),
+        memBytesTime: emptyProbe(),
+        restartValue: emptyProbe(),
+        restartTime: emptyProbe(),
+        netRxValue: emptyProbe(),
+        netTxValue: emptyProbe(),
+        diskReadValue: emptyProbe(),
+        diskWriteValue: emptyProbe(),
+        cpuChart: emptySeries(),
+        memPercentChart: emptySeries()
+      },
+      runningValue: hostProbe(0),
+      runningTime: hostTime(),
+      runningChart: { kind: 'ok', points: [{ time: now, value: 0 }] }
+    });
+    const idleList = render(<DockerContainersPane phase="ready" view={idle} onRetry={() => undefined} />);
+    expect(idleList.container.querySelector('[data-docker-inventory-empty]')?.textContent).toBe('这台主机上没有运行中的容器');
+    idleList.unmount();
+
+    const summed = combineContainerRates(
+      [{ name: 'api', points: [{ time: 1, value: 10 }, { time: 2, value: null }] }],
+      [{ name: 'api', points: [{ time: 1, value: 5 }, { time: 2, value: null }] }]
+    );
+    expect(summed[0]?.points).toEqual([{ time: 1, value: 15 }, { time: 2, value: null }]);
   });
 });
 

@@ -17,7 +17,7 @@ import ProDashLoading from '../../host/layered/pro-dash-loading';
 import { useProTimeWindow } from '../../host/layered/pro-time-window';
 import ThinTimeSeries, { baselineEvenAxisBounds } from '../../host/layered/thin-time-series';
 import type { CardPhase, RankRow } from './view';
-import { integerText, lastFinite } from './view';
+import { lastFinite } from './view';
 import type { NamedPoint } from './samples';
 
 const CARD = 'flex h-full w-full min-w-0 flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2';
@@ -374,6 +374,7 @@ export function DockerKpiTile({
 
 export function DockerFocusCard({
   label,
+  containerName = '',
   hint,
   figure,
   sub,
@@ -383,9 +384,11 @@ export function DockerFocusCard({
   emptyText = '暂无数据',
   formatReading,
   onRetry,
-  onOpen
+  onOpen,
+  openLabel = '查看 CPU 与内存'
 }: {
   label: string;
+  containerName?: string;
   hint?: readonly ScopeHintLine[];
   figure: string;
   sub?: string;
@@ -396,9 +399,11 @@ export function DockerFocusCard({
   formatReading: (value: number) => string;
   onRetry?: () => void;
   onOpen?: () => void;
+  openLabel?: string;
 }) {
   const finite = points.some((point) => typeof point.value === 'number');
-  const item: DockerSeriesItem = { id: label, label, color, points };
+  const seriesName = containerName || label;
+  const item: DockerSeriesItem = { id: seriesName, label: seriesName, color, points };
   const title = (
     <div className="flex items-center gap-1 text-[14px] font-semibold text-[var(--color-text-1)]" data-docker-focus-title="">
       {label}
@@ -441,19 +446,28 @@ export function DockerFocusCard({
         {title}
         {phase === 'ready' ? (
           <>
+            {containerName ? (
+              <div
+                className="truncate text-[13px] font-medium text-[var(--color-text-1)]"
+                title={containerName}
+                data-docker-focus-name=""
+              >
+                {containerName}
+              </div>
+            ) : null}
             <div className={proChromeClass.shortcutValue} data-docker-figure="">{figure}</div>
             {sub ? <div className={proChromeClass.shortcutSub} data-docker-sub="">{sub}</div> : null}
             {onOpen ? (
               <button
                 type="button"
                 className={proChromeClass.jumpBtn}
-                data-docker-jump="查看容器"
+                data-docker-jump={openLabel}
                 onClick={(event) => {
                   event.stopPropagation();
                   onOpen();
                 }}
               >
-                查看容器
+                {openLabel}
               </button>
             ) : null}
           </>
@@ -470,7 +484,7 @@ export function DockerFocusCard({
             unit="percent"
             title=""
             data={dockerChartRows([item])}
-            legends={[{ label, color }]}
+            legends={[{ label: seriesName, color }]}
             formatReading={formatReading}
             className="flex h-full min-h-0 w-full flex-col"
           />
@@ -479,46 +493,6 @@ export function DockerFocusCard({
         )}
       </div>
     </ProFocusCard>
-  );
-}
-
-export function DockerPie({
-  phase,
-  running,
-  stopped,
-  allRunning,
-  hint,
-  onRetry
-}: {
-  phase: CardPhase | 'loading';
-  running: number | null;
-  stopped: number | null;
-  allRunning: boolean;
-  hint?: readonly ScopeHintLine[];
-  onRetry?: () => void;
-}) {
-  const total = (running ?? 0) + (stopped ?? 0);
-  const sweep = total > 0 ? ((running ?? 0) / total) * 360 : 0;
-  return (
-    <section className={CARD} style={{ height: 280 }} data-docker-pie="" data-docker-chart="容器构成">
-      <div className="flex items-center gap-1 text-[14px] font-semibold text-[var(--color-text-1)]" data-docker-title="">
-        容器构成
-        <Hint kind="容器构成" lines={hint} />
-      </div>
-      {phase === 'ready' ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3">
-          <div
-            className="h-32 w-32 rounded-full"
-            style={{ background: `conic-gradient(#2f6bff 0deg ${sweep}deg, #c5c8ce ${sweep}deg 360deg)` }}
-          />
-          <div className="text-[13px] text-[var(--color-text-2)]">
-            {allRunning ? '全部运行中' : `运行 ${integerText(running ?? 0)} · 停止 ${integerText(stopped ?? 0)}`}
-          </div>
-        </div>
-      ) : (
-        <CardStatus phase={phase} emptyText="暂无数据" onRetry={onRetry} />
-      )}
-    </section>
   );
 }
 
@@ -561,13 +535,24 @@ export function DockerRankCard({
         <div className="mt-2 flex min-h-0 flex-1 flex-col">
           <ul className="m-0 flex-1 list-none overflow-y-auto p-0">
             {rows.map((row) => {
-              const amount = (row.primary ?? 0) + (dual ? (row.secondary ?? 0) : 0);
-              const width = barWidth(row.stale ? 0 : amount, scale, rows.length === 1);
+              const primary = row.stale ? 0 : Math.max(0, row.primary ?? 0);
+              const secondary = row.stale ? 0 : Math.max(0, row.secondary ?? 0);
+              const amount = primary + (dual ? secondary : 0);
+              const width = barWidth(amount, scale, rows.length === 1);
+              const leftShare = amount > 0 ? (primary / amount) * 100 : 0;
+              const rightShare = amount > 0 ? (secondary / amount) * 100 : 0;
               return (
                 <li key={row.name} className="flex h-7 items-center gap-2 text-[13px]" title={row.name}>
                   <span className="min-w-[200px] max-w-[40%] truncate text-[var(--color-text-1)]">{row.name}</span>
                   <span className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--color-fill-2)]">
-                    <span className="block h-full bg-[var(--color-primary)]" style={{ width: `${width}%` }} />
+                    {dual ? (
+                      <span className="flex h-full overflow-hidden" style={{ width: `${width}%` }} data-docker-dual-bar="">
+                        <span className="h-full bg-[#2f6bff]" style={{ width: `${leftShare}%` }} />
+                        <span className="h-full bg-[#27c274]" style={{ width: `${rightShare}%` }} />
+                      </span>
+                    ) : (
+                      <span className="block h-full bg-[var(--color-primary)]" style={{ width: `${width}%` }} />
+                    )}
                   </span>
                   <span className="shrink-0 tabular-nums text-[var(--color-text-2)]">{row.text}</span>
                 </li>

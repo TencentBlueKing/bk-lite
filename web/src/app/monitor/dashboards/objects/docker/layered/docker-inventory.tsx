@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Input } from 'antd';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import type { EntityTableRow } from '../../host/entity-series';
@@ -49,13 +49,23 @@ export function DockerInventory({
   rows,
   stoppedCount,
   loading = false,
-  emptyText = '暂无数据'
+  emptyText = '暂无数据',
+  fitViewport = false
 }: {
   rows: readonly InventoryRow[];
   stoppedCount: number | null;
   loading?: boolean;
   emptyText?: string;
+  fitViewport?: boolean;
 }) {
+  const [viewportBody, setViewportBody] = useState(360);
+  useEffect(() => {
+    if (!fitViewport) return undefined;
+    const fit = () => setViewportBody(Math.max(240, Math.round(window.innerHeight - 280)));
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [fitViewport]);
   const { convertToLocalizedTime } = useLocalizedTime();
   const clockNowSec = Date.now() / 1000;
   const [query, setQuery] = useState('');
@@ -114,15 +124,17 @@ export function DockerInventory({
   const empty = needle ? '没有匹配的容器' : emptyText;
   return (
     <div
-      className="h-[360px] [&_.ant-table-thead_th]:!whitespace-nowrap"
+      className={`${fitViewport ? 'min-h-[360px]' : 'h-[360px]'} [&_.ant-table-thead_th]:!whitespace-nowrap`}
+      style={fitViewport ? { height: viewportBody + 140 } : undefined}
       data-docker-inventory=""
+      data-docker-inventory-fit={fitViewport ? 'viewport' : 'fixed'}
       data-docker-table="容器清单"
     >
       <LayeredEntityTable
         rows={tableRows}
         columns={columns}
         loading={loading}
-        scrollY={220}
+        scrollY={fitViewport ? viewportBody : 220}
         selectedKey=""
         onSelect={() => undefined}
         emptyText={(

@@ -11,6 +11,8 @@ import { hostAlertRailEvents, type HostAlertRailEvent } from '../../host/layered
 import host from '../../host/layered/layered.module.scss';
 import pageStyles from '../index.module.scss';
 import DockerContainersPane from './containers-pane';
+import DockerCpuMemoryPane from './cpu-memory-pane';
+import DockerNetworkDiskPane from './network-disk-pane';
 import { dockerText, type DockerCopyKey } from './copy';
 import {
   DOCKER_ALERT_DRAWER_COPY,
@@ -18,7 +20,6 @@ import {
   dockerOverviewAlertParams
 } from './docker-alert';
 import DockerOverviewPane from './overview-pane';
-import { showDockerContainersTab } from './view';
 import { useDockerPro } from './use-docker-pro';
 
 interface DockerCategoryLayoutProps {
@@ -32,7 +33,9 @@ interface DockerCategoryLayoutProps {
   reloadKey: number;
 }
 
-type DockerTab = 'overview' | 'containers';
+type DockerTab = 'overview' | 'cpu-memory' | 'network-disk' | 'containers';
+
+const TAB_KEYS: DockerTab[] = ['overview', 'cpu-memory', 'network-disk', 'containers'];
 
 export default function DockerCategoryLayout({
   instanceId,
@@ -71,18 +74,12 @@ export default function DockerCategoryLayout({
     () => dockerAlertWindow(timeValues, queryTimeRange),
     [queryTimeRange, timeValues]
   );
-  const showContainers = showDockerContainersTab(
-    pro.phase,
-    pro.view?.containersVisible ?? false,
-    pro.view?.containersUncertain ?? false
-  );
-  const activeTab: DockerTab = tab === 'containers' && showContainers ? 'containers' : 'overview';
   const openAlerts = useCallback(() => {
     setAlertDrawerOpen(true);
     setAlertRefreshKey((key) => key + 1);
   }, []);
-  const openContainers = useCallback(() => {
-    setTab('containers');
+  const openCpuMemory = useCallback(() => {
+    setTab('cpu-memory');
   }, []);
 
   useEffect(() => {
@@ -120,19 +117,18 @@ export default function DockerCategoryLayout({
         <div className={host.tabBand}>
           <Tabs
             className={host.partitionTabs}
-            activeKey={activeTab}
-            onChange={(key) => setTab(key === 'containers' ? 'containers' : 'overview')}
+            activeKey={tab}
+            onChange={(key) => setTab(TAB_KEYS.includes(key as DockerTab) ? key as DockerTab : 'overview')}
             items={[
               { key: 'overview', label: <span data-docker-tab="overview">{text('tabOverview')}</span> },
-              ...(showContainers ? [{
-                key: 'containers',
-                label: <span data-docker-tab="containers">{text('tabContainers')}</span>
-              }] : [])
+              { key: 'cpu-memory', label: <span data-docker-tab="cpu-memory">{text('tabCpuMemory')}</span> },
+              { key: 'network-disk', label: <span data-docker-tab="network-disk">{text('tabNetworkDisk')}</span> },
+              { key: 'containers', label: <span data-docker-tab="containers">{text('tabContainers')}</span> }
             ]}
           />
         </div>
         <div className={host.main}>
-          {activeTab === 'overview' ? (
+          {tab === 'overview' ? (
             <DockerOverviewPane
               phase={pro.phase}
               view={pro.view}
@@ -140,13 +136,20 @@ export default function DockerCategoryLayout({
               alertCount={alertCount}
               alertEvents={alertEvents}
               onOpenAlerts={openAlerts}
-              onOpenContainers={openContainers}
+              onOpenCpuMemory={openCpuMemory}
               onRetry={pro.retry}
               onRetryAlerts={() => setAlertRetry((value) => value + 1)}
             />
-          ) : (
+          ) : null}
+          {tab === 'cpu-memory' ? (
+            <DockerCpuMemoryPane phase={pro.phase} view={pro.view} onRetry={pro.retry} />
+          ) : null}
+          {tab === 'network-disk' ? (
+            <DockerNetworkDiskPane phase={pro.phase} view={pro.view} onRetry={pro.retry} />
+          ) : null}
+          {tab === 'containers' ? (
             <DockerContainersPane phase={pro.phase} view={pro.view} onRetry={pro.retry} />
-          )}
+          ) : null}
         </div>
         <HostAlertDrawer
           open={alertDrawerOpen}
