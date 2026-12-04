@@ -729,7 +729,7 @@ describe('docker pro dashboard gates', () => {
   it('puts units in table headers and exports CSV without unit suffixes in cells', () => {
     const view = render(
       <DockerInventory
-        stoppedCount={4}
+        stoppedCount={2}
         rows={[{
           name: 'minio',
           cpu: 16,
@@ -1724,7 +1724,8 @@ describe('docker pro dashboard gates', () => {
     expect(oldRow?.textContent).not.toContain('0.0');
     expect(list.container.textContent).toContain('已暂停');
     expect(list.container.textContent).toContain('重启中');
-    expect(list.container.querySelector('[data-docker-unreported-stopped]')).toBeNull();
+    expect(list.container.querySelector('[data-docker-unreported-stopped]')?.textContent)
+      .toBe('另有 2 个已停止容器未上报明细');
 
     const cpuHeader = [...list.container.querySelectorAll('th')].find((cell) => cell.textContent?.includes('CPU'));
     const sortCpu = () => fireEvent.click(cpuHeader?.querySelector('.ant-table-column-sorters') as Element);
@@ -1769,7 +1770,7 @@ describe('docker pro dashboard gates', () => {
     covered.unmount();
 
     i18n.locale = 'en';
-    const english = render(<DockerInventory rows={view.inventory} stoppedCount={8} />);
+    const english = render(<DockerInventory rows={view.inventory} stoppedCount={5} />);
     expect(english.container.querySelector('[data-docker-unreported-stopped]')?.textContent)
       .toBe('2 more stopped containers have no reported detail');
     english.unmount();
@@ -1869,10 +1870,24 @@ describe('docker pro dashboard gates', () => {
     const extra = render(<DockerInventory rows={missing.inventory} stoppedCount={9} />);
     expect(extra.container.querySelector('[data-docker-unreported-stopped]')?.textContent).toBe('另有 2 个已停止容器未上报明细');
     extra.unmount();
-    const mislabeled = missing.inventory.map((row) => ({ ...row, status: 'running' }));
-    const stillListed = render(<DockerInventory rows={mislabeled} stoppedCount={7} />);
-    expect(stillListed.container.querySelector('[data-docker-unreported-stopped]')).toBeNull();
-    stillListed.unmount();
+    const runningOnly = Array.from({ length: 11 }, (_, index) => ({
+      name: `run-${index}`,
+      status: 'running',
+      cpu: 30 - index,
+      memPercent: null,
+      memBytes: null,
+      netRx: null,
+      netTx: null,
+      diskRead: null,
+      diskWrite: null,
+      restarts: null,
+      stale: false,
+      sourceSec: end
+    }));
+    const gap = render(<DockerInventory rows={runningOnly} stoppedCount={7} />);
+    expect(gap.container.querySelector('[data-docker-unreported-stopped]')?.textContent)
+      .toBe('另有 7 个已停止容器未上报明细');
+    gap.unmount();
 
     const runningNames = Array.from({ length: 11 }, (_, index) => `run-${index}`);
     const happyStatus = statusSeriesFromInstant(readInstantSamples({
