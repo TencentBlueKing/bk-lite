@@ -9,6 +9,7 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 import nats_client
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import node_logger as logger
+from apps.core.logger import safe_log_value
 from apps.core.utils.crypto.aes_crypto import AESCryptor
 from apps.core.utils.current_team_scope import _normalize_organization_ids
 from apps.core.utils.permission_utils import permission_filter
@@ -762,8 +763,8 @@ def get_cloud_region_envconfig(cloud_region_id: str):
             except Exception as e:
                 # 解密失败，记录警告日志并使用原值
                 logger.warning(
-                    "Failed to decrypt secret env variable %s: error_type=%s",
-                    obj.key,
+                    "cloud_region_env_read_fallback region=%s failed_stage=decrypt_env error_type=%s",
+                    safe_log_value(cloud_region_id),
                     type(e).__name__,
                 )
                 variables[obj.key] = obj.value
@@ -817,8 +818,8 @@ def get_cloud_region_proxy_address(cloud_region_id: str, organization_ids: list 
             return aes_obj.decode(env_var.value)
         except Exception as e:
             logger.warning(
-                "Failed to decrypt proxy env variable %s: error_type=%s",
-                env_var.key,
+                "cloud_region_proxy_address_read_fallback region=%s failed_stage=decrypt_env error_type=%s",
+                safe_log_value(cloud_region_id),
                 type(e).__name__,
             )
 

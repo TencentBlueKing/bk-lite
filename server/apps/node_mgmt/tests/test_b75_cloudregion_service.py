@@ -63,12 +63,19 @@ def test_decode_env_rows_decodes_secret_and_filters_keys():
     assert "OTHER" not in result
 
 
-def test_decode_env_rows_secret_decode_failure_falls_back_to_raw():
-    rows = [{"key": "SECRET", "value": "broken", "type": "secret"}]
+def test_decode_env_rows_secret_decode_failure_falls_back_to_raw(caplog):
+    rows = [{"key": "synthetic-cache-env-key", "value": "synthetic-cache-cipher", "type": "secret"}]
+    error = ValueError("synthetic-cache-decode-failure")
     with patch("apps.node_mgmt.services.cloudregion.AESCryptor") as aes_cls:
-        aes_cls.return_value.decode.side_effect = ValueError("bad")
-        result = RegionService._decode_env_rows(rows)
-    assert result == {"SECRET": "broken"}
+        aes_cls.return_value.decode.side_effect = error
+        result = RegionService._decode_env_rows(rows, cloud_region_id=51)
+    assert result == {rows[0]["key"]: rows[0]["value"]}
+    record, = caplog.records
+    formatted = logging.Formatter().format(record)
+    assert all(value not in formatted for value in (rows[0]["key"], rows[0]["value"], str(error)))
+    assert record.msg == "cloud_region_env_read_fallback region=%s failed_stage=decrypt_cached_env error_type=%s"
+    assert record.args == ("51", "ValueError")
+    assert record.exc_info is None
 
 
 @pytest.mark.django_db
@@ -204,12 +211,14 @@ def test_get_default_proxy_address_returns_none_when_no_env():
 # _sync_proxy_address_replace_env_vars
 # --------------------------------------------------------------------------- #
 @pytest.mark.django_db
-def test_sync_proxy_address_replace_env_vars_updates_matching_keys():
+def test_sync_proxy_address_replace_env_vars_updates_matching_keys(caplog):
     region = CloudRegion.objects.create(name="cr-replace")
+    private_suffix = "synthetic-sync-env-value"
+    caplog.set_level(logging.INFO)
     SidecarEnv.objects.create(
         cloud_region=region,
         key=NodeConstants.SERVER_URL_KEY,
-        value="https://1.1.1.1:443",
+        value=f"https://1.1.1.1:443/{private_suffix}",
         type="str",
     )
     updated = RegionService._sync_proxy_address_replace_env_vars(
@@ -220,7 +229,8 @@ def test_sync_proxy_address_replace_env_vars_updates_matching_keys():
     )
     assert updated == 1
     env = SidecarEnv.objects.get(cloud_region=region, key=NodeConstants.SERVER_URL_KEY)
-    assert env.value == "https://2.2.2.2:443"
+    assert env.value == f"https://2.2.2.2:443/{private_suffix}"
+    assert private_suffix not in caplog.text
 
 
 @pytest.mark.django_db
@@ -257,15 +267,18 @@ def test_init_env_vars_region_not_found_returns_zero():
 
 @pytest.mark.django_db
 def test_init_env_vars_copies_default_and_replaces_addresses(
-    django_capture_on_commit_callbacks,
+    django_capture_on_commit_callbacks, caplog,
 ):
+    caplog.set_level(logging.INFO)
+    old_address = "synthetic-default-address.invalid"
+    private_suffix = "synthetic-init-env-value"
     default_region = CloudRegion.objects.create(
         id=CloudRegionConstants.DEFAULT_CLOUD_REGION_ID, name="default-init"
     )
     SidecarEnv.objects.create(
         cloud_region=default_region,
         key=NodeConstants.SERVER_URL_KEY,
-        value="https://10.0.0.1:443",
+        value=f"https://{old_address}:443/{private_suffix}",
         type="str",
         is_pre=True,
     )
@@ -284,8 +297,14 @@ def test_init_env_vars_copies_default_and_replaces_addresses(
     assert created >= 2
     inv.assert_called_once()
     server_env = SidecarEnv.objects.get(cloud_region=new_region, key=NodeConstants.SERVER_URL_KEY)
-    assert server_env.value == "https://9.9.9.9:443"
+    assert server_env.value == f"https://9.9.9.9:443/{private_suffix}"
     assert server_env.is_pre is False
+    assert old_address not in caplog.text
+    assert private_suffix not in caplog.text
+    records = [record for record in caplog.records if record.msg == "cloud_region_env_initialized region=%s count=%s"]
+    assert len(records) == 1
+    assert records[0].args == (new_region.id, created)
+    assert records[0].getMessage() == f"cloud_region_env_initialized region={new_region.id} count={created}"
 
 
 @pytest.mark.django_db
@@ -315,11 +334,30 @@ def test_update_env_vars_on_proxy_change_delegates_to_sync():
 
 
 @pytest.mark.django_db
-def test_update_env_vars_on_proxy_change_swallows_exception():
-    with patch.object(
-        RegionService, "sync_proxy_related_env_vars", side_effect=RuntimeError("boom")
-    ):
-        assert RegionService.update_env_vars_on_proxy_change(1, "a", "b") == 0
+@pytest.mark.parametrize("operation", ("init", "update"))
+def test_region_env_write_failure_preserves_result_and_logs_one_safe_traceback(operation, caplog):
+    region = CloudRegion.objects.create(name="cr-env-failure", proxy_address="edge.invalid")
+    error = RuntimeError("synthetic-env-private-error")
+
+    with patch.object(RegionService, "_sync_proxy_address_env_var", side_effect=error):
+        if operation == "init":
+            assert RegionService.init_env_vars(region.id) == 0
+        else:
+            assert RegionService.update_env_vars_on_proxy_change(region.id, "old.invalid", region.proxy_address) == 0
+    assert not SidecarEnv.objects.filter(cloud_region=region).exists()
+    records = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert len(records) == 1
+    record = records[0]
+    assert str(error) not in logging.Formatter().format(record)
+    assert record.msg == "cloud_region_env_write_failed region=%s failed_stage=%s error_type=%s"
+    assert record.args == (region.id, f"{operation}_env", "RuntimeError")
+    assert record.getMessage() == f"cloud_region_env_write_failed region={region.id} failed_stage={operation}_env error_type=RuntimeError"
+    _, safe_error, original_tb = record.exc_info
+    assert safe_error is not error
+    assert str(safe_error) == "RuntimeError"
+    assert original_tb is error.__traceback__
+    assert original_tb.tb_frame.f_code.co_name in ("init_env_vars", "update_env_vars_on_proxy_change")
+    assert str(error) == "synthetic-env-private-error"
 
 
 # --------------------------------------------------------------------------- #

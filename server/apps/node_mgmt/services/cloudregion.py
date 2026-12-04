@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import node_logger as logger
+from apps.core.logger import safe_exception_info, safe_log_value
 from apps.core.utils.crypto.aes_crypto import AESCryptor
 from apps.core.utils.webhook_tls import get_webhook_tls_verify
 from apps.node_mgmt.models import SidecarEnv
@@ -58,7 +59,7 @@ class RegionService:
         raise BaseAppException(f"Unsupported cloud region service: {service_name}")
 
     @staticmethod
-    def _decode_env_rows(env_rows, keys=None):
+    def _decode_env_rows(env_rows, keys=None, *, cloud_region_id=None):
         variables = {}
         selected_keys = set(keys) if keys is not None else None
         aes_obj = AESCryptor()
@@ -71,9 +72,9 @@ class RegionService:
                     variables[env_row["key"]] = aes_obj.decode(env_row["value"])
                 except Exception as error:
                     logger.warning(
-                        "Failed to decode cloud region secret env %s for cloud region cache read: %s",
-                        env_row["key"],
-                        error,
+                        "cloud_region_env_read_fallback region=%s failed_stage=decrypt_cached_env error_type=%s",
+                        safe_log_value(cloud_region_id) or "-",
+                        type(error).__name__,
                     )
                     variables[env_row["key"]] = env_row["value"]
             else:
@@ -94,7 +95,11 @@ class RegionService:
 
     @staticmethod
     def get_cloud_region_envconfig(cloud_region_id, keys=None):
-        return RegionService._decode_env_rows(RegionService._get_cloud_region_env_rows(cloud_region_id), keys=keys)
+        return RegionService._decode_env_rows(
+            RegionService._get_cloud_region_env_rows(cloud_region_id),
+            keys=keys,
+            cloud_region_id=cloud_region_id,
+        )
 
     @staticmethod
     def get_cloud_regions_envconfig(cloud_region_ids):
@@ -120,7 +125,10 @@ class RegionService:
                     ControllerConstants.E_CACHE_TIMEOUT,
                 )
 
-        return {region_id: RegionService._decode_env_rows(env_rows_by_region[region_id]) for region_id in region_ids}
+        return {
+            region_id: RegionService._decode_env_rows(env_rows_by_region[region_id], cloud_region_id=region_id)
+            for region_id in region_ids
+        }
 
     @staticmethod
     def get_deploy_script(data: dict):
@@ -625,7 +633,6 @@ class RegionService:
         )
 
         if created:
-            logger.info(f"Created PROXY_ADDRESS env var for cloud region {cloud_region_id}: {normalized_proxy_address}")
             return 1
 
         update_fields = []
@@ -644,7 +651,6 @@ class RegionService:
 
         if update_fields:
             env_var.save(update_fields=update_fields)
-            logger.info(f"Updated PROXY_ADDRESS env var for cloud region {cloud_region_id}: {normalized_proxy_address}")
             return 1
 
         return 0
@@ -685,7 +691,6 @@ class RegionService:
         new_address = new_proxy_address or resolved_default_proxy_address
 
         if old_address == new_address:
-            logger.info(f"Proxy address not changed for cloud region {cloud_region_id}, skip replace env vars update")
             return 0
 
         env_vars_to_update = SidecarEnv.objects.filter(
@@ -694,7 +699,7 @@ class RegionService:
         )
 
         if not env_vars_to_update.exists():
-            logger.warning(f"No environment variables to update for cloud region {cloud_region_id}")
+            logger.warning("cloud_region_env_sync_skipped region=%s failed_stage=read_env error_type=NoProxyEnvRows", cloud_region_id)
             return 0
 
         updated_count = 0
@@ -706,7 +711,6 @@ class RegionService:
                 env_var.value = new_value
                 env_var.save(update_fields=["value"])
                 updated_count += 1
-                logger.info(f"Updated {env_var.key} for cloud region {cloud_region_id}: {old_value} -> {new_value}")
 
         return updated_count
 
@@ -731,7 +735,7 @@ class RegionService:
                     [region_id]
                 )
             )
-        logger.info(f"Synchronized {updated_count} proxy-related env vars for cloud region {cloud_region_id}")
+        logger.info("cloud_region_env_synced region=%s count=%s", cloud_region_id, updated_count)
         return updated_count
 
     @staticmethod
@@ -750,13 +754,13 @@ class RegionService:
             # 验证云区域是否存在
             cloud_region = CloudRegion.objects.filter(id=cloud_region_id).first()
             if not cloud_region:
-                logger.warning(f"Cloud region not found: {cloud_region_id}")
+                logger.warning("cloud_region_env_init_skipped region=%s failed_stage=read_region error_type=RegionNotFound", cloud_region_id)
                 return 0
 
             # 如果没有配置代理地址，记录警告但继续执行
             proxy_address = cloud_region.proxy_address
             if not proxy_address:
-                logger.warning(f"No proxy address configured for cloud region {cloud_region_id}, using default values")
+                logger.warning("cloud_region_env_init_fallback region=%s failed_stage=read_address error_type=MissingProxyAddress", cloud_region_id)
 
             # 获取默认云区域的所有预置环境变量
             default_env_vars = SidecarEnv.objects.filter(
@@ -765,7 +769,7 @@ class RegionService:
             )
 
             if not default_env_vars.exists():
-                logger.warning(f"No environment variables found in default cloud region")
+                logger.warning("cloud_region_env_init_fallback region=%s failed_stage=read_default_env error_type=NoDefaultEnvRows", cloud_region_id)
                 return RegionService._sync_proxy_address_env_var(cloud_region_id, proxy_address)
 
             # 提取默认云区域的地址（从 NODE_SERVER_URL 中提取）
@@ -776,10 +780,11 @@ class RegionService:
                         default_address = RegionService._extract_default_address(env_var.value)
                         break
 
-                if default_address:
-                    logger.info(f"Extracted default address: {default_address}, will replace with: {proxy_address}")
-                else:
-                    logger.warning(f"Could not extract default address from NODE_SERVER_URL")
+                if not default_address:
+                    logger.warning(
+                        "cloud_region_env_init_fallback region=%s failed_stage=read_default_address error_type=MissingDefaultAddress",
+                        cloud_region_id,
+                    )
 
             # 批量创建环境变量
             new_env_vars = []
@@ -789,7 +794,6 @@ class RegionService:
                 # 对特殊环境变量进行地址替换
                 if proxy_address and default_address and env_var.key in NodeConstants.PROXY_ADDRESS_REPLACE_KEYS:
                     new_value = RegionService._replace_address(env_var.value, default_address, proxy_address)
-                    logger.info(f"Replaced {env_var.key}: {env_var.value} -> {new_value}")
 
                 new_env_vars.append(
                     SidecarEnv(
@@ -811,11 +815,17 @@ class RegionService:
                 default_proxy_address=default_address,
             )
 
-            logger.info(f"Initialized {created_count} environment variables for cloud region {cloud_region_id}")
+            logger.info("cloud_region_env_initialized region=%s count=%s", cloud_region_id, created_count)
             return created_count
 
-        except Exception as e:
-            logger.exception(f"Failed to initialize environment variables for cloud region {cloud_region_id}")
+        except Exception as error:
+            logger.error(
+                "cloud_region_env_write_failed region=%s failed_stage=%s error_type=%s",
+                cloud_region_id,
+                "init_env",
+                type(error).__name__,
+                exc_info=safe_exception_info(error),
+            )
             # 不抛出异常，避免影响云区域创建流程
             return 0
 
@@ -838,7 +848,13 @@ class RegionService:
                 new_proxy_address=new_proxy_address or "",
             )
 
-        except Exception as e:
-            logger.exception(f"Failed to update environment variables for cloud region {cloud_region_id}")
+        except Exception as error:
+            logger.error(
+                "cloud_region_env_write_failed region=%s failed_stage=%s error_type=%s",
+                cloud_region_id,
+                "update_env",
+                type(error).__name__,
+                exc_info=safe_exception_info(error),
+            )
             # 不抛出异常，避免影响云区域更新流程
             return 0
