@@ -16,7 +16,8 @@ CMDB 曾在 Django `runserver` 启动时清空并重建全部字段缓存。该�
 
 1. 删除 `CmdbConfig.ready()` 中的缓存初始化，启动阶段不读、不删、不刷新缓存。
 2. 全文检索排除字段与 organization/user 字段映射由同一次模型扫描构建为一个完整
-   快照 `cmdb:field_metadata:v2`，首次使用时加载，TTL 为一小时。
+   快照 `cmdb:field_metadata:v3`，首次使用时加载，TTL 为一小时。排除项是
+   `模型 ID|属性 ID`，只作用于声明该字段的模型。
 3. 单模型 attrs 使用 `cmdb:model_attrs:v2:<model_id>` 独立按需加载，数据统一来自
    `ModelManage.search_model_attr`，包含其既有标准化与唯一规则信息。
 4. 模型创建、复制、删除及字段新增、删除成功后，失效目标模型 attrs 和全局快照；
@@ -38,14 +39,14 @@ CMDB 曾在 Django `runserver` 启动时清空并重建全部字段缓存。该�
 
 ## Compatibility and Rollout
 
-v2 key 与旧缓存命名空间隔离，避免读取历史 attrs 的不一致数据形状。模型写后失效
-和 `clear_cache()` 会定向清除相关旧 key；缓存均有 TTL，因此发布不要求停机、数据库
-迁移、启动预热或 Redis 全库清理。
+v3 key 与 v2 的全局属性 ID 列表隔离。模型写后失效和 `clear_cache()` 会定向清除
+v3 与 v2 旧 key；缓存均有 TTL，因此发布不要求停机、数据库迁移、启动预热或 Redis
+全库清理。
 
 多进程生产环境沿用平台共享缓存配置，必须提供 `REDIS_CACHE_URL`；LocMem 是单进程
 开发与测试回退，无法跨进程传播写后失效。
 
-回滚代码后旧版本会继续使用其 v1 key 并自行重建。v2 key 只占用一个 TTL 周期，
+回滚到变更前的版本会继续使用 v2 key 并自行重建。v3 key 只占用一个 TTL 周期，
 不会影响旧版本读取。
 
 ## Verification
