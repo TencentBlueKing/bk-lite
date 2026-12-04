@@ -528,6 +528,20 @@ export const emptyPoints = (): PointsProbe => ({ kind: 'ok', points: [] });
 export const emptySeries = (): SeriesProbe => ({ kind: 'ok', series: [] });
 export const emptyStatus = (): StatusSeriesProbe => ({ kind: 'ok', series: [] });
 
+/**
+ * 有上报状态就用最晚的那条。完全没有状态序列时，只有真正的资源读数才算运行中。
+ * 0 和空都不算。状态序列已经存在、只是这个容器没有点时，也不再猜成运行中。
+ */
+export const resolveContainerStatus = (
+  reported: string | null,
+  meaningfulResource: boolean,
+  statusAvailable: boolean
+): string => {
+  if (reported) return reported;
+  if (!statusAvailable && meaningfulResource) return 'running';
+  return 'exited';
+};
+
 /** 窗口里同一容器出现过多种状态时，取时间最晚的那条。没有状态序列则交给调用方推断。 */
 export const latestContainerStatus = (
   series: readonly StatusSeries[],
@@ -674,7 +688,34 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
   const rangedOrFresh = (rangeValue: number | null, fresh: number | null) => (
     rangeValue != null ? rangeValue : fresh
   );
-  const cpuRows = resourceNames.map((name) => {
+  const instantNumber = (probe: Probe, name: string): number | null => {
+    if (probe.kind === 'error') return null;
+    const sample = instantOf(probe, name)[0]?.sample;
+    return typeof sample === 'number' && Number.isFinite(sample) ? sample : null;
+  };
+  const gaugeValue = (series: readonly NamedSeries[], values: Probe, times: Probe, name: string) => (
+    rangedOrFresh(latestWindowValue(pointsOf(series, name)), freshValue(readGauge(values, times, name)))
+  );
+  const rateValue = (series: readonly NamedSeries[], probe: Probe, name: string) => (
+    rangedOrFresh(latestWindowValue(pointsOf(series, name)), instantNumber(probe, name))
+  );
+  const meaningfulResource = (name: string) => [
+    gaugeValue(cpuSeries, input.cpuValue, input.cpuTime, name),
+    gaugeValue(memSeries, input.memPercentValue, input.memPercentTime, name),
+    gaugeValue(memBytesSeries, input.memBytesValue, input.memBytesTime, name),
+    rateValue(netRxSeries, input.netRxValue, name),
+    rateValue(netTxSeries, input.netTxValue, name),
+    rateValue(diskReadSeries, input.diskReadValue, name),
+    rateValue(diskWriteSeries, input.diskWriteValue, name)
+  ].some((value) => typeof value === 'number' && value !== 0);
+  const statusAvailable = input.statusSeries.kind === 'ok' && statusSeries.length > 0;
+  const statusOf = (name: string) => resolveContainerStatus(
+    latestContainerStatus(statusSeries, name),
+    meaningfulResource(name),
+    statusAvailable
+  );
+  const rankNames = resourceNames.filter((name) => statusOf(name) === 'running' || meaningfulResource(name));
+  const cpuRows = rankNames.map((name) => {
     const reading = readGauge(input.cpuValue, input.cpuTime, name);
     const value = rangedOrFresh(latestWindowValue(pointsOf(cpuSeries, name)), freshValue(reading));
     return {
@@ -695,7 +736,7 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
       return { name: bestCpu.name, figure: percentText(bestCpu.primary), sub: '' };
     });
 
-  const memRows = resourceNames.map((name) => {
+  const memRows = rankNames.map((name) => {
     const reading = readGauge(input.memPercentValue, input.memPercentTime, name);
     const bytes = readGauge(input.memBytesValue, input.memBytesTime, name);
     const value = rangedOrFresh(latestWindowValue(pointsOf(memSeries, name)), freshValue(reading));
@@ -786,11 +827,6 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     ? 'ready'
     : (input.netRxChart.kind === 'error' || input.netTxChart.kind === 'error' ? 'error' : 'empty');
 
-  const instantNumber = (probe: Probe, name: string): number | null => {
-    if (probe.kind === 'error') return null;
-    const sample = instantOf(probe, name)[0]?.sample;
-    return typeof sample === 'number' && Number.isFinite(sample) ? sample : null;
-  };
   /** 窗口内最后一个非空点优先。过期的即时读数不能把空窗口填成数字。 */
   const rangedGauge = (series: readonly NamedSeries[], name: string, fresh: number | null) => (
     rangedOrFresh(latestWindowValue(pointsOf(series, name)), fresh)
@@ -799,7 +835,7 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     rangedOrFresh(latestWindowValue(pointsOf(series, name)), instantNumber(probe, name))
   );
 
-  const netRank = bySum(resourceNames.map((name) => {
+  const netRank = bySum(rankNames.map((name) => {
     const left = rangedRate(netRxSeries, input.netRxValue, name);
     const right = rangedRate(netTxSeries, input.netTxValue, name);
     const stale = left == null && right == null;
@@ -814,7 +850,7 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
         ?? null
     };
   }));
-  const diskRank = bySum(resourceNames.map((name) => {
+  const diskRank = bySum(rankNames.map((name) => {
     const left = rangedRate(diskReadSeries, input.diskReadValue, name);
     const right = rangedRate(diskWriteSeries, input.diskWriteValue, name);
     const stale = left == null && right == null;
@@ -837,7 +873,7 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     stale: row.stale,
     sourceSec: row.sourceSec
   })));
-  const memBytesRank = byPrimary(resourceNames.map((name) => {
+  const memBytesRank = byPrimary(rankNames.map((name) => {
     const reading = readGauge(input.memBytesValue, input.memBytesTime, name);
     const value = rangedGauge(memBytesSeries, name, freshValue(reading));
     const point = latestWindowPoint(pointsOf(memBytesSeries, name));
@@ -865,19 +901,20 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
       ?? latestWindowPoint(pointsOf(memBytesSeries, name))
       ?? latestWindowPoint(pointsOf(restartSeries, name));
     const gauge = [cpu, memPercent, memBytes, restarts].find((item) => item.kind !== 'missing');
-    const reported = latestContainerStatus(statusSeries, name);
+    const status = statusOf(name);
+    const visible = status === 'running';
     return {
       name,
-      status: reported ?? 'running',
-      cpu: cpuValue,
-      memPercent: memPercentValue,
-      memBytes: memBytesValue,
-      netRx: rangedRate(netRxSeries, input.netRxValue, name),
-      netTx: rangedRate(netTxSeries, input.netTxValue, name),
-      diskRead: rangedRate(diskReadSeries, input.diskReadValue, name),
-      diskWrite: rangedRate(diskWriteSeries, input.diskWriteValue, name),
-      restarts: restartValue,
-      stale: cpuValue == null,
+      status,
+      cpu: visible ? cpuValue : null,
+      memPercent: visible ? memPercentValue : null,
+      memBytes: visible ? memBytesValue : null,
+      netRx: visible ? rangedRate(netRxSeries, input.netRxValue, name) : null,
+      netTx: visible ? rangedRate(netTxSeries, input.netTxValue, name) : null,
+      diskRead: visible ? rangedRate(diskReadSeries, input.diskReadValue, name) : null,
+      diskWrite: visible ? rangedRate(diskWriteSeries, input.diskWriteValue, name) : null,
+      restarts: visible ? restartValue : null,
+      stale: !visible || cpuValue == null,
       sourceSec: source?.time ?? (gauge ? gauge.sourceSec : null)
     } satisfies InventoryRow;
   }).sort(compareInventoryRows);
@@ -910,7 +947,7 @@ export const buildDockerProView = (input: DockerProInput): DockerProView => {
     netPhase: netPhase === 'error' ? 'error' : (netRx.length || netTx.length ? 'ready' : 'empty'),
     cpuSeries,
     cpuPhase: input.cpuChart.kind === 'error' ? 'error' : (cpuSeries.length ? 'ready' : 'empty'),
-    cpuCandidates: cpuRankRows(cpuSeries),
+    cpuCandidates: cpuRankRows(cpuSeries).filter((row) => rankNames.includes(row.name)),
     memPercentSeries: memSeries,
     memPercentPhase: input.memPercentChart.kind === 'error' ? 'error' : (memSeries.length ? 'ready' : 'empty'),
     memBytesSeries,

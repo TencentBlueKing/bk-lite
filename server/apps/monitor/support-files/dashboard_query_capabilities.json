@@ -2302,13 +2302,6 @@
       "template": "apache_scboard_waiting{__$labels__}"
     },
     {
-      "id": "dashboard:v1:457a40cd",
-      "object_names": [
-        "Docker"
-      ],
-      "template": "max by (container_name, container_status) (docker_container_status_container_id{__$labels__})"
-    },
-    {
       "id": "dashboard:v1:45a1d079",
       "object_names": [
         "RabbitMQ"
@@ -6174,6 +6167,13 @@
         "Apache"
       ],
       "template": "apache_scboard_reading{__$labels__}"
+    },
+    {
+      "id": "dashboard:v1:c5013027",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "tlast_over_time(docker_container_status_container_id{__$labels__}[__$window__])"
     },
     {
       "id": "dashboard:v1:c5376398",

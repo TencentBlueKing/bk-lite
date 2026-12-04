@@ -28,7 +28,7 @@ import {
 } from '../layered/docker-alert';
 import { DOCKER_PRO_QUERY } from '../layered/queries';
 import { buildSearchParams } from '../../../shared/utils';
-import { connectWithinQueryStep, readNamedSeries, readPoints, readStatusSeries } from '../layered/samples';
+import { connectWithinQueryStep, readInstantSamples, readNamedSeries, readPoints, readStatusSeries, statusSeriesFromInstant } from '../layered/samples';
 import {
   buildDockerProView,
   bytesText,
@@ -729,7 +729,7 @@ describe('docker pro dashboard gates', () => {
   it('puts units in table headers and exports CSV without unit suffixes in cells', () => {
     const view = render(
       <DockerInventory
-        stoppedCount={2}
+        stoppedCount={4}
         rows={[{
           name: 'minio',
           cpu: 16,
@@ -1596,9 +1596,9 @@ describe('docker pro dashboard gates', () => {
   });
 
   it('lists non-running containers with status, and leaves the CPU focus caption empty', async () => {
-    expect(DOCKER_PRO_QUERY.statusSeries).toContain('container_name');
-    expect(DOCKER_PRO_QUERY.statusSeries).toContain('container_status');
-    expect(DOCKER_PRO_QUERY.statusSeries).toContain('docker_container_status_container_id');
+    expect(DOCKER_PRO_QUERY.statusSeries).toBe(
+      'tlast_over_time(docker_container_status_container_id{__$labels__}[__$window__])'
+    );
     const status = readStatusSeries({
       data: {
         result: [
@@ -1616,6 +1616,18 @@ describe('docker pro dashboard gates', () => {
           },
           {
             metric: { container_name: 'loop', container_status: 'restarting' },
+            values: [[300, '1']]
+          },
+          {
+            metric: { container_name: 'api', container_status: 'running' },
+            values: [[300, '1']]
+          },
+          {
+            metric: { container_name: 'ghost', container_status: 'running' },
+            values: [[300, '1']]
+          },
+          {
+            metric: { container_name: 'low', container_status: 'running' },
             values: [[300, '1']]
           }
         ]
@@ -1712,7 +1724,7 @@ describe('docker pro dashboard gates', () => {
     expect(oldRow?.textContent).not.toContain('0.0');
     expect(list.container.textContent).toContain('已暂停');
     expect(list.container.textContent).toContain('重启中');
-    expect(list.container.querySelector('[data-docker-unreported-stopped]')?.textContent).toBe('另有 2 个已停止容器未上报明细');
+    expect(list.container.querySelector('[data-docker-unreported-stopped]')).toBeNull();
 
     const cpuHeader = [...list.container.querySelectorAll('th')].find((cell) => cell.textContent?.includes('CPU'));
     const sortCpu = () => fireEvent.click(cpuHeader?.querySelector('.ant-table-column-sorters') as Element);
@@ -1757,11 +1769,179 @@ describe('docker pro dashboard gates', () => {
     covered.unmount();
 
     i18n.locale = 'en';
-    const english = render(<DockerInventory rows={view.inventory} stoppedCount={5} />);
+    const english = render(<DockerInventory rows={view.inventory} stoppedCount={8} />);
     expect(english.container.querySelector('[data-docker-unreported-stopped]')?.textContent)
       .toBe('2 more stopped containers have no reported detail');
     english.unmount();
     i18n.locale = 'zh';
+  });
+
+  it('keeps a short exited status across a coarse 7d step and does not call zero samples running', () => {
+    const end = now;
+    const hour = 3600;
+    const exitedAt = end - 120;
+    const samples = readInstantSamples({
+      data: {
+        result: [
+          { metric: { container_name: 'old', container_status: 'running' }, value: [end, String(end - 6 * 86400)] },
+          { metric: { container_name: 'old', container_status: 'exited' }, value: [end, String(exitedAt)] },
+          { metric: { container_name: 'api', container_status: 'running' }, value: [end, String(end - 30)] }
+        ]
+      }
+    });
+    const status = statusSeriesFromInstant(samples);
+    expect(status.find((item) => item.name === 'old' && item.status === 'exited')?.points[0]?.time).toBe(exitedAt);
+    const quiet = {
+      cpuValue: emptyProbe(),
+      cpuTime: emptyProbe(),
+      memPercentValue: emptyProbe(),
+      memPercentTime: emptyProbe(),
+      memBytesValue: emptyProbe(),
+      memBytesTime: emptyProbe(),
+      restartValue: emptyProbe(),
+      restartTime: emptyProbe(),
+      netRxValue: emptyProbe(),
+      netTxValue: emptyProbe(),
+      diskReadValue: emptyProbe(),
+      diskWriteValue: emptyProbe(),
+      memPercentChart: emptySeries(),
+      memBytesChart: emptySeries(),
+      runningValue: emptyProbe(),
+      runningTime: emptyProbe(),
+      stoppedValue: emptyProbe(),
+      stoppedTime: emptyProbe()
+    };
+    const hourly = (name: string, value: number) => ({
+      name,
+      points: [
+        { time: end - 2 * hour, value },
+        { time: end - hour, value },
+        { time: end, value }
+      ]
+    });
+    const coarse = viewOf({
+      ...quiet,
+      stepSeconds: hour,
+      windowStart: end - 7 * 24 * hour,
+      windowEnd: end,
+      runningChart: { kind: 'ok', points: [{ time: end, value: 1 }] },
+      stoppedChart: { kind: 'ok', points: [{ time: end, value: 1 }] },
+      cpuChart: { kind: 'ok', series: [hourly('api', 22), hourly('old', 0)] },
+      memPercentChart: { kind: 'ok', series: [hourly('api', 40)] },
+      memBytesValue: namedProbe('api', 2 * 1024 * 1024),
+      memBytesTime: { kind: 'ok', samples: [{ labels: { container_name: 'api' }, evalSec: end, sample: end }] },
+      restartChart: { kind: 'ok', series: [hourly('old', 0)] },
+      statusSeries: { kind: 'ok', series: status }
+    });
+    expect(coarse.focusCpu.sub).toBe('');
+    expect(coarse.focusCpu.name).toBe('api');
+    expect(coarse.focusMem.sub).toContain('已用');
+    expect(coarse.inventory.find((row) => row.name === 'old')).toMatchObject({
+      status: 'exited',
+      cpu: null,
+      memPercent: null,
+      restarts: null
+    });
+    expect(coarse.cpuCandidates.map((row) => row.name)).not.toContain('old');
+    expect(coarse.focusCpu.name).not.toBe('old');
+
+    const stoppedNames = ['s1', 's2', 's3', 's4', 's5', 's6', 's7'];
+    const missing = viewOf({
+      ...quiet,
+      stepSeconds: hour,
+      windowEnd: end,
+      stoppedChart: { kind: 'ok', points: [{ time: end, value: 7 }] },
+      cpuChart: { kind: 'ok', series: stoppedNames.map((name) => hourly(name, 0)) },
+      restartChart: { kind: 'ok', series: stoppedNames.map((name) => hourly(name, 0)) },
+      statusSeries: emptyStatus()
+    });
+    expect(missing.inventory.map((row) => row.status)).toEqual(stoppedNames.map(() => 'exited'));
+    expect(missing.inventory.every((row) => row.cpu == null && row.restarts == null)).toBe(true);
+    expect(missing.focusCpu.phase).toBe('empty');
+    expect(missing.cpuCandidates).toEqual([]);
+    const listed = render(<DockerInventory rows={missing.inventory} stoppedCount={7} />);
+    expect(listed.container.textContent).toContain('已停止');
+    expect(listed.container.textContent).not.toContain('运行中');
+    expect(listed.container.textContent).toContain('—');
+    expect(listed.container.textContent).not.toContain('0.0');
+    expect(listed.container.querySelector('[data-docker-unreported-stopped]')).toBeNull();
+    listed.unmount();
+    const extra = render(<DockerInventory rows={missing.inventory} stoppedCount={9} />);
+    expect(extra.container.querySelector('[data-docker-unreported-stopped]')?.textContent).toBe('另有 2 个已停止容器未上报明细');
+    extra.unmount();
+    const mislabeled = missing.inventory.map((row) => ({ ...row, status: 'running' }));
+    const stillListed = render(<DockerInventory rows={mislabeled} stoppedCount={7} />);
+    expect(stillListed.container.querySelector('[data-docker-unreported-stopped]')).toBeNull();
+    stillListed.unmount();
+
+    const runningNames = Array.from({ length: 11 }, (_, index) => `run-${index}`);
+    const happyStatus = statusSeriesFromInstant(readInstantSamples({
+      data: {
+        result: [
+          ...runningNames.map((name) => ({
+            metric: { container_name: name, container_status: 'running' },
+            value: [end, String(end - 30)]
+          })),
+          ...stoppedNames.map((name) => ({
+            metric: { container_name: name, container_status: 'exited' },
+            value: [end, String(end - 90)]
+          }))
+        ]
+      }
+    }));
+    const happy = viewOf({
+      ...quiet,
+      stepSeconds: 60,
+      windowStart: end - 15 * 60,
+      windowEnd: end,
+      runningChart: { kind: 'ok', points: [{ time: end, value: 11 }] },
+      stoppedChart: { kind: 'ok', points: [{ time: end, value: 7 }] },
+      cpuChart: {
+        kind: 'ok',
+        series: [
+          ...runningNames.map((name, index) => ({ name, points: [{ time: end, value: 30 - index }] })),
+          ...stoppedNames.map((name) => ({ name, points: [{ time: end, value: 0 }] }))
+        ]
+      },
+      memPercentChart: { kind: 'ok', series: [{ name: 'run-0', points: [{ time: end, value: 40 }] }] },
+      memBytesValue: namedProbe('run-0', 3 * 1024 * 1024),
+      memBytesTime: { kind: 'ok', samples: [{ labels: { container_name: 'run-0' }, evalSec: end, sample: end }] },
+      statusSeries: { kind: 'ok', series: happyStatus }
+    });
+    expect(happy.focusCpu.sub).toBe('');
+    expect(happy.focusCpu.name).toBe('run-0');
+    expect(happy.focusMem.sub).toContain('已用');
+    expect(happy.inventory.filter((row) => row.status === 'running').map((row) => row.name)).toEqual(runningNames);
+    expect(happy.inventory.filter((row) => row.status === 'exited')).toHaveLength(7);
+    expect(happy.inventory.find((row) => row.name === 's1')?.cpu).toBeNull();
+    const pane = render(
+      <OverviewPane
+        phase="ready"
+        view={happy}
+        alertPhase="ready"
+        alertCount={0}
+        alertEvents={[]}
+        onOpenAlerts={() => undefined}
+        onOpenCpuMemory={() => undefined}
+        onRetry={() => undefined}
+        onRetryAlerts={() => undefined}
+      />
+    );
+    expect(pane.container.textContent).not.toContain('这段时间最高');
+    expect(pane.container.textContent).toContain('已用');
+    pane.unmount();
+    const inventory = render(<DockerInventory rows={happy.inventory} stoppedCount={7} />);
+    const names = [...inventory.container.querySelectorAll('tbody tr')]
+      .filter((row) => row.querySelector('[data-docker-status]'))
+      .map((row) => row.querySelector('td')?.textContent);
+    expect(names.slice(0, 11)).toEqual(runningNames);
+    expect(names.slice(11)).toEqual(stoppedNames);
+    expect(inventory.container.querySelector('[data-docker-unreported-stopped]')).toBeNull();
+    const stoppedRow = [...inventory.container.querySelectorAll('tbody tr')].find((row) => row.textContent?.includes('s1'));
+    expect(stoppedRow?.textContent).toContain('已停止');
+    expect(stoppedRow?.textContent).toContain('—');
+    expect(stoppedRow?.textContent).not.toContain('0.0');
+    inventory.unmount();
   });
 });
 

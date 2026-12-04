@@ -200,8 +200,7 @@ export function DockerInventory({
       column('restarts', '重启次数', 'right', sort)
     ];
   }, [mem.unit, read.unit, rx.unit, sort, statusFilter, statusFilters, tx.unit, write.unit, rows]);
-  const listedNonRunning = rows.filter((row) => row.status !== 'running').length;
-  const unreportedStopped = stoppedCount != null ? Math.max(0, stoppedCount - listedNonRunning) : 0;
+  const unreportedStopped = stoppedCount != null ? Math.max(0, stoppedCount - rows.length) : 0;
   const [noteId, noteFallback] = DOCKER_COPY.unreportedStopped;
   const note = t(noteId, noteFallback, { count: unreportedStopped });
   const narrowed = statusFilter != null && statusFilter.length !== statusFilters.length;

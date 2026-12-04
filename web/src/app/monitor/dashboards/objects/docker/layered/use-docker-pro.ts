@@ -9,7 +9,7 @@ import { buildSearchParams, runWithConcurrency } from '../../../shared/utils';
 import { selectProChartWindow } from '../../../shared/utils/pro-chart-window';
 import { DOCKER_PRO_QUERY, type DockerProQueryKey } from './queries';
 import { freshWindowSec, type Probe } from './reading';
-import { readInstantSamples, readNamedSeries, readPoints, readStatusSeries, type NamedPoint, type NamedSeries } from './samples';
+import { readInstantSamples, readNamedSeries, readPoints, statusSeriesFromInstant, type NamedPoint, type NamedSeries } from './samples';
 import {
   buildDockerProView,
   pinDockerQueryWindow,
@@ -198,7 +198,7 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
     };
     const loadStatus = async (): Promise<StatusSeriesProbe> => {
       try {
-        const result = await getInstanceQuery(buildSearchParams(
+        const result = await getInstanceInstantQuery(buildSearchParams(
           DOCKER_PRO_QUERY.statusSeries,
           unitOf('statusSeries'),
           current.idValues,
@@ -209,7 +209,7 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
           current.intervalSec,
           context
         ));
-        return { kind: 'ok', series: readStatusSeries(result) };
+        return { kind: 'ok', series: statusSeriesFromInstant(readInstantSamples(result)) };
       } catch {
         return { kind: 'error', series: [] };
       }

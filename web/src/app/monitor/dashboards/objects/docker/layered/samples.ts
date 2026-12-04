@@ -97,6 +97,28 @@ export const readInstantSamples = (payload: unknown): InstantSample[] => {
   return samples;
 };
 
+/**
+ * tlast_over_time 的样本值是最后一条原始点的时间，求值时刻对所有状态都一样。
+ * 用样本值当时间，粗步长的范围查询漏掉的短序列也能比出先后。
+ */
+export const statusSeriesFromInstant = (samples: readonly InstantSample[]): StatusSeries[] => {
+  const grouped = new Map<string, StatusSeries>();
+  samples.forEach((sample) => {
+    const name = sample.labels.container_name?.trim();
+    const status = sample.labels.container_status?.trim();
+    if (!name || !status || !Number.isFinite(sample.sample)) return;
+    const key = `${name}\u0000${status}`;
+    const existing = grouped.get(key);
+    if (existing && existing.points[0] != null && existing.points[0].time > sample.sample) return;
+    grouped.set(key, {
+      name,
+      status,
+      points: [{ time: sample.sample, value: sample.sample }]
+    });
+  });
+  return [...grouped.values()];
+};
+
 /** 同一容器的不同 container_status 各自成序列，后面按最后一个实点决定当前状态。 */
 export const readStatusSeries = (payload: unknown): StatusSeries[] => {
   const grouped = new Map<string, { name: string; status: string; points: Map<number, number | null> }>();
