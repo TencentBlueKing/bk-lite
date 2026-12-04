@@ -178,13 +178,13 @@ export default function DictionariesPage() {
           </FieldRow>
         </div>
       </OperateModal>
-      <ItsmDrawer title={entryOpen ? `${editingEntry ? '编辑' : '新增'}字典项` : `字典项 · ${current?.name || ''}`} open={Boolean(current)} width={900}
+      <ItsmDrawer fill={!entryOpen} title={entryOpen ? `${editingEntry ? '编辑' : '新增'}字典项` : `字典项 · ${current?.name || ''}`} open={Boolean(current)} width={900}
         confirmLoading={busy} footer={entryOpen ? <><Button disabled={busy} onClick={()=>confirmLeave(entryBaseline!==JSON.stringify([entryKey,entryLabel,order,enabled]),()=>setEntryOpen(false))}>返回字典项列表</Button><Button type="primary" loading={busy} onClick={()=>void saveEntry()}>保存</Button></> : null}
         onCancel={() => confirmLeave(entryOpen && entryBaseline!==JSON.stringify([entryKey,entryLabel,order,enabled]),()=>{ sequence.current++; setCurrent(null); setEntries([]); setEntryOpen(false); })}>
         {!entryOpen && <>
-        {canEditEntries && <ItsmListToolbar actions={<ItsmCreateButton onClick={() => editEntry(null)}>新增字典项</ItsmCreateButton>} />}
+        {canEditEntries && <div className="shrink-0"><ItsmListToolbar actions={<ItsmCreateButton onClick={() => editEntry(null)}>新增字典项</ItsmCreateButton>} /></div>}
         {error ? <Alert type="error" message={error} action={<Button onClick={() => { if (current) void openItems(current); }}>重试</Button>} /> :
-          <CustomTable queryKey={keyword} rowKey="id" loading={loading} dataSource={entries} scroll={{ y: '45vh' }} columns={[
+          <div className="min-h-0 flex-1"><CustomTable fill queryKey={keyword} rowKey="id" loading={loading} dataSource={entries} columns={[
             { title: '名称', dataIndex: 'label', key: 'label' },
             { title: '标识', dataIndex: 'key', key: 'key' },
             { title: '上级字典项', key: 'parent', render: (_: unknown, item: EntryItem) => entries.find(parent => parent.id === item.parent_id)?.label || '—' },
@@ -195,7 +195,7 @@ export default function DictionariesPage() {
                 if (!current) return;
                 try { await api.deleteDictionaryItem(current.id, item.id); await openItems(current); } catch (error) { showError(error); }
               }}]} /> }] : []),
-          ]} />}
+          ]} /></div>}
         </>}
       {entryOpen && <>
         <div className="flex flex-col gap-6">

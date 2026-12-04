@@ -93,7 +93,11 @@ it('删除其他分组不会切换当前选中分组', async () => {
   render(<TicketWorkbench />);
   await screen.findByRole('button', { name: '测试工单' });
   fireEvent.click(screen.getByRole('tab', { name: '我的历史' }));
-  fireEvent.click(screen.getByRole('button', { name: '删除分组 临时分组' }));
+  const removeGroup = screen.getByRole('button', { name: '删除分组 临时分组' });
+  expect(removeGroup.className).toContain('opacity-0');
+  expect(removeGroup.className).toContain('group-hover/view:opacity-100');
+  expect(removeGroup.className).toContain('[&_.anticon]:!text-xs');
+  fireEvent.click(removeGroup);
   fireEvent.click(await screen.findByRole('button', { name: /OK|确\s*定/ }));
   await waitFor(() => expect(screen.queryByRole('tab', { name: /临时分组/ })).toBeNull());
   expect(screen.getByRole('tab', { name: '我的历史' }).getAttribute('aria-selected')).toBe('true');

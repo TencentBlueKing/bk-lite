@@ -40,7 +40,7 @@ export function DutyCalendar({ date, onChange, rows, loading, create, edit }: Du
   const detailTitle = `${selectedDate} 值班`;
 
   return <div aria-busy={loading} className="min-w-0">
-    <div className="mb-2 flex flex-wrap items-center gap-1">
+    <div className="mb-4 flex flex-wrap items-center gap-1">
       <Button aria-label="上个月" icon={<LeftOutlined />} onClick={() => onChange(date.subtract(1, 'month'))} />
       <DatePicker picker="month" aria-label="选择排班月份" className="[&_input]:cursor-pointer" value={date} allowClear={false}
         format="YYYY年M月" onChange={value => value && onChange(value)} />
@@ -67,7 +67,7 @@ export function DutyCalendar({ date, onChange, rows, loading, create, edit }: Du
             {loading && <span aria-hidden="true" className="mt-1 h-3 w-2/3 animate-neutral-pulse rounded bg-[var(--color-fill-2)]" />}
             {shifts.slice(0, shifts.length > 2 ? 1 : 2).map(shift => <span key={shift.id} title={shift.name}
               className="mt-1.5 block w-full min-w-0 truncate text-xs leading-4 text-[var(--color-text-1)]">{shift.name}</span>)}
-            {shifts.length > 2 && <span className="mt-1 block text-xs leading-4 text-[var(--color-text-3)]">+{shifts.length - 1}</span>}
+            {shifts.length > 2 && <span className="mt-1 block text-xs font-semibold leading-4 tabular-nums text-[var(--color-text-3)]">+{shifts.length - 1}</span>}
           </button>;
         }} />
       <section aria-label={detailTitle} className="flex min-h-0 min-w-0 flex-col self-stretch overflow-hidden rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)]">

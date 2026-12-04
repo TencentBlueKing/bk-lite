@@ -6,6 +6,7 @@ import 'aieditor/dist/style.css';
 import { useIntl } from 'react-intl';
 import { useTranslation } from '@/utils/i18n';
 import { useThemeMode } from '@/theme';
+import { quietCharacterCount } from '@/app/opspilot/components/ai-editor';
 import { sanitizeArticleHtml } from './article-html';
 
 interface RichTextEditorProps {
@@ -47,6 +48,7 @@ export default function RichTextEditor({ editorRef, value, onChange, disabled }:
       },
       onChange: current => onChange(current.isEmpty() ? '' : current.getHtml()),
     });
+    quietCharacterCount(editor);
     editorRef.current = editor;
     return () => {
       editorRef.current = null;

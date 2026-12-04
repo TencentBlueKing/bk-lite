@@ -1,6 +1,6 @@
 'use client';
 import { cloneElement, useEffect, useRef, useState, type ReactElement } from 'react';
-import { Button, Form } from 'antd';
+import { Button, Form, Space } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useItsmApi } from '../api/useItsmApi';
 import type { FormChoice, FieldFetchBinding, FormFieldSchema, FormSchema } from '../types';
@@ -25,6 +25,7 @@ export function fetchDependencies(cfg?: FieldFetchBinding): string[] {
 export interface FetchContext { service_id?: number; ticket_id?: number; task_id?: number; preview?: boolean; schema?: FormSchema }
 interface Result { options: FormChoice[]; fills: Record<string, Record<string, unknown>>; value: unknown; receipt: string; has_more?: boolean }
 export type SharedFieldFetches = Map<string, { promise: Promise<unknown>; expiresAt: number; checks: Array<() => boolean> }>;
+const LOOSE_FETCH_FIELDS = new Set(['radio', 'checkbox', 'textarea', 'richtext', 'attachment', 'table', 'nestedTable', 'task', 'cab', 'signature', 'link', 'description', 'divider', 'tab', 'section', 'subProcessForm']);
 const MAX_CONCURRENT_FETCHES = 6;
 let activeFetches = 0;
 const pendingFetches: Array<() => void> = [];
@@ -218,11 +219,21 @@ export function ScopedFetchControl({ field, context, children, value, onChange, 
     showSearch: true, filterOption: false, loading, onSearch: (text: string) => { setQuery(text); setPage(1); },
   });
   const notice = awaitingRefresh || error || result?.has_more;
+  const control = cloneElement(children as ReactElement<Record<string, unknown> & { className?: string }>, props);
+  const joined = !LOOSE_FETCH_FIELDS.has(field.type);
+  const refreshButton = <Button type={joined ? 'default' : 'text'} className={joined ? undefined : 'shrink-0'} icon={<ReloadOutlined />} loading={loading} aria-label="刷新取数" title="刷新取数" disabled={loading || missing} onClick={() => refreshCurrent(1)} />;
   return <div className="flex min-w-0 flex-col gap-1">
-    <div className="flex min-w-0 items-start gap-1">
-      <div className="min-w-0 flex-1">{cloneElement(children as ReactElement<Record<string, unknown>>, props)}</div>
-      <Button type="text" className="shrink-0" icon={<ReloadOutlined />} loading={loading} aria-label="刷新取数" title="刷新取数" disabled={loading || missing} onClick={() => refreshCurrent(1)} />
-    </div>
+    {joined ? (
+      <Space.Compact block className="min-w-0 w-full">
+        {cloneElement(control, { className: ['min-w-0 flex-1', control.props.className].filter(Boolean).join(' ') })}
+        {refreshButton}
+      </Space.Compact>
+    ) : (
+      <div className="flex min-w-0 items-start gap-1">
+        <div className="min-w-0 flex-1">{control}</div>
+        {refreshButton}
+      </div>
+    )}
     {notice ? <div className="flex items-center gap-2 text-xs text-[var(--color-text-3)]">
       {result?.has_more && <Button size="small" type="link" className="!px-0" disabled={loading} onClick={() => refreshCurrent(page + 1)}>加载更多</Button>}
       {awaitingRefresh && !loading && <span>依赖已变化，请刷新取数</span>}

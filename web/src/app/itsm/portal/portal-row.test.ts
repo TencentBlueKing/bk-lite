@@ -1,17 +1,16 @@
 import { expect, it } from 'vitest';
-import { groupPortalRows } from './portal-row';
+import { alignPortalRow } from './portal-row';
 
-it('半宽成对，整行独占，排不下时换行', () => {
-  expect(groupPortalRows([
-    { type: 'stats', width: 12 },
-    { type: 'services', width: 6 },
-    { type: 'tickets', width: 6 },
-    { type: 'todo', width: 6 },
-    { type: 'trend', width: 12 },
-  ]).map(row => row.map(item => item.type))).toEqual([
-    ['stats'],
-    ['services', 'tickets'],
-    ['todo'],
-    ['trend'],
+it('短内容按本行最高卡片对齐，不因此进入内部滚动', () => {
+  expect(alignPortalRow([160, 240], 380)).toEqual([
+    { height: 240, scroll: false },
+    { height: 240, scroll: false },
+  ]);
+});
+
+it('超过上限时整行停在上限，只有超高的卡片内部滚动', () => {
+  expect(alignPortalRow([120, 560], 380)).toEqual([
+    { height: 380, scroll: false },
+    { height: 380, scroll: true },
   ]);
 });

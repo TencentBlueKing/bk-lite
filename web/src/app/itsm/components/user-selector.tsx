@@ -22,12 +22,13 @@ interface UserSelectorProps {
   ariaLabel?: string;
   status?: '' | 'error' | 'warning';
   allowClear?: boolean;
+  className?: string;
   transfer?: { ticketId: number; taskId: number };
 }
 
 const PAGE_SIZE = 10;
 
-export function UserSelector({ id, value = [], onChange, multiple = true, placeholder, disabled, ariaLabel, status, allowClear = false, transfer }: UserSelectorProps) {
+export function UserSelector({ id, value = [], onChange, multiple = true, placeholder, disabled, ariaLabel, status, allowClear = false, className, transfer }: UserSelectorProps) {
   const { t } = useTranslation();
   const api = useItsmApi();
   const { settings } = useItsmRuntimeSettings();
@@ -102,7 +103,7 @@ export function UserSelector({ id, value = [], onChange, multiple = true, placeh
       allowClear={allowClear}
       mode={multiple ? 'multiple' : undefined}
       showSearch
-      className="w-full"
+      className={['w-full', className].filter(Boolean).join(' ')}
       placeholder={placeholder || t('itsm.admin.searchUser')}
       disabled={disabled}
       value={multiple ? value : value[0]}

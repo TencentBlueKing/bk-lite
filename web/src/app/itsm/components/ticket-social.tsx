@@ -14,6 +14,7 @@ interface Relation { id: number; related_id: number; related_sn: string; related
 interface RelationsData { items: Relation[]; can_manage: boolean }
 
 const TAG_COLORS = ['#1677ff', '#13c2c2', '#52c41a', '#faad14', '#fa8c16', '#f5222d', '#eb2f96', '#722ed1'];
+const pulse = 'animate-neutral-pulse motion-reduce:animate-none rounded-md bg-[var(--color-fill-1)]';
 
 export function TicketHeaderSocial({ ticketId, sn }: { ticketId: number; sn?: string }) {
   const t = useItsmErrorText();
@@ -47,7 +48,11 @@ export function TicketHeaderSocial({ ticketId, sn }: { ticketId: number; sn?: st
     try { await operation(); await load(); } catch (e) { showItsmError(e, t('itsm.common.operationFailed', '操作失败，请重试'), message.error); } finally { setBusy(false); }
   };
   if (error) return <Alert type="error" message={error} action={<Button onClick={() => void load().catch((e: unknown) => setError(getItsmInlineError(e, t('itsm.common.operationFailed', '操作失败，请重试')) || ''))}>重试</Button>} />;
-  if (!loaded) return <Spin />;
+  if (!loaded) return <div role="status" aria-busy="true" aria-label="正在加载工单操作" className="flex items-center gap-2">
+    <div aria-hidden="true" className={`h-6 w-6 ${pulse}`} />
+    <div aria-hidden="true" className={`h-6 w-6 ${pulse}`} />
+    <div aria-hidden="true" className={`h-6 w-16 ${pulse}`} />
+  </div>;
   return <div className="flex flex-wrap items-center gap-2">
     <div className="flex items-center gap-1" role="group" aria-label="工单快捷操作">
       {sn ? <CopyTicketNumber sn={sn} /> : null}
@@ -103,7 +108,11 @@ export function TicketRelations({ ticketId }: { ticketId: number }) {
     try { await operation(); setSelected(undefined); setSelectOpen(false); await load(); } catch (e) { showItsmError(e, t('itsm.common.operationFailed', '操作失败，请重试'), message.error); } finally { setBusy(false); }
   };
   if (error) return <Alert type="error" message={error} action={<Button onClick={() => void load().catch((e: unknown) => setError(getItsmInlineError(e, t('itsm.common.operationFailed', '操作失败，请重试')) || ''))}>重试</Button>} />;
-  if (!loaded) return <Spin />;
+  if (!loaded) return <div role="status" aria-busy="true" aria-label="正在加载关联工单" className="flex flex-col gap-3 py-2">
+    <div aria-hidden="true" className={`h-8 w-28 ${pulse}`} />
+    <div aria-hidden="true" className={`h-16 rounded-lg ${pulse}`} />
+    <div aria-hidden="true" className={`h-16 rounded-lg ${pulse}`} />
+  </div>;
   return <div className="flex flex-col gap-4 py-2">
     {data.can_manage ? <><Button onClick={()=>setSelectOpen(true)}>添加关联单</Button><ItsmDrawer title="选择关联工单" open={selectOpen} onCancel={()=>setSelectOpen(false)} confirmLoading={busy} footer={null}><div className="flex flex-col gap-2"><Select aria-label="搜索关联工单" showSearch filterOption={false} placeholder="按单号或标题搜索" searchValue={keyword} onSearch={setKeyword} loading={searching} value={selected} onChange={setSelected} options={options} virtual={false} optionRender={(option) => <div className="flex flex-col gap-1 py-1"><span className="whitespace-normal break-words text-sm">{option.data.title}</span><span className="text-xs text-[var(--color-text-3)]">{option.data.sn}</span></div>} notFoundContent={searching ? <Spin size="small" /> : '没有可关联的工单'} className="w-full" /><Button disabled={!selected} loading={busy} onClick={() => selected && void mutate(() => api.addRelation(ticketId, selected))}>建立关联</Button></div></ItsmDrawer></> : null}
     {data.items.length ? data.items.map((item) => <div key={item.id} className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] p-3"><Link href={`/itsp/tickets/${item.related_id}`} className="break-words text-sm text-[var(--color-primary)]">{item.related_sn}<span className="mt-1 block text-[var(--color-text-1)]">{item.related_title}</span></Link><div className="flex items-center justify-between"><Tag>{item.relation_type === 'related' ? '关联工单' : item.relation_type === 'child' ? '子流程关联' : '业务关联'}</Tag>{item.can_remove ? <Popconfirm title="解除这两张工单的关联？" description="两端同时解除，不删除工单。" onConfirm={() => mutate(() => api.removeRelation(ticketId, item.id))}><Button size="small" type="text" danger disabled={busy}>解除关联</Button></Popconfirm> : null}</div></div>) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无关联工单" />}

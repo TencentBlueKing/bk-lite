@@ -51,7 +51,10 @@ it('发布状态按当前启用版本分组，与关键词共同筛选并回到�
   fireEvent.click(screen.getByRole('tab',{name:'已发布'}));
   expect(screen.getByText('采购流程1')).toBeTruthy();
   expect(screen.queryByText('草稿流程')).toBeNull();
-  fireEvent.change(screen.getByRole('searchbox',{name:'搜索流程'}),{target:{value:'draft'}});
+  const search = screen.getByRole('searchbox',{name:'搜索流程'});
+  fireEvent.change(search,{target:{value:'draft'}});
+  fireEvent.keyDown(search,{key:'Enter',code:'Enter',charCode:13});
+  fireEvent.keyUp(search,{key:'Enter',code:'Enter',charCode:13});
   expect(screen.queryByText('采购流程1')).toBeNull();
   fireEvent.click(screen.getByRole('tab',{name:'未发布'}));
   expect(screen.getByText('草稿流程')).toBeTruthy();

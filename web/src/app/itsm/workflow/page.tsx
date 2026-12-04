@@ -5,7 +5,7 @@ import { showItsmError, ItsmInputError } from '@/app/itsm/components/error-feedb
 
 import { ItsmListToolbar, ItsmListTabs, ItsmCreateButton, ItsmRowActions } from '@/app/itsm/components/list-controls';
 
-import { Alert, Button, Empty, Popconfirm, Spin, Tag, Tooltip, message } from 'antd';
+import { Alert, Button, Empty, Popconfirm, Tag, Tooltip, message } from 'antd';
 import { ImportDialog } from '../components/import-dialog';
 import { CopyOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import { ItsmDrawer as OperateModal } from '@/app/itsm/components/interaction-surfaces';
@@ -109,14 +109,17 @@ export default function WorkflowListPage() {
       ]} />}
 
     ]} />
-    <OperateModal title={`${selected?.name || ''} · 版本管理`} width={760} open={!!selected} footer={null} onCancel={()=>{requestId.current++;setSelected(null);}}>
-      <Alert type="info" showIcon className="mb-4" message="草稿可编辑，发布后锁定。启用历史版本仅影响新工单，已有工单继续使用原版本。" />
-      {versionError ? <Alert type="error" message={versionError} action={<Button onClick={()=>selected && void loadVersions(selected)}>重试</Button>} /> : <Spin spinning={versionLoading}><CustomTable<Version> rowKey="id" size="small" scroll={{y: '45vh'}} dataSource={versions} locale={{emptyText:<Empty description="暂无版本，保存设计后生成草稿" />}} columns={[
+    <OperateModal fill title={`${selected?.name || ''} · 版本管理`} width={760} open={!!selected} footer={null} onCancel={()=>{requestId.current++;setSelected(null);}}>
+      <Alert type="info" showIcon className="mb-4 shrink-0" message="草稿可编辑，发布后锁定。启用历史版本仅影响新工单，已有工单继续使用原版本。" />
+      {versionError ? <Alert type="error" message={versionError} action={<Button onClick={()=>selected && void loadVersions(selected)}>重试</Button>} /> : versionLoading ? <div role="status" aria-busy="true" aria-label="正在加载版本" className="flex min-h-0 flex-1 flex-col gap-2">
+        <div aria-hidden="true" className="h-8 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)] motion-reduce:animate-none" />
+        {Array.from({ length: 4 }, (_, index) => <div key={index} aria-hidden="true" className="h-10 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)] motion-reduce:animate-none" />)}
+      </div> : <div className="min-h-0 flex-1"><CustomTable<Version> fill rowKey="id" size="small" dataSource={versions} locale={{emptyText:<Empty description="暂无版本，保存设计后生成草稿" />}} columns={[
         {title:'版本',dataIndex:'version_no',render:value=>`V${value}`},
         {title:'状态',render:(_,row)=><Tag color={row.is_current?'processing':row.is_published?'default':'warning'}>{row.is_current?'当前版本':row.is_published?'历史版本':'草稿'}</Tag>},
         {title:'工单数',dataIndex:'ticket_count'},
         {title:'操作',render:(_,row)=>row.is_published && !row.is_current && data.can_publish ? <Popconfirm title={`启用 V${row.version_no}？`} description="新工单将使用该版本，已有工单不受影响。" okText="确认启用" cancelText="取消" onConfirm={()=>enable(row)}><Tooltip title="启用此版本"><Button type="text" icon={<PlayCircleOutlined />} loading={switching===row.id} disabled={switching!==undefined} aria-label="启用此版本" /></Tooltip></Popconfirm>:null}
-      ]}/></Spin>}
+      ]} /></div>}
     </OperateModal>
   </div>;
 }

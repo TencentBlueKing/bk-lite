@@ -1,23 +1,9 @@
-/** 按 12 栏把组件分成同一行。半宽两个一行，整行独占。窄屏由样式再折行。 */
-export function groupPortalRows<T extends { width: number }>(widgets: T[]): T[][] {
-  const rows: T[][] = [];
-  let row: T[] = [];
-  let span = 0;
-  widgets.forEach(item => {
-    const width = item.width === 12 ? 12 : 6;
-    if (span + width > 12) {
-      rows.push(row);
-      row = [];
-      span = 0;
-    }
-    row.push(item);
-    span += width;
-    if (span === 12) {
-      rows.push(row);
-      row = [];
-      span = 0;
-    }
-  });
-  if (row.length) rows.push(row);
-  return rows;
+/** 同一行门户卡片对齐到内容高度，最高不超过这一行的上限。超过上限才在卡片内部滚动。 */
+export function alignPortalRow(naturals: number[], cap: number) {
+  const finite = naturals.filter(height => Number.isFinite(height) && height > 0);
+  const row = Math.min(cap, Math.max(0, ...finite));
+  return naturals.map(natural => ({
+    height: row,
+    scroll: natural > cap,
+  }));
 }

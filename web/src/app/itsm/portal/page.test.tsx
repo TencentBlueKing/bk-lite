@@ -22,6 +22,15 @@ it('服务支持搜索、收藏与申请入口', async () => {
   expect(await screen.findByRole('combobox', { name: '服务目录筛选' })).toBeTruthy();
   fireEvent.change(screen.getByRole('textbox', { name: '搜索服务' }), { target: { value: '电脑' } });
   expect(screen.queryByRole('link', { name: /网络申请/ })).toBeNull();
+  const match = screen.getByRole('link', { name: /电脑申请/ }).closest('section');
+  expect(match?.className.includes('max-h-')).toBe(false);
+  expect(match?.classList.contains('is-capped')).toBe(false);
+  fireEvent.change(screen.getByRole('textbox', { name: '搜索服务' }), { target: { value: '没有这个' } });
+  const missing = await screen.findByText('未找到匹配的服务，试试其他关键词');
+  const emptyCard = missing.closest('section');
+  expect(emptyCard?.className.includes('max-h-')).toBe(false);
+  expect(emptyCard?.classList.contains('is-capped')).toBe(false);
+  fireEvent.change(screen.getByRole('textbox', { name: '搜索服务' }), { target: { value: '电脑' } });
   fireEvent.click(screen.getByRole('button', { name: '收藏电脑申请' }));
   await waitFor(() => expect(api.toggleFavorite).toHaveBeenCalledWith(1));
 });
