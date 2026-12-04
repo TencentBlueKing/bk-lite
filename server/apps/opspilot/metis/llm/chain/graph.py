@@ -178,7 +178,7 @@ def encode_stream_keepalive(encoder: EventEncoder, phase: str) -> str:
     )
 
 
-def encode_job_script_output(encoder: EventEncoder, tool_name: str, content: Any):
+def encode_job_script_output(encoder: EventEncoder, tool_name: str, content: Any, *, tool_call_id: str = ""):
     """脚本工具结束后，把展示块推给界面；模型从工具返回值读取状态和输出。"""
 
     if not str(tool_name or "").startswith("job_mgmt_"):
@@ -199,6 +199,8 @@ def encode_job_script_output(encoder: EventEncoder, tool_name: str, content: Any
     value = latest_display_payload(payload["task_id"])
     if not value:
         return None
+    if tool_call_id:
+        value = {**value, "tool_call_id": tool_call_id}
     return encoder.encode(
         CustomEvent(
             type=EventType.CUSTOM,
@@ -1308,7 +1310,7 @@ class BasicGraph(ABC):
             )
             # 标记已回填，避免后续 on_chain_end 用同一 ToolMessage 再发一遍 RESULT
             current_tool_calls[tool_call_id]["result_sent"] = True
-            output_event = encode_job_script_output(encoder, tool_name, tool_output)
+            output_event = encode_job_script_output(encoder, tool_name, tool_output, tool_call_id=tool_call_id)
             if output_event:
                 events.append(output_event)
         return events
@@ -1476,6 +1478,7 @@ class BasicGraph(ABC):
                 encoder,
                 str(getattr(message, "name", "") or ""),
                 message,
+                tool_call_id=display_id,
             )
             if output_event:
                 events.append(output_event)

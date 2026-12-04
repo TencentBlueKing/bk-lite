@@ -8,7 +8,7 @@ import uuid
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.models.bot_mgmt import WorkflowAttachmentAsset
 from apps.opspilot.services import skill_channel_chat_service
-from apps.opspilot.services.skill_channel_aibot_long_connection import AnswerRequest, visible_answer_delta
+from apps.opspilot.services.skill_channel_aibot_long_connection import FAILURE_TEXT, AnswerRequest
 from apps.opspilot.services.skill_channel_aibot_long_connection_media import attachment_from_tool_result, generated_file_from_agui_event
 from apps.opspilot.services.skill_channel_tool_organization import (
     OrganizationChoiceRequired,
@@ -45,7 +45,7 @@ ANSWER_FAILED_LOG_TEMPLATE = "event=wecom_aibot_long_connection_answer_failed ch
 
 
 def run_long_connection_answer(request: AnswerRequest) -> None:
-    """在后台线程里跑现有智能体流，正文增量交给连接会话节流。"""
+    """在后台消费智能体事件，交付本轮结论。"""
     import threading
 
     threading.Thread(
@@ -137,11 +137,12 @@ def _resume_turn(channel, actor, request, conversation, skill):
 
 
 async def _consume_answer(request: AnswerRequest, stream) -> tuple[str | None, str]:
-    text = ""
+    messages: dict[str, list[str]] = {}
     failure = None
+    finished = False
 
     async def pump():
-        nonlocal text, failure
+        nonlocal failure, finished
         async for line in stream:
             if request.cancelled:
                 return
@@ -157,14 +158,21 @@ async def _consume_answer(request: AnswerRequest, stream) -> tuple[str | None, s
                     if loaded is not None:
                         request.add_generated_file(*loaded)
                     continue
-                visible = user_visible_failure(event)
-                if visible:
-                    failure = visible
+                event_type = event.get("type")
+                if event_type in {"ERROR", "RUN_ERROR"}:
+                    failure = user_visible_failure(event) or FAILURE_TEXT
                     return
-                delta = visible_answer_delta(event)
-                if delta:
-                    text += delta
-                    request.publish(text)
+                if event_type == "RUN_FINISHED":
+                    finished = True
+                if event_type == "CUSTOM" and event.get("name") == "assistant_text_retract":
+                    value = event.get("value")
+                    if isinstance(value, dict) and isinstance(value.get("message_id"), str):
+                        messages.pop(value["message_id"], None)
+                    continue
+                delta = event.get("delta")
+                if event_type == "TEXT_MESSAGE_CONTENT" and isinstance(delta, str) and delta:
+                    message_id = event.get("messageId") or event.get("message_id")
+                    messages.setdefault(message_id if isinstance(message_id, str) else "", []).append(delta)
 
     worker = asyncio.create_task(pump())
     try:
@@ -180,7 +188,10 @@ async def _consume_answer(request: AnswerRequest, stream) -> tuple[str | None, s
                 raise
     finally:
         await _aclose_stream(stream)
-    return failure, text
+    if not finished or failure:
+        return failure or FAILURE_TEXT, ""
+    complete_messages = ("".join(deltas) for deltas in messages.values())
+    return None, "".join(text for text in complete_messages if not skill_channel_chat_service._looks_like_planned_execution_delta(text))
 
 
 def _run(request: AnswerRequest) -> None:
@@ -254,12 +265,11 @@ def _run(request: AnswerRequest) -> None:
         request.fail(failure)
         return
     if actor is not None:
-        noted = append_binding_notice(text, channel, actor)
-        if noted != text:
-            request.publish(noted)
+        text = append_binding_notice(text, channel, actor)
     generated_files = _files_for_execution(params["execution_id"], request.channel.id)
     if generated_files:
         logger.info(FILE_READY_LOG_TEMPLATE, request.channel.id, len(generated_files))
     for filename, content in generated_files:
         request.add_generated_file(filename, content)
+    request.publish(text)
     request.finish()

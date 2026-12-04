@@ -16,21 +16,80 @@ try {
     } },
     { type: 'RUN_FINISHED' },
   ];
+  const targetTitle = '请选择本次作业的执行目标。';
+  const targetOptions = [{ key: 'default', label: '默认容器节点' }, { key: 'cancel', label: '取消' }];
+  const numberedPrompt = title => `${title}\n\n1. 默认容器节点\n2. 取消`;
+  const targetRequest = [
+    { type: 'CUSTOM', name: 'user_choice_request', value: {
+      choice_id: 'stored-target', title: targetTitle, options: targetOptions,
+    } },
+    { type: 'TEXT_MESSAGE_CONTENT', delta: numberedPrompt(targetTitle) },
+  ];
+  const storedHistory = [
+    { conversation_role: 'assistant', conversation_content: targetRequest },
+    { conversation_role: 'user', conversation_content: '默认容器节点' },
+    { conversation_role: 'assistant', conversation_content: numberedPrompt('请选择旧记录中的目标。') },
+    { conversation_role: 'user', conversation_content: '取消' },
+  ];
   let fail = false;
   await context.route('http://choice.test/**', async route => {
-    if (route.request().url().endsWith('/style.css')) {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/style.css') {
       return route.fulfill({ contentType: 'text/css', body: stylesheet });
     }
-    if (route.request().url().endsWith('/webchat.js')) {
+    if (url.pathname === '/webchat.js') {
       return route.fulfill({ contentType: 'application/javascript; charset=utf-8', body: asset });
     }
+    if (url.pathname === '/apps') {
+      return route.fulfill({ json: { result: true, data: [{ id: 'app', channel_id: 'channel', name: 'AI智能助手' }] } });
+    }
+    if (url.pathname === '/sessions') {
+      return route.fulfill({ json: { result: true, data: [
+        { session_id: 'answered', title: '已答复的历史会话' },
+        { session_id: 'pending', title: '待答复的历史会话' },
+      ] } });
+    }
+    if (url.pathname === '/messages') {
+      const data = url.searchParams.get('session_id') === 'answered' ? storedHistory : [
+        { conversation_role: 'assistant', conversation_content: targetRequest },
+      ];
+      return route.fulfill({ json: { result: true, data } });
+    }
     if (route.request().method() === 'POST') {
-      requests.push(route.request().postDataJSON());
+      if (url.pathname === '/chat') requests.push(route.request().postDataJSON());
       return route.fulfill({ status: fail ? 503 : 200, contentType: 'text/event-stream',
         body: events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join('') });
     }
     return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<meta charset=utf-8><link rel="stylesheet" href="/style.css"><div id="webchat-root"></div><script src="/webchat.js"></script>' });
   });
+  const platformTab = await context.newPage();
+  await platformTab.goto('http://choice.test/');
+  await platformTab.evaluate(() => window.WebChat.default({
+    locale: 'zh',
+    platform: {
+      applicationsUrl: '/apps', sessionsUrl: '/sessions?channel_id={channelId}',
+      messagesUrl: '/messages?session_id={sessionId}', chatUrlTemplate: '/chat/{channelId}',
+    },
+  }, null));
+  await platformTab.getByRole('button', { name: '打开对话' }).click();
+  await platformTab.getByRole('button', { name: '历史会话' }).click();
+  await platformTab.getByRole('button', { name: '已答复的历史会话' }).click();
+  const storedTitle = platformTab.getByText(targetTitle, { exact: true }).filter({ visible: true });
+  await storedTitle.first().waitFor();
+  assert.equal(await storedTitle.count(), 1, 'Reopening history displays the answered choice only once');
+  const storedChoice = platformTab.locator('[data-a2ui-event="user_choice_request"]').filter({ visible: true });
+  assert.equal(await storedChoice.getByRole('button', { name: '默认容器节点', exact: true }).isDisabled(), true);
+  assert.equal(await platformTab.getByText('请选择旧记录中的目标。', { exact: true }).count(), 1);
+  await platformTab.getByRole('button', { name: '待答复的历史会话' }).click();
+  const pendingTarget = storedChoice.getByRole('button', { name: '默认容器节点', exact: true });
+  await pendingTarget.waitFor();
+  assert.equal(await storedTitle.count(), 1, 'Reopening history displays the pending choice only once');
+  const [targetReply] = await Promise.all([
+    platformTab.waitForRequest(request => request.method() === 'POST'),
+    pendingTarget.click(),
+  ]);
+  assert.equal(targetReply.postDataJSON().choice_id, 'stored-target');
+  assert.equal(targetReply.postDataJSON().choice_option, 'default');
   const card = (id, title) => ({
     choice_id: id, title, options: ['确认执行', '取消'].map(label => ({ key: label, label })),
     min_select: 1, max_select: 1, display_hint: 'auto', status: 'pending', received_at: Date.now(), timeout_seconds: 0,
@@ -110,6 +169,7 @@ try {
   assert.equal(await plainTab.getByRole('button', { name: '确认执行', exact: true }).count(), 0);
   const plain = await reply(plainTab, '聊点别的');
   assert.equal(plain.reply_to_choice_id, '');
+  console.log('Reopened history and live choice checks passed');
   assert.equal(plain.message, '聊点别的');
 } finally {
   await browser.close();

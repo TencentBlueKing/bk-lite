@@ -450,6 +450,65 @@ class TestChatServiceUnit:
         assert answer.role == "assistant" and answer.feedback is None
         assert "assistant_message_saved" not in answer.content
 
+    def test_job_receipt_history_links_the_current_same_conversation_note_without_thread_duplicates(self, monkeypatch):
+        skill = _skill()
+        channel = _channel(skill)
+        conversation = SkillConversation.objects.create(session_id="linked-jobs", skill=skill, channel=channel, external_user_id="u")
+        other = SkillConversation.objects.create(session_id="other-jobs", skill=skill, channel=channel, external_user_id="v")
+
+        def add_note(conv, task_id, stdout):
+            output = {"task_id": task_id, "status": "成功", "targets": [{"stdout": stdout}]}
+            return conv.messages.create(
+                role="assistant",
+                content=json.dumps(
+                    [
+                        {"type": "CUSTOM", "name": "job_record", "value": {"task_id": task_id, "session_key": conv.session_id}},
+                        {"type": "CUSTOM", "name": "job_script_output", "value": output},
+                    ],
+                    ensure_ascii=False,
+                ),
+            )
+
+        archived = add_note(conversation, 72, "旧回执仍可单独回看")
+        linked = add_note(conversation, 73, "后台回写的新终态")
+        add_note(other, 74, "另一会话的输出不得进入当前记录")
+        events = [
+            {"type": "TOOL_CALL_START", "toolCallId": "display-job", "toolCallName": "job_mgmt_run_custom"},
+            {
+                "type": "CUSTOM",
+                "name": "job_script_output",
+                "value": {"task_id": 73, "tool_call_id": "display-job", "status": "仍在执行", "targets": [{"stdout": "旧快照不重复保存"}]},
+            },
+            {"type": "CUSTOM", "name": "job_script_output", "value": {"task_id": 74, "tool_call_id": "other-id", "status": "成功"}},
+            {"type": "TEXT_MESSAGE_CONTENT", "delta": "可见结论"},
+        ]
+        stored = chat_svc.assemble_assistant_persist_content(events)
+        assert "旧快照不重复保存" not in stored
+        assert chat_svc.visible_assistant_text(stored) == "可见结论"
+        answer = conversation.messages.create(role="assistant", content=stored)
+
+        history = chat_svc.get_skill_session_messages(session_id=conversation.session_id, external_user_id="u")
+        assert [row["id"] for row in history] == [archived.id, answer.id]
+        outputs = [
+            event["value"]
+            for event in json.loads(history[-1]["conversation_content"])
+            if event.get("type") == "CUSTOM" and event.get("name") == "job_script_output"
+        ]
+        assert outputs == [
+            {"task_id": 73, "status": "成功", "targets": [{"stdout": "后台回写的新终态"}], "tool_call_id": "display-job"},
+            {"task_id": 74, "status": "成功", "tool_call_id": "other-id"},
+        ]
+        assert conversation.messages.filter(id=linked.id).exists()
+
+        anchored = chat_svc.serialize_skill_session_messages(conversation, from_message_id=answer.id)
+        assert [row["id"] for row in anchored] == [answer.id]
+        assert '"tool_call_id": "display-job"' in anchored[0]["conversation_content"]
+
+        monkeypatch.setattr(chat_svc, "ADMIN_MESSAGE_FETCH_MAX", 1)
+        note_only = chat_svc.serialize_skill_session_messages(conversation, from_message_id=linked.id)
+        assert [row["id"] for row in note_only] == [linked.id]
+        assert "后台回写的新终态" in note_only[0]["conversation_content"]
+
     def test_agui_persist_helpers_and_history_uses_visible_text(self):
         events = [
             {"type": "CUSTOM", "name": "planned_execution_status", "value": {"phase": "planning"}},

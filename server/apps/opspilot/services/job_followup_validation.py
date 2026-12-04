@@ -28,9 +28,7 @@ class ShellSyntaxIssue:
 
 
 async def check_followup_shell(candidate: dict) -> ShellSyntaxIssue | None:
-    if candidate.get("script_type") != "shell":
-        return None
-    return await asyncio.to_thread(_validate_shell, candidate)
+    return await asyncio.to_thread(check_shell_syntax, candidate)
 
 
 async def validate_followup_shell(candidate: dict) -> str | None:
@@ -51,7 +49,9 @@ def _script_body(candidate: dict, sections: dict[str, str]) -> bytes:
     return normalize_unix_line_endings(content).encode("utf-8")
 
 
-def _validate_shell(candidate: dict) -> ShellSyntaxIssue | None:
+def check_shell_syntax(candidate: dict) -> ShellSyntaxIssue | None:
+    if candidate.get("script_type") != "shell":
+        return None
     sections = {field: str(candidate.get(field) or "").strip() for field in _SECTION_TITLES}
     deadline = time.monotonic() + _CHECK_TIMEOUT_SECONDS
     try:

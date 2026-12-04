@@ -2,8 +2,8 @@
 
 import { pendingUserChoice } from '@bk-lite/chat-content/userChoiceOptions';
 
-import { ChatContentProvider, JobFollowupProgress } from '@bk-lite/chat-content/ui';
-import { applyChatContentEvent, isChatContentEvent, type ChatContentState } from '@bk-lite/chat-content/core';
+import { ChatContentProvider, ChatTurnStatus } from '@bk-lite/chat-content/ui';
+import { applyChatContentEvent, deriveChatTurnStatus, isChatContentEvent, type ChatContentState } from '@bk-lite/chat-content/core';
 import { setContentLocale } from '@bk-lite/chat-content/translation';
 import { loadWikiCitation } from '@bk-lite/chat-content/wikiCitation';
 import React, {
@@ -30,7 +30,8 @@ import {
 } from '@webchat/core';
 import { AGUIHandler, AGUIEvent, type CustomProtocolEvent } from './agui';
 import type { ChatProps } from './chatProps';
-import { createAGUIEventHandler, shouldShowAnalyzingIndicator, shouldShowTypingPlaceholder } from './aguiEventHandler';
+import { createAGUIEventHandler, shouldShowAnalyzingIndicator } from './aguiEventHandler';
+import { getContentChunks } from './contentChunks';
 import { parseLegacyMessage } from './legacyMessage';
 import { useMessageHandlers } from './hooks/useMessageHandlers';
 import { ConfirmDialog } from './components/ConfirmDialog';
@@ -181,6 +182,8 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
   }, [onAnswerFeedback]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [turn, setTurn] = useState<{ startedAt: number; previousMessageId?: string; submittedConfirmation: boolean }>();
+  const [revealedPlan, setRevealedPlan] = useState<{ messageId: string; request: number }>();
   const [liveActivity, setLiveActivity] = useState<PlannedExecutionActivity>();
   const [isThinking, setIsThinking] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -262,6 +265,8 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     currentMessageIdRef.current = null;
     setIsLoading(false);
     setIsThinking(false);
+    setTurn(undefined);
+    setRevealedPlan(undefined);
     setHitlEvent(null);
     setContextUsage(null);
 
@@ -389,6 +394,8 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     currentMessageIdRef.current = null;
     setIsLoading(false);
     setIsThinking(false);
+    setTurn(undefined);
+    setRevealedPlan(undefined);
     setHitlEvent(null);
     setContextUsage(null);
     sessionManagerRef.current?.clearSession();
@@ -776,6 +783,55 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     !documentChips.some(item => item.status && item.status !== 'ready'));
   const activeChoiceId = canAnswerChoice ? pendingChoice?.choice_id ?? null : null;
   const visibleActivity = isLoading && !historyLoading && !hitlEvent && !pendingChoice ? liveActivity : undefined;
+  const isAnalyzingToolResult = !historyLoading && !hitlEvent && !pendingChoice && !visibleActivity &&
+    shouldShowAnalyzingIndicator(isLoading, isThinking, messages);
+  const statusMessage = lastMessage?.sender === 'bot' && (!isLoading || turn?.previousMessageId !== lastMessage.id)
+    ? lastMessage : undefined;
+  const statusContent: ChatContentState | undefined = statusMessage?.metadata;
+  const turnContent = turn && statusMessage?.id !== turn.previousMessageId ? statusContent : undefined;
+  const plannedSteps = statusMessage?.metadata?.plannedSteps;
+  const statusTools = statusMessage ? getContentChunks(statusMessage).flatMap(chunk => (
+    chunk.type === 'toolCalls' ? chunk.toolCalls : []
+  )) : [];
+  const runningTool = statusTools.filter(tool => tool.status === 'running').pop();
+  const awaitingChoice = statusMessage ? pendingChoice : undefined;
+  const awaitingApproval = hitlEvent?.name === 'approval_request'
+    && statusContent?.approvalRequests?.some(request => request.status === 'pending');
+  const turnStatus = historyLoading ? null : deriveChatTurnStatus({
+    active: isLoading,
+    waitingForTarget: awaitingChoice?.purpose === 'job_target',
+    waitingForConfirmation: Boolean(awaitingChoice || awaitingApproval),
+    submittedConfirmation: turn?.submittedConfirmation,
+    startedAt: turn?.startedAt,
+    plannedExecutionStatus: statusContent?.plannedExecutionStatus,
+    plannedExecutionActivity: visibleActivity,
+    currentTool: runningTool?.name,
+    isThinking,
+    isAnalyzingResult: Boolean(statusMessage && isAnalyzingToolResult),
+    jobSubmitted: turnContent?.jobSubmitted,
+    jobOutputs: turnContent?.jobOutputs,
+    jobOutcome: turnContent?.jobTaskOutcome,
+  });
+  const hasProcess = statusMessage && Boolean(
+    statusTools.some(tool => tool.name !== 'generate_attachment_file') || (Array.isArray(plannedSteps) && plannedSteps.length)
+    || statusMessage.metadata?.thinking || statusContent?.agentStepProgress?.length || statusContent?.browserStepsHistory
+    || statusContent?.plannedExecutionStatus || statusContent?.jobOutputs?.length || statusContent?.jobFollowupFailures?.length
+    || visibleActivity || isAnalyzingToolResult,
+  );
+
+  const viewMessageDetail = (messageId: string, detail: 'plan' | 'confirmation') => {
+    const scroller = messagesScrollerRef.current;
+    if (!scroller) return;
+    const message = Array.from(scroller.querySelectorAll<HTMLElement>('[data-chat-message-id]'))
+      .find(element => element.dataset.chatMessageId === messageId);
+    const focusTarget = message?.querySelector<HTMLElement>(detail === 'plan'
+      ? '[data-execution-plan-toggle]'
+      : '[data-chat-confirmation]');
+    if (!focusTarget) return;
+    if (detail === 'plan') setRevealedPlan(previous => ({ messageId, request: (previous?.request ?? 0) + 1 }));
+    scroller.scrollTop += focusTarget.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12;
+    focusTarget.focus({ preventScroll: true });
+  };
 
   // Send message. 第二个参数要么是待分发文件 id，要么是选择卡点击。
   const handleSendMessage = useCallback(async (
@@ -831,6 +887,14 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     };
 
     const answeringChoice = sseUrl && !replay ? pendingChoice : undefined;
+    setTurn({
+      startedAt: userMsg.timestamp,
+      previousMessageId: lastMessage?.id,
+      submittedConfirmation: answeringChoice?.purpose === 'job_confirmation' && answeringChoice.options.some(option => (
+        !option.disabled && option.label.startsWith('确认')
+        && (choice?.optionKey ? option.key === choice.optionKey : option.label === value.trim())
+      )),
+    });
     if (!answeringChoice) addMessage(userMsg);
     if (!replay) setInputValue('');
     setHitlEvent(null);
@@ -1083,6 +1147,8 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     currentMessageIdRef.current = null;
     setIsLoading(false);
     setIsThinking(false);
+    setTurn(undefined);
+    setRevealedPlan(undefined);
     // Reset state machine to initial state
     stateMachineRef.current?.transition('idle');
     // Close the confirmation dialog
@@ -1219,7 +1285,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
         className={`flex min-h-0 flex-1 basis-0 flex-col overflow-y-auto ${wideLayout || panelFullscreen ? 'px-6 pb-2 pt-5' : 'px-4 pb-1.5 pt-4'}`}
         style={{ background: WC.stage }}
       >
-        <div className="flex min-h-0 w-full flex-1 flex-col space-y-5">
+        <div className="flex min-h-0 w-full flex-1 flex-col gap-3">
         {historyLoading ? (
           <ConversationSkeleton />
         ) : messages.length === 0 ? (
@@ -1254,11 +1320,15 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
                 key={msg.id}
                 message={msg}
                 isStreaming={isLoading && !historyLoading && !hitlEvent && msg.id === currentMessageIdRef.current}
+                isAnalyzingToolResult={isAnalyzingToolResult && msg.id === currentMessageIdRef.current}
+                executionActivity={msg.id === currentMessageIdRef.current ? visibleActivity : undefined}
+                planRevealRequest={revealedPlan?.messageId === msg.id ? revealedPlan.request : undefined}
                 onFeedback={onAnswerFeedback && handleAnswerFeedback}
                 isLastBotMessage={isPartOfLastQA}
                 fillWidth={wideLayout || panelFullscreen}
                 contentReadOnly={!hitlEvent || msg.id !== currentMessageIdRef.current}
                 onApproval={handleApprovalDecision}
+                awaitingChoice={msg === lastMessage && Boolean(pendingChoice)}
                 activeChoiceId={msg === lastMessage ? activeChoiceId : null}
                 onSendMessage={handleSendMessage}
                 onRegenerate={handleRegenerate}
@@ -1286,37 +1356,6 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
           );
         })()}
         
-        {/* Show loading/thinking state */}
-        {visibleActivity && <JobFollowupProgress progress={visibleActivity} />}
-        {!visibleActivity && shouldShowTypingPlaceholder(isLoading, isThinking, messages) && (
-          <div className="flex w-full items-center gap-1.5" role="status" aria-live="polite">
-            <span
-              className={`text-xs font-medium ${isThinking ? 'webchat-thinking-shimmer' : ''}`}
-              style={isThinking ? undefined : { color: WC.muted }}
-            >
-              {isThinking ? t('chat.thinking', '思考中') : t('chat.replying', '正在回复')}
-            </span>
-            <span className="webchat-thinking-dots" aria-hidden>
-              <span />
-              <span />
-              <span />
-            </span>
-          </div>
-        )}
-
-        {/* Tools done, model still analyzing: otherwise the turn looks frozen */}
-        {!visibleActivity && shouldShowAnalyzingIndicator(isLoading, isThinking, messages) && (
-          <div className="flex w-full items-center gap-1.5" role="status" aria-live="polite">
-            <span className="text-xs font-medium webchat-thinking-shimmer">{t('chat.analyzingToolResult', '正在分析工具结果')}</span>
-            <span className="webchat-thinking-dots" aria-hidden>
-              <span />
-              <span />
-              <span />
-            </span>
-          </div>
-        )}
-
-
         </div>
       </div>
 
@@ -1395,9 +1434,16 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
           </div>
         )}
         
-              {conversationHistoryEnabled ? (
-                <div className="mb-1 flex h-8 items-center justify-end">
-                  <ContextUsageRing usage={contextUsage} />
+              {turnStatus || conversationHistoryEnabled ? (
+                <div className="mb-1 flex min-h-8 items-center justify-end gap-1" data-chat-composer-status>
+                  <ChatTurnStatus
+                    className="flex-1"
+                    state={turnStatus}
+                    onViewProcess={hasProcess ? () => viewMessageDetail(statusMessage.id, 'plan') : undefined}
+                    onViewConfirmation={statusMessage && (awaitingChoice || awaitingApproval)
+                      ? () => viewMessageDetail(statusMessage.id, 'confirmation') : undefined}
+                  />
+                  {conversationHistoryEnabled ? <ContextUsageRing usage={contextUsage} compact={Boolean(turnStatus)} /> : null}
                 </div>
               ) : null}
               <PillComposer

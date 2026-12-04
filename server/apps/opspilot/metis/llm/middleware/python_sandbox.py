@@ -12,14 +12,19 @@ from apps.opspilot.services.python_sandbox.result_backend import RESULT_PATH
 from apps.opspilot.services.python_sandbox.virtual_paths import rewrite_tool_paths
 
 SANDBOX_GUIDANCE = (
-    "【本地任务工作区】Python、Shell、技能 execute 在 Server 内以子进程执行，共享本轮工作目录和依赖，每次调用是新进程。"
-    "Shell 的当前目录就是本轮任务目录，命令用相对路径，例如 attachments/read.py、skills/<技能包id>/scripts/。"
+    "【本地任务工作区】Python、Shell、技能 execute 用于处理本轮附件、工具结果和生成交付文件。"
+    "目标主机或容器节点的操作只走授权作业工具，按作业流程确认；目标不明时先确定目标。"
+    "作业工具不可用或缺少权限时说明阻碍，禁止用本地执行工具探测或变更 Server 和目标节点。"
+    "这些本地工具在 Server 内以子进程执行，共享本轮工作目录和依赖，每次调用是新进程。"
+    "Shell 的当前目录就是本轮任务目录，环境变量 OPSPILOT_WORKSPACE 指向该目录。"
+    "本地命令用相对路径，例如 attachments/read.py、skills/<技能包id>/scripts/。"
     "read_file、write_file、edit_file、ls、grep、glob 只接受以 / 开头的虚拟路径，例如目录中给出的 /skills/<技能包id>/SKILL.md、/attachments/、/large_tool_results/。"
     "技能包 id 不是显示名称。"
     "不要把盘符路径传给这些文件工具。"
-    "这不是容器或宿主隔离环境，命令拥有 Server 运行用户的权限。"
+    "本地命令中的 /tmp 等绝对路径指向 Server。这不是容器或宿主隔离环境，命令拥有 Server 运行用户的权限。"
     "使用 Server 已安装的库和命令，不要假定系统安装了浏览器、Office 或特定字体。"
-    "原生 /large_tool_results/ 路径对应当前目录下同名目录，可用 read_file/grep 查阅结果；读取不需要重新执行业务工具。"
+    "Shell 和 Python 用相对路径 large_tool_results/<文件名> 读取完整工具结果，"
+    "read_file/grep 用虚拟路径 /large_tool_results/<文件名>。读取不需要重新执行业务工具。"
     "大 JSON 优先用 ijson 逐条读取，CSV 用 pandas chunksize，避免全量加载。"
     "HTML 使用 UTF-8 和开启 autoescape 的 Jinja2；PDF 必须显式注册可用中文字体。"
     "额外 Python 包用 python -m pip install（PIP_TARGET 已指向本轮 .packages）；"

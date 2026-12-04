@@ -51,6 +51,25 @@ function JobReceipt({ output }: { output: JobOutputValue }): React.JSX.Element {
   );
 }
 
+export function JobExecutionDetailsContent({
+  outputs,
+  failures,
+}: {
+  outputs?: ChatContentState['jobOutputs'];
+  failures?: ChatContentState['jobFollowupFailures'];
+}) {
+  return (
+    <>
+      {!!outputs?.length && (
+        <ul role="list" className="m-0 list-none space-y-3 p-0">
+          {outputs.map(output => <JobReceipt key={output.task_id} output={output} />)}
+        </ul>
+      )}
+      <JobFollowupFailures failures={failures} />
+    </>
+  );
+}
+
 export default function JobExecutionDetails({
   outputs,
   failures,
@@ -71,12 +90,7 @@ export default function JobExecutionDetails({
         {!!attempts && <> · {t('chat.jobProcess.failureCount', undefined, { count: attempts })}</>}
       </summary>
       <div className="mt-1 space-y-2 border-l-2 border-[var(--color-fill-3)] pl-3">
-        {!!jobs && (
-          <ul role="list" className="m-0 list-none space-y-3 p-0">
-            {outputs?.map(output => <JobReceipt key={output.task_id} output={output} />)}
-          </ul>
-        )}
-        <JobFollowupFailures failures={failures} />
+        <JobExecutionDetailsContent outputs={outputs} failures={failures} />
       </div>
     </details>
   );

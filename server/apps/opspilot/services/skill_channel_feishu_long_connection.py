@@ -1,4 +1,4 @@
-"""智能体飞书长连接：官方 SDK 入站、同一条消息更新、环境内单连接。"""
+"""智能体飞书长连接：官方 SDK 入站、终态回复、环境内单连接。"""
 
 from __future__ import annotations
 
@@ -18,14 +18,12 @@ from apps.opspilot.services.skill_channel_tool_organization import actor_or_none
 LEADER_LOCK_KEY = "opspilot:feishu-long-connection:leader"
 LEADER_LOCK_TTL_SECONDS = 30
 
-PROCESSING_TEXT = "正在处理"
 TIMEOUT_TEXT = "处理超时，请再发一次"
 UNSUPPORTED_TEXT = "当前仅支持文本消息"
 FAILURE_TEXT = "处理失败，请稍后重试"
 EMPTY_ANSWER_TEXT = "处理完成，但未产生可展示内容"
 FILE_FAILED_TEXT = "文件发送失败，请稍后重试"
 
-STREAM_REFRESH_SECONDS = 2
 STREAM_DEADLINE_SECONDS = 10 * 60
 STREAM_FINISH_LEAD_SECONDS = 30
 SEEN_LIMIT = 2048
@@ -81,7 +79,7 @@ def group_text_for_bot(text: str, mentions: list[dict[str, str]], bot_open_id: s
 
 
 def _feishu_visible_text(text: str) -> str:
-    """刷新气泡时先去掉图片外链。结束帧再单独发图片。"""
+    """结论正文去掉图片外链，图片作为附件发送。"""
     raw = text or ""
     if "![" not in raw:
         return raw
@@ -127,17 +125,13 @@ class AnswerRequest:
 class Turn:
     chat_id: str
     user_message_id: str
-    bubble_id: str
     session_id: str
     external_user_id: str
     person_sender_id: str
     user_message: str
     started_at: float
-    last_sent_at: float
-    displayed: str = ""
     generated: str = ""
     closed: bool = False
-    replaced: bool = False
     request: AnswerRequest | None = None
     files: list[tuple[str, bytes]] = field(default_factory=list)
 
@@ -152,7 +146,7 @@ class LiveConnection:
 
 
 class FeishuConnection:
-    """一条飞书长连接上的入站消息与气泡更新。"""
+    """处理一条飞书长连接的入站消息与最终回复。"""
 
     def __init__(self, channel, gateway, agent_runner: Callable[[AnswerRequest], None], clock=None, *, sync_agents: bool = False):
         self.channel = channel
@@ -185,15 +179,11 @@ class FeishuConnection:
                 return
             text = visible
         try:
-            bubble_id = self.gateway.reply_markdown(event.message_id, PROCESSING_TEXT)
-        except Exception as exc:
-            logger.warning(REPLY_FAILED_LOG_TEMPLATE, self.channel.id, "reply", type(exc).__name__)
-            return
-        try:
-            self._begin_turn(event, text, bubble_id)
+            self._begin_turn(event, text)
         except Exception as exc:
             logger.warning(REPLY_FAILED_LOG_TEMPLATE, self.channel.id, "begin", type(exc).__name__)
-            self._abort_begin(event, bubble_id)
+            self._discard_turn(event.chat_id, event.message_id)
+            self._reply(event.message_id, FAILURE_TEXT)
             return
         self._remember(event.message_id)
 
@@ -205,23 +195,15 @@ class FeishuConnection:
     def tick(self) -> None:
         self._reap_workers()
         now = self.clock.now()
-        timed_out: list[tuple[Turn, str]] = []
         with self._lock:
             for turn in list(self._turns.values()):
-                content = self._apply_deadline(turn, now)
-                if content:
-                    timed_out.append((turn, content))
-                self._maybe_refresh(turn, now)
-        for turn, content in timed_out:
-            self._deliver_images(turn, content)
+                self._apply_deadline(turn, now)
 
     def note_generated(self, turn: Turn, text: str) -> None:
-        now = self.clock.now()
         with self._lock:
             if turn.closed or (turn.request and turn.request.cancelled):
                 return
             turn.generated = text
-            self._maybe_refresh(turn, now)
 
     def note_file(self, turn: Turn, filename: str, content: bytes) -> None:
         if not isinstance(content, bytes) or not content:
@@ -241,7 +223,7 @@ class FeishuConnection:
             turn.closed = True
             content = (turn.generated or "").strip() or EMPTY_ANSWER_TEXT
             files = list(turn.files)
-            self._show(turn, content)
+            self._reply(turn.user_message_id, content)
             self._persist_assistant(turn, content)
             self._turns.pop(turn.chat_id, None)
         self._deliver_files(turn, files)
@@ -254,7 +236,7 @@ class FeishuConnection:
                 return
             turn.closed = True
             content = (message or "").strip() or FAILURE_TEXT
-            self._show(turn, content)
+            self._reply(turn.user_message_id, content)
             self._persist_assistant(turn, content)
             self._turns.pop(turn.chat_id, None)
         logger.info(REPLY_FINISHED_LOG_TEMPLATE, self.channel.id, "failed")
@@ -267,45 +249,32 @@ class FeishuConnection:
                 turn.closed = True
             self._turns.clear()
 
-    def _begin_turn(self, event: FeishuInbound, text: str, bubble_id: str) -> None:
+    def _begin_turn(self, event: FeishuInbound, text: str) -> None:
         now = self.clock.now()
         person_sender_id = (event.sender_open_id or "").strip()
         sender = person_sender_id or event.message_id
-        interrupted: tuple[Turn, str] | None = None
-        try:
-            with self._lock:
-                previous = self._turns.get(event.chat_id)
-                if previous is not None:
-                    content = self._interrupt_locked(previous)
-                    if content:
-                        interrupted = (previous, content)
-                turn = Turn(
-                    chat_id=event.chat_id,
-                    user_message_id=event.message_id,
-                    bubble_id=bubble_id,
-                    session_id=speaker_session_id(event.chat_id, sender),
-                    external_user_id=sender,
-                    person_sender_id=person_sender_id,
-                    user_message=text,
-                    started_at=now,
-                    last_sent_at=now,
-                    displayed=PROCESSING_TEXT,
-                )
-                request = AnswerRequest(self, turn)
-                turn.request = request
-                self._turns[event.chat_id] = turn
-                if not incoming_message_is_org_control(
-                    self.channel,
-                    actor_or_none(self.channel, turn.external_user_id),
-                    turn.user_message,
-                ):
-                    self._persist_user(turn)
-        finally:
-            if interrupted is not None:
-                previous_turn, content = interrupted
-                if previous_turn.displayed != content:
-                    self._show(previous_turn, content)
-                self._deliver_images(previous_turn, content)
+        with self._lock:
+            previous = self._turns.get(event.chat_id)
+            if previous is not None:
+                self._interrupt_locked(previous)
+            turn = Turn(
+                chat_id=event.chat_id,
+                user_message_id=event.message_id,
+                session_id=speaker_session_id(event.chat_id, sender),
+                external_user_id=sender,
+                person_sender_id=person_sender_id,
+                user_message=text,
+                started_at=now,
+            )
+            request = AnswerRequest(self, turn)
+            turn.request = request
+            self._turns[event.chat_id] = turn
+            if not incoming_message_is_org_control(
+                self.channel,
+                actor_or_none(self.channel, turn.external_user_id),
+                turn.user_message,
+            ):
+                self._persist_user(turn)
         if self.sync_agents:
             self._run_agent(request)
             return
@@ -316,17 +285,6 @@ class FeishuConnection:
         worker = threading.Thread(target=self._run_agent, args=(request,), daemon=True)
         worker.start()
         self._workers.append(worker)
-
-    def _abort_begin(self, event: FeishuInbound, bubble_id: str) -> None:
-        self._discard_turn(event.chat_id, event.message_id)
-        try:
-            self.gateway.update_markdown(bubble_id, FAILURE_TEXT)
-        except Exception as exc:
-            logger.warning(REPLY_FAILED_LOG_TEMPLATE, self.channel.id, "update", type(exc).__name__)
-            try:
-                self.gateway.reply_markdown(event.message_id, FAILURE_TEXT)
-            except Exception as reply_exc:
-                logger.warning(REPLY_FAILED_LOG_TEMPLATE, self.channel.id, "fallback", type(reply_exc).__name__)
 
     def _discard_turn(self, chat_id: str, message_id: str) -> None:
         with self._lock:
@@ -355,23 +313,14 @@ class FeishuConnection:
             logger.warning(REPLY_FAILED_LOG_TEMPLATE, self.channel.id, "agent", type(exc).__name__)
             request.fail(None)
 
-    def _interrupt_locked(self, turn: Turn) -> str | None:
-        """结束旧回合并返回待投图正文。上传放在锁外。"""
+    def _interrupt_locked(self, turn: Turn) -> None:
         if turn.request is not None:
             turn.request.cancelled = True
-        if turn.closed:
-            self._turns.pop(turn.chat_id, None)
-            return None
         turn.closed = True
-        generated = turn.generated or ""
-        pending = generated if generated.strip() else None
-        if pending:
-            self._persist_assistant(turn, generated)
         self._turns.pop(turn.chat_id, None)
         logger.info(REPLY_FINISHED_LOG_TEMPLATE, self.channel.id, "interrupted")
-        return pending
 
-    def _apply_deadline(self, turn: Turn, now: float) -> str | None:
+    def _apply_deadline(self, turn: Turn, now: float) -> None:
         if turn.closed:
             return
         if now - turn.started_at < STREAM_DEADLINE_SECONDS - STREAM_FINISH_LEAD_SECONDS:
@@ -379,42 +328,16 @@ class FeishuConnection:
         if turn.request is not None:
             turn.request.cancelled = True
         turn.closed = True
-        generated = (turn.generated or "").strip()
-        content = turn.generated if generated else TIMEOUT_TEXT
-        self._show(turn, content)
-        self._persist_assistant(turn, content)
+        self._reply(turn.user_message_id, TIMEOUT_TEXT)
+        self._persist_assistant(turn, TIMEOUT_TEXT)
         self._turns.pop(turn.chat_id, None)
         logger.info(REPLY_FINISHED_LOG_TEMPLATE, self.channel.id, "timeout")
-        return content if generated else None
 
-    def _maybe_refresh(self, turn: Turn, now: float) -> None:
-        if turn.closed:
-            return
-        generated = turn.generated or ""
-        if not generated.strip():
-            return
-        if generated == turn.displayed:
-            return
-        if now - turn.last_sent_at < STREAM_REFRESH_SECONDS:
-            return
-        self._show(turn, generated)
-
-    def _show(self, turn: Turn, text: str) -> None:
-        visible = _feishu_visible_text(text)
+    def _reply(self, message_id: str, text: str) -> None:
         try:
-            self.gateway.update_markdown(turn.bubble_id, visible)
+            self.gateway.reply_markdown(message_id, _feishu_visible_text(text))
         except Exception as exc:
-            if turn.replaced:
-                logger.warning(REPLY_FAILED_LOG_TEMPLATE, self.channel.id, "update", type(exc).__name__)
-                return
-            try:
-                turn.bubble_id = self.gateway.reply_markdown(turn.user_message_id, visible)
-            except Exception as reply_exc:
-                logger.warning(REPLY_FAILED_LOG_TEMPLATE, self.channel.id, "fallback", type(reply_exc).__name__)
-                return
-            turn.replaced = True
-        turn.displayed = text
-        turn.last_sent_at = self.clock.now()
+            logger.warning(REPLY_FAILED_LOG_TEMPLATE, self.channel.id, "reply", type(exc).__name__)
 
     def _reply_unsupported(self, message_id: str) -> None:
         try:
