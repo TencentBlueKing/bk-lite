@@ -5,7 +5,9 @@ from langchain_core.messages import AIMessage, ToolMessage
 
 from apps.opspilot.metis.llm.agent.tool_execution_planner import (
     GENERATE_ATTACHMENT_FILE_TOOL_NAME,
+    ToolExecutionPlan,
     attachment_delivery_receipt,
+    enforce_generate_attachment_file,
     looks_like_attachment_file_task,
     requested_attachment_file_type,
 )
@@ -30,12 +32,36 @@ def test_explicit_attachment_format(question, file_type):
 
 
 @pytest.mark.parametrize(
+    ("question", "file_type"),
+    [
+        ("麻烦制作 HTML 报告", "html"),
+        ("请为我制作 HTML 报告", "html"),
+        ("用绘图技能包制作一张 GIF", "gif"),
+        ("汇总本次执行结果后制作 PDF 报告", "pdf"),
+    ],
+)
+def test_production_phrasing_adds_attachment_step(question, file_type):
+    plan = enforce_generate_attachment_file(
+        ToolExecutionPlan(goal="整理结果", steps=[]),
+        {GENERATE_ATTACHMENT_FILE_TOOL_NAME},
+        user_message=question,
+    )
+
+    assert requested_attachment_file_type(question) == file_type
+    assert [step.tools for step in plan.steps] == [[GENERATE_ATTACHMENT_FILE_TOOL_NAME]]
+
+
+@pytest.mark.parametrize(
     "question",
     [
         "只预览已经生成的 HTML 报告",
         "讲解如何制作 HTML 报告",
         "请勿生成 HTML 报告",
         "不要生成 HTML 报告",
+        "不要用绘图技能包制作 GIF",
+        "不可以制作 HTML 报告",
+        "请复制作业报告",
+        "查看定制作业报告",
         "Do not create an HTML report",
         "你觉得这个 HTML 报告的内容是什么？",
     ],

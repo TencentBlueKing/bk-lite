@@ -31,6 +31,8 @@ async def test_execution_guidance_preserves_system_message_without_starting_work
         assert "/skills/" in prepared.system_message.text
         assert "ppt-workspace" not in prepared.system_message.text
         assert "盘符" in prepared.system_message.text
+        assert "{workspace}" not in prepared.system_message.text
+        assert "OPSPILOT_WORKSPACE" in prepared.system_message.text
         assert sandbox.workspace.casefold() not in prepared.system_message.text.casefold()
         assert "不是容器" in prepared.system_message.text
         assert "目标主机或容器节点的操作只走授权作业工具" in prepared.system_message.text

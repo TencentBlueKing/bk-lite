@@ -427,7 +427,8 @@ _ATTACHMENT_FORMATS = {
 _ATTACHMENT_FORMAT_PATTERN = rf"(?<![a-z0-9_])(?:{'|'.join(sorted(_ATTACHMENT_FORMATS, key=len, reverse=True))})(?![a-z0-9_])"
 _ATTACHMENT_FORMAT_RE = re.compile(_ATTACHMENT_FORMAT_PATTERN, re.IGNORECASE)
 _FILE_GENERATION_INTENT_RE = re.compile(
-    r"(?:(?:^|[，,。；;！!\s]|并|并且|然后|再)(?:请|请帮我|帮我)?制作|生成|导出|保存|写入|写成|输出成|做成|整理成|梳理成|产出|写一份|写个|写一个|出一份|另存为|下载成"
+    r"(?:(?:^|[，,。；;！!\s]|并(?:且)?|然后|再|后|技能包?|帮我|为我|(?:请|麻烦|能否|可以)(?:帮我|为我)?)制作"
+    r"|生成|导出|保存|写入|写成|输出成|做成|整理成|梳理成|产出|写一份|写个|写一个|出一份|另存为|下载成"
     r"|\b(?:write|export|save|generate|create)\b).{0,24}?"
     rf"(?:文件|文档|报告|月报|附件|表格|\b(?:file|report|document|attachment)s?\b|{_ATTACHMENT_FORMAT_PATTERN})",
     re.IGNORECASE,
