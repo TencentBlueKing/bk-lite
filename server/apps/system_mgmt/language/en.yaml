@@ -424,6 +424,7 @@ channel:
     receivers_system_user: Platform user ID strings from the id field returned by GET /openapi/v1/system-mgmt/users. They must belong to the current organization. Do not pass usernames. 1 to 100 items, no duplicates.
     receivers_free_text: Channel-side recipient names, attached to the message as-is; not platform user IDs. 1 to 100 items, each at most 150 characters, no duplicates.
     receivers_default: Recipient list.
+    attachments: Email channels only. An array of at most one object with filename and content. content is standard base64 and must not exceed 2.5 MiB.
 tag:
   # job
   job_execution: Job Execution
