@@ -38,6 +38,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
   const [keyword, setKeyword] = useState('');
   const [permissions, setPermissions] = useState({ can_add: false, can_edit: false });
   const [draft, setDraft] = useState<IntegrationItem>();
+  const [nameError, setNameError] = useState('');
   const [selected, setSelected] = useState<IntegrationItem>();
   const [savedUrl, setSavedUrl] = useState<string>();
   const [historyQuery, setHistoryQuery] = useState<Record<string, string>>({});
@@ -91,7 +92,8 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
   const tokenHint = draft?.has_token && (draft.config.url === savedUrl ? '已配置，留空保留' : '接收地址已更改，请重新填写令牌');
   const patchConfig = (value: IntegrationItem['config']) => setDraft(current => current ? { ...current, config: { ...current.config, ...value } } : current);
   const save = async () => {
-    if (!draft?.name.trim()) { message.warning('请输入集成名称'); return; }
+    if (!draft?.name.trim()) { setNameError('请输入集成名称'); return; }
+    setNameError('');
     setBusy(true);
     try {
       const saved = await api.saveIntegration({ name: draft.name.trim(), kind: draft.kind, config: draft.config, is_enabled: draft.is_enabled }, draft.id || undefined);
@@ -108,7 +110,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
       const newKind=integrationId.slice(4) as IntegrationKind;
       if (!['api','python','todo'].includes(newKind)) {setPageError('未知集成类型');return;}
       const initial={id:0,name:'',kind:newKind,is_enabled:true,updated_by:'',config:newKind==='python'?{script:PYTHON_EXAMPLE,filename:'transform.py'}:{}};
-      setDraft(initial);setBaseline(JSON.stringify(initial));
+      setNameError(''); setDraft(initial);setBaseline(JSON.stringify(initial));
     } else {
       void api.getIntegration(Number(integrationId)).then(async value=>{
         if (!live) return;
@@ -179,7 +181,7 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
       {!draft && !selected && !pageError && <div className="flex min-h-48 items-center justify-center"><Spin tip="加载集成"><div className="h-16 w-40" /></Spin></div>}
       <section aria-label="集成配置" className="mx-auto max-w-6xl">
       {draft && <div className="flex flex-col gap-6 py-3">
-        <FieldRow label="名称"><Input aria-label="集成名称" value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} maxLength={128} /></FieldRow>
+        <FieldRow label="名称" required error={nameError}><Input aria-label="集成名称" status={nameError ? 'error' : undefined} value={draft.name} onChange={event => { setNameError(''); setDraft({ ...draft, name: event.target.value }); }} maxLength={128} /></FieldRow>
         {draft.id > 0 && <FieldRow label="启用"><Switch checked={draft.is_enabled} onChange={is_enabled => setDraft({ ...draft, is_enabled })} /></FieldRow>}
         {draft.kind === 'api' && <>
           <FieldRow label="API 来源"><Select aria-label="API 来源" className="w-full" value={draft.config.transport || 'gateway'} options={[{value: 'gateway', label: '平台网关'}, {value: 'external', label: '外部 API'}]} onChange={transport => setDraft({ ...draft, config: transport === 'external' ? { transport, method: 'GET', url: '', request_schema: { type: 'object', properties: {} } } : { transport } })} /></FieldRow>
