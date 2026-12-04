@@ -69,11 +69,13 @@ class Monitor(object):
         """
         return self.ingest_client.run("monitor_clear_cmdb_id", params=kwargs)
 
-    def query_active_alerts_from_alert_center(self, **kwargs):
+    def query_active_alerts_from_alert_center(self, alert_ids):
         """告警中心查询仍为 new 的监控告警 ID。走 ingest_client，附 HMAC。"""
         from apps.core.utils.internal_event_auth import build_internal_event_payload, sign_internal_event
 
-        payload = build_internal_event_payload("monitor.query_active_alerts_from_alert_center", kwargs)
+        payload = build_internal_event_payload(
+            "monitor.query_active_alerts_from_alert_center", {"alert_ids": alert_ids}
+        )
         params = {
             **payload,
             "internal_auth": sign_internal_event(
@@ -82,11 +84,14 @@ class Monitor(object):
         }
         return self.ingest_client.run("monitor_query_active_alerts_from_alert_center", params=params)
 
-    def close_alerts_from_alert_center(self, **kwargs):
+    def close_alerts_from_alert_center(self, alert_ids, operator="", reason="alert_center_manual_close"):
         """告警中心系统关闭监控告警。走 ingest_client，附 HMAC；不回推告警中心。"""
         from apps.core.utils.internal_event_auth import build_internal_event_payload, sign_internal_event
 
-        payload = build_internal_event_payload("monitor.close_alerts_from_alert_center", kwargs)
+        payload = build_internal_event_payload(
+            "monitor.close_alerts_from_alert_center",
+            {"alert_ids": alert_ids, "operator": operator, "reason": reason},
+        )
         params = {
             **payload,
             "internal_auth": sign_internal_event(

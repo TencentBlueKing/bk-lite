@@ -103,13 +103,13 @@ def test_monitor_clear_cmdb_id(monitor):
 def test_monitor_query_active_alerts_from_alert_center(monitor, monkeypatch):
     monkeypatch.setenv("ALERTS_INTERNAL_EVENT_AUTH_LITE_ALERTS_KEY", "k")
     monitor.ingest_client = monitor.client
-    monitor.query_active_alerts_from_alert_center(alert_ids=[1, 2], noise="ignored")
+    # 告警中心预览按位置参数调用，须与 Log 门面一致。
+    monitor.query_active_alerts_from_alert_center([1, 2])
     method, args, kwargs = _last(monitor.client)
     assert method == "monitor_query_active_alerts_from_alert_center"
     assert args == ()
     params = kwargs["params"]
     assert params["alert_ids"] == [1, 2]
-    assert "noise" not in params
     assert set(params) == {"alert_ids", "internal_auth"}
     assert params["internal_auth"]["caller"] == "lite-alerts"
     assert params["internal_auth"]["signature"]
@@ -119,10 +119,9 @@ def test_monitor_close_alerts_from_alert_center(monitor, monkeypatch):
     monkeypatch.setenv("ALERTS_INTERNAL_EVENT_AUTH_LITE_ALERTS_KEY", "k")
     monitor.ingest_client = monitor.client
     monitor.close_alerts_from_alert_center(
-        alert_ids=[9],
+        [9],
         operator="lite-alerts",
         reason="source_closed",
-        noise="ignored",
     )
     method, args, kwargs = _last(monitor.client)
     assert method == "monitor_close_alerts_from_alert_center"
