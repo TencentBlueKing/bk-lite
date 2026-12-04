@@ -443,19 +443,34 @@ async def _generate_agui_stream(params, skill_name, skill_type, show_think, fina
     try:
         logger.info(f"[AGUI Chat] 开始异步流处理 - skill_name: {skill_name}, skill_type: {skill_type}, show_think: {show_think}")
         direct_reply = await sync_to_async(try_commit_conversation_skill_package, thread_sensitive=True)(params)
+        choice_event = None
+        catalog_event = None
+        if isinstance(direct_reply, dict):
+            choice_event = direct_reply.get("choice")
+            catalog_event = direct_reply.get("catalog")
+            direct_reply = str(direct_reply.get("reply") or "")
         if direct_reply:
             message_id = uuid.uuid4().hex
             run_id = uuid.uuid4().hex
             thread_id = str(params.get("thread_id") or params.get("skill_session_id") or params.get("session_id") or message_id)
             now = int(time.time() * 1000)
             # 页面把没有 RUN_FINISHED 的流结束当成断线。确认和放弃都不进模型，也要按正常一轮收尾。
-            for event in (
+            events = [
                 {"type": "RUN_STARTED", "threadId": thread_id, "runId": run_id, "timestamp": now},
-                {"type": "TEXT_MESSAGE_START", "message_id": message_id, "timestamp": now},
-                {"type": "TEXT_MESSAGE_CONTENT", "message_id": message_id, "delta": direct_reply, "timestamp": now},
-                {"type": "TEXT_MESSAGE_END", "message_id": message_id, "timestamp": now},
-                {"type": "RUN_FINISHED", "threadId": thread_id, "runId": run_id, "timestamp": now},
-            ):
+            ]
+            if isinstance(catalog_event, dict):
+                events.append({"type": "CUSTOM", "name": "skill_package_catalog_changed", "value": catalog_event, "timestamp": now})
+            events.extend(
+                (
+                    {"type": "TEXT_MESSAGE_START", "message_id": message_id, "timestamp": now},
+                    {"type": "TEXT_MESSAGE_CONTENT", "message_id": message_id, "delta": direct_reply, "timestamp": now},
+                    {"type": "TEXT_MESSAGE_END", "message_id": message_id, "timestamp": now},
+                )
+            )
+            if isinstance(choice_event, dict):
+                events.append({"type": "CUSTOM", "name": "user_choice_request", "value": choice_event, "timestamp": now})
+            events.append({"type": "RUN_FINISHED", "threadId": thread_id, "runId": run_id, "timestamp": now})
+            for event in events:
                 yield _build_sse_line(event)
             return
         # F044: 把取模型 / 格式化参数 / 创建 Agent 实例（构造 request/graph）的同步前置工作

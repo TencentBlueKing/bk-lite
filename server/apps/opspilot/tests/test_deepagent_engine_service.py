@@ -204,7 +204,7 @@ class TestSkillBackendSources:
             backend, sources, directory = node._build_skill_backend_and_sources(_request(), packages=packages, sandbox=sandbox)
         assert isinstance(backend, LocalSkillBackend)
         assert backend.sandbox is sandbox
-        assert sources == [sandbox.workspace + "/skills/"] and directory is None
+        assert sources == ["/skills/"] and directory is None
         assert materialize.call_count == 2
         host_backend.assert_not_called()
         sandbox.execute_command.assert_not_called()
@@ -637,6 +637,31 @@ class TestBuildDeepagentNodes:
         assert "不需要调用工具或读取技能文件" in str(captured["direct_reply_calls"][0][0].content)
         assert result["messages"][0].content == "你好！"
 
+    def test_empty_plan_named_skill_mounts_runtime(self):
+        """点名技能包做事时，规划器交回的空步骤不能再走无工具直答。"""
+        node = ToolsNodes()
+        node.all_tools = []
+        req = _request(user_message="请用 Slack GIF 技能做一张 128×128 的表情动画，保存成 gif。")
+        captured = {}
+        pkgs = [{"name": "slack-gif-creator", "description": "做 Slack 表情动图", "triggers": ["slack-gif-creator"]}]
+        fake_backend = MagicMock()
+
+        with (
+            patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None),
+            patch.object(ToolsNodes, "_resolve_skill_packages", return_value=pkgs),
+            patch.object(ToolsNodes, "_build_skill_backend_and_sources", return_value=(fake_backend, ["/skills/"], None)) as build_skills,
+        ):
+            self._run_wrapper(
+                node,
+                req,
+                captured,
+                plan_payload={"goal": "制作表情", "steps": []},
+            )
+
+        build_skills.assert_called_once()
+        assert captured.get("direct_reply_calls") in (None, [])
+        assert captured["create_kwargs"]["skills"] == ["/skills/"]
+
     def test_empty_plan_with_registered_tools_lists_them(self):
         """寒暄式空计划仍要带上已配置工具名，不能对用户说没有工具。"""
         node = ToolsNodes()
@@ -979,7 +1004,7 @@ class TestBuildDeepagentNodes:
             opspilot_logger.removeHandler(handler)
 
         content = result["messages"][-1].content
-        assert "上游请求失败" in content
+        assert content == ("upstream error: do request failed (request id: 202609051131219225871028268d9d61rWfvQV9)")
         assert "202609051131219225871028268d9d61rWfvQV9" in content
         assert "uvx" not in content
         assert "python -m" not in content
@@ -3800,3 +3825,11 @@ def test_skill_only_step_guidance_lists_real_scripts(tmp_path):
     assert "python3 /skills/ad-domain-ops/scripts/ad_search.py" in guidance
     assert "_lib.py" not in guidance
     assert "query_users.py" not in guidance
+
+
+def test_authored_package_without_scripts_does_not_invent_a_path(tmp_path):
+    guidance = ToolsNodes._skill_only_step_guidance(
+        [{"package_id": "disk", "source_type": "conversation", "extracted_root": tmp_path}],
+    )
+    assert "这份没有脚本" in guidance
+    assert "<脚本>" not in guidance

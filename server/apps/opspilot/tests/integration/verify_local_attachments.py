@@ -150,7 +150,7 @@ def verify():
             packages=[package],
             sandbox=runtime,
         )
-        assert sources == [workspace + "/skills/"]
+        assert sources == ["/skills/"]
         assert runtime.execute("import pathlib; pathlib.Path('attachments/downloads').exists()") == "False"
         for item in denied:
             assert backend.execute(f"python attachments/read.py upload-{item.pk}").exit_code != 0

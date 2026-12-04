@@ -5,6 +5,7 @@ import { applyChatContentEvent, JOB_FOLLOWUP_CHECK_FAILED_EVENT } from '@bk-lite
  */
 
 import { getOpspilotTranslate } from './i18n';
+import { SKILL_PACKAGE_CATALOG_CHANGED } from '@/app/opspilot/utils/skillSettingsBootstrap';
 import {
   AgentStepProgressValue,
   AGUIMessage,
@@ -1073,6 +1074,8 @@ export class AGUIMessageHandler {
           this.handleApprovalRequest(customValue as ApprovalRequestValue);
         } else if (customName === 'user_choice_request' && customValue) {
           this.handleUserChoiceRequest(customValue as UserChoiceRequestValue);
+        } else if (customName === 'skill_package_catalog_changed' && customValue && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent(SKILL_PACKAGE_CATALOG_CHANGED, { detail: customValue }));
         } else if (customName === 'user_choice_result' && customValue) {
           this.handleUserChoiceResult(customValue as { choice_id: string; selected: string[]; source: string });
         } else if (customName === 'repair_diff_report' && customValue) {

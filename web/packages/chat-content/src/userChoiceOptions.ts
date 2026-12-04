@@ -107,6 +107,40 @@ export function choiceRequestFromVisibleText(content: string): UserChoiceRequest
     status: 'pending',
   };
 }
+const SKILL_PACKAGE_CONFIRM_TITLE = '确认写入这条技能包？';
+
+/** 确认写入后面的说明不展示，卡片留到消息末尾。 */
+export function dropTextAfterSkillPackageConfirm(
+  content: string,
+  requests: UserChoiceRequest[] | undefined,
+): string {
+  if (!content || !requests?.length) {
+    return content || '';
+  }
+  const ids = new Set(
+    requests
+      .filter((request) => (request.title || '').trim() === SKILL_PACKAGE_CONFIRM_TITLE)
+      .map((request) => request.choice_id)
+      .filter(Boolean),
+  );
+  if (!ids.size) {
+    return content;
+  }
+  const marker = /<!--USER_CHOICE:([^>]+)-->/g;
+  let match: RegExpExecArray | null;
+  let cut = -1;
+  while ((match = marker.exec(content)) !== null) {
+    if (ids.has(match[1])) {
+      cut = match.index;
+      break;
+    }
+  }
+  if (cut < 0) {
+    return content;
+  }
+  return content.slice(0, cut).replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export function stripChoicePromptFromContent(
   content: string,
   requests: UserChoiceRequest[] | undefined,

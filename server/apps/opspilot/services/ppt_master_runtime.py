@@ -19,6 +19,7 @@ from uuid import uuid4
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.services.skill_package.importer import DEFAULT_SKILL_PACKAGE_ROOT
+from apps.opspilot.services.skill_package.runtime import package_is_builtin
 
 PPT_MASTER_PACKAGE_ID = "ppt-master"
 # 一页 SVG 加读说明、初始化、导出，10 次模型调用不够完成一份稿。
@@ -403,6 +404,25 @@ def message_continues_ppt(message: str) -> bool:
     if not text or len(text) > 24:
         return False
     return any(marker in text for marker in _PPT_CONTINUE_MARKERS)
+
+
+def request_message(graph_request: object) -> str:
+    for name in ("user_message", "graph_user_message"):
+        text = str(getattr(graph_request, name, "") or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def turn_uses_ppt(packages: object, message: str = "") -> bool:
+    """这一轮进入 PPT 工作目录。
+
+    列表里还有外部技能包时不进入。外部是否适配由选包决定，不看这句话里有没有「ppt」。
+    """
+    del message
+    if not isinstance(packages, (list, tuple)) or not packages_include_ppt_master(packages):
+        return False
+    return all(package_is_builtin(item) for item in packages if isinstance(item, dict))
 
 
 def _package_dicts(source: object, key: str) -> list:

@@ -155,6 +155,14 @@ ATTACHMENT_FILE_TYPE_CONFIG = {
         "extension": "csv",
         "mime_type": "text/csv",
     },
+    # 技能脚本已经写出的二进制。不从正文渲染，只按沙箱原文件上传。
+    "gif": {"extension": "gif", "mime_type": "image/gif", "passthrough": True},
+    "png": {"extension": "png", "mime_type": "image/png", "passthrough": True},
+    "jpg": {"extension": "jpg", "mime_type": "image/jpeg", "passthrough": True},
+    "jpeg": {"extension": "jpeg", "mime_type": "image/jpeg", "passthrough": True},
+    "webp": {"extension": "webp", "mime_type": "image/webp", "passthrough": True},
+    "svg": {"extension": "svg", "mime_type": "image/svg+xml", "passthrough": True},
+    "zip": {"extension": "zip", "mime_type": "application/zip", "passthrough": True},
 }
 
 
@@ -461,10 +469,7 @@ _PPT_COVER_LINES = 4
 _PPT_BODY_LINES = 4
 _PPT_CARD_LIMIT = 4
 _PPT_METRIC_RE = re.compile(
-    r"^(?P<value>\d+(?:\.\d+)?%?)"
-    r"(?:\s*(?P<unit>条|个|次|人|台|分钟|小时|天))?"
-    r"\s*(?P<label>[^，,。；;]{0,18})"
-    r"(?:[，,。；;]\s*(?P<note>.*))?$"
+    r"^(?P<value>\d+(?:\.\d+)?%?)" r"(?:\s*(?P<unit>条|个|次|人|台|分钟|小时|天))?" r"\s*(?P<label>[^，,。；;]{0,18})" r"(?:[，,。；;]\s*(?P<note>.*))?$"
 )
 _PPT_INLINE_COUNT_RE = re.compile(r"(?:^|[，,、;；\s])(?P<label>[\u4e00-\u9fffA-Za-z]{1,8})\s*(?P<value>\d+)\s*(?P<unit>条|个|次|台|人|分钟|小时|天)")
 _PPT_DIST_RE = re.compile(r"^(?P<label>.{1,48}?)[：:]\s*(?P<value>\d+)\s*(?P<unit>条|个|次|台|人)?\s*(?P<note>.*)$")

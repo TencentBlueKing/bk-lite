@@ -85,6 +85,14 @@ def job_confirmation_owner(identity: Any) -> dict[str, Any] | None:
     return {key: identity[key] for key in fields}
 
 
+def _optional_positive_int(value: Any) -> int | None:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
 def _skill_package_draft(draft: Any) -> dict[str, Any] | None:
     """只保留确认写入要用的字段。正文留在缓存里，不进日志。"""
     if not isinstance(draft, dict):
@@ -92,15 +100,67 @@ def _skill_package_draft(draft: Any) -> dict[str, Any] | None:
     triggers = draft.get("triggers") or []
     if not isinstance(triggers, list):
         triggers = []
-    return {
+    stored = {
         "skill_id": draft.get("skill_id"),
         "name": str(draft.get("name") or ""),
         "description": str(draft.get("description") or ""),
         "triggers": [str(item) for item in triggers if str(item or "").strip()],
         "skill_markdown": str(draft.get("skill_markdown") or ""),
+        "files": _draft_files(draft.get("files")),
+        "source_type": str(draft.get("source_type") or ""),
+        "source_url": str(draft.get("source_url") or ""),
+        "github_select": _github_select(draft.get("github_select")),
         "choice_id": str(draft.get("choice_id") or ""),
         "confirm_option": str(draft.get("confirm_option") or ""),
     }
+    attach_package_id = _optional_positive_int(draft.get("attach_package_id"))
+    if attach_package_id:
+        stored["attach_package_id"] = attach_package_id
+    return stored
+
+
+def _github_select(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    candidates = [str(item) for item in raw.get("candidates") or [] if str(item or "").strip()]
+    if not candidates:
+        return None
+    stored = {
+        "url": str(raw.get("url") or ""),
+        "version": str(raw.get("version") or ""),
+        "candidates": candidates,
+        "user_text": str(raw.get("user_text") or ""),
+    }
+    ref = str(raw.get("ref") or "").strip()
+    if ref:
+        stored["ref"] = ref
+    companions = [str(item) for item in raw.get("companions") or [] if str(item or "").strip()]
+    if companions:
+        stored["companions"] = companions
+    skill_files = {}
+    raw_files = raw.get("skill_files")
+    if isinstance(raw_files, dict):
+        for key, files in raw_files.items():
+            paths = [str(item) for item in files or [] if str(item or "").strip()]
+            if str(key or "").strip() and paths:
+                skill_files[str(key)] = paths
+    if skill_files:
+        stored["skill_files"] = skill_files
+    return stored
+
+
+def _draft_files(raw: Any) -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    files = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        path = str(item.get("path") or "")
+        if not path:
+            continue
+        files.append({"path": path, "content": str(item.get("content") or "")})
+    return files
 
 
 def _cache_key(conversation_key: str) -> str:

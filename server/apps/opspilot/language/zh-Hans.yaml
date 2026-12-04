@@ -398,10 +398,10 @@ tools:
   conversation_skill_package:
     name: 生成技能包
     description: |
-      整理对话提炼操作步骤生成技能包。
+      把对话内容或公开 GitHub 仓库做成可执行的技能包。
     tools:
       prepare_conversation_skill_package:
-        description: 整理对话提炼操作步骤生成技能包。
+        description: 把对话内容或公开 GitHub 仓库做成可执行的技能包。
   kubernetes:
     name: Kubernetes工具
     description: |
