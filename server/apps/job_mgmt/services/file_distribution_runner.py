@@ -1,4 +1,5 @@
 import os
+import shlex
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -10,6 +11,8 @@ from apps.job_mgmt.models import JobExecution, Target
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
 from apps.job_mgmt.services.execution_base_service import ExecutionTaskBaseService, call_target_executor
 from apps.job_mgmt.services.execution_timeout_service import ExecutionTimeoutService
+from apps.job_mgmt.services.source_distribution_plan import split_target_files, write_path
+from apps.job_mgmt.services.source_target_file import is_unresolved_source_file, linux_output
 from apps.job_mgmt.utils.i18n import job_message
 from apps.node_mgmt.models import CloudRegion
 from apps.rpc.ansible import AnsibleExecutor
@@ -32,8 +35,16 @@ class FileDistributionRunner(ExecutionTaskBaseService):
         if self._handle_distribution_path_blocked(execution, target_list, self.task_name):
             return
 
-        files = execution.files
-        if not files:
+        files = list(execution.files or [])
+        if any(is_unresolved_source_file(item) for item in files):
+            from apps.job_mgmt.services.source_pull import schedule
+
+            schedule(execution)
+            return
+        self.write_files(execution, target_list, files)
+
+    def write_files(self, execution, target_list, files):
+        if not files or not any(item.get("file_key") for item in files if isinstance(item, dict)):
             logger.warning(f"[{self.task_name}] 无文件需要分发: execution_id={self.execution_id}")
             self.update_execution_status(execution, ExecutionStatus.SUCCESS, finished_at=timezone.now())
             return
@@ -137,6 +148,11 @@ class FileDistributionRunner(ExecutionTaskBaseService):
     def _handle_distribution_path_blocked(self, execution: JobExecution, target_list: list, task_name: str) -> bool:
         check_result = DangerousChecker.check_path(execution.target_path, execution.team)
         if check_result.can_execute:
+            for directory in dict.fromkeys(write_path(execution.target_path, f) for f in execution.files or [] if f.get("source_dir")):
+                check_result = DangerousChecker.check_path(directory, execution.team)
+                if not check_result.can_execute:
+                    break
+        if check_result.can_execute:
             return False
 
         forbidden_rules = [r["rule_name"] for r in check_result.forbidden]
@@ -151,6 +167,10 @@ class FileDistributionRunner(ExecutionTaskBaseService):
         execution.execution_results = [self.build_target_failed_result(t, error_msg) for t in target_list]
         execution.save(update_fields=["execution_results", "updated_at"])
         return True
+
+    def fail_source_pull(self, execution):
+        # 没有执行目标写入，不能把它们计为写入失败。
+        self.finalize_execution(execution, self.task_name, [])
 
     def distribute_file_to_target(
         self,
@@ -180,7 +200,10 @@ class FileDistributionRunner(ExecutionTaskBaseService):
                 if not target_id:
                     raise ValueError("手动目标缺少 target_id")
                 manual_target = self._load_manual_targets_for_execution(execution, [target_id])[0]
-            for file_item in files:
+            writes, skipped = split_target_files(files, target_info)
+            result["file_results"].extend(skipped)
+            prepared = set()
+            for file_item in writes:
                 # 每个文件分发前检查是否已取消
                 if execution_id and self.is_cancelled(execution_id):
                     result["status"] = ExecutionStatus.CANCELLED
@@ -192,24 +215,34 @@ class FileDistributionRunner(ExecutionTaskBaseService):
                     result["finished_at"] = timezone.now().isoformat()
                     return result
                 file_result = {"file_name": file_item.get("name", ""), "success": False, "error": ""}
+                directory = write_path(target_path, file_item)
+                if file_item.get("source_dir"):
+                    file_result["source_dir"] = file_item["source_dir"]
                 file_key = file_item.get("file_key", "")
                 file_name = file_item.get("name", "")
 
                 try:
                     if target_source in (TargetSource.NODE_MGMT, TargetSource.SYNC):
                         node_id = target_info.get("node_id")
-                        exec_result = self.download_to_local_target(file_key, file_name, target_path, timeout, overwrite, node_id)
+                        if file_item.get("source_dir") and directory not in prepared:
+                            self.prepare_node_directory(node_id, directory, target_info.get("os"), timeout)
+                            prepared.add(directory)
+                        exec_result = self.download_to_local_target(file_key, file_name, directory, timeout, overwrite, node_id)
                     else:
                         target_id = target_info.get("target_id")
                         if not target_id:
                             raise ValueError("手动目标缺少 target_id")
                         if execution is None:
-                            exec_result = self.download_to_manual_target(file_item, target_id, target_path, timeout, overwrite)
+                            exec_result = self.download_to_manual_target(file_item, target_id, directory, timeout, overwrite)
                         else:
+                            if file_item.get("source_dir") and manual_target.os_type == OSType.LINUX and directory not in prepared:
+                                # SCP 不会创建目的目录；目录不存在时甚至会把文件写成目录名。
+                                linux_output(self, execution, manual_target, f"mkdir -p -- {shlex.quote(directory)}")
+                                prepared.add(directory)
                             exec_result = self.download_to_manual_target(
                                 file_item,
                                 target_id,
-                                target_path,
+                                directory,
                                 timeout,
                                 overwrite,
                                 execution=execution,
@@ -235,6 +268,8 @@ class FileDistributionRunner(ExecutionTaskBaseService):
             self._log_execution_failure("load_distribution_target", e)
 
         self.summarize_distribution_result(result, success, files, target_path)
+        if result["file_results"] and all(item.get("skipped") for item in result["file_results"]):
+            result["skip_only"] = True
         return result
 
     @staticmethod
@@ -252,6 +287,19 @@ class FileDistributionRunner(ExecutionTaskBaseService):
             "started_at": timezone.now().isoformat(),
             "finished_at": "",
         }
+
+    @staticmethod
+    def prepare_node_directory(node_id, path, os_type, timeout):
+        windows = str(os_type).lower() == OSType.WINDOWS or (len(path) > 2 and path[1] == ":")
+        if windows:
+            quoted = path.replace("'", "''")
+            command = f"$ErrorActionPreference='Stop'; [void][IO.Directory]::CreateDirectory('{quoted}')"
+        else:
+            command = f"mkdir -p -- {shlex.quote(path)}"
+        result = Executor(node_id).execute_local(command, timeout=timeout, shell="powershell" if windows else "sh")
+        ok, _ = FileDistributionRunner.parse_distribution_exec_result(result)
+        if not ok:
+            raise ValueError("无法创建源主机子目录")
 
     @staticmethod
     def download_to_local_target(file_key: str, file_name: str, target_path: str, timeout: int, overwrite: bool, node_id: str):
@@ -455,6 +503,9 @@ class FileDistributionRunner(ExecutionTaskBaseService):
         raw_error_message = "\n".join(errors) if errors else result.get("error_message", "")
         error_message = FileDistributionRunner.normalize_executor_error(raw_error_message, "文件分发失败") if raw_error_message else ""
         stdout_message = f"分发 {len(files)} 个文件到 {target_path}"
+        if any(f.get("source_kind") == "target" for f in files):
+            written = sum(1 for f in result["file_results"] if f.get("success") and not f.get("skipped"))
+            stdout_message = f"分发 {written} 个文件到 {target_path}"
         if not success and error_message:
             stdout_message = f"NATS接口调用超时: {error_message}" if "RPC request timeout" in error_message else error_message
 

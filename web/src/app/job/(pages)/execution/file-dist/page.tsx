@@ -8,8 +8,10 @@ import {
   Button,
   Upload,
   Divider,
+  Alert,
   message,
   Modal,
+  Switch,
 } from 'antd';
 import { InboxOutlined, FileOutlined, CloseOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
 import { useRouter } from 'next/navigation';
@@ -19,6 +21,7 @@ import HostSelectionModal, { HostItem, TargetSourceType } from '@/app/job/compon
 import { AddTargetHostButton, TargetSourceSelector } from '@/app/job/components/target-selection-controls';
 import { EnabledDangerousPaths, JobRecordFile } from '@/app/job/types';
 import { createDefaultExecutionName } from '@/app/job/utils/execution-name';
+import { previewPath, sourceOverlap, sourceReplay } from '@/app/job/utils/source-distribution';
 import Permission from '@/components/permission';
 
 const extractExecutionId = (response: any): number | undefined => {
@@ -51,6 +54,8 @@ interface FileDistReplayDraft {
   files?: JobRecordFile[];
 }
 
+type FileSource = 'upload' | 'target';
+
 const FileDistPage = () => {
   const { t } = useTranslation();
   const router = useRouter();
@@ -66,6 +71,17 @@ const FileDistPage = () => {
   // Store raw File objects on frontend, no upload API call
   const [localFiles, setLocalFiles] = useState<File[]>([]);
   const [historyFiles, setHistoryFiles] = useState<JobRecordFile[]>([]);
+  const [fileSource, setFileSource] = useState<FileSource>('upload');
+  const [sourceHosts, setSourceHosts] = useState<HostItem[]>([]);
+  const [groupOverride, setGroupOverride] = useState<boolean>();
+  const grouped = groupOverride ?? sourceHosts.length > 1;
+  const targetPath = Form.useWatch('targetPath', form);
+  const overlap = sourceOverlap(sourceHosts, selectedHosts, targetSource);
+  const overlapMessage = t(overlap.blocked ? (sourceHosts.length === 1 ? 'job.sourceTargetAlsoDestination' : 'job.noTransferPairs') : 'job.overlapInfo')
+    .replace('{count}', String(overlap.skipped));
+  const [sourceFilePath, setSourceFilePath] = useState('');
+  const badPath = sourceFilePath.includes('..') || sourceFilePath.includes('**');
+  const [sourceModalOpen, setSourceModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -86,7 +102,13 @@ const FileDistPage = () => {
       setTargetSource(replayDraft.targetSource || 'target_manager');
       setSelectedHostKeys(hosts.map((host) => host.key));
       setSelectedHosts(hosts);
-      setHistoryFiles(replayDraft.files || []);
+      const replayFiles = replayDraft.files || [];
+      const replaySource = sourceReplay(replayFiles);
+      setFileSource(replaySource.hosts.length ? 'target' : 'upload');
+      setSourceHosts(replaySource.hosts);
+      setGroupOverride(replaySource.grouped);
+      setSourceFilePath(replaySource.path);
+      setHistoryFiles(replaySource.hosts.length ? [] : replayFiles);
       form.setFieldsValue({
         jobName: replayDraft.jobName,
         targetPath: replayDraft.targetPath,
@@ -102,6 +124,11 @@ const FileDistPage = () => {
     setSelectedHostKeys(keys);
     setSelectedHosts(hosts);
     setHostModalOpen(false);
+  };
+
+  const handleSourceConfirm = (_keys: string[], hosts: HostItem[]) => {
+    setSourceHosts(hosts);
+    setSourceModalOpen(false);
   };
 
   const handleTargetSourceChange = (val: TargetSourceType) => {
@@ -182,11 +209,6 @@ const FileDistPage = () => {
 
   // Execute the actual file distribution
   const doExecute = async (values: { jobName: string; targetPath: string; timeout: string; overwriteStrategy: string }) => {
-    const uploadResults = await Promise.all(
-      localFiles.map((file) => uploadDistributionFile(file))
-    );
-    const fileIds = uploadResults.map((result) => result.id);
-
     // Convert HostItem to TargetListItem format
     const targetList = selectedHosts.map((h) => ({
       ...(targetSource === 'node_manager'
@@ -195,17 +217,32 @@ const FileDistPage = () => {
       name: h.hostName,
       ip: h.ipAddress,
       os: h.osType?.toLowerCase() as 'linux' | 'windows',
+      ...(fileSource === 'target' && h.cloudRegionId != null ? { cloud_region_id: h.cloudRegionId } : {}),
     }));
 
-    const executionResult = await createFileDistribution({
-      name: values.jobName,
-      file_ids: fileIds,
-      target_source: targetSource === 'node_manager' ? 'node_mgmt' : 'manual',
-      target_list: targetList,
-      target_path: values.targetPath,
-      timeout: Number(values.timeout) || 600,
-      overwrite_strategy: values.overwriteStrategy,
-    });
+    const executionResult = fileSource === 'target'
+      ? await createFileDistribution({
+        name: values.jobName,
+        file_source: 'target',
+        source_target_ids: sourceHosts.map(h => Number(h.key)),
+        group_by_source: grouped,
+        source_file_path: sourceFilePath.trim(),
+        target_source: targetSource === 'node_manager' ? 'node_mgmt' : 'manual',
+        target_list: targetList,
+        target_path: values.targetPath,
+        timeout: Number(values.timeout) || 600,
+        overwrite_strategy: values.overwriteStrategy,
+      })
+      : await createFileDistribution({
+        name: values.jobName,
+        file_source: 'upload',
+        file_ids: (await Promise.all(localFiles.map((file) => uploadDistributionFile(file)))).map((result) => result.id),
+        target_source: targetSource === 'node_manager' ? 'node_mgmt' : 'manual',
+        target_list: targetList,
+        target_path: values.targetPath,
+        timeout: Number(values.timeout) || 600,
+        overwrite_strategy: values.overwriteStrategy,
+      });
 
     message.success(t('job.fileDistSuccess'));
     const executionId = extractExecutionId(executionResult);
@@ -220,9 +257,23 @@ const FileDistPage = () => {
         message.warning(t('job.addTargetHost'));
         return;
       }
-      if (localFiles.length === 0) {
+      if (fileSource === 'upload' && localFiles.length === 0) {
         message.warning(t('job.pleaseUploadFile'));
         return;
+      }
+      if (fileSource === 'target') {
+        if (!sourceHosts.length) {
+          message.warning(t('job.pleaseSelectSourceTarget'));
+          return;
+        }
+        if (!sourceFilePath.trim()) {
+          message.warning(t('job.pleaseEnterSourcePath'));
+          return;
+        }
+        if (overlap.blocked || badPath) {
+          message.error(badPath ? t('job.badSourcePath') : overlapMessage);
+          return;
+        }
       }
 
       setSubmitting(true);
@@ -343,7 +394,48 @@ const FileDistPage = () => {
             />
           </Form.Item>
 
-          {/* 文件上传 */}
+          <Form.Item label={t('job.fileSource')} required>
+            <Radio.Group
+              value={fileSource}
+              onChange={(event) => setFileSource(event.target.value)}
+            >
+              <Radio value="upload">{t('job.fileSourceUpload')}</Radio>
+              <Radio value="target">{t('job.fileSourceTarget')}</Radio>
+            </Radio.Group>
+            <p className="mb-0 mt-2 text-xs text-[var(--color-text-3)]">
+              {t('job.fileSourceHint')}
+            </p>
+          </Form.Item>
+
+          {fileSource === 'target' ? (
+            <>
+              <Form.Item label={t('job.sourceTarget')} required>
+                <div className="flex items-center gap-2">
+                  <AddTargetHostButton sourceHosts count={sourceHosts.length} onClick={() => setSourceModalOpen(true)} />
+                  {!!sourceHosts.length && <Button type="link" onClick={() => setSourceHosts([])}>{t('job.clearSources')}</Button>}
+                </div>
+              </Form.Item>
+              <Form.Item label={t('job.sourceFilePath')} required validateStatus={badPath ? 'error' : undefined}
+                help={badPath ? t('job.badSourcePath') : undefined}>
+                <Input
+                  value={sourceFilePath}
+                  placeholder={t('job.sourceFilePathPlaceholder')}
+                  onChange={(event) => setSourceFilePath(event.target.value)}
+                />
+              </Form.Item>
+              <p className="-mt-4 mb-6 text-xs text-[var(--color-text-3)]">
+                {t('job.sourceFilePathHint')}
+              </p>
+              {overlap.skipped > 0 && (
+                <Alert
+                  className="mb-6"
+                  type={overlap.blocked ? 'error' : 'info'}
+                  showIcon
+                  message={overlapMessage}
+                />
+              )}
+            </>
+          ) : (
           <Form.Item
             label={t('job.fileUpload')}
             required
@@ -421,6 +513,7 @@ const FileDistPage = () => {
               </div>
             )}
           </Form.Item>
+          )}
 
           {/* 目标路径 */}
           <Form.Item
@@ -439,6 +532,15 @@ const FileDistPage = () => {
           </p>
 
           {/* 覆盖策略 */}
+          {fileSource === 'target' && (
+            <Form.Item label={t('job.groupBySource')} tooltip={t('job.groupBySourceHelp')}>
+              <Switch checked={grouped} onChange={setGroupOverride} aria-label={t('job.groupBySource')} />
+              {sourceHosts.length > 1 && !grouped && <Alert showIcon type="warning" className="mt-2" message={t('job.groupOverwriteWarning')} />}
+              <div className="mt-2 overflow-x-auto whitespace-nowrap font-mono text-xs text-[var(--color-text-3)]">
+                {t('job.previewDestination')}{previewPath(targetPath || '', sourceFilePath, sourceHosts, grouped)}
+              </div>
+            </Form.Item>
+          )}
           <Form.Item
             label={t('job.overwriteStrategy')}
             name="overwriteStrategy"
@@ -464,6 +566,7 @@ const FileDistPage = () => {
               type="primary"
               onClick={handleExecute}
               loading={submitting}
+              disabled={fileSource === 'target' && (badPath || overlap.blocked)}
             >
               {t('job.executeNow')}
             </Button>
@@ -479,6 +582,14 @@ const FileDistPage = () => {
         source={targetSource}
         onConfirm={handleHostConfirm}
         onCancel={() => setHostModalOpen(false)}
+      />
+      <HostSelectionModal
+        open={sourceModalOpen}
+        selectedKeys={sourceHosts.map(h => h.key)}
+        selectedHosts={sourceHosts}
+        source="target_manager"
+        onConfirm={handleSourceConfirm}
+        onCancel={() => setSourceModalOpen(false)}
       />
     </div>
   );

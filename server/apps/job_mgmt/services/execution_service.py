@@ -19,6 +19,7 @@ from apps.job_mgmt.models import DistributionFile, JobExecution, Playbook, Scrip
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
 from apps.job_mgmt.services.script_normalize import normalize_script_line_endings
 from apps.job_mgmt.services.script_params_service import ScriptParamsService
+from apps.job_mgmt.services.source_distribution_plan import SourceFileError, plan_sources
 from apps.job_mgmt.services.target_vault import uses_vault_targets
 from apps.job_mgmt.services.template_revision import display_revision_label
 from apps.job_mgmt.utils.team_authz import is_team_authorized, normalize_team
@@ -142,10 +143,63 @@ class ExecutionService:
 
     # ---------------- 文件分发：文件信息构建 ---------------- #
 
+    @classmethod
+    def _source_destinations(cls, target_source, target_list, teams, actor):
+        """按实际路由 ID 重建接收快照，不让请求体中的 IP/区域参与同机判定。"""
+        manual = target_source == TargetSource.MANUAL
+        key = "target_id" if manual else "node_id"
+        ids = [str(t.get(key) or "") for t in target_list]
+        if not all(ids) or len(set(ids)) != len(ids) or (manual and not all(s.isdecimal() for s in ids)):
+            raise ExecutionAuthorizationError(f"接收目标必须包含有效且唯一的 {key}")
+        if manual:
+            hosts = cls.validate_manual_targets(target_list, teams, error_label="分发", credential_actor=actor)
+        else:
+            from apps.node_mgmt.models import Node
+
+            hosts = Node.objects.filter(pk__in=ids)
+            if teams is not None:
+                hosts = hosts.filter(nodeorganization__organization__in=teams).distinct()
+        snapshots = {
+            str(h.pk): {
+                key: h.pk,
+                "name": h.name,
+                "ip": h.ip,
+                "cloud_region_id": h.cloud_region_id,
+                "os": h.os_type if manual else h.operating_system,
+            }
+            for h in hosts
+        }
+        if not all(pk in snapshots for pk in ids):
+            raise ExecutionAuthorizationError("部分接收目标不存在或无权访问", status_code=403)
+        return [snapshots[pk] for pk in ids]
+
+    @classmethod
+    def _distribution_files(cls, data, authorized_team_ids, target_list, credential_actor) -> list:
+        if data.get("file_source") != "target":
+            return cls.build_files_info(cls.validate_distribution_files(data["file_ids"], authorized_team_ids))
+        ids = data.get("source_target_ids") or [data["source_target_id"]]
+        source_targets = cls.validate_manual_targets(
+            [{"target_id": pk} for pk in ids],
+            authorized_team_ids,
+            error_label="读取",
+            credential_actor=credential_actor,
+        )
+        by_id = {target.id: target for target in source_targets}
+        try:
+            return plan_sources([by_id[pk] for pk in dict.fromkeys(ids)], data["source_file_path"], target_list, data.get("group_by_source"))
+        except SourceFileError as exc:
+            raise ExecutionAuthorizationError(str(exc)) from exc
+
     @staticmethod
     def build_files_info(distribution_files) -> list:
         """从 :class:`DistributionFile` 列表生成 JobExecution.files 用的简化结构。"""
         return [{"name": df.original_name, "file_key": df.file_key} for df in distribution_files]
+
+    @staticmethod
+    def _source_params(files):
+        if not files or files[0].get("source_kind") != "target":
+            return {}
+        return {"params": json.dumps({"source_target_ids": [f["source_target_id"] for f in files], "group_by_source": files[0]["group_by_source"]})}
 
     # ---------------- 任务派发 ---------------- #
 
@@ -272,16 +326,19 @@ class ExecutionService:
         target_list = data["target_list"]
         target_path = data["target_path"]
 
-        if target_source == TargetSource.MANUAL:
+        if data.get("file_source") == "target":
+            target_list = cls._source_destinations(target_source, target_list, authorized_team_ids, credential_actor)
+        elif target_source == TargetSource.MANUAL:
             cls.validate_manual_targets(target_list, authorized_team_ids, error_label="分发", credential_actor=credential_actor)
-        distribution_files = cls.validate_distribution_files(data["file_ids"], authorized_team_ids)
+        files = cls._distribution_files(data, authorized_team_ids, target_list, credential_actor)
         cls.check_dangerous_path(target_path, team)
 
         execution = JobExecution.objects.create(
             name=data["name"],
             job_type=JobType.FILE_DISTRIBUTION,
             status=ExecutionStatus.PENDING,
-            files=cls.build_files_info(distribution_files),
+            files=files,
+            **cls._source_params(files),
             target_path=target_path,
             overwrite_strategy=data.get("overwrite_strategy", DEFAULT_OVERWRITE_STRATEGY),
             timeout=data.get("timeout", DEFAULT_TIMEOUT),
@@ -321,12 +378,28 @@ class ExecutionService:
             cls.validate_manual_targets(target_list, authorized_team_ids, credential_actor=credential_actor)
 
         if original.job_type == JobType.FILE_DISTRIBUTION:
+            files = original.files or []
+            sources = [f for f in files if f.get("source_kind") == "target"]
+            if sources:
+                target_list = cls._source_destinations(original.target_source, target_list, authorized_team_ids, credential_actor)
+                files = cls._distribution_files(
+                    {
+                        "file_source": "target",
+                        "source_target_ids": list(dict.fromkeys(f["source_target_id"] for f in sources)),
+                        "source_file_path": sources[0]["source_file_path"],
+                        "group_by_source": sources[0].get("group_by_source"),
+                    },
+                    authorized_team_ids,
+                    target_list,
+                    credential_actor,
+                )
             execution = JobExecution.objects.create(
                 name=original.name,
                 job_type=JobType.FILE_DISTRIBUTION,
                 trigger_source=TriggerSource.MANUAL,
                 status=ExecutionStatus.PENDING,
-                files=original.files,
+                files=files,
+                **cls._source_params(files),
                 target_path=original.target_path,
                 overwrite_strategy=original.overwrite_strategy,
                 timeout=original.timeout,
