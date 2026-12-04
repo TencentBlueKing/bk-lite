@@ -1799,8 +1799,8 @@ class TestExcludeFieldsCache:
             }
         ]
         fields = ExcludeFieldsCache._build_exclude_fields(models)
-        assert set(fields) == {"organization", "pwd"}
-        assert "name" not in fields
+        assert set(fields) == {"host|organization", "host|pwd"}
+        assert "host|name" not in fields
 
     def test_build_exclude_fields_rejects_bad_attrs(self):
         from apps.cmdb.display_field.cache import ExcludeFieldsCache
@@ -1855,7 +1855,7 @@ class TestExcludeFieldsCache:
         _patch_graph(monkeypatch, "apps.cmdb.display_field.cache", query_entity=(models, 1))
 
         assert ExcludeFieldsCache.refresh_cache() is True
-        assert "organization" in ExcludeFieldsCache.get_exclude_fields()
+        assert "host|organization" in ExcludeFieldsCache.get_exclude_fields()
         assert ExcludeFieldsCache.get_model_fields_mapping() == {"host": {"organization": ["organization"], "user": []}}
 
     def test_get_model_attrs_cache_hit_and_miss(self, monkeypatch):
@@ -1922,7 +1922,7 @@ class TestExcludeFieldsCache:
         models = [{"model_id": "host", "attrs": json.dumps([{"attr_id": "org", "attr_type": "organization"}])}]
         _patch_graph(monkeypatch, "apps.cmdb.display_field.cache", query_entity=(models, 1))
         # 缓存为空 -> 触发刷新后返回
-        assert "org" in ExcludeFieldsCache.get_exclude_fields()
+        assert "host|org" in ExcludeFieldsCache.get_exclude_fields()
 
 
 # ===========================================================================
