@@ -14,12 +14,32 @@ import {
   getAssetOrganizationText,
   getPrimaryNoticeType,
   groupPolicyTemplates,
+  bulkDurationNumberBounds,
+  bulkDurationValueAfterUnitChange,
   normalizeBulkConfig,
   reconcileBulkAssetSelection,
   resetBulkAssetPageForSearch,
   selectTemplateGroup,
   toggleTemplateSelection,
 } from '../src/app/monitor/(pages)/event/template/templateBulkUtils';
+
+assert.equal(bulkDurationValueAfterUnitChange(5, 'sec'), null);
+assert.equal(bulkDurationValueAfterUnitChange(30, 'sec'), 30);
+assert.equal(bulkDurationValueAfterUnitChange(15, 'min'), 15);
+assert.deepEqual(bulkDurationNumberBounds('sec'), { min: 10, max: 59 });
+assert.deepEqual(bulkDurationNumberBounds('min'), { min: 1 });
+
+const bulkApplyModalSourceEarly = readFileSync(
+  resolve('src/app/monitor/(pages)/event/template/bulkApplyModal.tsx'),
+  'utf8'
+);
+assert.match(
+  bulkApplyModalSourceEarly,
+  /schedule: \{ type: 'min', value: 5 \}/,
+  '批量检测频率默认仍是 5 分钟'
+);
+assert.match(bulkApplyModalSourceEarly, /value: 'sec'/, '批量单位要有秒');
+assert.doesNotMatch(bulkApplyModalSourceEarly, /value: 'day'/, '批量单位不补天');
 
 const templates = [
   {

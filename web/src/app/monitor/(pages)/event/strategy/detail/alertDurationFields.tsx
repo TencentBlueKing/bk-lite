@@ -5,6 +5,7 @@ import { Form, Input, InputNumber, Select, Space, Switch, Tooltip } from 'antd';
 import { QuestionCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { SCHEDULE_UNIT_MAP } from '@/app/monitor/constants/event';
+import { useScheduleList } from '@/app/monitor/hooks/event';
 import { StrategyFields } from '@/app/monitor/types/event';
 import { isPodMonitorObject } from '@/app/monitor/utils/monitorObject';
 
@@ -47,7 +48,9 @@ interface AlertDurationFieldsProps {
   functionDelayTip?: string;
   monitorName?: string;
   onNoDataAlertChange: (value: number | null) => void;
+  onNodataUnitChange: (val: string) => void;
   onNoDataRecoveryChange: (value: number | null) => void;
+  onNodataRecoveryUnitChange: (val: string) => void;
   onNoDataAlertLevelChange: (val: string) => void;
   onNoDataAlertNameChange: (val: string) => void;
   noDataSplitHint?: boolean;
@@ -145,11 +148,14 @@ const NoDataDetailFields: React.FC<AlertDurationFieldsProps> = ({
   noDataAlertName,
   functionDelayTip,
   onNoDataAlertChange,
+  onNodataUnitChange,
   onNoDataRecoveryChange,
+  onNodataRecoveryUnitChange,
   onNoDataAlertLevelChange,
   onNoDataAlertNameChange
 }) => {
   const { t } = useTranslation();
+  const scheduleList = useScheduleList();
   return (
     <>
       <Form.Item<StrategyFields>
@@ -183,7 +189,19 @@ const NoDataDetailFields: React.FC<AlertDurationFieldsProps> = ({
           max={SCHEDULE_UNIT_MAP[`${nodataUnit}Max`]}
           value={noDataAlert}
           precision={0}
-          addonAfter={t('monitor.events.minutes')}
+          addonAfter={
+            <Select
+              value={nodataUnit}
+              style={{ width: 120 }}
+              onChange={onNodataUnitChange}
+            >
+              {scheduleList.map((item) => (
+                <Option key={item.value} value={item.value}>
+                  {item.label}
+                </Option>
+              ))}
+            </Select>
+          }
           onChange={onNoDataAlertChange}
         />
       </Form.Item>
@@ -213,7 +231,19 @@ const NoDataDetailFields: React.FC<AlertDurationFieldsProps> = ({
           max={SCHEDULE_UNIT_MAP[`${noDataRecoveryUnit}Max`]}
           value={noDataRecovery}
           precision={0}
-          addonAfter={t('monitor.events.minutes')}
+          addonAfter={
+            <Select
+              value={noDataRecoveryUnit}
+              style={{ width: 120 }}
+              onChange={onNodataRecoveryUnitChange}
+            >
+              {scheduleList.map((item) => (
+                <Option key={item.value} value={item.value}>
+                  {item.label}
+                </Option>
+              ))}
+            </Select>
+          }
           onChange={onNoDataRecoveryChange}
         />
       </Form.Item>

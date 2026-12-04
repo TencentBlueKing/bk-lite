@@ -41,6 +41,7 @@ import {
   buildPolicyGroupDetectionPayload,
   detectionDraftFromGroup,
   durationBounds,
+  durationValueAfterUnitChange,
   policyGroupDetectionBadges,
   policyGroupDetectionNotes,
   type DetectionDraft,
@@ -1478,11 +1479,9 @@ const PolicyGroupPage: React.FC = () => {
                     value={detectionDraft.scheduleUnit}
                     options={[...DURATION_UNIT_OPTIONS]}
                     onChange={(unit) => {
-                      const bounds = durationBounds(unit);
-                      const next = detectionDraft.scheduleValue;
                       patchDetection({
                         scheduleUnit: unit,
-                        scheduleValue: next == null || next < bounds.min || next > bounds.max ? null : next,
+                        scheduleValue: durationValueAfterUnitChange(detectionDraft.scheduleValue, unit),
                       });
                     }}
                   />

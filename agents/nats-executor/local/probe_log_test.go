@@ -10,23 +10,25 @@ import (
 	"time"
 )
 
-func TestProbeLogDirIsCompiledForTheNodeOS(t *testing.T) {
+func TestReadProbeLogCompiledDirs(t *testing.T) {
 	t.Setenv("PROBE_LOG_DIR", "/tmp/not-the-log-dir")
-	switch runtime.GOOS {
-	case "linux":
-		if probeLogDir != "/opt/fusion-collectors/log" {
-			t.Fatalf("linux log dir = %q", probeLogDir)
-		}
-	case "windows":
-		if probeLogDir != `C:\fusion-collectors\logs` {
-			t.Fatalf("windows log dir = %q", probeLogDir)
-		}
-	default:
-		if probeLogDir != "" {
-			t.Fatalf("non-node OS log dir = %q", probeLogDir)
-		}
+	sidecar, beats := probeLogDirsForOS(runtime.GOOS)
+	if probeLogDir != sidecar || probeLogBeatsRoot != beats {
+		t.Fatalf("compiled dirs = %q %q, want %q %q", probeLogDir, probeLogBeatsRoot, sidecar, beats)
 	}
-	if strings.Contains(probeLogDir, "not-the-log-dir") {
+	linuxSidecar, linuxBeats := probeLogDirsForOS("linux")
+	if linuxSidecar != "/opt/fusion-collectors/log" || linuxBeats != "/opt/fusion-collectors/log" {
+		t.Fatalf("linux dirs = %q %q", linuxSidecar, linuxBeats)
+	}
+	winSidecar, winBeats := probeLogDirsForOS("windows")
+	if winSidecar != `C:\fusion-collectors\logs` || winBeats != `C:\fusion-collectors\log` {
+		t.Fatalf("windows dirs = %q %q", winSidecar, winBeats)
+	}
+	otherSidecar, otherBeats := probeLogDirsForOS("darwin")
+	if otherSidecar != "" || otherBeats != "" {
+		t.Fatalf("non-node dirs = %q %q", otherSidecar, otherBeats)
+	}
+	if strings.Contains(probeLogDir, "not-the-log-dir") || strings.Contains(probeLogBeatsRoot, "not-the-log-dir") {
 		t.Fatal("log dir followed the environment")
 	}
 }
@@ -45,7 +47,9 @@ func TestReadProbeLogRejectsInvalidRequests(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
 	cases := []string{
-		`{"args":[{"collector":"Filebeat","configuration_ids":["cfg"],"minutes":15}],"kwargs":{}}`,
+		`{"args":[{"collector":"NodeExporter","configuration_ids":["cfg"],"minutes":15}],"kwargs":{}}`,
+		`{"args":[{"collector":"Exporter","configuration_ids":["cfg"],"minutes":15}],"kwargs":{}}`,
+		`{"args":[{"collector":"filebeat","configuration_ids":["cfg"],"minutes":15}],"kwargs":{}}`,
 		`{"args":[{"collector":"telegraf","configuration_ids":["cfg"],"minutes":15}],"kwargs":{}}`,
 		`{"args":[{"collector":"Telegraf","configuration_ids":["cfg"],"minutes":61}],"kwargs":{}}`,
 		`{"args":[{"collector":"Telegraf","configuration_ids":["cfg"],"minutes":0}],"kwargs":{}}`,
@@ -335,13 +339,22 @@ func callProbeLog(t *testing.T, dir, body string, now time.Time) (probeLogRespon
 }
 
 func probeRequest(ids []string, minutes int) string {
+	return probeRequestNamed("Telegraf", ids, minutes)
+}
+
+func probeRequestNamed(collector string, ids []string, minutes int) string {
 	payload := map[string]any{
-		"collector":         "Telegraf",
+		"collector":         collector,
 		"configuration_ids": ids,
 		"minutes":           minutes,
 	}
 	encoded, _ := json.Marshal(payload)
 	return `{"args":[` + string(encoded) + `],"kwargs":{}}`
+}
+
+func callProbeLogNamed(t *testing.T, dir, collector string, ids []string, minutes int, now time.Time) (probeLogResponse, []byte) {
+	t.Helper()
+	return callProbeLog(t, dir, probeRequestNamed(collector, ids, minutes), now)
 }
 
 func probeLine(at time.Time, level, plugin, message string) string {

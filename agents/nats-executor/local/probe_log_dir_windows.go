@@ -2,4 +2,5 @@
 
 package local
 
-const probeLogDir = `C:\fusion-collectors\logs`
+// sidecar 的 stderr/stdout 在 logs。Beats 的 ndjson 在 log\{小写名}，不读 logs。
+var probeLogDir, probeLogBeatsRoot = probeLogDirsForOS("windows")

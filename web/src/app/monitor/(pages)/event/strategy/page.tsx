@@ -171,7 +171,7 @@ const Strategy: React.FC = () => {
         return (
           <Button
             type="link"
-            className="!h-auto !w-full !max-w-full !whitespace-normal !px-0 text-left"
+            className="!h-auto !w-full !max-w-full !justify-start !whitespace-normal !px-0 text-left"
             onClick={() => setScanPolicy(record)}
           >
             <span className="block max-w-full whitespace-normal text-left leading-5">

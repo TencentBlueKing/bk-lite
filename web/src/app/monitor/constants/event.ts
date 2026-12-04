@@ -17,6 +17,8 @@ const ENUM_COMPARISON_METHOD: ListItem[] = [
 ];
 
 const SCHEDULE_UNIT_MAP: UnitMap = {
+  secMin: 10,
+  secMax: 59,
   minMin: 1,
   minMax: 59,
   hourMin: 1,
