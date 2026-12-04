@@ -7,6 +7,7 @@ from langchain_core.messages import ToolMessage
 
 from apps.opspilot.metis.llm.middleware.python_sandbox import PythonSandboxMiddleware
 from apps.opspilot.metis.llm.tools.python.executor import python_execute_direct
+from apps.opspilot.metis.llm.tools.shell.shell_tools import shell_execute
 from apps.opspilot.services.python_sandbox.result_backend import build_result_backend
 from apps.opspilot.services.python_sandbox.runtime import PythonSandbox
 
@@ -32,6 +33,8 @@ async def test_execution_guidance_preserves_system_message_without_starting_work
         assert "盘符" in prepared.system_message.text
         assert sandbox.workspace.casefold() not in prepared.system_message.text.casefold()
         assert "不是容器" in prepared.system_message.text
+        assert "目标主机或容器节点的操作只走授权作业工具" in prepared.system_message.text
+        assert "large_tool_results/<文件名>" in prepared.system_message.text
         if system is not None:
             assert prepared.system_message.id == "policy"
             assert "existing policy" in prepared.system_message.text
@@ -58,7 +61,7 @@ def test_python_tool_uses_run_sandbox_and_fails_closed():
     assert "执行环境不可用" in python_execute_direct.invoke({"code": "import os"}, config={"configurable": {}})
 
 
-def test_real_middleware_to_python_tool_chain():
+def test_real_middleware_to_local_execution_tools():
     sandbox = PythonSandbox()
     try:
         payload = "[" + ",".join('{"value": 2}' for _ in range(1000)) + "]"
@@ -66,12 +69,13 @@ def test_real_middleware_to_python_tool_chain():
         request = SimpleNamespace(tool_call={"name": "alerts_list_alerts"}, runtime=None)
         tool_message = ToolMessage(content=payload, tool_call_id="call-chain")
         output = middleware.wrap_tool_call(request, lambda _: tool_message)
-        path = sandbox.files()[0]
         assert "/large_tool_results/call-chain" in output.content
         assert len(output.content) < len(payload)
+        config = {"configurable": {"python_sandbox": sandbox}}
+        path = "large_tool_results/call-chain"
         code = f'import json\nwith open({path!r}) as f: rows = json.load(f)\nsum(row["value"] for row in rows)'
-        result = python_execute_direct.invoke({"code": code}, config={"configurable": {"python_sandbox": sandbox}})
-        assert result == "2000"
+        assert python_execute_direct.invoke({"code": code}, config=config) == "2000"
+        assert int(shell_execute.invoke({"commands": [f"wc -c < {path}"]}, config=config)) == len(payload.encode("utf-8"))
     finally:
         sandbox.close()
 

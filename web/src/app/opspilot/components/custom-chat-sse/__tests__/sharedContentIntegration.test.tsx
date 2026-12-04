@@ -2,7 +2,7 @@
 import React from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { applyChatContentEvent, JOB_FOLLOWUP_CHECK_FAILED_EVENT, replayChatContent } from "@bk-lite/chat-content/events";
+import { applyChatContentEvent, JOB_FOLLOWUP_CHECK_FAILED_EVENT, JOB_TASK_OUTCOME_EVENT, replayChatContent } from "@bk-lite/chat-content/events";
 import { ChatMarkdown, renderChatMarkdown, ChatContentProvider, ApprovalCard, JobExecutionDetails, UserChoiceCard } from "@bk-lite/chat-content/ui";
 import { loadWikiCitation } from '@bk-lite/chat-content/wikiCitation';
 import { processHistoryMessageWithExtras } from "../historyMessageProcessor";
@@ -103,10 +103,10 @@ describe("one content model across live and both history adapters", () => {
       expect(platform.metadata?.[key], `platform ${key}`).toEqual(value);
     }
     expect(platform.metadata?.plannedSteps).toMatchObject([
-      { objective: "扫描", status: "done", toolCallIds: ["tool"] },
+      { objective: "扫描", status: "unconfirmed", toolCallIds: ["tool"] },
     ]);
     expect(debug.plannedExecutionSteps).toMatchObject([
-      { objective: "扫描", status: "done", toolCallIds: ["tool"] },
+      { objective: "扫描", status: "unconfirmed", toolCallIds: ["tool"] },
     ]);
   });
   it("retains a card-only answer and does not duplicate a replayed report", () => {
@@ -149,6 +149,28 @@ describe("one content model across live and both history adapters", () => {
     expect(processHistoryMessageWithExtras([
       { type: 'CUSTOM', value: { ...verified, name: 'job_script_output' } },
     ], 'bot').jobOutputs).toMatchObject([verified]);
+  });
+
+  it('retains an explicit job task outcome in live and both replay paths, even when no answer text arrived', () => {
+    const outcome = { status: 'not_submitted', task_id: 118, reason: '预检后缺少核验证据。' };
+    const event = { type: 'CUSTOM' as const, name: JOB_TASK_OUTCOME_EVENT, value: outcome, timestamp: 0 };
+    const invalid = { ...event, value: { ...outcome, status: 'done' } };
+    const bot: CustomChatMessage = { id: 'bot', role: 'bot', content: '' };
+    let live = [bot];
+    const handler = new AGUIMessageHandler(bot, update => { live = update(live); }, new Map());
+
+    handler.handle(event);
+    handler.handle(invalid);
+    handler.handle({ type: 'RUN_FINISHED', timestamp: 0 });
+    expect(live[0].jobTaskOutcome).toEqual(outcome);
+    expect(live[0].content).toBe('');
+
+    const history = [event, invalid];
+    expect(processHistoryMessageWithExtras(history, 'bot')).toMatchObject({ content: '', jobTaskOutcome: outcome });
+    expect(mapPlatformMessages([{ role: 'assistant', content: history }])).toMatchObject([
+      { content: '', metadata: { jobTaskOutcome: outcome } },
+    ]);
+    expect(replayChatContent([invalid])).toEqual({});
   });
 
   it("shows each follow-up failure once during the stream and in both histories", () => {

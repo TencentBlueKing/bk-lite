@@ -51,6 +51,7 @@ const toChatMessages = (rows: any[]): CustomChatMessage[] =>
       plannedExecutionSteps: processed.plannedExecutionSteps,
       jobOutputs: processed.jobOutputs,
       jobFollowupFailures: processed.jobFollowupFailures,
+      jobTaskOutcome: processed.jobTaskOutcome,
       wikiCitations: processed.wikiCitations,
       toolCalls: processed.toolCalls,
       isStreamingTools: false,

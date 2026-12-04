@@ -352,10 +352,10 @@ _JOB_OWNER = {"username": "tester", "domain": "test", "team_id": 1}
 _JOB_TARGET = {"source": "node_mgmt", "id": "default-container", "name": "默认容器节点", "ip": "172.19.0.13"}
 
 
-def _ask_about_job_target(question, question_type, options, *, selected=None):
+def _ask_about_job_target(question, question_type, options, *, selected=None, targets=None, user_requests=()):
     call = {"id": "ask", "name": "request_user_choice", "args": {"question": question, "question_type": question_type, "options": options}}
     listing = ToolMessage(
-        content=json.dumps({"result": True, "data": {"items": [_JOB_TARGET]}}),
+        content=json.dumps({"result": True, "data": {"items": [_JOB_TARGET] if targets is None else targets}}),
         name="job_mgmt_list_targets",
         tool_call_id="inventory",
         artifact={"produced_resource": True},
@@ -365,6 +365,7 @@ def _ask_about_job_target(question, question_type, options, *, selected=None):
             "thread_id": "job-target-picker",
             "caller_identity": _JOB_OWNER,
             "_selected_job_target": selected,
+            "user_requests": user_requests,
         }
     )
     state = {"messages": [listing, AIMessage(content="", tool_calls=[call])]}
@@ -421,6 +422,89 @@ def test_single_inventory_target_does_not_turn_an_unrelated_confirmation_into_a_
     assert answer["jump_to"] == "end"
     assert [option["label"] for option in pending["options"]] == ["是", "否"]
     assert "job_target_choice" not in pending
+
+
+_CONFIG_REPORT_REQUEST = "获取容器节点的系统配置并分析是否有需要优化的，并梳理成html报告"
+_CONTAINER = {**_JOB_TARGET, "node_type": "container", "ip": "172.19.0.7"}
+_WINDOWS = {"source": "node_mgmt", "id": "windows-1", "name": "Windows 主机", "ip": "10.10.27.30", "node_type": "host"}
+
+
+def test_yes_no_card_binds_the_only_eligible_container_and_preserves_the_script_approval():
+    from apps.opspilot.services.chat_service import _attach_pending_question
+    from apps.opspilot.utils.pending_question import peek_pending_question
+
+    answer = _ask_about_job_target(
+        "可用目标中只有 1 个容器节点：默认容器节点（172.19.0.7，linux）。是否在该节点上采集系统配置并做优化分析？（另一台 10.10.27.30 是 Windows 主机，不是容器节点）",
+        "single_select",
+        ["是", "否"],
+        targets=[_CONTAINER, _WINDOWS],
+        user_requests=[_CONFIG_REPORT_REQUEST],
+    )
+    assert answer["jump_to"] == "end"
+    pending = peek_pending_question("thread:job-target-picker")
+    choice = pending["options"][0]
+    assert choice["label"] == "是，使用 默认容器节点 172.19.0.7 (node_mgmt:default-container)"
+    assert pending["job_target_choice"]["owner"] == _JOB_OWNER
+    assert pending["job_target_choice"]["options"] == {choice["key"]: _CONTAINER}
+    assert "job_confirmation" not in pending
+
+    request = {"extra_config": {"caller_identity": _JOB_OWNER}}
+    _attach_pending_question(request, {"thread_id": "job-target-picker", "choice_id": pending["choice_id"], "choice_option": choice["key"]})
+    assert request["extra_config"]["pending_question"]["selected_job_target"] == {**_CONTAINER, "owner": _JOB_OWNER}
+
+
+@pytest.mark.parametrize("kind", ["confirm", "single_select"])
+@pytest.mark.parametrize("question", ["是否保存默认容器节点的核验报告？", "是否使用 HTML 格式导出默认容器节点的报告？"])
+def test_report_preference_mentioning_the_container_remains_a_plain_question(kind, question):
+    answer = _ask_about_job_target(
+        question,
+        kind,
+        ["是", "否"],
+        targets=[_CONTAINER, _WINDOWS],
+        user_requests=[_CONFIG_REPORT_REQUEST],
+    )
+    assert answer["jump_to"] == "end"
+    pending = consume_pending_question("thread:job-target-picker")
+    assert "job_target_choice" not in pending
+    assert pending["job_target_inventory"]["targets"] == [_CONTAINER]
+
+
+def test_typed_job_scope_rejects_a_model_card_redirecting_to_a_different_type():
+    result = _ask_about_job_target(
+        "是否在 Windows 主机（10.10.27.30）上采集系统配置？",
+        "single_select",
+        ["是", "否"],
+        targets=[_CONTAINER, _WINDOWS],
+        user_requests=[_CONFIG_REPORT_REQUEST],
+    )
+    assert result is None
+    assert consume_pending_question("thread:job-target-picker") is None
+
+
+def test_tool_picker_filters_stored_job_inventory_by_the_original_task_type():
+    from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_tool_question
+
+    config = {
+        "configurable": {
+            "thread_id": "job-target-picker",
+            "caller_identity": _JOB_OWNER,
+            "user_requests": [_CONFIG_REPORT_REQUEST, "继续"],
+            "_unselected_job_targets": [_CONTAINER, _WINDOWS],
+        }
+    }
+    result = ToolMessage(
+        content="请选择目标",
+        name="job_mgmt_run_custom",
+        tool_call_id="pick-target",
+        artifact={
+            "job_target_options": [_WINDOWS, _CONTAINER],
+            "user_input_request": {"question": "请选择执行目标。", "options": ["Windows 主机", "默认容器节点", "取消"]},
+        },
+    )
+    answer = finalize_tool_question(messages=[result], config=config)
+    pending = consume_pending_question("thread:job-target-picker")
+    assert "Windows 主机" not in answer.content
+    assert list(pending["job_target_choice"]["options"].values()) == [_CONTAINER]
 
 
 @pytest.mark.asyncio

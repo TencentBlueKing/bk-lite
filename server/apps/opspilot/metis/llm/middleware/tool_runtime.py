@@ -396,6 +396,10 @@ class ToolVisibilityMiddleware(AgentMiddleware):
         self._allow_unregistered_tools = allow_unregistered_tools
         self.include_always_visible = include_always_visible
         self.prerequisite_tools: set[str] = set()
+        self.allowed_tools: frozenset[str] | None = None
+
+    def _excluded(self, name: str) -> bool:
+        return name in self._hidden_tools or (self.allowed_tools is not None and name not in self.allowed_tools)
 
     def _filter_request(self, request: ModelRequest) -> ModelRequest:
         visible_business_names = {_tool_name(tool) for tool in self._active_tools if _tool_name(tool)}
@@ -407,7 +411,7 @@ class ToolVisibilityMiddleware(AgentMiddleware):
         visible_tools = []
         for tool in request.tools:
             name = _tool_name(tool)
-            if name in self._hidden_tools:
+            if self._excluded(name):
                 continue
             if not self._allow_unregistered_tools and name not in visible_business_names:
                 continue
@@ -424,7 +428,7 @@ class ToolVisibilityMiddleware(AgentMiddleware):
         return request.override(tools=visible_tools)
 
     def _tool_is_visible(self, name: str) -> bool:
-        if not name or name in self._hidden_tools:
+        if not name or self._excluded(name):
             return False
         visible_business_names = {_tool_name(tool) for tool in self._active_tools if _tool_name(tool)}
         if self._activator is not None:

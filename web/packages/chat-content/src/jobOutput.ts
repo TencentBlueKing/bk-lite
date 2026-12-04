@@ -9,6 +9,7 @@ export interface JobOutputTarget {
 
 export interface JobOutputValue {
   task_id: number;
+  tool_call_id?: string;
   job_name?: string;
   status: string;
   targets: JobOutputTarget[];
@@ -39,6 +40,7 @@ export function parseJobOutput(value: unknown): JobOutputValue | undefined {
 
   return {
     task_id: taskId,
+    ...(typeof value.tool_call_id === 'string' && value.tool_call_id.trim() ? { tool_call_id: value.tool_call_id } : {}),
     job_name: typeof value.job_name === 'string' ? value.job_name : undefined,
     status: asText(value.status),
     targets,

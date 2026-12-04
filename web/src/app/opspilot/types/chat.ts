@@ -61,6 +61,7 @@ export interface UserChoiceRequestValue {
   execution_id: string;
   node_id: string;
   choice_id: string;
+  purpose?: 'job_target' | 'job_confirmation';
   a2ui?: A2UIReportContract;
   title: string;
   description?: string;
@@ -251,7 +252,7 @@ export interface SSEChunk {
 }
 
 export interface AGUIMessage {
-  type: 'RUN_STARTED' | 'THINKING' | 'THINKING_TEXT_MESSAGE_CONTENT' | 'TEXT_MESSAGE_CHUNK' | 'TEXT_MESSAGE_START' | 'TEXT_MESSAGE_CONTENT' | 'TEXT_MESSAGE_END' | 'RUN_FINISHED' | 'TOOL_CALL_START' | 'TOOL_CALL_ARGS' | 'TOOL_CALL_END' | 'TOOL_CALL_RESULT' | 'ERROR' | 'RUN_ERROR' | 'CUSTOM';
+  type: 'RUN_STARTED' | 'THINKING_START' | 'THINKING' | 'THINKING_END' | 'THINKING_TEXT_MESSAGE_START' | 'THINKING_TEXT_MESSAGE_CONTENT' | 'THINKING_TEXT_MESSAGE_END' | 'TEXT_MESSAGE_CHUNK' | 'TEXT_MESSAGE_START' | 'TEXT_MESSAGE_CONTENT' | 'TEXT_MESSAGE_END' | 'RUN_FINISHED' | 'TOOL_CALL_START' | 'TOOL_CALL_ARGS' | 'TOOL_CALL_END' | 'TOOL_CALL_RESULT' | 'ERROR' | 'RUN_ERROR' | 'CUSTOM';
   timestamp: number;
   threadId?: string;
   runId?: string;

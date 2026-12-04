@@ -28,7 +28,6 @@ import {
   createPlannedExecutionState,
   finalizePlannedExecutionSteps,
   isFailedPlannedStepStatus,
-  isToolAssignedToPlannedStep,
 } from './plannedExecutionState';
 import { isToolResultErrorContent } from './toolResultStatus';
 import type { PlannedExecutionStepValue } from '@/app/opspilot/types/chat';
@@ -360,22 +359,8 @@ const buildFromEvents = (events: any[], finalize = true) => {
   const skillViews: any[] = [];
   let isRunning = false;
   let lastStep: BrowserStepProgressData | null = null;
-  const pendingToolIds: string[] = [];
   let plannedExecutionState = createPlannedExecutionState();
   const wikiCitations: WikiCitation[] = [];
-
-  const flushToolCalls = () => {
-    if (pendingToolIds.length > 0) {
-      const idsStr = pendingToolIds.join(',');
-      if (parts.length > 0) {
-        parts.push(`\n\n<!--TOOL_CALLS:${idsStr}-->`);
-      } else {
-        parts.push(`<!--TOOL_CALLS:${idsStr}-->`);
-      }
-      pendingToolIds.length = 0;
-      lastBlockType = 'toolCall';
-    }
-  };
 
   const upsertStep = (stepData: BrowserStepProgressData) => {
     const existingIndex = steps.findIndex(s => s.step_number === stepData.step_number);
@@ -408,6 +393,17 @@ const buildFromEvents = (events: any[], finalize = true) => {
       case 'RUN_STARTED':
         break;
 
+      case 'THINKING_TEXT_MESSAGE_START':
+      case 'THINKING_START':
+        isThinking = true;
+        break;
+
+      case 'THINKING_TEXT_MESSAGE_END':
+      case 'THINKING_END':
+        isThinking = false;
+        break;
+
+      case 'THINKING_TEXT_MESSAGE_CONTENT':
       case 'THINKING':
         thinking += msg.delta || '';
         isThinking = true;
@@ -429,18 +425,12 @@ const buildFromEvents = (events: any[], finalize = true) => {
             break;
           }
         }
-        // If pending tool calls exist and this is the start of new text, flush them
-        if (pendingToolIds.length > 0 && !currentText) {
-          flushToolCalls();
-        }
         currentText += msg.delta || '';
         break;
 
       case 'TOOL_CALL_START':
         isThinking = false;
         if (currentText) {
-          // Flush pending tool calls before text
-          flushToolCalls();
           if (parts.length > 0 && lastBlockType !== 'text') {
             parts.push('\n\n' + currentText);
           } else {
@@ -492,21 +482,6 @@ const buildFromEvents = (events: any[], finalize = true) => {
               } catch {
                 // ignore invalid tool result payloads
               }
-            }
-          }
-        }
-        break;
-
-      case 'TOOL_CALL_END':
-        if (msg.toolCallId && toolCalls.has(msg.toolCallId)) {
-          if (!isToolAssignedToPlannedStep(plannedExecutionState, msg.toolCallId)) {
-            if (plannedExecutionState.steps.length > 0) {
-              if (typeof console !== 'undefined' && typeof console.debug === 'function') {
-                console.debug('[planned-execution] unassigned tool call', msg.toolCallId);
-              }
-            } else {
-              pendingToolIds.push(msg.toolCallId);
-              lastBlockType = 'toolCall';
             }
           }
         }
@@ -639,9 +614,6 @@ const buildFromEvents = (events: any[], finalize = true) => {
     }
   });
 
-  // 输出剩余的工具调用占位
-  flushToolCalls();
-
   if (currentText && !looksLikePlannedExecutionPayload(currentText)) {
     if (parts.length > 0 && lastBlockType !== 'text') {
       parts.push('\n\n' + currentText);
@@ -755,7 +727,9 @@ const buildHistoryMessageExtras = (
   reportFileDownloads?: ReportFileDownload[];
   plannedExecutionSteps?: PlannedExecutionStepView[];
   jobOutputs?: ChatContentState['jobOutputs'];
+  jobSubmitted?: ChatContentState['jobSubmitted'];
   jobFollowupFailures?: ChatContentState['jobFollowupFailures'];
+  jobTaskOutcome?: ChatContentState['jobTaskOutcome'];
   wikiCitations?: WikiCitation[];
   wikiMaterialWrites?: WikiMaterialWrite[];
   isStreamingTools?: boolean;
@@ -820,11 +794,12 @@ export const processHistoryMessageWithExtras = (
 ) => {
   const result = buildHistoryMessageExtras(content, role);
   if (role !== 'bot' && role !== 'assistant') return result;
-  const recovered = choiceRequestFromVisibleText(result.content || '');
-  if (!recovered) return result;
+  const text = stripChoicePromptFromContent(result.content, result.userChoiceRequests);
+  const recovered = choiceRequestFromVisibleText(text);
+  if (!recovered) return { ...result, content: text };
   return {
     ...result,
-    content: stripChoicePromptFromContent(result.content || '', [recovered]),
+    content: stripChoicePromptFromContent(text, [recovered]),
     userChoiceRequests: [...(result.userChoiceRequests || []), recovered],
   };
 };

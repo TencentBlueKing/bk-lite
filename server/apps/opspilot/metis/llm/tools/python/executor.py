@@ -146,9 +146,10 @@ def _execute_python_code(code: str) -> str:
 
 @tool(parse_docstring=True)
 def python_execute_direct(code: str, config: RunnableConfig) -> str:
-    """在 Server 子进程中执行 Python，可使用标准库、Server 已安装的库和当前工作目录中的文件。
+    """用 Python 处理本轮工作区文件与工具结果。目标主机或容器节点操作只走授权作业工具。
 
-    与 Shell、技能 execute 共享本轮文件；拥有 Server 运行用户的系统权限，不提供宿主隔离。
+    在 Server 子进程执行，与 Shell、技能 execute 共享本轮工作目录。可使用已有库解析、聚合数据和生成文件，
+    用 large_tool_results/<文件名> 读取完整的工具结果。勿用本工具探测或变更 Server 和目标节点。
 
     Args:
         code: 被执行的 Python 代码

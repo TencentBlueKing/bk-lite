@@ -11,6 +11,7 @@ import os
 import re
 from datetime import datetime, timedelta
 from ipaddress import ip_address
+from itertools import islice
 
 from asgiref.sync import async_to_sync
 from django.core.files.base import ContentFile
@@ -55,6 +56,7 @@ SCRIPT_OS = {
 }
 OS_LABEL = {"linux": "Linux", "windows": "Windows"}
 OS_SCRIPT_TYPES = {"linux": "shell、python", "windows": "powershell、bat"}
+JOB_NODE_TYPES = ("host", "container")
 CUSTOM_TIMEOUT_SECONDS = 600
 MAX_PAGE_SIZE = 20
 SEARCH_LIMIT = 20
@@ -258,7 +260,7 @@ def _search_nodes(actor, keyword: str) -> list[dict]:
     ]
 
 
-def _list_nodes(actor, cursor: str, os_type: str = "") -> dict:
+def _list_nodes(actor, cursor: str, os_type: str = "", node_type: str = "") -> dict:
     try:
         from apps.node_mgmt.nats.node import _authorized_node_queryset
 
@@ -273,6 +275,8 @@ def _list_nodes(actor, cursor: str, os_type: str = "") -> dict:
         )
         if os_type:
             queryset = queryset.filter(operating_system=os_type)
+        if node_type:
+            queryset = queryset.filter(node_type=node_type)
         if cursor:
             queryset = queryset.filter(id__gt=cursor)
         rows = list(queryset.order_by("id").values("id", "name", "ip", "operating_system", "node_type")[: MAX_PAGE_SIZE + 1])
@@ -542,6 +546,46 @@ def _ip_value(text):
         return None
 
 
+def _exact_target_hits(actor, source, keyword, node_type):
+    from apps.node_mgmt.nats.node import _authorized_node_queryset
+
+    node_source = source == "node_mgmt"
+    if node_source:
+        queryset = _authorized_node_queryset(actor)
+        if node_type:
+            queryset = queryset.filter(node_type=node_type)
+        fields = ("operating_system", "node_type")
+        primary_key = keyword
+    else:
+        queryset = Target.objects.filter(team_memberships__team_id=actor["team"])
+        fields = ("os_type",)
+        primary_key = int(keyword) if keyword.isdecimal() and 0 < int(keyword) <= 2**63 - 1 else None
+
+    identity = Q(name=keyword)
+    if primary_key is not None:
+        identity |= Q(pk=primary_key)
+    address = _ip_value(keyword)
+    predicate = identity
+    if address is not None:
+        predicate |= Q(ip=str(address))
+    legacy_ipv6 = node_source and address is not None and address.version == 6
+    if legacy_ipv6:
+        predicate |= Q(ip__contains=":")
+    rows = queryset.filter(predicate).order_by("id").values_list("id", "name", "ip", *fields)
+    if legacy_ipv6:
+        # 节点管理中的历史 IPv6 以文本保存，按地址值比较。
+        rows = islice(
+            (row for row in rows.iterator() if row[0] == primary_key or row[1] == keyword or _ip_value(row[2]) == address),
+            SEARCH_LIMIT,
+        )
+    else:
+        rows = rows[:SEARCH_LIMIT]
+    return [
+        {"source": source, "id": str(pk), "name": name, "ip": str(ip or ""), "os": os_type or "", **({"node_type": kind[0]} if kind else {})}
+        for pk, name, ip, os_type, *kind in rows
+    ]
+
+
 def _resolve_target_references(actor, source, references, *, primary_only=False):
     from apps.node_mgmt.services.node import NodeService
 
@@ -600,14 +644,33 @@ def search_targets(actor, body):
     if not keyword:
         return {"result": False, "code": "need_keyword", "message": "需要目标名称或 IP"}
     source = body.get("source")
-    if source == "manual":
+    if source not in (None, "manual", "node_mgmt"):
+        return {"result": False, "message": "目标来源无效"}
+    if body.get("exact_keyword") is True:
+        if len(keyword) > 128:
+            return {"result": False, "message": "目标名称、编号或 IP 长度不能超过 128 个字符。"}
+        node_type = body.get("node_type", "")
+        if node_type and (node_type not in JOB_NODE_TYPES or source == "manual"):
+            return {"result": False, "message": "节点类型仅适用于节点管理目标，支持主机节点和容器节点。"}
+        sources = [source] if source is not None else (["node_mgmt"] if node_type else ["manual", "node_mgmt"])
+        hits = []
+        for matched_source in sources:
+            try:
+                hits.extend(_exact_target_hits(actor, matched_source, keyword, node_type))
+            except Exception as exc:
+                logger.warning(
+                    "event=opspilot_job_target_search_failed failed_stage=exact_search error_type=%s source=%s",
+                    type(exc).__name__,
+                    matched_source,
+                )
+                label = "节点管理目标" if matched_source == "node_mgmt" else "作业管理目标"
+                return {"result": False, "message": f"无法核实{label}，请稍后重试。"}
+    elif source == "manual":
         hits = _manual_hits(actor["team"], keyword)
     elif source == "node_mgmt":
         hits = _search_nodes(actor, keyword)
-    elif source is None:
-        hits = _manual_hits(actor["team"], keyword) + _search_nodes(actor, keyword)
     else:
-        return {"result": False, "message": "目标来源无效"}
+        hits = _manual_hits(actor["team"], keyword) + _search_nodes(actor, keyword)
     hits = hits[:SEARCH_LIMIT]
     return {
         "result": True,
@@ -625,6 +688,9 @@ def list_targets(actor, body):
     os_type = str(body.get("os_type") or "").strip().lower()
     if os_type and os_type not in OS_LABEL:
         return {"result": False, "message": "目标操作系统仅支持 Linux 和 Windows"}
+    node_type = body.get("node_type", "")
+    if node_type and (node_type not in JOB_NODE_TYPES or source != "node_mgmt"):
+        return {"result": False, "message": "节点类型仅适用于节点管理目标，支持主机节点和容器节点。"}
     if source == "manual":
         result = query_target_list_v2({"page_size": MAX_PAGE_SIZE, "cursor": cursor or None, "os_type": os_type}, {actor["team"]})
         if not result.get("result"):
@@ -644,7 +710,7 @@ def list_targets(actor, body):
             "data": {"items": items, "next_cursor": result["data"]["next_cursor"], "has_more": result["data"]["has_more"]},
         }
     if source == "node_mgmt":
-        return _list_nodes(actor, cursor, os_type)
+        return _list_nodes(actor, cursor, os_type, node_type)
     return {"result": False, "code": "need_source", "message": "先选择作业管理目标或节点管理目标"}
 
 

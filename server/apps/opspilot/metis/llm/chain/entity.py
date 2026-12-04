@@ -10,11 +10,15 @@ PLANNED_FINAL_TEXT_KEY = "opspilot_planned_final_text"
 STREAM_KEEPALIVE_EVENT_NAME = "stream_keepalive"
 HIDDEN_STEP_TEXT_EVENT_NAME = "planned_step_hidden_text"
 PLANNED_EXECUTION_ACTIVITY_EVENT = "planned_execution_activity"
+JOB_SUBMITTED_EVENT = "job_submitted"
+JOB_TASK_OUTCOME_EVENT = "job_task_outcome"
+JOB_RECEIPT_ANALYSIS_FINAL = "opspilot_job_receipt_analysis_final"
 EPHEMERAL_AGUI_CUSTOM_EVENT_NAMES = frozenset(
     {
         STREAM_KEEPALIVE_EVENT_NAME,
         HIDDEN_STEP_TEXT_EVENT_NAME,
         PLANNED_EXECUTION_ACTIVITY_EVENT,
+        JOB_SUBMITTED_EVENT,
     }
 )
 
