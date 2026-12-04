@@ -41,6 +41,42 @@ export default function TicketDetailPage({ serviceId, fromTicketCenter }: { serv
   return <TicketContent key={serviceId ? `service-${serviceId}` : ticketId} ticketId={ticketId} serviceId={serviceId} fromTicketCenter={fromTicketCenter} />;
 }
 
+const pulse = 'animate-neutral-pulse motion-reduce:animate-none rounded-md bg-[var(--color-fill-1)]';
+
+function TicketDetailSkeleton({ label }: { label: string }) {
+  return <div role="status" aria-busy="true" aria-label={label} className="flex h-full min-h-0 flex-col gap-4">
+    <div aria-hidden="true" className="shrink-0 rounded-md bg-[var(--color-bg)] px-4 py-3">
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className={`h-8 w-8 ${pulse}`} />
+          <div className={`h-6 w-16 ${pulse}`} />
+          <div className={`h-5 w-28 ${pulse}`} />
+          <div className={`h-5 w-48 ${pulse}`} />
+        </div>
+        <div className="flex gap-2">
+          <div className={`h-8 w-20 ${pulse}`} />
+          <div className={`h-8 w-16 ${pulse}`} />
+        </div>
+      </div>
+      <div className="mt-3 flex gap-5">
+        <div className={`h-3 w-24 ${pulse}`} />
+        <div className={`h-3 w-32 ${pulse}`} />
+        <div className={`h-3 w-28 ${pulse}`} />
+      </div>
+    </div>
+    <div aria-hidden="true" className="grid min-h-0 flex-1 overflow-hidden rounded-md bg-[var(--color-bg)] xl:grid-cols-[minmax(0,1fr)_400px]">
+      <div className="flex flex-col gap-3 p-4">
+        <div className={`h-4 w-20 ${pulse}`} />
+        {Array.from({ length: 6 }, (_, index) => <div key={index} className={`h-8 ${pulse}`} />)}
+      </div>
+      <div className="flex flex-col gap-3 border-l border-[var(--color-border)] p-4">
+        <div className={`h-4 w-24 ${pulse}`} />
+        {Array.from({ length: 4 }, (_, index) => <div key={index} className={`h-12 ${pulse}`} />)}
+      </div>
+    </div>
+  </div>;
+}
+
 function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: number; serviceId?: number; fromTicketCenter?: boolean }) {
   const { t } = useTranslation();
   const router = useRouter();
@@ -163,7 +199,7 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
   </div>} />;
 
   if (!ticket) {
-    return <div className="rounded-md bg-[var(--color-bg)] p-8 text-center text-sm text-[var(--color-text-3)]">{t('itsm.ticket.detailLoading')}</div>;
+    return <TicketDetailSkeleton label={t('itsm.ticket.detailLoading')} />;
   }
 
   const selectedTask = ticket.tasks.find(task => task.id === ticket.selected_task_id && task.can_operate);

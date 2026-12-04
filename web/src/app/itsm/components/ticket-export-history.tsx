@@ -98,14 +98,14 @@ export function TicketExportHistory({ onClose }: { onClose: () => void }) {
     } },
   ];
 
-  return <ItsmDrawer open title="导出记录" width="min(860px, 100vw)" onCancel={onClose}>
-    <ItsmListToolbar actions={<Button icon={<ReloadOutlined />} onClick={() => setRefresh(value => value + 1)}>刷新</Button>} />
-    {error && <Alert className="mb-3" type="error" showIcon message={error} />}
-    <CustomTable<TicketExportRecord> loading={loading} rowKey="id" columns={columns} dataSource={rows}
+  return <ItsmDrawer fill open title="导出记录" width="min(860px, 100vw)" onCancel={onClose}>
+    <div className="shrink-0"><ItsmListToolbar actions={<Button icon={<ReloadOutlined />} onClick={() => setRefresh(value => value + 1)}>刷新</Button>} /></div>
+    {error && <Alert className="mb-3 shrink-0" type="error" showIcon message={error} />}
+    <div className="min-h-0 flex-1"><CustomTable<TicketExportRecord> loading={loading} rowKey="id" columns={columns} dataSource={rows}
       locale={{ emptyText: '暂无导出记录' }}
       pagination={{
         total: count, current: page.current, pageSize: page.size, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100],
         onChange: (current, size) => setPage({ current: size === page.size ? current : 1, size }),
-      }} />
+      }} /></div>
   </ItsmDrawer>;
 }

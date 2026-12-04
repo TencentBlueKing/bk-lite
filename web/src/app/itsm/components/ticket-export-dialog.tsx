@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Alert, Button, Checkbox, Radio, Select, Spin } from 'antd';
+import { Alert, Button, Checkbox, Radio, Select } from 'antd';
 import { ItsmModal } from './interaction-surfaces';
 import { useItsmApi } from '../api/useItsmApi';
 import type { TicketCenterFilters, TicketExportCatalog } from '../types';
@@ -82,7 +82,12 @@ export function TicketExportDialog({ filters, selected, total, onClose, onSubmit
         ]} />
       {count > 5000 && <Alert type="warning" showIcon message="一次最多导出 5000 张工单，请缩小筛选范围或勾选要导出的工单。" />}
       {error && <Alert type="error" showIcon message={error} action={<Button size="small" onClick={() => setRefresh(value => value + 1)}>重试</Button>} />}
-      {!catalog && !error && <Spin />}
+      {!catalog && !error && <div role="status" aria-busy="true" aria-label="正在加载导出字段" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {Array.from({ length: 2 }, (_, group) => <div key={group} aria-hidden="true" className="rounded border border-[var(--color-border)] p-3">
+          <div className="mb-3 h-3 w-16 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)] motion-reduce:animate-none" />
+          <div className="grid grid-cols-2 gap-2">{Array.from({ length: 6 }, (_, item) => <div key={item} className="h-4 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)] motion-reduce:animate-none" />)}</div>
+        </div>)}
+      </div>}
       {catalog && <section aria-label="工单字段">
         <div className="mb-3 flex items-center justify-between">
           <h3 className="m-0 text-sm font-semibold">工单字段</h3>

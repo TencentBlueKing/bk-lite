@@ -1,6 +1,6 @@
 'use client';
 
-import type { ComponentProps, ReactNode } from 'react';
+import { useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { Button, Input, Popconfirm, Tabs, type TabsProps } from 'antd';
 import { EditOutlined, EyeOutlined, ExportOutlined, DeleteOutlined, SettingOutlined, UnorderedListOutlined, PlayCircleOutlined, HistoryOutlined, LinkOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons';
 import ToolbarSplitShell from '@/components/toolbar-split-shell';
@@ -56,6 +56,25 @@ export function ItsmRowActions({ items }: { items: ItsmRowAction[] }) {
   </span>;
 }
 
+function ItsmListSearch({ search }: {
+  search: { value: string; onChange: (value: string) => void; placeholder?: string; label?: string };
+}) {
+  const [draft, setDraft] = useState(search.value);
+  useEffect(() => { setDraft(search.value); }, [search.value]);
+  return <Input.Search className="w-60 max-w-full" aria-label={search.label || search.placeholder || '搜索'}
+    placeholder={search.placeholder || '搜索名称或标识'} allowClear value={draft}
+    onChange={event => {
+      const next = event.target.value;
+      setDraft(next);
+      if (!next) search.onChange('');
+    }}
+    onSearch={value => {
+      const next = value.trim();
+      setDraft(next);
+      search.onChange(next);
+    }} />;
+}
+
 export function ItsmListToolbar({ leading, filters, search, actions }: {
   leading?: ReactNode;
   filters?: ReactNode;
@@ -63,12 +82,11 @@ export function ItsmListToolbar({ leading, filters, search, actions }: {
   actions?: ReactNode;
 }) {
   // DESIGN.md：左侧仅视图分组，筛选、搜索和公共操作成组靠右。
+  // 搜索与系统列表一致：回车或点击搜索图标才生效，清空输入立即恢复。
   return <ToolbarSplitShell className="shrink-0" leading={leading} leadingClassName="max-w-full"
     trailingClassName="min-w-0 max-w-full" trailing={<>
     {filters}
-    {search && <Input.Search className="w-60 max-w-full" aria-label={search.label || search.placeholder || '搜索'}
-      placeholder={search.placeholder || '搜索名称或标识'} allowClear value={search.value}
-      onChange={event => search.onChange(event.target.value)} />}
+    {search && <ItsmListSearch search={search} />}
     {actions}
   </>} />;
 }

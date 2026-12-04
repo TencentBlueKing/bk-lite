@@ -17,6 +17,6 @@ export function ItsmBackButton({ label, href, onClick, ...props }: ItsmBackButto
       if (!href || props.disabled || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       router.push(href);
-    }} aria-label={label} icon={<ArrowLeftOutlined />} className="shrink-0" />
+    }} aria-label={label} type="text" icon={<ArrowLeftOutlined />} className="shrink-0 p-1!" />
   </Tooltip>;
 }
