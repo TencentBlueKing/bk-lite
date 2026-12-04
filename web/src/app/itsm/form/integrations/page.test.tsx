@@ -22,9 +22,12 @@ beforeEach(() => {
 });
 it('按名称筛选并隔离不同类型', async () => {
   render(<Page />); await screen.findByText('查询工单');
-  fireEvent.change(screen.getByRole('searchbox', { name: '搜索集成' }), { target: { value: '不存在' } });
+  const search = screen.getByRole('searchbox', { name: '搜索集成' });
+  fireEvent.change(search, { target: { value: '不存在' } });
+  fireEvent.keyDown(search, { key: 'Enter', code: 'Enter', charCode: 13 });
+  fireEvent.keyUp(search, { key: 'Enter', code: 'Enter', charCode: 13 });
   expect(screen.queryByText('查询工单')).toBeNull();
-  fireEvent.change(screen.getByRole('searchbox', { name: '搜索集成' }), { target: { value: '' } });
+  fireEvent.change(search, { target: { value: '' } });
   fireEvent.click(screen.getByRole('tab', { name: /Python 脚本/ }));
   expect(screen.queryByText('查询工单')).toBeNull();
   expect(screen.getByRole('button', { name: '新建' })).toBeTruthy();
@@ -114,7 +117,10 @@ it('作业平台按需加载真实目录、参数和目标数量，仅提供原�
   expect(screen.getByRole('link', { name: '执行记录' }).getAttribute('href')).toBe('/job/execution/job-record');
   expect(screen.queryByRole('button', { name: '新建' })).toBeNull();
   expect(screen.queryByRole('button', { name: /调试|执行/ })).toBeNull();
-  fireEvent.change(screen.getByRole('searchbox', { name: '搜索作业' }), { target: { value: '不匹配' } });
+  const jobSearch = screen.getByRole('searchbox', { name: '搜索作业' });
+  fireEvent.change(jobSearch, { target: { value: '不匹配' } });
+  fireEvent.keyDown(jobSearch, { key: 'Enter', code: 'Enter', charCode: 13 });
+  fireEvent.keyUp(jobSearch, { key: 'Enter', code: 'Enter', charCode: 13 });
   expect(screen.queryByText('资源只读核验')).toBeNull();
   expect(api.integrationJobCatalog).toHaveBeenCalledTimes(1);
 });

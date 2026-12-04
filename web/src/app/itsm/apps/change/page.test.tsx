@@ -50,9 +50,14 @@ it('值班管理可以编辑日期和人员，列表按值班日期搜索', asyn
   api.listResources.mockResolvedValue({ items: [{ id: 1, name: '白班', day: '2026-12-01', members: ['alice'] }], ...mutable });
   render(<DutyPage />);
   await screen.findByText('alice');
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '2026-12-02' } });
+  const search = screen.getByRole('searchbox');
+  fireEvent.change(search, { target: { value: '2026-12-02' } });
+  fireEvent.keyDown(search, { key: 'Enter', code: 'Enter', charCode: 13 });
+  fireEvent.keyUp(search, { key: 'Enter', code: 'Enter', charCode: 13 });
   expect(screen.queryByText('alice')).toBeNull();
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '2026-12-01' } });
+  fireEvent.change(search, { target: { value: '2026-12-01' } });
+  fireEvent.keyDown(search, { key: 'Enter', code: 'Enter', charCode: 13 });
+  fireEvent.keyUp(search, { key: 'Enter', code: 'Enter', charCode: 13 });
   fireEvent.click(screen.getByRole('button', { name: '白班' }));
   fireEvent.click(screen.getByLabelText('值班日期'));
   fireEvent.click(document.querySelector('[title="2026-12-02"]')!);

@@ -78,9 +78,8 @@ function FormEditor({ formId }: { formId: number }) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
           <ItsmBackButton href="/itsp/form" label="返回表单列表" />
-          <div className="h-4 w-px bg-[var(--color-border)]" />
           {detail?.can_edit ? (
             <EditableDesignerName name={detail.name} label="表单名称" fallback={t('itsm.design.formDesigner')} disabled={busy}
               onSave={async next => {

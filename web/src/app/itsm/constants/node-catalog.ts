@@ -10,7 +10,7 @@ export interface CatalogNode {
 export const NODE_GROUPS: Array<{ id: string; name: string; items: CatalogNode[] }> = [
   {
     id: 'event',
-    name: '',
+    name: '起止',
     items: [
       { type: 'start', label: '开始', group: 'event' },
       { type: 'end', label: '结束', group: 'event' },

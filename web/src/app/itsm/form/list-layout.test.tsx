@@ -19,6 +19,8 @@ it.each([[Tables, '搜索数据表'], [Dictionaries, '搜索数据字典'], [For
   await screen.findByText('设备申请');
   const search = screen.getByRole('searchbox', { name: label });
   fireEvent.change(search, { target: { value: '账号' } });
+  fireEvent.keyDown(search, { key: 'Enter', code: 'Enter', charCode: 13 });
+  fireEvent.keyUp(search, { key: 'Enter', code: 'Enter', charCode: 13 });
   expect(screen.queryByText('设备申请')).toBeNull();
   expect(screen.getByText('账号申请')).toBeTruthy();
   fireEvent.change(search, { target: { value: '' } });
