@@ -96,6 +96,9 @@ def auto_tick():
     recovered = reconcile_stale_executions(client)
     done = 0
     started = time.monotonic()
+    from apps.itsm.services.external_jobs import poll_awaiting_job_templates, reconcile_tickets
+
+    resumed = poll_awaiting_job_templates(client, deadline=started + 15)
     for topic in ("itsm.auto", "itsm.notify"):
         for batch in range(4):
             if batch and time.monotonic() - started >= 15:
@@ -117,15 +120,14 @@ def auto_tick():
                     done += 1
             if len(jobs) < AUTO_ACQUIRE_BATCH_SIZE:
                 break
-    from apps.itsm.services.external_jobs import reconcile_tickets
-
     reconciled = reconcile_tickets(client)
-    result = {"acquired": done, "reconciled": reconciled, "starts": starts, "operations": operations, "stale_jobs": recovered}
-    if done or reconciled or starts or operations or recovered:
-        log = logger.info if done or starts or operations or recovered else logger.debug
+    result = {"acquired": done, "resumed": resumed, "reconciled": reconciled, "starts": starts, "operations": operations, "stale_jobs": recovered}
+    if done or resumed or reconciled or starts or operations or recovered:
+        log = logger.info if done or resumed or starts or operations or recovered else logger.debug
         log(
-            "event=itsm_auto_tick_summary acquired=%s reconciled=%s starts=%s operations=%s stale_jobs=%s",
+            "event=itsm_auto_tick_summary acquired=%s resumed=%s reconciled=%s starts=%s operations=%s stale_jobs=%s",
             done,
+            resumed,
             reconciled,
             starts,
             operations,

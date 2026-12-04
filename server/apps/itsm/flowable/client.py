@@ -18,6 +18,7 @@ class NoStartedInstance(FlowableError):
 
 
 AUTO_ACQUIRE_BATCH_SIZE = 5
+EXTERNAL_WORKER_ID = "itsm"
 
 
 class FlowableNotSent(FlowableError):
@@ -150,7 +151,7 @@ class FlowableClient:
             json={"cancelActivityIds": cancel_activity_ids, "startActivityIds": start_activity_ids},
         )
 
-    def acquire_jobs(self, topic: str, worker_id: str = "itsm") -> list[dict[str, Any]]:
+    def acquire_jobs(self, topic: str, worker_id: str = EXTERNAL_WORKER_ID) -> list[dict[str, Any]]:
         payload = self._request(
             "POST",
             "/flowable-rest/external-job-api/acquire/jobs",
@@ -159,6 +160,9 @@ class FlowableClient:
         if isinstance(payload, list):
             return payload
         return list(payload.get("data") or [])
+
+    def get_external_job(self, job_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/flowable-rest/external-job-api/jobs/{job_id}")
 
     def confirmed_external_job(self, process_id: str, name: str, value: str) -> bool:
         page = self._request(
@@ -179,7 +183,7 @@ class FlowableClient:
             and variable.get("value") == value
         )
 
-    def complete_external_job(self, job_id: str, worker_id: str = "itsm", variables: dict | None = None) -> dict[str, Any]:
+    def complete_external_job(self, job_id: str, worker_id: str = EXTERNAL_WORKER_ID, variables: dict | None = None) -> dict[str, Any]:
         return self._request(
             "POST",
             f"/flowable-rest/external-job-api/acquire/jobs/{job_id}/complete",
