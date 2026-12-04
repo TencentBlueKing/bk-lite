@@ -141,15 +141,15 @@ export default function DataTablesWorkspace({ tableId }: { tableId?: number }) {
         {key: 'action-2', label: "导出", kind: 'export' as const, onClick: ()=>void download(item.id), more: true}]} />},
     ]}/>
     </>}
-    {tableId && <section aria-label="数据表数据">
+    {tableId && <section aria-label="数据表数据" className="flex min-h-0 flex-1 flex-col">
       <div className="mb-4 flex items-center gap-3"><ItsmBackButton label="返回数据表列表" onClick={()=>leave(()=>router.push('/itsp/form/tables'))} /><span className="text-base font-semibold">{active?.name || '数据表'} · 数据</span><span className="text-xs text-[var(--color-text-3)]">{active?.key}</span></div>
       {rowsError?<Alert type="error" message={rowsError} action={<Button onClick={()=>{if(active)void openRows(active);else if(tableId)void api.getDataTable(tableId).then(value=>openRows(value as TableItem)).catch(notify);}}>重试</Button>}/>:<>
         {canEditRows&&<ItsmListToolbar actions={<ItsmCreateButton onClick={()=>beginRow()}>新增数据</ItsmCreateButton>} />}
-        <CustomTable serverPagination={{ ...rowPage, onChange: (page, size) => { if (active) void openRows(active, size === rowPage.pageSize ? page : 1, size); } }} rowKey="id" loading={rowsLoading} dataSource={rows} scroll={{x:'max-content',y:'40vh'}} columns={[
+        <div className="min-h-0 flex-1"><CustomTable serverPagination={{ ...rowPage, onChange: (page, size) => { if (active) void openRows(active, size === rowPage.pageSize ? page : 1, size); } }} rowKey="id" loading={rowsLoading} dataSource={rows} scroll={{ x: 'max-content' }} columns={[
           ...visibleFields.map(f=>({title:f.label||f.key,key:f.key,render:(_:unknown,row:RowItem)=>row.data[f.key]==null?'':typeof row.data[f.key]==='boolean'?(row.data[f.key]?'是':'否'):typeof row.data[f.key]==='object'?JSON.stringify(row.data[f.key]):String(row.data[f.key])})),
           ...(canEditRows?[{ fixed: 'right' as const, width: 160,title:'操作',key:'actions',render:(_:unknown,row:RowItem)=><ItsmRowActions items={[{key: 'action-3', label: "编辑", kind: 'edit' as const, onClick: ()=>beginRow(row)},
             {key: 'action-4', label: t('itsm.common.delete'), kind: 'delete' as const, danger: true, confirm: {title: '确定删除这条数据？'}, onClick: ()=>{const seq=rowsRequest.current;void api.deleteDataRows(active!.id,[row.id]).then(()=>{if(seq===rowsRequest.current)active && void openRows(active);}).catch(notify);}}]} />}]:[]),
-        ]}/>
+        ]}/></div>
       </>}
     </section>}
     {draft&&<ItsmDrawer formValue={draft} title={draft.id?'字段配置':'新建数据表'} open width={850} onCancel={()=>setDraft(undefined)} onOk={()=>void saveTable()} confirmLoading={busy} destroyOnHidden>

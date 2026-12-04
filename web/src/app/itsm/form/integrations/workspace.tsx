@@ -10,7 +10,7 @@ import { usePageLeave } from '../../components/interaction-surfaces';
 import { ItsmBackButton } from '@/app/itsm/components/back-button';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiOutlined, ClusterOutlined, CheckCircleOutlined, CodeOutlined, InboxOutlined, PlayCircleOutlined, UploadOutlined } from '@ant-design/icons';
-import { Alert, Button, Checkbox, Input, Select, Space, Spin, Switch, Tabs, Tag, Typography, Upload, message as antdMessage } from 'antd';
+import { Alert, Button, Checkbox, Input, Select, Space, Switch, Tabs, Tag, Typography, Upload, message as antdMessage } from 'antd';
 import CustomTable from '../../components/itsm-list-table';
 import { JobCatalog } from './job-catalog';
 import { FieldRow } from '../../components/field-row';
@@ -178,7 +178,12 @@ export default function IntegrationWorkspace({ integrationId, mode = "configure"
         {draft && <Button type="primary" loading={busy} disabled={draft.id ? !permissions.can_edit : !permissions.can_add} onClick={()=>void save()}>保存</Button>}</Space>
       </div>
       {pageError && <Alert type="error" message={pageError} />}
-      {!draft && !selected && !pageError && <div className="flex min-h-48 items-center justify-center"><Spin tip="加载集成"><div className="h-16 w-40" /></Spin></div>}
+      {!draft && !selected && !pageError && <div role="status" aria-busy="true" aria-label="正在加载集成" className="mx-auto flex max-w-6xl flex-col gap-6 py-3">
+        {Array.from({ length: 5 }, (_, index) => <div key={index} aria-hidden="true" className="flex flex-col gap-2">
+          <div className="h-4 w-16 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)] motion-reduce:animate-none" />
+          <div className="h-8 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)] motion-reduce:animate-none" />
+        </div>)}
+      </div>}
       <section aria-label="集成配置" className="mx-auto max-w-6xl">
       {draft && <div className="flex flex-col gap-6 py-3">
         <FieldRow label="名称" required error={nameError}><Input aria-label="集成名称" status={nameError ? 'error' : undefined} value={draft.name} onChange={event => { setNameError(''); setDraft({ ...draft, name: event.target.value }); }} maxLength={128} /></FieldRow>

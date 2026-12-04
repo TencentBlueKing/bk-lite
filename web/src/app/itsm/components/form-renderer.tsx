@@ -111,15 +111,15 @@ function FieldItems({ fields, fieldPerm, readOnly, fetchContext, rules = [] }: {
       if (field.state === 'hidden' || perm === 'hidden' || !matches(visibleWhen, values)) return null;
       const locked = readOnly || ['read', 'readonly'].includes(perm) || field.state === 'readonly' || field.state === 'disabled';
       if (field.type === 'tab' || field.type === 'section') {
-        const children = <div className="grid grid-cols-12 gap-x-4 gap-y-1"><FieldItems rules={rules} fields={field.children || []} fieldPerm={fieldPerm} readOnly={locked} fetchContext={fetchContext} /></div>;
-        return <div className="col-span-12 rounded-lg border border-[var(--color-border)] p-3">
-          {field.type === 'tab' ? <Tabs items={[{ key: field.key, label: field.label || '标签', children }]} /> : <><div className="mb-2 text-sm font-medium text-[var(--color-text-1)]">{field.label}</div>{children}</>}
+        const children = <div className="grid grid-cols-12 gap-x-4"><FieldItems rules={rules} fields={field.children || []} fieldPerm={fieldPerm} readOnly={locked} fetchContext={fetchContext} /></div>;
+        return <div className="col-span-12 mb-4! rounded-lg border border-[var(--color-border)] p-3">
+          {field.type === 'tab' ? <Tabs items={[{ key: field.key, label: field.label || '标签', children }]} /> : <><div className="mb-4 text-sm font-medium text-[var(--color-text-1)]">{field.label}</div>{children}</>}
         </div>;
       }
       const table = TABLE_TYPES.has(field.type);
       const requiredColumns = table ? field.children?.filter(column => isRequiredColumn(column, fieldPerm)) || [] : [];
       return <Form.Item
-        className={`${SPANS[FULL_ROW_TYPES.has(field.type) ? 12 : (field.span || 6)] || 'col-span-6'} ${field.rowBreak ? 'col-start-1' : ''}`}
+        className={`${SPANS[FULL_ROW_TYPES.has(field.type) ? 12 : (field.span || 6)] || 'col-span-6'} ${field.rowBreak ? 'col-start-1' : ''} mb-4!`}
         name={field.key} label={field.type === 'divider' ? undefined : field.label} extra={field.hint}
         validateTrigger={table ? [] : undefined}
         rules={locked ? [] : [
@@ -164,7 +164,7 @@ export function FormRenderer({ fetchContext, form, hideSubmit = false, schema, i
   if (!readOnly && !fetchContext?.ticket_id) initializeFields(schema.fields || []);
   return <Form form={form} layout="vertical" initialValues={values} onFinish={(values) => onSubmit(values as Record<string, unknown>)}>
     <Form.Item name="_field_receipts" hidden><Input /></Form.Item>
-    {schema.fields?.length ? <div className="grid grid-cols-12 gap-x-4 gap-y-1"><FieldItems rules={schema.rules} fields={schema.fields} fieldPerm={fieldPerm} readOnly={readOnly} fetchContext={fetchContext} /></div>
+    {schema.fields?.length ? <div className="grid grid-cols-12 gap-x-4"><FieldItems rules={schema.rules} fields={schema.fields} fieldPerm={fieldPerm} readOnly={readOnly} fetchContext={fetchContext} /></div>
     : <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-fill-1)] py-8"><Empty description="当前表单暂无可展示的字段内容" /></div>}
     {readOnly || hideSubmit || !schema.fields?.length ? null : <div className="mt-2 flex justify-end border-t border-[var(--color-border)] pt-4"><Button type="primary" htmlType="submit">提交</Button></div>}
   </Form>;

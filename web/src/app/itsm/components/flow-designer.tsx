@@ -4,7 +4,6 @@ import {
   Background,
   BaseEdge,
   ConnectionLineType,
-  Controls,
   EdgeLabelRenderer,
   getSmoothStepPath,
   Handle,
@@ -17,6 +16,7 @@ import {
   useEdgesState,
   useNodeId,
   useNodesState,
+  useNodesInitialized,
   useReactFlow,
   type Connection,
   type EdgeProps,
@@ -25,7 +25,8 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import dagre from 'dagre';
-import { Button, Input, Select, Tag } from 'antd';
+import { Button, Input, Select, Tag, Tooltip } from 'antd';
+import { FullscreenOutlined, PartitionOutlined, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEMO_FLOW,
@@ -37,10 +38,20 @@ import {
   type FlowDesign,
 } from '../constants/demo-flow';
 import { NODE_GROUPS, NODE_PALETTE, nodeLabelId } from '../constants/node-catalog';
+
+const NODE_GROUP_BAR: Record<string, string> = {
+  event: 'var(--color-success)',
+  basic: 'var(--color-text-3)',
+  gateway: 'var(--color-warning)',
+  dispatch: 'var(--color-primary)',
+  subprocess: 'var(--color-primary)',
+  knowledge: 'var(--color-success)',
+};
 import { NodeSettings, flattenNodeFields } from './node-settings';
 import type { ConditionGroup, ConditionItem, FormFieldSchema } from '../types';
 import { ConditionBuilder } from './condition-builder';
-import { CanvasTools } from './canvas-tools';
+import { CanvasTools, NodeTools } from './canvas-tools';
+import { SplitEdge, useStoredWidth } from './designer-split';
 import { UserSelector } from './user-selector';
 import { NodeGlyph } from './node-glyph';
 import { jobBadge, upstreamJobOutputs } from './job-node-config';
@@ -81,8 +92,8 @@ function ItsmNode({ data, selected }: NodeProps<ItsmFlowNodeType>) {
       }`}
     >
       {selected && nodeId ? (
-        <NodeToolbar isVisible position={Position.Top} align="end" offset={4}>
-          <CanvasTools onCopy={() => flowActions.copyNode(nodeId)} onDelete={() => flowActions.removeNode(nodeId)} />
+        <NodeToolbar isVisible position={Position.Top} align="end" offset={0}>
+          <NodeTools onCopy={() => flowActions.copyNode(nodeId)} onDelete={() => flowActions.removeNode(nodeId)} />
         </NodeToolbar>
       ) : null}
       {data.nodeType === 'start' ? null : (
@@ -133,6 +144,8 @@ interface FlowDesignerProps {
   onChange?: (design: FlowDesign) => void;
 }
 
+const CANVAS_FIT = { padding: 0.2, maxZoom: 1, duration: 0 };
+
 const layoutNodes = (nodes: CanvasNode[], edges: CanvasEdge[]): CanvasNode[] => {
   const graph = new dagre.graphlib.Graph();
   graph.setDefaultEdgeLabel(() => ({}));
@@ -151,6 +164,42 @@ const layoutNodes = (nodes: CanvasNode[], edges: CanvasEdge[]): CanvasNode[] => 
     };
   });
 };
+
+function FitCanvasOnce() {
+  const { fitView } = useReactFlow();
+  const initialized = useNodesInitialized();
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const fitted = useRef(false);
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || fitted.current) return;
+    const tryFit = () => {
+      if (fitted.current || !initialized) return;
+      const box = root.getBoundingClientRect();
+      if (box.width < 40 || box.height < 40) return;
+      fitted.current = true;
+      void fitView(CANVAS_FIT);
+      observer.disconnect();
+    };
+    const observer = new ResizeObserver(tryFit);
+    observer.observe(root);
+    tryFit();
+    return () => observer.disconnect();
+  }, [fitView, initialized]);
+  return <div ref={rootRef} className="pointer-events-none absolute inset-0" aria-hidden />;
+}
+
+function CanvasToolbar({ onArrange }: { onArrange: () => void }) {
+  const { zoomIn, zoomOut, fitView } = useReactFlow();
+  return (
+    <div className="absolute right-2.5 bottom-2.5 z-10 flex items-center gap-1 rounded-lg border-[1px] border-solid border-[rgba(219,232,246,0.92)] bg-[rgba(255,255,255,0.9)] p-1 shadow-[0_10px_24px_rgba(37,72,111,0.09)] backdrop-blur-[8px]">
+      <Tooltip title="缩小"><Button size="small" aria-label="缩小" icon={<ZoomOutOutlined />} onClick={() => void zoomOut({ duration: 150 })} /></Tooltip>
+      <Tooltip title="放大"><Button size="small" aria-label="放大" icon={<ZoomInOutlined />} onClick={() => void zoomIn({ duration: 150 })} /></Tooltip>
+      <Tooltip title="适应画面"><Button size="small" aria-label="适应画面" icon={<FullscreenOutlined />} onClick={() => void fitView({ ...CANVAS_FIT, duration: 200 })} /></Tooltip>
+      <Tooltip title="按连线从左到右重新排列"><Button size="small" aria-label="自动排列" icon={<PartitionOutlined />} onClick={onArrange} /></Tooltip>
+    </div>
+  );
+}
 
 export function FlowDesigner(props: FlowDesignerProps) {
   return (
@@ -176,8 +225,10 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
+  const [leftWidth, setLeftWidth] = useStoredWidth('itsm-flow-palette-width-v2', 210, 200, 360);
+  const [rightWidth, setRightWidth] = useStoredWidth('itsm-flow-inspector-width-v2', 380, 300, 480);
   const selected = nodes.find((node) => node.id === selectedId);
-  const { screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition, fitView } = useReactFlow();
   const nodeSeq = useRef(nodes.length);
 
   const styledEdges = useMemo(
@@ -402,29 +453,27 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
   flowActions.removeEdge = removeEdge;
 
   return (
-    <div className="grid h-full min-h-0 items-stretch overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]" style={{ gridTemplateColumns: `${leftOpen ? 220 : 28}px minmax(0,1fr) ${rightOpen ? 320 : 28}px` }}>
-      <div className={`relative flex h-full min-h-0 flex-col justify-between gap-4 border-r border-[var(--color-border)] bg-[var(--color-bg)] ${leftOpen ? 'p-4' : 'p-1'}`}>
-        <button type="button" aria-label={leftOpen ? t('itsm.admin.collapseNodes') : t('itsm.admin.expandNodes')} className="absolute top-1/2 -right-3 z-20 flex h-12 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--color-primary)] text-white shadow-md" onClick={() => setLeftOpen((open) => !open)}>
-          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-            <path d={leftOpen ? 'M9 2.5 L4.5 7 L9 11.5' : 'M5 2.5 L9.5 7 L5 11.5'} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
-        {leftOpen ? <>
-        <div className="flex min-h-0 flex-1 flex-col gap-3">
-          <div className="border-b border-[var(--color-border)] pb-2.5">
-            <div className="text-sm font-medium text-[var(--color-text-1)]">{t('itsm.admin.nodePanel')}</div>
-          </div>
-          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
+    <div className="grid h-full min-h-0 items-stretch overflow-hidden bg-[var(--color-bg)]" style={{ gridTemplateColumns: `${leftOpen ? leftWidth : 28}px minmax(0,1fr) ${rightOpen ? rightWidth : 28}px` }}>
+      <div className={`relative z-20 flex h-full min-h-0 flex-col overflow-x-hidden bg-[var(--color-bg)] ${leftOpen ? 'py-3' : 'p-1'}`}>
+        <SplitEdge edge="right" open={leftOpen} width={leftWidth} min={200} max={360} label={leftOpen ? t('itsm.admin.collapseNodes') : t('itsm.admin.expandNodes')} pointLeft={leftOpen} onWidth={setLeftWidth} onToggle={() => setLeftOpen((open) => !open)} />
+        {leftOpen ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex flex-col gap-3 pr-3">
             {NODE_GROUPS.map((group) => (
               <div key={group.id} className="flex flex-col gap-1.5">
-                {group.name ? <div className="text-xs font-medium text-[var(--color-text-3)]">{t(`itsm.nodeGroup.${group.id}`)}</div> : null}
+                {group.name ? (
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-text-3)]">
+                    <span className="h-3 w-0.5 rounded-full" style={{ background: NODE_GROUP_BAR[group.id] || 'var(--color-text-3)' }} />
+                    {t(`itsm.nodeGroup.${group.id}`, group.name)}
+                  </div>
+                ) : null}
                 {group.items.map((item) => (
                   <div
                     key={item.type}
                     role="button"
                     tabIndex={0}
                     draggable
-                    className="group flex cursor-grab items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-2 text-left transition-all hover:border-[var(--color-primary)] hover:bg-[var(--color-fill-1)] active:cursor-grabbing"
+                    className="group flex cursor-grab items-center gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-[var(--color-fill-1)] focus-visible:outline focus-visible:outline-[var(--color-primary)] active:cursor-grabbing"
                     onDragStart={(event) => {
                       event.dataTransfer.setData('application/itsm-node', JSON.stringify({ type: item.type, label: t(nodeLabelId(item.type)) }));
                       event.dataTransfer.effectAllowed = 'move';
@@ -445,22 +494,16 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
                 ))}
               </div>
             ))}
-          </div>
         </div>
-        <div className="border-t border-[var(--color-border)] pt-3">
-          <Button
-            block
-            onClick={() => setNodes((current) => layoutNodes(current, edges))}
-          >
-            整理布局
-          </Button>
         </div>
-        </> : null}
+        ) : null}
       </div>
 
-      <div className="flex h-full min-h-0 flex-col bg-[var(--color-fill-1)] p-3">
-        <div className="h-full min-h-0 overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] shadow-xs">
+      <div className="flex h-full min-h-0 flex-col bg-[var(--color-fill-1)] p-3 pb-0">
+        <div className="relative h-full min-h-0 overflow-hidden rounded-lg border-[1px] border-solid border-[var(--color-border)] bg-[var(--color-bg)] shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+          <FitCanvasOnce />
           <ReactFlow
+            className="h-full"
             nodes={nodes}
             edges={styledEdges}
             nodeTypes={NODE_TYPES}
@@ -470,7 +513,6 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
               markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--color-border)' },
               style: { stroke: 'var(--color-border)', strokeWidth: 1.5 },
             }}
-            defaultViewport={{ x: 48, y: 120, zoom: 1 }}
             minZoom={0.4}
             maxZoom={2}
             nodesDraggable
@@ -488,30 +530,35 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
             onPaneClick={() => { setSelectedId(null); setSelectedEdgeId(null); }}
             connectionLineType={ConnectionLineType.SmoothStep}
             connectionLineStyle={{ stroke: 'var(--color-primary)', strokeWidth: 1.5 }}
+            proOptions={{ hideAttribution: true }}
           >
             <Background />
-            <Controls showFitView={false} showInteractive={false} />
           </ReactFlow>
+          <CanvasToolbar onArrange={() => {
+            setNodes((current) => layoutNodes(current, edges));
+            requestAnimationFrame(() => {
+              requestAnimationFrame(() => { void fitView({ ...CANVAS_FIT, duration: 200 }); });
+            });
+          }} />
         </div>
       </div>
 
-      <div className={`relative flex h-full min-h-0 flex-col gap-3 overflow-y-auto border-l border-[var(--color-border)] bg-[var(--color-bg)] ${rightOpen ? 'p-4' : 'overflow-hidden p-1'}`}>
-        <button type="button" aria-label={rightOpen ? '收起属性' : '展开属性'} className="absolute top-1/2 -left-3 z-20 flex h-12 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--color-primary)] text-white shadow-md" onClick={() => setRightOpen((open) => !open)}>
-          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-            <path d={rightOpen ? 'M5 2.5 L9.5 7 L5 11.5' : 'M9 2.5 L4.5 7 L9 11.5'} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
-        {rightOpen ? <>
-        <div className="border-b border-[var(--color-border)] pb-2.5">
-          <div className="text-sm font-medium text-[var(--color-text-1)]">节点属性</div>
+      <div className="relative z-20 flex h-full min-h-0 flex-col overflow-x-hidden bg-[var(--color-bg)]">
+        <SplitEdge edge="left" open={rightOpen} width={rightWidth} min={300} max={480} label={rightOpen ? '收起属性' : '展开属性'} pointLeft={!rightOpen} onWidth={setRightWidth} onToggle={() => setRightOpen((open) => !open)} />
+        {rightOpen ? <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto py-4 pr-4 pl-5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="shrink-0 text-sm font-medium text-[var(--color-text-1)]">节点属性</div>
+          {selected && ['approval', 'handle', 'manual', 'manual_trigger', 'submit', 'subprocess_handle'].includes(selected.data.nodeType) ? (
+            <NodeSettings key={selected.id} data={selected.data} fields={formFields} onChange={patchSelected} />
+          ) : null}
         </div>
         {selected ? (
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center justify-between rounded-lg bg-[var(--color-fill-1)] px-3 py-2">
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-2">
               <span className="text-xs font-medium text-[var(--color-text-2)]">节点类型</span>
-              <Tag className="m-0">{t(nodeLabelId(selected.data.nodeType))}</Tag>
+              <Tag className="m-0 w-fit">{t(nodeLabelId(selected.data.nodeType))}</Tag>
             </div>
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-2">
               <span className="text-xs font-medium text-[var(--color-text-2)]">节点名称</span>
               <Input value={selected.data.label} onChange={(event) => patchSelected({ label: event.target.value })} />
             </div>
@@ -548,10 +595,7 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
                 {['subprocess', 'subprocess_submit', 'call'].includes(selected.data.nodeType) && <Input placeholder="子流程标识" value={String(selected.data.auto?.process_key || '')} onChange={(event) => patchSelected({ auto: { ...selected.data.auto, process_key: event.target.value } })} />}
               </div>
             )}
-            {['approval', 'handle', 'manual', 'manual_trigger', 'submit', 'subprocess_handle'].includes(selected.data.nodeType) ? (
-              <NodeSettings key={selected.id} data={selected.data} fields={formFields} onChange={patchSelected} />
-            ) : null}
-            <div className="flex flex-col gap-2 border-t border-[var(--color-border)] pt-3">
+            <div className="flex flex-col gap-2">
               <span className="text-xs font-semibold text-[var(--color-text-2)]">流转条件</span>
               <ConditionBuilder
                 fields={fields}
@@ -580,7 +624,7 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
         ) : (
           <div className="flex flex-1 items-center justify-center text-xs text-[var(--color-text-3)]">选择节点</div>
         )}
-        </> : null}
+        </div> : null}
       </div>
     </div>
   );

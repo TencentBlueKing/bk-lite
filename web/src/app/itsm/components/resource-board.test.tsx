@@ -28,7 +28,10 @@ it('公共新建打开独立表单，取消不写入，保存使用原业务接�
 it('应用列表搜索过滤且无配置的操作不会出现', async () => {
   render(<ResourceBoard title="AI 设置" kind="ai" fields={['name','kind']} />);
   await screen.findByText('已有设置');
-  fireEvent.change(screen.getByRole('searchbox',{name:'搜索AI 设置'}),{target:{value:'不存在'}});
+  const search = screen.getByRole('searchbox',{name:'搜索AI 设置'});
+  fireEvent.change(search,{target:{value:'不存在'}});
+  fireEvent.keyDown(search,{key:'Enter',code:'Enter',charCode:13});
+  fireEvent.keyUp(search,{key:'Enter',code:'Enter',charCode:13});
   expect(screen.queryByText('已有设置')).toBeNull();
   expect(screen.queryByRole('button',{name:'编辑'})).toBeNull();
 });
