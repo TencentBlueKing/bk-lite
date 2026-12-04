@@ -1,5 +1,9 @@
 """ITSM 用户目录、组织目录与通知渠道统一 OpenAPI 网关端点。"""
 
+import base64
+import binascii
+import unicodedata
+
 from django.db.models import CharField, F, Q, Value
 
 from apps.core.exceptions.base_app_exception import BaseAppException
@@ -38,6 +42,14 @@ _CHANNEL_UNSUPPORTED_MESSAGE = "该通知渠道不支持外部投递。"
 _CHANNEL_TYPE_MISMATCH_MESSAGE = "通知渠道类型不匹配。"
 _RECIPIENT_OUT_OF_SCOPE_MESSAGE = "通知接收人不在授权组织内。"
 _RECIPIENT_INVALID_MESSAGE = "通知接收人不符合渠道能力。"
+_EMAIL_ATTACHMENT_EXTENSIONS = frozenset({"pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "txt", "png", "jpg", "jpeg", "gif", "zip"})
+_EMAIL_ATTACHMENT_MAX_BASE64_BYTES = 2_621_440
+_EMAIL_ATTACHMENT_INVALID_MESSAGE = "邮件附件格式不正确。"
+_EMAIL_ATTACHMENT_COUNT_MESSAGE = "邮件附件只能有 1 个。"
+_EMAIL_ATTACHMENT_FILENAME_MESSAGE = "邮件附件文件名不合法。"
+_EMAIL_ATTACHMENT_EXTENSION_MESSAGE = "邮件附件扩展名不在允许范围内。"
+_EMAIL_ATTACHMENT_BASE64_MESSAGE = "邮件附件内容不是标准 base64。"
+_EMAIL_ATTACHMENT_SIZE_MESSAGE = "邮件附件的 base64 内容不能超过 2.5 MiB。"
 _DELIVERY_FAILED_MESSAGE = "通知渠道投递失败。"
 # 只放可对 ITSM 投递的渠道类型。NATS 会转到内部方法，实例增减也不在这里注册新路径。
 _EXTERNAL_NOTIFICATION_CHANNEL_TYPES = frozenset(
@@ -67,7 +79,8 @@ _CHANNEL_SEND_SUMMARY = (
     "阿里云传 JSON 对象，键与渠道参数名一致；腾讯云传字符串数组，长度和顺序与渠道参数一致。"
     "值必须是非空字符串。没有登记变量时省略或传空，传入变量会在本地被拒绝。"
     "邮件等其他渠道可以不传，传了也会被忽略。"
-    "不接受附件，不投递内部 NATS 通道。" + _ORG_SCOPE
+    "邮件渠道可以省略附件。attachments 是最多 1 个对象的数组，每个对象只有 filename 和 content。"
+    "content 为标准 base64，不超过 2.5 MiB。其他渠道忽略附件。不投递内部 NATS 通道。" + _ORG_SCOPE
 )
 
 
@@ -536,6 +549,15 @@ def _notification_send_parameters(channel, locale):
             _send_parameter_text(locale, _typed_send_parameter_name("receivers", recipient_mode, {"system_user", "free_text"})),
         ),
     ]
+    if channel.channel_type == ChannelChoices.EMAIL:
+        parameters.append(
+            _send_parameter(
+                "attachments",
+                "object[]",
+                False,
+                _send_parameter_text(locale, "attachments"),
+            )
+        )
     if channel.channel_type in {ChannelChoices.SMS, ChannelChoices.VOICE}:
         provider = (channel.config or {}).get("provider")
         shape = "aliyun" if provider == "aliyun" else "tencent"
@@ -724,6 +746,46 @@ def openapi_list_notification_channels(
     return _notification_channel_page(query_ids, tag, page, page_size, _openapi_locale(user_info))
 
 
+def _filename_has_control_char(filename):
+    return any(unicodedata.category(char) == "Cc" for char in filename)
+
+
+def _email_attachment_extension(filename):
+    if "." not in filename:
+        return ""
+    return filename.rsplit(".", 1)[1].lower()
+
+
+def _email_attachments_for_delivery(raw):
+    """邮件渠道才调用。通过时返回发信函数要的列表；空输入表示不带附件。"""
+    if raw is None or raw == []:
+        return None, None
+    if not isinstance(raw, list) or len(raw) != 1:
+        return None, _soft_error(_EMAIL_ATTACHMENT_COUNT_MESSAGE)
+    item = raw[0]
+    if not isinstance(item, dict) or set(item) != {"filename", "content"}:
+        return None, _soft_error(_EMAIL_ATTACHMENT_INVALID_MESSAGE)
+    filename = item.get("filename")
+    content = item.get("content")
+    if not isinstance(filename, str) or not isinstance(content, str):
+        return None, _soft_error(_EMAIL_ATTACHMENT_INVALID_MESSAGE)
+    filename = filename.strip()
+    if not filename or len(filename) > 200 or "/" in filename or "\\" in filename or _filename_has_control_char(filename):
+        return None, _soft_error(_EMAIL_ATTACHMENT_FILENAME_MESSAGE)
+    extension = _email_attachment_extension(filename)
+    if extension not in _EMAIL_ATTACHMENT_EXTENSIONS:
+        return None, _soft_error(_EMAIL_ATTACHMENT_EXTENSION_MESSAGE)
+    if len(content.encode("utf-8")) > _EMAIL_ATTACHMENT_MAX_BASE64_BYTES:
+        return None, _soft_error(_EMAIL_ATTACHMENT_SIZE_MESSAGE)
+    if content.startswith("data:"):
+        return None, _soft_error(_EMAIL_ATTACHMENT_BASE64_MESSAGE)
+    try:
+        base64.b64decode(content, validate=True)
+    except (binascii.Error, ValueError):
+        return None, _soft_error(_EMAIL_ATTACHMENT_BASE64_MESSAGE)
+    return [{"filename": filename, "content": content}], None
+
+
 @openapi_expose(
     path="system-mgmt/notification-channels/send",
     method="POST",
@@ -741,6 +803,7 @@ def openapi_send_notification(
     channel_type,
     title="",
     template_params=None,
+    attachments=None,
     group_id=None,
     include_children=False,
     *,
@@ -775,6 +838,11 @@ def openapi_send_notification(
         recipient_error = _system_user_recipients_in_scope(receivers, query_ids)
         if recipient_error is not None:
             return recipient_error
+    delivery_attachments = None
+    if channel.channel_type == ChannelChoices.EMAIL:
+        delivery_attachments, attachment_error = _email_attachments_for_delivery(attachments)
+        if attachment_error is not None:
+            return attachment_error
     result = notification_channels.send_msg_with_channel(
         channel.id,
         title or "",
@@ -782,6 +850,7 @@ def openapi_send_notification(
         [str(receiver).strip() for receiver in receivers],
         channel_type=channel.channel_type,
         template_params=template_params,
+        **({"attachments": delivery_attachments} if delivery_attachments is not None else {}),
     )
     if not _channel_delivery_accepted(result):
         return _soft_error(_channel_delivery_failure_message(result))
