@@ -25,6 +25,9 @@ monitor_object_metric:
     process_alive:
       name: 进程存活
       desc: 是否存在匹配进程的上报数据；存活表示有数据，失活表示无匹配进程上报。
+    process_matched_count:
+      name: 匹配进程数
+      desc: 当前匹配规则命中的进程个数。没有命中时为 0。查找失败单独显示。没有上报时没有读数。
     process_port_alive:
       name: 端口存活
       desc: 配置端口的存活状态；存活=全部可达，失活=全部不可达，部分失活=部分可达；无序列表示未配置端口或无上报。
