@@ -501,11 +501,13 @@ class TestChatServiceUnit:
             + [
                 {"type": "CUSTOM", "name": "stream_keepalive", "value": {"phase": "waiting_model"}},
                 {"type": "CUSTOM", "name": "planned_step_hidden_text", "value": {"delta": "步内草稿"}},
+                {"type": "CUSTOM", "name": "planned_execution_activity", "value": {"step_index": 1, "task_id": 10, "activity": "drafting"}},
             ]
         )
         persisted_names = [item.get("name") for item in json.loads(ephemeral) if item.get("type") == "CUSTOM"]
         assert "stream_keepalive" not in persisted_names
         assert "planned_step_hidden_text" not in persisted_names
+        assert "planned_execution_activity" not in persisted_names
         assert chat_svc.visible_assistant_text(ephemeral) == "现在是下午两点"
         mixed = chat_svc.assemble_assistant_persist_content(events + [{"type": "TEXT_MESSAGE_CONTENT", "delta": '{"phase":"planning"}'}])
         assert chat_svc.visible_assistant_text(mixed) == "现在是下午两点"

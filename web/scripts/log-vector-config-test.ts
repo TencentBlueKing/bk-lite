@@ -165,6 +165,98 @@ assert.equal(
   );
 }
 
+// 错误形状：multiline 写在 encoding 表内。回显开启，再保存时回到同级 content.multiline。
+{
+  const timestampPattern =
+    '^[0-9]{4}-[0-9]{2}-[0-9]{2}[ ][0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}[ \\t]';
+  const brokenMultiline = {
+    mode: 'halt_before',
+    start_pattern: timestampPattern,
+    condition_pattern: timestampPattern,
+    timeout_ms: 1000
+  };
+  const loaded = getVectorFileDefaultForm({
+    child: {
+      content: {
+        sources: {
+          file_cfg_1: {
+            type: 'file',
+            encoding: {
+              charset: 'utf-8',
+              multiline: brokenMultiline
+            }
+          }
+        }
+      }
+    }
+  });
+
+  assert.equal(
+    loaded.multiline.enabled,
+    true,
+    'file: encoding.multiline 应回显为多行合并开启'
+  );
+  assert.equal(loaded.encoding_charset, 'utf-8');
+  assert.equal(loaded.multiline.mode, brokenMultiline.mode);
+  assert.equal(loaded.multiline.start_pattern, brokenMultiline.start_pattern);
+  assert.equal(
+    loaded.multiline.condition_pattern,
+    brokenMultiline.condition_pattern
+  );
+  assert.equal(loaded.multiline.timeout_ms, brokenMultiline.timeout_ms);
+
+  const params = getVectorFileParams(loaded, {});
+  const content = (params.child as Record<string, unknown>).content as Record<
+    string,
+    unknown
+  >;
+  assert.deepEqual(content.multiline, brokenMultiline);
+  assert.equal(content.encoding_charset, 'utf-8');
+  assert.equal(
+    'encoding' in content,
+    false,
+    'file: 再保存不得把 encoding 表提交给模板'
+  );
+}
+
+// 同级 multiline 与 encoding.multiline 同时存在时，回显采用同级字段。
+{
+  const loaded = getVectorFileDefaultForm({
+    child: {
+      content: {
+        sources: {
+          file_cfg_1: {
+            encoding: {
+              charset: 'utf-8',
+              multiline: {
+                mode: 'continue_through',
+                start_pattern: 'from-encoding',
+                condition_pattern: 'from-encoding-cond',
+                timeout_ms: 2500
+              }
+            },
+            multiline: {
+              mode: 'halt_before',
+              start_pattern: 'from-source',
+              condition_pattern: 'from-source-cond',
+              timeout_ms: 1000
+            }
+          }
+        }
+      }
+    }
+  });
+
+  assert.deepEqual(loaded.multiline, {
+    enabled: true,
+    mode: 'halt_before',
+    start_pattern: 'from-source',
+    condition_pattern: 'from-source-cond',
+    timeout_ms: 1000
+  });
+  assert.equal(loaded.encoding_charset, 'utf-8');
+}
+
 // ============ docker.tsx ============
 
 // Case 7: docker 多行合并开关已保存 → 编辑时 enabled=true
@@ -424,4 +516,4 @@ assert.deepEqual(
   assert.match(subscribeType, /Vector/);
 }
 
-console.log('log-vector-config tests passed: 17 cases');
+console.log('log-vector-config tests passed: 19 cases');

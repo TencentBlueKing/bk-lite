@@ -1623,6 +1623,13 @@
     },
     "defaultError": "未知错误",
     "historyError": "执行过程中发生错误",
+    "followup": {
+      "failure": {
+        "drafting": "作业 #{id} · 第 {attempt} 次起草失败",
+        "validation": "作业 #{id} · 第 {attempt} 次校验失败",
+        "reviewing": "作业 #{id} · 第 {attempt} 次审核失败"
+      }
+    },
     "thinking": "思考中...",
     "thinkingDone": "已完成思考",
     "organizing": "正在整理思路...",

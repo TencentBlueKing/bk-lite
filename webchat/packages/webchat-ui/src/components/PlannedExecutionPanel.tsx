@@ -14,7 +14,7 @@ const statusLabel = (
   if (status === 'skipped') return t('chat.plannedStep.skipped', '已跳过');
   if (status === 'running' && isStreaming) return t('chat.plannedStep.running', '执行中');
   if (status === 'done') return t('chat.plannedStep.done', '已完成');
-  return t('chat.plannedStep.running', '执行中');
+  return t('chat.plannedStep.unconfirmed', '尚无步骤结果');
 };
 
 export const PlannedExecutionPanel: React.FC<{
@@ -50,6 +50,8 @@ export const PlannedExecutionPanel: React.FC<{
       current: running?.step_index ?? doneCount,
       total: steps.length,
     })
+    : steps.some(step => step.status === 'running')
+      ? t('chat.plannedStep.incomplete', '部分步骤尚无结果')
     : failedCount > 0 || skippedCount > 0
       ? t('chat.plannedStep.summaryPartial', '完成 {done} 步{failed}{skipped}', {
         done: doneCount,
@@ -76,7 +78,7 @@ export const PlannedExecutionPanel: React.FC<{
           ▶
         </span>
         <span className="flex items-center gap-1.5 font-normal">
-          <span className={`inline-block h-1.5 w-1.5 rounded-full ${isStreaming ? 'animate-neutral-pulse bg-[var(--color-primary)]' : 'bg-emerald-500'}`} />
+          <span className={`inline-block h-1.5 w-1.5 rounded-full ${isStreaming ? 'animate-neutral-pulse bg-[var(--color-primary)]' : steps.some(step => step.status === 'running') ? 'bg-[var(--color-text-4)]' : 'bg-emerald-500'}`} />
           <span className="text-[var(--color-text-2)]">{t('chat.plannedStep.planTitle', '执行计划')}</span>
         </span>
         <span className="ml-0.5 font-mono text-[11px] tabular-nums text-[var(--color-text-4)]">

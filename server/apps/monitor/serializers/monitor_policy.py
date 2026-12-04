@@ -61,6 +61,9 @@ class MonitorPolicySerializer(serializers.ModelSerializer):
     collect_type = serializers.CharField(max_length=50, allow_blank=True, required=False)
     created_by = serializers.CharField(max_length=32, allow_blank=True, required=False)
     updated_by = serializers.CharField(max_length=32, allow_blank=True, required=False)
+    last_scan_result = serializers.CharField(allow_null=True, read_only=True)
+    last_scan_at = serializers.DateTimeField(allow_null=True, read_only=True)
+    last_scan_detail = serializers.JSONField(read_only=True)
 
     def to_representation(self, instance):
         representation = super().to_representation(instance)

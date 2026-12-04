@@ -9,7 +9,7 @@ import { AntdRegistry } from '@ant-design/nextjs-registry';
 import { SessionProvider, useSession } from 'next-auth/react';
 import { LocaleProvider } from '@/context/locale';
 import { useTranslation } from '@/utils/i18n';
-import { ThemeBootstrap, ThemeProvider } from '@/theme';
+import { ThemeBootstrap, ThemeProvider, useThemeTokens } from '@/theme';
 import {
   ConsoleLayoutBootstrap,
   ConsoleLayoutProvider,
@@ -31,6 +31,7 @@ import AppTopSideNav from '@/app/(core)/components/app-top-side-nav';
 import { Watermark, message } from 'antd';
 import Spin from '@/components/spin';
 import { portalBrandingDefaults, usePortalBranding } from '@/hooks/usePortalBranding';
+import { watermarkFontColor } from '@/utils/watermarkPaint';
 import { getProfessionalDashboardPermissionPath } from '@/app/monitor/dashboards/metadata';
 import { isProfessionalDashboardRoute } from '@/app/monitor/dashboards/shared/utils';
 import '@/styles/globals.css';
@@ -167,6 +168,7 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
     scopeKey,
   } = useUserInfoContext();
   const { portalName, watermarkEnabled, watermarkText } = usePortalBranding();
+  const themeTokens = useThemeTokens();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -448,7 +450,7 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
         zIndex={20}
         style={{ overflow: 'visible' }}
         font={{
-          color: 'rgba(93,103,121,0.06)',
+          color: watermarkFontColor(themeTokens),
           fontSize: 13,
         }}
       >

@@ -73,6 +73,29 @@ async def test_access_check_purpose_calls_admit_not_submit(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_probe_admits_a_check_and_does_not_start_collection(monkeypatch):
+    app = _Application()
+    monkeypatch.setattr(collect_api, "get_collection_application", lambda: app)
+
+    class _Request:
+        method = "GET"
+        path = "/api/collect/probe"
+        query_string = ""
+        headers = {"cmdbmodel_id": "mysql", "cmdbhosts": "10.0.0.8", "cmdbcheck_id": "6"}
+
+        async def receive_body(self):
+            return b""
+
+    result = await collect_api.probe(_Request())
+
+    assert result.status == 202
+    assert b'status="accepted"' in result.body
+    assert app.submitted == []
+    assert app.admitted[0].params["check_id"] == "6"
+    assert app.admitted[0].access_check is True
+
+
+@pytest.mark.asyncio
 async def test_nats_access_check_replies_without_rows(monkeypatch):
     seen = {}
 

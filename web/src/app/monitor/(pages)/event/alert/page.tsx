@@ -81,7 +81,7 @@ const alertStatusTone = (status: string): StatusTone => {
 };
 
 const Alert: React.FC = () => {
-  const { isLoading } = useApiClient();
+  const { isLoading, get } = useApiClient();
   const { getMonitorAlert, getMonitorObject } =
     useMonitorApi();
   const { getUserHabit, saveUserHabit } = useMonitorUserHabitApi();
@@ -154,6 +154,8 @@ const Alert: React.FC = () => {
   const [objectId, setObjectId] = useState<React.Key>('');
   const [defaultSelectObj, setDefaultSelectObj] = useState<React.Key>('');
   const [myAlert, setMyAlert] = useState(false);
+  const [noticeFailedOnly, setNoticeFailedOnly] = useState(false);
+  const noticeFailedRef = useRef(false);
   const instanceIdFilter = String(searchParams.get('instanceId') || '').trim();
 
   const columns: ColumnItem[] = [
@@ -193,7 +195,24 @@ const Alert: React.FC = () => {
     {
       title: t('monitor.asset'),
       dataIndex: 'monitor_instance_name',
-      key: 'monitor_instance_name'
+      key: 'monitor_instance_name',
+      render: (_, record) => (
+        <Button
+          type="link"
+          className="h-auto px-0"
+          onClick={() => {
+            const params = new URLSearchParams({
+              object_id: String(record.policy?.monitor_object || ''),
+              chain_instance: String(record.monitor_instance_id || ''),
+              chain_hop: 'notice',
+              alert_id: String(record.id || '')
+            });
+            router.push(`/monitor/view?${params.toString()}`);
+          }}
+        >
+          {record.monitor_instance_name || '--'}
+        </Button>
+      )
     },
     {
       title: t('monitor.events.assetType'),
@@ -210,7 +229,7 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('monitor.events.notify'),
+      title: t('monitor.events.noticeSetting'),
       dataIndex: 'notify',
       key: 'notify',
       render: (_, record) => (
@@ -222,6 +241,32 @@ const Alert: React.FC = () => {
           )}
         </>
       )
+    },
+    {
+      title: t('monitor.events.noticeResult'),
+      dataIndex: 'notice_result',
+      key: 'notice_result',
+      render: (_, record) => {
+        const result = record.notice_result as
+          | { state?: string; failed?: number; total?: number; failed_channels?: string[] }
+          | undefined;
+        if (!result?.state) return <>--</>;
+        const total = result.total ?? 0;
+        const failed = result.failed ?? 0;
+        if (result.state === 'partial_failed') {
+          const channels = result.failed_channels?.length ? ` · ${result.failed_channels.join('、')}` : '';
+          return <StatusToneBadge tone="warning" label={`${failed}/${total}${channels}`} />;
+        }
+        if (result.state === 'all_failed' || result.state === 'all_success') {
+          return (
+            <StatusToneBadge
+              tone={result.state === 'all_failed' ? 'fail' : 'success'}
+              label={`${t(`monitor.events.noticeState.${result.state}`)} ${result.state === 'all_failed' ? failed : total}/${total}`}
+            />
+          );
+        }
+        return <StatusToneBadge tone="neutral" label={t(`monitor.events.noticeState.${result.state}`)} />;
+      }
     },
     {
       title: t('monitor.events.handler'),
@@ -400,7 +445,8 @@ const Alert: React.FC = () => {
       page: pagination.current,
       pageSize: pagination.pageSize,
       instanceId: instanceIdFilter,
-      createdFromUrl: Boolean(createdFromUrl)
+      createdFromUrl: Boolean(createdFromUrl),
+      noticeFailed: noticeFailedRef.current
     })
   );
 
@@ -503,12 +549,21 @@ const Alert: React.FC = () => {
     getChartData('refresh');
   };
 
-  const openAlertDetail = (row: TableDataItem) => {
+  const openAlertDetail = async (row: TableDataItem) => {
+    let detail = row;
+    try {
+      const loaded = await get(`/monitor/api/monitor_alert/${String(row.id)}/`);
+      if (loaded && typeof loaded === 'object') {
+        detail = { ...row, ...loaded };
+      }
+    } catch {
+      detail = row;
+    }
     detailRef.current?.showModal({
       title: t('monitor.events.alertDetail'),
       type: 'add',
       form: {
-        ...row,
+        ...detail,
         alertTitle: showObjName(row)
       }
     });
@@ -689,6 +744,19 @@ const Alert: React.FC = () => {
                     onChange={(val) => onFilterChange(val, 'state')}
                     options={activeStateList}
                   ></Select>
+                </li>
+                <li className="mr-[8px] flex items-center">
+                  <Checkbox
+                    checked={noticeFailedOnly}
+                    onChange={(event) => {
+                      noticeFailedRef.current = event.target.checked;
+                      setNoticeFailedOnly(event.target.checked);
+                      getAssetInsts('refresh');
+                      getChartData('refresh');
+                    }}
+                  >
+                    {t('monitor.events.noticeFailedOnly')}
+                  </Checkbox>
                 </li>
                 {createdFromUrl ? (
                   <li className="flex items-center">

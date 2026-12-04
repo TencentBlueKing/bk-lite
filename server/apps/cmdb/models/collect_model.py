@@ -154,6 +154,8 @@ class CollectModels(MaintainerInfo, TimeInfo):
 
     exec_status = models.PositiveSmallIntegerField(default=CollectRunStatusType.NOT_START, choices=CollectRunStatusType.CHOICE, help_text="执行状态")
     exec_time = models.DateTimeField(blank=True, null=True, help_text="执行时间")
+    sync_status = models.CharField(max_length=16, blank=True, default="", help_text="最近一轮已上报结果的同步状态")
+    sync_round = models.CharField(max_length=128, blank=True, default="", help_text="同步状态对应的轮次身份")
 
     task_id = models.CharField(max_length=64, blank=True, null=True, help_text="任务执行id")
     execution_claim_token = models.CharField(

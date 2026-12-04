@@ -42,7 +42,7 @@ import {
   WEBCHAT_APPS_CHANGED_EVENT,
   writeDockCollapsed,
 } from '../../packages/webchat-core/src/platform';
-import { isSilentCustomEvent } from '../../packages/webchat-core/src/aguiHistoryText';
+import { assembleAguiHistoryParts, isSilentCustomEvent } from '../../packages/webchat-core/src/aguiHistoryText';
 import { normalizeWebChatConfig } from '../../packages/webchat-core/src/config';
 
 const platform = {
@@ -334,6 +334,58 @@ test('maps history messages to readable text, including object payloads', () => 
   assert.equal(messages[0].content, 'hello');
   assert.equal(messages[1].sender, 'bot');
   assert.equal(messages[1].content, 'report body');
+});
+
+test('history replay keeps the choice description in the interactive card', () => {
+  const history = assembleAguiHistoryParts([
+    { type: 'TEXT_MESSAGE_CONTENT', delta: '作业等待确认。' },
+    {
+      type: 'CUSTOM',
+      name: 'user_choice_request',
+      value: { choice_id: 'script-1', title: '请确认脚本', description: '可直接回复序号。', options: ['确认执行', '取消'] },
+    },
+  ]);
+  assert.ok(history);
+  assert.equal(history.text, '作业等待确认。');
+  assert.deepEqual(history.contentChunks, [{ type: 'text', content: '作业等待确认。' }]);
+  assert.equal(history.structured.userChoiceRequests?.[0].description, '可直接回复序号。');
+});
+
+test('history restores standalone script output and omits internal job records', () => {
+  const jobRecord = { type: 'CUSTOM', name: 'job_record', value: { task_id: 46, description: '内部记录' } };
+  const jobOutput = {
+    type: 'CUSTOM',
+    name: 'job_script_output',
+    value: { task_id: 46, status: '成功', targets: [{ name: 'node', stdout: '第一行\n第二行', stderr: '故障文本' }] },
+  };
+  const messages = mapPlatformMessages([
+    { id: 1, role: 'assistant', content: [jobRecord] },
+    { id: 2, role: 'assistant', content: [jobRecord, jobOutput] },
+  ]);
+  assert.deepEqual(messages.map(message => [message.id, message.content]), [['2', '']]);
+  const previousOutput = { ...jobOutput, value: { task_id: '46', status: '执行中' } };
+  const history = assembleAguiHistoryParts([jobRecord, previousOutput, jobOutput]);
+  assert.ok(history);
+  assert.deepEqual(history.contentChunks, []);
+  assert.deepEqual(history.structured.jobOutputs?.map(output => ({
+    taskId: output.task_id,
+    stdout: output.targets?.[0]?.stdout,
+    stderr: output.targets?.[0]?.stderr,
+  })), [{ taskId: 46, stdout: '第一行\n第二行', stderr: '故障文本' }]);
+});
+
+test('replaying an interrupted follow-up keeps its known steps and omits transient activity', () => {
+  const step = (phase: string, index: number) => ({
+    type: 'CUSTOM', name: 'planned_execution_step',
+    value: { phase, step_index: index, total_steps: 2, objective: 'Step ' + index },
+  });
+  const activity = { type: 'CUSTOM', name: 'planned_execution_activity', value: { step_index: 2, activity: 'reviewing', task_id: 18 } };
+  const history = assembleAguiHistoryParts([step('start', 1), step('end', 1), step('start', 2), activity]);
+  assert.ok(history);
+  assert.deepEqual(history.plannedSteps.map(step => step.status), ['done', 'running']);
+  assert.equal(history.text, '');
+  assert.deepEqual(history.structured, {});
+  assert.deepEqual(history.contentChunks, []);
 });
 
 test('history replay keeps uploaded file metadata on the user message', () => {

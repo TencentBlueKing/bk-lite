@@ -383,6 +383,7 @@ class TargetCollectionExecutor:
             marker_published = await publish_round_complete_marker(
                 request,
                 round_ts,
+                extra_labels={"round_key": lease.attempt_id},
                 snapshot_complete=is_complete_round(summary),
             )
             summary = replace(

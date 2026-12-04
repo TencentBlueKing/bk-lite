@@ -1,4 +1,4 @@
-import { replayChatContent } from '@bk-lite/chat-content/core';
+import { replayChatContent, type ChatContentState } from '@bk-lite/chat-content/core';
 /**
  * 历史消息内容处理器
  * 用于将历史会话中的 AG-UI 协议消息解析并渲染为 HTML
@@ -33,7 +33,7 @@ import {
 import { isToolResultErrorContent } from './toolResultStatus';
 import type { PlannedExecutionStepValue } from '@/app/opspilot/types/chat';
 import { isRecord, looksLikePlannedExecutionPayload, unwrapCustomValue } from './plannedExecutionPayload';
-import { renderJobOutputHtml, type JobOutputValue } from './jobOutput';
+import { jobOutputTitle } from '@bk-lite/chat-content/jobOutput';
 
 const escapeNewlinesInStrings = (raw: string) => {
   let result = '';
@@ -544,15 +544,6 @@ const buildFromEvents = (events: any[], finalize = true) => {
           if (customName === 'stream_keepalive' || customName === 'planned_step_hidden_text') {
             break;
           }
-          if (customName === 'job_script_output' && customValue) {
-            if (currentText) {
-              parts.push(currentText);
-              currentText = '';
-            }
-            parts.push(renderJobOutputHtml(customValue as JobOutputValue));
-            lastBlockType = 'text';
-            break;
-          }
           if (customName === 'browser_step_progress' && customValue) {
             upsertStep(customValue as BrowserStepProgressData);
           } else if (customName === 'browser_task_received' && customValue) {
@@ -681,10 +672,15 @@ const buildFromEvents = (events: any[], finalize = true) => {
       }))
       : undefined;
 
-  const sharedContent = replayChatContent(events.map(event => ({ ...event, value: unwrapCustomValue(event.value) })));
+  const sharedContent = replayChatContent(events.map(event => {
+    const value = unwrapCustomValue(event.value);
+    const name = event.name || (isRecord(value) ? value.name : undefined);
+    return { ...event, name, value };
+  }));
+  const isReceiptTitle = sharedContent.jobOutputs?.some(output => jobOutputTitle(output) === contentText.trim());
   return {
     ...sharedContent,
-    content: contentText,
+    content: isReceiptTitle ? '' : contentText,
     thinking,
     isThinking: finalize ? false : isThinking,
     browserStepProgress: lastStep,
@@ -758,6 +754,8 @@ const buildHistoryMessageExtras = (
   repairCommands?: RepairCommands[];
   reportFileDownloads?: ReportFileDownload[];
   plannedExecutionSteps?: PlannedExecutionStepView[];
+  jobOutputs?: ChatContentState['jobOutputs'];
+  jobFollowupFailures?: ChatContentState['jobFollowupFailures'];
   wikiCitations?: WikiCitation[];
   wikiMaterialWrites?: WikiMaterialWrite[];
   isStreamingTools?: boolean;

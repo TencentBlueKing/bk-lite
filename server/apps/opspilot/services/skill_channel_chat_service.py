@@ -1650,6 +1650,7 @@ def stream_skill_channel_chat(
             conversation.save(update_fields=["title", "updated_at"])
 
     params = build_skill_chat_params(skill, persist_text, user)
+    params["choice_reply_text"] = persist_text
     if parse_auto_command(persist_text)[0]:
         params["unattended"] = True
     page_loader = getattr(request, "opspilot_language_loader", None)

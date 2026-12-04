@@ -15,6 +15,7 @@ export interface AlertListQueryInput {
   instanceId: string;
   /** URL 带有效创建时间窗时，活动页签不再固定 status_in=new。 */
   createdFromUrl: boolean;
+  noticeFailed?: boolean;
 }
 
 /**
@@ -32,7 +33,8 @@ export const buildMonitorAlertListParams = ({
   page,
   pageSize,
   instanceId,
-  createdFromUrl
+  createdFromUrl,
+  noticeFailed
 }: AlertListQueryInput) => {
   const isActive = tab === 'activeAlarms';
   const openAllStatuses = isActive && createdFromUrl;
@@ -49,6 +51,7 @@ export const buildMonitorAlertListParams = ({
     created_at_after: isActive && !createdFromUrl ? '' : dayjs(recentTimeRange[0]).toISOString(),
     created_at_before: isActive && !createdFromUrl ? '' : dayjs(recentTimeRange[1]).toISOString(),
     ...(mine ? { my_alert: 1 } : {}),
-    ...(instanceId ? { monitor_instance_id: instanceId } : {})
+    ...(instanceId ? { monitor_instance_id: instanceId } : {}),
+    ...(noticeFailed ? { notice_state_in: 'partial_failed,all_failed' } : {})
   };
 };

@@ -49,6 +49,8 @@ const toChatMessages = (rows: any[]): CustomChatMessage[] =>
       browserStepsHistory: processed.browserStepsHistory ?? null,
       agentStepProgress: processed.agentStepProgress,
       plannedExecutionSteps: processed.plannedExecutionSteps,
+      jobOutputs: processed.jobOutputs,
+      jobFollowupFailures: processed.jobFollowupFailures,
       wikiCitations: processed.wikiCitations,
       toolCalls: processed.toolCalls,
       isStreamingTools: false,

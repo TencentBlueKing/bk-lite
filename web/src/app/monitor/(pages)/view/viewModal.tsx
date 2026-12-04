@@ -16,6 +16,7 @@ import { useTranslation } from '@/utils/i18n';
 import MonitorView from './monitorView';
 import MonitorAlarm from './monitorAlarm';
 import MonitorPolicy from './monitorPolicy';
+import ChainTroubleshoot from './chainTroubleshoot';
 import { OBJECT_DEFAULT_ICON } from '@/app/monitor/constants';
 import { INIT_VIEW_MODAL_FORM } from '@/app/monitor/constants/view';
 import { resolveDashboardUrl } from '@/app/monitor/dashboards/registry';
@@ -48,6 +49,7 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
     const [viewConfig, setViewConfig] =
       useState<ChartProps>(INIT_VIEW_MODAL_FORM);
     const [currentTab, setCurrentTab] = useState<string>('monitorView');
+    const [chainFocus, setChainFocus] = useState('');
     const formIds = readViewModalStableIds(viewConfig as Record<string, unknown>);
     const [lookupIds, setLookupIds] = useState({ instUuid: '', nodeId: '' });
     const instUuid = formIds.instUuid || lookupIds.instUuid;
@@ -141,10 +143,17 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
 
     useImperativeHandle(ref, () => ({
       showModal: ({ title, form }) => {
+        const nextForm = form as ChartProps & {
+          chainHop?: string;
+          chainPolicyId?: string;
+          chainAlertId?: string;
+        };
         setGroupVisible(true);
         setTitle(title);
-        setViewConfig(form as ChartProps);
+        setViewConfig(nextForm);
         setLookupIds({ instUuid: '', nodeId: '' });
+        setChainFocus(String(nextForm.chainHop || ''));
+        setCurrentTab(nextForm.chainHop ? 'chainTroubleshoot' : 'monitorView');
       },
     }));
 
@@ -155,6 +164,7 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
     const handleCancel = () => {
       setGroupVisible(false);
       setCurrentTab('monitorView');
+      setChainFocus('');
       setViewConfig(INIT_VIEW_MODAL_FORM);
       setLookupIds({ instUuid: '', nodeId: '' });
     };
@@ -255,6 +265,15 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
                   objects={objects}
                 />
               </div>
+            ) : null}
+            {currentTab === 'chainTroubleshoot' ? (
+              <ChainTroubleshoot
+                monitorObject={monitorObject}
+                instanceId={String(viewConfig.instance_id || '')}
+                focusHop={chainFocus}
+                policyId={String((viewConfig as { chainPolicyId?: string }).chainPolicyId || '')}
+                alertId={String((viewConfig as { chainAlertId?: string }).chainAlertId || '')}
+              />
             ) : null}
             {publicTabs.map((item) => (
               <div

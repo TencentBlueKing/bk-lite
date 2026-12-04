@@ -60,6 +60,11 @@ export const getVectorFileDefaultForm = (formData: TableDataItem) => {
   const sourceKey =
     Object.keys(sources).find((key) => key.startsWith('file_')) || '';
   const sourceData = sources[sourceKey] || content;
+  // 同级 multiline.mode 有值时用它。旧模板把点号键写进已打开的 encoding 表，
+  // 只有这种错误形状才回读 encoding.multiline，重新保存才会按新模板重写。
+  const multilineSource = sourceData.multiline?.mode
+    ? sourceData.multiline
+    : sourceData.encoding?.multiline;
 
   return {
     include: sourceData.include || [],
@@ -72,11 +77,11 @@ export const getVectorFileDefaultForm = (formData: TableDataItem) => {
       'utf-8',
     parser_type: sourceData.parser_type || '',
     multiline: {
-      enabled: !!sourceData.multiline?.mode,
-      mode: sourceData.multiline?.mode || 'continue_through',
-      start_pattern: sourceData.multiline?.start_pattern || '',
-      timeout_ms: sourceData.multiline?.timeout_ms || 1000,
-      condition_pattern: sourceData.multiline?.condition_pattern || ''
+      enabled: !!multilineSource?.mode,
+      mode: multilineSource?.mode || 'continue_through',
+      start_pattern: multilineSource?.start_pattern || '',
+      timeout_ms: multilineSource?.timeout_ms || 1000,
+      condition_pattern: multilineSource?.condition_pattern || ''
     }
   };
 };

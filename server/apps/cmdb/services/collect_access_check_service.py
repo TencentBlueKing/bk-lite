@@ -12,11 +12,12 @@ from apps.cmdb.models import EXECUTE
 from apps.cmdb.models.change_record import COLLECT_AUTOMATION_CHANGE
 from apps.cmdb.models.collect_access_check import CollectAccessCheck, CollectAccessCheckRow
 from apps.cmdb.models.collect_model import CollectModels
+from apps.cmdb.models.immediate_collection_run import ImmediateCollectionRun
 from apps.cmdb.node_configs.config_factory import NodeParamsFactory
-from apps.cmdb.services.stargazer_collect_trigger import AccessCheckRemoteError, StargazerCollectTriggerClient
 from apps.cmdb.utils.change_record import create_change_record
 from apps.core.logger import cmdb_logger as logger
 from apps.core.utils.web_utils import WebUtils
+from apps.rpc.node_mgmt import NodeMgmt
 
 ACCESS_CHECK_MODEL_IDS = frozenset(
     {
@@ -68,6 +69,12 @@ _ADMISSION_HTTP = {
     "stargazer_unavailable": 503,
 }
 _ROW_FIELDS = ("target", "credential_id", "credential_name", "conclusion", "detail_code", "attempted")
+
+
+def _node_id(task) -> str:
+    access_point = getattr(task, "access_point", None) or []
+    item = access_point[0] if access_point and isinstance(access_point[0], dict) else {}
+    return str(item.get("id") or "")
 
 
 def _expand_host_token(token: str) -> list[str]:
@@ -155,7 +162,13 @@ class CollectAccessCheckService:
             if current is not None:
                 cls._expire_if_stale(current, locked)
                 current.refresh_from_db()
-            if locked.exec_status in _ACTIVE_COLLECT:
+            if (
+                locked.exec_status in _ACTIVE_COLLECT
+                or ImmediateCollectionRun.objects.filter(
+                    collect_task=locked,
+                    finished_at__isnull=True,
+                ).exists()
+            ):
                 return WebUtils.response_error(
                     {"error_code": "collect_running"},
                     error_message="任务正在采集",
@@ -176,23 +189,47 @@ class CollectAccessCheckService:
                     {"data": cls.serialize(check), "result": True, "message": ""},
                     status=202,
                 )
+        config_id = f"cmdb_{task.id}_test"
         try:
-            StargazerCollectTriggerClient().admit_access_check(task, check.id)
-        except AccessCheckRemoteError as exc:
-            cls.fail(check, exc.error_code)
+            result = NodeMgmt().run_telegraf_child_configs_once(
+                request_id=f"access-check-{check.id}",
+                config_ids=[config_id],
+                expected_node_id=_node_id(task),
+                organization_ids=list(task.team or []),
+            )
+        except Exception as exc:  # noqa: BLE001 - 节点 RPC 是外部边界
+            cls.fail(check, "stargazer_unavailable")
             logger.error(
                 "event=access_check_failed check_id=%s failed_stage=admit error_type=%s",
                 check.id,
                 type(exc).__name__,
             )
             return WebUtils.response_error(
-                {"error_code": exc.error_code},
+                {"error_code": "stargazer_unavailable"},
                 error_message="连通性测试未能开始",
-                status_code=_ADMISSION_HTTP.get(exc.error_code, 503),
+                status_code=503,
             )
-        return JsonResponse(
-            {"data": cls.serialize(CollectAccessCheck.objects.get(pk=check.pk)), "result": True, "message": ""},
-            status=202,
+        channel = {}
+        if isinstance(result, dict):
+            channels = result.get("channels")
+            if isinstance(channels, dict):
+                channel = channels.get(config_id) or {}
+        if str(channel.get("status") or "") in {"accepted", "duplicate_active"}:
+            return JsonResponse(
+                {"data": cls.serialize(CollectAccessCheck.objects.get(pk=check.pk)), "result": True, "message": ""},
+                status=202,
+            )
+        error_code = "node_busy" if channel.get("error_type") == "NodeBusy" else "stargazer_unavailable"
+        cls.fail(check, error_code)
+        logger.error(
+            "event=access_check_failed check_id=%s failed_stage=admit error_type=%s",
+            check.id,
+            error_code,
+        )
+        return WebUtils.response_error(
+            {"error_code": error_code},
+            error_message="连通性测试未能开始",
+            status_code=_ADMISSION_HTTP.get(error_code, 503),
         )
 
     @classmethod

@@ -28,9 +28,43 @@ var bulkResultRetryDelay = 2 * time.Second
 
 var (
 	bulkReportMu       sync.Mutex
-	bulkResultReporter func(outcome, stage string, exitCode int)
+	bulkResultReporter func(outcome, stage, step, errorType string, exitCode int)
 	bulkStderrRedactor func(string) string
 )
+
+var bulkDetailSteps = map[string]struct{}{
+	"fetch_session":         {},
+	"clock_check":           {},
+	"prepare_directories":   {},
+	"prepare_dirs":          {},
+	"download_package":      {},
+	"download":              {},
+	"stop_service":          {},
+	"extract_package":       {},
+	"extract":               {},
+	"configure_runtime":     {},
+	"write_config":          {},
+	"run_package_installer": {},
+	"install":               {},
+	"install_complete":      {},
+	"complete":              {},
+}
+
+var bulkDetailErrors = map[string]struct{}{
+	"object_missing":           {},
+	"bucket_missing":           {},
+	"auth":                     {},
+	"connection":               {},
+	"timeout":                  {},
+	"certificate":              {},
+	"file_busy":                {},
+	"permission":               {},
+	"disk":                     {},
+	"package_invalid":          {},
+	"manual_recovery_required": {},
+	"arch_mismatch":            {},
+	"clock_skew":               {},
+}
 
 type bulkHostFacts struct {
 	NodeIP     string
@@ -168,7 +202,38 @@ func bulkFailureStage(step string) string {
 	}
 }
 
-func postBulkResult(client *http.Client, endpoint, batchToken, nodeID, outcome, stage string, exitCode int) {
+func allowedBulkDetail(value string, allowed map[string]struct{}) string {
+	if _, ok := allowed[value]; ok {
+		return value
+	}
+	return ""
+}
+
+func writeBulkDiag(step, errorType string) {
+	path := strings.TrimSpace(os.Getenv("BKLITE_BULK_DIAG"))
+	if path == "" || strings.ContainsAny(path, "\r\n") || len(path) > 255 {
+		return
+	}
+	step = allowedBulkDetail(step, bulkDetailSteps)
+	errorType = allowedBulkDetail(errorType, bulkDetailErrors)
+	if step == "" && errorType == "" {
+		return
+	}
+	var body strings.Builder
+	if step != "" {
+		body.WriteString("step=")
+		body.WriteString(step)
+		body.WriteByte('\n')
+	}
+	if errorType != "" {
+		body.WriteString("error_type=")
+		body.WriteString(errorType)
+		body.WriteByte('\n')
+	}
+	_ = os.WriteFile(path, []byte(body.String()), 0o600)
+}
+
+func postBulkResult(client *http.Client, endpoint, batchToken, nodeID, outcome, stage, step, errorType string, exitCode int) {
 	form := url.Values{}
 	form.Set("token", batchToken)
 	form.Set("node_id", nodeID)
@@ -178,6 +243,12 @@ func postBulkResult(client *http.Client, endpoint, batchToken, nodeID, outcome, 
 	}
 	if outcome != "success" {
 		form.Set("exit_code", strconv.Itoa(exitCode))
+		if step != "" {
+			form.Set("step", step)
+		}
+		if errorType != "" {
+			form.Set("error_type", errorType)
+		}
 	}
 	for attempt := 1; attempt <= bulkResultAttempts; attempt++ {
 		if err := postBulkForm(client, endpoint, form); err == nil {
@@ -202,13 +273,13 @@ func postBulkForm(client *http.Client, endpoint string, form url.Values) error {
 	return nil
 }
 
-func setBulkResultReporter(reporter func(outcome, stage string, exitCode int)) {
+func setBulkResultReporter(reporter func(outcome, stage, step, errorType string, exitCode int)) {
 	bulkReportMu.Lock()
 	bulkResultReporter = reporter
 	bulkReportMu.Unlock()
 }
 
-func emitBulkResult(outcome, stage string, exitCode int) bool {
+func emitBulkResult(outcome, stage, step, errorType string, exitCode int) bool {
 	bulkReportMu.Lock()
 	reporter := bulkResultReporter
 	bulkResultReporter = nil
@@ -216,12 +287,18 @@ func emitBulkResult(outcome, stage string, exitCode int) bool {
 	if reporter == nil {
 		return false
 	}
-	reporter(outcome, stage, exitCode)
+	reporter(outcome, stage, step, errorType, exitCode)
 	return true
 }
 
-func emitBulkFailure(step string, exitCode int) {
-	emitBulkResult("failed", bulkFailureStage(step), exitCode)
+func emitBulkFailure(step string, exitCode int, errorType string) {
+	emitBulkResult(
+		"failed",
+		bulkFailureStage(step),
+		allowedBulkDetail(step, bulkDetailSteps),
+		allowedBulkDetail(errorType, bulkDetailErrors),
+		exitCode,
+	)
 }
 
 func watchBulkInterrupt() {
@@ -229,7 +306,7 @@ func watchBulkInterrupt() {
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-signals
-		if emitBulkResult("failed", "interrupted", 130) {
+		if emitBulkResult("failed", "interrupted", "", "", 130) {
 			os.Exit(130)
 		}
 	}()
@@ -436,11 +513,11 @@ func runBulkInstall() {
 	}
 	resultClient := newBulkResultHTTPClient(*skipTLS, *requireHTTPS)
 	batchToken := strings.TrimSpace(*bulkToken)
-	setBulkResultReporter(func(outcome, stage string, exitCode int) {
-		postBulkResult(resultClient, resultURL, batchToken, nodeID, outcome, stage, exitCode)
+	setBulkResultReporter(func(outcome, stage, step, errorType string, exitCode int) {
+		postBulkResult(resultClient, resultURL, batchToken, nodeID, outcome, stage, step, errorType, exitCode)
 	})
 	watchBulkInterrupt()
 
 	run(secretCapturingClient(client, secrets))
-	emitBulkResult("success", "", 0)
+	emitBulkResult("success", "", "", "", 0)
 }

@@ -13,6 +13,8 @@ import {
   syncFilterValuesWithDefinitions,
 } from '@/app/ops-analysis/utils/unifiedFilterState';
 import { applyChartDisplay } from '@/app/ops-analysis/utils/chartDisplay';
+import { persistLineBarOverlay } from '@/app/ops-analysis/utils/lineBarFieldMapping';
+import { LINE_BAR_OVERLAY_KEYS } from '@/app/ops-analysis/utils/lineBarOverlay';
 import { isFiniteNumber } from '@/app/ops-analysis/utils/thresholdUtils';
 
 export { syncFilterValuesWithDefinitions };
@@ -352,6 +354,10 @@ export const buildValueConfig = (
     if (values.scalarCalc) valueConfig.scalarCalc = values.scalarCalc;
   }
   copySavedChartFields(valueConfig, values);
+  if (values.chartType === 'line' || values.chartType === 'bar') {
+    for (const key of LINE_BAR_OVERLAY_KEYS) delete valueConfig[key];
+    Object.assign(valueConfig, persistLineBarOverlay(values));
+  }
   applyChartDisplay(valueConfig, values);
   return valueConfig;
 };

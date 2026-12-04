@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Drawer, Modal, Space, Tabs, message } from 'antd';
+import { Button, Drawer, Modal, Pagination, Space, Tag, Tabs, Tooltip, message } from 'antd';
 import type { TableProps } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import CustomTable from '@/components/custom-table';
@@ -21,12 +21,14 @@ import type { ModalRef } from '@/app/node-manager/types';
 import type {
   InstallPageBulkAttempt,
   InstallPageBulkBatch,
+  InstallerStepCode,
   InstallPageManualHost,
   InstallPageManualRecord,
   InstallPageRemoteNode,
   InstallPageRemoteTask,
   RetryInstallParams
 } from '@/app/node-manager/types/controller';
+import { getInstallerStepLabel } from '@/app/node-manager/utils/installerProgress';
 import AdjustBatchModal, { type AdjustPackageOption } from './adjustBatchModal';
 
 type InstallTab = 'remote' | 'manual' | 'bulk';
@@ -114,9 +116,36 @@ const osLabel = (os: string, linux: string, windows: string) =>
     .map((item) => (item === 'linux' ? linux : item === 'windows' ? windows : item))
     .join(',');
 
-const stepSummary = (result: unknown) => {
+const clippedCell = (value?: string) => {
+  const text = value?.trim() || '';
+  if (!text) {
+    return <span className="text-[var(--color-text-3)]">--</span>;
+  }
+  return (
+    <Tooltip title={text} styles={{ root: { maxWidth: 360 } }}>
+      <span className="block truncate">{text}</span>
+    </Tooltip>
+  );
+};
+
+interface InstallStepItem {
+  action: string;
+  status: string;
+  message: string;
+}
+
+const STEP_TAG_COLOR: Record<string, string> = {
+  success: 'success',
+  error: 'error',
+  timeout: 'warning',
+  running: 'processing',
+  waiting: 'default',
+  cancelled: 'default'
+};
+
+const readInstallSteps = (result: unknown) => {
   if (!result || typeof result !== 'object') {
-    return '';
+    return { steps: [] as InstallStepItem[], failure: '' };
   }
   const value = result as {
     failure?: { message?: string };
@@ -124,11 +153,70 @@ const stepSummary = (result: unknown) => {
   };
   const steps = Array.isArray(value.steps)
     ? value.steps
-      .map((step) => [step.action, step.status, step.message].filter(Boolean).join(' '))
-      .filter(Boolean)
+      .map((step) => ({
+        action: step.action || '',
+        status: step.status || '',
+        message: step.message || ''
+      }))
+      .filter((step) => step.action || step.status || step.message)
     : [];
-  const failure = value.failure?.message || '';
-  return [...steps, failure].filter(Boolean).join('；');
+  return { steps, failure: value.failure?.message || '' };
+};
+
+const InstallStepList = ({ result }: { result: unknown }) => {
+  const { t } = useTranslation();
+  const { steps, failure } = readInstallSteps(result);
+  const statusLabel = (status: string) => {
+    const labels: Record<string, string> = {
+      success: t('node-manager.cloudregion.installPage.statusSuccess'),
+      error: t('node-manager.cloudregion.installPage.statusError'),
+      timeout: t('node-manager.cloudregion.installPage.statusTimeout'),
+      cancelled: t('node-manager.cloudregion.installPage.statusCancelled'),
+      waiting: t('node-manager.cloudregion.installPage.statusWaiting'),
+      running: t('node-manager.cloudregion.installPage.statusRunning')
+    };
+    return labels[status] || status || '--';
+  };
+
+  if (!steps.length && !failure) {
+    return <span className="text-[12px] text-[var(--color-text-3)]">--</span>;
+  }
+
+  return (
+    <div className="flex flex-col">
+      {steps.map((step, index) => (
+        <div
+          key={`${step.action}-${index}`}
+          className="flex items-start gap-3 border-b border-[var(--color-border-1)] py-2 last:border-b-0"
+        >
+          <Tag
+            className="m-0 mt-0.5 shrink-0"
+            bordered={false}
+            color={STEP_TAG_COLOR[step.status] || 'default'}
+          >
+            {statusLabel(step.status)}
+          </Tag>
+          <div className="min-w-0 flex-1">
+            <div className="text-[13px] font-medium leading-5 text-[var(--color-text-1)]">
+              {getInstallerStepLabel(t, step.action as InstallerStepCode, step.action || '--')}
+            </div>
+            {step.message ? (
+              <div className="mt-0.5 break-words text-[12px] leading-5 text-[var(--color-text-3)]">
+                {step.message}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ))}
+      {failure ? (
+        <div className="break-words pt-2 text-[12px] leading-5 text-[var(--color-error)]">
+          {t('node-manager.cloudregion.node.failureReason')}
+          {': '}
+          {failure}
+        </div>
+      ) : null}
+    </div>
+  );
 };
 
 const LIST_SCROLL = { x: 'max-content' as const, y: 'calc(100vh - 520px)' };
@@ -178,6 +266,7 @@ const InstallPage = () => {
   const [detailTotal, setDetailTotal] = useState(0);
   const [detailLoading, setDetailLoading] = useState(false);
   const [remoteNodes, setRemoteNodes] = useState<InstallPageRemoteNode[]>([]);
+  const [stepNodeId, setStepNodeId] = useState<number | null>(null);
   const [manualHosts, setManualHosts] = useState<InstallPageManualHost[]>([]);
   const [bulkAttempts, setBulkAttempts] = useState<InstallPageBulkAttempt[]>([]);
   const [adjustBatch, setAdjustBatch] = useState<InstallPageBulkBatch | null>(null);
@@ -414,9 +503,20 @@ const InstallPage = () => {
         if (cancelled) {
           return;
         }
-        setDetailTotal(data?.count || 0);
+        const total = data?.count || 0;
+        setDetailTotal(total);
         if (detail.kind === 'remote') {
-          setRemoteNodes((data?.items || []) as InstallPageRemoteNode[]);
+          const items = (data?.items || []) as InstallPageRemoteNode[];
+          setRemoteNodes(items);
+          setStepNodeId((current) => {
+            if (current != null && items.some((node) => node.task_node_id === current)) {
+              return current;
+            }
+            if (total <= 1 && items.length === 1) {
+              return items[0].task_node_id;
+            }
+            return null;
+          });
           return;
         }
         if (detail.kind === 'manual') {
@@ -438,6 +538,10 @@ const InstallPage = () => {
 
   const openDetail = (next: { kind: InstallTab; id: number; taskType?: string }) => {
     setDetailPage(1);
+    setStepNodeId(null);
+    setRemoteNodes([]);
+    setDetailTotal(0);
+    setDetailLoading(true);
     setDetail(next);
   };
 
@@ -447,6 +551,7 @@ const InstallPage = () => {
   };
 
   const changeDetailPage = (nextPage: number, nextSize: number) => {
+    setStepNodeId(null);
     setDetailPage(nextSize === detailPageSize ? nextPage : 1);
     setDetailPageSize(nextSize);
   };
@@ -601,6 +706,12 @@ const InstallPage = () => {
         width: 160
       },
       {
+        title: t('node-manager.cloudregion.installPage.nodeCount'),
+        key: 'node_count',
+        width: 72,
+        render: (_value, row) => row.success_count + row.failure_count + row.running_count
+      },
+      {
         title: t('node-manager.cloudregion.installPage.result'),
         key: 'result',
         width: 240,
@@ -659,10 +770,10 @@ const InstallPage = () => {
         width: 140
       },
       {
-        title: t('node-manager.cloudregion.installPage.hostCount'),
+        title: t('node-manager.cloudregion.installPage.nodeCount'),
         dataIndex: 'host_count',
         key: 'host_count',
-        width: 64
+        width: 72
       },
       {
         title: t('node-manager.cloudregion.installPage.result'),
@@ -770,68 +881,96 @@ const InstallPage = () => {
     }
   ];
 
+  const renderNodeRetry = (row: InstallPageRemoteNode) => {
+    if (!canEdit || !detail || detail.kind !== 'remote' || detail.taskType !== 'install') {
+      return null;
+    }
+    if (!RETRYABLE_STATUSES.has(row.status)) {
+      return null;
+    }
+    const taskId = detail.id;
+    return (
+      <PermissionWrapper requiredPermissions={['Edit']}>
+        <Button
+          type="link"
+          onClick={() =>
+            retryRef.current?.showModal({
+              type: 'retry',
+              task_id: taskId,
+              task_node_id: row.task_node_id,
+              ip: row.ip,
+              node_name: row.node_name,
+              os: row.os,
+              username: row.username,
+              port: row.port,
+              winrm_scheme: row.winrm_scheme,
+              winrm_transport: row.winrm_transport,
+              winrm_cert_validation: row.winrm_cert_validation
+            })
+          }
+        >
+          {t('node-manager.cloudregion.installPage.retry')}
+        </Button>
+      </PermissionWrapper>
+    );
+  };
+
+  const stepNode =
+    stepNodeId == null ? null : remoteNodes.find((node) => node.task_node_id === stepNodeId) ?? null;
+
   const remoteNodeColumns: TableProps<InstallPageRemoteNode>['columns'] = [
-    { title: 'IP', dataIndex: 'ip', key: 'ip' },
+    { title: 'IP', dataIndex: 'ip', key: 'ip', width: 112 },
     {
       title: t('node-manager.cloudregion.installPage.nodeName'),
       dataIndex: 'node_name',
-      key: 'node_name'
+      key: 'node_name',
+      width: 140
     },
     {
       title: t('node-manager.cloudregion.Configuration.system'),
       dataIndex: 'os',
       key: 'os',
+      width: 84,
       render: (value: string) => osLabel(value || '', linuxLabel, windowsLabel)
     },
     {
       title: t('node-manager.cloudregion.installPage.username'),
       dataIndex: 'username',
-      key: 'username'
+      key: 'username',
+      width: 88
     },
     {
       title: t('node-manager.cloudregion.installPage.port'),
       dataIndex: 'port',
-      key: 'port'
+      key: 'port',
+      width: 64
     },
     {
       title: t('node-manager.cloudregion.node.status'),
       dataIndex: 'status',
       key: 'status',
+      width: 64,
       render: (value: string) => statusText(value)
-    },
-    {
-      title: t('node-manager.cloudregion.installPage.steps'),
-      key: 'steps',
-      render: (_value, row) => stepSummary(row.result)
     },
     {
       title: t('node-manager.cloudregion.installPage.actions'),
       key: 'actions',
-      render: (_value, row) =>
-        canEdit && detail?.taskType === 'install' && RETRYABLE_STATUSES.has(row.status) ? (
-          <PermissionWrapper requiredPermissions={['Edit']}>
+      width: 132,
+      render: (_value, row) => {
+        const stepsOpen = stepNodeId === row.task_node_id;
+        return (
+          <Space size={0}>
             <Button
               type="link"
-              onClick={() =>
-                retryRef.current?.showModal({
-                  type: 'retry',
-                  task_id: detail.id,
-                  task_node_id: row.task_node_id,
-                  ip: row.ip,
-                  node_name: row.node_name,
-                  os: row.os,
-                  username: row.username,
-                  port: row.port,
-                  winrm_scheme: row.winrm_scheme,
-                  winrm_transport: row.winrm_transport,
-                  winrm_cert_validation: row.winrm_cert_validation
-                })
-              }
+              aria-expanded={stepsOpen}
+              onClick={() => setStepNodeId(stepsOpen ? null : row.task_node_id)}
             >
-              {t('node-manager.cloudregion.installPage.retry')}
+              {stepsOpen ? t('common.collapse') : t('node-manager.cloudregion.installPage.stepDetail')}
             </Button>
-          </PermissionWrapper>
-        ) : null
+            {renderNodeRetry(row)}
+          </Space>
+        );
+      }
     }
   ];
 
@@ -851,27 +990,33 @@ const InstallPage = () => {
   ];
 
   const bulkAttemptColumns: TableProps<InstallPageBulkAttempt>['columns'] = [
-    { title: 'IP', dataIndex: 'ip', key: 'ip' },
+    { title: 'IP', dataIndex: 'ip', key: 'ip', width: 120 },
     {
       title: t('node-manager.cloudregion.installPage.nodeName'),
       dataIndex: 'node_name',
-      key: 'node_name'
+      key: 'node_name',
+      width: 220,
+      render: (value: string) => clippedCell(value)
     },
     {
       title: t('node-manager.cloudregion.installPage.architecture'),
       dataIndex: 'cpu_architecture',
-      key: 'cpu_architecture'
+      key: 'cpu_architecture',
+      width: 88
     },
     {
       title: t('node-manager.cloudregion.node.status'),
       dataIndex: 'status',
       key: 'status',
+      width: 72,
       render: (value: string) => statusText(value)
     },
     {
-      title: t('node-manager.cloudregion.installPage.steps'),
+      title: t('node-manager.cloudregion.installPage.resultNote'),
       dataIndex: 'message',
-      key: 'message'
+      key: 'message',
+      width: 300,
+      render: (value: string) => clippedCell(value)
     }
   ];
 
@@ -957,7 +1102,10 @@ const InstallPage = () => {
         open={detail != null}
         width={880}
         title={t('node-manager.cloudregion.installPage.detail')}
-        onClose={() => setDetail(null)}
+        onClose={() => {
+          setStepNodeId(null);
+          setDetail(null);
+        }}
       >
         {detail?.kind === 'manual' ? (
           <CustomTable
@@ -981,16 +1129,47 @@ const InstallPage = () => {
             scroll={DETAIL_SCROLL}
           />
         ) : null}
-        {detail == null || detail.kind === 'remote' ? (
-          <CustomTable
-            rowKey="task_node_id"
-            size="small"
-            loading={detailLoading}
-            columns={remoteNodeColumns}
-            dataSource={remoteNodes}
-            pagination={detailPagination}
-            scroll={DETAIL_SCROLL}
-          />
+        {detail?.kind === 'remote' ? (
+          <div className="flex flex-col gap-4">
+            <CustomTable
+              rowKey="task_node_id"
+              size="small"
+              loading={detailLoading}
+              columns={remoteNodeColumns}
+              dataSource={remoteNodes}
+              rowClassName={(row) =>
+                row.task_node_id === stepNode?.task_node_id ? 'bg-[var(--color-fill-2)]' : ''
+              }
+            />
+            {stepNode ? (
+              <div>
+                <div className="mb-1 text-[13px] leading-5">
+                  <span className="text-[var(--color-text-3)]">
+                    {t('node-manager.cloudregion.installPage.steps')}
+                  </span>
+                  <span className="ml-2 font-medium text-[var(--color-text-1)]">
+                    {stepNode.ip}
+                    {stepNode.node_name ? ` ${stepNode.node_name}` : ''}
+                  </span>
+                </div>
+                <InstallStepList result={stepNode.result} />
+              </div>
+            ) : null}
+            {detailTotal > 0 && !detailLoading ? (
+              <div className="flex justify-end">
+                <Pagination
+                  size="small"
+                  current={detailPagination.current}
+                  pageSize={detailPagination.pageSize}
+                  total={detailPagination.total}
+                  showSizeChanger
+                  pageSizeOptions={PAGE_SIZE_OPTIONS}
+                  onChange={detailPagination.onChange}
+                  showTotal={(count) => `${t('common.total')} ${count} ${t('common.items')}`}
+                />
+              </div>
+            ) : null}
+          </div>
         ) : null}
       </Drawer>
       <RetryInstallModal

@@ -32,6 +32,22 @@ def test_health_check_默认5秒超时():
     assert kwargs["_timeout"] == 5
 
 
+def test_read_probe_log_reads_raw_response_with_fifteen_second_timeout():
+    ex = Executor("node-1")
+    assert ex.read_probe_log_client.namespace == "local.read_probe_log"
+    with patch.object(ex.read_probe_log_client, "run", return_value={"success": False, "code": "no_file"}) as run:
+        out = ex.read_probe_log("Telegraf", ["abc123"], 15)
+    assert out == {"success": False, "code": "no_file"}
+    assert run.call_args.args[0] == "node-1"
+    assert run.call_args.args[1] == {
+        "collector": "Telegraf",
+        "configuration_ids": ["abc123"],
+        "minutes": 15,
+    }
+    assert run.call_args.kwargs["_timeout"] == 15
+    assert run.call_args.kwargs["_raw"] is True
+
+
 def test_execute_local_带shell():
     ex = Executor("inst-1")
     with patch.object(ex.local_client, "run", return_value={"stdout": "x"}) as run:

@@ -121,6 +121,7 @@ class Submission:
     fence: int = 0
     reason: str = ""
     summary: Mapping[str, Any] = field(default_factory=dict)
+    round_key: str = ""
 
 
 @dataclass(frozen=True)
@@ -311,6 +312,7 @@ class CollectionRuntime:
                 task_id=request.task_id,
                 status=SubmissionStatus.DUPLICATE_ACTIVE,
                 fence=fence,
+                round_key=lease.attempt_id if lease else "",
             )
         if lease is None:
             raise RuntimeError("state store acquired a run without a lease")
@@ -340,6 +342,7 @@ class CollectionRuntime:
             task_id=request.task_id,
             status=SubmissionStatus.ACCEPTED,
             fence=lease.fence,
+            round_key=lease.attempt_id,
         )
 
     async def _try_admit(self, target_count: int) -> tuple[bool, str]:

@@ -102,6 +102,7 @@ import {
 } from './widgetConfig/utils/columnProbing';
 import { buildRoleFieldOptions } from './widgetConfig/utils/chartFieldOptions';
 import { ChartRoleFieldsSection, buildChartRoleFields } from './widgetConfig/sections/chartRoleFieldsSection';
+import { LineBarOverlayFields, numericSettingsLabelKey } from './widgetConfig/sections/lineBarOverlayFields';
 import { ComposedLineBarFields, ComposedSourceSwitch } from './widgetConfig/sections/composedLineBarFields';
 import { composedSlotRows } from '@/app/ops-analysis/composedLineBar/seriesKeys';
 import { PieScalarFieldsSection } from './widgetConfig/sections/pieScalarFieldsSection';
@@ -255,6 +256,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
   const canvasRawDataRegistry = useWidgetCsvExportRegistry();
   const guardClose = useUnsavedConfirm();
   const [form] = Form.useForm();
+  const overlayRightAxisOn = Form.useWatch('overlayRightAxis', form) === true;
   // 筛选联动、表格列、参数输入配置等不在 Form 里，isFieldsTouched 看不见。
   const unappliedConfigRef = useRef(false);
   const noteUnappliedConfigChange = useCallback(() => {
@@ -2144,6 +2146,18 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
               />
             )}
 
+            {(chartType === 'line' || chartType === 'bar') && (
+              <LineBarOverlayFields
+                t={t}
+                chartType={chartType}
+                selectedDataSource={selectedDataSource}
+                options={lineBarValueOptions}
+                fieldOptions={roleFieldOptions}
+                loadingFields={loadingRoleFields}
+                resetToken={open ? configReloadKey : 'closed'}
+              />
+            )}
+
             {chartType === 'pie' && (
               <PieScalarFieldsSection
                 t={t}
@@ -2155,7 +2169,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
             {showValueFormat && (
               <section className="mb-6 space-y-4">
                 <ConfigSectionTitle>
-                  {t('dashboard.numericSettings')}
+                  {t(numericSettingsLabelKey(chartType, overlayRightAxisOn))}
                 </ConfigSectionTitle>
                 <ValueFormatConfigSection t={t} />
                 {chartType === 'multiValue' && (

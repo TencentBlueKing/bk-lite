@@ -16,6 +16,28 @@ export interface PlannedExecutionStepEvent {
 
 export type PlannedStepStatus = 'running' | 'done' | 'failed' | 'skipped';
 
+export interface PlannedExecutionActivity {
+  activity: 'drafting' | 'reviewing' | 'revising';
+  stepIndex: number;
+  taskId: number;
+  startedAt: number;
+}
+
+/** Activity updates describe an existing live step and cannot create or restart a step. */
+export function applyPlannedExecutionActivity(
+  currentStepIndex: number | null,
+  previous: PlannedExecutionActivity | undefined,
+  value: unknown,
+  receivedAt: number,
+): PlannedExecutionActivity | undefined {
+  if (!currentStepIndex || !value || typeof value !== 'object') return previous;
+  const { activity, task_id: taskId, step_index: stepIndex } = value as Record<string, unknown>;
+  if (stepIndex !== currentStepIndex || typeof taskId !== 'number' || !Number.isSafeInteger(taskId) || taskId <= 0) return previous;
+  if (activity !== 'drafting' && activity !== 'reviewing' && activity !== 'revising') return previous;
+  if (previous?.stepIndex === stepIndex && previous.taskId === taskId && previous.activity === activity) return previous;
+  return { stepIndex, taskId, activity, startedAt: receivedAt };
+}
+
 export interface PlannedExecutionStepData {
   step_index: number;
   total_steps: number;

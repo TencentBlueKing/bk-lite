@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { replayChatContent } from '@bk-lite/chat-content/events';
 import CustomChatSSE, { isNearChatBottom } from '..';
+import { processHistoryMessageWithExtras } from '../historyMessageProcessor';
 import type { CustomChatMessage } from '@/app/opspilot/types/global';
 
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: null }) }));
@@ -70,4 +71,26 @@ it('离开底部后不再跟着输出滚动', () => {
 it('只读技能历史无法操作待确认问题', () => {
   const view = render(<CustomChatSSE {...props} mode="display" />);
   expect(view.queryAllByRole('button', { name: '确认执行' })).toHaveLength(0);
+});
+
+it('历史回复先显示结论，作业回执和修订原因可在同一处展开', () => {
+  const summary = '已重启服务并核验状态。';
+  const processed = processHistoryMessageWithExtras([
+    { type: 'CUSTOM', name: 'job_script_output', value: { task_id: 118, status: '成功', targets: [{ name: '测试节点', stdout: '预检通过' }] } },
+    { type: 'CUSTOM', name: 'job_followup_check_failed', value: { task_id: 118, attempt: 1, stage: 'validation', reason: '核验条件不全' } },
+    { type: 'CUSTOM', name: 'job_script_output', value: { task_id: 119, status: '成功', targets: [{ name: '测试节点', stdout: 'RUNNING' }] } },
+    { type: 'TEXT_MESSAGE_CONTENT', delta: summary },
+  ], 'bot');
+  const view = render(<CustomChatSSE {...props} initialMessages={[{ ...processed, id: 'result', role: 'bot' }]} mode="display" />);
+
+  const answer = view.getByText(summary);
+  const process = view.getByText(/^执行过程 · 2 个作业/);
+  const disclosure = process.closest('details');
+  expect(disclosure?.open).toBe(false);
+  expect(answer.compareDocumentPosition(process) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(process);
+  expect(disclosure?.open).toBe(true);
+  expect(view.getByText(/RUNNING/)).toBeTruthy();
+  expect(view.getByText('核验条件不全')).toBeTruthy();
+  expect(view.getByRole('link', { name: /作业 #?119/ }).getAttribute('href')).toBe('/job/execution/job-record?id=119');
 });

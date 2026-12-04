@@ -9,16 +9,18 @@ PLANNED_FINAL_TEXT_KEY = "opspilot_planned_final_text"
 # 保活 / 步内隐藏正文：走 CUSTOM，不进 TEXT_MESSAGE_*，前端静默，也不落库。
 STREAM_KEEPALIVE_EVENT_NAME = "stream_keepalive"
 HIDDEN_STEP_TEXT_EVENT_NAME = "planned_step_hidden_text"
+PLANNED_EXECUTION_ACTIVITY_EVENT = "planned_execution_activity"
 EPHEMERAL_AGUI_CUSTOM_EVENT_NAMES = frozenset(
     {
         STREAM_KEEPALIVE_EVENT_NAME,
         HIDDEN_STEP_TEXT_EVENT_NAME,
+        PLANNED_EXECUTION_ACTIVITY_EVENT,
     }
 )
 
 
 def is_ephemeral_agui_custom_event(payload) -> bool:
-    """SSE 保活或步内隐藏正文：刷新连接，不进气泡、不进历史。"""
+    """识别仅用于本次连接的 SSE 事件，保存会话时应排除。"""
     if not isinstance(payload, dict):
         return False
     return payload.get("type") == "CUSTOM" and payload.get("name") in EPHEMERAL_AGUI_CUSTOM_EVENT_NAMES

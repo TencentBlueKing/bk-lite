@@ -76,6 +76,57 @@ const useViewApi = () => {
     [post]
   );
 
+  const getInstanceChainStatus = useCallback(
+    async (
+      objectId: React.Key,
+      data: { instance_ids: string[] },
+      config?: AxiosRequestConfig
+    ) => {
+      return await post(
+        `/monitor/api/monitor_instance/${String(objectId)}/chain_status/`,
+        data,
+        {
+          ...METRIC_QUERY_REQUEST_CONFIG,
+          ...config,
+        }
+      );
+    },
+    [post]
+  );
+
+  const getInstanceChain = useCallback(
+    async (
+      objectId: React.Key,
+      instanceId: string,
+      focus?: string,
+      config?: AxiosRequestConfig
+    ) => {
+      return await get(
+        `/monitor/api/monitor_instance/${String(objectId)}/chain/`,
+        {
+          params: { instance_id: instanceId, ...(focus ? { focus } : {}) },
+          ...METRIC_QUERY_REQUEST_CONFIG,
+          ...config,
+        }
+      );
+    },
+    [get]
+  );
+
+  const diagnoseInstanceChain = useCallback(
+    async (objectId: React.Key, instanceId: string, config?: AxiosRequestConfig) => {
+      return await post(
+        `/monitor/api/monitor_instance/${String(objectId)}/chain/diagnose/`,
+        { instance_id: instanceId },
+        {
+          ...METRIC_QUERY_REQUEST_CONFIG,
+          ...config,
+        }
+      );
+    },
+    [post]
+  );
+
   const getInstanceDisplayMetrics = useCallback(
     async (
       objectId: React.Key,
@@ -152,6 +203,9 @@ const useViewApi = () => {
     queryFlowConversations,
     getInstanceSearch,
     getInstanceDisplayMetrics,
+    getInstanceChainStatus,
+    getInstanceChain,
+    diagnoseInstanceChain,
     getInstanceQueryParams,
     getMetricsInstanceQuery,
     getViewColumnPreference,

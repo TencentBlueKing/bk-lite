@@ -911,6 +911,35 @@ def test_monitor_tools_keep_existing_business_required_validation(mocker, tool_n
     rpc_call.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("keyword", "metric_names", "expected_options"),
+    [
+        ("cpu", ["cpu_usage", "cpu_idle", "mem_used"], ["cpu_usage", "cpu_idle"]),
+        ("disk", ["cpu_usage", "mem_used"], ["cpu_usage", "mem_used"]),
+        ("cpu", ["cpu_usage", "mem_used"], None),
+        ("disk", [], None),
+        ("", ["cpu_usage", "mem_used"], None),
+    ],
+)
+def test_monitor_metric_choice_is_only_emitted_when_the_user_needs_to_select(mocker, keyword, metric_names, expected_options):
+    from apps.opspilot.metis.llm.tools.monitor import utils
+    from apps.opspilot.metis.llm.tools.monitor.metrics import monitor_list_object_metrics
+
+    rpc = mocker.Mock()
+    rpc.monitor_metrics.return_value = {"result": True, "data": [{"name": name} for name in metric_names]}
+    mocker.patch.object(utils, "MonitorOperationAnaRpc", return_value=rpc)
+    result = monitor_list_object_metrics.invoke(
+        {"type": "tool_call", "id": "metrics", "name": monitor_list_object_metrics.name, "args": {"monitor_obj_id": "12", "keyword": keyword}},
+        config=_runtime_config(user_message=f"查询指标 {keyword}"),
+    )
+    if expected_options is None:
+        assert result.artifact is None
+    else:
+        question = result.artifact["user_input_request"]
+        assert question["options"] == expected_options
+        assert keyword in question["question"]
+
+
 def test_monitor_list_object_metrics_filters_cpu_and_forbids_guessing(mocker):
     from apps.opspilot.metis.llm.tools.monitor import utils
     from apps.opspilot.metis.llm.tools.monitor.metrics import monitor_list_object_metrics
@@ -937,7 +966,7 @@ def test_monitor_list_object_metrics_filters_cpu_and_forbids_guessing(mocker):
     assert "query" not in result["data"][0]
     assert result["choices"] == ["CPU使用率 (cpu_usage_total)", "CPU等待IO占比 (cpu_usage_iowait_total)"]
     hint = result["_next_step_hint"]
-    assert "request_user_choice" in hint
+    assert "等待用户选择" in hint
     assert "不要逐个" in hint
     assert "目录里没有的指标名" in hint
 
@@ -964,7 +993,7 @@ def test_monitor_list_object_metrics_keyword_miss_asks_user_instead_of_retrying(
     assert result["data"] == []
     assert result["choices"] == ["Memory Usage (mem_used_percent)", "CPU Usage (cpu_usage_total)"]
     hint = result["_next_step_hint"]
-    assert "request_user_choice" in hint
+    assert "等待用户选择" in hint
     assert "可以换 keyword" in hint
     assert "不要逐个试" in hint
     assert "再列一次" not in hint
