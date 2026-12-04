@@ -626,7 +626,8 @@ export const useConfigRenderer = () => {
               placeholder={widget_props.placeholder || label}
               className="mr-[10px] align-middle"
               style={formWidgetWidthStyle(widgetStyle)}
-              min={widget_props.min || 1}
+              // 显式 0 要保留。|| 会把 0 当成没写，空闲连接就无法填 0。
+              min={widget_props.min ?? 1}
               precision={
                 widget_props.precision !== undefined
                   ? widget_props.precision
