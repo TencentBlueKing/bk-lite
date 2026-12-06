@@ -131,12 +131,24 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
     return !allStatusValid || (needMine && !isMine());
   };
 
-  const sourceInvolved = Boolean(
-    sourcePreview?.monitor_involved || sourcePreview?.log_involved
-  );
+  const hasPusher = (pusher: string) =>
+    rowData.some((item) =>
+      (item.push_source_ids || []).map(String).includes(pusher)
+    );
+  const monitorFromRows = hasPusher('lite-monitor');
+  const logFromRows = hasPusher('lite-log');
+  const monitorInvolved = Boolean(sourcePreview?.monitor_involved) || monitorFromRows;
+  const logInvolved = Boolean(sourcePreview?.log_involved) || logFromRows;
+  const sourceInvolved = monitorInvolved || logInvolved;
 
   useEffect(() => {
     if (!closeVisible || from !== 'alarm' || !idList.length) {
+      return;
+    }
+    // 列表已带 lite-monitor / lite-log 时直接展示三选一，不再等预览接口。
+    // 环境上预览若走源侧查询会转很久，失败还会把按钮收成只剩「确定」。
+    if (monitorFromRows || logFromRows) {
+      setPreviewLoading(false);
       return;
     }
     let cancelled = false;
@@ -161,7 +173,7 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [closeVisible, from, idList.join(',')]);
+  }, [closeVisible, from, idList.join(','), monitorFromRows, logFromRows]);
 
   const resetCloseModal = () => {
     setCloseReason('');
@@ -171,13 +183,13 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
   };
 
   const sourceClosePrompt = (() => {
-    if (sourcePreview?.monitor_involved && sourcePreview?.log_involved) {
+    if (monitorInvolved && logInvolved) {
       return t('alarms.sourceClosePromptBoth');
     }
-    if (sourcePreview?.monitor_involved) {
+    if (monitorInvolved) {
       return t('alarms.sourceClosePromptMonitor');
     }
-    if (sourcePreview?.log_involved) {
+    if (logInvolved) {
       return t('alarms.sourceClosePromptLog');
     }
     return '';
@@ -271,7 +283,7 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
     if (type === 'close' && from === 'alarm') {
       setCloseReason('');
       setSourcePreview(null);
-      setPreviewLoading(true);
+      setPreviewLoading(!(monitorFromRows || logFromRows));
       setCloseVisible(true);
       return;
     }

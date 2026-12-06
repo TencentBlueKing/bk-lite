@@ -23,12 +23,12 @@ vi.mock('@/utils/i18n', () => ({
         'alarms.reassign': '转派',
         'alarms.closeReasonLabel': '关闭原因',
         'alarms.closeReasonPlaceholder': '请输入关闭原因',
-        'alarms.sourceCloseTogether': '一起关闭',
-        'alarms.sourceCloseAlertOnly': '只关闭告警',
-        'alarms.sourceClosePromptMonitor': '所选告警包含监控中心的告警。',
-        'alarms.sourceClosePromptLog': '所选告警包含日志中心的告警。',
-        'alarms.sourceClosePromptBoth': '所选告警包含监控中心和日志中心的告警。',
-        'alarms.sourceCloseTooltip': '一起关闭会联动监控/日志；只关闭告警只关告警中心。',
+        'alarms.sourceCloseTogether': '同时关闭源端',
+        'alarms.sourceCloseAlertOnly': '仅关闭告警中心',
+        'alarms.sourceClosePromptMonitor': '该告警来自监控中心。关闭时可同时结束监控侧对应告警。',
+        'alarms.sourceClosePromptLog': '该告警来自日志中心。关闭时可同时结束日志侧对应告警。',
+        'alarms.sourceClosePromptBoth': '该告警同时关联监控中心和日志中心。关闭时可同时结束源端对应告警。',
+        'alarms.sourceCloseTooltip': '同时关闭源端会联动监控/日志；仅关闭告警中心只关告警中心。',
         'common.confirm': '确认',
         'common.cancel': '取消',
         'alarmCommon.success': '成功',
@@ -176,8 +176,8 @@ it('涉及监控中心时展示三选一并允许只关告警中心', async () =
   });
   render(<AlarmAction rowData={[processingAlert]} onAction={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: '关闭' }));
-  await screen.findByText('所选告警包含监控中心的告警。');
-  fireEvent.click(screen.getByRole('button', { name: '只关闭告警' }));
+  await screen.findByText('该告警来自监控中心。关闭时可同时结束监控侧对应告警。');
+  fireEvent.click(screen.getByRole('button', { name: '仅关闭告警中心' }));
   await waitFor(() => {
     expect(api.alertActionOperate).toHaveBeenCalledWith('close', {
       alert_id: ['A1'],
@@ -187,7 +187,7 @@ it('涉及监控中心时展示三选一并允许只关告警中心', async () =
   });
 });
 
-it('一起关闭不传 close_source，默认回写源侧', async () => {
+it('同时关闭源端不传 close_source，默认回写源侧', async () => {
   api.alertActionOperate.mockResolvedValue({ A1: { result: true } });
   api.getActionRuleList.mockResolvedValue({ items: [] });
   api.previewSourceClose.mockResolvedValue({
@@ -196,8 +196,8 @@ it('一起关闭不传 close_source，默认回写源侧', async () => {
   });
   render(<AlarmAction rowData={[processingAlert]} onAction={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: '关闭' }));
-  await screen.findByText('所选告警包含监控中心和日志中心的告警。');
-  fireEvent.click(screen.getByRole('button', { name: '一起关闭' }));
+  await screen.findByText('该告警同时关联监控中心和日志中心。关闭时可同时结束源端对应告警。');
+  fireEvent.click(screen.getByRole('button', { name: '同时关闭源端' }));
   await waitFor(() => {
     expect(api.alertActionOperate).toHaveBeenCalledWith('close', {
       alert_id: ['A1'],
@@ -231,8 +231,8 @@ it('预览失败时不出现三选一，确定仍关闭且默认回写', async (
   api.getActionRuleList.mockResolvedValue({ items: [] });
   api.previewSourceClose.mockRejectedValue(new Error('preview failed'));
   await openCloseDialog();
-  expect(screen.queryByText('所选告警包含监控中心的告警。')).toBeNull();
-  expect(screen.queryByRole('button', { name: '只关闭告警' })).toBeNull();
+  expect(screen.queryByText('该告警来自监控中心。关闭时可同时结束监控侧对应告警。')).toBeNull();
+  expect(screen.queryByRole('button', { name: '仅关闭告警中心' })).toBeNull();
   fireEvent.click(confirmButton());
   await waitFor(() => {
     expect(api.alertActionOperate).toHaveBeenCalledWith('close', {
@@ -242,6 +242,21 @@ it('预览失败时不出现三选一，确定仍关闭且默认回写', async (
   });
 });
 
+it('列表已带 lite-monitor 时不等预览就展示三选一', async () => {
+  api.previewSourceClose.mockReturnValue(new Promise(() => undefined));
+  render(
+    <AlarmAction
+      rowData={[{ ...processingAlert, push_source_ids: ['lite-monitor'] }]}
+      onAction={vi.fn()}
+    />
+  );
+  fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+  await screen.findByText('该告警来自监控中心。关闭时可同时结束监控侧对应告警。');
+  expect(screen.getByRole('button', { name: '同时关闭源端' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '仅关闭告警中心' })).toBeTruthy();
+  expect(api.previewSourceClose).not.toHaveBeenCalled();
+});
+
 it('涉及日志中心时展示提示和 tooltip', async () => {
   api.previewSourceClose.mockResolvedValue({
     monitor_involved: false,
@@ -249,12 +264,12 @@ it('涉及日志中心时展示提示和 tooltip', async () => {
   });
   render(<AlarmAction rowData={[processingAlert]} onAction={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: '关闭' }));
-  await screen.findByText('所选告警包含日志中心的告警。');
+  await screen.findByText('该告警来自日志中心。关闭时可同时结束日志侧对应告警。');
   expect(
-    screen.getByLabelText('一起关闭会联动监控/日志；只关闭告警只关告警中心。')
+    screen.getByLabelText('同时关闭源端会联动监控/日志；仅关闭告警中心只关告警中心。')
   ).toBeTruthy();
-  expect(screen.getByRole('button', { name: '一起关闭' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: '只关闭告警' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '同时关闭源端' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '仅关闭告警中心' })).toBeTruthy();
 });
 
 it('事故关闭仍走确认框，不打开关闭原因，也不请求预览', () => {
