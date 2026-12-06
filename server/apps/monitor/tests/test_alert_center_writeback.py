@@ -1,8 +1,7 @@
-"""告警中心回写：查询活跃 ID / 系统关闭（服务层 + NATS HMAC）。"""
+"""告警中心回写：查询活跃 ID / 系统关闭（服务层 + NATS）。"""
 
 import pytest
 
-from apps.core.utils.internal_event_auth import build_internal_event_payload, sign_internal_event
 from apps.monitor.models import MonitorAlert, MonitorEvent, PolicyInstanceBaseline
 from apps.monitor.models.monitor_object import MonitorObject
 from apps.monitor.models.monitor_policy import MonitorPolicy, PolicyOrganization
@@ -30,17 +29,6 @@ def _policy(**overrides):
 def _alert(policy, **kwargs):
     kwargs.setdefault("organizations", [1])
     return MonitorAlert.objects.create(policy_id=policy.id, **kwargs)
-
-
-def _signed_params(scope, values, *, caller="lite-alerts", monkeypatch=None):
-    if monkeypatch is not None:
-        monkeypatch.setenv("ALERTS_INTERNAL_EVENT_AUTH_LITE_ALERTS_KEY", "k")
-        if caller != "lite-alerts":
-            env_name = f"ALERTS_INTERNAL_EVENT_AUTH_{caller.upper().replace('-', '_')}_KEY"
-            monkeypatch.setenv(env_name, "k")
-    payload = build_internal_event_payload(scope, values)
-    auth = sign_internal_event(scope, payload, caller=caller)
-    return {**payload, "internal_auth": auth}
 
 
 class TestQueryActiveAlertIds:
@@ -77,9 +65,7 @@ class TestCloseAlertsFromAlertCenter:
             status="new",
             alert_center_notified=False,
         )
-        notify = mocker.patch(
-            "apps.monitor.services.alert_lifecycle_notify.AlertLifecycleNotifier.notify_alerts"
-        )
+        notify = mocker.patch("apps.monitor.services.alert_lifecycle_notify.AlertLifecycleNotifier.notify_alerts")
 
         result = close_alerts_from_alert_center([alert.id], operator="lite-alerts", reason="source_closed")
 
@@ -91,9 +77,7 @@ class TestCloseAlertsFromAlertCenter:
         assert alert.operator == "lite-alerts"
         assert alert.alert_center_notified is True
         assert any(
-            log.get("action") == "closed"
-            and log.get("operator") == "lite-alerts"
-            and log.get("reason") == "source_closed"
+            log.get("action") == "closed" and log.get("operator") == "lite-alerts" and log.get("reason") == "source_closed"
             for log in (alert.operation_logs or [])
         )
         assert MonitorEvent.objects.filter(alert_id=alert.id, action=MonitorEvent.Action.CLOSED).exists()
@@ -135,12 +119,8 @@ class TestCloseAlertsFromAlertCenter:
             alert_type="no_data",
             status="new",
         )
-        PolicyInstanceBaseline.objects.create(
-            policy=policy, monitor_instance_id="h1", metric_instance_id="m1"
-        )
-        PolicyInstanceBaseline.objects.create(
-            policy=policy, monitor_instance_id="h1", metric_instance_id="keep"
-        )
+        PolicyInstanceBaseline.objects.create(policy=policy, monitor_instance_id="h1", metric_instance_id="m1")
+        PolicyInstanceBaseline.objects.create(policy=policy, monitor_instance_id="h1", metric_instance_id="keep")
         refresh = mocker.patch("apps.monitor.services.policy_baseline.PolicyBaselineService.refresh")
 
         result = close_alerts_from_alert_center([alert.id], operator="lite-alerts", reason="source_closed")
@@ -177,97 +157,25 @@ class TestCloseAlertsFromAlertCenter:
 
 
 class TestNatsAlertCenterWritebackHandlers:
-    def test_query_rejects_missing_internal_auth(self):
-        from apps.monitor.nats.monitor import monitor_query_active_alerts_from_alert_center
-
-        policy = _policy()
-        alert = _alert(policy, monitor_instance_id="new-1", status="new")
-
-        result = monitor_query_active_alerts_from_alert_center({"alert_ids": [alert.id]})
-
-        assert result["result"] is False
-        alert.refresh_from_db()
-        assert alert.status == "new"
-
-    def test_query_rejects_wrong_caller(self, monkeypatch):
-        from apps.monitor.nats.monitor import monitor_query_active_alerts_from_alert_center
-
-        policy = _policy()
-        alert = _alert(policy, monitor_instance_id="new-1", status="new")
-        params = _signed_params(
-            "monitor.query_active_alerts_from_alert_center",
-            {"alert_ids": [alert.id]},
-            caller="lite-monitor",
-            monkeypatch=monkeypatch,
-        )
-
-        result = monitor_query_active_alerts_from_alert_center(params)
-
-        assert result["result"] is False
-        alert.refresh_from_db()
-        assert alert.status == "new"
-
-    def test_query_valid_hmac_returns_active_ids(self, monkeypatch):
+    def test_query_returns_active_ids(self):
         from apps.monitor.nats.monitor import monitor_query_active_alerts_from_alert_center
 
         policy = _policy()
         active = _alert(policy, monitor_instance_id="new-1", status="new")
         closed = _alert(policy, monitor_instance_id="cls-1", status="closed")
-        params = _signed_params(
-            "monitor.query_active_alerts_from_alert_center",
-            {"alert_ids": [active.id, closed.id]},
-            monkeypatch=monkeypatch,
-        )
 
-        result = monitor_query_active_alerts_from_alert_center(params)
+        result = monitor_query_active_alerts_from_alert_center({"alert_ids": [active.id, closed.id]})
 
         assert result["result"] is True
         assert result["data"]["active_ids"] == [active.id]
 
-    def test_close_rejects_missing_internal_auth(self):
+    def test_close_closes_new_alert(self):
         from apps.monitor.nats.monitor import monitor_close_alerts_from_alert_center
 
         policy = _policy()
         alert = _alert(policy, monitor_instance_id="new-1", status="new")
 
-        result = monitor_close_alerts_from_alert_center(
-            {"alert_ids": [alert.id], "operator": "lite-alerts", "reason": "source_closed"}
-        )
-
-        assert result["result"] is False
-        alert.refresh_from_db()
-        assert alert.status == "new"
-
-    def test_close_rejects_wrong_caller(self, monkeypatch):
-        from apps.monitor.nats.monitor import monitor_close_alerts_from_alert_center
-
-        policy = _policy()
-        alert = _alert(policy, monitor_instance_id="new-1", status="new")
-        params = _signed_params(
-            "monitor.close_alerts_from_alert_center",
-            {"alert_ids": [alert.id], "operator": "lite-alerts", "reason": "source_closed"},
-            caller="lite-monitor",
-            monkeypatch=monkeypatch,
-        )
-
-        result = monitor_close_alerts_from_alert_center(params)
-
-        assert result["result"] is False
-        alert.refresh_from_db()
-        assert alert.status == "new"
-
-    def test_close_valid_hmac_closes_new_alert(self, monkeypatch):
-        from apps.monitor.nats.monitor import monitor_close_alerts_from_alert_center
-
-        policy = _policy()
-        alert = _alert(policy, monitor_instance_id="new-1", status="new")
-        params = _signed_params(
-            "monitor.close_alerts_from_alert_center",
-            {"alert_ids": [alert.id], "operator": "lite-alerts", "reason": "source_closed"},
-            monkeypatch=monkeypatch,
-        )
-
-        result = monitor_close_alerts_from_alert_center(params)
+        result = monitor_close_alerts_from_alert_center({"alert_ids": [alert.id], "operator": "op1", "reason": "source_closed"})
 
         assert result["result"] is True
         assert result["closed_count"] == 1

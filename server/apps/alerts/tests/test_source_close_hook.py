@@ -6,7 +6,6 @@
 from datetime import timedelta
 
 import pytest
-from django.core.signing import Signer
 from django.utils import timezone
 
 from apps.alerts.constants.constants import AlertStatus, EventAction
@@ -25,7 +24,7 @@ def source(db):
 def _make_event(source, event_id, external_id="11", push_source_id="lite-monitor", action=EventAction.CREATED):
     return Event.objects.create(
         source=source,
-        raw_data={"_verified_source_close_pusher": Signer(salt="alerts.source-close").sign_object([event_id, push_source_id, external_id, []])},
+        raw_data={},
         title="t",
         level="0",
         start_time=timezone.now() - timedelta(minutes=10),
@@ -153,16 +152,21 @@ def test_preview_and_close_use_real_rpc_handlers(source, monkeypatch):
     from apps.monitor.models import MonitorAlert
 
     monkeypatch.setenv("IS_LOCAL_RPC", "1")
-    monkeypatch.setenv("ALERTS_INTERNAL_EVENT_AUTH_LITE_ALERTS_KEY", "test-close-key")
     monitor = MonitorAlert.objects.create(status="new")
     log = LogAlert.objects.create(id="a" * 32, source_id="host")
     _make_alert(
         _make_event(source, "e-monitor", external_id=str(monitor.pk), push_source_id="lite-monitor"),
         _make_event(source, "e-log", external_id=log.pk, push_source_id="lite-log"),
     )
-    assert preview_source_close(["A1"]) == {"monitor_active": True, "log_active": True}
+    assert preview_source_close(["A1"]) == {
+        "monitor_involved": True,
+        "log_involved": True,
+    }
     close_source_alerts("A1", "op1")
     monitor.refresh_from_db()
     log.refresh_from_db()
     assert (monitor.status, log.status) == ("closed", "closed")
-    assert preview_source_close(["A1"]) == {"monitor_active": False, "log_active": False}
+    assert preview_source_close(["A1"]) == {
+        "monitor_involved": True,
+        "log_involved": True,
+    }

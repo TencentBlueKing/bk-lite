@@ -275,9 +275,9 @@ class AlertModelViewSet(AuthViewSet):
         url_name="source_close_preview",
     )
     def source_close_preview(self, request, *args, **kwargs):
-        """关闭前预览：对应的 WeOpsX 监控 / 日志领域告警是否仍活跃。
+        """关闭前预览：所选告警是否关联 WeOpsX 监控 / 日志领域告警。
 
-        只查询状态，不关单。源侧查询失败视为该中心无活跃告警，前端据此不出提示。
+        只做本地关联判断，不关单，也不查询源侧是否仍活跃。
         """
         from apps.alerts.service.source_close_preview import preview_source_close
 
