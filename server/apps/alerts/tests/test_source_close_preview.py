@@ -1,6 +1,6 @@
 """告警中心关闭前预览测试。
 
-只查状态不关单；源侧查询失败视为无活跃告警。
+预览只判断本地是否关联监控 / 日志创建事件，不 round-trip 源侧。
 """
 
 from datetime import timedelta
@@ -63,115 +63,69 @@ def _make_alert(*events, alert_id="A1", team=None):
     return alert
 
 
-def _patch_monitor(monkeypatch, result):
-    monkeypatch.setattr(
-        "apps.rpc.monitor.Monitor.query_active_alerts_from_alert_center",
-        lambda self, alert_ids: result,
-    )
-
-
-def _patch_log(monkeypatch, result):
-    monkeypatch.setattr(
-        "apps.rpc.log.Log.query_active_alerts_from_alert_center",
-        lambda self, alert_ids: result,
-    )
-
-
-def test_preview_reports_monitor_active(source, monkeypatch):
+def test_preview_reports_monitor_involved(source, monkeypatch):
     _make_alert(_make_event(source, "e1", external_id="11", push_source_id="lite-monitor"))
-    _patch_monitor(monkeypatch, {"result": True, "data": {"active_ids": ["11"]}})
-    _patch_log(monkeypatch, {"result": True, "data": {"active_ids": []}})
-
-    assert preview_source_close(["A1"]) == {
-        "monitor_active": True,
-        "log_active": False,
-        "monitor_involved": True,
-        "log_involved": False,
-    }
-
-
-def test_preview_reports_log_active(source, monkeypatch):
-    _make_alert(_make_event(source, "e1", external_id="22", push_source_id="lite-log"))
-    _patch_monitor(monkeypatch, {"result": True, "data": {"active_ids": []}})
-    _patch_log(monkeypatch, {"result": True, "data": {"active_ids": ["22"]}})
-
-    assert preview_source_close(["A1"]) == {
-        "monitor_active": False,
-        "log_active": True,
-        "monitor_involved": False,
-        "log_involved": True,
-    }
-
-
-def test_preview_reports_both_active(source, monkeypatch):
-    _make_alert(
-        _make_event(source, "e1", external_id="11", push_source_id="lite-monitor"),
-        _make_event(source, "e2", external_id="22", push_source_id="lite-log"),
-    )
-    _patch_monitor(monkeypatch, {"result": True, "data": {"active_ids": ["11"]}})
-    _patch_log(monkeypatch, {"result": True, "data": {"active_ids": ["22"]}})
-
-    assert preview_source_close(["A1"]) == {
-        "monitor_active": True,
-        "log_active": True,
-        "monitor_involved": True,
-        "log_involved": True,
-    }
-
-
-def test_preview_without_source_events_does_not_call_rpc(source, monkeypatch):
-    _make_alert(_make_event(source, "e1", external_id="11", push_source_id="prometheus"))
 
     def _boom(self, alert_ids):
-        raise AssertionError("没有 WeOpsX 领域告警时不应查询源侧")
+        raise AssertionError("预览不应查询源侧是否活跃")
 
     monkeypatch.setattr("apps.rpc.monitor.Monitor.query_active_alerts_from_alert_center", _boom)
     monkeypatch.setattr("apps.rpc.log.Log.query_active_alerts_from_alert_center", _boom)
 
     assert preview_source_close(["A1"]) == {
-        "monitor_active": False,
-        "log_active": False,
+        "monitor_involved": True,
+        "log_involved": False,
+    }
+
+
+def test_preview_reports_log_involved(source, monkeypatch):
+    _make_alert(_make_event(source, "e1", external_id="22", push_source_id="lite-log"))
+
+    def _boom(self, alert_ids):
+        raise AssertionError("预览不应查询源侧是否活跃")
+
+    monkeypatch.setattr("apps.rpc.monitor.Monitor.query_active_alerts_from_alert_center", _boom)
+    monkeypatch.setattr("apps.rpc.log.Log.query_active_alerts_from_alert_center", _boom)
+
+    assert preview_source_close(["A1"]) == {
+        "monitor_involved": False,
+        "log_involved": True,
+    }
+
+
+def test_preview_reports_both_involved(source):
+    _make_alert(
+        _make_event(source, "e1", external_id="11", push_source_id="lite-monitor"),
+        _make_event(source, "e2", external_id="22", push_source_id="lite-log"),
+    )
+
+    assert preview_source_close(["A1"]) == {
+        "monitor_involved": True,
+        "log_involved": True,
+    }
+
+
+def test_preview_without_source_events_is_not_involved(source):
+    _make_alert(_make_event(source, "e1", external_id="11", push_source_id="prometheus"))
+
+    assert preview_source_close(["A1"]) == {
         "monitor_involved": False,
         "log_involved": False,
     }
 
 
-def test_preview_treats_failed_result_as_inactive(source, monkeypatch):
-    _make_alert(_make_event(source, "e1", external_id="11", push_source_id="lite-monitor"))
-    _patch_monitor(monkeypatch, {"result": False, "message": "unauthorized"})
-
-    assert preview_source_close(["A1"]) == {
-        "monitor_active": False,
-        "log_active": False,
-        "monitor_involved": True,
-        "log_involved": False,
-    }
-
-
-def test_preview_treats_rpc_exception_as_inactive(source, monkeypatch):
-    _make_alert(_make_event(source, "e1", external_id="11", push_source_id="lite-monitor"))
-
-    def _boom(self, alert_ids):
-        raise RuntimeError("nats down")
-
-    monkeypatch.setattr("apps.rpc.monitor.Monitor.query_active_alerts_from_alert_center", _boom)
-
-    assert preview_source_close(["A1"]) == {
-        "monitor_active": False,
-        "log_active": False,
-        "monitor_involved": True,
-        "log_involved": False,
-    }
-
-
-def test_preview_view_returns_active_flags(authenticated_user, source, monkeypatch):
+def test_preview_view_returns_involved_flags(authenticated_user, source, monkeypatch):
     from django.urls import reverse
     from rest_framework.test import APIClient
 
     authenticated_user.is_superuser = True
     authenticated_user.save(update_fields=["is_superuser"])
     _make_alert(_make_event(source, "e1", external_id="11", push_source_id="lite-monitor"))
-    _patch_monitor(monkeypatch, {"result": True, "data": {"active_ids": ["11"]}})
+
+    def _boom(self, alert_ids):
+        raise AssertionError("预览接口不应查询源侧是否活跃")
+
+    monkeypatch.setattr("apps.rpc.monitor.Monitor.query_active_alerts_from_alert_center", _boom)
 
     client = APIClient()
     client.force_authenticate(user=authenticated_user)
@@ -184,8 +138,6 @@ def test_preview_view_returns_active_flags(authenticated_user, source, monkeypat
 
     assert response.status_code == 200
     assert response.json()["data"] == {
-        "monitor_active": True,
-        "log_active": False,
         "monitor_involved": True,
         "log_involved": False,
     }
@@ -215,8 +167,6 @@ def test_preview_view_ignores_inaccessible_alerts(authenticated_user, source, mo
 
     assert response.status_code == 200
     assert response.json()["data"] == {
-        "monitor_active": False,
-        "log_active": False,
         "monitor_involved": False,
         "log_involved": False,
     }

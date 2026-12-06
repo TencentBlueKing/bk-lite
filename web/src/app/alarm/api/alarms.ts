@@ -26,7 +26,11 @@ export const useAlarmApi = () => {
   };
 
   const previewSourceClose = async (alertIds: string[]) => {
-    return post('/alerts/api/alerts/source_close_preview/', { alert_id: alertIds });
+    return post(
+      '/alerts/api/alerts/source_close_preview/',
+      { alert_id: alertIds },
+      { suppressErrorNotification: true }
+    );
   };
 
   return { getAlarmList, getEventList, getRelatedAlerts, alertActionOperate, previewSourceClose };

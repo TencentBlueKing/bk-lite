@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Spec: 同目录 `spec.md`。
 
-**Goal:** 告警中心页面关闭时，若 WeOpsX 监控 / 日志对应领域告警仍活跃则在关闭原因弹窗出红字；确定后关中心告警，再经 NATS RPC 系统关闭源侧对应条。OpenAPI 关闭无弹窗，同样回写。
+**Goal:** 告警中心页面关闭时，若所选告警关联 WeOpsX 监控 / 日志领域告警，关闭原因弹窗提示并提供一起关闭 / 只关闭告警 / 取消。一起关闭后关中心告警，再经 NATS RPC 系统关闭源侧对应条；只关闭告警不投递钩子。OpenAPI 关闭无弹窗，默认同样回写。
 
 **Architecture:** 过滤去重留在 `apps.alerts`。跨模块只走 `apps.rpc.monitor` / `apps.rpc.log`（NATS request，`IS_LOCAL_RPC=1` 时 AppClient）。监控 / 日志新增查询与关闭 NATS handler，不附 HMAC。关单成功后 `on_commit` 投 Celery（state 队列）回写，失败不回滚中心。前端只打告警中心预览接口。
 
@@ -33,7 +33,7 @@ cd server && DB_ENGINE=sqlite DB_NAME=:memory: SECRET_KEY=cursor-cloud-dev ENABL
 | `server/apps/alerts/service/alter_operator.py` | `_close_alert` 提交后投递任务 |
 | `server/apps/alerts/views/alert.py` | 预览 action |
 | `web/src/app/alarm/api/alarms.ts` | 预览 HTTP |
-| `web/src/app/alarm/(pages)/alarms/components/alarmAction.tsx` | 红字 |
+| `web/src/app/alarm/(pages)/alarms/components/alarmAction.tsx` | 三选一 + tooltip |
 | `web/src/app/alarm/locales/{zh,en}.json` | 文案 |
 | `docs/qa/核心模块主流程.md` | QA 一句 |
 
@@ -285,8 +285,8 @@ transaction.on_commit(
 `POST /alerts/api/alerts/source_close_preview/`，body `{"alert_id": ["A1"]}`（与 operator 一样用列表，兼容单条）。
 
 - 无权限告警 ID 不参与（沿用 `_get_accessible_alert_queryset`）
-- mock 监控/日志 query RPC：返回仍 `new` 的 ID → `{"monitor_active": true, "log_active": false}`
-- query RPC 抛错或 `result=False`：该中心视为无活跃，`monitor_active/log_active` 为 false
+- 本地关联 `lite-monitor` / `lite-log` 创建事件 → `{"monitor_involved": true, "log_involved": false}`
+- 预览不调用源侧 query RPC
 - 需要 `Alarms-Edit`
 
 用 DRF APIClient + 登录用户，参考现有 alert view 测试。
@@ -302,10 +302,10 @@ transaction.on_commit(
 @action(methods=["post"], detail=False, url_path="source_close_preview")
 def source_close_preview(self, request, *args, **kwargs):
     ...
-    return WebUtils.response_success({"monitor_active": bool, "log_active": bool})
+    return WebUtils.response_success({"monitor_involved": bool, "log_involved": bool})
 ```
 
-实现：可见 ID 过滤 → `collect_source_targets_for_alerts` → 分片 query RPC。不要在预览里关单。
+实现：可见 ID 过滤 → `collect_source_targets_for_alerts`。不要在预览里关单，也不 query 源侧是否仍活跃。
 
 - [ ] **Step 4: 跑测试确认通过**
 
@@ -313,7 +313,7 @@ def source_close_preview(self, request, *args, **kwargs):
 
 ---
 
-### Task 7: 关闭原因弹窗红字
+### Task 7: 关闭原因弹窗三选一
 
 **Files:**
 - Modify: `web/src/app/alarm/api/alarms.ts`
@@ -326,14 +326,14 @@ def source_close_preview(self, request, *args, **kwargs):
 
 在现有 `closeReason` 测试里增加 `previewSourceClose` mock。打开弹窗必须请求预览 `{ alert_id: ['A1'] }`。
 
-- `monitor_active: true` → 出现「监控中心侧对应的告警尚未关闭或恢复」
-- `log_active: true` → 出现「日志中心侧对应的告警尚未关闭」
-- 两者 true → 两条都在
-- 预览 pending 时点确定：`alertActionOperate` 尚未调用（确定按钮 loading / 预览未完成）
-- 预览 reject：无红字，确定仍可关
-- `from === 'incident'`：不请求预览、无红字
+- `monitor_involved: true` → 监控提示 + 三选一
+- `log_involved: true` → 日志文案 + 三选一
+- 两者 true → 合并文案
+- 预览 pending 时点确定：`alertActionOperate` 尚未调用（确定按钮 disabled）
+- 预览 reject：无三选一，确定仍可关且默认回写
+- `from === 'incident'`：不请求预览、无提示
 
-红字 `role="alert"` 或可查询的文案。颜色用语义 token（`text-[var(--color-error)]` 或现有 danger class），禁止硬编码 `#ff0000`。
+提示 `role="alert"`。颜色用语义 token（`text-[var(--color-warning)]`），禁止硬编码色值。
 
 - [ ] **Step 2: 跑测试确认失败**
 
@@ -352,9 +352,9 @@ const previewSourceClose = async (params: { alert_id: string[] }) =>
   post('/alerts/api/alerts/source_close_preview/', params, { suppressErrorNotification: true });
 ```
 
-`alarmAction.tsx`：`closeVisible` 变 true 时拉预览；`previewLoading` 并入 `confirmLoading`；红字在原因 label 之上。取消清状态。事故分支不动。
+`alarmAction.tsx`：点关闭时立刻把 `previewLoading` 设为 true 再打开弹窗；`previewLoading` 并入 `confirmLoading` 且禁用确定。有关联则三选一 + tooltip。取消清状态。事故分支不动。
 
-文案 key：`alarms.sourceCloseMonitorWarning` / `alarms.sourceCloseLogWarning`。
+文案 key：`alarms.sourceCloseTogether` / `sourceCloseAlertOnly` / `sourceClosePromptMonitor` / `sourceClosePromptLog` / `sourceClosePromptBoth` / `sourceCloseTooltip`。
 
 - [ ] **Step 4: 跑测试确认通过**
 
@@ -370,7 +370,7 @@ const previewSourceClose = async (params: { alert_id: string[] }) =>
 
 - [ ] **Step 1: 按 spec Further Notes 改 QA 句**
 
-改为：中心页面关闭时，若 WeOpsX 监控 / 日志对应领域告警仍活跃，关闭原因弹窗出红字；确定后回写关闭；外部源不回写、不出红字；条件仍命中可再开。
+改为：中心页面关闭时，若所选告警关联 WeOpsX 监控 / 日志领域告警，关闭原因弹窗提示并提供一起关闭 / 只关闭告警 / 取消；一起关闭后回写；只关闭告警不投递钩子；外部源无三选一、确定仍默认回写；条件仍命中可再开。
 
 - [ ] **Step 2: 扫一遍 spec User Stories 1–10，确认每条都有对应测试**
 
@@ -388,7 +388,7 @@ const previewSourceClose = async (params: { alert_id: string[] }) =>
 | NATS 直调、不走 HTTP 改表 | 3, 4 |
 | 系统关闭、不回推、no_data baseline | 3, 4 |
 | 失败不挡中心 | 5 |
-| 弹窗红字、查询失败不出 | 6, 7 |
+| 弹窗三选一、预览失败不出 | 6, 7 |
 | 允许下次扫描再开 | 3 baseline 删除 + 不静音 |
 | QA 句 | 8 |
 | APM/RUM/外部源 | 不出任务（过滤自然排除） |

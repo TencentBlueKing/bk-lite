@@ -159,8 +159,6 @@ def test_preview_and_close_use_real_rpc_handlers(source, monkeypatch):
         _make_event(source, "e-log", external_id=log.pk, push_source_id="lite-log"),
     )
     assert preview_source_close(["A1"]) == {
-        "monitor_active": True,
-        "log_active": True,
         "monitor_involved": True,
         "log_involved": True,
     }
@@ -169,8 +167,6 @@ def test_preview_and_close_use_real_rpc_handlers(source, monkeypatch):
     log.refresh_from_db()
     assert (monitor.status, log.status) == ("closed", "closed")
     assert preview_source_close(["A1"]) == {
-        "monitor_active": False,
-        "log_active": False,
         "monitor_involved": True,
         "log_involved": True,
     }

@@ -97,14 +97,18 @@ const closeDialog = () =>
 
 const confirmButton = () => within(closeDialog()).getByRole('button', { name: /确\s*认/ });
 
+const waitForPreviewReady = async () => {
+  await waitFor(() => {
+    expect(api.previewSourceClose).toHaveBeenCalledWith(['A1']);
+    expect((confirmButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+};
+
 const openCloseDialog = async () => {
   render(<AlarmAction rowData={[processingAlert]} onAction={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: '关闭' }));
   await screen.findByText('关闭原因');
-  await waitFor(() => {
-    expect(api.previewSourceClose).toHaveBeenCalled();
-    expect((confirmButton() as HTMLButtonElement).disabled).toBe(false);
-  });
+  await waitForPreviewReady();
   return screen.getByPlaceholderText('请输入关闭原因');
 };
 
@@ -130,10 +134,7 @@ it('填写的关闭原因会随关闭请求提交，只含空白时不提交', a
   render(<AlarmAction rowData={[processingAlert]} onAction={onAction} />);
   fireEvent.click(screen.getByRole('button', { name: '关闭' }));
   const input = await screen.findByPlaceholderText('请输入关闭原因');
-  await waitFor(() => {
-    expect(api.previewSourceClose).toHaveBeenCalled();
-    expect((confirmButton() as HTMLButtonElement).disabled).toBe(false);
-  });
+  await waitForPreviewReady();
 
   fireEvent.change(input, { target: { value: '   ' } });
   fireEvent.click(confirmButton());
@@ -145,10 +146,7 @@ it('填写的关闭原因会随关闭请求提交，只含空白时不提交', a
 
   fireEvent.click(screen.getByRole('button', { name: '关闭' }));
   const again = await screen.findByPlaceholderText('请输入关闭原因');
-  await waitFor(() => {
-    expect(api.previewSourceClose).toHaveBeenCalled();
-    expect((confirmButton() as HTMLButtonElement).disabled).toBe(false);
-  });
+  await waitForPreviewReady();
   fireEvent.change(again, { target: { value: '  磁盘已清理  ' } });
   fireEvent.click(confirmButton());
 
@@ -208,7 +206,58 @@ it('一起关闭不传 close_source，默认回写源侧', async () => {
   });
 });
 
-it('事故关闭仍走确认框，不打开关闭原因', () => {
+it('预览返回前确认不可用且不会关闭', async () => {
+  let resolvePreview: (value: Record<string, boolean>) => void = () => undefined;
+  api.previewSourceClose.mockReturnValue(
+    new Promise((resolve) => {
+      resolvePreview = resolve;
+    })
+  );
+  render(<AlarmAction rowData={[processingAlert]} onAction={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+  await screen.findByText('关闭原因');
+  expect(api.previewSourceClose).toHaveBeenCalledWith(['A1']);
+  expect((confirmButton() as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(confirmButton());
+  expect(api.alertActionOperate).not.toHaveBeenCalled();
+  resolvePreview({});
+  await waitFor(() => {
+    expect((confirmButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+it('预览失败时不出现三选一，确定仍关闭且默认回写', async () => {
+  api.alertActionOperate.mockResolvedValue({ A1: { result: true } });
+  api.getActionRuleList.mockResolvedValue({ items: [] });
+  api.previewSourceClose.mockRejectedValue(new Error('preview failed'));
+  await openCloseDialog();
+  expect(screen.queryByText('所选告警包含监控中心的告警。')).toBeNull();
+  expect(screen.queryByRole('button', { name: '只关闭告警' })).toBeNull();
+  fireEvent.click(confirmButton());
+  await waitFor(() => {
+    expect(api.alertActionOperate).toHaveBeenCalledWith('close', {
+      alert_id: ['A1'],
+      assignee: [],
+    });
+  });
+});
+
+it('涉及日志中心时展示提示和 tooltip', async () => {
+  api.previewSourceClose.mockResolvedValue({
+    monitor_involved: false,
+    log_involved: true,
+  });
+  render(<AlarmAction rowData={[processingAlert]} onAction={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+  await screen.findByText('所选告警包含日志中心的告警。');
+  expect(
+    screen.getByLabelText('一起关闭会联动监控/日志；只关闭告警只关告警中心。')
+  ).toBeTruthy();
+  expect(screen.getByRole('button', { name: '一起关闭' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '只关闭告警' })).toBeTruthy();
+});
+
+it('事故关闭仍走确认框，不打开关闭原因，也不请求预览', () => {
   const confirm = vi.spyOn(Modal, 'confirm').mockReturnValue({
     destroy: vi.fn(),
     update: vi.fn(),
@@ -222,6 +271,7 @@ it('事故关闭仍走确认框，不打开关闭原因', () => {
   );
   fireEvent.click(screen.getByRole('button', { name: '关闭' }));
   expect(confirm).toHaveBeenCalled();
+  expect(api.previewSourceClose).not.toHaveBeenCalled();
   const reasonInput = screen.getByPlaceholderText('请输入关闭原因');
   expect((reasonInput.closest('.ant-modal-wrap') as HTMLElement).style.display).toBe('none');
   confirm.mockRestore();

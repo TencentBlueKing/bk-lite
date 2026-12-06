@@ -235,7 +235,7 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
   };
 
   const handleCloseConfirm = async (closeSource = true) => {
-    if (closeLoading) return;
+    if (closeLoading || previewLoading) return;
     setCloseLoading(true);
     const fallback = `${t('alarms.close')}${t('alarms.alert')}${t('alarmCommon.partialFailure')}`;
     const reason = closeReason.trim();
@@ -270,6 +270,8 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
     }
     if (type === 'close' && from === 'alarm') {
       setCloseReason('');
+      setSourcePreview(null);
+      setPreviewLoading(true);
       setCloseVisible(true);
       return;
     }
@@ -485,16 +487,16 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
             ? (
               <div className="flex justify-end gap-2">
                 <Button
-                  disabled={closeLoading}
+                  disabled={closeLoading || previewLoading}
                   onClick={() => {
-                    if (closeLoading) return;
+                    if (closeLoading || previewLoading) return;
                     resetCloseModal();
                   }}
                 >
                   {t('common.cancel')}
                 </Button>
                 <Button
-                  disabled={closeLoading}
+                  disabled={closeLoading || previewLoading}
                   loading={closeLoading}
                   onClick={() => handleCloseConfirm(false)}
                 >
@@ -502,7 +504,7 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
                 </Button>
                 <Button
                   type="primary"
-                  disabled={closeLoading}
+                  disabled={closeLoading || previewLoading}
                   loading={closeLoading}
                   onClick={() => handleCloseConfirm(true)}
                 >
@@ -515,7 +517,10 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
       >
         <div className="mb-4 mt-2">
           {sourceInvolved ? (
-            <div className="mb-3 flex items-start gap-1 text-[var(--color-warning-7,#d46b08)]">
+            <div
+              role="alert"
+              className="mb-3 flex items-start gap-1 text-[var(--color-warning)]"
+            >
               <span>{sourceClosePrompt}</span>
               <Tooltip title={t('alarms.sourceCloseTooltip')}>
                 <QuestionCircleOutlined
