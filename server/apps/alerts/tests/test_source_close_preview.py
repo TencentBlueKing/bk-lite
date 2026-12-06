@@ -82,7 +82,12 @@ def test_preview_reports_monitor_active(source, monkeypatch):
     _patch_monitor(monkeypatch, {"result": True, "data": {"active_ids": ["11"]}})
     _patch_log(monkeypatch, {"result": True, "data": {"active_ids": []}})
 
-    assert preview_source_close(["A1"]) == {"monitor_active": True, "log_active": False}
+    assert preview_source_close(["A1"]) == {
+        "monitor_active": True,
+        "log_active": False,
+        "monitor_involved": True,
+        "log_involved": False,
+    }
 
 
 def test_preview_reports_log_active(source, monkeypatch):
@@ -90,7 +95,12 @@ def test_preview_reports_log_active(source, monkeypatch):
     _patch_monitor(monkeypatch, {"result": True, "data": {"active_ids": []}})
     _patch_log(monkeypatch, {"result": True, "data": {"active_ids": ["22"]}})
 
-    assert preview_source_close(["A1"]) == {"monitor_active": False, "log_active": True}
+    assert preview_source_close(["A1"]) == {
+        "monitor_active": False,
+        "log_active": True,
+        "monitor_involved": False,
+        "log_involved": True,
+    }
 
 
 def test_preview_reports_both_active(source, monkeypatch):
@@ -101,7 +111,12 @@ def test_preview_reports_both_active(source, monkeypatch):
     _patch_monitor(monkeypatch, {"result": True, "data": {"active_ids": ["11"]}})
     _patch_log(monkeypatch, {"result": True, "data": {"active_ids": ["22"]}})
 
-    assert preview_source_close(["A1"]) == {"monitor_active": True, "log_active": True}
+    assert preview_source_close(["A1"]) == {
+        "monitor_active": True,
+        "log_active": True,
+        "monitor_involved": True,
+        "log_involved": True,
+    }
 
 
 def test_preview_without_source_events_does_not_call_rpc(source, monkeypatch):
@@ -113,14 +128,24 @@ def test_preview_without_source_events_does_not_call_rpc(source, monkeypatch):
     monkeypatch.setattr("apps.rpc.monitor.Monitor.query_active_alerts_from_alert_center", _boom)
     monkeypatch.setattr("apps.rpc.log.Log.query_active_alerts_from_alert_center", _boom)
 
-    assert preview_source_close(["A1"]) == {"monitor_active": False, "log_active": False}
+    assert preview_source_close(["A1"]) == {
+        "monitor_active": False,
+        "log_active": False,
+        "monitor_involved": False,
+        "log_involved": False,
+    }
 
 
 def test_preview_treats_failed_result_as_inactive(source, monkeypatch):
     _make_alert(_make_event(source, "e1", external_id="11", push_source_id="lite-monitor"))
     _patch_monitor(monkeypatch, {"result": False, "message": "unauthorized"})
 
-    assert preview_source_close(["A1"]) == {"monitor_active": False, "log_active": False}
+    assert preview_source_close(["A1"]) == {
+        "monitor_active": False,
+        "log_active": False,
+        "monitor_involved": True,
+        "log_involved": False,
+    }
 
 
 def test_preview_treats_rpc_exception_as_inactive(source, monkeypatch):
@@ -131,7 +156,12 @@ def test_preview_treats_rpc_exception_as_inactive(source, monkeypatch):
 
     monkeypatch.setattr("apps.rpc.monitor.Monitor.query_active_alerts_from_alert_center", _boom)
 
-    assert preview_source_close(["A1"]) == {"monitor_active": False, "log_active": False}
+    assert preview_source_close(["A1"]) == {
+        "monitor_active": False,
+        "log_active": False,
+        "monitor_involved": True,
+        "log_involved": False,
+    }
 
 
 def test_preview_view_returns_active_flags(authenticated_user, source, monkeypatch):
@@ -153,7 +183,12 @@ def test_preview_view_returns_active_flags(authenticated_user, source, monkeypat
     )
 
     assert response.status_code == 200
-    assert response.json()["data"] == {"monitor_active": True, "log_active": False}
+    assert response.json()["data"] == {
+        "monitor_active": True,
+        "log_active": False,
+        "monitor_involved": True,
+        "log_involved": False,
+    }
 
 
 def test_preview_view_ignores_inaccessible_alerts(authenticated_user, source, monkeypatch):
@@ -179,4 +214,9 @@ def test_preview_view_ignores_inaccessible_alerts(authenticated_user, source, mo
     )
 
     assert response.status_code == 200
-    assert response.json()["data"] == {"monitor_active": False, "log_active": False}
+    assert response.json()["data"] == {
+        "monitor_active": False,
+        "log_active": False,
+        "monitor_involved": False,
+        "log_involved": False,
+    }

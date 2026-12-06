@@ -46,7 +46,7 @@ def preview_source_close(alert_ids) -> dict:
     """返回各中心是否还有活跃领域告警。
 
     :param alert_ids: 告警中心告警 ID 列表
-    :return: {"monitor_active": bool, "log_active": bool}
+    :return: {"monitor_active": bool, "log_active": bool, "monitor_involved": bool, "log_involved": bool}
     """
     targets = collect_source_targets_for_alerts(alert_ids)
     monitor_ids = targets["monitor_ids"]
@@ -65,4 +65,9 @@ def preview_source_close(alert_ids) -> dict:
 
         log_active = bool(_query_active(Log(), "query_active_alerts_from_alert_center", log_ids))
 
-    return {"monitor_active": monitor_active, "log_active": log_active}
+    return {
+        "monitor_active": monitor_active,
+        "log_active": log_active,
+        "monitor_involved": bool(monitor_ids),
+        "log_involved": bool(log_ids),
+    }
