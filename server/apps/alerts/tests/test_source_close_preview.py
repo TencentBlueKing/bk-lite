@@ -6,7 +6,6 @@
 from datetime import timedelta
 
 import pytest
-from django.core.signing import Signer
 from django.utils import timezone
 
 from apps.alerts.constants.constants import AlertStatus, EventAction
@@ -36,7 +35,7 @@ def source(db):
 def _make_event(source, event_id, external_id="11", push_source_id="lite-monitor"):
     return Event.objects.create(
         source=source,
-        raw_data={"_verified_source_close_pusher": Signer(salt="alerts.source-close").sign_object([event_id, push_source_id, external_id, []])},
+        raw_data={},
         title="t",
         level="0",
         start_time=timezone.now() - timedelta(minutes=10),

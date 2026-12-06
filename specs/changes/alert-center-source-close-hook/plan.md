@@ -4,7 +4,7 @@
 
 **Goal:** 告警中心页面关闭时，若 WeOpsX 监控 / 日志对应领域告警仍活跃则在关闭原因弹窗出红字；确定后关中心告警，再经 NATS RPC 系统关闭源侧对应条。OpenAPI 关闭无弹窗，同样回写。
 
-**Architecture:** 过滤去重留在 `apps.alerts`。跨模块只走 `apps.rpc.monitor` / `apps.rpc.log`（NATS request，`IS_LOCAL_RPC=1` 时 AppClient）。监控 / 日志新增查询与关闭 NATS handler，caller=`lite-alerts` + HMAC。关单成功后 `on_commit` 投 Celery（state 队列）回写，失败不回滚中心。前端只打告警中心预览接口。
+**Architecture:** 过滤去重留在 `apps.alerts`。跨模块只走 `apps.rpc.monitor` / `apps.rpc.log`（NATS request，`IS_LOCAL_RPC=1` 时 AppClient）。监控 / 日志新增查询与关闭 NATS handler，不附 HMAC。关单成功后 `on_commit` 投 Celery（state 队列）回写，失败不回滚中心。前端只打告警中心预览接口。
 
 **Tech Stack:** Django / DRF、Celery、现有 `nats_client` + `RpcClient`、`internal_event_auth`、Next.js 关闭原因弹窗（Ant Design OperateModal）、vitest。
 
@@ -20,7 +20,7 @@ cd server && DB_ENGINE=sqlite DB_NAME=:memory: SECRET_KEY=cursor-cloud-dev ENABL
 
 | File | Responsibility |
 |---|---|
-| `server/apps/core/utils/internal_event_auth.py` | `lite-alerts` caller；查询/关闭 HMAC 字段表 |
+| `server/apps/core/utils/internal_event_auth.py` | 内部事件 HMAC（入库等其它路径仍用；关单回写不再用） |
 | `server/apps/alerts/service/source_targets.py` | 从中心告警收集并去重监控 / 日志外部 ID |
 | `server/apps/monitor/services/alert_center_writeback.py` | 监控侧查询活跃 + 系统关闭（不回推中心） |
 | `server/apps/log/services/alert_center_writeback.py` | 日志侧查询活跃 + 系统关闭（不回推中心） |
@@ -40,15 +40,17 @@ cd server && DB_ENGINE=sqlite DB_NAME=:memory: SECRET_KEY=cursor-cloud-dev ENABL
 常量（各模块共用语义，不要抽跨 app 公共库；alerts 侧定义自己的）：
 
 - pusher：`lite-monitor` / `lite-log`
-- caller：`lite-alerts`
 - 关闭原因：`alert_center_manual_close`
 - 单次 RPC ID 上限：`100`
-- HMAC scope：`monitor.close_alerts_from_alert_center`、`monitor.query_active_alerts_from_alert_center`、`log.close_alerts_from_alert_center`、`log.query_active_alerts_from_alert_center`
 - 查询/关闭载荷字段：`alert_ids`；关闭另加 `operator`、`reason`
 
 ---
 
-### Task 1: 内部 HMAC 登记 `lite-alerts`
+### Task 1: 内部 HMAC 登记 `lite-alerts`（已取消）
+
+关单回写不登记 `lite-alerts` caller，也不使用 `ALERTS_INTERNAL_EVENT_AUTH_LITE_ALERTS_KEY`。告警中心经 `apps.rpc.monitor` / `apps.rpc.log` 直接调 NATS。
+
+以下为原 HMAC 方案，不再实施。
 
 **Files:**
 - Modify: `server/apps/core/utils/internal_event_auth.py`
@@ -161,9 +163,9 @@ def test_collect_source_targets_filters_and_dedups(source):
 - `alert_type=no_data`：删除对应 `PolicyInstanceBaseline`
 - `len(alert_ids)>100`：返回 `result=False`，不写库
 
-NATS handler：无 `internal_auth` 或错误 caller → `result=False`，状态不变。合法签名走服务层。
+NATS handler：直接把 `params` 交给服务层，不验 HMAC。
 
-RPC 门面：`Monitor().query_active_alerts_from_alert_center` / `close_alerts_from_alert_center` 把 `params=` 整包转给 `ingest_client.run`，并附 `internal_auth`（在门面内 `sign_internal_event`）。
+RPC 门面：`Monitor().query_active_alerts_from_alert_center` / `close_alerts_from_alert_center` 把 `params=` 整包转给 `ingest_client.run`。
 
 - [ ] **Step 2: 跑测试确认失败**
 
@@ -175,7 +177,7 @@ RPC 门面：`Monitor().query_active_alerts_from_alert_center` / `close_alerts_f
 - no_data 在同一事务删 baseline（`policy_id` + `metric_instance_id`）
 - 不调用 `ensure_manual_close_allowed`
 
-Handler 签名：`def monitor_query_active_alerts_from_alert_center(params)` / `def monitor_close_alerts_from_alert_center(params)`。`params` 含 `alert_ids`、`internal_auth`，关闭另含 `operator`、`reason`。先 `pop` auth，用 `build_internal_event_payload` 验签，`caller` 必须是 `lite-alerts`。
+Handler 签名：`def monitor_query_active_alerts_from_alert_center(params)` / `def monitor_close_alerts_from_alert_center(params)`。`params` 含 `alert_ids`，关闭另含 `operator`、`reason`。
 
 上限：`if not isinstance(ids, list) or not ids or len(ids) > 100: return {"result": False, "message": "invalid"}`。
 
@@ -202,7 +204,7 @@ Handler 签名：`def monitor_query_active_alerts_from_alert_center(params)` / `
 
 - [ ] **Step 3: 最小实现**
 
-从 `AlertViewSet._close_alert` 抽出系统关闭路径：无处理人校验、无 NATS 回推。NATS 方法名：`log_query_active_alerts_from_alert_center`、`log_close_alerts_from_alert_center`。HMAC 与 monitor 相同模式。
+从 `AlertViewSet._close_alert` 抽出系统关闭路径：无处理人校验、无 NATS 回推。NATS 方法名：`log_query_active_alerts_from_alert_center`、`log_close_alerts_from_alert_center`。与 monitor 相同：直接调 NATS，不附 HMAC。
 
 - [ ] **Step 4: 跑测试确认通过**
 
@@ -383,7 +385,7 @@ const previewSourceClose = async (params: { alert_id: string[] }) =>
 | 页面 + OpenAPI 回写 | 5 |
 | ITSM / 自动关闭 / 恢复不回写 | 5 |
 | 过滤去重 | 2 |
-| NATS HMAC、不走 HTTP 改表 | 1, 3, 4 |
+| NATS 直调、不走 HTTP 改表 | 3, 4 |
 | 系统关闭、不回推、no_data baseline | 3, 4 |
 | 失败不挡中心 | 5 |
 | 弹窗红字、查询失败不出 | 6, 7 |

@@ -7,7 +7,6 @@
 from datetime import timedelta
 
 import pytest
-from django.core.signing import Signer
 from django.utils import timezone
 
 from apps.alerts.constants.constants import AlertStatus, EventAction
@@ -24,7 +23,7 @@ def source(db):
 def _make_event(source, event_id, external_id="ext-1", action=EventAction.CREATED, push_source_id="lite-monitor", **over):
     defaults = dict(
         source=source,
-        raw_data={"_verified_source_close_pusher": Signer(salt="alerts.source-close").sign_object([event_id, push_source_id, external_id, []])},
+        raw_data={},
         title="t",
         level="0",
         start_time=timezone.now() - timedelta(minutes=10),
@@ -101,12 +100,3 @@ def test_collect_source_targets_without_source_events(source):
 
     assert collect_source_targets(alert) == {"monitor_ids": [], "log_ids": []}
     assert collect_source_targets_for_alerts([]) == {"monitor_ids": [], "log_ids": []}
-
-
-@pytest.mark.django_db
-def test_source_marker_cannot_be_reused_for_another_alert_id(source):
-    event = _make_event(source, "e1", external_id="11", push_source_id="lite-monitor")
-    Event.objects.filter(pk=event.pk).update(external_id="12")
-    alert = _make_alert(event)
-
-    assert collect_source_targets(alert) == {"monitor_ids": [], "log_ids": []}
