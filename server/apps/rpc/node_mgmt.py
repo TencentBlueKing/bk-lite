@@ -191,6 +191,14 @@ class NodeMgmt(object):
         return_data = self.client.run("get_configs_by_ids", ids)
         return return_data
 
+    def get_config_updated_at_by_ids(self, ids):
+        """只读取指定配置的更新时间，不返回配置正文或环境变量。"""
+        return self.client.run("get_config_updated_at_by_ids", ids)
+
+    def get_collector_process_fact(self, node_id, collector_name):
+        """读取某个节点上指定采集器的展示状态，以及心跳是否超出在线窗口。"""
+        return self.client.run("get_collector_process_fact", node_id, collector_name)
+
     def get_authorized_nodes_by_ids(self, node_ids, permission_data=None):
         return_data = self.client.run(
             "get_authorized_nodes_by_ids",

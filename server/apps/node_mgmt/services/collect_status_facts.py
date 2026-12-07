@@ -1,0 +1,144 @@
+from datetime import timedelta
+
+from django.utils import timezone as dj_timezone
+
+from apps.core.utils.time_util import format_rfc3339_utc
+from apps.node_mgmt.models import ChildConfig, Collector, CollectorConfiguration, Node, NodeCollectorInstallStatus
+from apps.node_mgmt.services.node_status_filter import (
+    ACTIVE_WINDOW_SECONDS,
+    apply_display_collector_status,
+    collector_name_matches,
+    install_row_display_status,
+)
+
+
+def get_config_updated_at_by_ids(ids):
+    """只返回仍存在的节点配置 id 与 updated_at，不带配置正文或环境变量。"""
+    normalized = _normalize_ids(ids)
+    if not normalized:
+        return []
+
+    rows = [
+        {"id": config.id, "updated_at": format_rfc3339_utc(config.updated_at)}
+        for config in ChildConfig.objects.filter(id__in=normalized).only("id", "updated_at")
+    ]
+    found = {row["id"] for row in rows}
+    remaining = [config_id for config_id in normalized if config_id not in found]
+    if remaining:
+        rows.extend(
+            {"id": config.id, "updated_at": format_rfc3339_utc(config.updated_at)}
+            for config in CollectorConfiguration.objects.filter(id__in=remaining).only("id", "updated_at")
+        )
+    return rows
+
+
+def get_collector_process_fact(node_id, collector_name):
+    """返回某个节点上指定采集器的展示状态，以及心跳是否超出在线窗口。"""
+    node_key = str(node_id or "").strip()
+    if not node_key:
+        return _absent_process()
+
+    node = Node.objects.filter(id=node_key).only("id", "updated_at", "status").first()
+    if node is None:
+        return _absent_process()
+
+    report_stale = _heartbeat_stale(node.updated_at)
+    wanted = str(collector_name or "").strip()
+    if not wanted:
+        return {
+            "node_exists": True,
+            "collector_found": False,
+            "status": None,
+            "report_stale": report_stale,
+        }
+
+    status_payload = node.status if isinstance(node.status, dict) else {}
+    reported = status_payload.get("collectors") or []
+    if not isinstance(reported, list):
+        reported = []
+    install_rows = list(NodeCollectorInstallStatus.objects.filter(node_id=node.id).select_related("collector"))
+    names = _collector_names(reported, install_rows)
+
+    seen_ids = set()
+    for item in reported:
+        if not isinstance(item, dict):
+            continue
+        collector_id = item.get("collector_id")
+        if collector_id in (None, ""):
+            continue
+        collector_id = str(collector_id)
+        seen_ids.add(collector_id)
+        name = names.get(collector_id) or item.get("collector_name") or ""
+        if not collector_name_matches(name, wanted):
+            continue
+        return {
+            "node_exists": True,
+            "collector_found": True,
+            "status": apply_display_collector_status(item.get("status"), name, item.get("verbose_message") or ""),
+            "report_stale": report_stale,
+        }
+
+    for row in install_rows:
+        collector_id = str(row.collector_id)
+        if collector_id in seen_ids:
+            continue
+        name = names.get(collector_id) or getattr(row.collector, "name", "") or ""
+        if not collector_name_matches(name, wanted):
+            continue
+        return {
+            "node_exists": True,
+            "collector_found": True,
+            "status": install_row_display_status(row.status),
+            "report_stale": report_stale,
+        }
+
+    return {
+        "node_exists": True,
+        "collector_found": False,
+        "status": None,
+        "report_stale": report_stale,
+    }
+
+
+def _normalize_ids(ids):
+    if not isinstance(ids, (list, tuple, set)):
+        return []
+    normalized = []
+    seen = set()
+    for raw in ids:
+        if raw in (None, ""):
+            continue
+        config_id = str(raw)
+        if config_id in seen:
+            continue
+        seen.add(config_id)
+        normalized.append(config_id)
+    return normalized
+
+
+def _collector_names(reported, install_rows):
+    collector_ids = set()
+    for item in reported:
+        if isinstance(item, dict) and item.get("collector_id") not in (None, ""):
+            collector_ids.add(str(item.get("collector_id")))
+    for row in install_rows:
+        collector_ids.add(str(row.collector_id))
+    if not collector_ids:
+        return {}
+    return {str(collector.id): collector.name for collector in Collector.objects.filter(id__in=collector_ids).only("id", "name")}
+
+
+def _heartbeat_stale(updated_at):
+    if updated_at is None:
+        return True
+    cutoff = dj_timezone.now() - timedelta(seconds=ACTIVE_WINDOW_SECONDS)
+    return updated_at <= cutoff
+
+
+def _absent_process():
+    return {
+        "node_exists": False,
+        "collector_found": False,
+        "status": None,
+        "report_stale": False,
+    }

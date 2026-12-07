@@ -43,6 +43,7 @@ import {
   consumeExtractorCreateSample
 } from './logExtractorLogic';
 import { buildReceiveTree, ReceiveCollectType } from './receiveTree';
+import CollectStatusDrawer from './collectStatusDrawer';
 const { confirm } = Modal;
 
 type TableRowSelection<T extends object = object> =
@@ -57,7 +58,8 @@ const Asset = () => {
     reassignCollectorNode,
     getCollectTypes,
     getDisplayCategoryEnum,
-    getLogExtractors
+    getLogExtractors,
+    getCollectInstanceStatus
   } = useLogApi();
   const { t } = useTranslation();
   const router = useRouter();
@@ -105,6 +107,10 @@ const Asset = () => {
   const [extractorInitialSourceField, setExtractorInitialSourceField] =
     useState<string | null>(null);
   const [reassignInstanceId, setReassignInstanceId] = useState('');
+  const [statusInstance, setStatusInstance] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   const [collectorRefreshKey, setCollectorRefreshKey] = useState(0);
   const extractorQueryHandled = useRef<string | null>(null);
 
@@ -126,7 +132,22 @@ const Asset = () => {
     {
       title: t('common.name'),
       dataIndex: 'name',
-      key: 'name'
+      key: 'name',
+      render: (name: string, record: TableDataItem) => (
+        <Button
+          type="link"
+          className="h-auto max-w-full truncate p-0 text-left"
+          onClick={(event) => {
+            event.stopPropagation();
+            setStatusInstance({
+              id: String(record.id),
+              name: String(name || record.id)
+            });
+          }}
+        >
+          {name}
+        </Button>
+      )
     },
     {
       title: t('common.belongingGroup'),
@@ -675,6 +696,13 @@ const Asset = () => {
           ref={instanceRef}
           organizationList={organizationList}
           onSuccess={() => getAssetInsts()}
+        />
+        <CollectStatusDrawer
+          open={Boolean(statusInstance)}
+          instanceId={statusInstance?.id}
+          instanceName={statusInstance?.name}
+          onClose={() => setStatusInstance(null)}
+          loadStatus={(instanceId) => getCollectInstanceStatus({ instance_id: instanceId })}
         />
         <LogExtractorDrawer
           instance={extractorInstance}

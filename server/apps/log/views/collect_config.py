@@ -27,6 +27,7 @@ from apps.log.models import CollectConfig, CollectInstance, CollectInstanceOrgan
 from apps.log.models.policy import Policy
 from apps.log.serializers.collect_config import CollectTypeSerializer
 from apps.log.services.access_scope import LogAccessScopeService
+from apps.log.services.collect_instance_status import build_collect_instance_status
 from apps.log.services.collect_type import CollectTypeService
 from apps.log.services.collector_node_exit import LogCollectorNodeExit
 from apps.log.services.log_extractor.publication import mark_dirty
@@ -773,6 +774,14 @@ class CollectInstanceViewSet(ViewSet):
                 return error_response
         CollectTypeService.set_instances_organizations(instance_ids, organizations)
         return WebUtils.response_success()
+
+    @action(methods=["post"], detail=False, url_path="collect_status")
+    def collect_status(self, request):
+        instance_id = request.data.get("instance_id")
+        instances, error_response = self._authorize_instances(request, [instance_id], required_permission="View")
+        if error_response:
+            return error_response
+        return WebUtils.response_success(build_collect_instance_status(instances[0]))
 
 
 class CollectConfigViewSet(ViewSet):
