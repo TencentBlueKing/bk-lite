@@ -23,3 +23,24 @@ it('数值字段编辑条件后仍保存数值，避免后端比较失败',()=>{
   fireEvent.change(screen.getByPlaceholderText('比较值'),{target:{value:'1200'}});
   expect(change).toHaveBeenLastCalledWith({logic:'and',items:[{field:'amount',op:'>=',value:1200}]});
 });
+it('静态枚举字段使用选项输入并保存选项值',()=>{
+  const change=vi.fn();
+  render(<ConditionBuilder fields={['region']} fieldTypes={{region:'select'}} formFields={[{key:'region',label:'区域',type:'select',source:{type:'static',options:[{label:'华南',value:'south'},{label:'华北',value:'north'}]}}]} value={{field:'region',op:'=',value:''}} onChange={change}/>);
+  expect(screen.getByText('区域')).toBeTruthy();
+  fireEvent.mouseDown(screen.getByRole('combobox',{name:'比较值'}));
+  fireEvent.click(screen.getByText('华南'));
+  expect(change).toHaveBeenLastCalledWith({logic:'and',items:[{field:'region',op:'=',value:'south'}]});
+});
+it('可新增嵌套条件组并设置或关系',()=>{
+  const change=vi.fn();
+  render(<ConditionBuilder fields={['region']} value={{logic:'and',items:[{field:'region',op:'=',value:'south'}]}} onChange={change}/>);
+  fireEvent.click(screen.getByText('添加条件组'));
+  expect(change).toHaveBeenLastCalledWith({logic:'and',items:[{field:'region',op:'=',value:'south'},{logic:'and',items:[{field:'region',op:'=',value:''}]}]});
+  const nested={logic:'and' as const,items:[{field:'region',op:'=',value:'south'},{logic:'and' as const,items:[{field:'region',op:'=',value:''}]}]};
+  cleanup();
+  const nestedChange=vi.fn();
+  render(<ConditionBuilder fields={['region']} value={nested} onChange={nestedChange}/>);
+  fireEvent.mouseDown(screen.getAllByRole('combobox')[3]);
+  fireEvent.click(screen.getByText('或者 (OR)'));
+  expect(nestedChange).toHaveBeenLastCalledWith({logic:'and',items:[{field:'region',op:'=',value:'south'},{logic:'or',items:[{field:'region',op:'=',value:''}]}]});
+});
