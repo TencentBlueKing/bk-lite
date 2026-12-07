@@ -4116,6 +4116,7 @@
         "riskSignals": "风险信号",
         "hostProcessListProcstatScope": "列表仅展示 Telegraf `procstat` 已配置监控的进程；主机上未纳入采集的进程不会出现。",
         "hostCategoryDetailedMetrics": "构成与交换",
+        "hostCategoryMemoryCompositionHint": "内存占用结构，分为进程占用、页缓存、块设备缓冲和共享内存。页缓存和缓冲在内存紧张时通常可以回收；看压力请看上方的内存使用率。",
         "hostCategoryComposePie": "饼图",
         "hostCategoryComposeLine": "折线",
         "hostCategorySwapUtilization": "交换已用",

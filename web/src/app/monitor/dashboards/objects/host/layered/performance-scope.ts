@@ -41,6 +41,7 @@ export const HOST_PERFORMANCE_METRIC_NAMES = [
   'mem_used_percent',
   'mem_available',
   'mem_total',
+  'mem_free',
   'mem_used',
   'mem_cached',
   'mem_buffered',

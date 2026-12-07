@@ -4116,6 +4116,7 @@
         "riskSignals": "Risk Signals",
         "hostProcessListProcstatScope": "This list only shows processes that Telegraf `procstat` is configured to monitor; processes on the host that are not collected do not appear.",
         "hostCategoryDetailedMetrics": "Composition and Swap",
+        "hostCategoryMemoryCompositionHint": "Breakdown of memory into process used, page cache, block buffers, and shared memory. Cache and buffers can usually be reclaimed under pressure; use Memory Utilization above for pressure.",
         "hostCategoryComposePie": "Pie",
         "hostCategoryComposeLine": "Line",
         "hostCategorySwapUtilization": "Swap used",
