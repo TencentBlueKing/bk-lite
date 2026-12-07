@@ -71,6 +71,7 @@ COLLECT_MODEL_DETAIL_FIELDS = (
     "exec_status",
     "exec_time",
     "sync_status",
+    "sync_round",
     "task_id",
     "params",
     "plugin_id",
