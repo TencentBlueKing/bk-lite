@@ -26,7 +26,7 @@ from apps.monitor.services.website_config import validate_rendered_website_confi
 from apps.monitor.utils.config_format import ConfigFormat
 from apps.monitor.utils.dimension import build_safe_instance_id, normalize_instance_identity, parse_instance_id
 from apps.monitor.utils.node_selector import normalize_node_selector
-from apps.monitor.utils.plugin_controller import Controller
+from apps.monitor.utils.plugin_controller import Controller, drop_blank_oracle_restart_interval
 from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.rpc.node_mgmt import NodeMgmt
 from apps.system_mgmt.models import User
@@ -1401,6 +1401,11 @@ class InstanceConfigService:
                     from apps.monitor.utils.kafka_sasl import ensure_kafka_sasl_mechanism_in_env
 
                     ensure_kafka_sasl_mechanism_in_env(env_config)
+                env_config = drop_blank_oracle_restart_interval(
+                    env_config,
+                    collector=config_obj.collector,
+                    config_type=config_obj.config_type,
+                )
                 NodeMgmt().update_config_content(base_info["id"], content, env_config)
                 from apps.monitor.services.collect_config_update import CollectConfigUpdateService
 
@@ -1479,6 +1484,11 @@ class InstanceConfigService:
                 content = isolate_snmp_interface_tagpass(content, force=True)
                 content = restore_managed_ifmib_markers(content)
                 content = preserve_closed_ifmib_markers(content, child_info.get("content"))
+            env_config = drop_blank_oracle_restart_interval(
+                env_config,
+                collector=config_obj.collector,
+                config_type=config_obj.config_type,
+            )
             NodeMgmt().update_child_config_content(child_info["id"], content, env_config)
             from apps.monitor.services.collect_config_update import CollectConfigUpdateService
 
