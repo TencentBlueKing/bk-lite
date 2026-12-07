@@ -166,7 +166,7 @@ def test_updating_legacy_plaintext_installer_password_encrypts_existing_value(cl
 
 
 @pytest.mark.django_db(transaction=True)
-def test_installer_password_migration_resumes_across_failed_batches(monkeypatch):
+def test_installer_password_migration_resumes_across_failed_batches(monkeypatch, restore_node_migrations):
     migration = import_module("apps.node_mgmt.migrations.0044_encrypt_installer_passwords")
     old_target = [("node_mgmt", "0043_alter_controllertasknode_password")]
     new_target = [("node_mgmt", "0044_encrypt_installer_passwords")]
@@ -226,7 +226,7 @@ def test_installer_password_migration_resumes_across_failed_batches(monkeypatch)
 
 
 @pytest.mark.django_db(transaction=True)
-def test_installer_password_migration_when_select_for_update_limit_unsupported(monkeypatch):
+def test_installer_password_migration_when_select_for_update_limit_unsupported(monkeypatch, restore_node_migrations):
     """Dameng compile path: select_for_update()[:N] raises NotSupportedError unless we page by pk."""
     monkeypatch.setattr(connection.features, "supports_select_for_update_with_limit", False)
     old_target = [("node_mgmt", "0043_alter_controllertasknode_password")]
