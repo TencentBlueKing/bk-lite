@@ -112,6 +112,7 @@ import {
   writeCollapsedClassificationIds,
 } from './treeExpansionPreference';
 import { resetListPaginationToFirstPage } from './listPagination';
+import { columnSortOrder, readColumnSortOrder } from './listSort';
 import {
   planFirstVisitTreeScroll,
   queryAssetModelTreeNode,
@@ -332,6 +333,7 @@ const AssetDataContent = () => {
   const [proxyOptions, setProxyOptions] = useState<
     { proxy_id: string; proxy_name: string }[]
   >([]);
+  const [listOrder, setListOrder] = useState('');
   const [pagination, setPagination] = useState<TablePaginationConfig>({
     current: 1,
     total: 0,
@@ -613,7 +615,7 @@ const AssetDataContent = () => {
       setSelectedTreeKeys([modelId]);
       fetchData();
     }
-  }, [pagination?.current, pagination?.pageSize, queryList, organization, storeAdvancedFilter]);
+  }, [pagination?.current, pagination?.pageSize, queryList, organization, storeAdvancedFilter, listOrder]);
 
   useEffect(() => {
     const validClassificationIds = modelGroup.map((item) => item.classification_id);
@@ -733,7 +735,11 @@ const AssetDataContent = () => {
     router.replace(`/cmdb/assetData?${urlParams.toString()}`);
   };
 
-  const getTableParams = (overrideQueryList?: FilterItem | FilterItem[] | null, overridePage?: number) => {
+  const getTableParams = (
+    overrideQueryList?: FilterItem | FilterItem[] | null,
+    overridePage?: number,
+    overrideOrder?: string,
+  ) => {
     const activeQueryList = overrideQueryList !== undefined ? overrideQueryList : queryList;
     const orgCondition = organization?.length
       ? [{ field: 'organization', type: 'list[]', value: organization }]
@@ -754,7 +760,7 @@ const AssetDataContent = () => {
       query_list: finalQueryList,
       page: overridePage ?? pagination.current,
       page_size: pagination.pageSize,
-      order: '',
+      order: overrideOrder ?? listOrder,
       model_id: modelId,
       role: '',
       case_sensitive: caseSensitive,
@@ -763,8 +769,13 @@ const AssetDataContent = () => {
     };
   };
 
-  const getInitData = (id: string, overrideQueryList?: FilterItem[] | null, overridePage?: number) => {
-    const tableParams = getTableParams(overrideQueryList, overridePage);
+  const getInitData = (
+    id: string,
+    overrideQueryList?: FilterItem[] | null,
+    overridePage?: number,
+    overrideOrder?: string,
+  ) => {
+    const tableParams = getTableParams(overrideQueryList, overridePage, overrideOrder);
 
     getModelAttrGroupsFullInfo(id)
       .then((res) => setPropertyListGroups(res.groups))
@@ -969,8 +980,21 @@ const AssetDataContent = () => {
     });
   };
 
-  const handleTableChange = (pagination = {}) => {
-    setPagination(pagination);
+  const handleTableChange = (
+    nextPagination: TablePaginationConfig = {},
+    _filters?: unknown,
+    sorter?: Parameters<typeof readColumnSortOrder>[0],
+    extra?: { action?: string },
+  ) => {
+    if (extra?.action === 'sort') {
+      setListOrder(readColumnSortOrder(sorter));
+      setPagination((prev) => resetListPaginationToFirstPage({
+        ...prev,
+        pageSize: nextPagination.pageSize ?? prev.pageSize,
+      }));
+      return;
+    }
+    setPagination(nextPagination);
   };
 
   const handleSearch = (condition: FilterItem | null) => {
@@ -1247,13 +1271,14 @@ const AssetDataContent = () => {
     setSelectedTreeKeys([key]);
     setModelId(key);
     setSelectedRowKeys([]);
+    setListOrder('');
     setPagination((prev) => ({ ...prev, current: 1 }));
     setGroupId(targetGroup.classification_id);
     setModelList(targetGroup.list.map((item) => ({ key: item.model_id, label: item.model_name, icn: item.icn })));
     setPropertyListGroups([]);
     setPropertyList([]);
     router.push(`/cmdb/assetData?modelId=${key}&classificationId=${targetGroup.classification_id}`);
-    getInitData(key, null, 1);
+    getInitData(key, null, 1, '');
   };
 
   useEffect(() => {
@@ -1263,6 +1288,7 @@ const AssetDataContent = () => {
       attrList: propertyList.filter((item) => !isSystemLinkAttr(item)),
       userList,
       t,
+      sortable: true,
     });
     const columnsWithFollow = attrList.map((column) => {
       if (column.key !== 'inst_name') return column;
@@ -1395,9 +1421,14 @@ const AssetDataContent = () => {
 
     const orderedColumns = tableColumns
       .filter((col) => displayFieldKeys.includes(col.key as string))
-      .sort((a, b) => displayFieldKeys.indexOf(a.key as string) - displayFieldKeys.indexOf(b.key as string));
+      .sort((a, b) => displayFieldKeys.indexOf(a.key as string) - displayFieldKeys.indexOf(b.key as string))
+      .map((col) => (
+        'sorter' in col && col.sorter
+          ? { ...col, sortOrder: columnSortOrder(listOrder, String(col.key)) }
+          : col
+      ));
     setCurrentColumns([...orderedColumns, actionColumn]);
-  }, [propertyList, displayFieldKeys, propertyListGroups, modelId, followPendingKey, handleFollowToggle, isFollowed, t, userList]);
+  }, [propertyList, displayFieldKeys, propertyListGroups, modelId, followPendingKey, handleFollowToggle, isFollowed, t, userList, listOrder]);
 
   const showBatchSyncMonitor = canOpenMonitorLink(clientData, clientLoading, modelId);
   const batchSyncMonitorItem: NonNullable<MenuProps['items']>[number] = {

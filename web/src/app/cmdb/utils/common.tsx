@@ -464,8 +464,10 @@ export const getAssetColumns = (config: {
   userList?: UserItem[];
   t?: any;
   showFieldHint?: boolean;
+  sortable?: boolean;
 }): ColumnItem[] => {
   const showFieldHint = config.showFieldHint !== false;
+  const sortable = config.sortable === true;
   return config.attrList.map((item: AttrFieldType) => {
     const attrType = item.attr_type;
     const attrId = item.attr_id;
@@ -487,6 +489,9 @@ export const getAssetColumns = (config: {
       ellipsis: {
         showTitle: false,
       },
+      ...(sortable && ['int', 'float', 'time', 'bool', 'str'].includes(attrType)
+        ? { sorter: () => 0 }
+        : {}),
     };
     switch (attrType) {
       case 'user':

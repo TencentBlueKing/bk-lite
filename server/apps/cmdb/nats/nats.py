@@ -920,7 +920,9 @@ def list_instances(params):
         *(params.get("params") or []),
         {"field": "organization", "type": "list[]", "value": allowed_org_ids},
     ]
-    order = params.get("order") or ""
+    from apps.cmdb.graph.attr_sort import list_order_args
+
+    order, order_clause = list_order_args(model_id, params.get("order") or "")
     need_format = params.get("format", True)
 
     instances, count = InstanceManage.instance_list(
@@ -929,6 +931,7 @@ def list_instances(params):
         page=page,
         page_size=page_size,
         order=order,
+        order_clause=order_clause,
         creator="",
         permission_map={},
     )
@@ -3301,12 +3304,16 @@ def list_instances_for_llm(params):
         *(params.get("params") or []),
         {"field": "organization", "type": "list[]", "value": allowed_org_ids},
     ]
+    from apps.cmdb.graph.attr_sort import list_order_args
+
+    order, order_clause = list_order_args(model_id, params.get("order") or "")
     instances, count = InstanceManage.instance_list(
         model_id=model_id,
         params=list(query_params),
         page=page,
         page_size=page_size,
-        order=params.get("order") or "",
+        order=order,
+        order_clause=order_clause,
         creator=getattr(user, "username", "") or "",
         permission_map=permission_map,
     )
