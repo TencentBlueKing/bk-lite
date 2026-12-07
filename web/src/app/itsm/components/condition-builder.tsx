@@ -5,6 +5,10 @@ import { Button, Input, InputNumber, Select } from 'antd';
 import type { ConditionGroup, ConditionItem, FormFieldSchema } from '../types';
 
 const OPS = ['=', '!=', '>', '>=', '<', '<=', 'in', 'not_in', 'contains', 'is_empty', 'not_empty'];
+const OP_LABELS: Record<string, string> = {
+  '=': '等于', '!=': '不等于', '>': '大于', '>=': '大于等于', '<': '小于', '<=': '小于等于',
+  in: '属于其中', not_in: '不属于其中', contains: '包含', is_empty: '为空', not_empty: '不为空',
+};
 const ORDER_OPS = ['>', '>=', '<', '<='];
 const MULTI_TYPES = new Set(['multiselect', 'checkbox', 'multiCascade']);
 const ENUM_TYPES = new Set(['select', 'multiselect', 'radio', 'checkbox', 'cascade', 'multiCascade']);
@@ -41,11 +45,12 @@ export function ConditionBuilder({ fields, fieldTypes = {}, formFields = [], val
   };
 
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-fill-1)] p-3">
+    <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-fill-1)] p-2.5">
       <div className="flex items-center justify-between gap-2">
         <Select
           size="small"
-          className="w-24"
+          aria-label="条件关系"
+          className="w-32"
           value={group.logic}
           options={[{ value: 'and', label: '并且 (AND)' }, { value: 'or', label: '或者 (OR)' }]}
           onChange={(logic) => update(items, logic)}
@@ -58,20 +63,30 @@ export function ConditionBuilder({ fields, fieldTypes = {}, formFields = [], val
         <Button size="small" type="text" danger onClick={() => update(items.filter((_, i) => i !== index))}>删除条件组</Button>
         </div>
       ) : (
-        <div key={`${item.field}-${index}`} className="grid grid-cols-[1fr_88px_1fr_auto] gap-1.5">
-          <Select
-            size="small"
-            placeholder="字段"
-            value={item.field}
-            options={fields.map((field) => ({ label: findField(formFields, field)?.label || field, value: field }))}
-            onChange={(field) => update(items.map((current, currentIndex) => currentIndex === index ? { ...current, field, op: MULTI_TYPES.has(fieldTypes[field]) ? 'contains' : '=', value: '' } : current))}
-          />
-          <Select
-            size="small"
-            value={item.op}
-            options={opsForType(fieldTypes[item.field]).map((op) => ({ label: op, value: op }))}
-            onChange={(op) => update(items.map((current, currentIndex) => currentIndex === index ? { ...current, op, value: '' } : current))}
-          />
+        <div key={`${item.field}-${index}`} className="flex min-w-0 flex-col gap-2 rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5">
+          <div className="flex min-w-0 items-center gap-1">
+            <Select
+              aria-label="条件字段"
+              size="small"
+              className="min-w-0 flex-1"
+              popupMatchSelectWidth={false}
+              placeholder="选择字段"
+              value={item.field}
+              options={fields.map((field) => ({ label: findField(formFields, field)?.label || field, value: field }))}
+              onChange={(field) => update(items.map((current, currentIndex) => currentIndex === index ? { ...current, field, op: MULTI_TYPES.has(fieldTypes[field]) ? 'contains' : '=', value: '' } : current))}
+            />
+            {items.length > 1 && <Button size="small" type="text" danger aria-label="删除条件" icon={<CloseOutlined />} onClick={() => update(items.filter((_, i) => i !== index))} />}
+          </div>
+          <div className="grid min-w-0 grid-cols-[minmax(0,120px)_minmax(0,1fr)] items-center gap-2">
+            <Select
+              aria-label="比较方式"
+              size="small"
+              className="min-w-0"
+              popupMatchSelectWidth={false}
+              value={item.op}
+              options={opsForType(fieldTypes[item.field]).map((op) => ({ label: OP_LABELS[op], value: op }))}
+              onChange={(op) => update(items.map((current, currentIndex) => currentIndex === index ? { ...current, op, value: '' } : current))}
+            />
           {['is_empty', 'not_empty'].includes(item.op) ? <span className="text-xs text-[var(--color-text-3)]">无需填写</span> : (() => {
             const field = findField(formFields, item.field);
             const options = field?.source?.options;
@@ -102,16 +117,14 @@ export function ConditionBuilder({ fields, fieldTypes = {}, formFields = [], val
             )))}
           />;
           })()}
-          {items.length > 1 && <Button size="small" type="text" danger aria-label="删除条件" icon={<CloseOutlined />} onClick={() => update(items.filter((_, i) => i !== index))} />}
-          {findField(formFields, item.field)?.fetch?.mode === 'options' ? <span className="col-span-4 text-[11px] text-[var(--color-text-3)]">动态选项在设计时不加载，请填写实际值。</span> : null}
+          </div>
+          {findField(formFields, item.field)?.fetch?.mode === 'options' ? <span className="text-[11px] text-[var(--color-text-3)]">动态选项在设计时不加载，请填写实际值。</span> : null}
         </div>
       ))}
-      <Button size="small" type="dashed" onClick={() => update([...items, emptyItem(fields[0] || '')])}>
-        添加条件
-      </Button>
-      <Button size="small" type="dashed" onClick={() => update([...items, { logic: 'and', items: [emptyItem(fields[0] || '')] }])}>
-        添加条件组
-      </Button>
+      <div className="grid grid-cols-2 gap-2">
+        <Button size="small" type="dashed" onClick={() => update([...items, emptyItem(fields[0] || '')])}>添加条件</Button>
+        <Button size="small" type="dashed" onClick={() => update([...items, { logic: 'and', items: [emptyItem(fields[0] || '')] }])}>添加条件组</Button>
+      </div>
     </div>
   );
 }

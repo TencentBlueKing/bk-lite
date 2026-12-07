@@ -44,3 +44,11 @@ it('可新增嵌套条件组并设置或关系',()=>{
   fireEvent.click(screen.getByText('或者 (OR)'));
   expect(nestedChange).toHaveBeenLastCalledWith({logic:'and',items:[{field:'region',op:'=',value:'south'},{logic:'or',items:[{field:'region',op:'=',value:''}]}]});
 });
+it('运算符显示中文，选择后仍保存原有规则值',()=>{
+  const change=vi.fn();
+  render(<ConditionBuilder fields={['region']} value={{field:'region',op:'=',value:'south'}} onChange={change}/>);
+  expect(screen.getByText('等于')).toBeTruthy();
+  fireEvent.mouseDown(screen.getAllByRole('combobox')[2]);
+  fireEvent.click(screen.getByText('不属于其中'));
+  expect(change).toHaveBeenLastCalledWith({logic:'and',items:[{field:'region',op:'not_in',value:''}]});
+});
