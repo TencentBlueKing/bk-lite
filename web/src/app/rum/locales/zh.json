@@ -184,6 +184,8 @@
       "release": "发布版本",
       "releasePlaceholder": "例如 1.0.0",
       "replay": "会话回放",
+      "tracing": "关联 APM 调用链",
+      "tracingHint": "被抽中会话的请求会被后端全部记录。跨域接口要允许 traceparent 和 tracestate。",
       "tabNpm": "NPM",
       "tabReact": "React",
       "tabCdn": "CDN（推荐）",
@@ -299,6 +301,7 @@
         "console": "控制台"
       },
       "replay": "会话回放",
+      "traceLink": "调用链",
       "replayHint": "按需签发短时访问权限，在浏览器完成完整性校验后播放。",
       "replayState": "状态",
       "replayUnavailable": "无法加载回放清单",

@@ -156,6 +156,12 @@ def quote_logsql(value: str) -> str:
     return json.dumps(value)
 
 
+def _flag(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in {"1", "true"}
+
+
 def field(row: dict[str, str], *keys: str) -> str:
     for key in keys:
         value = (row.get(key) or "").strip()
@@ -193,6 +199,7 @@ def parse_event(row: dict[str, str]) -> dict:
         "networkStatus": field(row, "rum.network.status"),
         "networkDuration": field(row, "rum.network.duration"),
         "networkInitiator": field(row, "rum.network.initiator"),
+        "networkTracePropagated": _flag(row.get("rum.network.trace_propagated")),
         "consoleLevel": field(row, "rum.console.level"),
         "consoleMessage": field(row, "rum.console.message"),
         "sdkName": field(row, "rum.sdk.name", "rumcore.sdk.name"),

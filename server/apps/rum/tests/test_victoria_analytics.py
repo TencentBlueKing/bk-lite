@@ -749,6 +749,53 @@ def test_open_pings_only_victoria_logs_without_a_traces_address():
         server.shutdown()
 
 
+def test_session_journey_network_trace_id_follows_propagation():
+    now = datetime(2026, 8, 18, 12, 0, 0, tzinfo=timezone.utc)
+    stamp = now.isoformat().replace("+00:00", "Z")
+    rows = [
+        {
+            "_time": stamp,
+            "rum.application": "storefront",
+            "rum.session.id": "s1",
+            "rum.event.type": "network",
+            "rum.network.url": "https://shop.example.test/api",
+            "rum.network.trace_propagated": "true",
+            "rum.trace.id": "00112233445566778899aabbccddeeff",
+        },
+        {
+            "_time": stamp,
+            "rum.application": "storefront",
+            "rum.session.id": "s1",
+            "rum.event.type": "network",
+            "rum.network.url": "https://other.example.test/api",
+            "rum.network.trace_propagated": "false",
+            "rum.trace.id": "ffeeddccbbaa99887766554433221100",
+        },
+    ]
+    server, base = _serve(rows)
+
+    def choose(query: str) -> list[dict]:
+        if "| stats" in query:
+            return [{"event_count": "2", "start_time": stamp, "end_time": stamp, "view_count": "0", "error_count": "0"}]
+        return rows
+
+    _VLHandler.choose = choose
+    try:
+        analytics = VictoriaAnalytics.open(logs_endpoint=base)
+        journey = analytics.session_journey(
+            "core",
+            "storefront",
+            "s1",
+            {"from": now - timedelta(minutes=1), "to": now + timedelta(minutes=1)},
+        )
+        assert [row["traceId"] for row in journey["network"]] == [
+            "00112233445566778899aabbccddeeff",
+            "",
+        ]
+    finally:
+        server.shutdown()
+
+
 def test_parse_event_matches_product_kpi_fields():
     row = parse_event(
         {
