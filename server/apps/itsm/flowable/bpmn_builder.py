@@ -103,10 +103,12 @@ def build_bpmn(payload: dict, process_id: str = "itsm_process") -> str:
                 gateway.set("default", f"flow_{index}_{edge.from_}_{edge.to}")
     for index, edge in enumerate(document.edges):
         attrs = {"id": f"flow_{index}_{edge.from_}_{edge.to}", "sourceRef": edge.from_, "targetRef": edge.to}
+        if edge.name:
+            attrs["name"] = edge.name
         flow = ET.SubElement(process, f"{{{BPMN}}}sequenceFlow", attrs)
         if edge.condition and not edge.default:
             expression = ET.SubElement(flow, f"{{{BPMN}}}conditionExpression", {f"{{{XSI}}}type": "tFormalExpression"})
-            expression.text = to_juel(edge.condition)
+            expression.text = to_juel(edge.condition, set(document.settings.get("fields") or []))
     return ET.tostring(definitions, encoding="unicode")
 
 
