@@ -41,15 +41,6 @@ from apps.node_mgmt.utils.step_tracker import build_step, now_iso, update_step_b
 from apps.node_mgmt.utils.task_result_schema import apply_result_envelope, normalize_task_details
 
 
-def _is_blank_restart_interval(key, value) -> bool:
-    """空的 RESTART_INTERVAL 不能下发。探针把变量存在当成要定时重启，空串仍会起 ticker。"""
-    if str(key).split("__", 1)[0] != "RESTART_INTERVAL":
-        return False
-    if value is None:
-        return True
-    return isinstance(value, str) and not value.strip()
-
-
 class Sidecar:
     CONVERGE_DEBOUNCE_SECONDS = 5
     CPU_ARCHITECTURE_TAG = "cpu_architecture"
@@ -1081,8 +1072,6 @@ class Sidecar:
         # 解密包含password的环境变量
         decrypted_env_config = {}
         for key, value in merged_env_config.items():
-            if _is_blank_restart_interval(key, value):
-                continue
             if "password" in key.lower() and value:
                 try:
                     # 对包含password的key进行解密
