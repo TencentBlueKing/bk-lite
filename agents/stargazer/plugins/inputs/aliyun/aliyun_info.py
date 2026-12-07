@@ -261,13 +261,14 @@ def _kafka_first(*values, default=0):
     return default
 
 
+def _kafka_is_serverless(data):
+    return data.get("PaidType") in (3, "3")
+
+
 def _kafka_instance_class(data):
-    spec = _kafka_first(data.get("IoMaxSpec"), data.get("SpecType"), default="")
-    if spec:
-        return spec
-    if _kafka_first(data.get("PaidType"), default=None) in (3, "3"):
+    if _kafka_is_serverless(data):
         return "serverless"
-    return ""
+    return _kafka_first(data.get("IoMaxSpec"), data.get("SpecType"), default="")
 
 
 class CwAliyun(object):
@@ -2230,6 +2231,7 @@ serverless"""
                 if created_at is not None
                 else ""
             )
+            serverless = _kafka_is_serverless(data)
             result.append(
                 {
                     "resource_name": data.get("Name") or data.get("InstanceId"),
@@ -2243,8 +2245,14 @@ serverless"""
                     "storage_type": data.get("DiskType", ""),
                     "msg_retain": _kafka_first(data.get("MsgRetain")),
                     "topoc_num": _kafka_first(data.get("TopicNumLimit")),
-                    "io_max_read": _kafka_first(data.get("IoMaxRead"), data.get("ReservedSubscribeCapacity")),
-                    "io_max_write": _kafka_first(data.get("IoMaxWrite"), data.get("ReservedPublishCapacity")),
+                    "io_max_read": _kafka_first(
+                        data.get("ReservedSubscribeCapacity") if serverless else None,
+                        data.get("IoMaxRead"),
+                    ),
+                    "io_max_write": _kafka_first(
+                        data.get("ReservedPublishCapacity") if serverless else None,
+                        data.get("IoMaxWrite"),
+                    ),
                     "charge_type": _kafka_first(data.get("PaidType"), default=""),
                     "create_time": create_time,
                 }
