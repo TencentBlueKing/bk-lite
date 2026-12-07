@@ -39,7 +39,12 @@ def _quiet_dispatch(monkeypatch):
 
 
 def _target(team, name="web-1", ip="10.0.0.8", os_type=OSType.LINUX):
-    return Target.objects.create(name=name, ip=ip, os_type=os_type, team=team)
+    credentials = (
+        {"winrm_user": "test-user", "winrm_password": "test-password"}
+        if os_type == OSType.WINDOWS
+        else {"ssh_user": "test-user", "ssh_password": "test-password"}
+    )
+    return Target.objects.create(name=name, ip=ip, os_type=os_type, team=team, **credentials)
 
 
 def _script(team, content="echo opspilot-ok", script_type="shell", timeout=77, params=None):
