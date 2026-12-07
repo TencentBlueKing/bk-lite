@@ -14,6 +14,7 @@ from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.services.skill_channel_aibot_long_connection_media import WecomMediaRejected, upload_wecom_file
 from apps.opspilot.services.skill_channel_im_media import wecom_long_connection_outbound
 from apps.opspilot.services.skill_channel_tool_organization import actor_or_none, incoming_message_is_org_control
+from apps.opspilot.services.user_text_limit import refusal_for_user_text
 from apps.opspilot.utils.enterprise_wechat_aibot_chat_flow_utils import EnterpriseWechatAibotChatFlowUtils
 
 
@@ -299,8 +300,17 @@ class WecomAibotConnection:
             request = AnswerRequest(self, turn)
             turn.request = request
             self._turns[session_key] = turn
+            refusal = None
             if not incoming_message_is_org_control(self.channel, actor_or_none(self.channel, turn.external_user_id), turn.user_message):
-                self._persist_user(turn)
+                refusal = refusal_for_user_text(turn.user_message)
+                if refusal:
+                    turn.closed = True
+                    self._turns.pop(turn.session_key, None)
+                else:
+                    self._persist_user(turn)
+        if refusal:
+            self._send_final(turn, refusal)
+            return
         self.agent_runner(request)
 
     def _interrupt_locked(self, turn: Turn) -> None:

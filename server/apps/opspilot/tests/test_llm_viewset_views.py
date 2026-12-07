@@ -232,6 +232,52 @@ def test_skill_execution_overwrites_forged_caller_identity(action_name, downstre
     assert "forged-secret" not in json.dumps(forwarded_params)
 
 
+def test_execute_agui_replaces_client_attachment_ids_with_the_authorized_list(mocker):
+    viewset = LLMViewSet()
+    viewset.loader = None
+    request = _execution_request(current_team="7", group_list=[{"id": 7}])
+    request.data["attachment_ids"] = [999]
+    request.data["cluster_attachment_ids"] = [999]
+    skill = _execution_skill()
+    authorized = SimpleNamespace(id=4)
+    mocker.patch.object(LLMViewSet, "get_has_permission", return_value=True)
+    mocker.patch.object(LLMViewSet, "_apply_skill_packages_to_params")
+    mocker.patch("apps.opspilot.viewsets.llm_view.merge_skill_params", return_value=[])
+    mocker.patch("apps.opspilot.viewsets.llm_view.LLMSkill.objects.get", return_value=skill)
+    mocker.patch("apps.opspilot.viewsets.llm_view.LLMModel.objects.filter", return_value=SimpleNamespace(first=lambda: None))
+    mocker.patch("apps.opspilot.viewsets.llm_view.saas_external_user_id", return_value="alice")
+    mocker.patch("apps.opspilot.viewsets.llm_view.get_current_team", return_value="7")
+    mocker.patch("apps.opspilot.services.chat_attachment_service.load_sendable_attachments", return_value=[authorized])
+    mocker.patch("apps.opspilot.viewsets.llm_view.apply_current_turn_attachments", return_value="composed")
+    mocker.patch("apps.opspilot.services.python_sandbox.attachments.issue_attachment_grant", return_value="signed-grant")
+    downstream = mocker.patch("apps.opspilot.viewsets.llm_view.stream_agui_chat", return_value=object())
+
+    LLMViewSet.execute_agui.__wrapped__(viewset, request)
+
+    forwarded = downstream.call_args.args[0]
+    assert forwarded["cluster_attachment_ids"] == [4]
+    assert forwarded["sandbox_attachment_grant"] == "signed-grant"
+    assert 999 not in forwarded["cluster_attachment_ids"]
+
+
+def test_execute_drops_client_cluster_attachment_ids(mocker):
+    viewset = LLMViewSet()
+    viewset.loader = None
+    request = _execution_request(current_team="7", group_list=[{"id": 7}])
+    request.data["cluster_attachment_ids"] = [999]
+    skill = _execution_skill()
+    mocker.patch.object(LLMViewSet, "get_has_permission", return_value=True)
+    mocker.patch.object(LLMViewSet, "_apply_skill_packages_to_params")
+    mocker.patch("apps.opspilot.viewsets.llm_view.merge_skill_params", return_value=[])
+    mocker.patch("apps.opspilot.viewsets.llm_view.LLMSkill.objects.get", return_value=skill)
+    downstream = mocker.patch("apps.opspilot.viewsets.llm_view.stream_chat", return_value=object())
+
+    LLMViewSet.execute.__wrapped__(viewset, request)
+
+    forwarded = downstream.call_args.args[0]
+    assert "cluster_attachment_ids" not in forwarded
+
+
 @pytest.mark.parametrize(
     ("action_name", "downstream_name"),
     [

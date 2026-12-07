@@ -590,7 +590,10 @@ class ChatService:
                 tool_params["url"] = f"langchain:{skill_tool.name}"
                 builder = builtin_builders.get(skill_tool.name)
                 if builder:
-                    tool_params["extra_tools_prompt"] = builder(tool_kwargs_for_builtin)["extra_tools_prompt"]
+                    built = builder(tool_kwargs_for_builtin)
+                    tool_params["extra_tools_prompt"] = built["extra_tools_prompt"]
+                    if "extra_param_prompt" in built:
+                        tool_params["extra_param_prompt"] = built["extra_param_prompt"]
 
             # 多实例检测（不区分 builtin 与否）
             tool_kwargs = tool_map.get(skill_tool.id, {})
@@ -641,13 +644,18 @@ class ChatService:
             if name in selected_builtin_kwargs and name not in loaded_tool_names:
                 tools.append(builder(selected_builtin_kwargs[name]))
 
-        for i in tool_map.values():
-            extra_config.update(i)
-        # 负 ID 内置工具不进 tool_map。mlops 的 serving_ids 必须进 extra_config，
-        # 运行时才会随 extra_config 展开到 configurable，供 _resolve_serving 读取。
-        mlops_kwargs = selected_builtin_kwargs.get(BUILTIN_MLOPS_TOOL_NAME) or {}
-        if mlops_kwargs.get("serving_ids") not in (None, ""):
-            extra_config["serving_ids"] = mlops_kwargs["serving_ids"]
+        # 导入 bindings 会执行 mlops 包初始化，连带加载聚类工具和日志 RPC。只在合并工具配置时导入。
+        from apps.opspilot.metis.llm.tools.mlops.bindings import MLOPS_BINDINGS, copy_mlops_bindings
+
+        binding_keys = {item.config_key for item in MLOPS_BINDINGS}
+        for item in tool_map.values():
+            extra_config.update({key: value for key, value in item.items() if key not in binding_keys})
+        mlops_source = {}
+        for skill_tool in skill_tools_queryset:
+            if skill_tool.name == BUILTIN_MLOPS_TOOL_NAME:
+                mlops_source.update(tool_map.get(skill_tool.id) or {})
+        mlops_source.update(selected_builtin_kwargs.get(BUILTIN_MLOPS_TOOL_NAME) or {})
+        copy_mlops_bindings(extra_config, mlops_source)
         # 负 ID 内置工具不进 tool_map。AD 连接在 ad_instances 里，单次上限写在每个域控上。
         # 旧的工具级 ad_fetch_limit 仍传入，只在某个域控没填自己的上限时兜底。
         ad_kwargs = selected_builtin_kwargs.get(BUILTIN_ACTIVEDIRECTORY_TOOL_NAME) or {}
@@ -901,7 +909,57 @@ class ChatService:
         set_unattended_flag(runtime_extra, unattended)
         _attach_pending_question(chat_kwargs, kwargs)
         _attach_wiki_material_write(chat_kwargs, kwargs)
+        publish_cluster_turn(chat_kwargs, kwargs)
         return chat_kwargs, doc_map, title_map
+
+
+def publish_cluster_turn(chat_kwargs: dict, kwargs: dict) -> None:
+    """把本轮原文、附件和是否选了日志工具写进 extra_config。聚类工具只读这三份。"""
+    # skill_channel_chat_service 顶层导入 agui_chat，agui_chat 顶层又导入本模块。函数内导入才能避开这个环。
+    from apps.opspilot.services.skill_channel_chat_service import persistable_user_message_text
+
+    extra = chat_kwargs.setdefault("extra_config", {})
+    request = kwargs if isinstance(kwargs, dict) else {}
+    stamped = request.get("cluster_user_text")
+    if isinstance(stamped, str):
+        text = stamped
+    elif isinstance(request.get("choice_reply_text"), str):
+        text = request["choice_reply_text"]
+    elif isinstance(request.get("user_message"), str):
+        text = request["user_message"]
+    elif isinstance(request.get("user_message"), list):
+        text = persistable_user_message_text(request["user_message"])
+    else:
+        text = ""
+    extra["cluster_user_text"] = text
+    extra["cluster_attachment_ids"] = _cluster_attachment_ids(request.get("cluster_attachment_ids"))
+    extra["log_tool_selected"] = _log_package_selected(chat_kwargs.get("tools_servers"))
+
+
+def _cluster_attachment_ids(raw) -> list:
+    if not isinstance(raw, list):
+        return []
+    parsed = []
+    for item in raw:
+        if isinstance(item, bool):
+            continue
+        try:
+            parsed.append(int(item))
+        except (TypeError, ValueError):
+            continue
+    return parsed
+
+
+def _log_package_selected(tools_servers) -> bool:
+    if not isinstance(tools_servers, list):
+        return False
+    log_url = f"langchain:{BUILTIN_LOG_TOOL_NAME}"
+    for server in tools_servers:
+        if not isinstance(server, dict):
+            continue
+        if server.get("name") == BUILTIN_LOG_TOOL_NAME or server.get("url") == log_url:
+            return True
+    return False
 
 
 def _selected_card_option(card, choice_id, key, raw):

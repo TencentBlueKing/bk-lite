@@ -1449,6 +1449,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
               <PillComposer
                 value={inputValue}
                 onChange={setInputValue}
+                userTextLimit={4000}
                 onSubmit={(text) => {
                   void handleSendMessage(text);
                 }}

@@ -27,6 +27,7 @@ from apps.opspilot.services.skill_channel_chat_service import (
     get_skill_session_history,
     list_skill_conversations_for_user,
     normalize_client_chat_history,
+    persistable_user_message_text,
     saas_external_user_id,
     split_user_message_and_history,
     stream_skill_channel_chat,
@@ -38,6 +39,7 @@ from apps.opspilot.services.skill_channel_service import (
     published_web_skills_for_team,
     web_chat_channels_for_team,
 )
+from apps.opspilot.services.user_text_limit import refusal_for_user_text
 from apps.opspilot.utils.agui_chat import stream_agui_chat
 from apps.opspilot.utils.returned_messages import localize_returned_text
 from apps.opspilot.utils.sse_chat import create_error_stream_response
@@ -176,6 +178,10 @@ def execute_published_web_skill_chat(request, skill_id):
             (kwargs or {}).get("user_message") or (kwargs or {}).get("message"),
             history,
         )
+        counted = user_message if isinstance(user_message, str) else persistable_user_message_text(user_message)
+        refusal = refusal_for_user_text(counted)
+        if refusal:
+            return create_error_stream_response(_shown(request, refusal))
         window = skill.conversation_window_size or 10
         history = truncate_chat_history(history, window)
         params = build_skill_chat_params(skill, user_message, request.user)

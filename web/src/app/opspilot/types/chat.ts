@@ -226,6 +226,7 @@ export interface CustomChatSSEProps {
   distributeFilesEnabled?: boolean;
   distributeSessionId?: string;
   onDistributeReady?: (fileIds: number[]) => void;
+  userTextLimit?: number;
 }
 
 export type ActionRender = (
