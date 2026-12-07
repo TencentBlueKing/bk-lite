@@ -1,3 +1,4 @@
+import hashlib
 from datetime import timedelta
 from unittest.mock import Mock
 
@@ -61,6 +62,10 @@ def test_application_probe_report_reconcile_puts_service_and_instance_in_catalog
     monkeypatch.setattr(
         "apps.apm.views.open_probe.open_probe_artifact_stream",
         lambda artifact_name: (iter([b"wheel-bytes"]), artifact_name),
+    )
+    monkeypatch.setattr(
+        "apps.apm.services.integration_configuration.get_probe_artifact_sha256",
+        lambda artifact_name: hashlib.sha256(b"wheel-bytes").hexdigest(),
     )
     seen_at = timezone.now() - timedelta(minutes=1)
     mocker.patch(
