@@ -996,6 +996,8 @@
       "metricImportInvalidJson": "JSON 无法解析",
       "metricImportEmpty": "没有可导入的指标",
       "metricImportTooMany": "单次最多导入 200 条，请拆分文件",
+      "metricImportPreviewFailed": "预览导入结果失败",
+      "metricImportFailed": "导入失败",
       "metricExportEmpty": "当前没有可导出的自定义指标",
       "metricExportBuiltinOnly": "内置指标不可导出修改，请用导入新增自定义指标",
       "baseObject": "基础",

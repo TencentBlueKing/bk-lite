@@ -11,9 +11,28 @@ const apiMocks = vi.hoisted(() => ({
   importMonitorMetrics: vi.fn()
 }));
 
+const messageMocks = vi.hoisted(() => ({
+  error: vi.fn(),
+  success: vi.fn(),
+  warning: vi.fn()
+}));
+
 vi.mock('@/app/monitor/api/integration', () => ({
   default: () => apiMocks
 }));
+
+vi.mock('antd', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('antd')>();
+  return {
+    ...actual,
+    message: {
+      ...actual.message,
+      error: messageMocks.error,
+      success: messageMocks.success,
+      warning: messageMocks.warning
+    }
+  };
+});
 
 vi.mock('@/utils/i18n', () => ({
   useTranslation: () => ({
@@ -48,6 +67,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  messageMocks.error.mockReset();
+  messageMocks.success.mockReset();
+  messageMocks.warning.mockReset();
 });
 
 describe('MetricImportModal', () => {
@@ -106,5 +128,76 @@ describe('MetricImportModal', () => {
       });
       expect(onSuccess).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('toasts backend errors when preview fails instead of staying silent', async () => {
+    apiMocks.importMonitorMetrics.mockRejectedValueOnce(new Error('插件不存在'));
+    const ref = createRef<ModalRef>();
+    const user = userEvent.setup();
+    render(
+      <MetricImportModal ref={ref} pluginId={8} monitorObject={3} />
+    );
+
+    act(() => {
+      ref.current?.showModal({
+        type: 'import',
+        title: 'import',
+        form: {}
+      });
+    });
+
+    const textarea = await screen.findByPlaceholderText('{"metrics":[]}');
+    await user.click(textarea);
+    await user.paste(JSON.stringify(SAMPLE_METRIC_CATALOG));
+    await user.tab();
+
+    await waitFor(() => {
+      expect(messageMocks.error).toHaveBeenCalledWith('插件不存在');
+    });
+    expect(
+      screen.getByText('common.confirm').closest('button')?.disabled
+    ).toBe(true);
+  });
+
+  it('toasts backend errors when confirm import fails', async () => {
+    const onSuccess = vi.fn();
+    const ref = createRef<ModalRef>();
+    const user = userEvent.setup();
+    render(
+      <MetricImportModal
+        ref={ref}
+        pluginId={8}
+        monitorObject={3}
+        onSuccess={onSuccess}
+      />
+    );
+
+    act(() => {
+      ref.current?.showModal({
+        type: 'import',
+        title: 'import',
+        form: {}
+      });
+    });
+
+    const textarea = await screen.findByPlaceholderText('{"metrics":[]}');
+    await user.click(textarea);
+    await user.paste(JSON.stringify(SAMPLE_METRIC_CATALOG));
+    await user.tab();
+
+    await waitFor(() => {
+      expect(apiMocks.importMonitorMetrics).toHaveBeenCalledTimes(1);
+    });
+
+    apiMocks.importMonitorMetrics.mockRejectedValueOnce(new Error('没有编辑指标权限'));
+    await user.click(screen.getByText('common.confirm'));
+
+    await waitFor(() => {
+      expect(messageMocks.error).toHaveBeenCalledWith('没有编辑指标权限');
+    });
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(
+      screen.getByText('common.confirm').closest('button')?.disabled
+    ).toBe(false);
   });
 });

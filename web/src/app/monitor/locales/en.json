@@ -996,6 +996,8 @@
       "metricImportInvalidJson": "Could not parse JSON",
       "metricImportEmpty": "No metrics to import",
       "metricImportTooMany": "Import at most 200 metrics at a time. Split the file.",
+      "metricImportPreviewFailed": "Could not preview the import",
+      "metricImportFailed": "Import failed",
       "metricExportEmpty": "There are no custom metrics to export",
       "metricExportBuiltinOnly": "Built-in metrics cannot be exported for editing. Import to add custom metrics.",
       "baseObject": "Base",

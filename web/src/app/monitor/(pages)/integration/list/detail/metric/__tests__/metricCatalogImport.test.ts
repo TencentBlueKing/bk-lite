@@ -66,7 +66,9 @@ describe('metric catalog i18n', () => {
       'importMetrics',
       'exportMetrics',
       'downloadSampleMetrics',
-      'emptyMetricCatalog'
+      'emptyMetricCatalog',
+      'metricImportPreviewFailed',
+      'metricImportFailed'
     ] as const;
     for (const key of keys) {
       expect(zh.monitor.integrations[key]).toBeTruthy();

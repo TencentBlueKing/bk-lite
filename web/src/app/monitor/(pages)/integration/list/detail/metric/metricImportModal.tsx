@@ -40,6 +40,16 @@ const emptyPreview = (): MetricCatalogImportResult => ({
   groups_to_create: []
 });
 
+const requestErrorMessage = (error: unknown, fallback: string) => {
+  if (error instanceof Error) {
+    const text = error.message.trim();
+    if (text) {
+      return text;
+    }
+  }
+  return fallback;
+};
+
 const MetricImportModal = forwardRef<ModalRef, MetricImportModalProps>(
   ({ pluginId, monitorObject, onSuccess }, ref) => {
     const { t } = useTranslation();
@@ -84,13 +94,19 @@ const MetricImportModal = forwardRef<ModalRef, MetricImportModalProps>(
             dry_run: true
           });
           setPreview(result || emptyPreview());
-        } catch {
+        } catch (error) {
           setPreview(emptyPreview());
+          message.error(
+            requestErrorMessage(
+              error,
+              t('monitor.integrations.metricImportPreviewFailed')
+            )
+          );
         } finally {
           setPreviewing(false);
         }
       },
-      [importMonitorMetrics, monitorObject, pluginId]
+      [importMonitorMetrics, monitorObject, pluginId, t]
     );
 
     const applyParsedText = async (text: string, conflict = onConflict) => {
@@ -187,6 +203,13 @@ const MetricImportModal = forwardRef<ModalRef, MetricImportModalProps>(
         );
         onSuccess?.();
         handleCancel();
+      } catch (error) {
+        message.error(
+          requestErrorMessage(
+            error,
+            t('monitor.integrations.metricImportFailed')
+          )
+        );
       } finally {
         setConfirmLoading(false);
       }
