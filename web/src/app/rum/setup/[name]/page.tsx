@@ -66,6 +66,8 @@ export default function ApplicationSetupPage() {
   const [release, setRelease] = useState('');
   const [sessionSamplingRate, setSessionSamplingRate] = useState(1);
   const [replayEnabled, setReplayEnabled] = useState(false);
+  const [tracingEnabled, setTracingEnabled] = useState(false);
+  const [traceOrigins, setTraceOrigins] = useState<string[]>([]);
   const [snippets, setSnippets] = useState<RumSnippetSet | null>(null);
   const [snippetError, setSnippetError] = useState('');
   const [collectUrl, setCollectUrl] = useState('');
@@ -158,6 +160,10 @@ export default function ApplicationSetupPage() {
       sdkPackageUrl: sdkPackageUrl || undefined,
       replay: replayEnabled ? { enabled: true } : { enabled: false, samplingRate: 0 },
       sessionSamplingRate,
+      tracing: {
+        enabled: tracingEnabled,
+        propagateTraceHeaderCorsUrls: traceOrigins.map((origin) => origin.trim()).filter(Boolean),
+      },
     })
       .then((set) => {
         if (!cancelled) {
@@ -174,7 +180,7 @@ export default function ApplicationSetupPage() {
     return () => {
       cancelled = true;
     };
-  }, [app, environment, release, sessionSamplingRate, replayEnabled, collectUrl, replayUrl, sdkCdnUrl, sdkPackageUrl, buildSnippets, t]);
+  }, [app, environment, release, sessionSamplingRate, replayEnabled, tracingEnabled, traceOrigins, collectUrl, replayUrl, sdkCdnUrl, sdkPackageUrl, buildSnippets, t]);
 
   const saveOrigins = useCallback(async () => {
     if (!app) return;
@@ -560,7 +566,29 @@ export default function ApplicationSetupPage() {
                     />
                   </div>
                 </div>
+                <div className="space-y-1">
+                  <span className="text-[11px] font-medium tracking-wide text-[var(--color-text-3)]">
+                    {t('rum.detail.tracing', '关联 APM 调用链')}
+                  </span>
+                  <div className="flex h-8 items-center">
+                    <Switch
+                      checked={tracingEnabled}
+                      disabled={!hasKey}
+                      onChange={setTracingEnabled}
+                      aria-label={t('rum.detail.tracing', '关联 APM 调用链')}
+                    />
+                  </div>
+                </div>
               </div>
+              <p className="text-xs text-[var(--color-text-3)]">
+                {t(
+                  'rum.detail.tracingHint',
+                  '被抽中会话的请求会被后端全部记录。跨域接口要允许 traceparent 和 tracestate。',
+                )}
+              </p>
+              {tracingEnabled ? (
+                <OriginEditor origins={traceOrigins} onChange={setTraceOrigins} disabled={!hasKey} />
+              ) : null}
               {snippetError ? <p className="text-sm text-[var(--color-fail)]">{snippetError}</p> : null}
               {!hasKey ? (
                 <p className="text-xs text-[var(--color-text-3)]">

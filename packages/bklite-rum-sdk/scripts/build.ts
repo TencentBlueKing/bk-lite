@@ -7,11 +7,20 @@ const outdir = resolve(packageRoot, 'dist');
 
 await rm(outdir, { force: true, recursive: true });
 
+const faroSdkShim = resolve(packageRoot, 'scripts/faro-sdk-shim.ts');
+const cdnTracingPlugin: Bun.BunPlugin = {
+  name: 'faro-sdk-shim',
+  setup(build) {
+    build.onResolve({ filter: /^@grafana\/faro-web-sdk$/ }, () => ({ path: faroSdkShim }));
+  },
+};
+
 async function build(
   name: string,
   entrypoint: string,
   external: string[],
   format: 'esm' | 'iife' = 'esm',
+  plugins: Bun.BunPlugin[] = [],
 ) {
   const bundle = await Bun.build({
     bundle: true,
@@ -21,6 +30,7 @@ async function build(
     minify: false,
     naming: name,
     outdir,
+    plugins,
     sourcemap: 'external',
     target: 'browser',
   });
@@ -32,10 +42,17 @@ async function build(
 
 // NPM entry keeps @grafana/faro-web-sdk external (consumer installs it).
 await build('index.js', 'scripts/bundle-entry.ts', ['@grafana/faro-web-sdk']);
+// Tracing is a separate entry so apps that do not link APM skip faro-web-tracing.
+await build('tracing.js', 'scripts/tracing-bundle-entry.ts', [
+  '@grafana/faro-web-sdk',
+  '@grafana/faro-web-tracing',
+  '@opentelemetry/core',
+]);
 // CDN snippets use a classic <script src> plus a global initCoreRum() call.
 // ESM would leave `export { ... }` in the file and the snippet would throw.
 await build('bklite-rum-sdk.cdn.js', 'scripts/cdn-entry.ts', [], 'iife');
 await build('bklite-rum-replay.js', 'scripts/replay-entry.ts', []);
+await build('bklite-rum-tracing.js', 'scripts/tracing-entry.ts', [], 'esm', [cdnTracingPlugin]);
 
 const declarations = Bun.spawnSync({
   cmd: [
@@ -59,6 +76,7 @@ const webPublicRum = resolve(packageRoot, '../../web/public/rum');
 await mkdir(webPublicRum, { recursive: true });
 await cp(resolve(outdir, 'bklite-rum-sdk.cdn.js'), resolve(webPublicRum, 'bklite-rum-sdk.js'));
 await cp(resolve(outdir, 'bklite-rum-replay.js'), resolve(webPublicRum, 'bklite-rum-replay.js'));
+await cp(resolve(outdir, 'bklite-rum-tracing.js'), resolve(webPublicRum, 'bklite-rum-tracing.js'));
 
 // Versioned install tarball sits next to the CDN scripts. --ignore-scripts
 // skips prepack, which is this build, so pack does not recurse.
