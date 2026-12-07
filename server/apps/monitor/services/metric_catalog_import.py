@@ -17,6 +17,7 @@ from apps.monitor.services.custom_script_plugin import (
 from apps.monitor.services.plugin import MonitorPluginService
 from apps.monitor.utils.metric_query_labels import ensure_metric_labels_placeholder
 
+METRIC_CATALOG_SHAPE_ERROR = "指标目录必须是数组，或包含 metrics 数组的对象"
 METRIC_CATALOG_IMPORT_REQUIRED_FIELDS = (
     "name",
     "display_name",
@@ -34,13 +35,20 @@ SKIP_NO_EDIT = "no_edit_permission"
 SKIP_VALIDATION = "validation"
 
 
-def extract_metric_catalog_items(raw):
-    """接受指标数组，或带 metrics 键的插件导出 JSON。"""
+def parse_metric_catalog_items(raw):
+    """接受指标数组，或带 metrics 键的插件导出 JSON。格式不对时返回 None。"""
     if isinstance(raw, list):
         return raw
     if isinstance(raw, dict) and isinstance(raw.get("metrics"), list):
         return raw["metrics"]
-    raise ValidationAppException("指标目录必须是数组，或包含 metrics 数组的对象")
+    return None
+
+
+def extract_metric_catalog_items(raw):
+    items = parse_metric_catalog_items(raw)
+    if items is None:
+        raise ValidationAppException(METRIC_CATALOG_SHAPE_ERROR)
+    return items
 
 
 def _row_error(name, code, message):

@@ -261,13 +261,11 @@ class MetricCatalogImportSerializer(serializers.Serializer):
     dry_run = serializers.BooleanField(required=False, default=False)
 
     def validate_metrics(self, value):
-        from apps.core.exceptions.base_app_exception import ValidationAppException
-        from apps.monitor.services.metric_catalog_import import extract_metric_catalog_items
+        from apps.monitor.services.metric_catalog_import import METRIC_CATALOG_SHAPE_ERROR, parse_metric_catalog_items
 
-        try:
-            items = extract_metric_catalog_items(value)
-        except ValidationAppException as exc:
-            raise serializers.ValidationError(str(exc)) from exc
+        items = parse_metric_catalog_items(value)
+        if items is None:
+            raise serializers.ValidationError(METRIC_CATALOG_SHAPE_ERROR)
         if len(items) > METRIC_CATALOG_IMPORT_MAX_SIZE:
             raise serializers.ValidationError(f"单次导入不超过 {METRIC_CATALOG_IMPORT_MAX_SIZE} 条")
         if not items:

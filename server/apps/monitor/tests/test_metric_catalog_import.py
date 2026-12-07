@@ -9,17 +9,20 @@ from apps.base.models import User
 from apps.core.exceptions.base_app_exception import ValidationAppException
 from apps.monitor.models import MonitorObject, MonitorPlugin
 from apps.monitor.models.monitor_metrics import Metric, MetricGroup
-from apps.monitor.services.metric_catalog_import import extract_metric_catalog_items
+from apps.monitor.services.metric_catalog_import import METRIC_CATALOG_SHAPE_ERROR, extract_metric_catalog_items, parse_metric_catalog_items
 from apps.monitor.views.monitor_metrics import MetricViewSet
 
 
 def test_extract_metric_catalog_items_accepts_array_and_plugin_export():
     items = [{"name": "cpu"}]
+    assert parse_metric_catalog_items(items) == items
+    assert parse_metric_catalog_items({"plugin": "x", "metrics": items}) == items
     assert extract_metric_catalog_items(items) == items
     assert extract_metric_catalog_items({"plugin": "x", "metrics": items}) == items
 
 
 def test_extract_metric_catalog_items_rejects_invalid_payload():
+    assert parse_metric_catalog_items({"plugin": "x"}) is None
     with pytest.raises(ValidationAppException, match="metrics"):
         extract_metric_catalog_items({"plugin": "x"})
 
@@ -327,6 +330,28 @@ def test_import_skips_invalid_rows_and_keeps_valid_ones():
     assert "invalid" in skipped_codes
     assert "duplicate_in_file" in skipped_codes
     assert Metric.objects.filter(monitor_plugin=plugin).count() == 1
+
+
+@pytest.mark.django_db
+def test_import_rejects_invalid_metrics_shape_without_exception_text():
+    monitor_object, plugin = _plugin_fixture(suffix="shape")
+    user = _superuser("catalog_import_shape")
+    response = _import(
+        user,
+        {
+            "monitor_plugin": plugin.id,
+            "monitor_object": monitor_object.id,
+            "metrics": {"plugin": "x"},
+        },
+    )
+    response.render()
+    payload = json.loads(response.content)
+    text = json.dumps(payload, ensure_ascii=False)
+
+    assert response.status_code == 400
+    assert METRIC_CATALOG_SHAPE_ERROR in text
+    assert "Traceback" not in text
+    assert "ValidationAppException" not in text
 
 
 @pytest.mark.django_db
