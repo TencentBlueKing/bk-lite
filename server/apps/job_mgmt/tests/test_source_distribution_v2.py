@@ -213,8 +213,8 @@ def test_authorized_and_canonical_snapshot(monkeypatch):
     from apps.job_mgmt.services.execution_service import ExecutionAuthorizationError
     from apps.job_mgmt.services.execution_service import ExecutionService as Service
 
-    src = Target.objects.create(name="s", ip="10.0.0.1", team=[1])
-    dest = Target.objects.create(name="d", ip="10.0.0.2", team=[1])
+    src = Target.objects.create(name="s", ip="10.0.0.1", team=[1], ssh_user="qa", ssh_password="qa-placeholder")
+    dest = Target.objects.create(name="d", ip="10.0.0.2", team=[1], ssh_user="qa", ssh_password="qa-placeholder")
     other = Target.objects.create(name="private", ip="10.0.0.3", team=[9])
     monkeypatch.setattr(Service, "_dispatch_or_raise", Mock())
     monkeypatch.setattr(Service, "check_dangerous_path", Mock())
