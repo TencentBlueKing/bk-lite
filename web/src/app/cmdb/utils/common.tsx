@@ -153,7 +153,7 @@ const TableFieldReadonlyDisplay: React.FC<{
       return sum + (col.column_type === 'number' ? 160 : 220);
     }, 0);
 
-    return Math.max(totalColumnWidth, 960);
+    return totalColumnWidth;
   }, [sortedCols]);
 
   const handleExport = () => {
