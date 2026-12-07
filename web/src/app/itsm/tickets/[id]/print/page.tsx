@@ -42,16 +42,21 @@ export default function Page() {
     return () => { current = false; };
   }, [attempt, fallback, getTicketPrint, id, ready]);
 
-  return <section className="mx-auto flex w-full flex-col gap-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
-    <header className="flex flex-wrap items-center gap-3 border-b border-[var(--color-border)] pb-3">
-      <ItsmBackButton label={t('itsm.print.backToDetail')} href={`/itsp/tickets/${id}${fromTicketCenter ? '?from=tickets' : ''}`} />
-      <h1 className="text-base font-semibold">{t('itsm.print.title')}</h1>
-      <Button type="primary" icon={<PrinterOutlined aria-hidden />} className="ml-auto" disabled={preview.status !== 'ready' || !canPrint}
+  const previewFrame = 'h-full min-h-0 w-full overflow-hidden';
+  return <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden">
+    <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-md bg-[var(--color-bg)] px-4 py-3">
+      <div className="flex min-w-0 items-center gap-3">
+        <ItsmBackButton label={t('itsm.print.backToDetail')} href={`/itsp/tickets/${id}${fromTicketCenter ? '?from=tickets' : ''}`} />
+        <h1 className="m-0 truncate text-base font-semibold text-[var(--color-text-1)]">{t('itsm.print.title')}</h1>
+      </div>
+      <Button type="primary" icon={<PrinterOutlined aria-hidden />} disabled={preview.status !== 'ready' || !canPrint}
         onClick={() => frame.current?.contentWindow?.print()}>{t('itsm.print.action')}</Button>
     </header>
     {preview.status === 'error' && <Alert type="error" message={preview.message}
       action={<Button onClick={() => setAttempt(value => value + 1)}>{t('itsm.common.retry')}</Button>} />}
-    {preview.status === 'loading' && <PrintDocumentSkeleton label={t('itsm.print.loading')} />}
-    {preview.status === 'ready' && <PrintDocument title={t('itsm.print.ticketPreview')} html={preview.html} frameRef={frame} onLoad={() => setCanPrint(true)} />}
-  </section>;
+    {preview.status !== 'error' && <div className="min-h-0 flex-1 overflow-hidden rounded-md bg-[var(--color-bg)]">
+      {preview.status === 'loading' && <PrintDocumentSkeleton className={previewFrame} label={t('itsm.print.loading')} />}
+      {preview.status === 'ready' && <PrintDocument className={previewFrame} title={t('itsm.print.ticketPreview')} html={preview.html} frameRef={frame} onLoad={() => setCanPrint(true)} />}
+    </div>}
+  </div>;
 }

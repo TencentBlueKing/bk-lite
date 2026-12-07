@@ -25,9 +25,13 @@ it('当前节点有可见定位标识，离开节点后移除', () => {
   const props = { data: { label: '提单', nodeType: 'submit', state: 'current', assignees: ['张三'] } } as ComponentProps<typeof ProgressNode>;
   const { rerender } = render(<ProgressNode {...props} />);
   expect(screen.getByText('当前节点')).toBeTruthy();
-  expect(screen.getByLabelText('提单，待处理').getAttribute('aria-current')).toBe('step');
+  const current = screen.getByLabelText('提单，待处理');
+  expect(current.getAttribute('aria-current')).toBe('step');
+  expect(current.className).toContain('color-mix(in_srgb,var(--color-warning)_6%,var(--color-bg))');
+  expect(current.className).not.toContain('border-2');
   rerender(<ProgressNode {...props} data={{ ...props.data, state: 'done', outcome: 'passed' }} />);
   expect(screen.queryByText('当前节点')).toBeNull();
+  expect(screen.getByLabelText('提单，已流转').className).toContain('color-mix(in_srgb,var(--color-primary)_6%,var(--color-bg))');
 });
 
 it('系统执行期间标明实际节点，结果返回后移除旋转标识', () => {

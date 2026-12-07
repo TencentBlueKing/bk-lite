@@ -47,12 +47,8 @@ export default function SettingsPage() {
   const disabled = !canEdit || saving;
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3">
-        <div className="text-sm font-medium text-[var(--color-text-1)]">{t('itsm.admin.basic')}</div>
-        {canEdit && <Button type="primary" loading={saving} onClick={() => { void save(); }}>{t('itsm.common.save')}</Button>}
-      </div>
-      <div className="flex flex-col gap-6 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+    <div className="rounded-md bg-[var(--color-bg)] p-4">
+      <div className="flex flex-col gap-6">
         <FieldRow label={t('itsm.admin.productName')}>
           <Input aria-label={t('itsm.admin.productName')} maxLength={100} disabled={disabled} value={form.product_name} onChange={event => setForm({ ...form, product_name: event.target.value })} />
         </FieldRow>
@@ -77,6 +73,11 @@ export default function SettingsPage() {
           <Switch aria-label={t('itsm.admin.showLog')} disabled={disabled} checked={form.show_process_log} onChange={checked => setForm({ ...form, show_process_log: checked })} />
         </FieldRow>
       </div>
+      {canEdit && (
+        <div className="mt-6 border-t border-[var(--color-border)] pt-4">
+          <Button type="primary" loading={saving} onClick={() => { void save(); }}>{t('itsm.common.save')}</Button>
+        </div>
+      )}
     </div>
   );
 }

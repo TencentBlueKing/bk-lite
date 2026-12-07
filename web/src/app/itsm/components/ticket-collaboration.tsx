@@ -113,7 +113,7 @@ export function TicketCollaboration({ ticketId, extraTabs = [], historyFirst = f
       </div> },
       ...extraTabs.filter((item) => !historyFirst || (item.key !== 'history' && item.key !== 'sla')),
     ]} />
-    <Modal title={preview?.name} open={Boolean(preview)} footer={null} onCancel={() => setPreview(undefined)} destroyOnHidden>
+    <Modal centered title={preview?.name} open={Boolean(preview)} footer={null} onCancel={() => setPreview(undefined)} destroyOnHidden>
       {/* 私有图片仅按需签发短期地址，不接受 HTML/SVG 作为图片预览。 */}
       {preview ? <img src={preview.url} alt={preview.name} className="max-h-[70vh] max-w-full object-contain" /> : null}
     </Modal>
