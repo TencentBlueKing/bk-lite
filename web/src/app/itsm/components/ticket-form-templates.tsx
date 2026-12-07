@@ -74,11 +74,11 @@ export function TicketFormTemplates({ serviceId, form, fields, disabled }: {
   return <>
     <Button disabled={disabled} onClick={() => { setError(''); setOpen('choose'); }}>套用模板</Button>
     <Button disabled={disabled} onClick={() => { setError(''); setOpen('save'); }}>保存为模板</Button>
-    <Modal title="保存提单模板" open={open === 'save'} okText="保存模板" okButtonProps={{ disabled: !name.trim(), loading: busy }} onOk={() => void save()} onCancel={() => setOpen(null)}>
+    <Modal centered title="保存提单模板" open={open === 'save'} okText="保存模板" okButtonProps={{ disabled: !name.trim(), loading: busy }} onOk={() => void save()} onCancel={() => setOpen(null)}>
       <p className="text-sm text-[var(--color-text-3)]">保存当前已填写的普通字段，供同一流程再次提单使用。动态取数选项、附件和签名需要重新填写。</p>
       <Input aria-label="模板名称" maxLength={100} showCount placeholder="输入模板名称" value={name} onChange={event => setName(event.target.value)} onPressEnter={() => void save()} />
     </Modal>
-    <Modal title="套用提单模板" open={open === 'choose'} footer={null} onCancel={() => setOpen(null)}>
+    <Modal centered title="套用提单模板" open={open === 'choose'} footer={null} onCancel={() => setOpen(null)}>
       <p className="text-sm text-[var(--color-text-3)]">选择后会替换当前填写的字段。动态取数选项、附件和签名需要重新填写。</p>
       {error ? <div role="alert" className="mb-3 text-red-500">{error} <Button size="small" onClick={() => void load()}>重试</Button></div> : null}
       <List dataSource={items} locale={{ emptyText: <Empty description="当前流程暂无提单模板" /> }} renderItem={item => <List.Item actions={[

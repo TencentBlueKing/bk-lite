@@ -204,8 +204,10 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
         setTemplateOpen(false); message.success('已复制模板，请保存流程');
       }}>
         <div className="flex flex-col gap-6">
-          <Select className="w-full" aria-label="选择表单模板" placeholder="请选择表单模板" showSearch optionFilterProp="label" loading={templateLoading} value={templateId} options={templates.map(item=>({value:item.id,label:item.name}))} onChange={id=>void selectTemplate(id)} />
-          <Alert type="info" showIcon message="复制后独立维护，不影响原模板。应用将替换当前表单并清空节点字段权限，请重新检查节点配置。" />
+          <div>
+            <Select className="w-full" aria-label="选择表单模板" placeholder="请选择表单模板" showSearch optionFilterProp="label" loading={templateLoading} value={templateId} options={templates.map(item=>({value:item.id,label:item.name}))} onChange={id=>void selectTemplate(id)} />
+            <p className="m-0 mt-1 text-xs text-[var(--color-text-3)]">复制后独立维护，不影响原模板。应用将替换当前表单并清空节点字段权限，请重新检查节点配置。</p>
+          </div>
           {templateSchema && <FormRenderer key={templateId} schema={templateSchema} readOnly hideSubmit onSubmit={()=>undefined} />}
         </div>
       </OperateModal>
@@ -229,7 +231,7 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
                 key: 'form',
                 label: t('itsm.design.formTab'),
                 children: (
-                  <div className={`h-full ${locked ? 'pointer-events-none opacity-60' : ''}`}>
+                  <div className={`h-full min-h-0 overflow-hidden ${locked ? 'pointer-events-none opacity-60' : ''}`}>
                     <FormDesigner fields={fields} onChange={setFields} />
                   </div>
                 ),

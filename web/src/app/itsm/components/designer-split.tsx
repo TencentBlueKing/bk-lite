@@ -97,11 +97,11 @@ export function SplitEdge({
       <button
         type="button"
         aria-label={label}
-        className="absolute top-1/2 left-1/2 flex h-10 w-[30px] -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md border-[1px] border-solid border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text-2)] shadow-[0_1px_3px_rgba(0,0,0,0.12)] hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] focus-visible:outline focus-visible:outline-[var(--color-primary)]"
+        className="absolute top-1/2 left-1/2 flex h-10 w-[26px] -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md border-[1px] border-solid border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text-2)] shadow-[0_1px_3px_rgba(0,0,0,0.12)] hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] focus-visible:outline focus-visible:outline-[var(--color-primary)]"
         onMouseDown={(event) => event.stopPropagation()}
         onClick={onToggle}
       >
-        <svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true" className={edge === 'right' ? '-translate-x-2' : 'translate-x-2'}>
+        <svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true" className={edge === 'right' ? '-translate-x-1.5' : 'translate-x-1.5'}>
           <path d={pointLeft ? 'M9 2.5 L4.5 7 L9 11.5' : 'M5 2.5 L9.5 7 L5 11.5'} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>

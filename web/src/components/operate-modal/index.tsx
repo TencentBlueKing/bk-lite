@@ -58,13 +58,13 @@ const OperateModal: React.FC<CustomModalProps> = ({
         </div>
       }
       footer={footer}
-      centered={centered}
       maskClosable={maskClosable}
       // 默认预挂载，供 useEffect + setFieldsValue 的编辑弹窗首次打开回填。
       // 若调用方要靠 destroyOnHidden + initialValues 重挂载（如节点配置），则不能预挂载，否则会锁死空表单。
       forceRender={!shouldDestroyOnHidden}
       destroyOnHidden={shouldDestroyOnHidden}
       {...modalProps}
+      centered={centered}
       open={open ?? visible}
     />
   );

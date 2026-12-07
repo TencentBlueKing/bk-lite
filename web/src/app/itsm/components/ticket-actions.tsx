@@ -1,5 +1,6 @@
 'use client';
 
+import { DownOutlined, UpOutlined } from '@ant-design/icons';
 import { Button, Dropdown, Input, Select } from 'antd';
 import dayjs from 'dayjs';
 import { useId, useState } from 'react';
@@ -36,6 +37,7 @@ export function TicketActions({ ticket, busy, operate, onTaskChange }: Props) {
   const [taskId, setTaskId] = useState<number>();
   const task = tasks.find(item => item.id === (onTaskChange ? ticket.selected_task_id : taskId)) || tasks[0];
   const [pending, setPending] = useState<PendingOperation>();
+  const [moreOpen, setMoreOpen] = useState(false);
   const [target, setTarget] = useState<string[]>([]);
   const [opinion, setOpinion] = useState('');
   const [returnTarget, setReturnTarget] = useState<string>();
@@ -90,7 +92,7 @@ export function TicketActions({ ticket, busy, operate, onTaskChange }: Props) {
       {tasks.length > 1 ? <Select aria-label="处理任务" value={task?.id} disabled={busy} onChange={onTaskChange || setTaskId} options={tasks.map(item => ({ value: item.id, label: item.node_name || item.node_id }))} /> : null}
       {configured.map(row => renderButton(row.action, displayActionLabel(row, ticketActionLabel)))}
       {visible.map(value => renderButton(value))}
-      {more.length ? <Dropdown disabled={busy} menu={{ items: more.map(value => ({ key: value, label: ticketActionLabel(value), danger: DANGER_ACTIONS.has(value), onClick: () => select(value, ticketActionLabel(value)) })) }}><Button disabled={busy}>更多操作</Button></Dropdown> : null}
+      {more.length ? <Dropdown disabled={busy} open={moreOpen} onOpenChange={setMoreOpen} menu={{ items: more.map(value => ({ key: value, label: ticketActionLabel(value), danger: DANGER_ACTIONS.has(value), onClick: () => select(value, ticketActionLabel(value)) })) }}><Button disabled={busy} aria-expanded={moreOpen} className="inline-flex items-center gap-1">更多操作{moreOpen ? <UpOutlined aria-hidden className="text-xs" /> : <DownOutlined aria-hidden className="text-xs" />}</Button></Dropdown> : null}
       {primary && !configuredActions.has(primary) ? renderButton(primary) : null}
     </div>
     <Modal formValue={{ target, opinion, returnTarget }} title={`${pending?.label || ''}工单`} open={Boolean(pending)}
