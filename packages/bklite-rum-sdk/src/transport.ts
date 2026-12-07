@@ -30,7 +30,7 @@ export interface CoreRumTransportOptions {
 }
 
 export interface CoreRumDebugEvent {
-  channel: 'ordinary' | 'replay' | 'traces';
+  channel: 'ordinary' | 'replay';
   reason:
     | 'event-too-large'
     | 'invalid-item'
@@ -410,15 +410,11 @@ export class CoreRumTransport extends BaseTransport {
       return;
     }
 
-    const { collect, replay, traces } = classifyItems(items);
+    const { collect, replay } = classifyItems(items);
     const operations: Promise<void>[] = [];
     if (collect.length > 0) {
-      const channel = traces.length === collect.length ? 'traces' : 'ordinary';
       operations.push(
-        this.settle(
-          channel,
-          this.enqueueCollect(collect, this.ordinaryQueue, channel),
-        ),
+        this.settle('ordinary', this.enqueueCollect(collect, this.ordinaryQueue)),
       );
     }
     if (this.options.replay?.enabled === true) {
@@ -628,7 +624,6 @@ export class CoreRumTransport extends BaseTransport {
   private enqueueCollect(
     items: TransportItem[],
     queue: BoundedConcurrentQueue,
-    channel: 'ordinary' | 'traces',
   ): Promise<void> {
     const chunks: TransportItem[][] = [];
     let current: TransportItem[] = [];
@@ -639,7 +634,7 @@ export class CoreRumTransport extends BaseTransport {
       try {
         candidateBody = JSON.stringify(createCollectBatch(candidate).body);
       } catch {
-        this.debug(channel, 'invalid-item');
+        this.debug('ordinary', 'invalid-item');
         continue;
       }
 
@@ -655,11 +650,11 @@ export class CoreRumTransport extends BaseTransport {
       try {
         singleBody = JSON.stringify(createCollectBatch([item]).body);
       } catch {
-        this.debug(channel, 'invalid-item');
+        this.debug('ordinary', 'invalid-item');
         continue;
       }
       if (byteLength(singleBody) > MAX_COLLECT_BODY_BYTES) {
-        this.debug(channel, 'event-too-large');
+        this.debug('ordinary', 'event-too-large');
         continue;
       }
       current = [item];

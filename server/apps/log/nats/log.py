@@ -778,3 +778,29 @@ def log_search_structured(query_data=None, user_info=None, **kwargs):
         user_info,
         query_data.get("log_group_ids"),
     )
+
+
+@nats_client.register
+def log_query_active_alerts_from_alert_center(params):
+    """告警中心关闭前查询仍活跃的日志告警 ID。签名为 (params)，须整包。"""
+    from apps.log.services.alert_center_writeback import query_active_alert_ids
+
+    params = dict(params or {})
+    return {
+        "result": True,
+        "message": "",
+        "data": {"active_ids": query_active_alert_ids(params.get("alert_ids"))},
+    }
+
+
+@nats_client.register
+def log_close_alerts_from_alert_center(params):
+    """告警中心人工关闭后系统关闭对应日志告警。签名为 (params)，须整包。"""
+    from apps.log.services.alert_center_writeback import close_alerts_from_alert_center
+
+    params = dict(params or {})
+    return close_alerts_from_alert_center(
+        params.get("alert_ids"),
+        operator=params.get("operator") or "",
+        reason=params.get("reason") or "alert_center_manual_close",
+    )

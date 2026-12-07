@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs';
-import { JobFollowupFailures } from '@bk-lite/chat-content/ui';
+import { JobExecutionDetails } from '@bk-lite/chat-content/ui';
 import EntityCard from '@/app/opspilot/components/opspilot-entity-card';
 import SectionHeader from '@/components/section-header';
 import SkillCard from '@/app/opspilot/components/opspilot-skill-card';
@@ -180,13 +180,20 @@ type Story = StoryObj<typeof meta>;
 
 export const Overview: Story = {};
 
-export const JobFollowupCheckFailures: Story = {
+export const JobExecutionProcess: Story = {
   render: () => (
     <div className="max-w-xs">
-      <JobFollowupFailures failures={[
-        { task_id: 42, attempt: 1, stage: 'validation', reason: '脚本缺少检查服务运行状态的命令。' },
-        { task_id: 42, attempt: 2, stage: 'reviewing', reason: '检查失败时脚本仍成功退出。' },
-      ]} />
+      <p>已重启服务并核验运行状态。</p>
+      <JobExecutionDetails
+        outputs={[
+          { task_id: 42, status: '成功', job_name: '检查服务管理方式', targets: [{ name: '测试节点', stdout: 'service available', exit_code: 0 }] },
+          { task_id: 43, status: '成功', job_name: '重启服务并核验', targets: [{ name: '测试节点', stdout: 'state: running', exit_code: 0 }] },
+        ]}
+        failures={[
+          { task_id: 42, attempt: 1, stage: 'validation', reason: '脚本缺少检查服务运行状态的命令。' },
+          { task_id: 42, attempt: 2, stage: 'reviewing', reason: '检查失败时脚本仍成功退出。' },
+        ]}
+      />
     </div>
   ),
 };

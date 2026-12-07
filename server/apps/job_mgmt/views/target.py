@@ -2,10 +2,13 @@
 
 import time
 import uuid
+from urllib.parse import quote
 
+from django.http import HttpResponse
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
@@ -23,6 +26,9 @@ from apps.job_mgmt.serializers.organization_batch import OrganizationAdjustmentS
 from apps.job_mgmt.serializers.target import TargetSerializer, TargetTestConnectionSerializer
 from apps.job_mgmt.services.error_response import exception_to_response
 from apps.job_mgmt.services.execution_base_service import ExecutionTaskBaseService
+from apps.job_mgmt.services.manual_target_secret import is_unconfigured_manual_message, manual_secret_ready, manual_unconfigured_message
+from apps.job_mgmt.services.target_import import TargetImportRowError, import_target_workbook
+from apps.job_mgmt.services.target_import_excel import TEMPLATE_FILENAME, TargetImportFileError, build_target_import_template
 from apps.job_mgmt.services.target_vault import request_credential_actor
 from apps.job_mgmt.utils.i18n import job_message
 from apps.job_mgmt.views.organization_batch import OrganizationBatchMixin
@@ -321,6 +327,47 @@ class TargetViewSet(OrganizationBatchMixin, AuthViewSet):
                 request=request,
             )
 
+    @action(detail=False, methods=["get"], url_path="import_template")
+    @HasPermission("target-View,target-Add,target-Edit")
+    def import_template(self, request):
+        """下载目标导入模板。表头固定中文，不随界面语言切换。"""
+        content = build_target_import_template()
+        response = HttpResponse(
+            content,
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        response["Content-Disposition"] = f"attachment; filename=\"target-import-template.xlsx\"; filename*=UTF-8''{quote(TEMPLATE_FILENAME)}"
+        return response
+
+    @action(detail=False, methods=["post"], url_path="import", parser_classes=[MultiPartParser, FormParser])
+    @HasPermission("target-Add,target-Edit")
+    def import_targets(self, request):
+        """按行导入目标。整文件错误返回 4xx；行级失败仍返回 200 和 failed 列表。"""
+        self._validate_current_team_permission(request)
+
+        def assert_can_update(target, org_ids):
+            access_error = self._validate_update_access(request, target, {"team": org_ids})
+            if access_error is not None:
+                raise TargetImportRowError("无权修改该目标")
+
+        try:
+            result = import_target_workbook(
+                request.FILES.get("file"),
+                request,
+                can_add=True,
+                can_edit=True,
+                assert_can_update=assert_can_update,
+            )
+        except TargetImportFileError as exc:
+            return Response({"message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        created_count = len(result["created"])
+        updated_count = len(result["updated"])
+        if created_count or updated_count:
+            log_operation(
+                request, "create" if created_count and not updated_count else "update", "job", f"导入目标: 新增{created_count}条，更新{updated_count}条"
+            )
+        return Response(result)
+
     @action(detail=False, methods=["post"])
     @HasPermission("target-Delete")
     def batch_delete(self, request):
@@ -350,6 +397,8 @@ class TargetViewSet(OrganizationBatchMixin, AuthViewSet):
 
         serializer = TargetTestConnectionSerializer(data=request.data, context={"saved_target": target, "request": request}, partial=True)
         serializer.is_valid(raise_exception=True)
+        if getattr(serializer, "manual_secret_blocked", False):
+            return Response({"success": False, "message": serializer.manual_secret_message})
         draft = serializer.validated_data
         if serializer.changes_connection(target):
             return self._test_edited_connection(request, draft, target)
@@ -383,12 +432,29 @@ class TargetViewSet(OrganizationBatchMixin, AuthViewSet):
             if os_type == OSType.LINUX:
                 secret_key = "ssh_password" if draft["ssh_credential_type"] == SSHCredentialType.PASSWORD else "ssh_key_file"
             if not draft.get(secret_key):
-                credentials = ExecutionTaskBaseService._build_host_credentials([saved_target])
+                if not manual_secret_ready(saved_target):
+                    return Response({"success": False, "message": manual_unconfigured_message(saved_target.name)})
+                try:
+                    credentials = ExecutionTaskBaseService._build_host_credentials([saved_target])
+                except ValueError as exc:
+                    if is_unconfigured_manual_message(str(exc)):
+                        return Response({"success": False, "message": str(exc)})
+                    raise
                 if not credentials:
                     return Response(
                         {"success": False, "message": job_message(None, "error.target_credentials_missing", "Target has no usable credentials")}
                     )
                 stored = credentials[0]
+
+        if not vault and saved_target is not None:
+            if os_type == OSType.WINDOWS:
+                secret_ready = bool((draft.get("winrm_user") or "") and (draft.get("winrm_password") or stored.get("password")))
+            elif draft.get("ssh_credential_type", SSHCredentialType.PASSWORD) == SSHCredentialType.KEY:
+                secret_ready = bool((draft.get("ssh_user") or "") and (draft.get("ssh_key_file") or stored.get("private_key_content")))
+            else:
+                secret_ready = bool((draft.get("ssh_user") or "") and (draft.get("ssh_password") or stored.get("password")))
+            if not secret_ready:
+                return Response({"success": False, "message": manual_unconfigured_message(saved_target.name)})
 
         if os_type == OSType.WINDOWS:
             return TargetViewSet._perform_windows_connection_test(draft, stored, vault)

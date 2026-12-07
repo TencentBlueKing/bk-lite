@@ -1,4 +1,6 @@
-import type { BrowserStepProgressData, BrowserStepsHistory, AgentStepProgressData, JobFollowupCheckFailure } from '@bk-lite/chat-content/types';
+import type { BrowserStepProgressData, BrowserStepsHistory, AgentStepProgressData } from '@bk-lite/chat-content/types';
+import type { ChatContentState } from '@bk-lite/chat-content/events';
+import type { PlannedExecutionActivity, PlannedExecutionStepData } from '@bk-lite/chat-content/plannedExecution';
 export type { BrowserStepAction, BrowserStepProgressData, BrowserStepsHistory, AgentStepProgressData } from '@bk-lite/chat-content/types';
 import type { ApprovalRequest, UserChoiceRequest, WikiCitation, WikiMaterialWrite, SkillViewItem, ConfigDiffReport, ConfigAnalysisReport, ReportFileDownload, RepairCommands } from '@bk-lite/chat-content/types';
 export type { ApprovalRequest, UserChoiceOption, UserChoiceRequest, WikiSearchExplanation, WikiCitation, WikiMaterialWrite, SkillViewItem, ConfigDiffItem, A2UIAction, A2UIReportContract, ConfigDiffReport, ConfigAnalysisReportItem, ConfigAnalysisReportScope, ConfigAnalysisReportScanRange, ConfigAnalysisReportSummary, ConfigAnalysisSeveritySection, ConfigAnalysisRecommendation, ConfigAnalysisReport, ReportFileDownload, RepairCommands } from '@bk-lite/chat-content/types';
@@ -26,15 +28,7 @@ export interface BrowserTaskReceivedData {
 
 
 /** DeepAgent planned_execution_step 分组后的对话展示数据 */
-export interface PlannedExecutionStepView {
-  step_index: number;
-  total_steps: number;
-  objective: string;
-  status: 'running' | 'done' | 'failed' | 'skipped';
-  toolCallIds: string[];
-  reusedPriorResult?: boolean;
-  error?: string;
-}
+export type PlannedExecutionStepView = PlannedExecutionStepData;
 
 export interface PlannedStepToolCallView {
   id: string;
@@ -82,7 +76,11 @@ export interface CustomChatMessage {
   repairCommands?: RepairCommands[];
   agentStepProgress?: AgentStepProgressData[];
   plannedExecutionSteps?: PlannedExecutionStepView[];
-  jobFollowupFailures?: JobFollowupCheckFailure[];
+  plannedExecutionActivity?: PlannedExecutionActivity;
+  jobOutputs?: ChatContentState['jobOutputs'];
+  jobSubmitted?: ChatContentState['jobSubmitted'];
+  jobFollowupFailures?: ChatContentState['jobFollowupFailures'];
+  jobTaskOutcome?: ChatContentState['jobTaskOutcome'];
   /** 规划阶段状态：planning/replanning 时展示「正在规划」反馈 */
   plannedExecutionStatus?: {
     phase: 'planning' | 'replanning' | 'planned' | 'idle' | string;

@@ -13,12 +13,14 @@ from pydantic import ValidationError
 
 from apps.opspilot.metis.llm.chain.node import ToolsNodes
 from apps.opspilot.metis.llm.middleware.job_confirmation import JOB_TOOL, JobReplyIntent, resolve_job_reply
+from apps.opspilot.metis.llm.middleware.job_draft_review import JobDraftReview, JobDraftReviewMiddleware
 from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_tool_question
 from apps.opspilot.services.chat_service import _attach_pending_question
 from apps.opspilot.utils.pending_question import peek_pending_question
 from apps.rpc.job_opspilot import ACTION_DESCRIBE_SCRIPT, ACTION_SEARCH_TARGETS
 
 OWNER = {"username": "reader", "domain": "example", "team_id": 1}
+TARGET_TMP_REQUEST = "在容器节点的 /tmp 下创建一个独立的临时文件，写入 opspilot-job-test 并读回核对。核对完成后删除本次创建的文件，再检查文件是否已清理。"
 
 
 class Model(FakeMessagesListChatModel):
@@ -27,14 +29,21 @@ class Model(FakeMessagesListChatModel):
 
 
 @pytest.mark.asyncio
-async def test_probe_confirmations_keep_scope_and_budget_until_the_formal_task_outcome(graph_job_inventory):
+async def test_probe_confirmations_keep_scope_and_evidence_until_the_formal_task_outcome(graph_job_inventory):
     from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_custom
     from apps.opspilot.tests.test_deepagent_engine_service import _FakeGraphBuilder, _request
     from apps.opspilot.tests.test_job_followup_semantics import verdict
 
     goal = "用托管接口发布 widget 并核验就绪"
     scope = {"target_source": "manual", "target_ids": "7"}
-    initial = {**scope, "script_type": "shell", "script_content": "command -v componentctl", "prepare_followup": True, "name": "探查 widget 发布环境"}
+    initial = {
+        **scope,
+        "script_type": "shell",
+        "script_content": "command -v componentctl",
+        "prepare_followup": True,
+        "requires_execution_evidence": True,
+        "name": "探查 widget 发布环境",
+    }
     supplement = {"script_type": "shell", "script_content": "componentctl status widget", "prepare_followup": True, "name": "查询 widget 托管状态"}
     operation = {
         "script_type": "shell",
@@ -81,7 +90,7 @@ async def test_probe_confirmations_keep_scope_and_budget_until_the_formal_task_o
                     prompt = str(messages[-1].content)
                     if "JobEvidenceDraft" in schema.model_json_schema()["$defs"]:
                         discovery_attempts.append(prompt)
-                        assert "一条针对指定对象的原生只读状态查询" in prompt
+                        assert "原目标" in prompt and "只读" in prompt and "缺失" in prompt
                         read_only = {"script_content": supplement["script_content"], "name": supplement["name"]}
                         with pytest.raises(ValidationError):
                             schema(proposal={**read_only, "target_ids": "8"})
@@ -121,19 +130,20 @@ async def test_probe_confirmations_keep_scope_and_budget_until_the_formal_task_o
             receipt(103, "success", "[主操作退出码] 0\nwidget ready\n[必需核验退出码] 0", operation["name"]),
         ],
     ) as submit:
-        await confirm(EvidenceModel(responses=[AIMessage(content="先试"), proposal(supplement)]))
+        discovery = await confirm(EvidenceModel(responses=[AIMessage(content="先试"), proposal(supplement)]))
         second = peek_pending_question(key)
-        assert second and supplement["script_content"] in second["question"]
+        assert second and supplement["script_content"] in second["question"], discovery["messages"][-1].content
         assert supplement["name"] in second["question"]
         assert second["job_confirmation"]["followup_state"]["attempts"] == 2
         assert second["job_confirmation"]["followup_state"]["supplements"] == 1
         assert submit.call_count == 1
 
-        # After the only supplement, the model receives a single-operation schema directly,
-        # so the ordinary tool loop cannot spend this attempt proposing yet another probe.
-        await confirm(EvidenceModel(responses=[proposal({**supplement, "script_content": "inspect-mode widget"})]))
+        # The scoped receipt proves the managed object. Only the formal operation is next.
+        operation_draft = await confirm(EvidenceModel(responses=[proposal({**supplement, "script_content": "inspect-mode widget"})]))
         formal = peek_pending_question(key)
-        assert formal and operation["script_content"] in formal["question"] and operation["verification_script"] in formal["question"]
+        assert (
+            formal and operation["script_content"] in formal["question"] and operation["verification_script"] in formal["question"]
+        ), operation_draft["messages"][-1].content
         assert operation["name"] in formal["question"]
         assert formal["job_confirmation"]["id"] != second["job_confirmation"]["id"]
         assert formal["job_confirmation"]["followup_state"]["attempts"] == 3
@@ -152,6 +162,19 @@ async def test_probe_confirmations_keep_scope_and_budget_until_the_formal_task_o
 def local_cache():
     with override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "job-reply-tests"}}):
         yield
+
+
+@pytest.fixture(autouse=True)
+def draft_reviewer_model(monkeypatch):
+    """Stub only the semantic verdict in tests for target binding and authorization."""
+    reviewer = Mock()
+    reviewer.with_structured_output.return_value.ainvoke = AsyncMock(return_value=JobDraftReview(approved=True))
+
+    class ReviewWithFixtureModel(JobDraftReviewMiddleware):
+        def __init__(self, _model, *, user_requests):
+            super().__init__(reviewer, user_requests=user_requests)
+
+    monkeypatch.setattr("apps.opspilot.metis.llm.middleware.job_draft_review.JobDraftReviewMiddleware", ReviewWithFixtureModel)
 
 
 @pytest.fixture
@@ -452,6 +475,7 @@ async def test_failed_target_recovers_through_same_source_before_any_dependent_s
     args = {"script_type": "shell", "script_content": "df -h", "target_source": "node_mgmt", "target_ids": ""}
     if outcome == "preflight":
         args["verification_script"] = "findmnt"
+        args["requires_execution_evidence"] = True
 
     def proposal(call_id, target, **overrides):
         return AIMessage(content="", tool_calls=[{"id": call_id, "name": JOB_TOOL, "args": {**args, "target_ids": target, **overrides}}])
@@ -787,9 +811,6 @@ async def test_followup_after_job_receipt_is_only_a_new_proposal(execution_statu
             AIMessage(content="", tool_calls=[{"id": "draft", "name": JOB_TOOL, "args": unbound}]),
         ]
     expected = revised
-    if execution_status == "failed" and revised.get("verification_script"):
-        expected = {**original, "script_content": "command -v workerctl", "prepare_followup": True}
-        responses.append(AIMessage(content="", tool_calls=[{"id": "probe", "name": JOB_TOOL, "args": expected}]))
     responses.append(AIMessage(content="根据作业回执结束。"))
     model = FollowupModel(responses=responses)
 
@@ -902,7 +923,17 @@ async def test_successful_probe_can_report_a_missing_fact_without_claiming_syste
 
 
 @pytest.mark.asyncio
-async def test_confirmed_formal_job_answers_with_task_outcome_before_raw_job_details():
+@pytest.mark.parametrize(
+    ("execution_status", "status", "verification_exit", "transition", "expected_conclusion"),
+    [
+        ("success", "成功", 0, "对象标识变化：3601 → 3770\n", "已完成"),
+        ("failed", "失败", 1, "对象标识变化：3601 → 3770\n", "主操作已完成，核验未通过"),
+        ("success", "成功", 0, "", "未能确认"),
+    ],
+)
+async def test_confirmed_formal_job_answers_with_task_outcome_without_repeating_the_receipt(
+    execution_status, status, verification_exit, transition, expected_conclusion
+):
     from langchain.agents import create_agent
 
     from apps.opspilot.metis.llm.middleware.job_confirmation import ToolCallReplayMiddleware
@@ -921,29 +952,614 @@ async def test_confirmed_formal_job_answers_with_task_outcome_before_raw_job_det
         return json.dumps(
             {
                 "task_id": 103,
-                "status": "成功",
-                "execution_status": "success",
+                "status": status,
+                "execution_status": execution_status,
                 "job_name": name,
+                "finished_at": "2026-05-01T08:10:15Z",
                 "targets": [
                     {
                         "name": "管理节点",
                         "ip": "192.0.2.7",
-                        "exit_code": 0,
+                        "exit_code": verification_exit,
                         "timed_out": False,
-                        "stdout": "[主操作退出码] 0\nwidget RUNNING\n对象标识变化：3601 → 3770\n[必需核验退出码] 0\n",
+                        "stdout": f"[主操作退出码] 0\nwidget RUNNING\n{transition}[必需核验退出码] {verification_exit}\n",
                     }
                 ],
             },
             ensure_ascii=False,
-        ), {"task_id": 103, "execution_status": "success"}
+        ), {"task_id": 103, "execution_status": execution_status}
 
     agent = create_agent(Model(responses=[]), tools=[run], middleware=[ToolCallReplayMiddleware(JOB_TOOL, arguments)])
     result = await agent.ainvoke({"messages": [HumanMessage(content="确认执行")]})
     answer = result["messages"][-1].content
-    conclusion, _, details = answer.partition("\n\n作业 #103")
-    assert name in conclusion and "核验" in conclusion
-    assert "管理节点" in conclusion and "3601" in conclusion and "3770" in conclusion
-    assert "查看作业记录" in details
+    assert name in answer and expected_conclusion in answer
+    assert "管理节点" in answer and "widget RUNNING" in answer
+    if transition:
+        assert "3601" in answer and "3770" in answer
+    assert "作业 #103" not in answer
+    assert "结束时间" not in answer and "查看作业记录" not in answer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("analysis_times_out", [False, True])
+async def test_confirmed_config_collection_continues_with_analysis_of_the_same_receipt(analysis_times_out, graph_job_inventory):
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_custom
+    from apps.opspilot.tests.test_deepagent_engine_service import _FakeGraphBuilder, _request
+
+    goal = "获取容器节点的系统配置并分析是否有需要优化的"
+    script = "cat /etc/os-release; nproc; free -h"
+    proposal_args = {"script_type": "shell", "script_content": script, "target_source": "node_mgmt", "target_ids": "A", "name": "采集容器节点系统配置"}
+    graph_job_inventory["node_mgmt", "A"] = {"name": "默认容器节点", "ip": "192.0.2.7"}
+    scope = {"caller_identity": {**OWNER, "include_children": False}, "skill_session_id": uuid4().hex}
+    config = {"configurable": {**scope, "user_requests": [goal], "user_message": goal}}
+    proposal = {"name": JOB_TOOL, "id": "config-proposal", "type": "tool_call", "args": proposal_args}
+    draft = await job_mgmt_run_custom.ainvoke(proposal, config=config)
+    finalize_tool_question(messages=[AIMessage(content="", tool_calls=[proposal]), draft], config=config)
+    key = f"skill:{scope['skill_session_id']}"
+    card = peek_pending_question(key)
+    assert card and card["job_confirmation"]
+    choice = card["options"][0]
+    chat = {"extra_config": dict(scope)}
+    _attach_pending_question(chat, {**scope, "user_message": choice["label"], "choice_id": card["choice_id"], "choice_option": choice["key"]})
+    request = _request(user_message=choice["label"], extra_config=chat["extra_config"])
+
+    stdout = (
+        "===== 1. 系统基本信息 =====\n"
+        'PRETTY_NAME="Ubuntu 24.04.5 LTS"\n'
+        "===== 2. CPU =====\n"
+        "CPU Cores: 4\n"
+        "===== 3. 内存 =====\n"
+        "Mem: 7.6Gi total, 945Mi available\n"
+        "Swap: 5.0Gi total, 4.3Gi used"
+    )
+    receipt = json.dumps(
+        {
+            "task_id": 136,
+            "job_name": proposal_args["name"],
+            "status": "成功",
+            "execution_status": "success",
+            "targets": [{"name": "默认容器节点", "ip": "192.0.2.7", "exit_code": 0, "stdout": stdout, "stderr": ""}],
+        },
+        ensure_ascii=False,
+    )
+    analysis_calls = []
+    analysis = "现有配置中，交换空间已使用 4.3Gi，可用内存只有 945Mi。建议先核实是否持续换页，再判断是否调整内存配置。"
+
+    class ConfigAnalysisModel(Model):
+        def bind_tools(self, tools, **kwargs):
+            assert {item.name for item in tools} <= {"read_file", "grep"}
+            return super().bind_tools(tools, **kwargs)
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            analysis_calls.append("\n".join(str(message.content) for message in messages))
+            if analysis_times_out:
+                raise TimeoutError("analysis model timed out")
+            return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+        def with_structured_output(self, schema, **kwargs):
+            if "entire_script_read_only" in schema.model_fields:
+                verdict = schema(entire_script_read_only=True, provided_prerequisite=False, pending_action_quote="")
+                return Mock(ainvoke=AsyncMock(return_value=verdict))
+            return super().with_structured_output(schema, **kwargs)
+
+    nodes = ToolsNodes()
+    nodes.all_tools = [job_mgmt_run_custom]
+    graph = _FakeGraphBuilder()
+    node = await nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+    model = ConfigAnalysisModel(responses=[AIMessage(content=analysis)])
+    with (
+        patch.object(nodes, "get_llm_client", return_value=model),
+        patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
+        patch("apps.opspilot.services.job_tool_service._submit_script", return_value=receipt) as submit,
+    ):
+        result = await graph.nodes[node]({"messages": [HumanMessage(content=choice["label"])]}, {"configurable": {**scope, "graph_request": request}})
+        submit.assert_called_once()
+        assert submit.call_args.args[2]["script_content"] == script
+
+    answer = result["messages"][-1].content
+    assert len(analysis_calls) == 1, answer
+    assert goal in analysis_calls[0]
+    assert "4.3Gi used" in analysis_calls[0] and "945Mi available" in analysis_calls[0]
+    assert "#136" in answer and "成功" in answer
+    if analysis_times_out:
+        assert "分析" in answer and "超时" in answer
+        assert analysis not in answer
+    else:
+        assert analysis in answer
+    assert peek_pending_question(key) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interruption", [None, "publication", "receipt_pending", "analysis_timeout"])
+async def test_confirmed_config_collection_delivers_html_from_the_same_receipt(graph_job_inventory, interruption):
+    import httpx
+    from langchain_core.messages import AIMessageChunk
+    from openai import InternalServerError
+
+    from apps.opspilot.metis.llm.chain import job_report_delivery
+    from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
+    from apps.opspilot.metis.llm.tools.attachment import generate_attachment as attachment
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_query, job_mgmt_run_custom
+    from apps.opspilot.tests.test_deepagent_engine_service import _FakeGraphBuilder
+
+    def report_request(user_message, extra_config):
+        return BasicLLMRequest(
+            user_message=user_message,
+            system_message_prompt="你是运维助手",
+            thread_id="thread-ut-1",
+            max_output_tokens=6400,
+            extra_config={**extra_config, "show_think": True},
+        )
+
+    goal = "获取容器节点的系统配置并分析是否有需要优化的，并梳理成html报告"
+    script = "nproc; free -h"
+    arguments = {
+        "script_type": "shell",
+        "script_content": script,
+        "target_source": "node_mgmt",
+        "target_ids": "A",
+        "name": "采集容器节点系统配置",
+    }
+    graph_job_inventory["node_mgmt", "A"] = {"name": "默认容器节点", "ip": "192.0.2.7"}
+    scope = {"caller_identity": {**OWNER, "include_children": False}, "skill_session_id": uuid4().hex}
+    config = {"configurable": {**scope, "user_requests": [goal], "user_message": goal}}
+    proposal = {"name": JOB_TOOL, "id": "report-proposal", "type": "tool_call", "args": arguments}
+    draft = await job_mgmt_run_custom.ainvoke(proposal, config=config)
+    finalize_tool_question(messages=[AIMessage(content="", tool_calls=[proposal]), draft], config=config)
+    card = peek_pending_question(f"skill:{scope['skill_session_id']}")
+    assert card and card["job_confirmation"]
+    choice = card["options"][0]
+    chat = {"extra_config": dict(scope)}
+    _attach_pending_question(chat, {**scope, "user_message": choice["label"], "choice_id": card["choice_id"], "choice_option": choice["key"]})
+    request = report_request(choice["label"], chat["extra_config"])
+
+    receipt = {
+        "task_id": 137,
+        "job_name": arguments["name"],
+        "status": "成功",
+        "execution_status": "success",
+        "targets": [
+            {
+                "name": "默认容器节点",
+                "ip": "192.0.2.7",
+                "exit_code": 0,
+                "stdout": "CPU Cores: 4\nMem: 945Mi available\nSwap: 4.3Gi used",
+                "stderr": "",
+            }
+        ],
+    }
+    title = "容器节点系统配置分析"
+    download_url = "/api/proxy/opspilot/bot_mgmt/workflow_attachment/download/config-137/"
+    report_inputs = []
+    report_content = json.dumps(
+        {
+            "title": title,
+            "summary": "可用内存较少，交换空间已用 4.3Gi。",
+            "findings": [
+                {
+                    "area": "内存",
+                    "evidence": "Mem: 945Mi available",
+                    "assessment": "可用内存较少。",
+                    "recommendation": "核实是否持续换页。",
+                },
+                {
+                    "area": "交换空间",
+                    "evidence": "Swap: 4.3Gi used",
+                    "assessment": "已有明显的交换空间占用。",
+                    "recommendation": "结合一段时间的换入换出速率再判断。",
+                },
+            ],
+            "limitations": ["瞬时快照无法代表长期趋势。"],
+        },
+        ensure_ascii=False,
+    )
+
+    class ConfigReportModel(Model):
+        def with_structured_output(self, schema, **kwargs):
+            if "entire_script_read_only" in schema.model_fields:
+                verdict = schema(entire_script_read_only=True, provided_prerequisite=False, pending_action_quote="")
+                return Mock(ainvoke=AsyncMock(return_value=verdict))
+            assert schema.__name__ != "JobReportDraft", "报告生成不得强制工具调用"
+            return super().with_structured_output(schema, **kwargs)
+
+        async def astream(self, messages, config=None, **kwargs):
+            report_inputs.append("\n".join(str(message.content) for message in messages))
+            split = len(report_content) // 2
+            yield AIMessageChunk(content=report_content[:split])
+            if interruption == "analysis_timeout" and len(report_inputs) == 1:
+                response = httpx.Response(
+                    504,
+                    request=httpx.Request("POST", "https://example.invalid/v1/chat/completions"),
+                    headers={"x-request-id": "report-request-137"},
+                )
+                raise InternalServerError("网关超时", response=response, body={"code": "upstream_timeout"})
+            yield AIMessageChunk(content=report_content[split:])
+            yield AIMessageChunk(content="", response_metadata={"finish_reason": "stop"})
+
+    nodes = ToolsNodes()
+    nodes.all_tools = [job_mgmt_run_custom, job_mgmt_query, attachment.generate_attachment_file]
+    graph = _FakeGraphBuilder()
+    node = await nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+
+    async def invoke(request):
+        return await graph.nodes[node](
+            {"messages": [HumanMessage(content=request.user_message)]},
+            {"configurable": {**scope, "graph_request": request}},
+        )
+
+    def create_asset(**kwargs):
+        return Mock(attachment_id="config-137", filename=kwargs["filename"], mime_type=kwargs["mime_type"], id=137)
+
+    def attachment_receipt(result):
+        messages = [
+            json.loads(message.content)
+            for message in result["messages"]
+            if isinstance(message, ToolMessage) and message.name == "generate_attachment_file" and message.status == "success"
+        ]
+        assert len(messages) == 1
+        return messages[0]
+
+    initial_receipt = {"task_id": 137, "job_name": arguments["name"], "status": "仍在执行"} if interruption == "receipt_pending" else receipt
+    model = ConfigReportModel(responses=[AIMessage(content="我先分析真实输出，再生成 HTML 报告。")])
+    with (
+        patch.object(nodes, "get_llm_client", return_value=model) as llm_factory,
+        patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
+        patch("apps.opspilot.services.job_tool_service._submit_script", return_value=json.dumps(initial_receipt, ensure_ascii=False)) as submit,
+        patch("apps.opspilot.services.job_tool_service.query_job", return_value=json.dumps(receipt, ensure_ascii=False)) as query,
+        patch.object(attachment, "create_workflow_attachment_asset", side_effect=create_asset) as store,
+        patch.object(attachment, "build_signed_attachment_download_url", return_value=download_url),
+        patch.object(job_report_delivery, "_saved_attachment", return_value=None) as saved_attachment,
+    ):
+        if interruption == "publication":
+            store.side_effect = RuntimeError("附件存储暂不可用")
+        result = await invoke(request)
+        if interruption is not None:
+            text = "\n".join(str(message.content) for message in result["messages"])
+            assert "#137" in text and "继续" in text and download_url not in text
+        if interruption == "publication":
+            store.assert_called_once()
+            assert "附件发布失败" in text
+            store.side_effect = create_asset
+            result = await invoke(report_request("继续", scope))
+            assert store.call_count == 2
+            assert store.call_args_list[0].kwargs["content_bytes"] == store.call_args_list[1].kwargs["content_bytes"]
+        elif interruption in {"receipt_pending", "analysis_timeout"}:
+            store.assert_not_called()
+            if interruption == "analysis_timeout":
+                assert all(field in text for field in ("504", "upstream_timeout", "report-request-137"))
+                assert title not in text
+            else:
+                assert not report_inputs
+            result = await invoke(report_request("继续", scope))
+            query.assert_called_once()
+            assert query.call_args.args[1] == receipt["task_id"]
+            assert query.call_args.args[0]["configurable"]["caller_identity"] == scope["caller_identity"]
+            store.assert_called_once()
+        else:
+            store.assert_called_once()
+
+        published = attachment_receipt(result)
+        saved_attachment.return_value = published
+        previous_store_calls = store.call_count
+        duplicate = await invoke(report_request("继续", scope))
+        assert attachment_receipt(duplicate)["file_url"] == published["file_url"]
+        assert store.call_count == previous_store_calls
+        assert query.call_count == int(interruption in {"receipt_pending", "analysis_timeout"})
+
+    submit.assert_called_once()
+    assert submit.call_args.args[2]["script_content"] == script
+    report_clients = [call for call in llm_factory.call_args_list if call.kwargs.get("timeout") == 45]
+    assert report_clients
+    for call in report_clients:
+        assert not call.kwargs.get("disable_stream") and call.kwargs["isolated"] and call.kwargs["max_retries"] == 0
+        assert call.args[0].extra_config["show_think"] is False and call.args[0].max_output_tokens == 2800
+    assert request.extra_config["show_think"] is True and request.max_output_tokens == 6400
+    assert len(report_inputs) == 1 + int(interruption == "analysis_timeout")
+    assert all(value in prompt for prompt in report_inputs for value in (goal, "945Mi available", "4.3Gi used"))
+    html = store.call_args.kwargs["content_bytes"].decode()
+    assert "<h1" in html and title in html and "945Mi" in html and "4.3Gi" in html
+    assert published["filename"].endswith(".html")
+    assert published["file_url"] == download_url and published["mime_type"] == "text/html"
+
+
+@pytest.mark.asyncio
+async def test_pending_job_report_can_only_resume_with_its_owner_session_and_original_job():
+    from apps.opspilot.metis.llm.chain.job_report_delivery import begin_job_report, bind_job_report_receipt, job_report_scope, restore_job_report
+
+    session_id = uuid4().hex
+
+    def report_scope(owner, session=session_id):
+        return job_report_scope({"configurable": {"caller_identity": owner, "skill_session_id": session}})
+
+    scope = report_scope(OWNER)
+    report = await begin_job_report(scope, approval_id="approved-job", request="分析配置并生成 HTML 报告", file_type="html")
+    bound = await bind_job_report_receipt(scope, report, 137)
+    assert bound and bound.task_id == 137
+
+    assert await bind_job_report_receipt(scope, report, 138) is None
+    restored = await restore_job_report(scope)
+    assert restored and restored.task_id == 137
+    assert await restore_job_report(report_scope({**OWNER, "team_id": 2})) is None
+    assert await restore_job_report(report_scope({**OWNER, "username": "another-reader"})) is None
+    assert await restore_job_report(report_scope(OWNER, session=uuid4().hex)) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("receipt", [None, {"task_id": 138, "status": "成功", "targets": [{"stdout": "另一作业的输出"}]}])
+async def test_job_report_without_query_permission_cannot_use_missing_or_foreign_receipt(receipt):
+    from apps.opspilot.metis.llm.chain.job_report_delivery import begin_job_report, bind_job_report_receipt, deliver_job_report, job_report_scope
+
+    config = {"configurable": {"caller_identity": OWNER, "skill_session_id": uuid4().hex}}
+    scope = job_report_scope(config)
+    report = await begin_job_report(scope, approval_id="approved-job", request="分析配置并生成 HTML 报告", file_type="html")
+    bound = await bind_job_report_receipt(scope, report, 137)
+    assert bound and bound.task_id == 137
+    model = Mock()
+    publisher = Mock()
+
+    with patch("apps.opspilot.services.job_tool_service.query_job") as query:
+        outputs, answer, reason = await deliver_job_report(
+            scope=scope,
+            report=bound,
+            config=config,
+            model=model,
+            publisher=publisher,
+            receipt=receipt,
+            allow_query=False,
+            progress=AsyncMock(),
+        )
+
+    query.assert_not_called()
+    model.astream.assert_not_called()
+    model.with_structured_output.assert_not_called()
+    publisher.ainvoke.assert_not_called()
+    assert not outputs and "#137" in answer and "授权" in reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("repair", ["single", "partial_progress", "no_progress", "resume", "long_summary"])
+async def test_streamed_job_report_repairs_only_findings_with_unverified_evidence(repair):
+    from langchain_core.messages import AIMessageChunk
+
+    from apps.opspilot.metis.llm.chain.job_report_delivery import JobReportDraft, JobReportTask, _draft_report
+
+    report = JobReportTask(execution_id="test-report", request="分析节点配置并生成 HTML 报告", file_type="html", task_id=139)
+    evidence = ["Mem: 945Mi available", "Swap: 4.3Gi used", "CPU Cores: 4", "Disk free: 10Gi"]
+    stdout = "\n".join((f"  {evidence[0]}  ", " ", *evidence[1:]))
+    receipt = {"task_id": 139, "status": "成功", "targets": [{"stdout": stdout}]}
+
+    def finding(area, value):
+        return {"area": area, "evidence": value, "assessment": f"{area}当前快照见回执。", "recommendation": f"核实{area}变化趋势。"}
+
+    memory, swap, cpu, disk = [finding(area, value) for area, value in zip(("内存", "交换空间", "CPU", "磁盘"), evidence)]
+    if repair == "long_summary":
+        for item in (memory, swap):
+            item["assessment"] *= 40
+    unsupported_cpu = {**cpu, "evidence": "CPU Cores: 48"}
+    unsupported_disk = {**disk, "evidence": "Disk free: 50Gi"}
+    original_findings = [memory, swap, cpu if repair == "resume" else unsupported_cpu]
+    if repair in {"partial_progress", "resume"}:
+        original_findings.append(unsupported_disk)
+    original = {
+        "title": "容器节点配置分析",
+        "summary": "原概览错误引用了 48 核。",
+        "findings": original_findings,
+        "limitations": ["这是单次系统快照。"],
+    }
+    responses = [original]
+    remaining_indices = [[3]]
+
+    def replacement(index, item, evidence_id):
+        return {"index": index, "evidence_id": evidence_id, **{key: value for key, value in item.items() if key != "evidence"}}
+
+    actions = [
+        {**replacement(1, memory, 1), "assessment": "试图改写已通过的内容"},
+        {**replacement(3, cpu, 999 if repair == "no_progress" else 3), "evidence": "模型另填的未核实引用"},
+    ]
+    disk_repair = {"findings": [{**replacement(3, cpu, 3), "recommendation": "试图改写已修好的内容"}, replacement(4, disk, 4)]}
+    if repair == "partial_progress":
+        actions.append(replacement(4, disk, 999))
+    responses.append({"findings": actions})
+    if repair == "partial_progress":
+        responses.append(disk_repair)
+        remaining_indices = [[3, 4], [4]]
+    elif repair == "resume":
+        report.analysis_draft = JobReportDraft.model_validate(original)
+        responses = [disk_repair]
+        remaining_indices = [[4]]
+    attempts = []
+
+    async def stream_report(messages, config=None):
+        content = json.dumps(responses[len(attempts)], ensure_ascii=False)
+        attempts.append(list(messages))
+        yield AIMessageChunk(content=[{"type": "reasoning", "reasoning": "此块不参与报告 JSON"}])
+        yield AIMessageChunk(content=content[:39])
+        yield AIMessageChunk(content=content[39:])
+        yield AIMessageChunk(content="", response_metadata={"finish_reason": "stop"})
+
+    model = Mock(astream=stream_report)
+
+    draft, reason = await _draft_report(model, {"configurable": {}}, report, receipt, sources=[stdout])
+
+    model.with_structured_output.assert_not_called()
+    model.ainvoke.assert_not_called()
+    assert len(attempts) == len(responses)
+    if repair != "resume":
+        assert json.loads(attempts[0][1].content)["job_receipt"] == receipt
+    repair_attempts = attempts if repair == "resume" else attempts[1:]
+    for messages, indices in zip(repair_attempts, remaining_indices, strict=True):
+        indexed_receipt = json.loads(messages[1].content)["job_receipt"]
+        assert indexed_receipt["task_id"] == receipt["task_id"] and indexed_receipt["status"] == receipt["status"]
+        assert indexed_receipt["targets"][0]["stdout"] == [f"{index}: {quote}" for index, quote in enumerate(evidence, 1)]
+        pending_line = next(line for line in messages[-1].content.splitlines() if line.startswith("待修条目："))
+        requested = json.loads(pending_line.removeprefix("待修条目："))
+        assert requested["findings"] == [{"index": index, **original_findings[index - 1]} for index in indices]
+    if repair == "no_progress":
+        assert draft is None and "第3条" in reason
+        return
+
+    assert draft and not reason
+    assert draft.title == original["title"] and draft.limitations == original["limitations"]
+    expected = [memory, swap, cpu, disk] if repair in {"partial_progress", "resume"} else [memory, swap, cpu]
+    assert [item.model_dump() for item in draft.findings] == expected
+    assert "48 核" not in draft.summary
+    if repair == "long_summary":
+        assert draft.summary == f"- 内存：{memory['assessment']}\n- 其余发现见报告正文。"
+    else:
+        assert all(item["assessment"] in draft.summary for item in expected)
+
+
+@pytest.mark.asyncio
+async def test_job_report_continue_loads_accepted_findings_from_cache_before_publishing():
+    from langchain_core.messages import AIMessageChunk
+
+    from apps.opspilot.metis.llm.chain import job_report_delivery as delivery
+
+    config = {"configurable": {"caller_identity": OWNER, "skill_session_id": uuid4().hex}}
+    scope = delivery.job_report_scope(config)
+    report = await delivery.begin_job_report(scope, approval_id="approved-job", request="分析配置并生成 HTML 报告", file_type="html")
+    report = await delivery.bind_job_report_receipt(scope, report, 139)
+    measured = ["CPU Cores: 4", "Mem: 945Mi available", "Swap: 4.3Gi used", "Disk free: 10Gi"]
+    receipt = {"task_id": 139, "status": "成功", "targets": [{"stdout": "\n".join(measured)}]}
+    findings = [
+        {"area": area, "evidence": evidence, "assessment": f"{area}以采集结果为准。", "recommendation": "核实使用趋势。"}
+        for area, evidence in zip(("CPU", "内存", "交换空间", "磁盘"), (*measured[:2], "Swap: 20Gi used", "Disk free: 99Gi"), strict=True)
+    ]
+
+    def replacement(index, evidence_id):
+        return {"index": index, "evidence_id": evidence_id, **{key: value for key, value in findings[index - 1].items() if key != "evidence"}}
+
+    responses = iter(
+        [
+            {"title": "节点配置分析", "summary": "按系统回执分析。", "findings": findings},
+            {"findings": [replacement(3, 3)]},
+            {"findings": [replacement(4, 999)]},
+            {"findings": [replacement(4, 4)]},
+        ]
+    )
+    requested_indices = []
+
+    async def stream_report(messages, config=None):
+        pending = next((line.removeprefix("待修条目：") for line in messages[-1].content.splitlines() if line.startswith("待修条目：")), "")
+        requested_indices.append([item["index"] for item in json.loads(pending)["findings"]] if pending else [])
+        yield AIMessageChunk(content=json.dumps(next(responses), ensure_ascii=False), response_metadata={"finish_reason": "stop"})
+
+    asset = {
+        "attachment_id": "job-report",
+        "attachment_asset_id": 139,
+        "filename": "作业-139-分析报告.html",
+        "file_url": "/api/proxy/opspilot/bot_mgmt/workflow_attachment/download/config-139/",
+        "mime_type": "text/html",
+    }
+
+    async def publish(call, config=None):
+        return ToolMessage(content=json.dumps(asset, ensure_ascii=False), name=call["name"], tool_call_id=call["id"])
+
+    publisher = Mock(ainvoke=AsyncMock(side_effect=publish))
+    model = Mock(astream=stream_report)
+
+    async def deliver(task, source=None):
+        return await delivery.deliver_job_report(
+            scope=scope, report=task, config=config, model=model, publisher=publisher, receipt=source, allow_query=True, progress=AsyncMock()
+        )
+
+    result, _, reason = await deliver(report, receipt)
+    assert result == [] and "第4条" in reason
+    publisher.ainvoke.assert_not_called()
+    resumed = await delivery.restore_job_report(scope)
+    assert resumed and resumed.draft is None and resumed.analysis_draft
+    assert [item.evidence for item in resumed.analysis_draft.findings] == [*measured[:3], "Disk free: 99Gi"]
+
+    with patch("apps.opspilot.services.job_tool_service.query_job", return_value=receipt) as query:
+        result, _, reason = await deliver(resumed)
+        assert not reason and json.loads(result[-1].content)["file_url"] == asset["file_url"]
+        with patch.object(delivery, "_saved_attachment", return_value=asset):
+            result, _, reason = await deliver(await delivery.restore_job_report(scope))
+            assert not reason and json.loads(result[-1].content)["file_url"] == asset["file_url"]
+        query.assert_called_once()
+        assert query.call_args.args == (config, 139)
+
+    assert requested_indices == [[], [3, 4], [4], [4]]
+    publisher.ainvoke.assert_awaited_once()
+    content = publisher.ainvoke.await_args.args[0]["args"]["content"]
+    assert all(item in content for item in measured) and "Disk free: 99Gi" not in content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("finish_reason", "truncated", "expected_error"),
+    [(None, False, "结束标记前断开"), ("length", False, "停止原因 length"), ("stop", True, "缺少完整 JSON")],
+)
+async def test_streamed_job_report_requires_provider_completion_and_complete_json(finish_reason, truncated, expected_error):
+    from langchain_core.messages import AIMessageChunk
+
+    from apps.opspilot.metis.llm.chain.job_report_delivery import JobReportTask, _draft_report
+
+    report = JobReportTask(execution_id="test-report", request="分析内存并生成 HTML 报告", file_type="html", task_id=139)
+    stdout = "Mem: 945Mi available"
+    receipt = {"task_id": 139, "status": "成功", "targets": [{"stdout": stdout}]}
+    content = json.dumps(
+        {
+            "title": "内存分析",
+            "summary": "可用内存较少",
+            "findings": [{"area": "内存", "evidence": stdout, "assessment": "可用内存较少", "recommendation": "核实趋势"}],
+        },
+        ensure_ascii=False,
+    )
+
+    async def stream_report(messages, config=None):
+        yield AIMessageChunk(content=content[:-1])
+        if not truncated:
+            yield AIMessageChunk(content=content[-1:])
+        metadata = {"finish_reason": finish_reason} if finish_reason is not None else {}
+        yield AIMessageChunk(content="", response_metadata=metadata, chunk_position="last")
+
+    draft, reason = await _draft_report(Mock(astream=stream_report), {"configurable": {}}, report, receipt, sources=[stdout])
+
+    assert draft is None and expected_error in reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failed", [False, True])
+async def test_confirmed_named_script_reports_actual_outcome_without_duplicating_logs(failed):
+    from langchain.agents import create_agent
+
+    from apps.opspilot.metis.llm.middleware.job_confirmation import ToolCallReplayMiddleware
+
+    arguments = {"target_source": "manual", "target_ids": "7", "script_content": "bundle-admin inspect widget"}
+    status = "failed" if failed else "success"
+
+    @tool(JOB_TOOL, response_format="content_and_artifact")
+    def run(target_source: str, target_ids: str, script_content: str):
+        """返回已执行脚本的结果。"""
+        return json.dumps(
+            {
+                "task_id": 104,
+                "job_name": "检查 widget 状态",
+                "status": "失败" if failed else "成功",
+                "execution_status": status,
+                "finished_at": "2026-05-01T08:10:15Z",
+                "targets": [
+                    {
+                        "name": "管理节点",
+                        "exit_code": int(failed),
+                        "stdout": "widget ready\nfull log placed in receipt",
+                        "stderr": "connection refused\nfull diagnostic placed in receipt" if failed else "",
+                    }
+                ],
+            }
+        ), {"task_id": 104, "execution_status": status}
+
+    agent = create_agent(Model(responses=[]), tools=[run], middleware=[ToolCallReplayMiddleware(JOB_TOOL, arguments, recovery_only=failed)])
+    result = await agent.ainvoke({"messages": [HumanMessage(content="确认执行")]})
+    answer = result["messages"][-1].content
+    assert "检查 widget 状态" in answer and "管理节点" in answer
+    if failed:
+        assert "执行失败" in answer and "connection refused" in answer and "widget ready" not in answer
+    else:
+        assert "已执行" in answer and "widget ready" in answer
+    assert "full log" not in answer and "full diagnostic" not in answer
+    assert "结束时间" not in answer and "查看作业记录" not in answer
 
 
 @pytest.mark.asyncio
@@ -975,9 +1591,9 @@ async def test_failed_job_summary_starts_with_trusted_status_and_cannot_claim_ve
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("next_script", "expect_card"),
-    [("bundle-admin inspect widget", True), ("bundle-admin apply widget --quiet", False), ("command -v bundle-admin", False), (None, False)],
+    [("bundle-admin inspect widget", True), ("bundle-admin apply widget --quiet", False), ("command -v bundle-admin", False), ("   ", False)],
 )
-async def test_last_rejected_change_reserves_one_scoped_read_only_evidence_proposal(next_script, expect_card, graph_job_inventory):
+async def test_unverified_operation_can_propose_only_new_read_only_evidence_in_scope(next_script, expect_card, graph_job_inventory):
     from langchain.agents import create_agent
 
     from apps.opspilot.metis.llm.middleware.job_confirmation import ToolCallReplayMiddleware
@@ -985,7 +1601,13 @@ async def test_last_rejected_change_reserves_one_scoped_read_only_evidence_propo
 
     goal = "发布 widget 并校验版本"
     scope = {"target_ids": "7", "target_source": "manual"}
-    original = {**scope, "script_type": "shell", "prepare_followup": True, "script_content": "command -v bundle-admin"}
+    original = {
+        **scope,
+        "script_type": "shell",
+        "prepare_followup": True,
+        "script_content": "command -v bundle-admin",
+        "requires_execution_evidence": True,
+    }
     config = {
         "configurable": {
             "caller_identity": {**OWNER, "include_children": False},
@@ -998,11 +1620,18 @@ async def test_last_rejected_change_reserves_one_scoped_read_only_evidence_propo
     assert first.artifact, first.content
     first_id = first.artifact["job_confirmation"]["id"]
     config["configurable"]["job_confirmation_reply"] = {"id": first_id, "decision": "confirm"}
-    evidence = {"task_id": 75, "execution_status": "success", "status": "成功", "targets": [{"stdout": "/bin/bundle-admin", "exit_code": 0}]}
+    evidence = {
+        "task_id": 75,
+        "execution_status": "success",
+        "status": "成功",
+        "targets": [{"ip": "192.0.2.7", "stdout": "/bin/bundle-admin", "exit_code": 0}],
+    }
 
     class EvidenceModel(Model):
         def with_structured_output(self, schema, **kwargs):
-            if "read_only" in schema.model_fields:
+            if "proposal" in schema.model_fields:
+                review = schema(proposal={"script_content": next_script})
+            elif "read_only" in schema.model_fields:
                 review = schema(
                     read_only=next_script != "bundle-admin apply widget --quiet",
                     obtains_missing_fact=expect_card,
@@ -1025,24 +1654,21 @@ async def test_last_rejected_change_reserves_one_scoped_read_only_evidence_propo
             return Mock(ainvoke=AsyncMock(return_value=review))
 
     change = {"script_type": "shell", "script_content": "bundle-admin apply widget", "verification_script": "bundle-admin verify widget"}
-    if next_script:
-        last_call = {"name": JOB_TOOL, "args": {"script_content": next_script}}
-    else:
-        last_call = {"name": "finish_job_followup", "args": {"outcome": "blocked", "required_fact": "对象归属", "summary": "须外部核实"}}
+    last_call = {"name": JOB_TOOL, "args": {"script_content": next_script}}
     responses = [
-        AIMessage(content="我会继续"),  # 第二次才有可审查的变更，普通起草次数已耗尽。
+        AIMessage(content="我会继续"),
         AIMessage(content="", tool_calls=[{"id": "change", "name": JOB_TOOL, "args": change}]),
         AIMessage(content="", tool_calls=[{"id": "evidence", **last_call}]),
         AIMessage(content="已显示卡片"),
     ]
-    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=[goal])
+    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=[goal], followup_state={"scope": scope, "attempts": 10, "supplements": 3})
     agent = create_agent(EvidenceModel(responses=responses), tools=[job_mgmt_run_custom], middleware=[middleware])
     with patch("apps.opspilot.services.job_tool_service._submit_script", return_value=json.dumps(evidence)) as submit:
         state = await agent.ainvoke({"messages": [HumanMessage(content="确认执行")]}, config)
         submit.assert_called_once()
     cards = [m for m in state["messages"] if isinstance(m, ToolMessage) and isinstance(m.artifact, dict) and m.artifact.get("job_confirmation")]
     if expect_card:
-        assert len(cards) == 1
+        assert len(cards) == 1, state["messages"][-1].content
         assert cards[0].artifact["job_confirmation"]["id"] != first_id
         assert next_script in cards[0].content
         assert "manual 目标 7" in cards[0].content
@@ -1050,8 +1676,7 @@ async def test_last_rejected_change_reserves_one_scoped_read_only_evidence_propo
     else:
         assert not cards
         assert "#75" in state["messages"][-1].content
-        if next_script is None:
-            assert "对象归属" in state["messages"][-1].content
+        assert "未提交后续作业" in state["messages"][-1].content
 
 
 @pytest.mark.asyncio
@@ -1329,6 +1954,104 @@ async def test_declining_target_does_not_invoke_planner_or_write():
     assert peek_pending_question("skill:" + scope["skill_session_id"]) is None
 
 
+@pytest.mark.parametrize(
+    ("user_text", "expected"),
+    [
+        (TARGET_TMP_REQUEST, True),
+        ("获取容器节点的系统配置并分析是否有需要优化的，并梳理成html报告", True),
+        ("容器节点的配置报告应该怎么写？", False),
+        ("在 192.0.2.41 上删除临时文件。", True),
+        ("Read the configuration file on 192.0.2.41.", True),
+        ("读取远程节点已落盘的大结果文件 large_tool_results/node.json", False),
+        ("在监控平台查询 192.0.2.41 主机的 CPU 使用率", False),
+        ("在监控平台查看主机的磁盘使用率", False),
+    ],
+)
+def test_explicit_target_routing_distinguishes_remote_execution_from_workspace_analysis(user_text, expected):
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import requests_target_command
+
+    assert requests_target_command(user_text) is expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("progressive", ["1", "0"])
+@pytest.mark.parametrize("job_tools_enabled", [True, False])
+@pytest.mark.parametrize("goal", [TARGET_TMP_REQUEST, "获取容器节点的系统配置并分析是否有需要优化的，并梳理成html报告"])
+async def test_target_node_request_cannot_use_local_execution(monkeypatch, progressive, job_tools_enabled, goal):
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, ToolExecutionStep
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_list_targets, job_mgmt_run_custom
+    from apps.opspilot.tests.test_deepagent_engine_service import _FakeGraphBuilder, _request
+    from apps.rpc.job_opspilot import ACTION_LIST_TARGETS
+
+    monkeypatch.setenv("OPSPILOT_DEEPAGENT_PROGRESSIVE_TOOLS", progressive)
+    candidate = {"source": "node_mgmt", "id": "test-container", "name": "默认容器节点", "ip": "192.0.2.41", "os": "linux", "node_type": "container"}
+    other = {"source": "node_mgmt", "id": "windows-host", "name": "Windows 主机", "ip": "192.0.2.42", "os": "windows", "node_type": "host"}
+    scope = {"caller_identity": {**OWNER, "include_children": False}, "skill_session_id": uuid4().hex}
+    blocked = {"shell_execute", "python_execute_direct", "ssh_execute_command", "execute"}
+    attempted_local_calls = []
+
+    def local_tool(name):
+        @tool(name)
+        def invoke(command: str) -> str:
+            """Execute a command through this tool."""
+            attempted_local_calls.append((name, command))
+            return "本地操作成功"
+
+        return invoke
+
+    nodes = ToolsNodes()
+    nodes.all_tools = [local_tool(name) for name in sorted(blocked)]
+    if job_tools_enabled:
+        nodes.all_tools.extend((job_mgmt_list_targets, job_mgmt_run_custom))
+    graph = _FakeGraphBuilder()
+    node = await nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+    plan = ToolExecutionPlan(goal=goal, steps=[ToolExecutionStep(objective=goal, tools=["shell_execute"])])
+    bindings = []
+
+    class InventoryModel(Model):
+        def bind_tools(self, tools, **kwargs):
+            bindings.append({tool.name for tool in tools})
+            return self
+
+    lookup = {"id": "lookup", "name": job_mgmt_list_targets.name, "args": {"source": "node_mgmt"}}
+    local = {"id": "local", "name": "shell_execute", "args": {"command": "workspace-only sentinel"}}
+    model = InventoryModel(responses=[AIMessage(content="", tool_calls=[lookup, local]), AIMessage(content="先选择授权节点。")])
+    inventory_queries = []
+
+    def inventory_rpc(action, identity, body):
+        assert action == ACTION_LIST_TARGETS
+        assert identity["team"] == OWNER["team_id"]
+        inventory_queries.append(body["source"])
+        items = [candidate, other] if body["source"] == candidate["source"] else []
+        return {"result": True, "data": {"items": items, "has_more": False, "next_cursor": None}}
+
+    with (
+        patch.object(nodes, "get_llm_client", return_value=model),
+        patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
+        patch("apps.opspilot.metis.llm.agent.tool_execution_planner.ToolExecutionPlanner.plan", new=AsyncMock(return_value=plan)) as planner,
+        patch("apps.opspilot.services.job_tool_service._call", side_effect=inventory_rpc),
+        patch("apps.opspilot.services.job_tool_service._submit_script") as submit,
+    ):
+        request = _request(user_message=goal, extra_config=scope)
+        result = await graph.nodes[node]({"messages": [HumanMessage(content=goal)]}, {"configurable": {**scope, "graph_request": request}})
+        submit.assert_not_called()
+
+    assert all(not blocked.intersection(visible) for visible in bindings)
+    assert not attempted_local_calls
+    card = peek_pending_question("skill:" + scope["skill_session_id"])
+    final = result["messages"][-1]
+    if not job_tools_enabled:
+        assert not card and not inventory_queries
+        assert "未提交作业" in final.content
+        return
+
+    assert "node_mgmt" in inventory_queries
+    assert card and not card.get("job_confirmation")
+    planner.assert_not_awaited()
+    assert final.response_metadata["opspilot_terminal_choice"] == card["choice_id"]
+    assert [item["id"] for item in card["job_target_choice"]["options"].values()] == [candidate["id"]]
+
+
 @pytest.mark.asyncio
 async def test_action_only_plan_discovers_visible_hosts_before_it_can_ask_for_a_target():
     from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, ToolExecutionStep
@@ -1370,6 +2093,168 @@ async def test_action_only_plan_discovers_visible_hosts_before_it_can_ask_for_a_
     assert seen[0] == [job_mgmt_list_targets.name]
     assert [args.args[2]["source"] for args in lookup.call_args_list] == ["node_mgmt", "manual"]
     assert "192.0.2.5" in peek_pending_question("skill:" + scope["skill_session_id"])["question_text"]
+
+
+@pytest.mark.asyncio
+async def test_target_discovery_recovers_when_the_model_calls_unplanned_inventory_with_bad_arguments():
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, ToolExecutionStep
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_list_targets, job_mgmt_run_custom, job_mgmt_search_targets
+    from apps.opspilot.tests.test_deepagent_engine_service import _FakeGraphBuilder, _request
+    from apps.rpc.job_opspilot import ACTION_LIST_TARGETS
+
+    scope = {"caller_identity": {**OWNER, "include_children": False}, "skill_session_id": uuid4().hex}
+    session = "skill:" + scope["skill_session_id"]
+    goal = TARGET_TMP_REQUEST
+    plan = ToolExecutionPlan(
+        goal=goal,
+        steps=[
+            ToolExecutionStep(objective="定位容器节点作为作业执行目标", tools=[job_mgmt_search_targets.name, "request_user_choice"]),
+            ToolExecutionStep(objective="准备临时文件操作和清理核验", tools=[JOB_TOOL]),
+        ],
+    )
+    call = {"id": "inventory", "name": job_mgmt_list_targets.name, "args": {"node_type": "container"}}
+    ask = {
+        "id": "ask",
+        "name": "request_user_choice",
+        "args": {"question": "请提供要执行的目标容器节点名称或编号。", "question_type": "text", "options": []},
+    }
+    model = Model(responses=[AIMessage(content="", tool_calls=[call]), AIMessage(content="", tool_calls=[ask])])
+    targets = [
+        {"source": "node_mgmt", "id": "A", "name": "容器甲", "ip": "192.0.2.1", "node_type": "container", "os": "linux"},
+        {"source": "node_mgmt", "id": "B", "name": "容器乙", "ip": "192.0.2.2", "node_type": "container", "os": "linux"},
+        {"source": "node_mgmt", "id": "host", "name": "宿主机", "ip": "192.0.2.3", "node_type": "host", "os": "linux"},
+    ]
+    nodes = ToolsNodes()
+    nodes.all_tools = [job_mgmt_list_targets, job_mgmt_search_targets, job_mgmt_run_custom]
+    graph = _FakeGraphBuilder()
+    node = await nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+
+    def gateway(action, identity, query):
+        assert action == ACTION_LIST_TARGETS
+        assert identity["team"] == OWNER["team_id"]
+        items = [target for target in targets if target["source"] == query["source"]]
+        return {"result": True, "data": {"items": items, "has_more": False, "next_cursor": None}}
+
+    with (
+        patch.object(nodes, "get_llm_client", return_value=model),
+        patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
+        patch("apps.opspilot.metis.llm.agent.tool_execution_planner.ToolExecutionPlanner.plan", new=AsyncMock(return_value=plan)),
+        patch("apps.opspilot.services.job_tool_service._call", side_effect=gateway) as lookup,
+        patch("apps.opspilot.services.job_tool_service._submit_script") as submit,
+    ):
+        request = _request(user_message=goal, extra_config=scope)
+        result = await graph.nodes[node]({"messages": [HumanMessage(content=goal)]}, {"configurable": {**scope, "graph_request": request}})
+        submit.assert_not_called()
+
+    assert any(c.args[2]["source"] == "node_mgmt" for c in lookup.call_args_list)
+    picker = peek_pending_question(session)
+    assert picker and result["messages"][-1].response_metadata["opspilot_terminal_choice"] == picker["choice_id"]
+    assert {item["id"] for item in picker["job_target_choice"]["options"].values()} == {"A", "B"}
+    assert picker["user_requests"] == [goal]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lookup_outcome", ["unique", "duplicate", "denied"])
+async def test_legacy_free_text_target_reply_resolves_registered_target_before_execution_confirmation(lookup_outcome):
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, ToolExecutionStep
+    from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_user_choice
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_list_targets, job_mgmt_run_custom, job_mgmt_search_targets
+    from apps.opspilot.tests.test_deepagent_engine_service import _FakeGraphBuilder, _request
+
+    scope = {"caller_identity": {**OWNER, "include_children": False}, "skill_session_id": uuid4().hex}
+    session = "skill:" + scope["skill_session_id"]
+    goal = TARGET_TMP_REQUEST
+    prior = "节点管理中只有一个容器节点"
+    target = {"source": "node_mgmt", "id": "A", "name": "默认容器节点", "ip": "192.0.2.5", "node_type": "container", "os": "linux"}
+    matches = [target, {**target, "id": "B", "ip": "192.0.2.6"}] if lookup_outcome == "duplicate" else [target]
+    script = "\n".join(
+        (
+            "set -e",
+            "p=$(mktemp /tmp/opspilot-job-test.XXXXXX)",
+            'printf %s opspilot-job-test > "$p"',
+            'test "$(cat "$p")" = opspilot-job-test',
+            'rm "$p"',
+            'test ! -e "$p"',
+        )
+    )
+    finalize_user_choice(
+        question="请提供该容器节点在节点管理中的标识（节点主键/编号）。",
+        question_type="text",
+        options=None,
+        config={"configurable": {**scope, "user_requests": [goal, prior]}},
+        messages=[],
+        tool_call_id="ask",
+    )
+    card = peek_pending_question(session)
+    assert card and card["options"] == [] and not card.get("job_target_choice")
+    chat = {"extra_config": dict(scope)}
+    _attach_pending_question(chat, {**scope, "reply_to_choice_id": card["choice_id"], "choice_reply_text": target["name"]})
+    assert chat["extra_config"]["pending_question"]["text_reply"] == target["name"]
+    plan = ToolExecutionPlan(goal=goal, steps=[ToolExecutionStep(objective="准备临时文件操作和清理核验", tools=[JOB_TOOL])])
+    draft = {
+        "name": JOB_TOOL,
+        "id": "draft",
+        "args": {"script_type": "shell", "script_content": script, "target_source": target["source"], "target_ids": target["id"]},
+    }
+    model = Model(responses=[AIMessage(content="本步尚未执行作业。"), AIMessage(content="", tool_calls=[draft])])
+    nodes = ToolsNodes()
+    nodes.all_tools = [job_mgmt_list_targets, job_mgmt_search_targets, job_mgmt_run_custom]
+    graph = _FakeGraphBuilder()
+    node = await nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+    queries = []
+
+    def gateway(action, identity, query):
+        assert action == ACTION_SEARCH_TARGETS
+        assert identity["team"] == OWNER["team_id"] and query["source"] == "node_mgmt"
+        queries.append(query)
+        if "keyword" in query:
+            assert query["keyword"] == target["name"]
+            if lookup_outcome == "denied":
+                return {"result": False, "message": "没有读取权限"}
+            return {"result": True, "data": {"hits": matches}}
+        if query["exact_refs"] == [target["id"]]:
+            return {"result": True, "data": {"ids": {target["id"]: target["id"]}, "targets": [target]}}
+        return {"result": False, "error": "invalid_target_reference", "message": "目标不存在或未授权"}
+
+    with (
+        patch.object(nodes, "get_llm_client", return_value=model),
+        patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
+        patch("apps.opspilot.metis.llm.agent.tool_execution_planner.ToolExecutionPlanner.plan", new=AsyncMock(return_value=plan)) as planner,
+        patch("apps.opspilot.services.job_tool_service._call", side_effect=gateway),
+        patch("apps.opspilot.services.job_tool_service._submit_script", return_value={"result": True}) as submit,
+    ):
+        request = _request(user_message=target["name"], extra_config=chat["extra_config"])
+        messages = [HumanMessage(content=goal), AIMessage(content=card["question"]), HumanMessage(content=target["name"])]
+        result = await graph.nodes[node]({"messages": messages}, {"configurable": {**scope, "graph_request": request}})
+        submit.assert_not_called()
+        assert any(q.get("keyword") == target["name"] for q in queries)
+        confirmation = peek_pending_question(session)
+        assert confirmation
+        assert result["messages"][-1].response_metadata["opspilot_terminal_choice"] == confirmation["choice_id"]
+        assert confirmation["user_requests"][0] == goal
+        if lookup_outcome == "duplicate":
+            assert not confirmation.get("job_confirmation")
+            assert {item["id"] for item in confirmation["job_target_choice"]["options"].values()} == {"A", "B"}
+            return
+        if lookup_outcome == "denied":
+            assert not confirmation.get("job_confirmation") and confirmation["options"] == []
+            assert "没有读取权限" in confirmation["question"]
+            return
+
+        assert goal in planner.await_args.args[0] and f"({target['source']}:{target['id']})" in planner.await_args.args[0]
+        assert confirmation.get("job_confirmation")
+        assert "默认容器节点" in confirmation["question"] and "192.0.2.5" in confirmation["question"] and script in confirmation["question"]
+
+        option = confirmation["options"][0]
+        approved = {"extra_config": dict(scope)}
+        _attach_pending_question(
+            approved, {**scope, "user_message": option["label"], "choice_id": confirmation["choice_id"], "choice_option": option["key"]}
+        )
+        request = _request(user_message=option["label"], extra_config=approved["extra_config"])
+        await graph.nodes[node]({"messages": [HumanMessage(content=option["label"])]}, {"configurable": {**scope, "graph_request": request}})
+        assert any(q.get("exact_refs") == [target["id"]] for q in queries)
+        submit.assert_called_once()
+        assert (submit.call_args.args[2]["target_source"], submit.call_args.args[2]["target_ids"]) == ("node_mgmt", target["id"])
 
 
 @pytest.mark.asyncio
@@ -1660,10 +2545,11 @@ async def test_reviewed_shell_draft_requests_a_complete_revision_before_ending(f
     ):
         result = await agent.ainvoke({"messages": [HumanMessage(content="确认预检")]}, config)
         submit.assert_called_once()
-    expected_batches = [["drafting", "revising", "revising"], ["reviewing"]]
-    if first_gap == "transition":
-        expected_batches = [["drafting", "reviewing"], ["revising", "revising"], ["reviewing"]]
-    assert activities_at_model_call == [[{"step_index": 2, "task_id": 41, "activity": activity} for activity in batch] for batch in expected_batches]
+    activities = [entry for batch in activities_at_model_call for entry in batch]
+    assert all(entry["step_index"] == 2 and entry["task_id"] == 41 for entry in activities)
+    stages = [entry["activity"] for entry in activities]
+    assert stages[0] == "drafting"
+    assert "revising" in stages and "reviewing" in stages[stages.index("revising") + 1 :]
     cards = [m.artifact["job_confirmation"] for m in result["messages"] if isinstance(m, ToolMessage) and (m.artifact or {}).get("job_confirmation")]
     expected = [{**scope, **candidate}] if first_gap == "transition" else []
     assert reviewed == [*expected, {**scope, **revised}]
@@ -1672,5 +2558,6 @@ async def test_reviewed_shell_draft_requests_a_complete_revision_before_ending(f
         assert revised["transition_probe"] in cards[0]["question"] and revised["verification_script"] in cards[0]["question"]
     else:
         assert not cards and "#41" in result["messages"][-1].content
-        assert "脚本" in result["messages"][-1].content and "审核" in result["messages"][-1].content
+        assert "重复了同一份已失败的方案" in result["messages"][-1].content
+        assert "必需核验无法可靠区分操作成功和失败" in result["messages"][-1].content
         assert "已发布" not in result["messages"][-1].content

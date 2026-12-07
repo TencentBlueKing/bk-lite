@@ -282,14 +282,15 @@ http:
           - url: http://<gateway>:4320
 ```
 
-`/rum/bklite-rum-sdk.js` 和 `/rum/bklite-rum-replay.js` 由 Web 返回。接入片段默认用操作员打开控制台的地址，这两个脚本随控制台的 `443` 一起提供。
+`/rum/bklite-rum-sdk.js`、`/rum/bklite-rum-replay.js` 和 `/rum/bklite-rum-tracing.js` 由 Web 返回。接入片段默认用操作员打开控制台的地址，这三个脚本随控制台的 `443` 一起提供。
 
-收数放到另一个域名时，才设置 `RUM_PUBLIC_ORIGIN`（`https://主机`，不含路径）。该域名的 `443` 除上面两条收数转发外，还要把这两个脚本转给 Web，否则 CDN 片段里的脚本地址打不开：
+收数放到另一个域名时，才设置 `RUM_PUBLIC_ORIGIN`（`https://主机`，不含路径）。该域名的 `443` 除上面两条收数转发外，还要把这三个脚本转给 Web，否则 CDN 片段里的脚本地址打不开：
 
 | 公网路径 | 转到 |
 | --- | --- |
 | `/rum/bklite-rum-sdk.js` | Web |
 | `/rum/bklite-rum-replay.js` | Web |
+| `/rum/bklite-rum-tracing.js` | Web（接入页打开「关联 APM 调用链」时加载） |
 
 `/rum/bklite-rum-sdk-<version>.tgz` 只从控制台地址下载，不要求在收数域名上暴露。
 

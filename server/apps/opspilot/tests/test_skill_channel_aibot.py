@@ -13,11 +13,10 @@ from apps.opspilot.enum import SkillChannelChoices
 from apps.opspilot.models import LLMSkill, SkillChannel, SkillConversation
 from apps.opspilot.services.skill_channel_aibot import (
     SHORT_CONNECTION_IMAGE_REPLY_LOG,
-    SHORT_CONNECTION_PROCESSING_TEXT,
     SKILL_CHANNEL_AIBOT_DECRYPT_FAILED_TEMPLATE,
     SkillChannelAibotUtils,
-    append_short_connection_file_links,
     _image_claim_key,
+    append_short_connection_file_links,
     claim_short_connection_delivery,
     finish_short_connection_stream,
     normalize_aibot_channel_config,
@@ -189,8 +188,7 @@ class TestAibotHttp:
         assert resp.status_code == 200
         payload = _decrypt_passive(resp)
         assert payload["stream"]["finish"] is False
-        assert payload["stream"]["content"] == "正在处理"
-        assert "![" not in payload["stream"]["content"]
+        assert payload["stream"]["content"] == ""
         delay.assert_called_once()
         kwargs = delay.call_args.kwargs
         assert kwargs["channel_id"] == ch.id
@@ -475,7 +473,7 @@ class TestAibotHttp:
             waiting = opspilot_views.execute_skill_channel_im(req, ch.id, SkillChannelChoices.ENTERPRISE_WECHAT_AIBOT)
         waiting_payload = _decrypt_passive(waiting)
         assert waiting_payload["stream"]["finish"] is False
-        assert waiting_payload["stream"]["content"] == SHORT_CONNECTION_PROCESSING_TEXT
+        assert waiting_payload["stream"]["content"] == ""
         assert "msg_item" not in waiting_payload["stream"]
         state = cache.get(f"skill_channel_aibot_stream:{ch.id}:stream-1")
         assert state["stream_committed"] is False
@@ -602,7 +600,9 @@ class TestAibotTasks:
         ), patch(
             "apps.opspilot.services.skill_channel_im_media.wecom_short_connection_outbound",
             side_effect=slow_outbound,
-        ) as outbound, patch.object(process_skill_channel_aibot_reply, "apply_async"):
+        ) as outbound, patch.object(
+            process_skill_channel_aibot_reply, "apply_async"
+        ):
             process_skill_channel_aibot_message.run(
                 ch.id,
                 "m1",

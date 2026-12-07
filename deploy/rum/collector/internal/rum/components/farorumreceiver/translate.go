@@ -181,6 +181,11 @@ func classifyEvent(event faro.Event) string {
 		return "custom"
 	case "faro.performance.resource":
 		return "network"
+	case "faro.tracing.fetch", "faro.tracing.xml-http-request":
+		if _, marked := event.Attributes["bklite.trace.propagated"]; marked {
+			return "network"
+		}
+		return "custom"
 	default:
 		return "custom"
 	}
@@ -265,7 +270,7 @@ func populateEvent(record plog.LogRecord, event faro.Event, eventType string, cf
 		}
 	}
 	if eventType == "network" {
-		promoteNetworkAttributes(attrs, context)
+		promoteNetworkAttributes(record, event.Name, context)
 	}
 	setBody(record, body)
 }
@@ -382,7 +387,12 @@ func putContextAttrs(attrs pcommon.Map, context map[string]string) {
 	}
 }
 
-func promoteNetworkAttributes(attrs pcommon.Map, context map[string]string) {
+func promoteNetworkAttributes(record plog.LogRecord, eventName string, context map[string]string) {
+	attrs := record.Attributes()
+	if eventName == "faro.tracing.fetch" || eventName == "faro.tracing.xml-http-request" {
+		promoteTracingNetwork(record, eventName, context)
+		return
+	}
 	for source, target := range map[string]string{
 		"name":           "url",
 		"initiatorType":  "initiator",
@@ -398,6 +408,46 @@ func promoteNetworkAttributes(attrs pcommon.Map, context map[string]string) {
 		}
 		putString(attrs, "rum.network."+target, value, 2048)
 	}
+}
+
+func promoteTracingNetwork(record plog.LogRecord, eventName string, context map[string]string) {
+	attrs := record.Attributes()
+	urlValue := context["http.url"]
+	if urlValue == "" {
+		urlValue = context["url.full"]
+	}
+	putString(attrs, "rum.network.url", urlValue, 2048)
+	status := context["http.status_code"]
+	if status == "" {
+		status = context["http.response.status_code"]
+	}
+	putString(attrs, "rum.network.status", status, 2048)
+	initiator := "fetch"
+	if eventName == "faro.tracing.xml-http-request" {
+		initiator = "xmlhttprequest"
+	}
+	putString(attrs, "rum.network.initiator", initiator, 2048)
+	if nanoseconds, milliseconds, ok := tracingDuration(context["duration_ns"]); ok {
+		putString(attrs, "rum.network.duration", milliseconds, 2048)
+		end := record.Timestamp().AsTime()
+		record.SetTimestamp(pcommon.NewTimestampFromTime(end.Add(-time.Duration(nanoseconds))))
+	}
+	attrs.PutBool("rum.network.trace_propagated", context["bklite.trace.propagated"] == "1")
+}
+
+func tracingDuration(raw string) (int64, string, bool) {
+	value, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > float64(math.MaxInt64) {
+		return 0, "", false
+	}
+	nanoseconds := int64(value)
+	// Match Faro toFaroPerformanceTimingString: Math.round to whole milliseconds.
+	// The returned nanosecond count is unchanged so the record time still rewinds to the request start.
+	milliseconds := nanoseconds / 1_000_000
+	if nanoseconds%1_000_000 >= 500_000 {
+		milliseconds++
+	}
+	return nanoseconds, strconv.FormatInt(milliseconds, 10), true
 }
 
 func promoteViewAttributes(attrs pcommon.Map, eventName string, context map[string]string, pageURL string) {
@@ -444,6 +494,12 @@ const (
 	contextSelector
 	contextStableID
 )
+
+var tracingNetworkContextFields = map[string]contextValueKind{
+	"bklite.trace.propagated": contextToken, "duration_ns": contextNumber,
+	"http.status_code": contextNumber, "http.response.status_code": contextNumber,
+	"http.url": contextURL, "url.full": contextURL,
+}
 
 var resourceContextFields = map[string]contextValueKind{
 	"cacheHitStatus": contextToken, "decodedBodySize": contextNumber, "dnsLookupTime": contextNumber,
@@ -504,6 +560,11 @@ func sanitizeEventContext(eventName string, context map[string]string, cfg *Conf
 			"userActionImportance": contextToken, "userActionName": contextRoute,
 			"userActionStartTime": contextNumber, "userActionTrigger": contextToken,
 		}
+	case "faro.tracing.fetch", "faro.tracing.xml-http-request":
+		if _, marked := context["bklite.trace.propagated"]; !marked {
+			return map[string]string{}
+		}
+		allowed = tracingNetworkContextFields
 	case "securitypolicyviolation":
 		allowed = map[string]contextValueKind{
 			"blockedURI": contextURL, "columnNumber": contextNumber, "disposition": contextToken,

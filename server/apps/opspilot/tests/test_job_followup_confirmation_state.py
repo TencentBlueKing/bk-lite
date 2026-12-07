@@ -16,15 +16,21 @@ _LOCAL_CACHE = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMem
 _OWNER = {"username": "reader", "domain": "example", "team_id": 1}
 
 
-@pytest.mark.parametrize("state", [None, {"attempts": 2}], ids=["legacy-card", "followup-card"])
+@pytest.mark.parametrize(
+    ("state", "timeout"),
+    [(None, None), ({"attempts": 2}, None), ({"attempts": 2}, 37)],
+    ids=["legacy-card", "followup-card", "operation-card"],
+)
 @override_settings(CACHES=_LOCAL_CACHE)
-def test_confirmation_carries_followup_state_only_in_its_private_marker(state):
+def test_confirmation_carries_followup_state_only_in_its_private_marker(state, timeout):
     session = uuid4().hex
     queue = asyncio.Queue()
     scope = {"skill_session_id": session, "caller_identity": _OWNER}
     config = {"configurable": {**scope, OWNED_EVENT_QUEUE_KEY: queue}}
     arguments = {"script_type": "shell", "script_content": "uname -s", "target_source": "manual", "target_ids": "host-a"}
     marker = {"id": uuid4().hex, "question": "确认在目标 7 上查看系统类型？", "options": ["确认执行", "取消"], "target_ids": "7"}
+    if timeout:
+        marker["timeout"] = timeout
     artifact = {"job_confirmation": marker}
     if state is not None:
         artifact["job_followup_state"] = state
@@ -41,7 +47,10 @@ def test_confirmation_carries_followup_state_only_in_its_private_marker(state):
         assert result.artifact["job_followup_state"] == state
     evidence = deserialize_evidence(pending["evidence_messages"])
     assert evidence[-1].artifact == {"job_confirmation": marker}
-    assert saved_job_arguments(pending) == {**arguments, "target_ids": "7"}
+    expected_arguments = {**arguments, "target_ids": "7"}
+    if timeout:
+        expected_arguments["timeout"] = timeout
+    assert saved_job_arguments(pending) == expected_arguments
     card = queue.get_nowait()["data"]
     assert card["choice_id"] == saved_marker["choice_id"]
     assert "followup_state" not in card and "job_followup_state" not in card
@@ -65,4 +74,9 @@ def test_confirmation_carries_followup_state_only_in_its_private_marker(state):
     assert chat["extra_config"]["pending_question"]["job_confirmation"] == saved_marker
     assert peek_pending_question(f"skill:{session}") is None
     _attach_pending_question(chat, incoming)
-    assert chat["extra_config"]["stale_choice"]
+    if timeout:
+        replay = chat["extra_config"]["pending_question"]
+        assert replay["job_recovery_only"] is True
+        assert saved_job_arguments(replay) == expected_arguments
+    else:
+        assert chat["extra_config"]["stale_choice"]

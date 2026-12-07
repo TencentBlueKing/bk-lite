@@ -28,6 +28,46 @@ def _append_gauge(lines: list[str], name: str, labels: str, value: Any, timestam
     lines.append(f"{name}{{{labels}}} {value} {timestamp}")
 
 
+def _group_metric_exposition(lines: list[str]) -> list[str]:
+    """同一个指标名只写一次 HELP/TYPE，再写全部样本。"""
+    order: list[str] = []
+    grouped: dict[str, dict[str, Any]] = {}
+
+    def slot(name: str) -> dict[str, Any]:
+        found = grouped.get(name)
+        if found is None:
+            found = {"help": None, "type": None, "samples": []}
+            grouped[name] = found
+            order.append(name)
+        return found
+
+    for line in lines:
+        if line.startswith("# HELP "):
+            name, _, _text = line[7:].partition(" ")
+            item = slot(name)
+            if item["help"] is None:
+                item["help"] = line
+            continue
+        if line.startswith("# TYPE "):
+            name, _, _text = line[7:].partition(" ")
+            item = slot(name)
+            if item["type"] is None:
+                item["type"] = line
+            continue
+        if not line:
+            continue
+        name = line.split("{", 1)[0].split(" ", 1)[0]
+        slot(name)["samples"].append(line)
+
+    out: list[str] = []
+    for name in order:
+        item = grouped[name]
+        out.append(item["help"] or f"# HELP {name} {name}")
+        out.append(item["type"] or f"# TYPE {name} gauge")
+        out.extend(item["samples"])
+    return out
+
+
 HPUX_SCRIPT_PATH = Path(__file__).parent / "scripts" / "hpux" / "os_monitor.ksh"
 HPUX_COLLECT_EOF = "STARGAZER_HPUX_COLLECT_EOF"
 HPUX_KSH_PREFIX = "LC_ALL=C LANG=C /usr/bin/ksh"
@@ -214,4 +254,5 @@ def parse_hpux_metrics_to_prometheus(
         _append_gauge(lines, "system_load5", base_labels, system.get("load5", 0), timestamp, "System load 5 minutes")
         _append_gauge(lines, "system_load15", base_labels, system.get("load15", 0), timestamp, "System load 15 minutes")
 
+    lines = _group_metric_exposition(lines)
     return "\n".join(lines) + ("\n" if lines else "")

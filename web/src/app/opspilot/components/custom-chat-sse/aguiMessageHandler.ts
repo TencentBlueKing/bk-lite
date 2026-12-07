@@ -1,10 +1,11 @@
-import { applyChatContentEvent, JOB_FOLLOWUP_CHECK_FAILED_EVENT } from '@bk-lite/chat-content/core';
+import { applyChatContentEvent, JOB_FOLLOWUP_CHECK_FAILED_EVENT, JOB_SUBMITTED_EVENT, JOB_TASK_OUTCOME_EVENT } from '@bk-lite/chat-content/core';
 /**
  * AG-UI 协议消息处理器
  * 负责处理不同类型的 AG-UI 消息
  */
 
 import { getOpspilotTranslate } from './i18n';
+import { SKILL_PACKAGE_CATALOG_CHANGED } from '@/app/opspilot/utils/skillSettingsBootstrap';
 import {
   AgentStepProgressValue,
   AGUIMessage,
@@ -40,19 +41,19 @@ import {
 import {
   closeActiveToolCallPanel,
   initToolCallTooltips,
-  renderAllToolCalls,
   renderErrorMessage,
   syncActiveToolCallPanel,
   ToolCallInfo
 } from './toolCallRenderer';
 import {
+  applyPlannedExecutionActivity,
   applyPlannedExecutionStep,
   attachToolCallToCurrentStep,
   plannedStepIndexFromToolEvent,
   createPlannedExecutionState,
   finalizePlannedExecutionSteps,
   isFailedPlannedStepStatus,
-  isToolAssignedToPlannedStep,
+  type PlannedExecutionActivity,
   PlannedExecutionState,
 } from './plannedExecutionState';
 import type { PlannedExecutionStatusValue, PlannedExecutionStepValue } from '@/app/opspilot/types/chat';
@@ -61,7 +62,6 @@ import {
   unwrapCustomValue,
   tryParseJsonValue,
 } from './plannedExecutionPayload';
-import { parseJobOutput, renderJobOutputHtml } from '@bk-lite/chat-content/jobOutput';
 import { CONTEXT_USAGE_EVENT, parseLlmContextUsage, type LlmContextUsage } from './llmContextUsage';
 import { isToolResultErrorContent } from './toolResultStatus';
 
@@ -74,7 +74,6 @@ export interface MessageUpdateFn {
 // 内容块类型
 type ContentBlock =
   | { type: 'text'; content: string }
-  | { type: 'toolCall'; id: string }
   | { type: 'thinking' }
   | { type: 'configDiff'; reportId: string }
   | { type: 'configAnalysis'; reportId: string }
@@ -135,6 +134,7 @@ export class AGUIMessageHandler {
   private wikiCitations: WikiCitation[] = [];
   private wikiMaterialWrites: WikiMaterialWrite[] = [];
   private plannedExecutionState: PlannedExecutionState = createPlannedExecutionState();
+  private plannedExecutionActivity?: PlannedExecutionActivity;
   private plannedExecutionStatus: PlannedExecutionStatusValue | null = null;
   private onContextUsage?: (usage: LlmContextUsage) => void;
 
@@ -235,6 +235,8 @@ export class AGUIMessageHandler {
             wikiCitations: this.wikiCitations.length > 0 ? this.wikiCitations : msgItem.wikiCitations,
             wikiMaterialWrites: this.wikiMaterialWrites.length > 0 ? this.wikiMaterialWrites : msgItem.wikiMaterialWrites,
             plannedExecutionSteps: this.snapshotPlannedSteps() ?? msgItem.plannedExecutionSteps,
+            plannedExecutionActivity: this.isStreaming && this.plannedExecutionActivity?.stepIndex === this.plannedExecutionState.currentStepIndex
+              ? this.plannedExecutionActivity : undefined,
             plannedExecutionStatus: this.plannedExecutionStatus,
             toolCalls: this.snapshotToolCalls() ?? msgItem.toolCalls,
             isStreamingTools: this.isStreaming,
@@ -246,76 +248,36 @@ export class AGUIMessageHandler {
   }
 
   /**
-   * 获取完整内容 - 按照内容块的顺序渲染
-   * 连续的工具调用会被合并成一个可折叠的组
+   * 获取按顺序排列的正文和内联卡片标记
    */
   private getFullContent(): string {
     const parts: string[] = [];
     let lastBlockType: string | null = null;
-    let pendingToolCalls: Map<string, ToolCallInfo> = new Map();
-
-    const flushToolCalls = () => {
-      if (pendingToolCalls.size > 0) {
-        // 传入 isStreaming 状态，控制工具列表是否展开
-        const toolCallsHtml = renderAllToolCalls(pendingToolCalls, this.isStreaming, getOpspilotTranslate());
-        if (parts.length > 0) {
-          parts.push('\n\n' + toolCallsHtml);
-        } else {
-          parts.push(toolCallsHtml);
-        }
-        pendingToolCalls = new Map();
-        lastBlockType = 'toolCall';
-      }
-    };
-
     for (const block of this.contentBlocks) {
       if (block.type === 'text') {
-        // 遇到文本块，先输出累积的工具调用
         if (looksLikePlannedExecutionPayload(tryParseJsonValue(block.content))) {
           continue;
         }
-        flushToolCalls();
         if (parts.length > 0) {
           parts.push('\n\n' + block.content);
         } else {
           parts.push(block.content);
         }
         lastBlockType = 'text';
-      } else if (block.type === 'toolCall') {
-        // 已挂到 planned_execution_step 的工具改由 React 面板渲染，避免与扁平工具组重复
-        if (isToolAssignedToPlannedStep(this.plannedExecutionState, block.id)) {
-          continue;
-        }
-        // 有执行计划时不再渲染独立「已调用 N 个工具」组，未归属的只打调试日志
-        if (this.plannedExecutionState.steps.length > 0) {
-          if (typeof console !== 'undefined' && typeof console.debug === 'function') {
-            console.debug('[planned-execution] unassigned tool call', block.id);
-          }
-          continue;
-        }
-        const toolInfo = this.toolCallsRef.get(block.id);
-        if (toolInfo) {
-          pendingToolCalls.set(block.id, toolInfo);
-        }
       } else if (block.type === 'configDiff') {
-        flushToolCalls();
         // Insert placeholder marker for React component rendering
         parts.push(`\n\n<!--CONFIG_DIFF:${block.reportId}-->`);
         lastBlockType = 'configDiff';
       } else if (block.type === 'configAnalysis') {
-        flushToolCalls();
         parts.push(`\n\n<!--CONFIG_ANALYSIS:${block.reportId}-->`);
         lastBlockType = 'configAnalysis';
       } else if (block.type === 'fileDownload') {
-        flushToolCalls();
         // File download cards are rendered via reportFileDownloads, no inline marker needed
         lastBlockType = 'fileDownload';
       } else if (block.type === 'repairCommands') {
-        flushToolCalls();
         // Repair commands rendered via repairCommands data, no inline marker needed
         lastBlockType = 'repairCommands';
       } else if (block.type === 'userChoice') {
-        flushToolCalls();
         // Insert placeholder marker for React component rendering
         parts.push(`\n\n<!--USER_CHOICE:${block.choiceId}-->`);
         lastBlockType = 'userChoice';
@@ -323,9 +285,6 @@ export class AGUIMessageHandler {
         // 忽略 thinking 块
       }
     }
-
-    // 输出剩余的工具调用
-    flushToolCalls();
 
     // 添加当前正在累积的文本
     if (this.currentTextBlock && !looksLikePlannedExecutionPayload(tryParseJsonValue(this.currentTextBlock))) {
@@ -454,7 +413,6 @@ export class AGUIMessageHandler {
     // 工具轮次前的流式正文视为旁白：丢弃而非落盘，避免「先分析再调工具」泄漏到对话。
     this.currentTextBlock = '';
 
-    this.contentBlocks.push({ type: 'toolCall', id: toolCallId });
 
     this.toolCallsRef.set(toolCallId, {
       name: toolCallName,
@@ -476,6 +434,9 @@ export class AGUIMessageHandler {
       };
     }
     this.plannedExecutionState = applyPlannedExecutionStep(this.plannedExecutionState, value);
+    if (this.plannedExecutionActivity?.stepIndex !== this.plannedExecutionState.currentStepIndex) {
+      this.plannedExecutionActivity = undefined;
+    }
     // 凭据/配置失败收口时，把仍 calling 的本步工具标成 error，避免流结束补成绿色「已完成」
     if (value?.phase === 'end' && isFailedPlannedStepStatus(value.status)) {
       const step = this.plannedExecutionState.steps.find(
@@ -922,14 +883,6 @@ export class AGUIMessageHandler {
     this.updateMessageContent(this.getFullContent(), undefined, undefined, this.thinkingContent, this.isThinking);
   }
 
-  handleJobOutput(value: unknown) {
-    const output = parseJobOutput(value);
-    if (!output) return;
-    this.flushCurrentTextBlock();
-    this.contentBlocks.push({ type: 'text', content: renderJobOutputHtml(output) });
-    this.updateMessageContent(this.getFullContent(), undefined, undefined, this.thinkingContent, this.isThinking);
-  }
-
   handleBrowserStepProgress(value: BrowserStepProgressValue) {
     this.stopThinking();
     const stepData = value as BrowserStepProgressData;
@@ -976,6 +929,17 @@ export class AGUIMessageHandler {
     switch (aguiData.type) {
       case 'RUN_STARTED':
         this.handleRunStarted();
+        return false;
+
+      case 'THINKING_TEXT_MESSAGE_START':
+      case 'THINKING_START':
+        this.handleThinking('');
+        return false;
+
+      case 'THINKING_TEXT_MESSAGE_END':
+      case 'THINKING_END':
+        this.stopThinking();
+        this.updateMessageContent(this.getFullContent(), undefined, undefined, this.thinkingContent, false);
         return false;
 
       case 'THINKING_TEXT_MESSAGE_CONTENT':
@@ -1065,12 +1029,26 @@ export class AGUIMessageHandler {
         const plannedKind = looksLikePlannedExecutionPayload(customValue);
         if (customName === 'stream_keepalive' || customName === 'planned_step_hidden_text') {
           return false;
-        } else if (customName === 'job_script_output' && customValue) {
-          this.handleJobOutput(customValue);
-        } else if (customName === JOB_FOLLOWUP_CHECK_FAILED_EVENT) {
+        } else if (customName === 'planned_execution_activity') {
+          const activity = applyPlannedExecutionActivity(
+            this.plannedExecutionState.currentStepIndex, this.plannedExecutionActivity, customValue, Date.now(),
+          );
+          if (activity !== this.plannedExecutionActivity) {
+            this.plannedExecutionActivity = activity;
+            this.updateMessageContent(this.getFullContent(), undefined, undefined, this.thinkingContent, this.isThinking);
+          }
+        } else if (customName === 'job_script_output' || customName === JOB_SUBMITTED_EVENT || customName === JOB_FOLLOWUP_CHECK_FAILED_EVENT || customName === JOB_TASK_OUTCOME_EVENT) {
           this.updateMessages(messages => messages.map(message =>
             message.id === this.botMessage.id
-              ? { ...message, ...applyChatContentEvent({ jobFollowupFailures: message.jobFollowupFailures }, customName, customValue, 0) }
+              ? {
+                ...message,
+                ...applyChatContentEvent({
+                  jobOutputs: message.jobOutputs,
+                  jobSubmitted: message.jobSubmitted,
+                  jobFollowupFailures: message.jobFollowupFailures,
+                  jobTaskOutcome: message.jobTaskOutcome,
+                }, customName, customValue, Date.now()),
+              }
               : message,
           ));
         } else if (customName === 'browser_step_progress' && customValue) {
@@ -1081,6 +1059,8 @@ export class AGUIMessageHandler {
           this.handleApprovalRequest(customValue as ApprovalRequestValue);
         } else if (customName === 'user_choice_request' && customValue) {
           this.handleUserChoiceRequest(customValue as UserChoiceRequestValue);
+        } else if (customName === 'skill_package_catalog_changed' && customValue && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent(SKILL_PACKAGE_CATALOG_CHANGED, { detail: customValue }));
         } else if (customName === 'user_choice_result' && customValue) {
           this.handleUserChoiceResult(customValue as { choice_id: string; selected: string[]; source: string });
         } else if (customName === 'repair_diff_report' && customValue) {

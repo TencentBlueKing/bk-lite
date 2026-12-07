@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
-import { createCollectBatch } from './batches';
 import {
   eventItem,
   replayItem,
@@ -159,7 +158,7 @@ describe('CoreRumTransport', () => {
     expect(debug).not.toHaveBeenCalled();
   });
 
-  it('sends ordinary and trace payloads as one collect request with one batch id', async () => {
+  it('sends ordinary payloads and drops browser trace items', async () => {
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValue(new Response(null, { status: 202 }));
@@ -178,7 +177,7 @@ describe('CoreRumTransport', () => {
     const body = JSON.parse(String(init?.body));
     const headers = new Headers(init?.headers);
     expect(body.events).toHaveLength(1);
-    expect(body.traces.resourceSpans).toHaveLength(1);
+    expect(body.traces).toBeUndefined();
     expect(headers.get('x-api-key')).toBe('obk_public');
     expect(headers.get('x-rum-application')).toBe('checkout');
     expect(headers.get('x-rum-batch-id')).toMatch(/^[a-f0-9-]+$/);
@@ -221,7 +220,7 @@ describe('CoreRumTransport', () => {
     ).toHaveLength(2);
   });
 
-  it('splits traces by their serialized body before the one MiB edge limit', async () => {
+  it('does not send a collect request for browser trace items', async () => {
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValue(new Response(null, { status: 202 }));
@@ -232,44 +231,10 @@ describe('CoreRumTransport', () => {
       fetch: fetcher,
       sleep: async () => {},
     });
-    const first = traceItem();
-    const second = traceItem();
-    first.payload.resourceSpans![0]!.resource!.attributes.push({
-      key: 'payload',
-      value: { stringValue: 'x'.repeat(600_000) },
-    });
-    second.payload.resourceSpans![0]!.resource!.attributes.push({
-      key: 'payload',
-      value: { stringValue: 'y'.repeat(600_000) },
-    });
-    const combinedBody = JSON.stringify(
-      createCollectBatch([first, second]).body,
-    );
-    expect(new TextEncoder().encode(combinedBody).byteLength).toBeGreaterThan(
-      1_000_000,
-    );
 
-    await transport.send([first, second]);
+    await transport.send([traceItem(), traceItem()]);
 
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    const bodies = fetcher.mock.calls.map(([, init]) => String(init?.body));
-    expect(
-      bodies.every(
-        (body) => new TextEncoder().encode(body).byteLength < 1_000_000,
-      ),
-    ).toBe(true);
-    expect(
-      bodies.map(
-        (body) =>
-          JSON.parse(body).traces.resourceSpans[0].resource.attributes[0].value
-            .stringValue[0],
-      ),
-    ).toEqual(['x', 'y']);
-    expect(
-      fetcher.mock.calls.every(([, init]) =>
-        new Headers(init?.headers).has('x-rum-request-class'),
-      ),
-    ).toBe(false);
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it('drops a single collect item that cannot fit the edge request budget', async () => {

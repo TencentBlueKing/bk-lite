@@ -134,7 +134,7 @@ class TestScheduledTaskWriteBoundary:
 
     def test_create_accepts_resources_authorized_to_single_task_team(self, su_client):
         script = Script.objects.create(name="shared", content="echo shared", script_type="shell", team=[1, 2])
-        target = Target.objects.create(name="owned", ip="127.0.0.3", team=[1])
+        target = Target.objects.create(name="owned", ip="127.0.0.3", ssh_user="root", ssh_password="secret", team=[1])
         payload = _payload(
             script=script.id,
             script_content="",

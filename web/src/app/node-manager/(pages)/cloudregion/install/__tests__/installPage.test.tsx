@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import menu from '@/app/node-manager/constants/menu.json';
@@ -43,6 +43,17 @@ vi.mock('@/utils/i18n', () => ({
           'node-manager.cloudregion.installPage.revoke': '撤销',
           'node-manager.cloudregion.installPage.adjust': '调整',
           'node-manager.cloudregion.installPage.retry': '重试',
+          'node-manager.cloudregion.installPage.nodeCount': '节点数',
+          'node-manager.cloudregion.installPage.success': '成功',
+          'node-manager.cloudregion.installPage.failure': '失败',
+          'node-manager.cloudregion.installPage.running': '进行中',
+          'common.total': '共',
+          'node-manager.cloudregion.installPage.stepDetail': '步骤明细',
+          'node-manager.cloudregion.installPage.resultNote': '说明',
+          'node-manager.cloudregion.installPage.nodeName': '节点名',
+          'node-manager.cloudregion.node.bulkAttemptFailed': '失败',
+          'common.back': '返回',
+          'common.collapse': '收起',
           'node-manager.cloudregion.installPage.batchUnavailable': '这条命令现在不能复制',
           'node-manager.cloudregion.installPage.ipPlaceholder': '完整 IP',
           'node-manager.cloudregion.installPage.acceptedIp': '已受理 IP',
@@ -321,6 +332,8 @@ describe('cloud region install page', () => {
     render(<InstallPage />);
 
     expect(await screen.findAllByText('remote-owner')).toHaveLength(2);
+    expect(screen.getAllByRole('cell', { name: '1' })).toHaveLength(2);
+    expect(screen.getAllByText('成功 0 / 失败 1 / 进行中 0')).toHaveLength(2);
     expect(screen.getByRole('tab', { name: '远程任务' }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('tab', { name: '手动安装' })).toBeTruthy();
     expect(screen.getByRole('tab', { name: '批量命令' })).toBeTruthy();
@@ -344,7 +357,9 @@ describe('cloud region install page', () => {
     expect(screen.queryByRole('button', { name: '调整' })).toBeNull();
     await user.click(screen.getByRole('tab', { name: '远程任务' }));
     await user.click((await screen.findAllByRole('button', { name: '明细' }))[0]);
+    expect(await screen.findByText('10.1.1.1')).toBeTruthy();
     expect(await screen.findByText(/failed step/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: '收起' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
   });
 
@@ -361,6 +376,7 @@ describe('cloud region install page', () => {
     expect(await screen.findByRole('button', { name: '重试' })).toBeTruthy();
     expect(screen.getByText(/failed step/)).toBeTruthy();
     expect(screen.getByText(/boom/)).toBeTruthy();
+    expect(screen.getByText('10.1.1.1')).toBeTruthy();
     expect(document.body.textContent).not.toContain(SECRET);
     expect(document.body.textContent).not.toContain('secret-private-key-sentinel');
 
@@ -369,6 +385,97 @@ describe('cloud region install page', () => {
       expect(api.listInstallPageRemoteNodes).toHaveBeenCalledWith(12, expect.any(Object));
     });
     expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
+  });
+
+  it('opens one host step list inside the same drawer and returns to the host table', async () => {
+    api.listInstallPageRemoteNodes.mockResolvedValue({
+      count: 2,
+      page: 1,
+      page_size: 20,
+      items: [
+        {
+          task_node_id: 201,
+          ip: '10.0.0.1',
+          node_name: 'host-a',
+          node_id: '',
+          os: 'linux',
+          status: 'error',
+          username: 'root',
+          port: 22,
+          result: {
+            steps: [{ action: 'install', status: 'error', message: 'step-a' }]
+          }
+        },
+        {
+          task_node_id: 202,
+          ip: '10.0.0.2',
+          node_name: 'host-b',
+          node_id: '',
+          os: 'linux',
+          status: 'success',
+          username: 'root',
+          port: 22,
+          result: {
+            steps: [{ action: 'install', status: 'success', message: 'step-b' }]
+          }
+        }
+      ]
+    });
+    const user = userEvent.setup();
+    render(<InstallPage />);
+    await user.click((await screen.findAllByRole('button', { name: '明细' }))[0]);
+
+    const hostA = (await screen.findByText('10.0.0.1')).closest('tr');
+    const hostB = screen.getByText('10.0.0.2').closest('tr');
+    expect(hostA).toBeTruthy();
+    expect(hostB).toBeTruthy();
+    expect(screen.queryByText('step-a')).toBeNull();
+    expect(screen.queryByText('step-b')).toBeNull();
+
+    await user.click(within(hostA as HTMLElement).getByRole('button', { name: '步骤明细' }));
+    expect(await screen.findByText('step-a')).toBeTruthy();
+    expect(screen.queryByText('step-b')).toBeNull();
+    expect(screen.getByText('10.0.0.2')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '重试' })).toBeTruthy();
+
+    const hostBRow = screen.getByText('10.0.0.2').closest('tr') as HTMLElement;
+    await user.click(within(hostBRow).getByRole('button', { name: '步骤明细' }));
+    expect(await screen.findByText('step-b')).toBeTruthy();
+    expect(screen.queryByText('step-a')).toBeNull();
+    expect(screen.getByText('10.0.0.1')).toBeTruthy();
+
+    await user.click(within(screen.getByText('10.0.0.2').closest('tr') as HTMLElement).getByRole('button', { name: '收起' }));
+    expect(screen.queryByText('step-a')).toBeNull();
+    expect(screen.queryByText('step-b')).toBeNull();
+    expect(screen.getAllByRole('button', { name: '步骤明细' })).toHaveLength(2);
+  });
+
+  it('shows the full bulk attempt note when the cell is hovered', async () => {
+    const user = userEvent.setup();
+    const note = '安装器执行失败（退出码 1）';
+    api.listInstallPageBulkAttempts.mockResolvedValue({
+      count: 1,
+      page: 1,
+      page_size: 20,
+      items: [
+        {
+          id: 41,
+          ip: '10.10.40.94',
+          node_name: 'baiyufeideMacBook-Air.local',
+          cpu_architecture: 'x86_64',
+          status: 'failed',
+          message: note
+        }
+      ]
+    });
+    render(<InstallPage />);
+    await user.click(await screen.findByRole('tab', { name: '批量命令' }));
+    await user.click(await screen.findByRole('button', { name: '明细' }));
+
+    expect(await screen.findByText(note)).toBeTruthy();
+    expect(screen.getByText('baiyufeideMacBook-Air.local')).toBeTruthy();
+    await user.hover(screen.getByText(note));
+    expect((await screen.findByRole('tooltip')).textContent).toContain(note);
   });
 
   it('does not copy or download when the command body is empty', async () => {

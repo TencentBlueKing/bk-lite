@@ -5,9 +5,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import re
 from datetime import datetime, timedelta
 from ipaddress import ip_address
+from itertools import islice
 
 from asgiref.sync import async_to_sync
 from django.core.files.base import ContentFile
@@ -18,10 +22,10 @@ from rest_framework.exceptions import PermissionDenied
 
 from apps.core.logger import job_logger as logger
 from apps.core.utils.viewset_utils import build_json_membership_query
-from apps.job_mgmt.constants import ExecutionStatus, TriggerSource
+from apps.job_mgmt.constants import ExecutionStatus, JobType, TriggerSource
 from apps.job_mgmt.models import DistributionFile, JobExecution, Playbook, Script, Target
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
-from apps.job_mgmt.services.execution_service import ExecutionAuthorizationError, ExecutionDispatchError, ExecutionService
+from apps.job_mgmt.services.execution_service import ExecutionAlreadySubmitted, ExecutionAuthorizationError, ExecutionDispatchError, ExecutionService
 from apps.job_mgmt.services.opspilot_execution_history import list_executions
 from apps.job_mgmt.services.param_crypto import MASKED_DEFAULT, ParamCrypto
 from apps.job_mgmt.services.target_list_v2 import query_target_list_v2
@@ -52,9 +56,11 @@ SCRIPT_OS = {
 }
 OS_LABEL = {"linux": "Linux", "windows": "Windows"}
 OS_SCRIPT_TYPES = {"linux": "shell、python", "windows": "powershell、bat"}
+JOB_NODE_TYPES = ("host", "container")
 CUSTOM_TIMEOUT_SECONDS = 600
 MAX_PAGE_SIZE = 20
 SEARCH_LIMIT = 20
+_APPROVED_SUBMIT_KEY = re.compile(r"[0-9a-f]{64}")
 
 
 def _int_env(name, default):
@@ -254,7 +260,7 @@ def _search_nodes(actor, keyword: str) -> list[dict]:
     ]
 
 
-def _list_nodes(actor, cursor: str, os_type: str = "") -> dict:
+def _list_nodes(actor, cursor: str, os_type: str = "", node_type: str = "") -> dict:
     try:
         from apps.node_mgmt.nats.node import _authorized_node_queryset
 
@@ -269,6 +275,8 @@ def _list_nodes(actor, cursor: str, os_type: str = "") -> dict:
         )
         if os_type:
             queryset = queryset.filter(operating_system=os_type)
+        if node_type:
+            queryset = queryset.filter(node_type=node_type)
         if cursor:
             queryset = queryset.filter(id__gt=cursor)
         rows = list(queryset.order_by("id").values("id", "name", "ip", "operating_system", "node_type")[: MAX_PAGE_SIZE + 1])
@@ -538,6 +546,46 @@ def _ip_value(text):
         return None
 
 
+def _exact_target_hits(actor, source, keyword, node_type):
+    from apps.node_mgmt.nats.node import _authorized_node_queryset
+
+    node_source = source == "node_mgmt"
+    if node_source:
+        queryset = _authorized_node_queryset(actor)
+        if node_type:
+            queryset = queryset.filter(node_type=node_type)
+        fields = ("operating_system", "node_type")
+        primary_key = keyword
+    else:
+        queryset = Target.objects.filter(team_memberships__team_id=actor["team"])
+        fields = ("os_type",)
+        primary_key = int(keyword) if keyword.isdecimal() and 0 < int(keyword) <= 2**63 - 1 else None
+
+    identity = Q(name=keyword)
+    if primary_key is not None:
+        identity |= Q(pk=primary_key)
+    address = _ip_value(keyword)
+    predicate = identity
+    if address is not None:
+        predicate |= Q(ip=str(address))
+    legacy_ipv6 = node_source and address is not None and address.version == 6
+    if legacy_ipv6:
+        predicate |= Q(ip__contains=":")
+    rows = queryset.filter(predicate).order_by("id").values_list("id", "name", "ip", *fields)
+    if legacy_ipv6:
+        # 节点管理中的历史 IPv6 以文本保存，按地址值比较。
+        rows = islice(
+            (row for row in rows.iterator() if row[0] == primary_key or row[1] == keyword or _ip_value(row[2]) == address),
+            SEARCH_LIMIT,
+        )
+    else:
+        rows = rows[:SEARCH_LIMIT]
+    return [
+        {"source": source, "id": str(pk), "name": name, "ip": str(ip or ""), "os": os_type or "", **({"node_type": kind[0]} if kind else {})}
+        for pk, name, ip, os_type, *kind in rows
+    ]
+
+
 def _resolve_target_references(actor, source, references, *, primary_only=False):
     from apps.node_mgmt.services.node import NodeService
 
@@ -596,14 +644,33 @@ def search_targets(actor, body):
     if not keyword:
         return {"result": False, "code": "need_keyword", "message": "需要目标名称或 IP"}
     source = body.get("source")
-    if source == "manual":
+    if source not in (None, "manual", "node_mgmt"):
+        return {"result": False, "message": "目标来源无效"}
+    if body.get("exact_keyword") is True:
+        if len(keyword) > 128:
+            return {"result": False, "message": "目标名称、编号或 IP 长度不能超过 128 个字符。"}
+        node_type = body.get("node_type", "")
+        if node_type and (node_type not in JOB_NODE_TYPES or source == "manual"):
+            return {"result": False, "message": "节点类型仅适用于节点管理目标，支持主机节点和容器节点。"}
+        sources = [source] if source is not None else (["node_mgmt"] if node_type else ["manual", "node_mgmt"])
+        hits = []
+        for matched_source in sources:
+            try:
+                hits.extend(_exact_target_hits(actor, matched_source, keyword, node_type))
+            except Exception as exc:
+                logger.warning(
+                    "event=opspilot_job_target_search_failed failed_stage=exact_search error_type=%s source=%s",
+                    type(exc).__name__,
+                    matched_source,
+                )
+                label = "节点管理目标" if matched_source == "node_mgmt" else "作业管理目标"
+                return {"result": False, "message": f"无法核实{label}，请稍后重试。"}
+    elif source == "manual":
         hits = _manual_hits(actor["team"], keyword)
     elif source == "node_mgmt":
         hits = _search_nodes(actor, keyword)
-    elif source is None:
-        hits = _manual_hits(actor["team"], keyword) + _search_nodes(actor, keyword)
     else:
-        return {"result": False, "message": "目标来源无效"}
+        hits = _manual_hits(actor["team"], keyword) + _search_nodes(actor, keyword)
     hits = hits[:SEARCH_LIMIT]
     return {
         "result": True,
@@ -621,6 +688,9 @@ def list_targets(actor, body):
     os_type = str(body.get("os_type") or "").strip().lower()
     if os_type and os_type not in OS_LABEL:
         return {"result": False, "message": "目标操作系统仅支持 Linux 和 Windows"}
+    node_type = body.get("node_type", "")
+    if node_type and (node_type not in JOB_NODE_TYPES or source != "node_mgmt"):
+        return {"result": False, "message": "节点类型仅适用于节点管理目标，支持主机节点和容器节点。"}
     if source == "manual":
         result = query_target_list_v2({"page_size": MAX_PAGE_SIZE, "cursor": cursor or None, "os_type": os_type}, {actor["team"]})
         if not result.get("result"):
@@ -640,7 +710,7 @@ def list_targets(actor, body):
             "data": {"items": items, "next_cursor": result["data"]["next_cursor"], "has_more": result["data"]["has_more"]},
         }
     if source == "node_mgmt":
-        return _list_nodes(actor, cursor, os_type)
+        return _list_nodes(actor, cursor, os_type, node_type)
     return {"result": False, "code": "need_source", "message": "先选择作业管理目标或节点管理目标"}
 
 
@@ -663,14 +733,56 @@ def _os_mismatch_message(script_type, target_list):
     return f"脚本类型 {script_type} 只能在 {OS_LABEL[expected]} 上执行，" f"该系统可执行 {OS_SCRIPT_TYPES[expected]}。不匹配：{'；'.join(rejected)}。没有提交作业。"
 
 
+def _approved_execution_key(actor, confirmation_key):
+    identity = json.dumps([actor["user"], actor["domain"], actor["team"], confirmation_key], ensure_ascii=False, separators=(",", ":"))
+    return "opspilot:approved-custom:" + hashlib.sha256(identity.encode()).hexdigest()
+
+
+def _find_approved_execution(request_id):
+    return JobExecution.objects.filter(client_request_id=request_id).first() if request_id else None
+
+
+def _approved_execution_result(execution, data, team, actor_scope):
+    pk_field = "node_id" if data["target_source"] == "node_mgmt" else "target_id"
+    if not (
+        execution.job_type == JobType.SCRIPT
+        and execution.script_id is None
+        and execution.team == team
+        and execution.credential_actor == actor_scope
+        and execution.target_source == data["target_source"]
+        and execution.script_type == data["script_type"]
+        and execution.script_content == data["script_content"]
+        and execution.timeout == data["timeout"]
+        and [item.get(pk_field) for item in execution.target_list] == [item.get(pk_field) for item in data["target_list"]]
+    ):
+        return {"result": False, "code": "approval_payload_mismatch", "message": "该确认对应的脚本或目标范围不一致。"}
+    return {
+        "result": True,
+        "data": {"task_id": execution.id, "job_name": execution.name, "idempotent_replay": True},
+    }
+
+
 def execute_script(actor, body):
+    mode = body.get("mode")
+    confirmation_key = body.get("approved_submit_key")
+    recovery = body.get("recover_only", False)
+    if (
+        type(recovery) is not bool
+        or (recovery and confirmation_key is None)
+        or (
+            "approved_submit_key" in body
+            and (mode != "custom" or not isinstance(confirmation_key, str) or not _APPROVED_SUBMIT_KEY.fullmatch(confirmation_key))
+        )
+    ):
+        return {"result": False, "message": "作业确认提交键无效。"}
+    request_id = _approved_execution_key(actor, confirmation_key) if confirmation_key is not None else None
     source = body.get("target_source")
     target_list, error = _resolve_targets(actor, source, body.get("target_ids"))
     if error:
         return {"result": False, "message": error}
     confirmed = body.get("danger_confirmed") is True
     team = [actor["team"]]
-    mode = body.get("mode")
+    actor_scope = credential_actor(actor["user"], actor["domain"], actor["team"])
     if mode == "library":
         script_id = _positive_ids([body.get("script_id")])
         if not script_id:
@@ -701,12 +813,6 @@ def execute_script(actor, body):
         script_content = body.get("script_content")
         if script_type not in ALLOWED_SCRIPT_TYPES or not isinstance(script_content, str) or not script_content.strip():
             return {"result": False, "message": "自定义脚本只接受 shell、python、powershell、bat，并且要有正文"}
-        mismatch = _os_mismatch_message(script_type, target_list)
-        if mismatch:
-            return {"result": False, "message": mismatch}
-        gate = _danger_gate(DangerousChecker.check_command(script_content, team), confirmed)
-        if gate:
-            return gate
         try:
             timeout = int(body.get("timeout") or CUSTOM_TIMEOUT_SECONDS)
         except (TypeError, ValueError):
@@ -723,6 +829,16 @@ def execute_script(actor, body):
             "timeout": timeout,
         }
         timeout_explicit = True
+        if (existing := _find_approved_execution(request_id)) is not None:
+            return _approved_execution_result(existing, data, team, actor_scope)
+        if recovery:
+            return {"result": False, "code": "approval_job_not_found", "message": "未查到这次确认对应的作业。"}
+        mismatch = _os_mismatch_message(script_type, target_list)
+        if mismatch:
+            return {"result": False, "message": mismatch}
+        gate = _danger_gate(DangerousChecker.check_command(script_content, team), confirmed)
+        if gate:
+            return gate
     else:
         return {"result": False, "message": "不支持的执行方式"}
     try:
@@ -731,15 +847,20 @@ def execute_script(actor, body):
             team=team,
             authorized_team_ids={actor["team"]},
             username=actor["user"][:32],
-            credential_actor=credential_actor(actor["user"], actor["domain"], actor["team"]),
+            credential_actor=actor_scope,
             timeout_explicit=timeout_explicit,
+            client_request_id=request_id,
         )
+    except ExecutionAlreadySubmitted as exc:
+        return _approved_execution_result(exc.execution, data, team, actor_scope)
     except ExecutionAuthorizationError as exc:
         return {"result": False, "message": exc.message}
     except serializers.ValidationError:
         return {"result": False, "message": "参数不符合脚本定义"}
     except ExecutionDispatchError:
         logger.warning("event=opspilot_job_dispatch_failed failed_stage=execute mode=%s", mode)
+        if (existing := _find_approved_execution(request_id)) is not None:
+            return _approved_execution_result(existing, data, team, actor_scope)
         return {"result": False, "code": "dispatch_failed", "message": "作业调度失败"}
     _stamp_actor(execution, actor)
     return _created(execution)

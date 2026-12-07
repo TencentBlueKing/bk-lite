@@ -9,6 +9,8 @@ export interface JobOutputTarget {
 
 export interface JobOutputValue {
   task_id: number;
+  tool_call_id?: string;
+  job_name?: string;
   status: string;
   targets: JobOutputTarget[];
   result_url?: string;
@@ -38,6 +40,8 @@ export function parseJobOutput(value: unknown): JobOutputValue | undefined {
 
   return {
     task_id: taskId,
+    ...(typeof value.tool_call_id === 'string' && value.tool_call_id.trim() ? { tool_call_id: value.tool_call_id } : {}),
+    job_name: typeof value.job_name === 'string' ? value.job_name : undefined,
     status: asText(value.status),
     targets,
     result_url: typeof value.result_url === 'string' ? value.result_url : undefined,
@@ -46,54 +50,4 @@ export function parseJobOutput(value: unknown): JobOutputValue | undefined {
   };
 }
 
-const JOB_RESULT_URL = /^\/job\/execution\/job-record\?id=\d+$/;
-
-const escapeHtml = (value: string) =>
-  value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-
-const waitedPrefix = (seconds: number | undefined) => {
-  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) {
-    return '';
-  }
-  if (seconds >= 60) {
-    return `已等待 ${Math.floor(seconds / 60)} 分钟`;
-  }
-  return `已等待 ${Math.floor(seconds)} 秒`;
-};
-
-const waitText = (seconds: number | undefined) => {
-  const waited = waitedPrefix(seconds);
-  return waited ? `${waited}，还没有脚本输出。` : '还没有脚本输出。';
-};
-
-const fileWaitText = (seconds: number | undefined) => {
-  const waited = waitedPrefix(seconds);
-  const action = '到作业管理查看任务状态。';
-  return waited ? `${waited}。${action}` : action;
-};
-
 export const jobOutputTitle = (value: JobOutputValue) => `作业 ${value.task_id}：${value.status}`;
-
-export const renderJobOutputHtml = (value: JobOutputValue) => {
-  const targets = value.targets;
-  const produced = targets.some((target) => Boolean(target.stdout || target.stderr || target.timed_out));
-  const heading = escapeHtml(jobOutputTitle(value));
-  if (!produced) {
-    const url = value.result_url && JOB_RESULT_URL.test(value.result_url) ? value.result_url : '';
-    const link = url
-      ? `<p><a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">查看作业 ${value.task_id} 的结果</a></p>`
-      : '';
-    const detail = value.kind === 'file' ? fileWaitText(value.waited_seconds) : waitText(value.waited_seconds);
-    return `<div class="job-script-output"><p>${heading}。${escapeHtml(detail)}</p>${link}</div>`;
-  }
-  const blocks = targets.map((target) => {
-    const title = [target.name, target.ip].filter(Boolean).join(' ');
-    const timeout = target.timed_out ? '\n该目标执行超时' : '';
-    const body = `stdout:\n${target.stdout || ''}\nstderr:\n${target.stderr || ''}${timeout}`;
-    return `<p>${escapeHtml(title || '目标')}</p><pre>${escapeHtml(body)}</pre>`;
-  }).join('');
-  return `<div class="job-script-output"><p>${heading}</p>${blocks}</div>`;
-};

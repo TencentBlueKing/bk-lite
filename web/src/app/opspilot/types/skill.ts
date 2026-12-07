@@ -85,6 +85,8 @@ export interface SkillPackageVariableDecl {
   description?: string;
   /** 声明类型：text 单行明文、password 加密、textarea 多行明文。 */
   type?: 'text' | 'password' | 'textarea';
+  /** 脚本带的默认值。用户没保存过时配置页用它预填，保存后以用户填的值为准。 */
+  default?: string | number | boolean;
   /** 兼容旧声明；优先认 type。 */
   input?: 'text' | 'textarea';
   multiline?: boolean;

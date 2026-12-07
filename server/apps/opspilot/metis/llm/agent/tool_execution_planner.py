@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import ast
 import json
 import re
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from typing import Any, Sequence
+from typing import Any
 
 import json_repair
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
@@ -12,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.agent.stage_timing import elapsed_ms, log_stage_timing, monotonic_ms
+from apps.opspilot.metis.llm.common.job_target_choice import INVENTORY_TOOLS
 from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
 from apps.opspilot.metis.llm.common.tool_failure import (  # noqa: F401
     MISSING_PARAMS_CHOICE_HINT,
@@ -37,6 +40,8 @@ from apps.opspilot.metis.llm.common.tool_failure import (  # noqa: F401
 )
 from apps.opspilot.services.conversation_skill_package import PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL, user_requested_skill_package
 from apps.opspilot.services.ppt_master_runtime import packages_include_ppt_master
+from apps.opspilot.services.skill_package.runtime import select_skill_packages_for_message
+from apps.opspilot.services.workflow_attachment_service import ATTACHMENT_FILE_TYPE_CONFIG
 from apps.opspilot.utils.pending_question import KIND_USER_CHOICE
 
 
@@ -50,6 +55,7 @@ class ToolExecutionStep(BaseModel):
 class ToolExecutionPlan(BaseModel):
     goal: str = ""
     steps: list[ToolExecutionStep] = Field(default_factory=list)
+    target_operation: bool = False
 
 
 @dataclass(frozen=True)
@@ -62,6 +68,56 @@ class CompletedExecutionStep:
 
 class ToolPlanningError(RuntimeError):
     pass
+
+
+_TARGET_COMMAND_ZH = re.compile(
+    r"(?:在|到|从|登录|进入|连接)\s*(?:(?!查看|查询|统计|汇总)[^，。！？\n]){0,36}"
+    r"(?:节点|主机|机器|服务器|Server|容器)(?:上|内|中|里|的|下|\s)|"
+    r"(?:在|到|从)\s*(?:\d{1,3}\.){3}\d{1,3}\s*(?:上|内|中|的)|\((?:node_mgmt|manual):[\w.-]+\)",
+    re.IGNORECASE,
+)
+_TARGET_COMMAND_EN = re.compile(
+    r"\b(?:on|inside|into|from)\s+(?:[^,.\n]{0,48}\b(?:node|host|machine|server|vm|container)|(?:\d{1,3}\.){3}\d{1,3})\b",
+    re.IGNORECASE,
+)
+_TARGET_READ_ZH = re.compile(
+    r"(?:^|[，,。！？；\n])\s*(?:请\s*)?(?:帮我\s*)?(?:获取|采集|收集|读取|查看|检查|查询|盘点)\s*" r"(?:任一|一个|任意一个|目标|指定的?)?\s*(?:容器(?:节点|主机)?|主机(?:节点)?|节点|服务器|机器)\s*的\s*"
+)
+_TARGET_COMMAND_SUBJECT = re.compile(
+    r"[/\\]|文件|目录|脚本|命令|服务|进程|磁盘|配置|" r"\b(?:files?|directories|folders?|scripts?|commands?|services?|process(?:es)?|disks?|configuration)\b",
+    re.IGNORECASE,
+)
+_TARGET_COMMAND_ACTION = re.compile(
+    r"执行|运行|创建|读[取回]|查看|写入|修改|查[询看找]|删除|清理|核验|检查|重启|停[止用]|启动|安装|分发|复制|"
+    r"\b(?:run|execute|create|read|write|modify|check|verify|list|delete|remove|restart|stop|start|install|copy|distribute)\b",
+    re.IGNORECASE,
+)
+
+
+def requests_target_command(text: str) -> bool:
+    """Recognize explicit requests to act inside a node before tool selection."""
+    location_command = (_TARGET_COMMAND_ZH.search(text) or _TARGET_COMMAND_EN.search(text)) and _TARGET_COMMAND_ACTION.search(text)
+    return bool(_TARGET_COMMAND_SUBJECT.search(text) and (location_command or _TARGET_READ_ZH.search(text)))
+
+
+def target_job_tools(tools: Sequence[BaseTool]) -> list[BaseTool]:
+    from apps.opspilot.metis.llm.tools.job_mgmt import JOB_TOOL_NAMES
+
+    allowed = JOB_TOOL_NAMES | {"request_user_choice"}
+    return [tool for tool in tools if _tool_name(tool) in allowed]
+
+
+def scope_target_job_plan(plan: ToolExecutionPlan, tools: Sequence[BaseTool], *, initial: bool = False) -> ToolExecutionPlan:
+    """Treat the planner as advisory and enforce the authorized job catalog."""
+    names = {_tool_name(tool) for tool in target_job_tools(tools)}
+    steps = [step.model_copy(update={"tools": allowed}) for step in plan.steps if (allowed := [name for name in step.tools if name in names])]
+    if initial and all(set(step.tools) <= INVENTORY_TOOLS | {"request_user_choice"} for step in steps):
+        if "job_mgmt_run_custom" in names:
+            # The runtime inserts the bound inventory lookup before a job action.
+            steps = [ToolExecutionStep(objective="在授权目标上完成用户要求的操作，并用同一目标的作业回执核验。", tools=["job_mgmt_run_custom"])]
+        else:
+            steps = []
+    return plan.model_copy(update={"steps": steps, "target_operation": True})
 
 
 # 弱模型常忽略模糊描述；目录含 monitor_* 时用系统侧导读强制对齐主机指标场景。
@@ -364,11 +420,22 @@ _ATTACHMENT_CATALOG_HINT = (
     "若本会话已经生成过文件，用户要求修改、补充或调整该报告/文件的内容时，也要再规划该工具并写出完整新文件。"
     "只是提到文件，或询问已有、已上传文件的内容时，不要规划该工具。寒暄问候返回空 steps。"
 )
+_ATTACHMENT_FORMAT_ALIASES = {"markdown": "md", "excel": "xlsx"}
+_ATTACHMENT_FORMATS = {
+    name: config["extension"] for name, config in ATTACHMENT_FILE_TYPE_CONFIG.items() if name != "text"
+} | _ATTACHMENT_FORMAT_ALIASES
+_ATTACHMENT_FORMAT_PATTERN = rf"(?<![a-z0-9_])(?:{'|'.join(sorted(_ATTACHMENT_FORMATS, key=len, reverse=True))})(?![a-z0-9_])"
+_ATTACHMENT_FORMAT_RE = re.compile(_ATTACHMENT_FORMAT_PATTERN, re.IGNORECASE)
 _FILE_GENERATION_INTENT_RE = re.compile(
-    r"(?:(?:^|[，,。；;！!\s]|并|并且|然后|再)(?:请|请帮我|帮我)?制作|生成|导出|保存|写入|写成|输出成|做成|整理成|产出|写一份|写个|写一个|出一份|另存为|下载成)"
-    r".{0,24}"
-    r"(?:文件|文档|报告|月报|附件|表格|txt|md\b|pdf|docx|xlsx|csv|html|markdown|\.md)"
-    r"|(?:write|export|save|generate).{0,24}(?:file|report|document|attachment|\.md\b|markdown|pdf|docx|xlsx|csv|html)",
+    r"(?:(?:^|[，,。；;！!\s]|并(?:且)?|然后|再|后|技能包?|帮我|为我|(?:请|麻烦|能否|可以)(?:帮我|为我)?)制作"
+    r"|生成|导出|保存|写入|写成|输出成|做成|整理成|梳理成|产出|写一份|写个|写一个|出一份|另存为|下载成"
+    r"|\b(?:write|export|save|generate|create)\b).{0,24}?"
+    rf"(?:文件|文档|报告|月报|附件|表格|\b(?:file|report|document|attachment)s?\b|{_ATTACHMENT_FORMAT_PATTERN})",
+    re.IGNORECASE,
+)
+_ATTACHMENT_CLAUSE_SPLIT_RE = re.compile(r"[，,。；;！!？?\n]+")
+_ATTACHMENT_NON_GENERATION_RE = re.compile(
+    r"不要|不用|无需|不必|不需要|请勿|禁止|别再|别给|(?:^|\s)别|不(?:再|用)?\s*$|如何|怎么|怎样|" r"\b(?:do not|don't|never|no need to|how (?:to|do|can))\b",
     re.IGNORECASE,
 )
 _ATTACHMENT_CHITCHAT_RE = re.compile(
@@ -389,7 +456,7 @@ _ATTACHMENT_FOLLOWUP_EDIT_RE = re.compile(
     r"字体|排版|配色|字号|幻灯片|润色|重点介绍|写详细|写具体|再改|改一版|这一版|新版本" r"|调整.{0,16}(?:字体|内容|结构|章节|标题|排版|正文)" r"|(?:字体|内容|结构|章节|标题|排版|正文).{0,16}调整",
 )
 _GENERATED_ATTACHMENT_NAME_RE = re.compile(
-    r"[\w\u4e00-\u9fff][\w\u4e00-\u9fff ._-]{0,80}\.(?:docx|xlsx|pptx|pdf|csv|txt|md|html)\b",
+    r"[\w\u4e00-\u9fff][\w\u4e00-\u9fff ._-]{0,80}\.(?:docx|xlsx|pptx|pdf|csv|txt|md|html|gif|png|jpe?g|webp|svg|zip)\b",
     re.IGNORECASE,
 )
 _ASSISTANT_GENERATED_ROLES = frozenset({"ai", "aimessage", "assistant", "bot"})
@@ -456,11 +523,42 @@ def extract_llm_upstream_request_id(exc: BaseException | str) -> str:
     return match.group(1)[:80]
 
 
+_LLM_ERROR_MESSAGE_RE = re.compile(
+    r"""['"]message['"]\s*:\s*['"]([^'"]{1,500})['"]""",
+    re.IGNORECASE,
+)
+
+
+def _llm_upstream_error_message(exc: BaseException | str) -> str:
+    """取出上游 error.message。没有该字段时返回空字符串。"""
+    text = str(exc or "")
+    start = text.find("{")
+    if start >= 0:
+        try:
+            payload = ast.literal_eval(text[start:])
+        except (SyntaxError, ValueError):
+            payload = None
+        if isinstance(payload, dict):
+            error = payload.get("error", payload)
+            if isinstance(error, dict):
+                message = error.get("message")
+                if isinstance(message, str) and message.strip():
+                    return " ".join(message.split())[:500]
+    match = _LLM_ERROR_MESSAGE_RE.search(text)
+    if not match:
+        return ""
+    return " ".join(match.group(1).split())[:500]
+
+
 def llm_upstream_user_message(exc: BaseException | str) -> str:
+    detail = _llm_upstream_error_message(exc)
+    if detail:
+        return detail
     request_id = extract_llm_upstream_request_id(exc)
+    text = "模型服务暂时不可用（上游请求失败），不是本地工具或沙箱命令被拦截。请稍后重试。"
     if request_id:
-        return f"模型服务暂时不可用（上游请求失败），不是本地工具或沙箱命令被拦截。请稍后重试。request_id={request_id}"
-    return "模型服务暂时不可用（上游请求失败），不是本地工具或沙箱命令被拦截。请稍后重试。"
+        return f"{text} request_id={request_id}"
+    return text
 
 
 def _coerce_positive_int(value: Any) -> int | None:
@@ -1653,7 +1751,11 @@ def collect_generated_attachment_filenames(messages: Sequence[Any] | None) -> li
 
 def attachment_step_produced_file(messages: Sequence[Any] | None) -> bool:
     """本步是否已经成功写出带下载地址的新文件。只说改好了不算。"""
-    for message in messages or []:
+    return next(_published_attachment_payloads(messages), None) is not None
+
+
+def _published_attachment_payloads(messages: Sequence[Any] | None) -> Iterator[dict]:
+    for message in reversed(messages or ()):
         if not isinstance(message, ToolMessage):
             continue
         if str(getattr(message, "name", "") or "") != GENERATE_ATTACHMENT_FILE_TOOL_NAME:
@@ -1665,8 +1767,54 @@ def attachment_step_produced_file(messages: Sequence[Any] | None) -> bool:
         except ValueError:
             continue
         if isinstance(payload, dict) and not payload.get("skipped") and payload.get("file_url") and payload.get("filename"):
-            return True
-    return False
+            yield payload
+
+
+@dataclass(frozen=True)
+class AttachmentDeliveryReceipt:
+    attachment_asset_id: int
+    attachment_id: str
+    filename: str
+    file_url: str
+    mime_type: str
+
+
+def attachment_delivery_receipt(messages: Sequence[Any] | None, file_type: str | None = None) -> AttachmentDeliveryReceipt | None:
+    """从当前步骤的工具回执选择符合任务格式的已发布附件。"""
+    for payload in _published_attachment_payloads(messages):
+        asset_id, attachment_id = payload.get("attachment_asset_id"), payload.get("attachment_id")
+        filename, file_url, mime_type = payload["filename"], payload["file_url"], payload.get("mime_type")
+        if type(asset_id) is not int or asset_id <= 0 or not isinstance(attachment_id, str) or not attachment_id.strip():
+            continue
+        if not isinstance(filename, str) or not isinstance(file_url, str):
+            continue
+        extension = filename.rpartition(".")[2].lower()
+        format_config = ATTACHMENT_FILE_TYPE_CONFIG.get(extension)
+        if not format_config or extension != format_config["extension"] or (file_type and file_type != extension):
+            continue
+        if mime_type != format_config["mime_type"]:
+            continue
+        if not re.fullmatch(r"/api/proxy/opspilot/bot_mgmt/workflow_attachment/download/[A-Za-z0-9_.:-]+/", file_url):
+            continue
+        return AttachmentDeliveryReceipt(asset_id, attachment_id, filename, file_url, mime_type)
+    return None
+
+
+def _attachment_generation_targets(text: str) -> Iterator[str]:
+    for clause in _ATTACHMENT_CLAUSE_SPLIT_RE.split(text):
+        intent = _FILE_GENERATION_INTENT_RE.search(clause)
+        if intent and not _ATTACHMENT_READONLY_RE.search(clause) and not _ATTACHMENT_NON_GENERATION_RE.search(clause[: intent.start()]):
+            yield clause[intent.start() :]
+
+
+def requested_attachment_file_type(user_message: str) -> str | None:
+    """明确要求生成一种格式时，返回该格式的规范扩展名。"""
+    formats = {
+        _ATTACHMENT_FORMATS[match.group().lower()]
+        for clause in _attachment_generation_targets(user_message or "")
+        for match in _ATTACHMENT_FORMAT_RE.finditer(clause)
+    }
+    return formats.pop() if len(formats) == 1 else None
 
 
 def looks_like_attachment_file_task(
@@ -1681,10 +1829,12 @@ def looks_like_attachment_file_task(
     """
     del agent_system_prompt
     text = (user_message or "").strip()
-    if not text or _ATTACHMENT_CHITCHAT_RE.match(text) or _ATTACHMENT_READONLY_RE.search(text):
+    if not text or _ATTACHMENT_CHITCHAT_RE.match(text):
         return False
-    if _FILE_GENERATION_INTENT_RE.search(text):
+    if next(_attachment_generation_targets(text), None) is not None:
         return True
+    if _ATTACHMENT_READONLY_RE.search(text) or _ATTACHMENT_NON_GENERATION_RE.search(text):
+        return False
     if not conversation_has_generated_attachment(conversation_messages):
         return False
     return bool(_ATTACHMENT_REVISION_RE.search(text) or _ATTACHMENT_FOLLOWUP_EDIT_RE.search(text))
@@ -1808,8 +1958,11 @@ def enforce_generate_attachment_file(
     priors = collect_generated_attachment_filenames(conversation_messages)
     prior_ext = priors[-1].rsplit(".", 1)[-1].lower() if priors and "." in priors[-1] else ""
     objective = "生成可下载的报告/文档附件"
+    requested_type = requested_attachment_file_type(user_message)
     if prior_ext:
         objective = f"按上一份 .{prior_ext} 生成修改后的新版本，禁止改成其他格式"
+    elif requested_type:
+        objective = f"生成可下载的 .{requested_type} 文件"
     attachment_step = ToolExecutionStep(
         objective=objective,
         tools=[GENERATE_ATTACHMENT_FILE_TOOL_NAME],
@@ -1850,6 +2003,84 @@ def enforce_prepare_conversation_skill_package(
         steps = [*steps, step]
     logger.info("event=conversation_skill_package_plan_enforced steps=%s", len(plan.steps or []))
     return ToolExecutionPlan(goal=plan.goal or "整理技能包成稿", steps=steps)
+
+
+_NAMED_SKILL_REQUEST_RE = re.compile(r"(?:使用|调用|采用|按|用).{0,40}(?:技能包|技能)")
+
+
+def ensure_named_skill_runtime_step(
+    plan: ToolExecutionPlan,
+    *,
+    skill_packages: Sequence[Any] = (),
+    user_message: str = "",
+    conversation_messages: Sequence[Any] | None = None,
+) -> ToolExecutionPlan:
+    """点名技能做事时，空计划也要进入技能运行时。寒暄和无关问题保持空计划。"""
+    if plan.steps or not skill_packages:
+        return plan
+    if user_requested_skill_package(user_message, conversation_messages):
+        return plan
+    text = " ".join(str(user_message or "").split())
+    if not text or _ATTACHMENT_CHITCHAT_RE.match(text):
+        return plan
+    named = _NAMED_SKILL_REQUEST_RE.search(text) is not None
+    matched = bool(select_skill_packages_for_message(skill_packages, text))
+    if not named and not matched:
+        return plan
+    logger.info("event=skill_runtime_step_forced")
+    return ToolExecutionPlan(
+        goal=plan.goal or "按技能包完成用户要求",
+        steps=[ToolExecutionStep(objective="读取技能包并完成用户要求", tools=[USE_SKILLS_TOOL_NAME])],
+    )
+
+
+def deliver_skill_file_product(
+    plan: ToolExecutionPlan,
+    *,
+    skill_packages: Sequence[Any] = (),
+    user_message: str = "",
+    conversation_messages: Sequence[Any] | None = None,
+) -> ToolExecutionPlan:
+    """技能要交出 gif、图片或 zip 时，同一步调用附件工具，把沙箱原文件上传。"""
+    text = " ".join(str(user_message or "").split())
+    if not text or not looks_like_attachment_file_task(text, conversation_messages=conversation_messages):
+        return plan
+    if not re.search(r"(?:gif|png|jpe?g|webp|svg|zip)\b", text, re.IGNORECASE):
+        return plan
+    if user_requested_skill_package(user_message, conversation_messages):
+        return plan
+    named = _NAMED_SKILL_REQUEST_RE.search(text) is not None
+    matched = bool(skill_packages) and bool(select_skill_packages_for_message(skill_packages, text))
+    has_skill_step = any(USE_SKILLS_TOOL_NAME in (step.tools or []) for step in plan.steps or [])
+    if not named and not matched and not has_skill_step:
+        return plan
+    kept: list[ToolExecutionStep] = []
+    for step in plan.steps or []:
+        tools = [str(name) for name in (step.tools or []) if str(name)]
+        if tools == [GENERATE_ATTACHMENT_FILE_TOOL_NAME]:
+            continue
+        kept.append(step)
+    if not any(USE_SKILLS_TOOL_NAME in (step.tools or []) for step in kept):
+        kept.append(ToolExecutionStep(objective="读取技能包并生成文件", tools=[USE_SKILLS_TOOL_NAME]))
+    merged: list[ToolExecutionStep] = []
+    placed = False
+    for step in kept:
+        tools = [str(name) for name in (step.tools or []) if str(name)]
+        if not placed and USE_SKILLS_TOOL_NAME in tools:
+            if GENERATE_ATTACHMENT_FILE_TOOL_NAME not in tools:
+                tools.append(GENERATE_ATTACHMENT_FILE_TOOL_NAME)
+            merged.append(
+                ToolExecutionStep(
+                    objective=step.objective or "读取技能包并生成可下载文件",
+                    tools=tools,
+                    needs_lookup_result=step.needs_lookup_result,
+                )
+            )
+            placed = True
+            continue
+        merged.append(step)
+    logger.info("event=skill_file_delivery_planned")
+    return ToolExecutionPlan(goal=plan.goal or "按技能包生成可下载文件", steps=merged)
 
 
 def _looks_like_empty_message_reply(raw_text: str) -> bool:
@@ -2137,8 +2368,10 @@ class ToolExecutionPlanner:
         if "job_mgmt_run_custom" in available_names:
             hints.append(
                 "先定位作业目标。从可用的授权资源清单按条件列出候选，用户给出名称或地址时搜索；不要向用户索要平台主键。"
-                "生成依赖目标运行环境的变更作业时，先找执行方式的依据。操作系统、节点形态和工具名称不能证明管理接口可用或负责该对象。"
-                "若用户未给出具体执行方式且没有目标的探测回执，当前步骤只规划同目标只读预检（job_mgmt_run_custom，prepare_followup=true）。"
+                "在目标节点内对同一对象执行连续的操作和核验时，用同一个自定义作业脚本，并保留执行前确认。"
+                "区分执行位置与实际操作对象。核验最终状态的要求不等于缺少执行前提。能在正式作业中安全检查的条件，直接写入正式脚本。"
+                "仅当操作确实依赖尚未核实的外部管理接口或其他执行前提时，才规划同目标只读预检（job_mgmt_run_custom，prepare_followup=true）。"
+                "操作依赖外部管理接口时，操作系统、节点类型、程序路径和 PID 只提供线索，实际查询须识别被操作对象。"
                 "服务管理器已知时，预检只写一条针对该对象的原生只读查询，直接返回对象和状态，不加管道、回显或兜底命令。"
                 "管理器未知时，指定 include_process_tree=true，利用目标进程及其祖先确定要查的管理器。其他预检只收集所需信息。"
             )
@@ -2219,7 +2452,10 @@ class ToolExecutionPlanner:
         plan = ToolExecutionPlan(
             goal=str(payload.get("goal") or "").strip(),
             steps=steps,
+            target_operation=payload.get("target_operation") is True,
         )
+        if plan.target_operation:
+            return scope_target_job_plan(plan, tools)
         plan = enforce_k8s_namespace_lookup_first(plan, available_names, max_steps=self._max_steps)
         plan = ensure_dashboard_prepare_follows_search(
             plan,
@@ -2264,7 +2500,9 @@ class ToolExecutionPlanner:
             max_steps=self._max_steps,
         )
 
-    def _system_prompt(self, locale: str | None = None, *, choosing_source: bool = False, after_lookup: bool = False) -> str:
+    def _system_prompt(
+        self, locale: str | None = None, *, choosing_source: bool = False, after_lookup: bool = False, can_run_commands: bool = False
+    ) -> str:
         normalized = (locale or "en").replace("_", "-").lower()
         if normalized.startswith("zh"):
             language_rule = "goal 和每个 objective 必须使用简体中文。"
@@ -2285,6 +2523,13 @@ class ToolExecutionPlanner:
             "规划须对齐「助手任务说明」；能力导读只约束已选工具。"
             "末步只读定位后还须按结果选工具时，加 needs_lookup_result:true。完成的查询不可重做。"
         )
+        if can_run_commands:
+            common += (
+                "用户要直接在目标主机、容器节点或其他受管节点内读写文件、运行命令、修改配置、操作服务或检查执行结果时，"
+                "必须标记 target_operation:true，只用作业管理工具定位授权目标，并按流程确认、执行和核验。"
+                "即使目录没有作业工具也标记 true，不得使用 Server 的 Shell、Python、技能 execute 或其他连接工具代替。"
+                "仅处理本轮附件或已落盘的工具结果、查询平台监控或资产时，省略该字段。"
+            )
         if after_lookup:
             return common + (
                 "上一项查询已执行。依据已完成步骤里的工具结果，区分已经证实的事实和原任务还缺的证据。"
@@ -2503,7 +2748,14 @@ class ToolExecutionPlanner:
             source, lookup_tools, source_plan = await self._source_lookup_tools(tools, conversation_messages, user_message, config=config)
             model_call_ms += elapsed_ms(model_started)
         choosing_source = bool(lookup_tools) or (free_reply and not completed_steps and not failure)
-        system_prompt = self._system_prompt(_plan_locale(config), choosing_source=choosing_source, after_lookup=after_lookup)
+        can_run_commands = bool(
+            packages
+            or any(_tool_name(tool) in {"shell_execute", "python_execute_direct", "batch_execute_commands"} for tool in tools)
+            or any((getattr(tool, "metadata", None) or {}).get("consumes_resource") == "job_mgmt.target" for tool in tools)
+        )
+        system_prompt = self._system_prompt(
+            _plan_locale(config), choosing_source=choosing_source, after_lookup=after_lookup, can_run_commands=can_run_commands
+        )
         task_prompt = self._task_prompt(
             user_message,
             completed_text,
@@ -2628,6 +2880,18 @@ class ToolExecutionPlanner:
                     step.lookup_source = source
                     plan.steps = plan.steps[: i + 1]
                     break
+            plan = ensure_named_skill_runtime_step(
+                plan,
+                skill_packages=packages,
+                user_message=user_message,
+                conversation_messages=conversation_messages,
+            )
+            plan = deliver_skill_file_product(
+                plan,
+                skill_packages=packages,
+                user_message=user_message,
+                conversation_messages=conversation_messages,
+            )
             log_stage_timing(
                 "planning",
                 elapsed_ms(started),

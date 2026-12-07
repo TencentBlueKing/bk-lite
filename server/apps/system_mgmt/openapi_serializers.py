@@ -52,8 +52,31 @@ class SystemMgmtNotificationChannelQuerySerializer(DirectoryPageSerializer):
         return parse_tag_tokens([part.strip() for part in text.split(",") if part.strip()])
 
 
+class _PublishedJSONField(serializers.JSONField):
+    """校验仍接受任意 JSON。published_schema 只写进对外文档。"""
+
+    def __init__(self, *args, published_schema=None, **kwargs):
+        self.published_schema = published_schema
+        super().__init__(*args, **kwargs)
+
+
+_EMAIL_ATTACHMENT_PUBLISHED_SCHEMA = {
+    "type": "array",
+    "maxItems": 1,
+    "items": {
+        "type": "object",
+        "properties": {
+            "filename": {"type": "string", "minLength": 1, "maxLength": 200},
+            "content": {"type": "string", "maxLength": 2621440},
+        },
+        "required": ["filename", "content"],
+        "additionalProperties": False,
+    },
+}
+
+
 class SystemMgmtNotificationSendSerializer(OpenAPIRequestSerializer):
-    """向目录中的渠道投递一条消息。不接受附件，不暴露渠道配置。"""
+    """向目录中的渠道投递一条消息。附件只在邮件渠道由处理函数检查，不暴露渠道配置。"""
 
     channel_id = serializers.IntegerField(min_value=1)
     channel_type = serializers.CharField(max_length=30)
@@ -65,6 +88,11 @@ class SystemMgmtNotificationSendSerializer(OpenAPIRequestSerializer):
         max_length=100,
     )
     template_params = serializers.JSONField(required=False, allow_null=True)
+    attachments = _PublishedJSONField(
+        required=False,
+        allow_null=True,
+        published_schema=_EMAIL_ATTACHMENT_PUBLISHED_SCHEMA,
+    )
     group_id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
     include_children = StrictBooleanField(required=False, default=False)
 

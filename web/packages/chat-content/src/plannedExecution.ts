@@ -14,10 +14,10 @@ export interface PlannedExecutionStepEvent {
   error?: string;
 }
 
-export type PlannedStepStatus = 'running' | 'done' | 'failed' | 'skipped';
+export type PlannedStepStatus = 'running' | 'done' | 'failed' | 'skipped' | 'waiting' | 'unconfirmed';
 
 export interface PlannedExecutionActivity {
-  activity: 'drafting' | 'reviewing' | 'revising';
+  activity: 'drafting' | 'reviewing' | 'revising' | 'analyzing_report' | 'publishing_report';
   stepIndex: number;
   taskId: number;
   startedAt: number;
@@ -33,7 +33,8 @@ export function applyPlannedExecutionActivity(
   if (!currentStepIndex || !value || typeof value !== 'object') return previous;
   const { activity, task_id: taskId, step_index: stepIndex } = value as Record<string, unknown>;
   if (stepIndex !== currentStepIndex || typeof taskId !== 'number' || !Number.isSafeInteger(taskId) || taskId <= 0) return previous;
-  if (activity !== 'drafting' && activity !== 'reviewing' && activity !== 'revising') return previous;
+  if (activity !== 'drafting' && activity !== 'reviewing' && activity !== 'revising'
+    && activity !== 'analyzing_report' && activity !== 'publishing_report') return previous;
   if (previous?.stepIndex === stepIndex && previous.taskId === taskId && previous.activity === activity) return previous;
   return { stepIndex, taskId, activity, startedAt: receivedAt };
 }
@@ -84,11 +85,10 @@ export const applyPlannedExecutionStep = (
   const totalSteps = normalizeStepIndex(event.total_steps) ?? stepIndex;
   const objective = typeof event.objective === 'string' ? event.objective.trim() : '';
   const phase = typeof event.phase === 'string' ? event.phase : '';
-  const endStatus: PlannedStepStatus = phase === 'end' && isFailedPlannedStepStatus(event.status)
-    ? 'failed'
-    : phase === 'end' && isSkippedPlannedStepStatus(event.status)
-      ? 'skipped'
-      : 'done';
+  let endStatus: PlannedStepStatus = 'done';
+  if (isFailedPlannedStepStatus(event.status)) endStatus = 'failed';
+  if (isSkippedPlannedStepStatus(event.status)) endStatus = 'skipped';
+  if (event.status === 'awaiting_user_choice') endStatus = 'waiting';
   const endError = endStatus === 'failed' && typeof event.error === 'string'
     ? event.error.trim() || undefined
     : undefined;
@@ -235,11 +235,7 @@ export function foldUnassignedTools(
 export const finalizePlannedExecutionSteps = (state: PlannedExecutionState): PlannedExecutionState => ({
   currentStepIndex: null,
   pendingTools: [],
-  steps: state.steps.map((step) => (
-    step.status === 'done' || step.status === 'failed' || step.status === 'skipped'
-      ? step
-      : { ...step, status: 'done' as const }
-  )),
+  steps: state.steps.map((step) => step.status === 'running' ? { ...step, status: 'unconfirmed' } : step),
 });
 
 export const plannedStepIndexFromToolEvent = (

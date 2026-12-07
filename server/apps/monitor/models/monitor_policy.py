@@ -167,6 +167,15 @@ class MonitorPolicy(TimeInfo, MaintainerInfo):
     enable = models.BooleanField(default=True, verbose_name="是否启用")
     enable_alerts = models.JSONField(default=list, verbose_name="启用的告警类型")
     last_run_time = models.DateTimeField(blank=True, null=True, verbose_name="最后一次执行时间")
+    last_scan_result = models.CharField(
+        max_length=32,
+        blank=True,
+        null=True,
+        db_index=True,
+        verbose_name="最近一次扫描结果",
+    )
+    last_scan_at = models.DateTimeField(blank=True, null=True, verbose_name="最近一次扫描时间")
+    last_scan_detail = models.JSONField(default=dict, blank=True, verbose_name="最近一次扫描明细")
     source_template = models.ForeignKey(
         PolicyTemplate,
         on_delete=models.SET_NULL,
@@ -418,6 +427,13 @@ class MonitorAlert(TimeInfo):
     notice_users = models.JSONField(default=list, verbose_name="通知人")
     handlers = models.JSONField(default=list, verbose_name="处理人")
     notice_logs = models.JSONField(default=list, verbose_name="通知记录")
+    notice_state = models.CharField(
+        max_length=32,
+        blank=True,
+        null=True,
+        db_index=True,
+        verbose_name="通知结果",
+    )
     alert_center_notified = models.BooleanField(default=True, verbose_name="告警中心已同步")
     alert_center_retry_count = models.IntegerField(default=0, verbose_name="告警中心通知重试次数")
     # Receiver-first rollout 中保持 False，直到 outbox 明确完成渠道解析与意图落库。

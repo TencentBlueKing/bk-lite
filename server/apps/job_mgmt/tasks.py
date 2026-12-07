@@ -26,6 +26,7 @@ from apps.job_mgmt.models import DistributionFile, JobExecution, ScheduledTask
 from apps.job_mgmt.services import FileDistributionRunner, ScriptExecutionRunner, ScriptParamsService
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
 from apps.job_mgmt.services.execution_timeout_service import ExecutionTimeoutService
+from apps.job_mgmt.services.manual_target_secret import unconfigured_manual_message_for
 from apps.job_mgmt.services.playbook_execution import PlaybookExecution
 from apps.job_mgmt.services.scheduled_task_authz import (
     ScheduledTaskTeamBoundaryError,
@@ -47,6 +48,13 @@ def execute_script_task(execution_id: int):
 @shared_task(max_retries=0, queue=JOB_CELERY_QUEUE)
 def distribute_files_task(execution_id: int):
     FileDistributionRunner(execution_id).run()
+
+
+@shared_task(max_retries=0, queue=JOB_CELERY_QUEUE)
+def advance_source_pull(execution_id: int, token: str, state: dict):
+    from apps.job_mgmt.services.source_pull import advance
+
+    advance(FileDistributionRunner(execution_id), token, state)
 
 
 @shared_task(max_retries=0, queue=JOB_CELERY_QUEUE)
@@ -309,31 +317,56 @@ def execute_scheduled_task(scheduled_task_id: int):
                 updated_at=now,
             )
 
-            execution = JobExecution.objects.create(
-                name=scheduled_task.name,
-                job_type=job_type,
-                trigger_source=TriggerSource.SCHEDULED,
-                status=ExecutionStatus.PENDING,
-                script=scheduled_task.script,
-                playbook=scheduled_task.playbook,
-                playbook_version=playbook_version,
-                scheduled_task=scheduled_task,
-                enforce_scheduled_team_boundary=enforce_team,
-                params=params_str,
-                script_type=script_type,
-                script_content=script_content,
-                files=scheduled_task.files,
-                target_path=scheduled_task.target_path,
-                timeout=scheduled_task.timeout,
-                total_count=len(target_list),
-                target_source=scheduled_task.target_source,
-                target_list=target_list,
-                team=scheduled_task.team,
-                created_by=scheduled_task.created_by,
-                updated_by=scheduled_task.updated_by,
-            )
-            execution_id = execution.id
-            logger.info(f"[execute_scheduled_task] 创建执行记录: execution_id={execution.id}, targets={len(target_list)}")
+            blocked = unconfigured_manual_message_for(scheduled_task.target_source, target_list)
+            if blocked:
+                JobExecution.objects.create(
+                    name=scheduled_task.name,
+                    job_type=job_type,
+                    trigger_source=TriggerSource.SCHEDULED,
+                    status=ExecutionStatus.FAILED,
+                    scheduled_task=scheduled_task,
+                    enforce_scheduled_team_boundary=enforce_team,
+                    script_content=script_content,
+                    script_type=script_type,
+                    target_source=scheduled_task.target_source,
+                    target_list=target_list,
+                    team=scheduled_task.team,
+                    total_count=len(target_list),
+                    execution_results=[{"status": ExecutionStatus.FAILED, "error_message": blocked}],
+                    finished_at=now,
+                    created_by=scheduled_task.created_by,
+                    updated_by=scheduled_task.updated_by,
+                )
+                logger.info(
+                    "event=job_scheduled_target_secret_blocked scheduled_task_id=%s failed_stage=manual_secret",
+                    scheduled_task_id,
+                )
+            else:
+                execution = JobExecution.objects.create(
+                    name=scheduled_task.name,
+                    job_type=job_type,
+                    trigger_source=TriggerSource.SCHEDULED,
+                    status=ExecutionStatus.PENDING,
+                    script=scheduled_task.script,
+                    playbook=scheduled_task.playbook,
+                    playbook_version=playbook_version,
+                    scheduled_task=scheduled_task,
+                    enforce_scheduled_team_boundary=enforce_team,
+                    params=params_str,
+                    script_type=script_type,
+                    script_content=script_content,
+                    files=scheduled_task.files,
+                    target_path=scheduled_task.target_path,
+                    timeout=scheduled_task.timeout,
+                    total_count=len(target_list),
+                    target_source=scheduled_task.target_source,
+                    target_list=target_list,
+                    team=scheduled_task.team,
+                    created_by=scheduled_task.created_by,
+                    updated_by=scheduled_task.updated_by,
+                )
+                execution_id = execution.id
+                logger.info(f"[execute_scheduled_task] 创建执行记录: execution_id={execution.id}, targets={len(target_list)}")
 
     # ---- 阶段 2: 事务外副作用(QUEUE 重试 / broker 派发)----
     if queue_retry_needed:

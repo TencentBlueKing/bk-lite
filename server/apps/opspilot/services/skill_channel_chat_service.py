@@ -1110,6 +1110,57 @@ def refresh_history_message_media(content: str) -> str:
     return json.dumps(events, ensure_ascii=False)
 
 
+_JOB_RECEIPT_REFERENCE = "job_receipt_reference"
+
+
+def _history_job_receipts(rows: list[SkillConversationMessage]) -> tuple[dict[int, str], set[int]]:
+    """同一页内按作业号还原回执，定时检查仍更新原作业记录。"""
+    from apps.opspilot.services.job_tool_service import JOB_OUTPUT_NAME, JOB_RECORD_NAME, _parse_note_content
+
+    notes: dict[int, tuple[int, dict]] = {}
+    references: dict[int, list] = {}
+    for row in rows:
+        if row.role != SkillConversationMessage.ROLE_ASSISTANT:
+            continue
+        content = row.content or ""
+        if JOB_RECORD_NAME in content:
+            parsed = _parse_note_content(content)
+            if parsed:
+                record, output = parsed
+                task_id = record.get("task_id")
+                if type(task_id) is int and output and output.get("task_id") == task_id:
+                    notes[task_id] = (row.id, output)
+        if _JOB_RECEIPT_REFERENCE in content:
+            try:
+                events = json.loads(content)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(events, list):
+                references[row.id] = events
+
+    rendered: dict[int, str] = {}
+    represented_notes: set[int] = set()
+    for row_id, events in references.items():
+        for index, event in enumerate(events):
+            if not isinstance(event, dict) or event.get("type") != "CUSTOM" or event.get("name") != _JOB_RECEIPT_REFERENCE:
+                continue
+            reference = event.get("value")
+            if not isinstance(reference, dict) or type(reference.get("task_id")) is not int:
+                continue
+            tool_call_id = reference.get("tool_call_id")
+            if not isinstance(tool_call_id, str) or not tool_call_id:
+                continue
+            note = notes.get(reference["task_id"])
+            value = reference
+            if note is not None:
+                note_id, output = note
+                value = {**reference, **output, "tool_call_id": tool_call_id}
+                represented_notes.add(note_id)
+            events[index] = {**event, "name": JOB_OUTPUT_NAME, "value": value}
+        rendered[row_id] = json.dumps(events, ensure_ascii=False)
+    return rendered, represented_notes
+
+
 def serialize_skill_session_messages(conv: SkillConversation, *, from_message_id: int | None = None) -> list[dict]:
     messages = conv.messages.order_by("created_at", "id")
     if from_message_id is not None:
@@ -1119,6 +1170,7 @@ def serialize_skill_session_messages(conv: SkillConversation, *, from_message_id
         created = anchor["created_at"]
         messages = messages.filter(Q(created_at__gt=created) | Q(created_at=created, pk__gte=from_message_id))
     rows = list(messages[:ADMIN_MESSAGE_FETCH_MAX])
+    receipt_content, represented_notes = _history_job_receipts(rows)
     grouped: dict[int, list[dict]] = {}
     if rows:
         attachments = ChatAttachment.objects.filter(message_id__in=[row.id for row in rows]).order_by("id")
@@ -1134,6 +1186,8 @@ def serialize_skill_session_messages(conv: SkillConversation, *, from_message_id
             )
     messages = []
     for msg in rows:
+        if msg.id in represented_notes:
+            continue
         messages.append(
             {
                 "id": msg.id,
@@ -1150,7 +1204,9 @@ def serialize_skill_session_messages(conv: SkillConversation, *, from_message_id
                     if msg.feedback and (msg.feedback_reasons or msg.feedback_comment)
                     else {}
                 ),
-                "conversation_content": refresh_attachment_download_urls(refresh_history_message_media(msg.content or "")),
+                "conversation_content": refresh_attachment_download_urls(
+                    refresh_history_message_media(receipt_content.get(msg.id, msg.content or ""))
+                ),
                 "conversation_time": msg.created_at.isoformat() if msg.created_at else None,
                 "session_id": conv.session_id,
                 "channel_type": conv.channel.channel_type if conv.channel_id else "",
@@ -1289,13 +1345,20 @@ def parse_sse_json_payloads(text: str) -> list[dict]:
 
 def assemble_assistant_persist_content(events: list[dict]) -> str:
     """助手落库：有 AG-UI type 时存事件数组，供前端分步回放；否则拼 OpenAI 正文。"""
-    typed = [
-        item
-        for item in events
-        if item.get("type")
-        and not is_ephemeral_agui_custom_event(item)
-        and not (item.get("type") == "CUSTOM" and item.get("name") in {"job_script_output", "job_record"})
-    ]
+    typed = []
+    for item in events:
+        if not item.get("type") or is_ephemeral_agui_custom_event(item):
+            continue
+        if item.get("type") == "CUSTOM" and item.get("name") in {"job_script_output", "job_record"}:
+            value = item.get("value")
+            if item.get("name") == "job_script_output" and isinstance(value, dict):
+                task_id, tool_call_id = value.get("task_id"), value.get("tool_call_id")
+                if type(task_id) is int and task_id > 0 and isinstance(tool_call_id, str) and tool_call_id:
+                    fields = ("task_id", "tool_call_id", "status", "result_url", "job_name", "kind", "waited_seconds")
+                    reference = {key: value[key] for key in fields if key in value}
+                    typed.append({**item, "name": _JOB_RECEIPT_REFERENCE, "value": reference})
+            continue
+        typed.append(item)
     if typed:
         return json.dumps(typed, ensure_ascii=False)
     parts = []
@@ -1320,7 +1383,7 @@ def _looks_like_planned_execution_delta(delta: str) -> bool:
     if not isinstance(payload, dict):
         return False
     phase = payload.get("phase")
-    return phase in {"planning", "planned", "replanning", "idle", "start", "end"}
+    return isinstance(phase, str) and phase in {"planning", "planned", "replanning", "idle", "start", "end"}
 
 
 _ATTACHMENT_RESULT_FILENAME_RE = re.compile(r"""['"]filename['"]\s*:\s*['"]([^'"]+)['"]""")

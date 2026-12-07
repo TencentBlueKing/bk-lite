@@ -14,7 +14,15 @@ from pydantic import ValidationError
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.chain.nested_stream import publish_owned_custom_event_nowait
-from apps.opspilot.metis.llm.common.job_target_choice import INVENTORY_TOOLS, OTHER_JOB_TARGET, inventory_targets, target_choice, target_label
+from apps.opspilot.metis.llm.common.job_target_choice import (
+    INVENTORY_TOOLS,
+    OTHER_JOB_TARGET,
+    inventory_targets,
+    job_target_node_type,
+    target_choice,
+    target_label,
+    targets_of_node_type,
+)
 from apps.opspilot.metis.llm.common.tool_input import tool_input_request
 from apps.opspilot.metis.llm.tools.common.user_choice_guard import AskUserInput, validate_user_choice_options
 from apps.opspilot.metis.llm.tools.kubernetes.user_choice_guard import build_kubernetes_cluster_choice_guard
@@ -78,14 +86,29 @@ def guard_rejection(call: Any, configurable: dict[str, Any], messages=None) -> s
         return "请提供完整的问句。"
     selected_target = configurable.get("_selected_job_target")
     owner = job_confirmation_owner(configurable.get("caller_identity"))
-    if owner and isinstance(selected_target, dict) and selected_target.get("owner") == owner and question_type == "single_select":
-        if target_choice(question, question_type, options, [selected_target]):
-            return "用户已选定本次作业目标。请使用已选目标继续准备作业。"
+    if (
+        owner
+        and isinstance(selected_target, dict)
+        and selected_target.get("owner") == owner
+        and question_type in {"single_select", "confirm"}
+        and target_choice(question, question_type, options, [selected_target])
+    ):
+        return "用户已选定本次作业目标。请使用已选目标继续准备作业。"
+    node_type = job_target_node_type(configurable)
+    if owner and node_type and not selected_target:
+        candidates = _job_targets(configurable, collect_evidence_messages(messages))
+        eligible = targets_of_node_type(candidates, node_type)
+        inventory_step = bool(configurable.get("_job_target_selection_step"))
+        if not target_choice(question, question_type, options, eligible, inventory_step=inventory_step) and any(
+            target not in eligible and target_choice(question, question_type, options, [target], inventory_step=inventory_step)
+            for target in candidates
+        ):
+            return "本次任务已限定作业目标类型。请使用符合原任务类型的授权清单候选，不要提出其他类型的目标。"
     if question_type in {"single_select", "multi_select"} and len({option.strip() for option in options or [] if option.strip()}) < 2:
         # 服务端将单一真实候选连同“指定其他主机”和“取消”组装成完整目标卡。
         if not (question_type == "single_select" and configurable.get("_job_target_selection_step") and owner):
             return "选择题需要至少两个不同的有效选项。"
-        targets = _job_targets(configurable, collect_evidence_messages(messages))
+        targets = targets_of_node_type(_job_targets(configurable, collect_evidence_messages(messages)), node_type)
         selection = target_choice(question, question_type, options, targets, inventory_step=True)
         if not selection or len(selection[2]) < 2:
             return "选择题需要至少两个不同的有效选项。"
@@ -117,6 +140,14 @@ def emit_choice_request(config: Any, payload: dict[str, Any]) -> None:
         logger.debug("user_choice_request 派发跳过: %s", exc)
 
 
+def _remove_job_followup_state(evidence):
+    for index, message in enumerate(evidence):
+        if isinstance(message, ToolMessage) and isinstance(message.artifact, dict) and "job_followup_state" in message.artifact:
+            artifact = message.artifact.copy()
+            artifact.pop("job_followup_state")
+            evidence[index] = message.model_copy(update={"artifact": artifact})
+
+
 def finalize_user_choice(
     *,
     question: str,
@@ -136,6 +167,7 @@ def finalize_user_choice(
     job_confirmation_id: str = "",
     existing_result: ToolMessage | None = None,
     other_job_target: bool = False,
+    target_candidates: list[dict] | None = None,
 ) -> tuple[str, ToolMessage]:
     configurable = {}
     if isinstance(config, dict):
@@ -148,8 +180,24 @@ def finalize_user_choice(
     owner = job_confirmation_owner(configurable.get("caller_identity"))
     selection = None
     free_text = question_type == "text"
-    targets = _job_targets(configurable, evidence)
+    targets = _job_targets(configurable, evidence) if target_candidates is None else target_candidates
     requested_targets = (existing_result.artifact or {}).get("job_target_options") if existing_result else None
+    node_type = job_target_node_type(configurable)
+    if requested_targets and node_type:
+        # 脚本工具可以根据清单再次提出目标选择，候选范围仍以当前原始任务与授权清单的类型为准。
+        inventory = {(target["source"], target["id"]): target for target in targets}
+        requested_targets = targets_of_node_type((inventory.get((target["source"], target["id"]), target) for target in requested_targets), node_type)
+        if not requested_targets:
+            reason = "作业候选中没有核实到符合原任务类型的执行目标。"
+            return reason, existing_result.model_copy(update={"content": reason, "status": "error", "artifact": None})
+        question = "请选择本次作业的执行目标。"
+        question_type = "single_select"
+        allow_other = OTHER_JOB_TARGET in (options or ())
+        options = [target_label(target) for target in requested_targets]
+        if allow_other:
+            options.append(OTHER_JOB_TARGET)
+        options.append("取消")
+    targets = targets_of_node_type(targets, node_type)
     inventory_question = existing_result is not None and (existing_result.name in INVENTORY_TOOLS or requested_targets)
     can_bind_target = inventory_question or (existing_result is None and not configurable.get("_selected_job_target"))
     if owner and kind == KIND_USER_CHOICE and not (job_confirmation_id or skill_package_draft) and can_bind_target:
@@ -177,11 +225,7 @@ def finalize_user_choice(
         evidence.insert(0, AIMessage(content=resource_summary, response_metadata={CHOICE_RESOURCE_SUMMARY: True}))
     if extra_evidence:
         evidence = list(evidence) + list(extra_evidence)
-    for index, message in enumerate(evidence):
-        if isinstance(message, ToolMessage) and isinstance(message.artifact, dict) and "job_followup_state" in message.artifact:
-            artifact = message.artifact.copy()
-            artifact.pop("job_followup_state")
-            evidence[index] = message.model_copy(update={"artifact": artifact})
+    _remove_job_followup_state(evidence)
     tool_message = existing_result
     if tool_message is None:
         tool_message = ToolMessage(
@@ -227,6 +271,10 @@ def finalize_user_choice(
             "owner": job_confirmation_owner(configurable.get("caller_identity")),
         }
         if existing_result is not None and isinstance(existing_result.artifact, dict):
+            tool_marker = existing_result.artifact.get("job_confirmation")
+            timeout = tool_marker.get("timeout") if isinstance(tool_marker, dict) else None
+            if type(timeout) is int and timeout > 0:
+                marker["recovery_allowed"] = True
             followup_state = existing_result.artifact.get("job_followup_state")
             if isinstance(followup_state, dict):
                 marker["followup_state"] = followup_state
@@ -238,6 +286,10 @@ def finalize_user_choice(
     if stored is None:
         reason = "当前会话无法接收后续答复，未发出提问。"
         return reason, tool_message.model_copy(update={"content": reason, "status": "error", "artifact": None})
+    if stored.get("job_confirmation", {}).get("owner"):
+        request_payload["purpose"] = "job_confirmation"
+    elif stored.get("job_target_choice", {}).get("owner"):
+        request_payload["purpose"] = "job_target"
     emit_choice_request(config, request_payload)
     return question_text, tool_message.model_copy(update={"artifact": {TERMINAL_CHOICE_METADATA: stored["choice_id"]}})
 
@@ -280,13 +332,15 @@ def finalize_tool_question(*, messages: list, config: Any) -> AIMessage | None:
 
 def finalize_listed_target_choice(messages, config):
     """动作停在选主机时，仅用本轮授权清单生成可继续的选择卡。按标识搜索的目标保留原范围。"""
-    if not job_confirmation_owner(config["configurable"].get("caller_identity")):
-        return None
     inventory = [msg for msg in messages if isinstance(msg, ToolMessage) and msg.name in INVENTORY_TOOLS]
     if any(msg.name != "job_mgmt_list_targets" for msg in inventory):
         return None
-    targets = inventory_targets(inventory)
-    if not targets:
+    return finalize_job_target_choice(inventory_targets(inventory), messages, config)
+
+
+def finalize_job_target_choice(targets, messages, config):
+    targets = targets_of_node_type(targets, job_target_node_type(config["configurable"]))
+    if not targets or not job_confirmation_owner(config["configurable"].get("caller_identity")):
         return None
     text, receipt = finalize_user_choice(
         question="请选择本次作业的执行目标。",
@@ -295,6 +349,7 @@ def finalize_listed_target_choice(messages, config):
         messages=messages,
         config=config,
         tool_call_id="",
+        target_candidates=targets,
     )
     return AIMessage(content=text, response_metadata=receipt.artifact or {})
 

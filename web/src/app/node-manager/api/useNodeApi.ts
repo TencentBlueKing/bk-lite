@@ -217,6 +217,20 @@ const useNodeApi = () => {
     );
   };
 
+  const getProbeLog = async (
+    nodeId: string,
+    collectorId: string,
+    minutes: number
+  ) => {
+    const query = new URLSearchParams({
+      collector_id: collectorId,
+      minutes: String(minutes)
+    });
+    return await get(
+      `/node_mgmt/api/node/${encodeURIComponent(String(nodeId))}/probe_log/?${query}`
+    );
+  };
+
   // 批量操作节点的采集器（启动、停止、重启）
   const batchOperationCollector = async (data: {
     node_ids?: string[];
@@ -242,7 +256,8 @@ const useNodeApi = () => {
     batchBindCollector,
     batchOperationCollector,
     updateNode,
-    batchUpdateNodeOrganizations
+    batchUpdateNodeOrganizations,
+    getProbeLog
   };
 };
 

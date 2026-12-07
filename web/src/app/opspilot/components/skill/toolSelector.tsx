@@ -37,7 +37,7 @@ const ES_TOOL_NAME = 'elasticsearch';
 const JENKINS_TOOL_NAME = 'jenkins';
 const AD_TOOL_NAME = 'activedirectory';
 const MLOPS_TOOL_NAME = 'mlops';
-const KUBERNETES_TOOL_NAMES = new Set(['kubernetes', 'kubernetes_data_collection']);
+const KUBERNETES_TOOL_NAMES = new Set(['kubernetes']);
 
 const isRedisTool = (tool?: SelectTool | null) => (tool?.rawName || tool?.name) === REDIS_TOOL_NAME;
 const isMysqlTool = (tool?: SelectTool | null) => (tool?.rawName || tool?.name) === MYSQL_TOOL_NAME;

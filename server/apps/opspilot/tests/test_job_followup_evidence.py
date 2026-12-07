@@ -5,6 +5,7 @@ from apps.opspilot.services.job_followup_evidence import (
     grounded_probe_responses,
     has_unobserved_probe_location,
     record_followup_evidence,
+    recorded_probe,
     response_identifies_object,
 )
 
@@ -91,6 +92,51 @@ def test_evidence_is_bounded_and_replayed_task_ids_do_not_duplicate_observations
     assert "end 19" in target["stdout"]
     assert all(len(item["executed_script"]) < len(args["script_content"]) for item in target["observations"])
     assert len(target["stdout"]) < len(latest["targets"][0]["stdout"])
+
+
+def test_probe_history_keeps_a_completed_query_after_its_raw_output_ages_out():
+    original = _args("a", command="componentctl status 'api.widget'")
+    prior = _receipt(75, _target("a", "10.0.0.7", "componentctl: command not found", exit_code=127))
+    stored = record_followup_evidence(None, receipt=prior, executed_args=original)
+    legacy = {"target_source": stored["target_source"], "target_ids": stored["target_ids"], "receipts": stored["receipts"]}
+    same_query = _args("a", command="componentctl   status api.widget")
+    assert recorded_probe(legacy, executed_args=same_query)
+
+    stored = legacy
+    for task_id in range(76, 90):
+        args = _args("a", command=f"componentctl status other-{task_id}")
+        current = _receipt(task_id, _target("a", "10.0.0.7", "output for a different object"))
+        stored = record_followup_evidence(stored, receipt=current, executed_args=args)
+
+    assert 75 not in {item["task_id"] for item in stored["receipts"]}
+    assert recorded_probe(stored, executed_args=same_query)
+    assert not recorded_probe(stored, executed_args=_args("b", command=same_query["script_content"]))
+    assert not recorded_probe(stored, executed_args={**same_query, "target_source": "manual"})
+    assert not recorded_probe(stored, executed_args=_args("a", command="/usr/bin/componentctl status api.widget"))
+
+    rebound = _receipt(90, _target("a", "10.0.0.9", "output from the replacement target"))
+    stored = record_followup_evidence(stored, receipt=rebound, executed_args=args)
+    assert not recorded_probe(stored, executed_args=same_query)
+
+
+def test_mixed_output_keeps_script_provenance_without_claiming_native_object_proof():
+    original = _args("a", command="uname -s\nls -ld /work")
+    first = _receipt(80, _target("a", "10.0.0.7", "Linux\n\ndrwx------ /work", stderr="optional warning"))
+    stored = record_followup_evidence(None, receipt=first, executed_args=original)
+    current = _receipt(81, _target("a", "10.0.0.7", "api.widget RUNNING"))
+    args = _args("a", command="componentctl status api.widget")
+
+    (target,) = followup_evidence_for_review(stored, receipt=current, executed_args=args)
+
+    mixed, direct = target["observations"]
+    assert mixed["executed_script"] == original["script_content"]
+    assert mixed["stdout_line_range"] == [1, 2]
+    assert mixed["stderr_line_range"] == [1, 1]
+    assert direct["stdout_line_range"] == [3, 3]
+    assert direct["stderr_line_range"] is None
+    assert grounded_probe_responses(stored, receipt=current, executed_args=args) == [
+        [{"task_id": 81, "command": args["script_content"], "output": "api.widget RUNNING"}]
+    ]
 
 
 def test_legacy_unnamed_receipt_still_provides_latest_actual_target_output():

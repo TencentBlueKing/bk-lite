@@ -115,6 +115,7 @@ async def test_discovery_then_custom_job_cannot_skip_selection_of_a_single_infer
     node = await nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent")
     scope = {"caller_identity": OWNER, "skill_session_id": "discover-inferred-host"}
     key = f"skill:{scope['skill_session_id']}"
+    goal = "在 Linux 系统上发布组件并核验版本。"
     listing = {"id": "list", "name": job_mgmt_list_targets.name, "args": {"source": "node_mgmt", "os_type": "linux"}}
     proposal = {
         "id": "first-draft",
@@ -128,7 +129,7 @@ async def test_discovery_then_custom_job_cannot_skip_selection_of_a_single_infer
         },
     }
     plan = ToolExecutionPlan(
-        goal=ORIGINAL,
+        goal=goal,
         steps=[
             ToolExecutionStep(objective="查询可用节点", tools=[listing["name"]]),
             ToolExecutionStep(objective="准备只读预检", tools=[proposal["name"]]),
@@ -152,8 +153,8 @@ async def test_discovery_then_custom_job_cannot_skip_selection_of_a_single_infer
         patch("apps.opspilot.services.job_tool_service._call", side_effect=gateway),
         patch("apps.opspilot.services.job_tool_service._submit_script") as submit,
     ):
-        request = _request(user_message=ORIGINAL, extra_config=scope)
-        await graph.nodes[node]({"messages": [HumanMessage(content=ORIGINAL)]}, {"configurable": {**scope, "graph_request": request}})
+        request = _request(user_message=goal, extra_config=scope)
+        await graph.nodes[node]({"messages": [HumanMessage(content=goal)]}, {"configurable": {**scope, "graph_request": request}})
         submit.assert_not_called()
 
     assert [action for action, _ in calls] == [ACTION_LIST_TARGETS, ACTION_LIST_TARGETS, ACTION_SEARCH_TARGETS]

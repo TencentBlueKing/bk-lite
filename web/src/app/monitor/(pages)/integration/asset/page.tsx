@@ -20,6 +20,9 @@ import useMonitorApi from '@/app/monitor/api';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import useViewApi from '@/app/monitor/api/view';
 import { findByMonitorId, sameMonitorId, toMonitorIdString } from '@/app/monitor/utils/monitorIds';
+import { buildChainStatusColumns } from '@/app/monitor/(pages)/view/instanceViewColumns';
+import ChainTroubleshoot from '@/app/monitor/(pages)/view/chainTroubleshoot';
+import OperateDrawer from '@/components/operate-drawer';
 import { useMonitorObjectQuery } from '@/app/monitor/hooks/useMonitorObjectQuery';
 import { resolveMonitorObjectQueryId } from '@/app/monitor/utils/monitorObjectQuery';
 import { comparePackVersions } from '@/app/monitor/utils/collectNeedUpdate';
@@ -166,7 +169,7 @@ const Asset = () => {
     getInstanceListByPrimaryObject,
     updateCollectTemplateConfigs
   } = useIntegrationApi();
-  const { getInstanceQueryParams } = useViewApi();
+  const { getInstanceQueryParams, getInstanceChainStatus } = useViewApi();
   const { t } = useTranslation();
   const commonContext = useCommon();
   const { convertToLocalizedTime } = useLocalizedTime();
@@ -189,6 +192,8 @@ const Asset = () => {
   const instanceRef = useRef<ModalRef>(null);
   const templateDrawerRef = useRef<TemplateDrawerRef>(null);
   const openedInstanceConfigRef = useRef('');
+  const [chainProblem, setChainProblem] = useState(false);
+  const [chainTarget, setChainTarget] = useState<{ id: string; name: string } | null>(null);
   const assetMenuItems = useAssetMenuItems();
   const [pagination, setPagination] = useState<Pagination>({
     current: 1,
@@ -402,6 +407,15 @@ const Asset = () => {
     return t('monitor.integrations.updateCollectConfigConfirmTargetVersion');
   };
 
+  const openChainDrawer = useCallback((row: TableDataItem) => {
+    const code = String(row.blocker?.code || '');
+    if (!code || code === 'ok') return;
+    setChainTarget({
+      id: String(row.instance_id || ''),
+      name: String(row.instance_name || row.instance_id || '')
+    });
+  }, []);
+
   const columns = useMemo(() => {
     const columnItems: ColumnItem[] = [
       {
@@ -483,7 +497,7 @@ const Asset = () => {
                         max-width: none;
                       }
                     `}</style>
-                    <span className="inline-flex max-w-full flex-wrap items-center gap-1">
+                    <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1">
                       <PluginTooltipTrigger
                         ariaLabel={`${plugin.display_name || '--'}，${statusText}`}
                         color={statusInfo.color}
@@ -645,6 +659,11 @@ const Asset = () => {
           );
         },
       },
+      ...buildChainStatusColumns({
+        t,
+        problemOnly: chainProblem,
+        onOpen: openChainDrawer
+      }),
       {
         title: t('common.action'),
         key: 'action',
@@ -794,6 +813,14 @@ const Asset = () => {
       text: ip,
       value: ip
     }));
+    const lockedWidths: Record<string, number> = {
+      [ASSET_IP_COLUMN_KEY]: 148,
+      plugins: 220,
+      collector_nodes: 148,
+      chain_blocker: 112,
+      organization: 120,
+      external_id: 80
+    };
     return [
       ...getBaseInstanceColumn({
         objects,
@@ -804,15 +831,12 @@ const Asset = () => {
       }),
       ...columnItems
     ].map((column) => {
+      const key = String(column.key);
       let withWidth = column;
-      if (!column.width && column.key !== 'action') {
-        const key = String(column.key);
-        let width = 150;
-        if (key === ASSET_IP_COLUMN_KEY) width = 160;
-        else if (column.key === 'plugins') width = 380;
-        else if (column.key === 'collector_nodes') width = 280;
-        else if (column.key === 'organization') width = 140;
-        else if (column.key === 'instance_name') width = 180;
+      if (lockedWidths[key]) {
+        withWidth = { ...column, width: lockedWidths[key], lockWidth: true };
+      } else if (!column.width && column.key !== 'action') {
+        const width = column.key === 'instance_name' ? 168 : 150;
         withWidth = { ...column, width };
       }
       // 资产页未接归属对象的后端过滤，这里只借对照表显示名称，不展示列头筛选。
@@ -839,7 +863,9 @@ const Asset = () => {
     selectedAssetIps,
     tableData,
     organizationList,
-    updatingKeys
+    updatingKeys,
+    openChainDrawer,
+    chainProblem
   ]);
 
   const enableOperateAsset = useMemo(() => {
@@ -896,7 +922,7 @@ const Asset = () => {
     if (objectId) {
       getAssetInsts(objectId);
     }
-  }, [needUpdateOnly, stalePluginId]);
+  }, [needUpdateOnly, stalePluginId, chainProblem]);
 
   useEffect(() => {
     if (objectId) {
@@ -958,7 +984,8 @@ const Asset = () => {
     searchText,
     unassignedOnly,
     needUpdateOnly,
-    stalePluginId
+    stalePluginId,
+    chainProblem
   ]);
 
   const onRefresh = () => {
@@ -1023,6 +1050,19 @@ const Asset = () => {
     paginationConfig: any,
     filters?: Record<string, FilterValue | null>
   ) => {
+    if (filters && 'chain_blocker' in filters) {
+      const selected = filters.chain_blocker;
+      const next =
+        Array.isArray(selected) && selected.map(String).includes('problem');
+      if (next !== chainProblem) {
+        setChainProblem(next);
+        setPagination((prev: Pagination) => ({
+          ...prev,
+          current: 1
+        }));
+        return;
+      }
+    }
     if (filters && ASSET_IP_COLUMN_KEY in filters) {
       const next = normalizeIpList(filters[ASSET_IP_COLUMN_KEY]);
       if (!sameStringArray(next, selectedAssetIps)) {
@@ -1063,13 +1103,15 @@ const Asset = () => {
               ? { monitor_plugin_id: stalePluginId }
               : {})
           }
-          : {})
+          : {}),
+        ...(chainProblem ? { chain_problem: 1 as const } : {})
       };
       const data = await getInstanceListByPrimaryObject(params, {
         signal: abortController.signal
       });
       if (currentRequestId !== assetRequestIdRef.current) return;
-      setTableData(data?.results || []);
+      const results: TableDataItem[] = data?.results || [];
+      setTableData(results);
       const totalCount = data?.count || 0;
       setPagination((prev: Pagination) => ({
         ...prev,
@@ -1078,6 +1120,42 @@ const Asset = () => {
       if (unassignedOnly) {
         setUnassignedCount(totalCount);
       }
+      const instanceIds = results
+        .map((item) => String(item.instance_id || ''))
+        .filter(Boolean);
+      if (!instanceIds.length) return;
+      // 卡点不挡住列表首屏，列表返回后再补。
+      getInstanceChainStatus(
+        objectId,
+        { instance_ids: instanceIds },
+        { signal: abortController.signal }
+      )
+        .then((payload: { results?: TableDataItem[] }) => {
+          if (
+            currentRequestId !== assetRequestIdRef.current ||
+            abortController.signal.aborted
+          ) {
+            return;
+          }
+          const chainRows = payload?.results || [];
+          if (!chainRows.length) return;
+          const byId = new Map<string, TableDataItem>(
+            chainRows.map((item) => [String(item.instance_id || ''), item])
+          );
+          setTableData((current) =>
+            current.map((row) => {
+              const extra = byId.get(String(row.instance_id || ''));
+              if (!extra) return row;
+              return {
+                ...row,
+                ...extra,
+                id: row.id,
+                instance_id: row.instance_id
+              };
+            })
+          );
+        })
+        .catch(() => undefined);
     } finally {
       if (currentRequestId === assetRequestIdRef.current) {
         setTableLoading(false);
@@ -1784,6 +1862,27 @@ const Asset = () => {
           await getAssetInsts(objectId);
         }}
       />
+      <OperateDrawer
+        width={560}
+        title={chainTarget?.name || ''}
+        subTitle={t('monitor.views.chainTroubleshoot')}
+        visible={Boolean(chainTarget)}
+        destroyOnHidden
+        classNames={{
+          body: 'flex min-h-0 flex-col overflow-hidden'
+        }}
+        styles={{
+          body: { overflow: 'hidden' }
+        }}
+        onClose={() => setChainTarget(null)}
+      >
+        {chainTarget ? (
+          <ChainTroubleshoot
+            monitorObject={objectId}
+            instanceId={chainTarget.id}
+          />
+        ) : null}
+      </OperateDrawer>
       <TemplateConfigDrawer
         ref={templateDrawerRef}
         onSuccess={() => getAssetInsts(objectId)}

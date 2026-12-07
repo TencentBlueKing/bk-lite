@@ -382,18 +382,29 @@ def get_group_id(group_name):
     return {"result": True, "data": group.id}
 
 
+_OPSPILOT_GUEST_DATA_RULES = (
+    ("OpsPilot内置规则", "opspilot"),
+    ("OpsPilotGuest数据权限", "monitor"),
+    ("游客数据权限", "cmdb"),
+    ("log内置规则", "log"),
+    ("节点管理内置数据权限", "node"),
+)
+
+
 def set_opspilot_guest_group_default_rule(default_group, user):
-    default_rule = GroupDataRule.objects.get(name="OpsPilot内置规则", app="opspilot", group_id=default_group.id)
-    monitor_rule = GroupDataRule.objects.get(name="OpsPilotGuest数据权限", app="monitor", group_id=default_group.id)
-    cmdb_rule = GroupDataRule.objects.get(name="游客数据权限", app="cmdb", group_id=default_group.id)
-    log_rule = GroupDataRule.objects.get(name="log内置规则", app="log", group_id=default_group.id)
-    node_rule = GroupDataRule.objects.get(name="节点管理内置数据权限", app="node", group_id=default_group.id)
     identity = {"username": user.username, "domain": user.domain}
-    UserRule.objects.get_or_create(**identity, group_rule_id=cmdb_rule.id)
-    UserRule.objects.get_or_create(**identity, group_rule_id=default_rule.id)
-    UserRule.objects.get_or_create(**identity, group_rule_id=monitor_rule.id)
-    UserRule.objects.get_or_create(**identity, group_rule_id=log_rule.id)
-    UserRule.objects.get_or_create(**identity, group_rule_id=node_rule.id)
+    for name, app in _OPSPILOT_GUEST_DATA_RULES:
+        rule, _ = GroupDataRule.objects.get_or_create(
+            name=name,
+            app=app,
+            group_id=default_group.id,
+            defaults={
+                "group_name": default_group.name,
+                "description": "",
+                "rules": {},
+            },
+        )
+        UserRule.objects.get_or_create(**identity, group_rule_id=rule.id)
 
 
 @nats_client.register

@@ -212,9 +212,10 @@ const CustomTable = <T extends object>({
       const colKey = getColumnKey(col, index);
       const width = columnLayout.widths[index];
       const hasWidth = width !== undefined && width !== null;
+      const { lockWidth: _lockWidth, ...column } = col;
 
       return {
-        ...col,
+        ...column,
         ...(hasWidth ? { width } : {}),
         onHeaderCell: () => ({
           ...(hasWidth ? { width } : {}),

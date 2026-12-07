@@ -81,6 +81,71 @@ def _library_body(script, target, **extra):
     return body
 
 
+def test_approved_custom_submit_key_replays_only_the_same_actor_scope_and_payload(mocker):
+    target = _target([1, 2])
+    other = _target([1], name="web-2", ip="10.0.0.9")
+    dispatch = mocker.patch("apps.job_mgmt.services.celery_dispatch.dispatch_celery_task", return_value="queued")
+    body = {
+        "mode": "custom",
+        "script_type": "shell",
+        "script_content": "echo approved",
+        "target_source": "manual",
+        "target_ids": [target.pk],
+        "timeout": 47,
+        "approved_submit_key": "a" * 64,
+    }
+    assert _execute({**body, "recover_only": True})["result"] is False
+    first = _execute(body)
+    assert first["result"] is True, first
+    task = JobExecution.objects.get(pk=first["data"]["task_id"])
+    assert task.client_request_id and task.converge_deadline_at and task.converge_deadline_at > task.created_at
+    for retry in (body, {**body, "recover_only": True}):
+        replay = _execute(retry)
+        assert replay["result"] is True and replay["data"]["task_id"] == task.pk
+    for different in (
+        {"script_content": "echo not-approved"},
+        {"target_ids": [other.pk]},
+        {"timeout": 46},
+    ):
+        assert _execute({**body, **different})["result"] is False
+        assert _execute({**body, **different, "recover_only": True})["result"] is False
+    for actor in ({**ACTOR, "user": "bob"}, {**ACTOR, "domain": "foreign.example"}, {**ACTOR, "team": 2}):
+        assert _execute({**body, "recover_only": True}, actor)["result"] is False
+    dispatch.assert_called_once()
+    assert JobExecution.objects.count() == 1
+
+
+def test_different_approved_custom_keys_can_create_separately_approved_runs(mocker):
+    dispatch = mocker.patch("apps.job_mgmt.services.celery_dispatch.dispatch_celery_task", return_value="queued")
+    target = _target([1])
+    body = {"mode": "custom", "script_type": "shell", "script_content": "echo approved", "target_source": "manual", "target_ids": [target.pk]}
+    first = _execute({**body, "approved_submit_key": "a" * 64})
+    second = _execute({**body, "approved_submit_key": "b" * 64})
+    assert first["data"]["task_id"] != second["data"]["task_id"]
+    assert JobExecution.objects.filter(client_request_id__isnull=False).count() == 2
+    assert dispatch.call_count == 2
+
+
+def test_approved_custom_submission_race_never_dispatches_the_reused_row(mocker):
+    dispatch = mocker.patch("apps.job_mgmt.services.celery_dispatch.dispatch_celery_task", return_value="queued")
+    target = _target([1])
+    body = {
+        "mode": "custom",
+        "script_type": "shell",
+        "script_content": "echo approved",
+        "target_source": "manual",
+        "target_ids": [target.pk],
+        "approved_submit_key": "c" * 64,
+    }
+    first = _execute(body)
+    # Another caller can reach creation after an initial miss on the same committed key.
+    mocker.patch("apps.job_mgmt.services.opspilot_gateway._find_approved_execution", return_value=None)
+    assert _execute(body)["data"]["task_id"] == first["data"]["task_id"]
+    assert _execute({**body, "script_content": "echo changed"})["result"] is False
+    assert JobExecution.objects.count() == 1
+    dispatch.assert_called_once()
+
+
 def test_target_discovery_returns_the_recorded_type_only_for_authorized_nodes(mocker):
     from apps.node_mgmt.models import Node
     from apps.node_mgmt.models.cloud_region import CloudRegion
@@ -139,6 +204,83 @@ def test_target_list_filters_by_os_before_pagination_for_both_sources(mocker):
         assert second["has_more"] is False and second["next_cursor"] is None
         unfiltered = run_opspilot_action(ACTION_LIST_TARGETS, token, ACTOR, {"source": source})["data"]
         assert unfiltered["items"][0]["os"] == "windows"
+
+
+def test_target_list_filters_by_node_type_before_pagination(mocker):
+    from apps.node_mgmt.models import Node
+    from apps.node_mgmt.models.cloud_region import CloudRegion
+    from apps.node_mgmt.models.sidecar import NodeOrganization
+
+    mocker.patch("apps.job_mgmt.services.opspilot_gateway.MAX_PAGE_SIZE", 1)
+    mocker.patch("apps.node_mgmt.services.node.SystemMgmt.get_authorized_groups_scoped", return_value={"result": True, "data": [1]})
+    mocker.patch("apps.node_mgmt.services.node.get_permission_rules", return_value={"team": [1]})
+    region = CloudRegion.objects.create(name="type-scope")
+    for name, node_type, team in [("a", "host", 1), ("b", "container", 1), ("c", "container", 2), ("d", "container", 1)]:
+        node = Node.objects.create(id=name, name=name, ip="10.0.0.12", operating_system="linux", node_type=node_type, cloud_region=region)
+        NodeOrganization.objects.create(node=node, organization=team)
+    _target([1])
+
+    token = sign_opspilot_job_request(ACTION_LIST_TARGETS, ACTOR)
+    query = {"source": "node_mgmt", "node_type": "container"}
+    first = run_opspilot_action(ACTION_LIST_TARGETS, token, ACTOR, query)["data"]
+    assert [(row["id"], row["node_type"]) for row in first["items"]] == [("b", "container")]
+    assert first["has_more"]
+    second = run_opspilot_action(ACTION_LIST_TARGETS, token, ACTOR, {**query, "cursor": first["next_cursor"]})["data"]
+    assert [(row["id"], row["node_type"]) for row in second["items"]] == [("d", "container")]
+    assert not second["has_more"]
+    for body in ({**query, "source": "manual"}, {**query, "node_type": "unknown"}):
+        assert run_opspilot_action(ACTION_LIST_TARGETS, token, ACTOR, body)["result"] is False
+
+
+def test_exact_target_search_returns_only_matching_authorized_candidates(mocker):
+    from apps.node_mgmt.models import Node
+    from apps.node_mgmt.models.cloud_region import CloudRegion
+    from apps.node_mgmt.models.sidecar import NodeOrganization
+
+    mocker.patch("apps.node_mgmt.services.node.SystemMgmt.get_authorized_groups_scoped", return_value={"result": True, "data": [1]})
+    mocker.patch("apps.node_mgmt.services.node.get_permission_rules", return_value={"team": [1]})
+    region = CloudRegion.objects.create(name="exact-search")
+    for node_id, name, address, node_type, team in [
+        ("n1", "worker", "10.0.0.1", "container", 1),
+        ("n2", "worker", "10.0.0.2", "host", 1),
+        ("n3", "worker-new", "10.0.0.3", "container", 1),
+        ("n4", "worker", "10.0.0.4", "container", 2),
+        ("n-v6", "ipv6", "2001:0DB8:0::a", "container", 1),
+    ]:
+        node = Node.objects.create(id=node_id, name=name, ip=address, operating_system="linux", node_type=node_type, cloud_region=region)
+        NodeOrganization.objects.create(node=node, organization=team)
+    manual = _target([1], name="worker", ip="10.0.0.10")
+    _target([2], name="worker", ip="10.0.0.11")
+    _target([1], name="worker-copy", ip="10.0.0.12")
+
+    token = sign_opspilot_job_request(ACTION_SEARCH_TARGETS, ACTOR)
+
+    def hits(keyword, **extra):
+        return run_opspilot_action(ACTION_SEARCH_TARGETS, token, ACTOR, {"keyword": keyword, "exact_keyword": True, **extra})["data"]["hits"]
+
+    assert {(row["source"], row["id"]) for row in hits("worker")} == {("manual", str(manual.pk)), ("node_mgmt", "n1"), ("node_mgmt", "n2")}
+    assert [row["id"] for row in hits("worker", node_type="container")] == ["n1"]
+    assert [row["id"] for row in hits("n2")] == ["n2"]
+    assert [row["id"] for row in hits(str(manual.pk), source="manual")] == [str(manual.pk)]
+    assert [row["id"] for row in hits("2001:db8::a", source="node_mgmt")] == ["n-v6"]
+    assert [row["id"] for row in hits("10.0.0.1")] == ["n1"]
+    assert hits("work") == []
+    assert hits("n4") == []
+
+
+def test_exact_target_search_failure_does_not_report_a_unique_or_empty_match(mocker, caplog):
+    _target([1], name="worker")
+    mocker.patch("apps.node_mgmt.nats.node._authorized_node_queryset", side_effect=ConnectionError("private-connection-details"))
+    token = sign_opspilot_job_request(ACTION_SEARCH_TARGETS, ACTOR)
+    result = run_opspilot_action(ACTION_SEARCH_TARGETS, token, ACTOR, {"keyword": "worker", "exact_keyword": True})
+    assert result["result"] is False
+    assert "节点管理" in result["message"] and "data" not in result
+    logs = [record for record in caplog.records if record.msg.startswith("event=opspilot_job_target_search_failed")]
+    assert len(logs) == 1
+    assert logs[0].msg == "event=opspilot_job_target_search_failed failed_stage=exact_search error_type=%s source=%s"
+    assert logs[0].args == ("ConnectionError", "node_mgmt")
+    assert logs[0].getMessage() == "event=opspilot_job_target_search_failed failed_stage=exact_search error_type=ConnectionError source=node_mgmt"
+    assert not logs[0].exc_info and "private-connection-details" not in caplog.text
 
 
 def test_exact_references_require_distinct_authorized_same_source_targets(mocker):

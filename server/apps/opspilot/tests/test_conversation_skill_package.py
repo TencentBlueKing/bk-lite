@@ -1,8 +1,9 @@
-"""对话确认后新建技能包：只认确认卡，不改已选技能包。"""
+"""对话确认后新建技能包：只认确认卡。写入后询问是否加到当前智能体。"""
 
 import asyncio
 import logging
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -50,6 +51,14 @@ def _locmem_cache():
         cache.clear()
         yield
         cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def _package_root(tmp_path, monkeypatch):
+    root = tmp_path / "skill-packages"
+    root.mkdir()
+    monkeypatch.setattr("apps.opspilot.services.conversation_skill_package.DEFAULT_SKILL_PACKAGE_ROOT", root)
+    return root
 
 
 def _user(**overrides):
@@ -104,6 +113,7 @@ def _issue(skill, authoring=None, message="请把查磁盘做成技能包", **fi
         description=fields.get("description", "磁盘快满时使用"),
         triggers=fields.get("triggers", ["磁盘", "磁盘", "空间"]),
         skill_markdown=fields.get("skill_markdown", _BODY),
+        files=fields.get("files"),
         graph_request=request,
         config=_config(request),
     )
@@ -134,6 +144,12 @@ def _confirm_params(skill, draft, **overrides):
 
 def test_explicit_request_ignores_assistant_and_prompt():
     assert user_requested_skill_package("请把这个做成技能包") is True
+    assert user_requested_skill_package("https://github.com/CDataSoftware/active-directory-mcp-server-by-cdata 帮我把这个做成一个技能包") is True
+    assert user_requested_skill_package("做成个技能包") is True
+    assert user_requested_skill_package("把这个仓库变成技能包") is True
+    assert user_requested_skill_package("帮我做个技能包") is True
+    assert user_requested_skill_package("我想要一个技能包") is True
+    assert user_requested_skill_package("不要做成技能包") is False
     assert user_requested_skill_package("你好") is False
     assert user_requested_skill_package("名称叫查磁盘", [{"event": "user", "message": "做成技能"}]) is True
     assert user_requested_skill_package("你好", [{"event": "bot", "message": "要不要做成技能包"}]) is False
@@ -158,6 +174,7 @@ def test_planner_adds_tool_only_when_user_asked():
     tool = SimpleNamespace(name=PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL)
     assert DeepAgentAssemblyMixin._skill_package_request_needs_planner([tool], "你好") is False
     assert DeepAgentAssemblyMixin._skill_package_request_needs_planner([tool], "做成技能包") is True
+    assert DeepAgentAssemblyMixin._skill_package_request_needs_planner([tool], "帮我把这个做成一个技能包") is True
     assert DeepAgentAssemblyMixin._business_tool_names([tool]) == []
 
 
@@ -176,6 +193,10 @@ def test_confirm_creates_enabled_package_without_selecting_it(caplog, monkeypatc
     prepared, _request = _issue(skill)
     assert prepared["ok"] is True
     assert "再增加一条" in prepared["text"]
+    assert "SECRET_BODY_SENTINEL" not in prepared["text"]
+    assert "SECRET_BODY_SENTINEL" not in prepared["description"]
+    assert "何时使用" not in prepared["text"]
+    assert "要写入「查磁盘」" in prepared["text"]
     pending = peek_pending_question("thread:thread-1")
     draft = pending["skill_package_draft"]
     assert draft["triggers"] == ["磁盘", "空间"]
@@ -185,14 +206,20 @@ def test_confirm_creates_enabled_package_without_selecting_it(caplog, monkeypatc
     created = SkillPackage.objects.exclude(package_id="already").get()
     skill.refresh_from_db()
 
-    assert "添加技能包" in reply
+    assert "已写入技能包" in reply["reply"]
+    assert "刷新" not in reply["reply"]
+    assert reply["catalog"]["attached"] is False
+    assert reply["catalog"]["package_id"] == created.package_id
     assert created.name == "查磁盘"
     assert created.is_enabled is True
     assert created.is_build_in is False
     assert created.source_type == "conversation"
     assert created.version == "0.1.0"
-    assert created.storage_path == ""
     assert created.required_tools == []
+    extracted = Path(created.storage_path) / "extracted"
+    assert (extracted / "SKILL.md").read_text(encoding="utf-8") == _BODY
+    assert "这份没有脚本" not in prepared["text"]
+    assert not (extracted / "scripts").exists()
     assert created.team == [3, 8]
     assert created.package_id != "查磁盘"
     assert created.domain == "example.com"
@@ -206,11 +233,149 @@ def test_confirm_creates_enabled_package_without_selecting_it(caplog, monkeypatc
     )
     hydrated = hydrate_skill_packages([{"id": created.id, "name": created.name}])
     assert hydrated[0]["skill_markdown"] == _BODY
-    assert "extracted_root" not in hydrated[0]
+    assert hydrated[0]["extracted_root"] == extracted
     rendered = "\n".join(record.getMessage() for record in caplog.records if record.name == "opspilot")
     assert "event=conversation_skill_package_saved" in rendered
     assert "SECRET_BODY_SENTINEL" not in rendered
     assert _BODY not in rendered
+
+
+@pytest.mark.django_db
+def test_confirm_writes_scripts_and_references():
+    skill = _skill()
+    files = [
+        {"path": "scripts/check.py", "content": "import shutil\n"},
+        {"path": "requirements.txt", "content": ""},
+        {"path": "references/rule.md", "content": "剩余低于 10% 要告警"},
+    ]
+    prepared, _request = _issue(skill, files=files)
+    assert prepared["ok"] is True
+    paths = [item["path"] for item in prepared["draft"]["files"]]
+    assert "scripts/check.py" in paths
+    assert "requirements.txt" in paths
+    assert "scripts/check.py" in prepared["text"]
+    assert "import shutil" not in prepared["text"]
+    assert "包含脚本。" in prepared["text"]
+    assert "包含依赖清单。" in prepared["text"]
+    draft = peek_pending_question("thread:thread-1")["skill_package_draft"]
+    try_commit_conversation_skill_package(_confirm_params(skill, draft))
+    created = SkillPackage.objects.get()
+    extracted = Path(created.storage_path) / "extracted"
+    assert (extracted / "scripts" / "check.py").read_text(encoding="utf-8") == "import shutil\n"
+    assert "scripts/check.py" in (extracted / "SKILL.md").read_text(encoding="utf-8")
+    assert "SECRET_BODY_SENTINEL" in (extracted / "SKILL.md").read_text(encoding="utf-8")
+    assert (extracted / "requirements.txt").read_text(encoding="utf-8") == ""
+    assert (extracted / "references" / "rule.md").read_text(encoding="utf-8") == "剩余低于 10% 要告警"
+    entry = (extracted / "scripts" / "bklite_entry.py").read_text(encoding="utf-8")
+    from apps.opspilot.services.conversation_skill_package import DEFAULT_SKILL_PACKAGE_ROOT
+    from apps.opspilot.services.skill_package.importer import DEFAULT_SKILL_PACKAGE_ROOT as installed_root
+    from apps.opspilot.services.skill_package.skill_deps import server_root
+
+    assert "run_skill_entry" in entry
+    assert str(server_root()) not in entry
+    assert str(installed_root.resolve()) not in entry
+    assert str(DEFAULT_SKILL_PACKAGE_ROOT.resolve()) not in entry
+    assert str(Path(created.storage_path).resolve()) not in entry
+    assert not (extracted / "deps").exists()
+    import os
+    import subprocess
+    import sys
+
+    completed = subprocess.run(
+        [sys.executable, str(extracted / "scripts" / "bklite_entry.py")],
+        cwd=extracted,
+        env={
+            **os.environ,
+            "BKLITE_SERVER_ROOT": str(server_root()),
+            "BKLITE_SKILL_DEPS": str(Path(created.storage_path) / "deps"),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    skill.refresh_from_db()
+    assert skill.skill_packages == ["keep-me"]
+
+
+@pytest.mark.django_db
+def test_rejects_script_without_requirements_and_unsafe_files():
+    skill = _skill()
+    missing, _request = _issue(skill, files=[{"path": "scripts/check.py", "content": "print(1)\n"}])
+    assert missing["ok"] is False
+    assert "requirements.txt" in missing["text"]
+
+    escaped, _request = _issue(skill, files=[{"path": "../check.py", "content": "print(1)\n"}], thread_id="thread-escape")
+    assert escaped["ok"] is False
+    assert "不允许" in escaped["text"]
+
+    secret, _request = _issue(skill, files=[{"path": "references/.env", "content": "TOKEN=1"}], thread_id="thread-secret")
+    assert secret["ok"] is False
+    assert "密钥" in secret["text"]
+    assert SkillPackage.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_rejects_a_script_the_server_cannot_run():
+    skill = _skill()
+    undeclared, _request = _issue(
+        skill,
+        files=[
+            {"path": "scripts/check.py", "content": "import requests\n"},
+            {"path": "requirements.txt", "content": "# none\n"},
+        ],
+    )
+    assert undeclared["ok"] is False
+    assert "requests" in undeclared["text"]
+    assert "确认写入" not in undeclared.get("options", [])
+
+    foreign, _request = _issue(
+        skill,
+        files=[
+            {"path": "scripts/check.py", "content": "import subprocess\nsubprocess.run(['java', '-version'])\n"},
+            {"path": "requirements.txt", "content": "\n"},
+        ],
+        thread_id="thread-foreign",
+    )
+    assert foreign["ok"] is False
+    assert "subprocess.run" in foreign["text"]
+    assert "确认写入" not in foreign.get("options", [])
+
+    for thread_id, source, snippet in (
+        ("thread-curl", 'import os\nos.system("curl https://example.invalid/x")\n', "os.system"),
+        ("thread-bash", 'import subprocess\nsubprocess.run(["bash", "-c", "true"])\n', "subprocess.run"),
+        ("thread-popen", 'import os\nos.popen("ls")\n', "os.popen"),
+        ("thread-exec", 'import os\nos.execv("/bin/echo", ["echo"])\n', "os.execv"),
+    ):
+        blocked, _request = _issue(
+            skill,
+            files=[
+                {"path": "scripts/check.py", "content": source},
+                {"path": "requirements.txt", "content": "\n"},
+            ],
+            thread_id=thread_id,
+        )
+        assert blocked["ok"] is False
+        assert snippet in blocked["text"]
+        assert "确认写入" not in blocked.get("options", [])
+
+    broken, _request = _issue(
+        skill,
+        files=[
+            {"path": "scripts/check.py", "content": "def run(\n"},
+            {"path": "requirements.txt", "content": "\n"},
+        ],
+        thread_id="thread-broken",
+    )
+    assert broken["ok"] is False
+    assert "无法解析" in broken["text"]
+    assert SkillPackage.objects.count() == 0
+    skill = _skill()
+    prepared, _request = _issue(skill, skill_markdown="x" * (20 * 1024 * 1024 + 1))
+    assert prepared["ok"] is False
+    assert "20 MB" in prepared["text"]
+    assert "字节" in prepared["text"]
+    assert SkillPackage.objects.count() == 0
 
 
 @pytest.mark.django_db
@@ -249,7 +414,7 @@ def test_skill_session_confirm_uses_saved_team():
         }
     )
     created = SkillPackage.objects.get()
-    assert "巡检" in reply
+    assert "巡检" in reply["reply"]
     assert created.team == [4]
 
 
@@ -322,10 +487,60 @@ def test_abandon_typed_text_expired_and_repeat_do_not_insert():
     prepared, _request = _issue(skill, thread_id="thread-repeat")
     draft = peek_pending_question("thread:thread-repeat")["skill_package_draft"]
     params = _confirm_params(skill, draft, thread_id="thread-repeat", **{AUTHORING_EXTRA_KEY: authoring_context(_user(), "platform")})
-    assert "添加技能包" in try_commit_conversation_skill_package(params)
+    written = try_commit_conversation_skill_package(params)
+    assert "已写入技能包" in written["reply"]
+    attach = peek_pending_question("thread:thread-repeat")
     again = try_commit_conversation_skill_package(params)
     assert "失效" in again
+    assert peek_pending_question("thread:thread-repeat")["skill_package_draft"]["choice_id"] == attach["skill_package_draft"]["choice_id"]
     assert SkillPackage.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_yes_attaches_the_new_package_and_no_leaves_it_unselected():
+    skill = _skill()
+    _prepared, _request = _issue(skill)
+    draft = peek_pending_question("thread:thread-1")["skill_package_draft"]
+    written = try_commit_conversation_skill_package(_confirm_params(skill, draft))
+    created = SkillPackage.objects.get()
+    skill.refresh_from_db()
+    assert skill.skill_packages == ["keep-me"]
+    assert written["choice"]["title"] == "要把这个技能包加到当前智能体吗？"
+    assert peek_pending_question("thread:thread-1")["skill_package_draft"]["attach_package_id"] == created.id
+
+    declined = try_commit_conversation_skill_package(
+        _confirm_params(skill, peek_pending_question("thread:thread-1")["skill_package_draft"], choice_option="否")
+    )
+    skill.refresh_from_db()
+    assert skill.skill_packages == ["keep-me"]
+    assert declined["catalog"]["attached"] is False
+    assert declined["catalog"]["package_id"] == created.package_id
+    assert "添加技能包" in declined["reply"]
+    assert "刷新" not in declined["reply"]
+    assert SkillPackage.objects.count() == 1
+    assert peek_pending_question("thread:thread-1") is None
+
+    _prepared, _request = _issue(skill, thread_id="thread-yes")
+    draft = peek_pending_question("thread:thread-yes")["skill_package_draft"]
+    try_commit_conversation_skill_package(_confirm_params(skill, draft, thread_id="thread-yes"))
+    accepted = try_commit_conversation_skill_package(
+        _confirm_params(
+            skill,
+            peek_pending_question("thread:thread-yes")["skill_package_draft"],
+            thread_id="thread-yes",
+            choice_option="是",
+        )
+    )
+    skill.refresh_from_db()
+    added = SkillPackage.objects.exclude(id=created.id).get()
+    assert accepted["catalog"]["attached"] is True
+    assert "已把技能包" in accepted["reply"]
+    assert skill.skill_packages[0] == "keep-me"
+    assert skill.skill_packages[1]["id"] == added.id
+    assert skill.skill_packages[1]["package_id"] == added.package_id
+    assert skill.skill_packages[1]["name"] == added.name
+    assert SkillPackage.objects.count() == 2
+    assert peek_pending_question("thread:thread-yes") is None
 
 
 @pytest.mark.django_db
@@ -384,10 +599,10 @@ def test_create_failure_restores_pending_card(caplog, monkeypatch):
 
     reply = try_commit_conversation_skill_package(params)
     created = SkillPackage.objects.get()
-    assert "添加技能包" in reply
+    assert "已写入技能包" in reply["reply"]
     assert created.name == "查磁盘"
     assert created.skill_markdown == _BODY
-    assert peek_pending_question("thread:thread-1") is None
+    assert peek_pending_question("thread:thread-1")["skill_package_draft"]["attach_package_id"] == created.id
 
 
 @pytest.mark.django_db
@@ -426,13 +641,19 @@ def test_middleware_ends_turn_only_when_draft_is_complete():
     middleware = ConversationSkillPackageMiddleware()
     result = middleware.after_model(_state(), _Runtime(_config(request)["configurable"]))
     assert result["jump_to"] == "end"
-    assert "SECRET_BODY_SENTINEL" in result["messages"][1].content
+    assert "SECRET_BODY_SENTINEL" not in result["messages"][1].content
+    assert "要写入「查磁盘」" in result["messages"][1].content
     assert "SECRET_BODY_SENTINEL" not in result["messages"][0].content
     pending = peek_pending_question("thread:thread-1")
     assert pending["skill_package_draft"]["name"] == "查磁盘"
     assert result["messages"][1].response_metadata[TERMINAL_CHOICE_METADATA] == pending["choice_id"]
     assert "1." not in result["messages"][1].content
     assert messages_include_terminal_choice(result["messages"][-1:])
+
+    assert middleware.before_model({"messages": [AIMessage(content="仓库里有多份内容，先选择一份。")]}, _Runtime(_config(request)["configurable"])) == {
+        "jump_to": "end"
+    }
+    assert middleware.before_model(_state(), _Runtime(_config(request)["configurable"])) is None
 
     denied_request = _request(skill, "生成技能包", authoring_context(_user(permission={"opspilot": set()}), "skill_test"), thread_id="thread-denied")
     assert middleware.after_model(_state(), _Runtime(_config(denied_request)["configurable"])) is None
@@ -498,6 +719,46 @@ def test_confirm_stream_does_not_load_model(monkeypatch):
     assert text.index("RUN_STARTED") < text.index("TEXT_MESSAGE_CONTENT") < text.index("RUN_FINISHED")
 
 
+def test_confirm_stream_emits_the_catalog_and_the_attach_choice(monkeypatch):
+    def _commit(_params):
+        return {
+            "reply": "已写入技能包「查磁盘」。",
+            "choice": {"choice_id": "abc", "title": "要把这个技能包加到当前智能体吗？"},
+            "catalog": {"skill_id": 1, "package_id": "pkg-1", "attached": False},
+        }
+
+    def _prepare(_params):
+        raise AssertionError("should not load model")
+
+    monkeypatch.setattr(agui_chat, "try_commit_conversation_skill_package", _commit)
+    monkeypatch.setattr(agui_chat, "_prepare_agui_chat_kwargs", _prepare)
+
+    async def _collect():
+        lines = []
+        async for line in agui_chat._generate_agui_stream(
+            {"thread_id": "thread-catalog", "choice_id": "abc", "choice_option": "确认写入"},
+            "skill",
+            "basic",
+            False,
+            {"content": []},
+            {},
+            "127.0.0.1",
+            "确认写入",
+            1,
+            None,
+        ):
+            lines.append(line)
+        return "".join(lines)
+
+    text = asyncio.run(_collect())
+    assert "skill_package_catalog_changed" in text
+    assert "user_choice_request" in text
+    assert "pkg-1" in text
+    assert text.index("skill_package_catalog_changed") < text.index("TEXT_MESSAGE_CONTENT")
+    assert text.index("TEXT_MESSAGE_CONTENT") < text.index("user_choice_request")
+    assert text.index("RUN_STARTED") < text.index("RUN_FINISHED")
+
+
 def test_tools_loader_discovers_conversation_skill_package():
     from apps.opspilot.metis.llm.tools.tools_loader import ToolsLoader
 
@@ -530,11 +791,11 @@ def test_builtin_descriptor_is_opt_in_catalog_tool():
     assert descriptor["params"]["url"] == "langchain:conversation_skill_package"
     assert descriptor["params"]["kwargs"] == []
     assert descriptor["display_name"] == "生成技能包"
-    assert descriptor["description"].strip() == "整理对话提炼操作步骤生成技能包。"
+    assert descriptor["description"].strip() == "把对话内容或公开 GitHub 仓库做成可执行的技能包。"
     assert "确认" not in descriptor["description"]
-    assert subtool["description"] == "整理对话提炼操作步骤生成技能包。"
+    assert subtool["description"] == "把对话内容或公开 GitHub 仓库做成可执行的技能包。"
     assert english["display_name"] == "Generate Skill Package"
-    assert english["description"].strip() == "Organize the conversation, extract the operating steps, and generate a skill package."
+    assert english["description"].strip() == "Turn the conversation or a public GitHub repository into an executable skill package."
     assert "confirm" not in english["description"].lower()
     assert fallback["description"] == (package.__doc__ or "").strip()
     assert runtime["url"] == "langchain:conversation_skill_package"

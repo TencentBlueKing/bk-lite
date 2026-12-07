@@ -398,10 +398,10 @@ tools:
   conversation_skill_package:
     name: 生成技能包
     description: |
-      整理对话提炼操作步骤生成技能包。
+      把对话内容或公开 GitHub 仓库做成可执行的技能包。
     tools:
       prepare_conversation_skill_package:
-        description: 整理对话提炼操作步骤生成技能包。
+        description: 把对话内容或公开 GitHub 仓库做成可执行的技能包。
   kubernetes:
     name: Kubernetes工具
     description: |
@@ -941,36 +941,22 @@ tools:
   python:
     name: Python执行
     description: |
-      Python工具模块
-
-      这个模块包含了所有Python相关的工具函数：
-      - executor: Python代码执行工具
-
-      **主要特性：**
-      - 在 Server 子进程中执行 Python 代码
-      - 支持数据处理和计算
-      - 返回执行结果
-
-      **工具列表：**
-      - python_execute_direct: 直接执行Python代码
+      在 Server 子进程中处理本轮工作区文件、附件和工具结果。支持解析、聚合和生成文件。
+      使用相对路径 large_tool_results/<文件名> 读取完整工具结果。
+      代码拥有 Server 运行用户的系统权限，不提供宿主隔离。目标主机或容器节点操作只走授权作业工具。
     tools:
       python_execute_direct:
-        description: 在 Server 子进程中执行 Python，支持常用库、网络访问和工作目录文件读写
+        description: 用 Python 处理本轮工作区文件与工具结果，目标主机或容器节点操作只走授权作业工具
   shell:
     name: Shell执行
     description: |
-      Shell工具模块
-
-      在 Server 内执行命令，与 Python 和技能 execute 共享本轮工作目录。
-      支持 curl、管道、重定向和脚本执行。命令列表在同一个 shell 中依次执行。
+      在 Server 子进程中处理本轮工作区文件和工具结果，与 Python 和技能 execute 共享本轮工作目录。
+      使用相对路径 large_tool_results/<文件名> 读取完整工具结果。命令列表在同一个 shell 中依次执行。
       默认总超时 120 秒，合并输出最多 64 KiB，不支持交互式输入。
-      代码拥有 Server 运行用户的系统权限，不提供宿主隔离；操作目标主机请使用 SSH、K8s 等对应工具。
-
-      **工具列表：**
-      - shell_execute: 执行shell命令列表，按顺序执行并返回结果
+      命令拥有 Server 运行用户的系统权限，不提供宿主隔离。目标主机或容器节点操作只走授权作业工具。
     tools:
       shell_execute:
-        description: 在 Server 本地任务工作目录中依次执行 shell 命令，返回合并输出，失败时附带退出码
+        description: 用 Shell 处理本轮工作区文件与工具结果，目标主机或容器节点操作只走授权作业工具
   browser_use:
     name: 浏览器自动化
     description: |

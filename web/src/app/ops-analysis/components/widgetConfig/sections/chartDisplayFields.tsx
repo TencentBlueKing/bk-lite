@@ -9,6 +9,7 @@ import {
 } from '@/app/ops-analysis/utils/chartDisplay';
 import type { NamePath } from 'antd/es/form/interface';
 import type { OpsAnalysisWidgetSurface } from '@/app/ops-analysis/utils/chartTypeSurface';
+import { FieldControl } from '@/app/ops-analysis/components/ops-analysis-config-sections/optional-config-group';
 import { withNamePrefix } from './chartRoleFieldsSection';
 
 interface ChartDisplayFieldsProps {
@@ -37,6 +38,77 @@ const CountLabel = ({
     ) : null}
   </span>
 );
+
+/** 柱状一侧的条数、排序、堆叠。折线叠柱时复用同一行，不另排一套。 */
+export const BarSideDisplayRow = ({
+  t,
+  namePrefix,
+  showCount = true,
+  countTip = false,
+  reveal,
+}: {
+  t: (key: string) => string;
+  namePrefix?: NamePath;
+  showCount?: boolean;
+  countTip?: boolean;
+  reveal?: { open: boolean; onInvalid: () => void };
+}) => {
+  const field = (name: string) => withNamePrefix(namePrefix, name);
+  const control = (name: string, node: React.ReactElement) => (
+    reveal ? (
+      <FieldControl
+        reveal={{
+          name: field(name),
+          open: reveal.open,
+          onInvalid: reveal.onInvalid,
+        }}
+      >
+        {node}
+      </FieldControl>
+    ) : node
+  );
+  return (
+    <div className="col-span-2 grid grid-cols-4 gap-x-4 [&_.ant-form-item]:!mb-0">
+      {showCount ? (
+        <Form.Item
+          className="col-span-2 min-w-0"
+          label={(
+            <CountLabel
+              text={t(CHART_DISPLAY_I18N.count)}
+              tip={countTip ? t(CHART_DISPLAY_I18N.timeIgnored) : undefined}
+            />
+          )}
+          name={field('displayLimit')}
+        >
+          {control('displayLimit', (
+            <InputNumber
+              min={1}
+              precision={0}
+              className="w-full"
+              placeholder={t(CHART_DISPLAY_I18N.countPlaceholder)}
+            />
+          ))}
+        </Form.Item>
+      ) : null}
+      <Form.Item
+        className="col-span-1 min-w-0"
+        label={t(CHART_DISPLAY_I18N.sort)}
+        name={field('sortByValue')}
+        valuePropName="checked"
+      >
+        {control('sortByValue', <Switch />)}
+      </Form.Item>
+      <Form.Item
+        className="col-span-1 min-w-0"
+        label={t(CHART_DISPLAY_I18N.stackBars)}
+        name={field('stackBars')}
+        valuePropName="checked"
+      >
+        {control('stackBars', <Switch />)}
+      </Form.Item>
+    </div>
+  );
+};
 
 const scrollSecondsText = (value: string | number | undefined | null): string => {
   if (value === undefined || value === null || value === '') return '';
@@ -119,43 +191,12 @@ export const ChartDisplayFields: React.FC<ChartDisplayFieldsProps> = ({
   return (
     <div className="grid grid-cols-2 gap-x-4 [&_.ant-form-item]:!mb-0">
       {stackBesideSort ? (
-        <div className="col-span-2 grid grid-cols-4 gap-x-4">
-          {controls.limit ? (
-            <Form.Item
-              className="col-span-2 min-w-0"
-              label={(
-                <CountLabel
-                  text={t(CHART_DISPLAY_I18N.count)}
-                  tip={chartType === 'bar' ? t(CHART_DISPLAY_I18N.timeIgnored) : undefined}
-                />
-              )}
-              name={field('displayLimit')}
-            >
-              <InputNumber
-                min={1}
-                precision={0}
-                className="w-full"
-                placeholder={t(CHART_DISPLAY_I18N.countPlaceholder)}
-              />
-            </Form.Item>
-          ) : null}
-          <Form.Item
-            className="col-span-1 min-w-0"
-            label={t(CHART_DISPLAY_I18N.sort)}
-            name={field('sortByValue')}
-            valuePropName="checked"
-          >
-            <Switch />
-          </Form.Item>
-          <Form.Item
-            className="col-span-1 min-w-0"
-            label={t(CHART_DISPLAY_I18N.stackBars)}
-            name={field('stackBars')}
-            valuePropName="checked"
-          >
-            <Switch />
-          </Form.Item>
-        </div>
+        <BarSideDisplayRow
+          t={t}
+          namePrefix={namePrefix}
+          showCount={controls.limit}
+          countTip={chartType === 'bar'}
+        />
       ) : rankingCount ? (
         <div className="col-span-2 grid grid-cols-2 gap-x-4 gap-y-4">
           <Form.Item

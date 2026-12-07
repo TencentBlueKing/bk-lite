@@ -202,3 +202,10 @@ def test_workflow_can_sign_notification_dispatch(monkeypatch):
         caller,
         now=1_700_000_000,
     )
+
+
+def test_sign_internal_event_rejects_unknown_caller():
+    from apps.core.utils.internal_event_auth import sign_internal_event
+
+    with pytest.raises(ValueError, match="caller is not trusted"):
+        sign_internal_event("alerts.receive_alert_events", {}, caller="not-a-caller")

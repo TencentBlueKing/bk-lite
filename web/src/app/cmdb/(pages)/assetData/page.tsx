@@ -55,7 +55,9 @@ import {
   canOpenMonitorLink,
   canSyncMonitor,
   buildCmdbToMonitorFollowUp,
+  cmdbToMonitorFollowUpTitleKey,
   resolveImportFollowUpOffer,
+  type LinkFollowUpSource,
   isSystemLinkAttr,
   resolveListDisplayFieldKeys,
   buildExternalIdLines,
@@ -312,6 +314,9 @@ const AssetDataContent = () => {
   const [organization, setOrganization] = useState<number[]>([]);
   const [selectedTreeKeys, setSelectedTreeKeys] = useState<string[]>([]);
   const [expandedTreeKeys, setExpandedTreeKeys] = useState<string[]>([]);
+  // 当前模型能否联动到监控：后端模型列表下发（台账类模型为 false）
+  const monitorSyncable = originModels.find((item) => item.model_id === modelId)?.monitor_syncable;
+  const monitorCapability = { monitorSyncable };
   const preferenceStateRef = useRef(createTreeExpansionPreferenceState());
   const [subscriptionDrawerOpen, setSubscriptionDrawerOpen] = useState(false);
   const [quickSubscribeModalOpen, setQuickSubscribeModalOpen] = useState(false);
@@ -856,22 +861,25 @@ const AssetDataContent = () => {
     handleDeleteWithConfirm(() => batchDeleteInstances(selectedRowKeys.map((k) => String(k))));
   };
 
-  const confirmMonitorFollowUp = (rawIds: unknown[], createdCount?: number) => {
+  const confirmMonitorFollowUp = (
+    rawIds: unknown[],
+    createdCount?: number,
+    source: LinkFollowUpSource = 'selection',
+  ) => {
     const offer = buildCmdbToMonitorFollowUp(
       clientData,
       clientLoading,
       modelId,
       rawIds,
       createdCount,
+      monitorCapability,
     );
     if (!offer) return false;
     confirm({
-      title: offer.overflow
-        ? t('Model.systemLinkageFollowUpOverflow', '', {
-          count: offer.ids.length,
-          total: offer.ids.length + offer.overflow,
-        })
-        : t('Model.systemLinkageBatchConfirm', '', { count: offer.ids.length }),
+      title: t(cmdbToMonitorFollowUpTitleKey(source, Boolean(offer.overflow)), '', {
+        count: offer.ids.length,
+        total: offer.ids.length + offer.overflow,
+      }),
       okText: t('common.confirm'),
       cancelText: t('common.cancel'),
       centered: true,
@@ -942,7 +950,7 @@ const AssetDataContent = () => {
       showInstanceModal({ inst_uuid: id });
       return;
     }
-    if (id) confirmMonitorFollowUp([id]);
+    if (id) confirmMonitorFollowUp([id], undefined, 'created');
   };
 
   const showAttrModal = (type: 'add' | 'edit' | 'batchEdit', row = {}) => {
@@ -1430,7 +1438,7 @@ const AssetDataContent = () => {
     setCurrentColumns([...orderedColumns, actionColumn]);
   }, [propertyList, displayFieldKeys, propertyListGroups, modelId, followPendingKey, handleFollowToggle, isFollowed, t, userList, listOrder]);
 
-  const showBatchSyncMonitor = canOpenMonitorLink(clientData, clientLoading, modelId);
+  const showBatchSyncMonitor = canOpenMonitorLink(clientData, clientLoading, modelId, monitorCapability);
   const batchSyncMonitorItem: NonNullable<MenuProps['items']>[number] = {
     key: 'batchSyncMonitor',
     label: (
@@ -1478,8 +1486,9 @@ const AssetDataContent = () => {
       currentModelId: modelId,
       clientData,
       clientLoading,
+      monitorSyncable,
     });
-    if (offer) confirmMonitorFollowUp(offer.ids, offer.ids.length + offer.overflow);
+    if (offer) confirmMonitorFollowUp(offer.ids, offer.ids.length + offer.overflow, 'created');
   }, transferPageActive);
   const pendingTransfers = transfers.tasks.filter(task => ['queued', 'running'].includes(task.status)).length;
   const onTransferSubmitted = (task: TransferTask) => {

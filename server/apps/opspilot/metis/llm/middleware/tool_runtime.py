@@ -4,8 +4,10 @@ import asyncio
 import concurrent.futures
 import json
 import os
+import posixpath
 import re
 from collections.abc import Awaitable, Callable, Sequence
+from pathlib import PurePosixPath
 from typing import Any, Literal
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse, hook_config
@@ -394,6 +396,10 @@ class ToolVisibilityMiddleware(AgentMiddleware):
         self._allow_unregistered_tools = allow_unregistered_tools
         self.include_always_visible = include_always_visible
         self.prerequisite_tools: set[str] = set()
+        self.allowed_tools: frozenset[str] | None = None
+
+    def _excluded(self, name: str) -> bool:
+        return name in self._hidden_tools or (self.allowed_tools is not None and name not in self.allowed_tools)
 
     def _filter_request(self, request: ModelRequest) -> ModelRequest:
         visible_business_names = {_tool_name(tool) for tool in self._active_tools if _tool_name(tool)}
@@ -405,7 +411,7 @@ class ToolVisibilityMiddleware(AgentMiddleware):
         visible_tools = []
         for tool in request.tools:
             name = _tool_name(tool)
-            if name in self._hidden_tools:
+            if self._excluded(name):
                 continue
             if not self._allow_unregistered_tools and name not in visible_business_names:
                 continue
@@ -422,7 +428,7 @@ class ToolVisibilityMiddleware(AgentMiddleware):
         return request.override(tools=visible_tools)
 
     def _tool_is_visible(self, name: str) -> bool:
-        if not name or name in self._hidden_tools:
+        if not name or self._excluded(name):
             return False
         visible_business_names = {_tool_name(tool) for tool in self._active_tools if _tool_name(tool)}
         if self._activator is not None:
@@ -490,6 +496,7 @@ class ToolVisibilityMiddleware(AgentMiddleware):
 _SKILL_RESULT_MARKER = "[OPSPILOT_SKILL_RESULT]"
 _SKILL_STOP_MARKER = "[OPSPILOT_SKILL_STOP]"
 _SKILL_SCRIPT_RE = re.compile(r"/skills/[^/\s]+/scripts/[^/\s]+\.py")
+_AUTHORED_REFERENCE_RE = re.compile(r"^/skills/([^/]+)/(?:SKILL\.md|references(?:/.*)?)$")
 _SKILL_SUCCESS_HINTS = ("已成功返回数据", "已成功结束且无匹配数据")
 _SKILL_FAIL_HINTS = ("脚本失败", "被沙箱拒绝")
 _SKILL_STOP_HINT = f"{_SKILL_STOP_MARKER} 不要再次执行脚本；可用 read_file/grep 查阅 /large_tool_results/ 中的已有结果，取得证据后结束。"
@@ -563,10 +570,23 @@ def _request_messages(request: Any) -> list[Any]:
 class SkillExecutionGuardMiddleware(AgentMiddleware):
     """纯技能步：拦住扫包工具，脚本成功或失败探文件后收掉工具，避免读到 10 次上限。"""
 
-    def __init__(self, *, enabled: bool = False, max_script_attempts: int = 2) -> None:
+    def __init__(self, *, enabled: bool = False, max_script_attempts: int = 2, readable_skill_ids=None) -> None:
         super().__init__()
         self.enabled = enabled
         self.max_script_attempts = max(1, int(max_script_attempts))
+        self.readable_skill_ids = frozenset(str(item).strip() for item in (readable_skill_ids or ()) if str(item).strip())
+
+    def _allows_authored_reference_read(self, call: dict) -> bool:
+        if not self.readable_skill_ids or str(call.get("name") or "") != "read_file":
+            return False
+        raw = str((call.get("args") or {}).get("file_path") or "").replace("\\", "/").strip()
+        if not raw or "~" in raw or ".." in PurePosixPath(raw).parts:
+            return False
+        path = posixpath.normpath(raw)
+        if not path.startswith("/"):
+            path = "/" + path
+        match = _AUTHORED_REFERENCE_RE.fullmatch(path)
+        return match is not None and match.group(1) in self.readable_skill_ids
 
     def _has_unrecoverable_script_failure(self, messages: Sequence[Any] | None) -> bool:
         for message in messages or []:
@@ -616,6 +636,9 @@ class SkillExecutionGuardMiddleware(AgentMiddleware):
         terminal = self._terminal(script_ok, script_fail, last_kind, messages)
 
         if is_result_read(call):
+            return None
+
+        if self._allows_authored_reference_read(call):
             return None
 
         if name in PLANNED_EXECUTION_ALWAYS_VISIBLE_FS_TOOLS:

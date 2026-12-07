@@ -1,7 +1,7 @@
 'use client';
 import './register-strategy-pilot';
 import React, { useEffect, useState, useRef } from 'react';
-import { Button, message, Switch, Popconfirm } from 'antd';
+import { Button, Checkbox, message, Switch, Popconfirm } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import SearchActionBar from '@/components/search-action-bar';
 import useApiClient from '@/utils/request';
@@ -42,6 +42,8 @@ import {
   resolveMonitorObjectTreeKey
 } from '@/app/monitor/utils/monitorObjectQuery';
 import { buildMonitorObjectSidebarTree } from '@/app/monitor/utils/monitorObject';
+import ScanResultDrawer from '@/app/monitor/components/scanResultDrawer';
+import { ScanResultBadge } from '@/app/monitor/utils/scanResult';
 
 const Strategy: React.FC = () => {
   const { t } = useTranslation();
@@ -73,6 +75,8 @@ const Strategy: React.FC = () => {
   const [objectId, setObjectId] = useState<React.Key>('');
   const [objects, setObjects] = useState<ObjectItem[]>([]);
   const [confirmLoading, setConfirmLoading] = useState(false);
+  const [problemOnly, setProblemOnly] = useState(false);
+  const [scanPolicy, setScanPolicy] = useState<TableDataItem | null>(null);
   const columns: ColumnItem[] = [
     {
       title: t('common.name'),
@@ -149,6 +153,54 @@ const Strategy: React.FC = () => {
       render: (_, { last_run_time }) => (
         <>{last_run_time ? convertToLocalizedTime(last_run_time) : '--'}</>
       )
+    },
+    {
+      title: t('monitor.events.lastScan'),
+      dataIndex: 'last_scan_result',
+      key: 'last_scan_result',
+      width: 220,
+      onCell: () => ({
+        style: { maxWidth: 220, overflow: 'hidden', whiteSpace: 'normal' }
+      }),
+      render: (_, record) => {
+        const detail = record.last_scan_detail;
+        const hasCounts = Boolean(
+          detail &&
+            (detail.covered != null || detail.hit != null || detail.new_alerts != null)
+        );
+        return (
+          <Button
+            type="link"
+            className="!h-auto !w-full !max-w-full !justify-start !whitespace-normal !px-0 text-left"
+            onClick={() => setScanPolicy(record)}
+          >
+            <span className="block max-w-full whitespace-normal text-left leading-5">
+              <ScanResultBadge result={record.last_scan_result} t={t} />
+              {record.last_scan_result === 'locked' && detail?.locked_rounds ? (
+                <span className="block text-[12px] text-[var(--color-text-3)]">
+                  {t('monitor.events.lockedRounds', undefined, {
+                    rounds: Number(detail.locked_rounds)
+                  })}
+                </span>
+              ) : null}
+              {record.last_scan_at || hasCounts ? (
+                <span className="mt-0.5 block whitespace-normal text-[12px] text-[var(--color-text-3)]">
+                  {record.last_scan_at ? convertToLocalizedTime(record.last_scan_at) : '--'}
+                  {hasCounts ? (
+                    <span className="block">
+                      {t('monitor.events.scanCounts', undefined, {
+                        covered: String(detail?.covered ?? '--'),
+                        hit: String(detail?.hit ?? '--'),
+                        alerts: String(detail?.new_alerts ?? '--')
+                      })}
+                    </span>
+                  ) : null}
+                </span>
+              ) : null}
+            </span>
+          </Button>
+        );
+      }
     },
     {
       title: t('monitor.events.effective'),
@@ -261,12 +313,13 @@ const Strategy: React.FC = () => {
       });
   };
 
-  const getParams = (text?: string) => {
+  const getParams = (text?: string, problems = problemOnly) => {
     return {
       name: text ? '' : searchText,
       page: pagination.current,
       page_size: pagination.pageSize,
-      monitor_object_id: objectId || ''
+      monitor_object_id: objectId || '',
+      ...(problems ? { last_scan_result_in: 'failed,locked,zero_hit,no_instance' } : {})
     };
   };
 
@@ -287,7 +340,7 @@ const Strategy: React.FC = () => {
     setPagination(pagination);
   };
 
-  const getAssetInsts = async (objectId: React.Key, text?: string) => {
+  const getAssetInsts = async (objectId: React.Key, text?: string, problems = problemOnly) => {
     policyAbortControllerRef.current?.abort();
     const abortController = new AbortController();
     policyAbortControllerRef.current = abortController;
@@ -295,7 +348,7 @@ const Strategy: React.FC = () => {
     try {
       setTableLoading(true);
       const params = {
-        ...getParams(text),
+        ...getParams(text, problems),
         monitor_object_id: String(objectId)
       };
       const data = await getMonitorPolicy('', params, {
@@ -406,11 +459,22 @@ const Strategy: React.FC = () => {
               onChange: (e) => setSearchText(e.target.value),
             }}
             actions={(
-              <Permission requiredPermissions={['Add']}>
-                <Button type="primary" icon={<PlusOutlined />} onClick={() => linkToStrategyDetail('add')}>
-                  {t('common.new')}
-                </Button>
-              </Permission>
+              <div className="flex items-center gap-3">
+                <Checkbox
+                  checked={problemOnly}
+                  onChange={(event) => {
+                    setProblemOnly(event.target.checked);
+                    getAssetInsts(objectId, '', event.target.checked);
+                  }}
+                >
+                  {t('monitor.events.scanProblemsOnly')}
+                </Checkbox>
+                <Permission requiredPermissions={['Add']}>
+                  <Button type="primary" icon={<PlusOutlined />} onClick={() => linkToStrategyDetail('add')}>
+                    {t('common.new')}
+                  </Button>
+                </Permission>
+              </div>
             )}
           />
           <div className="min-h-0 min-w-0 flex-1">
@@ -430,6 +494,11 @@ const Strategy: React.FC = () => {
           monitorObject={objectId}
           objects={objects}
           onSuccess={onChooseAssets}
+        />
+        <ScanResultDrawer
+          open={Boolean(scanPolicy)}
+          policy={scanPolicy}
+          onClose={() => setScanPolicy(null)}
         />
       </div>
   );

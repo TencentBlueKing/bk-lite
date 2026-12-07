@@ -1,5 +1,5 @@
 Oracle-Exporter:
-  desc: 通过Oracle Exporter采集器定期采集Oracle运行时长、操作次数、事务提交回滚及各类等待时间等指标。
+  desc: 定期采集 Oracle 运行时长、操作次数、事务提交与回滚、各类等待时间、磁盘组容量、磁盘读写、归档空间和数据保护延迟。
   name: Oracle（Exporter）
 monitor_object:
   Oracle: Oracle
@@ -49,6 +49,15 @@ monitor_object_metric:
     oracledb_wait_time_user_io_gauge:
       name: 用户I/O等待时间
       desc: 等待用户I/O操作完成的时间
+    oracledb_wait_time_administrative_gauge:
+      name: 管理类等待时间
+      desc: 管理任务产生的等待时间
+    oracledb_wait_time_cluster_gauge:
+      name: 集群等待时间
+      desc: 集群节点之间协调产生的等待时间
+    oracledb_wait_time_scheduler_gauge:
+      name: 调度等待时间
+      desc: 调度作业产生的等待时间
     oracledb_resource_utilization_rate:
       name: 资源使用率
       desc: 当前Oracle数据库实例中某种资源的使用率，可以反映会话、进程、内存等资源对其资源限定值的使用百分比
@@ -91,6 +100,57 @@ monitor_object_metric:
     oracledb_rac_node_gauge:
       name: RAC节点数量
       desc: 当前Oracle数据库集群节点数量
+    oracledb_asm_diskgroup_total_gauge:
+      name: 磁盘组容量
+      desc: 磁盘组的总容量
+    oracledb_asm_diskgroup_free_gauge:
+      name: 磁盘组剩余空间
+      desc: 磁盘组当前剩余空间
+    oracledb_asm_diskgroup_usage_gauge:
+      name: 磁盘组使用率
+      desc: 磁盘组已用容量占比
+    oracledb_asm_disk_stat_reads_counter:
+      name: 磁盘读次数
+      desc: 磁盘读请求的累计次数
+    oracledb_asm_disk_stat_writes_counter:
+      name: 磁盘写次数
+      desc: 磁盘写请求的累计次数
+    oracledb_asm_disk_stat_read_time_counter:
+      name: 磁盘读耗时
+      desc: 磁盘读请求的累计耗时，数值 100000 等于 1 秒
+    oracledb_asm_disk_stat_write_time_counter:
+      name: 磁盘写耗时
+      desc: 磁盘写请求的累计耗时，数值 100000 等于 1 秒
+    oracledb_asm_disk_stat_bytes_read_counter:
+      name: 磁盘读取量
+      desc: 从磁盘读取的累计数据量
+    oracledb_asm_disk_stat_bytes_written_counter:
+      name: 磁盘写入量
+      desc: 写入磁盘的累计数据量
+    oracledb_asm_disk_stat_io_gauge:
+      name: 磁盘读写次数
+      desc: 磁盘读请求和写请求的累计次数
+    oracledb_asm_space_consumers_size_mb_gauge:
+      name: 文件类型占用空间
+      desc: 按文件类型统计的占用空间，单位为 MB
+    oracledb_asm_space_consumers_files_gauge:
+      name: 文件类型文件数
+      desc: 按文件类型统计的文件数量
+    oracledb_dataguard_apply_lag_delay_gauge:
+      name: 应用延迟
+      desc: 数据保护应用落后的时间
+    oracledb_dataguard_transport_lag_delay_gauge:
+      name: 传输延迟
+      desc: 数据保护传输落后的时间
+    oracledb_archived_log_total_gauge:
+      name: 归档总空间
+      desc: 存放归档日志的磁盘组总容量
+    oracledb_archived_log_used_gauge:
+      name: 归档已用空间
+      desc: 存放归档日志的磁盘组已使用空间
+    oracledb_archived_log_usage_ratio_gauge:
+      name: 归档使用率
+      desc: 存放归档日志的磁盘组已用容量占比
     process_cpu_seconds_total_counter:
       name: 监控探针进程CPU秒数总计
       desc: Oracle数据库监控探针进程已使用的CPU时间总量
@@ -115,6 +175,9 @@ monitor_object_metric:
     oracledb_exporter_scrapes_total_counter:
       name: 监控探针抓取指标总数
       desc: 从OracleDB监控探针启动以来抓取指标的总次数，若进程重启将重新计算
+    oracledb_exporter_scrape_errors_total_counter:
+      name: 抓取失败次数
+      desc: 监控探针抓取失败的次数。进程重启后重新计算
 monitor_object_metric_group:
   Oracle:
     Base: 基础信息
@@ -125,5 +188,8 @@ monitor_object_metric_group:
     PGA: 程序全局区域
     Tablespace: 表空间
     RAC: 集群
+    ASM: 自动存储管理
+    DataGuard: 数据保护
+    Archive: 归档
     Process: 进程
     SelfMonitor: 自监控信息

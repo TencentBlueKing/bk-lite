@@ -58,7 +58,7 @@ import {
   isWinrmSchemePortMismatch,
   type WinrmScheme
 } from '@/app/node-manager/utils/winrm';
-import { countAccessAssets } from './installNodeCount';
+import { countAccessAssets, rowsAfterExcelImport } from './installNodeCount';
 import {
   BULK_DEFAULT_EXPIRE_COUNT,
   BULK_DEFAULT_EXPIRE_UNIT,
@@ -564,7 +564,9 @@ const InstallConfig: React.FC<InstallConfigProps> = ({ onNext, cancel }) => {
         winrm_scheme: winrmScheme,
         key: uuidv4()
       }));
-    setTableData([...tableData, ...newRows]);
+    setTableData(
+      rowsAfterExcelImport(tableData, newRows, tableConfig, INFO_ITEM)
+    );
   };
 
   const batchMenuItems: MenuProps['items'] = [

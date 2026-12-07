@@ -269,8 +269,22 @@ export class DataMapper {
         // 如果目标是数组(如 agents),包装成数组
         processedValue = to_api.array ? [templateResult] : templateResult;
       }
+      if (to_api.flag) {
+        processedValue = this.formatOptionalFlag(processedValue, to_api.flag);
+      }
     }
     return processedValue;
+  }
+
+  /**
+   * 可选命令行开关：有值才拼成 `--flag value`，留空写成空串，避免把空参数传给进程。
+   * 0 是有效值，不能当成未填写。
+   */
+  private static formatOptionalFlag(value: any, flag: string): string {
+    if (value === undefined || value === null) return '';
+    const text = String(value).trim();
+    if (!text) return '';
+    return `${flag} ${text}`;
   }
 
   /**
@@ -429,6 +443,12 @@ export class DataMapper {
           transform_on_create?.suffix
         ) {
           fieldValue = String(fieldValue) + transform_on_create.suffix;
+        }
+        if (transform_on_create?.flag) {
+          fieldValue = DataMapper.formatOptionalFlag(
+            fieldValue,
+            transform_on_create.flag
+          );
         }
         if (fieldValue !== undefined && transform_on_create?.target_path) {
           // 如果字段有 transform_on_create.target_path 配置，设置到指定路径
@@ -772,5 +792,35 @@ export class DataMapper {
     } else {
       current[lastPart] = value;
     }
+  }
+
+  /**
+   * 删除嵌套路径上的键。路径不存在时不创建中间对象。
+   */
+  static deleteNestedValue(obj: any, path: string): void {
+    if (!obj || !path) return;
+    const parts = path.split('.');
+    let current = obj;
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (!current) return;
+      const part = parts[i];
+      const arrayMatch = part.match(/^(\w+)\[(\d+)\]$/);
+      if (arrayMatch) {
+        current = current[arrayMatch[1]]?.[parseInt(arrayMatch[2], 10)];
+      } else {
+        current = current[part];
+      }
+    }
+    if (!current) return;
+    const lastPart = parts[parts.length - 1];
+    const arrayMatch = lastPart.match(/^(\w+)\[(\d+)\]$/);
+    if (arrayMatch) {
+      const list = current[arrayMatch[1]];
+      if (Array.isArray(list)) {
+        delete list[parseInt(arrayMatch[2], 10)];
+      }
+      return;
+    }
+    delete current[lastPart];
   }
 }

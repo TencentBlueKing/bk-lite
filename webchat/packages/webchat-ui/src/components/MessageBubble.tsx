@@ -1,5 +1,5 @@
-import { ChatMarkdown, ContentCards, sanitizeChatHtml, type ContentCardsProps } from '@bk-lite/chat-content/ui';
-import { jobOutputTitle, renderJobOutputHtml } from '@bk-lite/chat-content/jobOutput';
+import { AgentStepProgress, BrowserStepProgress, ChatMarkdown, ContentCards, ExecutionPlanPanel, type ContentCardsProps } from '@bk-lite/chat-content/ui';
+import { jobOutputTitle } from '@bk-lite/chat-content/jobOutput';
 import { stripChoicePromptFromContent } from '@bk-lite/chat-content/userChoiceOptions';
 import '@bk-lite/chat-content/style.css';
 import React, { useState } from 'react';
@@ -9,10 +9,8 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { ImagePreview } from './ImagePreview';
 import { ToolCallGroup, type ToolCall } from './ToolCallGroup';
 import { AttachmentDownloadCards } from './AttachmentDownloadCard';
-import { PlannedExecutionPanel } from './PlannedExecutionPanel';
-import { foldUnassignedTools, type PlannedExecutionStepData } from '../plannedExecution';
+import type { PlannedExecutionActivity, PlannedExecutionStepData } from '../plannedExecution';
 import { attachmentDownloadsFromToolCalls } from '../sessionFiles';
-import { ThinkingPanel } from './ThinkingPanel';
 import { stripWebchatChoiceDump, type WebchatChoiceValue } from '../choiceDisplay';
 import { WikiMaterialWriteCards } from './WikiMaterialWriteCards';
 import { WC } from '../chrome';
@@ -127,7 +125,11 @@ function StoredAttachmentCards({
 
 interface MessageBubbleProps {
   isStreaming?: boolean;
+  isAnalyzingToolResult?: boolean;
+  executionActivity?: PlannedExecutionActivity;
+  planRevealRequest?: number;
   contentReadOnly?: boolean;
+  awaitingChoice?: boolean;
   activeChoiceId?: string | null;
   onApproval?: ContentCardsProps['onApproval'];
   onChoice?: ContentCardsProps['onChoice'];
@@ -194,7 +196,7 @@ function AnsweredChoice({ value }: { value: WebchatChoiceValue }) {
 }
 
 export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
-  ({ message, isStreaming, onFeedback, contentReadOnly, activeChoiceId, onApproval, onChoice, onSendMessage, isLastBotMessage, fillWidth, onRegenerate, onCopy, onDelete, loadAttachment, showWikiMaterialWrites }) => {
+  ({ message, isStreaming, isAnalyzingToolResult, executionActivity, planRevealRequest, onFeedback, contentReadOnly, awaitingChoice, activeChoiceId, onApproval, onChoice, onSendMessage, isLastBotMessage, fillWidth, onRegenerate, onCopy, onDelete, loadAttachment, showWikiMaterialWrites }) => {
     const t = useTranslator();
     const isBot = message.sender === 'bot';
     const persistedId = message.persistedMessageId;
@@ -202,30 +204,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [previewImage, setPreviewImage] = useState<{ src: string; alt: string } | null>(null);
     
-    // Get content chunks from message metadata (ordered mix of text and tool calls)
     const contentChunks = (message.metadata?.contentChunks as ContentChunk[]) || [];
-    
-    // Determine what to render
-    const hasChunks = contentChunks.length > 0;
     const hasContent = message.content && typeof message.content === 'string' && message.content.trim().length > 0;
-    
-    // Group consecutive tool chunks together
-    const groupedChunks: Array<{ type: 'text'; content: string } | { type: 'toolCalls'; toolCalls: ToolCall[] }> = [];
-    if (hasChunks) {
-      contentChunks.forEach((chunk) => {
-        if (chunk.type === 'toolCalls' && chunk.toolCalls.length > 0) {
-          // Find the last group and merge if it's also toolCalls
-          const lastGroup = groupedChunks[groupedChunks.length - 1];
-          if (lastGroup && lastGroup.type === 'toolCalls') {
-            lastGroup.toolCalls.push(...chunk.toolCalls);
-          } else {
-            groupedChunks.push({ type: 'toolCalls', toolCalls: [...chunk.toolCalls] });
-          }
-        } else if (chunk.type === 'text' && chunk.content && chunk.content.trim()) {
-          groupedChunks.push({ type: 'text', content: chunk.content });
-        }
-      });
-    }
+    const answerChunks = contentChunks.flatMap(chunk => chunk.type === 'text' && chunk.content.trim() ? [chunk.content] : []);
+    const allToolCalls = contentChunks.flatMap(chunk => chunk.type === 'toolCalls' ? chunk.toolCalls : []);
     
     // Render multimodal content (images + text)
     const renderMultimodalContent = () => {
@@ -283,7 +265,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
       );
     };
 
-    const contentState: ContentCardsProps['state'] = message.metadata || {};
+    const { agentStepProgress, browserStepsHistory, plannedExecutionStatus, ...contentState }: ContentCardsProps['state'] = message.metadata || {};
     const choiceValue = message.metadata?.userChoice as WebchatChoiceValue | undefined;
     const wikiWrites = Array.isArray(message.metadata?.wikiMaterialWrites)
       ? message.metadata.wikiMaterialWrites.filter((item): item is { material_id: number; phase: string; summary: string } => {
@@ -317,50 +299,51 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
       );
     };
 
-    const rawPlannedSteps = Array.isArray(message.metadata?.plannedSteps)
+    const plannedSteps = Array.isArray(message.metadata?.plannedSteps)
       ? message.metadata.plannedSteps as PlannedExecutionStepData[]
       : [];
-    const allToolCalls = groupedChunks.flatMap((chunk) => chunk.type === 'toolCalls' ? chunk.toolCalls : []);
-    const plannedSteps = foldUnassignedTools(rawPlannedSteps, allToolCalls.map((tool) => tool.id));
     const plannedToolIds = new Set(plannedSteps.flatMap((step) => step.toolCallIds));
+    const visibleTools = allToolCalls.filter(tool => tool.name !== 'generate_attachment_file' || plannedToolIds.has(tool.id));
     const downloads = attachmentDownloadsFromToolCalls(allToolCalls);
+    const waitingForConfirmation = Boolean(awaitingChoice || (!contentReadOnly && contentState.approvalRequests?.some(request => request.status === 'pending')));
+    const phase = plannedExecutionStatus?.phase;
+    const planning = isStreaming && (phase === 'planning' || phase === 'replanning') ? phase : undefined;
+    const hasProgress = Boolean(agentStepProgress?.length || browserStepsHistory || isAnalyzingToolResult);
 
     const botColumn = (
       <div className={`flex min-w-0 flex-col gap-2 ${columnClass}`}>
-        <ThinkingPanel
-          thinking={typeof message.metadata?.thinking === 'string' ? message.metadata.thinking : undefined}
-          isThinking={Boolean(isStreaming && message.metadata?.isThinking)}
-        />
-        <PlannedExecutionPanel
+        <ExecutionPlanPanel
           steps={plannedSteps}
-          toolCalls={allToolCalls}
-          isStreaming={Boolean(isStreaming && plannedSteps.some((step) => step.status === 'running'))}
-        />
-        {groupedChunks.length > 0
-          ? groupedChunks.map((chunk, index) => {
-              if (chunk.type === 'text') {
-                return renderBotAnswer(chunk.content, `text-${index}`);
-              }
-              if (chunk.type === 'toolCalls') {
-                const visible = plannedSteps.length > 0
-                  ? chunk.toolCalls.filter((tool) => !plannedToolIds.has(tool.id))
-                  : chunk.toolCalls.filter((tool) => tool.name !== 'generate_attachment_file');
-                if (visible.length === 0) return null;
-                return <ToolCallGroup key={`tool-${index}`} toolCalls={visible} />;
-              }
-              return null;
-            })
+          tools={visibleTools}
+          renderTools={(toolCalls) => <ToolCallGroup toolCalls={toolCalls} />}
+          analysis={typeof message.metadata?.thinking === 'string' ? message.metadata.thinking : undefined}
+          isAnalyzing={Boolean(isStreaming && message.metadata?.isThinking)}
+          isStreaming={isStreaming}
+          waitingForConfirmation={waitingForConfirmation}
+          planning={planning}
+          activity={executionActivity}
+          outputs={contentState.jobOutputs}
+          failures={contentState.jobFollowupFailures}
+          outcome={contentState.jobTaskOutcome}
+          jobSubmitted={contentState.jobSubmitted}
+          revealRequest={planRevealRequest}
+        >
+          {hasProgress && (
+            <>
+              {!!agentStepProgress?.length && <AgentStepProgress steps={agentStepProgress} />}
+              {browserStepsHistory && <BrowserStepProgress history={browserStepsHistory} />}
+              {isAnalyzingToolResult && <div role="status">{t('chat.analyzingToolResult', '正在分析工具结果')}</div>}
+            </>
+          )}
+        </ExecutionPlanPanel>
+        {answerChunks.length > 0
+          ? answerChunks.map((chunk, index) => renderBotAnswer(chunk, `text-${index}`))
           : hasContent
             ? renderBotAnswer(message.content as string)
             : null}
-        {contentState.jobOutputs?.map(output => (
-          <div
-            key={output.task_id}
-            className="chat-markdown [&_pre]:max-h-64"
-            dangerouslySetInnerHTML={{ __html: sanitizeChatHtml(renderJobOutputHtml(output), false) }}
-          />
-        ))}
-        <ContentCards state={contentState} content={typeof message.content === 'string' ? message.content : ''} readOnly={contentReadOnly} activeChoiceId={activeChoiceId} onApproval={onApproval} onChoice={onChoice} onSendMessage={onSendMessage} />
+        <div className={waitingForConfirmation ? undefined : 'contents'} data-chat-confirmation={waitingForConfirmation || undefined} tabIndex={waitingForConfirmation ? -1 : undefined}>
+          <ContentCards state={contentState} content={typeof message.content === 'string' ? message.content : ''} readOnly={contentReadOnly} activeChoiceId={activeChoiceId} onApproval={onApproval} onChoice={onChoice} onSendMessage={onSendMessage} />
+        </div>
         {showWikiMaterialWrites ? <WikiMaterialWriteCards writes={wikiWrites} /> : null}
         <AttachmentDownloadCards files={downloads} />
         {choiceValue?.answered ? <AnsweredChoice value={choiceValue} /> : null}
@@ -375,6 +358,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
     return (
       <>
         <div
+          data-chat-message-id={message.id}
           onMouseEnter={() => setShowActions(true)}
           onMouseLeave={() => setShowActions(false)}
           className="flex flex-col"

@@ -65,7 +65,7 @@ bklite-controller-bootstrap.exe --server "<节点服务地址>" --bulk-token <�
 - 本机检查通过后，向现有 `POST /api/v1/node_mgmt/open_api/installer/bulk_enroll` 提交 `token`、`node_ip`、`hostname`、`cpu_architecture=x86_64`、`os=windows`。
 - 受理成功后，用返回的安装令牌打开现有 `GET /api/v1/node_mgmt/open_api/installer/session?token=<安装令牌>`，再进入现有安装过程。控制器包仍由引导程序按会话配置下载。安装令牌的 `install_mode` 使用 `manual`，不走 Windows 远程安装的执行围栏。
 - 受理成功之后只上报一次结果，上报到现有 `bulk_result`。重试与 Linux 引导脚本相同：最多 4 次，间隔 2 秒，连接超时 5 秒，总超时 15 秒。上报失败不改变安装退出码。
-- 阶段映射：`fetch_session` 和 `download_package` 失败记为 `download`；其余失败记为 `install`；受理后的中断记为 `interrupted`。成功上报不带阶段。程序输出的其他文字不进入结果说明。
+- 阶段映射：`fetch_session` 和 `download_package` 失败记为 `download`；其余失败记为 `install`；受理后的中断记为 `interrupted`。成功上报不带阶段。失败时可以同时带上允许名单里的步骤和错误类型，结果说明用 Server 自己的对应文案。程序输出的其他文字不进入结果说明。受理、占位、失败计数和批次停用不因这两项改变。
 - 标准错误可以显示上述固定检查文案和服务端返回的固定拒绝文案。不打印批次令牌、安装令牌、会话地址、NATS 密码或包地址。
 
 ### 受理

@@ -8,11 +8,12 @@ from apps.opspilot.services.python_sandbox.runtime import SandboxUnavailable
 
 @tool(parse_docstring=True)
 def shell_execute(commands: list[str], config: RunnableConfig) -> str:
-    """在 Server 内执行 shell 命令，与 Python、技能 execute 共享本轮工作目录。
+    """用 Shell 处理本轮工作区文件与工具结果。目标主机或容器节点操作只走授权作业工具。
 
-    支持 curl、管道、重定向和脚本执行。这是本地执行环境，拥有 Server 运行用户的系统权限，不提供宿主隔离。
+    在 Server 子进程执行，与 Python、技能 execute 共享本轮工作目录。使用相对路径处理本轮文件，
+    用 large_tool_results/<文件名> 读取完整的工具结果。勿用本工具探测或变更 Server 和目标节点。
     命令列表在同一 shell 中依次执行，保留列表内的 cd 和变量；默认总超时 120 秒。
-    非交互执行，合并输出最多 64 KiB。访问目标主机应使用对应的 SSH 或 K8s 工具。
+    非交互执行，合并输出最多 64 KiB。
 
     Args:
         commands: shell 命令列表，按顺序执行；遇到非零退出码是否继续由 shell 语义决定
