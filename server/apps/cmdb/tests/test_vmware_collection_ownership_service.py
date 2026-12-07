@@ -45,6 +45,9 @@ class Graph:
     def query_entity_by_inst_uuids(self, values):
         return [copy.deepcopy(r) for r in self.rows.values() if r["inst_uuid"] in values]
 
+    def query_entity_by_ids(self, values):
+        return [copy.deepcopy(r) for r in self.rows.values() if r["_id"] in values]
+
     def set_entity_properties(self, label, ids, info, *args):
         if self.fail_root and info["model_id"] == "vmware_vc":
             raise RuntimeError("root write failed")
@@ -86,10 +89,10 @@ class Graph:
 def graph(monkeypatch):
     from apps.cmdb.collection import common, metrics_cannula
     from apps.cmdb.graph.drivers import graph_client
-    from apps.cmdb.services import collect_service, vmware_collection_scope
+    from apps.cmdb.services import collect_service, instance, vmware_collection_scope
 
     g = Graph()
-    for module in (common, metrics_cannula, graph_client, collect_service, vmware_collection_scope):
+    for module in (common, metrics_cannula, graph_client, collect_service, instance, vmware_collection_scope):
         monkeypatch.setattr(module, "GraphClient", lambda **kw: g)
     monkeypatch.setattr(
         common.ModelManage,
