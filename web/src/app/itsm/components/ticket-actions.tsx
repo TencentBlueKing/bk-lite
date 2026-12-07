@@ -79,9 +79,18 @@ export function TicketActions({ ticket, busy, operate, onTaskChange }: Props) {
   const available = new Set([...taskActions, ...sideActions]);
   const configured = ((task ? task.action_display : ticket.action_display) ?? []).filter(row => available.has(row.action));
   const configuredActions = new Set(configured.map(row => row.action));
-  const visible = [...taskActions.filter(value => ['reject', 'return', 'save'].includes(value)), ...sideActions.filter(value => value === 'resume')]
-    .filter(value => !configuredActions.has(value));
-  const more = [...available].filter(value => !configuredActions.has(value) && value !== primary && !visible.includes(value));
+  const isDecision = (action: string) => action === 'reject' || action === primary;
+  const leading = ['save'].filter(action => available.has(action) && !configuredActions.has(action));
+  const configuredProcess = configured.filter(row => !isDecision(row.action));
+  const following = ['return', 'resume'].filter(action => available.has(action) && !configuredActions.has(action));
+  const decision = configured.filter(row => isDecision(row.action)).map(row => row.action);
+  if (available.has('reject') && !decision.includes('reject')) {
+    const primaryIndex = decision.indexOf(primary);
+    decision.splice(primaryIndex >= 0 ? primaryIndex : decision.length, 0, 'reject');
+  }
+  if (primary && !decision.includes(primary)) decision.push(primary);
+  const shown = new Set([...leading, ...configuredProcess.map(row => row.action), ...following, ...decision]);
+  const more = [...available].filter(action => !shown.has(action));
   const renderButton = (value: string, label = ticketActionLabel(value)) => (
     <Button key={value} type={value === primary ? 'primary' : 'default'} danger={DANGER_ACTIONS.has(value)}
       loading={value === primary && busy} disabled={busy} onClick={() => select(value, label)}>{label}</Button>
@@ -90,10 +99,11 @@ export function TicketActions({ ticket, busy, operate, onTaskChange }: Props) {
   return <>
     <div role="group" aria-label="工单操作" className="flex flex-wrap items-center gap-2">
       {tasks.length > 1 ? <Select aria-label="处理任务" value={task?.id} disabled={busy} onChange={onTaskChange || setTaskId} options={tasks.map(item => ({ value: item.id, label: item.node_name || item.node_id }))} /> : null}
-      {configured.map(row => renderButton(row.action, displayActionLabel(row, ticketActionLabel)))}
-      {visible.map(value => renderButton(value))}
+      {leading.map(value => renderButton(value))}
+      {configuredProcess.map(row => renderButton(row.action, displayActionLabel(row, ticketActionLabel)))}
+      {following.map(value => renderButton(value))}
       {more.length ? <Dropdown disabled={busy} open={moreOpen} onOpenChange={setMoreOpen} menu={{ items: more.map(value => ({ key: value, label: ticketActionLabel(value), danger: DANGER_ACTIONS.has(value), onClick: () => select(value, ticketActionLabel(value)) })) }}><Button disabled={busy} aria-expanded={moreOpen} className="inline-flex items-center gap-1">更多操作{moreOpen ? <UpOutlined aria-hidden className="text-xs" /> : <DownOutlined aria-hidden className="text-xs" />}</Button></Dropdown> : null}
-      {primary && !configuredActions.has(primary) ? renderButton(primary) : null}
+      {decision.map(value => renderButton(value, displayActionLabel(configured.find(row => row.action === value) ?? { action: value }, ticketActionLabel)))}
     </div>
     <Modal formValue={{ target, opinion, returnTarget }} title={`${pending?.label || ''}工单`} open={Boolean(pending)}
       confirmLoading={busy} okText={`确认${pending?.label || '操作'}`} cancelText="取消"

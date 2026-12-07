@@ -79,8 +79,19 @@ const flowActions: {
 function ItsmNode({ data, selected }: NodeProps<ItsmFlowNodeType>) {
   const { t } = useTranslation();
   const nodeId = useNodeId();
+  const [hovered, setHovered] = useState(false);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const typeLabel = t(nodeLabelId(data.nodeType));
   const handleClass = '!h-2.5 !w-2.5 !rounded-full !border-2 !border-[var(--color-bg)] !bg-[var(--color-primary)]';
+  const showTools = () => {
+    clearTimeout(hideTimer.current);
+    setHovered(true);
+  };
+  const hideTools = () => {
+    clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => setHovered(false), 200);
+  };
+  useEffect(() => () => clearTimeout(hideTimer.current), []);
 
   return (
     <div
@@ -90,10 +101,14 @@ function ItsmNode({ data, selected }: NodeProps<ItsmFlowNodeType>) {
           ? 'border-[var(--color-primary)] bg-[var(--color-primary-bg-active)]'
           : 'border-[var(--color-border)] bg-[var(--color-bg)] hover:border-[var(--color-primary)]'
       }`}
+      onMouseEnter={showTools}
+      onMouseLeave={hideTools}
     >
-      {selected && nodeId ? (
-        <NodeToolbar isVisible position={Position.Top} align="end" offset={0}>
-          <NodeTools onCopy={() => flowActions.copyNode(nodeId)} onDelete={() => flowActions.removeNode(nodeId)} />
+      {nodeId ? (
+        <NodeToolbar isVisible={selected || hovered} position={Position.Top} align="end" offset={0}>
+          <div onMouseEnter={showTools} onMouseLeave={hideTools}>
+            <NodeTools onCopy={() => flowActions.copyNode(nodeId)} onDelete={() => flowActions.removeNode(nodeId)} />
+          </div>
         </NodeToolbar>
       ) : null}
       {data.nodeType === 'start' ? null : (
@@ -500,7 +515,7 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
       </div>
 
       <div className="flex h-full min-h-0 flex-col bg-[var(--color-fill-1)] p-3 pb-0">
-        <div className="relative h-full min-h-0 overflow-hidden rounded-lg border-[1px] border-solid border-[var(--color-border)] bg-[var(--color-bg)] shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+        <div className="relative h-full min-h-0 overflow-hidden bg-[var(--color-bg)] shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
           <FitCanvasOnce />
           <ReactFlow
             className="h-full"

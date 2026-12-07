@@ -24,7 +24,9 @@ it('节点保持简洁，聚焦后显示完整参与人和时间', async () => {
 it('当前节点有可见定位标识，离开节点后移除', () => {
   const props = { data: { label: '提单', nodeType: 'submit', state: 'current', assignees: ['张三'] } } as ComponentProps<typeof ProgressNode>;
   const { rerender } = render(<ProgressNode {...props} />);
-  expect(screen.getByText('当前节点')).toBeTruthy();
+  const mark = screen.getByText('当前节点');
+  expect(mark.parentElement).toBe(screen.getByText('提单').parentElement);
+  expect(screen.getByText('张三').parentElement).not.toBe(mark.parentElement);
   const current = screen.getByLabelText('提单，待处理');
   expect(current.getAttribute('aria-current')).toBe('step');
   expect(current.className).toContain('color-mix(in_srgb,var(--color-warning)_6%,var(--color-bg))');

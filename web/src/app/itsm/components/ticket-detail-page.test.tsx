@@ -14,7 +14,7 @@ vi.mock('@/utils/i18n', () => {
 vi.mock('../settings/runtime-settings', () => ({ useItsmRuntimeSettings: () => ({ settings: {} }) }));
 vi.mock('./ticket-social', () => ({ TicketHeaderSocial: () => null, TicketRelations: () => null }));
 vi.mock('./ticket-collaboration', () => ({ TicketCollaboration: () => null, formatTicketTime: () => '' }));
-vi.mock('./ticket-flow-board', () => ({ TicketFlowBoard: () => null }));
+vi.mock('./ticket-flow-board', () => ({ TicketFlowBoard: () => <div data-testid="flow-board" /> }));
 vi.mock('./ticket-history', () => ({ TicketHistory: () => null }));
 vi.mock('./ticket-trigger-records', () => ({ TicketTriggerRecords: () => null }));
 vi.mock('./ticket-survey', () => ({ TicketSurveyPanel: () => null }));
@@ -30,6 +30,21 @@ const detail = (id: number) => ({
   fields: [{ key: 'node' + id, type: 'input', label: '节点字段' + id, required: true }], form_data: { ['node' + id]: '原值' },
   tasks: [1, 2].map(key => ({ id: key, node_id: 'node' + key, node_name: '处理' + key, can_operate: true, allowed_actions: ['save'] })),
 });
+it('展开流程图时只占左侧，协作栏仍与表单并排', async () => {
+  api.getTicket.mockResolvedValue({ ...detail(1), nodes: [{ id: 'a', name: '处理', type: 'manual', state: 'current' }] });
+  render(<App><TicketDetailPage /></App>);
+  fireEvent.click(await screen.findByRole('button', { name: '展开流程图' }));
+  const board = screen.getByTestId('flow-board');
+  const form = screen.getByRole('region', { name: '工单表单' });
+  const aside = screen.getByRole('complementary', { name: '工单协作' });
+  expect(board.parentElement?.parentElement).toBe(form.parentElement);
+  expect(form.parentElement?.parentElement).toBe(aside.parentElement);
+  expect(form.parentElement?.className).toContain('gap-3');
+  expect(form.className).toContain('rounded-md');
+  expect(aside.className).toContain('rounded-md');
+  expect(aside.className).not.toContain('border-l');
+});
+
 it('读取无权工单后可返回或重试，切换并行任务后仅提交对应表单', async () => {
   api.getTicket.mockRejectedValueOnce(Object.assign(new Error('无权访问'), { status: 403 })).mockImplementation(async (_id, taskId) => detail(taskId || 1));
   api.operateTicket.mockResolvedValue({});

@@ -11,10 +11,11 @@ interface Props {
   label: string;
   disabled?: boolean;
   maxLength?: number;
+  prominent?: boolean;
   onSave: (name: string) => Promise<void>;
 }
 
-export function EditableDesignerName({ name, fallback, label, disabled, maxLength = 128, onSave }: Props) {
+export function EditableDesignerName({ name, fallback, label, disabled, maxLength = 128, prominent, onSave }: Props) {
   const [editName, setEditName] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const cancelRename = useRef(false);
@@ -38,10 +39,10 @@ export function EditableDesignerName({ name, fallback, label, disabled, maxLengt
   };
   return editName === null ? (
     <button type="button" aria-label={`修改${label}`} title={name}
-      className="inline-flex max-w-[min(50vw,28rem)] cursor-pointer items-center gap-2 text-sm font-medium text-[var(--color-text-1)] hover:text-[var(--color-primary)] disabled:cursor-not-allowed"
+      className={`inline-flex max-w-[min(50vw,28rem)] cursor-pointer items-center gap-2 text-[var(--color-text-1)] hover:text-[var(--color-primary)] disabled:cursor-not-allowed ${prominent ? 'text-base font-semibold' : 'text-sm font-medium'}`}
       disabled={disabled} onClick={() => setEditName(name)}>
       <span className="truncate">{name || fallback}</span>
-      <EditOutlined />
+      <EditOutlined className={prominent ? 'text-sm' : undefined} />
     </button>
   ) : (
     <Input aria-label={label} autoFocus maxLength={maxLength} showCount value={editName} readOnly={renaming}
