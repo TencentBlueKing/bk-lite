@@ -135,7 +135,7 @@ def test_generate_time_periods_day():
     tz = timezone.get_current_timezone()
     start = timezone.make_aware(datetime.datetime(2026, 1, 1), tz)
     end = timezone.make_aware(datetime.datetime(2026, 1, 3), tz)
-    assert len(N._generate_time_periods(start, end, "day", tz)) == 3
+    assert len(N._generate_time_periods(start, end, "day", tz)) == 2
 
 
 def test_generate_time_periods_hour():

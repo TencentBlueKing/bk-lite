@@ -296,6 +296,7 @@ def serializer(t, data, monkeypatch):
 
     monkeypatch.setattr("apps.core.utils.serializers.get_permission_rules", lambda *a, **kw: {"team": [1]})
     monkeypatch.setattr(CmdbRulesFormatUtil, "format_user_groups_permissions", lambda *a, **kw: {})
+    monkeypatch.setattr("apps.cmdb.serializers.collect_serializer.InstanceManage._has_topology_view_permission", lambda *a, **kw: True)
     return CollectModelSerializer(
         t,
         data=data,
