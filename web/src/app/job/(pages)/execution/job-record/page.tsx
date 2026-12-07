@@ -36,6 +36,7 @@ import CustomTable from '@/components/custom-table';
 import Permission from '@/components/permission';
 import MarkdownRenderer from '@/components/markdown';
 import ExecutionStatusBadge from '@/components/execution-status-badge';
+import { SourcePullResults, SourceWriteDetails } from '@/app/job/components/source-pull-results';
 import OrganizationTags, { getOrganizationColumnWidth } from '@/app/job/components/organization-tags';
 import VersionBadge from '@/components/version-badge';
 import { useTranslation } from '@/utils/i18n';
@@ -223,11 +224,12 @@ const JobRecordPage = () => {
       !!detail.target_path ||
       !!detail.files?.length;
 
-    const mappedHosts = ((detail.target_list as Array<{ target_id?: number; node_id?: string; name?: string; ip?: string; os?: string }> | undefined) || []).map((target) => ({
+    const mappedHosts = ((detail.target_list as Array<{ target_id?: number; node_id?: string; name?: string; ip?: string; os?: string; cloud_region_id?: number }> | undefined) || []).map((target) => ({
       key: String(target.target_id || target.node_id || ''),
       hostName: target.name || '',
       ipAddress: target.ip || '',
       cloudRegion: '-',
+      cloudRegionId: target.cloud_region_id,
       osType: target.os || '-',
       currentDriver: '-',
     }));
@@ -981,6 +983,7 @@ const JobRecordPage = () => {
         </div>
 
         {/* Main Content: Host List + Log Panel */}
+        <SourcePullResults detail={detail} />
         <div className="flex gap-4 flex-1 min-h-0">
           {/* Left: Target Host List */}
           <div className="flex w-80 shrink-0 flex-col rounded-lg border border-(--color-border-1) bg-(--color-bg-1)">
@@ -1044,6 +1047,7 @@ const JobRecordPage = () => {
 
           {/* Right: Execution Log Panel */}
           <div className="flex min-w-0 flex-1 flex-col rounded-lg border border-(--color-border-1) bg-(--color-bg-1)">
+            <SourceWriteDetails detail={detail} targetKey={selectedTarget?.target_key} />
             {/* Log Header */}
             <div className="flex items-center justify-between border-b border-(--color-border-1) px-4 py-3">
               <div className="flex items-center gap-2">
