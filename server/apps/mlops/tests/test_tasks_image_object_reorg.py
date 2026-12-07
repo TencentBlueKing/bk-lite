@@ -19,10 +19,7 @@ import pytest
 from apps.mlops.tasks import image_classification as ic_task
 from apps.mlops.tasks import object_detection as od_task
 from apps.mlops.tasks.image_classification import _reorganize_images
-from apps.mlops.tasks.object_detection import (
-    _reorganize_yolo_data,
-    prepare_class_mappings,
-)
+from apps.mlops.tasks.object_detection import _reorganize_yolo_data, prepare_class_mappings
 
 pytestmark = pytest.mark.unit
 
@@ -35,12 +32,7 @@ def _png_bytes(color=b"\x00\xff\x00\x00") -> bytes:
     sig = b"\x89PNG\r\n\x1a\n"
 
     def chunk(t, d):
-        return (
-            struct.pack(">I", len(d))
-            + t
-            + d
-            + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
-        )
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
 
     ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
     idat = zlib.compress(b"\x00" + color)
@@ -241,7 +233,7 @@ def test_reorganize_yolo_annotation_not_list_creates_empty(tmp_path):
     extract = tmp_path / "extract"
     extract.mkdir()
     (extract / "img.png").write_bytes(_png_bytes())  # 坏标注
-    (extract / "ok.png").write_bytes(_png_bytes())   # 无标注，正常计数
+    (extract / "ok.png").write_bytes(_png_bytes())  # 无标注，正常计数
     images_dir = tmp_path / "images"
     labels_dir = tmp_path / "labels"
     images_dir.mkdir()
@@ -252,7 +244,7 @@ def test_reorganize_yolo_annotation_not_list_creates_empty(tmp_path):
     # 坏标注图片被 continue 跳过计数，只有 ok.png 计入
     assert stats["total"] == 1
     assert (labels_dir / "img.txt").read_text() == ""  # 坏标注 -> 空 txt
-    assert (labels_dir / "ok.txt").read_text() == ""   # 无标注 -> 空 txt
+    assert (labels_dir / "ok.txt").read_text() == ""  # 无标注 -> 空 txt
     assert (images_dir / "img.png").exists()
 
 
@@ -375,10 +367,16 @@ def _patch_minio(monkeypatch, module):
         def __init__(self, *a, **k):
             pass
 
+        def get_available_name(self, name, max_length=None):
+            return name
+
         def save(self, path, content):
             saved["path"] = path
             saved["size"] = len(content.read())
             return path
+
+        def _save(self, path, content):
+            return self.save(path, content)
 
         def url(self, path):
             return f"http://minio/{path}"
@@ -389,21 +387,25 @@ def _patch_minio(monkeypatch, module):
 
 @pytest.mark.django_db
 def test_image_classification_publish_happy_path(monkeypatch):
-    from apps.mlops.models.image_classification import (
-        ImageClassificationDataset,
-        ImageClassificationDatasetRelease,
-        ImageClassificationTrainData,
-    )
+    from apps.mlops.models.image_classification import ImageClassificationDataset, ImageClassificationDatasetRelease, ImageClassificationTrainData
 
     ds = ImageClassificationDataset.objects.create(name="imgds", description="", team=[1])
     rel = ImageClassificationDatasetRelease.objects.create(
-        name="r", description="", dataset=ds, version="v1",
-        dataset_file="placeholder.zip", status="pending", metadata={}, file_size=0,
+        name="r",
+        description="",
+        dataset=ds,
+        version="v1",
+        dataset_file="placeholder.zip",
+        status="pending",
+        metadata={},
+        file_size=0,
     )
 
     def _td(name, labels, classes):
         obj = ImageClassificationTrainData.objects.create(
-            name=name, dataset=ds, metadata={"labels": labels, "classes": classes},
+            name=name,
+            dataset=ds,
+            metadata={"labels": labels, "classes": classes},
         )
         return obj
 
@@ -451,24 +453,28 @@ def test_image_classification_publish_happy_path(monkeypatch):
 
 @pytest.mark.django_db
 def test_object_detection_publish_happy_path(monkeypatch):
-    from apps.mlops.models.object_detection import (
-        ObjectDetectionDataset,
-        ObjectDetectionDatasetRelease,
-        ObjectDetectionTrainData,
-    )
     import yaml
+
+    from apps.mlops.models.object_detection import ObjectDetectionDataset, ObjectDetectionDatasetRelease, ObjectDetectionTrainData
 
     ds = ObjectDetectionDataset.objects.create(name="odds", description="", team=[1])
     rel = ObjectDetectionDatasetRelease.objects.create(
-        name="r", description="", dataset=ds, version="v2",
-        dataset_file="placeholder.zip", status="pending", metadata={}, file_size=0,
+        name="r",
+        description="",
+        dataset=ds,
+        version="v2",
+        dataset_file="placeholder.zip",
+        status="pending",
+        metadata={},
+        file_size=0,
     )
 
     classes = ["cat", "dog"]
 
     def _td(name):
         return ObjectDetectionTrainData.objects.create(
-            name=name, dataset=ds,
+            name=name,
+            dataset=ds,
             metadata={
                 "classes": classes,
                 "labels": {
@@ -528,25 +534,33 @@ def test_object_detection_publish_happy_path(monkeypatch):
 @pytest.mark.django_db
 def test_object_detection_publish_class_conflict_marks_failed(monkeypatch):
     """train/val 同一 class_id 名称冲突 -> prepare_class_mappings 抛错 -> 标记失败。"""
-    from apps.mlops.models.object_detection import (
-        ObjectDetectionDataset,
-        ObjectDetectionDatasetRelease,
-        ObjectDetectionTrainData,
-    )
+    from apps.mlops.models.object_detection import ObjectDetectionDataset, ObjectDetectionDatasetRelease, ObjectDetectionTrainData
 
     ds = ObjectDetectionDataset.objects.create(name="odc", description="", team=[1])
     rel = ObjectDetectionDatasetRelease.objects.create(
-        name="r", description="", dataset=ds, version="v3",
-        dataset_file="p.zip", status="pending", metadata={}, file_size=0,
+        name="r",
+        description="",
+        dataset=ds,
+        version="v3",
+        dataset_file="p.zip",
+        status="pending",
+        metadata={},
+        file_size=0,
     )
     train = ObjectDetectionTrainData.objects.create(
-        name="t", dataset=ds, metadata={"classes": ["cat", "dog"], "labels": {}},
+        name="t",
+        dataset=ds,
+        metadata={"classes": ["cat", "dog"], "labels": {}},
     )
     val = ObjectDetectionTrainData.objects.create(
-        name="v", dataset=ds, metadata={"classes": ["cat", "bird"], "labels": {}},  # id 1 冲突
+        name="v",
+        dataset=ds,
+        metadata={"classes": ["cat", "bird"], "labels": {}},  # id 1 冲突
     )
     test = ObjectDetectionTrainData.objects.create(
-        name="te", dataset=ds, metadata={"classes": ["cat", "dog"], "labels": {}},
+        name="te",
+        dataset=ds,
+        metadata={"classes": ["cat", "dog"], "labels": {}},
     )
 
     _patch_minio(monkeypatch, od_task)
