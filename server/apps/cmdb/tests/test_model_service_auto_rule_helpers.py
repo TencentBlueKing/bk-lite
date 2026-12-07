@@ -6,6 +6,7 @@ replace_model_auto_relation_rule_set 全量替换。
 """
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -197,8 +198,13 @@ def test_replace_auto_relation_wrong_model(monkeypatch):
 # --------------------------------------------------------------------------
 
 
+@pytest.fixture
+def mock_export_unique_rules(monkeypatch):
+    monkeypatch.setattr(f"{MODULE}.build_unique_rule_context", lambda model_id: SimpleNamespace(unique_rules=[]))
+
+
 @pytest.mark.django_db
-def test_export_model_config_minimal(monkeypatch):
+def test_export_model_config_minimal(monkeypatch, mock_export_unique_rules):
     monkeypatch.setattr(
         f"{MODULE}.ClassificationManage.search_model_classification",
         lambda language="en": [{"classification_id": "net", "classification_name": "网络"}],
@@ -226,7 +232,7 @@ def test_export_model_config_minimal(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_export_model_config_includes_app_topo_layer(monkeypatch):
+def test_export_model_config_includes_app_topo_layer(monkeypatch, mock_export_unique_rules):
     monkeypatch.setattr(
         f"{MODULE}.ClassificationManage.search_model_classification",
         lambda language="en": [{"classification_id": "net", "classification_name": "网络"}],
@@ -257,7 +263,7 @@ def test_export_model_config_includes_app_topo_layer(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_export_model_config_with_attrs_and_assoc(monkeypatch):
+def test_export_model_config_with_attrs_and_assoc(monkeypatch, mock_export_unique_rules):
     attrs = [
         {"attr_id": "inst_name", "attr_name": "名称", "attr_type": "str", "is_required": True, "editable": True, "is_only": True},
         {"attr_id": "status", "attr_name": "状态", "attr_type": "enum", "enum_rule_type": "custom", "option": [{"id": "1", "name": "运行"}]},
@@ -347,7 +353,7 @@ def _setup_two_models(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_export_model_config_subset_filters_models_and_classifications(monkeypatch):
+def test_export_model_config_subset_filters_models_and_classifications(monkeypatch, mock_export_unique_rules):
     _setup_two_models(monkeypatch)
     sheets = _read_export(ModelManage.export_model_config(language="zh-Hans", model_ids=["host"]))
 
@@ -360,14 +366,14 @@ def test_export_model_config_subset_filters_models_and_classifications(monkeypat
 
 
 @pytest.mark.django_db
-def test_export_model_config_subset_drops_cross_selection_assoc(monkeypatch):
+def test_export_model_config_subset_drops_cross_selection_assoc(monkeypatch, mock_export_unique_rules):
     _setup_two_models(monkeypatch)
     sheets = _read_export(ModelManage.export_model_config(language="zh-Hans", model_ids=["host"]))
     assert "asso-host" not in sheets
 
 
 @pytest.mark.django_db
-def test_export_model_config_keeps_assoc_when_both_selected(monkeypatch):
+def test_export_model_config_keeps_assoc_when_both_selected(monkeypatch, mock_export_unique_rules):
     _setup_two_models(monkeypatch)
     sheets = _read_export(ModelManage.export_model_config(language="zh-Hans", model_ids=["host", "sw"]))
     assert "asso-host" in sheets
@@ -376,7 +382,7 @@ def test_export_model_config_keeps_assoc_when_both_selected(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_export_model_config_empty_model_ids_exports_all(monkeypatch):
+def test_export_model_config_empty_model_ids_exports_all(monkeypatch, mock_export_unique_rules):
     _setup_two_models(monkeypatch)
     sheets = _read_export(ModelManage.export_model_config(language="zh-Hans", model_ids=[]))
     assert [r[0] for r in sheets["models"][2:]] == ["host", "sw"]
