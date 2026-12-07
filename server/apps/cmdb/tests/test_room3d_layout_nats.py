@@ -39,6 +39,7 @@ def _install_permission(monkeypatch, allowed=True, permission_map=None):
     monkeypatch.setattr(N, "_build_nats_permission_map", lambda *a, **k: permission_map)
     monkeypatch.setattr(N.InstanceManage, "_has_topology_view_permission", lambda *a, **k: allowed)
     monkeypatch.setattr(N.ExcludeFieldsCache, "get_model_attrs", lambda *a, **k: [])
+    monkeypatch.setattr(N.InstanceManage, "query_entity_by_uuids", lambda *a, **k: [])
     return permission_map
 
 
