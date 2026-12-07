@@ -1,5 +1,6 @@
 """目标 Excel 导入与手动缺密硬拦。"""
 
+import re
 from datetime import timedelta
 from io import BytesIO
 from unittest.mock import patch
@@ -16,7 +17,14 @@ from apps.job_mgmt.constants import ExecutionStatus, TargetSource
 from apps.job_mgmt.models import JobExecution, ScheduledTask, Target
 from apps.job_mgmt.services.execution_base_service import ExecutionTaskBaseService
 from apps.job_mgmt.services.manual_target_secret import manual_secret_ready, manual_unconfigured_message
-from apps.job_mgmt.services.target_import_excel import TARGET_HEADERS
+from apps.job_mgmt.services.target_import_excel import (
+    FAILURE_REASON_HEADER,
+    TARGET_HEADERS,
+    TargetImportFileError,
+    build_target_import_failures,
+    build_target_import_template,
+    load_target_import_rows,
+)
 from apps.node_mgmt.models import CloudRegion
 from apps.system_mgmt.models import Credential, CredentialType, Group
 
@@ -52,6 +60,26 @@ def _fill_rgb(cell):
 
 def _row_values(sheet, index):
     return [cell.value for cell in sheet[index][: len(TARGET_HEADERS)]]
+
+
+def _sheet_with_header_at(header_row, data_rows):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "目标"
+    for row in range(1, header_row):
+        sheet.cell(row, 1, f"导读{row}")
+    for column, value in enumerate(TARGET_HEADERS, start=1):
+        sheet.cell(header_row, column, value)
+    for offset, data in enumerate(data_rows, start=1):
+        for column, value in enumerate(data, start=1):
+            sheet.cell(header_row + offset, column, value)
+    buffer = BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def _validation_map(sheet):
+    return {str(item.sqref).replace("$", ""): item for item in sheet.data_validations.dataValidation}
 
 
 def _line(
@@ -123,9 +151,32 @@ class TestTargetImport:
         assert "目标导入模板.xlsx" in unquote(response["Content-Disposition"])
         workbook = load_workbook(BytesIO(response.content))
         sheet = workbook["目标"]
-        assert [cell.value for cell in sheet[1]] == list(TARGET_HEADERS)
+        assert sheet["A1"].value == "先看这里：下方黄色行是填写示例，导入前请删除或改写成你的数据。"
+        assert sheet["A1"].font.bold is True
+        assert sheet["A1"].alignment.wrap_text is True
+        assert sheet["A2"].value == (
+            "目标编号就是「目标管理」列表最左边那一列的编号。新增：这一格留空。修改：填写列表里已有的那个编号。名称和 IP 不能用来定位要改的目标。"
+        )
+        assert sheet["A2"].font.bold is not True
+        assert sheet["A2"].alignment.wrap_text is True
+        assert sheet["A3"].value == "不要在表里填写密码、私钥、密钥口令。更细的规则见本文件的「填写说明」工作表。"
+        assert {str(item) for item in sheet.merged_cells.ranges} >= {"A1:M1", "A2:M2", "A3:M3"}
+        assert sheet.row_dimensions[1].height >= 24
+        assert sheet.row_dimensions[2].height >= 24
+        assert sheet.row_dimensions[3].height >= 24
+        assert _fill_rgb(sheet["A1"]) == "F0F5FA"
+        assert _fill_rgb(sheet["A2"]) == "F0F5FA"
+        assert _fill_rgb(sheet["A3"]) == "F0F5FA"
+        assert _row_values(sheet, 4) == list(TARGET_HEADERS)
+        assert sheet.cell(4, 14).value is None
         assert {"密码", "私钥", "密钥口令"}.isdisjoint(TARGET_HEADERS)
-        assert _row_values(sheet, 2) == [
+        assert _fill_rgb(sheet["A4"]) == "1F4E79"
+        assert str(sheet["A4"].font.color.rgb)[-6:].upper() == "FFFFFF"
+        assert sheet["A4"].font.bold is True
+        assert sheet.row_dimensions[4].height == 22
+        assert sheet.freeze_panes == "A5"
+        assert sheet.auto_filter.ref == "A4:M4"
+        assert _row_values(sheet, 5) == [
             None,
             "示例-新增-linux",
             "Linux",
@@ -140,8 +191,8 @@ class TestTargetImport:
             "root",
             "密码",
         ]
-        assert _row_values(sheet, 3) == [
-            "填写已有编号",
+        assert _row_values(sheet, 6) == [
+            "请填写列表最左列的编号",
             "示例-修改-windows",
             "Windows",
             "填写云区域名称",
@@ -155,14 +206,18 @@ class TestTargetImport:
             None,
             None,
         ]
-        assert sheet["A4"].value is None
-        assert sheet["A3"].value == "填写已有编号"
-        assert not str(sheet["A3"].value).isdecimal()
-        assert _fill_rgb(sheet["A1"]) == "1F4E79"
-        assert all(_fill_rgb(cell) == "FFF8E1" for cell in sheet[2][: len(TARGET_HEADERS)])
-        assert all(_fill_rgb(cell) == "FFF8E1" for cell in sheet[3][: len(TARGET_HEADERS)])
+        assert sheet["A7"].value is None
+        assert sheet["A5"].value is None
+        assert sheet["A6"].value == "请填写列表最左列的编号"
+        assert sheet["A6"].alignment.wrap_text is True
+        assert not str(sheet["A6"].value).isdecimal()
+        assert sheet["N4"].value is None
+        assert sheet["N5"].value == "← 新增示例：目标编号留空，导入后由系统生成编号"
+        assert sheet["N6"].value == "← 修改示例：把左侧改成「目标管理」列表最左列的编号，不要填名称或 IP"
+        assert all(_fill_rgb(cell) == "FFF8E1" for cell in sheet[5][: len(TARGET_HEADERS)])
+        assert all(_fill_rgb(cell) == "FFF8E1" for cell in sheet[6][: len(TARGET_HEADERS)])
         assert [sheet.column_dimensions[get_column_letter(index)].width for index in range(1, 14)] == [
-            14,
+            28,
             24,
             14,
             18,
@@ -176,20 +231,40 @@ class TestTargetImport:
             18,
             16,
         ]
-        target_text = " ".join(str(value) for value in _row_values(sheet, 1) + _row_values(sheet, 2) + _row_values(sheet, 3) if value is not None)
-        assert "私钥" not in target_text
-        assert "密钥口令" not in target_text
-        assert target_text.count("密码") == 1
+        assert sheet.column_dimensions["N"].width == 64
+        example_text = " ".join(str(value) for value in _row_values(sheet, 5) + _row_values(sheet, 6) if value is not None)
+        assert "私钥" not in example_text
+        assert "密钥口令" not in example_text
+        assert example_text.count("密码") == 1
         guide = workbook["填写说明"]
-        assert guide["A5"].value.startswith("常用端口：Linux 22")
-        assert guide["A8"].value.startswith("最多 1000 行")
-        assert guide["A9"].value == "「目标」表第 2、3 行是填写示例：第 2 行是新增（目标编号留空），第 3 行是修改（把「填写已有编号」换成列表里的目标编号）。"
-        assert guide["A10"].value == "导入前请删除或改写这两行示例。示例里没有密码、私钥、密钥口令，这两项仍要到目标编辑页补。"
-        assert guide["A11"].value is None
-        formulas = {str(item.sqref): item.formula1 for item in sheet.data_validations.dataValidation}
-        assert formulas["C2:C1001"] == '"Linux,Windows"'
-        assert formulas["G2:G1001"] == '"Ansible"'
-        assert "手动录入" in formulas["H2:H1001"]
+        assert guide["A1"].value == "填写说明"
+        assert [guide[f"A{index}"].value for index in range(2, 10)] == [
+            "目标编号是「目标管理」列表最左边那一列的编号。新增：目标编号留空。修改：填写列表里已有的编号。名称和 IP 都不是更新键。",
+            "「目标」表上方是使用说明，黄色行是示例。导入前请删除或改写说明和示例。修改示例里的「请填写列表最左列的编号」是占位说明，必须换成真实编号后才能更新。",
+            "不要填写密码、私钥、密钥口令。手动录入的密码或私钥导入后到目标编辑页补齐，补齐前不能用于执行。",
+            "请按表头填写，不要改表头，也不要增加列。",
+            "常用端口：Linux 22；Windows HTTP 5985、HTTPS 5986。端口必须在「目标」表填写，不会按协议自动补。",
+            "所属组织填组织树上的名称，多个名称用英文逗号分隔。",
+            "执行驱动只能填 Ansible。凭据来源只能填「手动录入」或「凭据管理」。",
+            "最多 1000 行数据（不含表头、导读和空行），文件不超过 5MB。",
+        ]
+        assert guide["A10"].value is None
+        validations = _validation_map(sheet)
+        assert validations["C5:C1004"].formula1 == '"Linux,Windows"'
+        assert validations["G5:G1004"].formula1 == '"Ansible"'
+        assert "手动录入" in validations["H5:H1004"].formula1
+        assert validations["J5:J1004"].formula1 == '"HTTP,HTTPS"'
+        assert validations["M5:M1004"].formula1 == '"密码,密钥"'
+        prompt = validations["A5:A1004"]
+        assert prompt.type == "custom"
+        assert str(prompt.formula1).lstrip("=").upper() == "TRUE"
+        assert prompt.showInputMessage is True
+        assert prompt.showErrorMessage is False
+        assert prompt.promptTitle == "目标编号"
+        assert prompt.prompt == "这是「目标管理」列表最左边那一列的编号。新增请留空；修改请填写列表里已有的编号。不要填名称或 IP。"
+        for ref in validations:
+            numbers = [int(number) for number in re.findall(r"\d+", ref)]
+            assert numbers and min(numbers) >= 5
 
     def test_unchanged_template_examples_fail_and_do_not_update_targets(self, su_client):
         region = _prepare()
@@ -220,11 +295,14 @@ class TestTargetImport:
         assert response.status_code == 200
         assert response.data["created"] == []
         assert response.data["updated"] == []
-        reasons = {item["row"]: item["reason"] for item in response.data["failed"]}
-        assert reasons == {
-            2: "找不到组织「填写组织名称」",
-            3: "目标编号必须是正整数",
-        }
+        failed = {item["row"]: item for item in response.data["failed"]}
+        assert set(failed) == {5, 6}
+        assert failed[5]["reason"] == "找不到组织「填写组织名称」"
+        assert failed[5]["values"][0] == ""
+        assert failed[5]["values"][1] == "示例-新增-linux"
+        assert failed[6]["reason"] == "目标编号必须是正整数"
+        assert failed[6]["values"][0] == "请填写列表最左列的编号"
+        assert failed[6]["values"][1] == "示例-修改-windows"
         existing.refresh_from_db()
         assert (
             existing.name,
@@ -574,6 +652,86 @@ class TestTargetImport:
         summary = next(record for record in caplog.records if record.msg == "event=job_target_import created=%s updated=%s failed=%s")
         assert summary.args == (0, 0, 1)
         assert sentinel not in caplog.text
+
+
+@pytest.mark.unit
+class TestLoadTargetImportRows:
+    def test_template_with_guide_parses_only_rows_below_header(self):
+        rows = load_target_import_rows(build_target_import_template())
+        assert [number for number, _values in rows] == [5, 6]
+        assert rows[0][1][0] == ""
+        assert rows[0][1][1] == "示例-新增-linux"
+        assert rows[1][1][0] == "请填写列表最左列的编号"
+        assert rows[1][1][1] == "示例-修改-windows"
+        flat = " ".join(value for _number, values in rows for value in values)
+        assert "先看这里" not in flat
+        assert "←" not in flat
+        assert "私钥" not in flat
+        assert "密钥口令" not in flat
+        assert len(rows[0][1]) == len(TARGET_HEADERS)
+
+    def test_legacy_header_on_row_1_still_parses(self):
+        rows = load_target_import_rows(_sheet([_line(name="legacy", ip="10.1.1.1")]))
+        assert len(rows) == 1
+        assert rows[0][0] == 2
+        assert rows[0][1][1] == "legacy"
+        assert rows[0][1][4] == "10.1.1.1"
+
+    def test_header_on_tenth_row_skips_preamble(self):
+        rows = load_target_import_rows(_sheet_with_header_at(10, [_line(name="kept")]))
+        assert [number for number, _values in rows] == [11]
+        assert rows[0][1][1] == "kept"
+        assert all("导读" not in value for value in rows[0][1])
+
+    def test_header_past_scan_window_uses_existing_error(self):
+        content = _sheet_with_header_at(11, [_line()])
+        with pytest.raises(TargetImportFileError, match="导入文件表头不正确：必须与模板的 13 列完全一致，不能缺少列，也不能包含未知列"):
+            load_target_import_rows(content)
+
+    def test_missing_or_extra_header_uses_existing_error(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "目标"
+        sheet.append(list(TARGET_HEADERS))
+        sheet.cell(1, 15, "多余")
+        buffer = BytesIO()
+        workbook.save(buffer)
+        cases = [
+            _sheet([_line()], headers=list(TARGET_HEADERS[:-1])),
+            _sheet([_line()], headers=[*TARGET_HEADERS, "密码"]),
+            _sheet([_line()], headers=["坏表头"] * 13),
+            buffer.getvalue(),
+        ]
+        for content in cases:
+            with pytest.raises(TargetImportFileError, match="导入文件表头不正确：必须与模板的 13 列完全一致，不能缺少列，也不能包含未知列"):
+                load_target_import_rows(content)
+
+    def test_column_n_note_is_not_a_data_cell(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "目标"
+        sheet.append(list(TARGET_HEADERS))
+        sheet.append([*_line(name="noted"), "← 这是说明不是数据"])
+        buffer = BytesIO()
+        workbook.save(buffer)
+        rows = load_target_import_rows(buffer.getvalue())
+        assert rows[0][0] == 2
+        assert len(rows[0][1]) == 13
+        assert "说明" not in "".join(rows[0][1])
+        assert rows[0][1][1] == "noted"
+
+    def test_blank_rows_below_header_are_skipped(self):
+        rows = load_target_import_rows(_sheet([[], _line(name="after-blank")]))
+        assert [number for number, _values in rows] == [3]
+        assert rows[0][1][1] == "after-blank"
+
+    def test_failure_workbook_has_no_guide_above_header(self):
+        content = build_target_import_failures([{"values": _line(name="bad"), "reason": "云区域对不上"}])
+        sheet = load_workbook(BytesIO(content))["目标"]
+        assert [cell.value for cell in sheet[1][: len(TARGET_HEADERS)]] == list(TARGET_HEADERS)
+        assert sheet.cell(1, 14).value == FAILURE_REASON_HEADER
+        assert sheet["B2"].value == "bad"
+        assert sheet["A3"].value is None
 
 
 @pytest.mark.integration
