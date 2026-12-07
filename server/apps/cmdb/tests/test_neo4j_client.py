@@ -469,7 +469,7 @@ def test_create_node():
 
 
 def test_full_text_stats_groups_by_model(monkeypatch):
-    monkeypatch.setattr("apps.cmdb.graph.neo4j.ExcludeFieldsCache.get_exclude_fields", lambda: ["organization"])
+    monkeypatch.setattr("apps.cmdb.graph.neo4j.ExcludeFieldsCache.get_exclude_fields", lambda: ["host|organization"])
     c = _client([{"model_id": "host", "count": 3}, {"model_id": "switch", "count": 2}])
     out = c.full_text_stats("fusion-collector-default")
     assert out == {
@@ -483,7 +483,8 @@ def test_full_text_stats_groups_by_model(monkeypatch):
     assert "fusion-collector-default" not in query
     assert params["search_term"] == "fusion-collector-default"
     assert "CONTAINS" in query
-    assert "organization" in query
+    assert "n.model_id + '|' + key" in query
+    assert params["fulltext_exclude_tokens"] == ["host|organization"]
 
 
 def test_full_text_stats_merges_permission_params(monkeypatch):
@@ -505,7 +506,7 @@ def test_full_text_stats_merges_permission_params(monkeypatch):
 
 
 def test_full_text_accepts_inst_name_and_permission_params(monkeypatch):
-    monkeypatch.setattr("apps.cmdb.graph.neo4j.ExcludeFieldsCache.get_exclude_fields", lambda: ["organization"])
+    monkeypatch.setattr("apps.cmdb.graph.neo4j.ExcludeFieldsCache.get_exclude_fields", lambda: ["host|organization"])
     node = FakeNode(1, ["instance"], {"inst_name": "nginx-80", "model_id": "nginx"})
     c = _client([(node,)])
     out = c.full_text(
@@ -522,7 +523,7 @@ def test_full_text_accepts_inst_name_and_permission_params(monkeypatch):
     assert params["list1"] == [1]
     assert params["search_term"] == "nginx"
     assert "CONTAINS" in query
-    assert "organization" in query
+    assert params["fulltext_exclude_tokens"] == ["host|organization"]
 
 
 def test_full_text_by_model_paginates(monkeypatch):

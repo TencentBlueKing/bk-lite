@@ -12,6 +12,15 @@ _OPERATION_MARK = re.compile(r"\[主操作退出码\][ \t]+(-?\d{1,10})[ \t]*")
 _VERIFICATION_MARK = re.compile(r"\[必需核验退出码\][ \t]+(-?\d{1,10})[ \t]*")
 _TRANSITION_MARK = re.compile(r"对象标识变化[：:]\s*(.+?)\s+→\s+(.+)")
 
+JobTaskStatus = Literal["not_submitted", "failed", "verification_failed", "verified", "partial", "unconfirmed", "cancelled"]
+
+
+@dataclass(frozen=True)
+class JobTaskOutcome:
+    task_id: int
+    status: JobTaskStatus
+    text: str
+
 
 @dataclass(frozen=True)
 class _TargetOutcome:
@@ -113,10 +122,10 @@ def _target_outcome(target: dict, phase: str, *, verified: bool, requires_transi
     return _TargetOutcome("complete", "主操作和独立核验通过", state_line, transition)
 
 
-def format_job_task_outcome(title: str, phase: str, payload: dict, *, verified: bool, requires_transition: bool) -> str:
-    """仅按终态回执描述操作、查询或脚本执行的结果。"""
+def job_task_outcome_from_receipt(title: str, phase: str, payload: dict, *, verified: bool, requires_transition: bool) -> JobTaskOutcome | None:
+    """从同一份终态回执得到对话结论和业务状态。"""
     if not isinstance(payload, dict):
-        return ""
+        return None
     task_id = payload.get("task_id")
     status = payload.get("status")
     execution_status = payload.get("execution_status")
@@ -127,10 +136,14 @@ def format_job_task_outcome(title: str, phase: str, payload: dict, *, verified: 
         or type(task_id) is not int
         or task_id <= 0
         or not isinstance(status, str)
-        or status not in _TERMINAL_STATUS
         or (execution_status is not None and (not isinstance(execution_status, str) or execution_status not in _TERMINAL_EXECUTION_STATUS))
     ):
-        return ""
+        return None
+    title = _display_text(title)
+    if execution_status == "cancelled" or status in {"取消", "已取消"}:
+        return JobTaskOutcome(task_id, "cancelled", f"**已取消「{title}」**")
+    if status not in _TERMINAL_STATUS:
+        return None
 
     targets = payload.get("targets")
     targets = targets if isinstance(targets, list) else []
@@ -149,21 +162,31 @@ def format_job_task_outcome(title: str, phase: str, payload: dict, *, verified: 
     all_verifications_failed = (
         phase == "operation" and matching_scope and expected_count > 0 and all(outcome.state == "verification_failed" for outcome in outcomes)
     )
-    title = _display_text(title)
+    task_status: JobTaskStatus
     if matching_scope and expected_count and complete_count == expected_count and status == "成功" and execution_status in {None, "success"}:
         verb = "已执行" if phase == "script" else "已完成"
         headline = f"**{verb}「{title}」**"
+        task_status = "unconfirmed" if phase == "script" else "verified"
     elif not duplicates and len(targets) <= expected_count and 0 < complete_count < expected_count:
         verb = "执行成功" if phase == "script" else "完成"
         headline = f"**「{title}」仅部分目标{verb}**"
+        task_status = "partial"
     elif all_verifications_failed:
         scheduler_status = f"（作业状态为{status}）" if status in {"失败", "部分失败"} else ""
         headline = f"**「{title}」主操作已完成，核验未通过{scheduler_status}**"
+        task_status = "verification_failed"
+    elif phase == "operation" and (
+        execution_status == "timeout" or any(isinstance(target, dict) and target.get("timed_out") is True for target in targets)
+    ):
+        headline = f"**「{title}」执行超时，变更结果未确认**"
+        task_status = "unconfirmed"
     elif status in {"失败", "部分失败"} or any(outcome.state in {"failed", "verification_failed"} for outcome in outcomes):
         headline = f"**「{title}」执行失败**" if phase == "script" else f"**未完成「{title}」**"
+        task_status = "failed"
     else:
         verb = "已执行" if phase == "script" else "已完成"
         headline = f"**未能确认「{title}」{verb}**"
+        task_status = "unconfirmed"
 
     lines = [headline]
     for index, (label, outcome) in enumerate(zip(labels[:_MAX_VISIBLE_TARGETS], outcomes), 1):
@@ -187,4 +210,9 @@ def format_job_task_outcome(title: str, phase: str, payload: dict, *, verified: 
         lines.append("- 回执没有逐目标结果")
     if len(targets) > _MAX_VISIBLE_TARGETS:
         lines.append(f"- 其余 {len(targets) - _MAX_VISIBLE_TARGETS} 个目标见作业详情")
-    return lines[0] + "\n\n" + "\n".join(lines[1:])
+    return JobTaskOutcome(task_id, task_status, lines[0] + "\n\n" + "\n".join(lines[1:]))
+
+
+def format_job_task_outcome(title: str, phase: str, payload: dict, *, verified: bool, requires_transition: bool) -> str:
+    outcome = job_task_outcome_from_receipt(title, phase, payload, verified=verified, requires_transition=requires_transition)
+    return outcome.text if outcome else ""

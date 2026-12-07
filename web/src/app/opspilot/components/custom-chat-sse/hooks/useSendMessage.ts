@@ -51,7 +51,7 @@ export const useSendMessage = ({
       choice?: { choiceId?: string; optionKey?: string; selectedKeys?: string[]; replyToChoiceId?: string },
     ) => {
       if ((!content && !attachments?.length) || loading || !token) {
-        return;
+        return false;
       }
 
       setLoading(true);
@@ -102,17 +102,23 @@ export const useSendMessage = ({
               msg => msg.id !== newUserMessage.id && msg.id !== botLoadingMessage.id
             ));
             setLoading(false);
-            return;
+            return false;
           }
 
           const { url, payload, interruptRequest } = result;
-          await handleSSEStream(url, payload, botLoadingMessage, interruptRequest, answeringChoice ? appendTurn : undefined);
+          let accepted = !answeringChoice;
+          const acceptChoice = () => {
+            accepted = true;
+            appendTurn();
+          };
+          await handleSSEStream(url, payload, botLoadingMessage, interruptRequest, answeringChoice ? acceptChoice : undefined);
+          return accepted;
         }
       } catch (error: any) {
         if (answeringChoice) {
           antMessage.error(t('chat.sendFailed'));
           setLoading(false);
-          return;
+          return false;
         }
         console.error(`${t('chat.sendFailed')}:`, error);
 
@@ -125,6 +131,7 @@ export const useSendMessage = ({
         );
         setLoading(false);
       }
+      return false;
     },
     [loading, token, messages, handleSendMessage, handleSSEStream, updateMessages, setLoading, currentBotMessageRef, t]
   );

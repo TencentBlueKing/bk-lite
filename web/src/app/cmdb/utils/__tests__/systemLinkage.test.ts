@@ -7,6 +7,8 @@ import {
   hasMonitorObject,
   builtinCmdbModelId,
   buildLinkFollowUpOffer,
+  cmdbToMonitorFollowUpTitleKey,
+  monitorToCmdbFollowUpTitleKey,
   buildCmdbToMonitorFollowUp,
   buildMonitorToCmdbFollowUp,
   resolveImportFollowUpOffer,
@@ -253,6 +255,16 @@ describe('systemLinkage', () => {
       ids: many.slice(0, LINK_FOLLOW_UP_LIMIT),
       overflow: 50,
     });
+  });
+
+  it('uses created copy for follow-up and selection copy for list sync', () => {
+    expect(cmdbToMonitorFollowUpTitleKey('selection', false)).toBe('Model.systemLinkageBatchConfirm');
+    expect(cmdbToMonitorFollowUpTitleKey('selection', true)).toBe('Model.systemLinkageBatchConfirm');
+    expect(cmdbToMonitorFollowUpTitleKey('created', false)).toBe('Model.systemLinkageFollowUpConfirm');
+    expect(cmdbToMonitorFollowUpTitleKey('created', true)).toBe('Model.systemLinkageFollowUpOverflow');
+    expect(monitorToCmdbFollowUpTitleKey('selection', false)).toBe('monitor.integrations.syncToCmdbConfirm');
+    expect(monitorToCmdbFollowUpTitleKey('created', false)).toBe('monitor.integrations.syncToCmdbFollowUpConfirm');
+    expect(monitorToCmdbFollowUpTitleKey('created', true)).toBe('monitor.integrations.syncToCmdbFollowUpOverflow');
   });
 
   it('hides cmdb-to-monitor follow-up unless the list entry would show', () => {

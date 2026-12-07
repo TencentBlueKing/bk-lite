@@ -58,6 +58,7 @@ import {
 import { useUserInfoContext } from '@/context/userInfo';
 import { useClientData } from '@/context/client';
 import { useModuleLinkApi } from '@/app/module-link/api';
+import { monitorToCmdbFollowUpTitleKey } from '@/app/cmdb/utils/systemLinkage';
 import Permission from '@/components/permission';
 import { cloneDeep } from 'lodash';
 import { fillOptionalFormFields, usePluginFromJson } from '@/app/monitor/hooks/integration/usePluginFromJson';
@@ -2256,14 +2257,10 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
       });
       if (offer) {
         Modal.confirm({
-          title: offer.overflow
-            ? t('monitor.integrations.syncToCmdbFollowUpOverflow', '', {
-              count: offer.ids.length,
-              total: offer.ids.length + offer.overflow,
-            })
-            : t('monitor.integrations.syncToCmdbConfirm', '', {
-              count: offer.ids.length,
-            }),
+          title: t(monitorToCmdbFollowUpTitleKey('created', Boolean(offer.overflow)), '', {
+            count: offer.ids.length,
+            total: offer.ids.length + offer.overflow,
+          }),
           okText: t('common.confirm'),
           cancelText: t('common.cancel'),
           centered: true,

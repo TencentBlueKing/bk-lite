@@ -7,8 +7,6 @@
 由源侧自行按自己的主键类型解析。
 """
 
-from django.core.signing import BadSignature, Signer
-
 from apps.alerts.constants.constants import AlertsSourceTypes, EventAction
 from apps.alerts.models.models import Event
 
@@ -44,23 +42,14 @@ def collect_source_targets_for_alerts(alert_ids) -> dict:
         .exclude(external_id__isnull=True)
         .exclude(external_id="")
         .order_by("pk")
-        .values_list("push_source_id", "external_id", "event_id", "team", "raw_data")
+        .values_list("push_source_id", "external_id")
     )
 
     monitor_ids = []
     log_ids = []
     seen_monitor = set()
     seen_log = set()
-    signer = Signer(salt="alerts.source-close")
-    for push_source_id, external_id, event_id, team, raw_data in events.iterator():
-        marker = raw_data.get("_verified_source_close_pusher") if isinstance(raw_data, dict) else None
-        if not isinstance(marker, str):
-            continue
-        try:
-            if signer.unsign_object(marker) != [event_id, push_source_id, external_id, team]:
-                continue
-        except (BadSignature, ValueError):
-            continue
+    for push_source_id, external_id in events.iterator():
         source_id = _normalize_source_id(external_id)
         if source_id is None:
             continue

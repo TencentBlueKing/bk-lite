@@ -102,10 +102,17 @@ const SubscriptionDrawer: React.FC<SubscriptionDrawerProps> = ({
       }}
       title={t('subscription.ruleManagement')}
       destroyOnHidden
+      styles={{
+        body: {
+          display: 'flex',
+          flexDirection: 'column',
+          minHeight: 0,
+          overflow: 'hidden',
+        },
+      }}
     >
       <SearchActionBar
-        spacing="flush"
-        className="mb-4"
+        className="shrink-0"
         searchClassName="!w-60"
         searchProps={{
           placeholder: t('common.search'),
@@ -157,24 +164,26 @@ const SubscriptionDrawer: React.FC<SubscriptionDrawerProps> = ({
         )}
       />
 
-      <SubscriptionRuleList
-        rules={rules}
-        loading={loading}
-        pagination={pagination}
-        onPageChange={(page, pageSize) => fetchRules({ page, page_size: pageSize, name: search })}
-        onEdit={(rule) => {
-          setEditingRule(rule);
-          setFormOpen(true);
-        }}
-        onDelete={async (id) => {
-          await deleteRule(id);
-          await refresh();
-        }}
-        onToggle={async (id) => {
-          await toggleRule(id);
-          await refresh();
-        }}
-      />
+      <div className="relative min-h-0 flex-1">
+        <SubscriptionRuleList
+          rules={rules}
+          loading={loading}
+          pagination={pagination}
+          onPageChange={(page, pageSize) => fetchRules({ page, page_size: pageSize, name: search })}
+          onEdit={(rule) => {
+            setEditingRule(rule);
+            setFormOpen(true);
+          }}
+          onDelete={async (id) => {
+            await deleteRule(id);
+            await refresh();
+          }}
+          onToggle={async (id) => {
+            await toggleRule(id);
+            await refresh();
+          }}
+        />
+      </div>
 
       <Modal
         open={formOpen}

@@ -53,6 +53,7 @@ export interface RumSnippetInput {
   sdkPackageUrl?: string;
   replay: { enabled: boolean; samplingRate?: number };
   sessionSamplingRate?: number;
+  tracing?: { enabled: boolean; propagateTraceHeaderCorsUrls?: string[] };
 }
 
 export interface RumSnippetStack {

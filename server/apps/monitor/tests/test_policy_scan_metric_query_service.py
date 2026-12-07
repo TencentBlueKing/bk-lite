@@ -38,6 +38,7 @@ def _policy(**kwargs):
 class TestFormatPeriod:
     def test_min_hour_day(self):
         svc = MetricQueryService(_policy(), {})
+        assert svc.format_period({"type": "sec", "value": 10}) == "10s"
         assert svc.format_period({"type": "min", "value": 5}) == "5m"
         assert svc.format_period({"type": "hour", "value": 2}) == "2h"
         assert svc.format_period({"type": "day", "value": 1}) == "1d"

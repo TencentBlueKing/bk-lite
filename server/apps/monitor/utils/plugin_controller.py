@@ -356,6 +356,37 @@ def _normalize_template_context(context: dict) -> dict:
     return normalized
 
 
+_ORACLE_EXPORTER_COLLECTOR = "Oracle-Exporter"
+
+
+def _is_blank_restart_interval(key, value) -> bool:
+    """探针把 RESTART_INTERVAL 是否存在当成要定时重启。空串会解析成 0，仍会 NewTicker。"""
+    if str(key).split("__", 1)[0] != "RESTART_INTERVAL":
+        return False
+    if value is None:
+        return True
+    return isinstance(value, str) and not value.strip()
+
+
+def _is_oracle_exporter_dispatch(*, collector=None, config_type=None) -> bool:
+    if str(collector or "") == _ORACLE_EXPORTER_COLLECTOR:
+        return True
+    return str(config_type or "").strip().lower() == "oracle"
+
+
+def drop_blank_restart_interval(env_config: dict) -> dict:
+    if not isinstance(env_config, dict):
+        return env_config
+    return {key: value for key, value in env_config.items() if not _is_blank_restart_interval(key, value)}
+
+
+def drop_blank_oracle_restart_interval(env_config, *, collector=None, config_type=None):
+    """空的重启间隔只在 Oracle 参数下发时省略，其它采集器原样保留。"""
+    if not _is_oracle_exporter_dispatch(collector=collector, config_type=config_type):
+        return env_config
+    return drop_blank_restart_interval(env_config)
+
+
 class Controller:
     def __init__(self, data):
         self.data = data
@@ -680,6 +711,7 @@ class Controller:
                 ensure_kafka_sasl_mechanism_defaults(config_info)
 
             env_config = {k[4:]: v for k, v in config_info.items() if k.startswith("ENV_")}
+            env_config = drop_blank_oracle_restart_interval(env_config, collector=collector, config_type=type_name)
 
             for template in templates:
                 is_child = template["config_type"] == "child"

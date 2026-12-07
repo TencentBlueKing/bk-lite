@@ -306,6 +306,7 @@ export function mapPlatformMessages(rows: Record<string, unknown>[]): Message[] 
         String(item.content).trim() !== '' ||
         Object.values(item.metadata || {}).some(value => Array.isArray(value) && value.length > 0) ||
         Boolean(item.metadata?.thinking) ||
+        Boolean(item.metadata?.jobTaskOutcome) ||
         hasToolCallChunks(item.metadata?.contentChunks as HistoryContentChunk[] | undefined) ||
         (Array.isArray(item.metadata?.attachments) && item.metadata.attachments.length > 0)
     );

@@ -1,3 +1,4 @@
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -6,7 +7,10 @@ from uuid import uuid4
 import pytest
 from django.test import override_settings
 from langchain_core.messages import HumanMessage, ToolMessage
+from langchain_core.runnables.config import var_child_runnable_config
 
+from apps.opspilot.metis.llm.chain.entity import JOB_TASK_OUTCOME_EVENT, PLANNED_FINAL_TEXT_KEY
+from apps.opspilot.metis.llm.chain.nested_stream import attach_owned_stream_context, make_owned_stream_context
 from apps.opspilot.metis.llm.chain.node import ToolsNodes
 from apps.opspilot.metis.llm.middleware.job_confirmation import JOB_TOOL, ToolCallReplayMiddleware
 from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_list_targets, job_mgmt_run_custom
@@ -21,9 +25,9 @@ ORIGINAL = "在Linux系统上进行重启chronyd服务并自动查看服务运�
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("verification_passes", [True, False])
+@pytest.mark.parametrize("task_result", ["missing_service", "verified", "verification_failed", "verification_cancelled"])
 @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "standard-service-lifecycle"}})
-async def test_original_restart_request_reaches_verified_execution_with_normal_approval_cards(verification_passes):
+async def test_original_restart_reports_the_job_outcome_using_actual_target_evidence(task_result):
     session = uuid4().hex
     identity = {**OWNER, "include_children": False}
     context = {"caller_identity": identity, "skill_session_id": session, "user_message": ORIGINAL}
@@ -55,16 +59,22 @@ async def test_original_restart_request_reaches_verified_execution_with_normal_a
 
     def submit_job(_actor, _session, body, *_rest, **_options):
         if body["script_content"].startswith("set -o pipefail"):
+            discovery = (
+                "OPSPILOT_SERVICE_DISCOVERY_V2\nsystemd unavailable\nsupervisor not_registered chronyd\nOPSPILOT_SERVICE_DISCOVERY_END\n"
+                if task_result == "missing_service"
+                else "OPSPILOT_SERVICE_DISCOVERY_V1\nsystemd unproven\nsupervisor owner chronyd 4090\nOPSPILOT_SERVICE_DISCOVERY_END\n"
+            )
             return receipt(
                 116,
                 body,
-                "OPSPILOT_SERVICE_DISCOVERY_V1\nsystemd unproven\nsupervisor owner chronyd 4090\nOPSPILOT_SERVICE_DISCOVERY_END\n",
+                discovery,
             )
         if body["script_content"] == "supervisorctl status chronyd":
             return receipt(118, body, "chronyd RUNNING pid 4188\nsecond line preserved in the job receipt\n")
         assert "supervisorctl restart chronyd" in body["script_content"]
         assert "systemctl restart" not in body["script_content"]
         assert body["target_ids"] == target["id"]
+        verification_passes = task_result == "verified"
         return receipt(
             117,
             body,
@@ -72,11 +82,26 @@ async def test_original_restart_request_reaches_verified_execution_with_normal_a
             success=verification_passes,
         )
 
-    async def turn(card=None):
+    events = asyncio.Queue()
+    final_answer = None
+    fixed_text = None
+
+    def event_data(name):
+        return [event["data"] for event in (events.get_nowait() for _ in range(events.qsize())) if event.get("name") == name]
+
+    def outcome_events():
+        outcomes = event_data(JOB_TASK_OUTCOME_EVENT)
+        if outcomes:
+            assert final_answer.response_metadata[JOB_TASK_OUTCOME_EVENT] == outcomes[-1]
+            assert fixed_text == final_answer.content
+        return outcomes
+
+    async def turn(card=None, *, choice_index=0):
+        nonlocal final_answer, fixed_text
         current = ORIGINAL
         extra = {}
         if card:
-            selected = card["options"][0]
+            selected = card["options"][choice_index]
             current = selected["label"]
             chat = {"extra_config": dict(context)}
             _attach_pending_question(
@@ -85,10 +110,16 @@ async def test_original_restart_request_reaches_verified_execution_with_normal_a
             )
             extra = chat["extra_config"]
         request = _request(user_message=current, extra_config=extra)
-        return await graph.nodes[node](
-            {"messages": [HumanMessage(content=current)]},
-            {"configurable": {**context, "user_message": current, "graph_request": request}},
-        )
+        config = {"configurable": {**context, "user_message": current, "graph_request": request}}
+        attach_owned_stream_context(config, make_owned_stream_context(events))
+        token = var_child_runnable_config.set(config)
+        try:
+            result = await graph.nodes[node]({"messages": [HumanMessage(content=current)]}, config)
+            final_answer = result["messages"][-1]
+            fixed_text = request.extra_config.get(PLANNED_FINAL_TEXT_KEY)
+            return result
+        finally:
+            var_child_runnable_config.reset(token)
 
     with (
         patch.object(nodes, "get_llm_client", return_value=Model(responses=[])),
@@ -103,39 +134,60 @@ async def test_original_restart_request_reaches_verified_execution_with_normal_a
         key = f"skill:{session}"
         target_card = peek_pending_question(key)
         assert target_card["user_requests"] == [ORIGINAL]
+        assert [card["purpose"] for card in event_data("user_choice_request")] == ["job_target"]
         submit.assert_not_called()
 
         await turn(target_card)
         discovery_card = peek_pending_question(key)
         assert discovery_card["options"][0]["label"] == "确认执行预检"
         assert discovery_card["job_confirmation"]["followup_state"]["service_restart"] == "chronyd"
+        assert [card["purpose"] for card in event_data("user_choice_request")] == ["job_confirmation"]
         submit.assert_not_called()
+        assert outcome_events() == []
 
-        await turn(discovery_card)
+        discovered = await turn(discovery_card)
         operation_card = peek_pending_question(key)
+        if task_result == "missing_service":
+            assert not operation_card
+            assert "未注册" in discovered["messages"][-1].content
+            assert "未提交后续作业" in discovered["messages"][-1].content
+            assert submit.call_count == 1
+            assert outcome_events() == [{"status": "not_submitted", "task_id": 116}]
+            return
+
         assert operation_card["options"][0]["label"] == "确认执行"
         assert "supervisorctl restart chronyd" in operation_card["question"]
         assert submit.call_count == 1
+        assert outcome_events() == []
 
         completed = await turn(operation_card)
         assert submit.call_count == 2
-        if verification_passes:
+        if task_result == "verified":
             assert "已完成「重启 chronyd 服务并核验状态」" in completed["messages"][-1].content
             assert "4188" in completed["messages"][-1].content and "4090" in completed["messages"][-1].content
+            assert outcome_events() == [{"status": "verified", "task_id": 117}]
             return
         postcheck_card = peek_pending_question(key)
         assert postcheck_card["options"][0]["label"] == "确认执行只读复核"
         assert "supervisorctl status chronyd" in postcheck_card["question"]
         assert "restart" not in postcheck_card["question"]
+        assert outcome_events() == []
+        if task_result == "verification_cancelled":
+            cancelled = await turn(postcheck_card, choice_index=1)
+            assert "已取消本次只读复核" in cancelled["messages"][-1].content
+            assert submit.call_count == 2
+            assert outcome_events() == [{"status": "verification_failed", "task_id": 117}]
+            return
         observed = await turn(postcheck_card)
         final = observed["messages"][-1].content
         assert "原作业 #117" in final and "chronyd RUNNING pid 4188" in final
         assert "second line" not in final and "查看作业记录" not in final
         assert submit.call_count == 3
+        assert outcome_events() == [{"status": "verification_failed", "task_id": 117}]
 
 
 @pytest.mark.asyncio
-async def test_failed_owner_query_cannot_end_from_repeated_unproven_blocked_decisions():
+async def test_failed_owner_query_only_offers_a_new_evidence_draft_when_a_read_only_check_is_available():
     scope = {"target_source": "node_mgmt", "target_ids": "container-1"}
     args = {**scope, "script_type": "shell", "script_content": "systemctl show chronyd.service -p LoadState", "prepare_followup": True}
     replay = ToolCallReplayMiddleware(
@@ -161,22 +213,22 @@ async def test_failed_owner_query_cannot_end_from_repeated_unproven_blocked_deci
             artifact={"task_id": 117, "execution_status": "failed"},
         )
     )
-    candidates = iter([{"required_fact": "执行参数"}, {"required_fact": "执行参数"}, {"script_content": "supervisorctl status chronyd"}])
 
-    class ModelWithRepeatedBlocker:
+    class ModelWithAnotherProbe:
         def with_structured_output(self, schema, **_kwargs):
             async def answer(messages, config):
                 if schema.__name__ == "JobProbeReview":
                     return schema(read_only=True, obtains_missing_fact=True, necessary_before_draft=True, reason="核实指定服务归属")
                 assert "Failed to connect to bus" in str(messages)
-                return schema(proposal=next(candidates))
+                assert "ExternalJobPrerequisite" not in schema.model_json_schema().get("$defs", {})
+                return schema(proposal={"script_content": "supervisorctl status chronyd"})
 
             return SimpleNamespace(ainvoke=answer)
 
-    request = SimpleNamespace(model=ModelWithRepeatedBlocker(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
+    request = SimpleNamespace(model=ModelWithAnotherProbe(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
     proposed = (await replay._choose_followup(request, None, job_mgmt_run_custom)).result[0].tool_calls[0]["args"]
     assert proposed == {**scope, "script_type": "shell", "prepare_followup": True, "script_content": "supervisorctl status chronyd"}
-    assert replay.task.attempts == 5
+    assert replay.task.attempts == 3
 
 
 @pytest.mark.asyncio

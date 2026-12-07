@@ -33,26 +33,24 @@ def log_client(monkeypatch):
     return client
 
 
-def test_log_query_active_alerts_from_alert_center(log_client, monkeypatch):
-    monkeypatch.setenv("ALERTS_INTERNAL_EVENT_AUTH_LITE_ALERTS_KEY", "alerts-secret")
+def test_log_query_active_alerts_from_alert_center(log_client):
     log_client.query_active_alerts_from_alert_center(["a" * 32])
     method, args, kwargs = _last(log_client.client)
     assert method == "log_query_active_alerts_from_alert_center"
     assert args == ()
-    assert kwargs["params"]["alert_ids"] == ["a" * 32]
-    assert kwargs["params"]["internal_auth"]["caller"] == "lite-alerts"
+    assert kwargs["params"] == {"alert_ids": ["a" * 32]}
 
 
-def test_log_close_alerts_from_alert_center(log_client, monkeypatch):
-    monkeypatch.setenv("ALERTS_INTERNAL_EVENT_AUTH_LITE_ALERTS_KEY", "alerts-secret")
+def test_log_close_alerts_from_alert_center(log_client):
     log_client.close_alerts_from_alert_center(["b" * 32], operator="op1", reason="alert_center_manual_close")
     method, args, kwargs = _last(log_client.client)
     assert method == "log_close_alerts_from_alert_center"
     assert args == ()
-    assert kwargs["params"]["alert_ids"] == ["b" * 32]
-    assert kwargs["params"]["operator"] == "op1"
-    assert kwargs["params"]["reason"] == "alert_center_manual_close"
-    assert kwargs["params"]["internal_auth"]["caller"] == "lite-alerts"
+    assert kwargs["params"] == {
+        "alert_ids": ["b" * 32],
+        "operator": "op1",
+        "reason": "alert_center_manual_close",
+    }
 
 
 def test_log_local_client_appclient_path(monkeypatch):

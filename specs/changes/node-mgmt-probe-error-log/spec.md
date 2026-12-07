@@ -81,7 +81,7 @@ Status: implemented（2026-12-02）
 
 | status | 判定 | 是否请求节点 | 页面文案要点 |
 |---|---|---|---|
-| `unsupported` | 采集器名不是 `Telegraf` | 否 | 暂只支持 Telegraf |
+| `unsupported` | 采集器名不在允许名单里。允许名单见 `specs/changes/node-mgmt-probe-log-beats-vector/spec.md` | 否 | 暂不支持该探针 |
 | `offline` | 节点心跳超过 60 秒 | 否 | 节点离线，读不到本机日志 |
 | `executor_stopped` | 状态中 NATS-Executor 不是运行中 | 否 | 执行器未运行 |
 | `not_configured` | 该节点没有绑定此采集器的配置 | 否 | 该探针没有绑定配置 |
@@ -119,7 +119,7 @@ Status: implemented（2026-12-02）
 ### 页面（`web/src/app/node-manager`）
 
 - 入口、页签、固定高度和「切换探针时保留当前页签」沿用 `collectorDetail/index.tsx` 中已有的实现。
-- `ProbeLogPanel` 改为调用新接口，传入节点 ID、采集器 ID 和名称，以及日志页签是否打开。只在日志页签打开时请求；切换探针、改分钟数、点刷新时重新请求。用请求序号丢弃过期响应，读取中禁用刷新。采集器名不是 Telegraf 时直接显示 `unsupported`，不请求。分钟框提交时，大于 60 的整数按 60 请求；小于 1、空或不是整数时保持上一次有效分钟。
+- `ProbeLogPanel` 改为调用新接口，传入节点 ID、采集器 ID 和名称，以及日志页签是否打开。只在日志页签打开时请求；切换探针、改分钟数、点刷新时重新请求。用请求序号丢弃过期响应，读取中禁用刷新。采集器名不在允许名单里时直接显示 `unsupported`，不请求。允许名单见 `specs/changes/node-mgmt-probe-log-beats-vector/spec.md`。分钟框提交时，大于 60 的整数按 60 请求；小于 1、空或不是整数时保持上一次有效分钟。
 - 列表直接渲染服务端返回的 `groups`，前端不再解析日志行。「全部 / 错误 / 警告」只筛选已返回的组。时间用 `convertToLocalizedTime` 显示。
 - `covered_from` 晚于 `window_start` 时提示：「只覆盖 HH:mm 之后。探针重启过，或日志较多没有读完。」`truncated` 时提示：「只列出最近 50 种」。
 - 卡片里写死的中文移到 `locales/{zh,en}.json`。去掉原型说明 `probeLogPrototype`。原型的解析工具 `probeErrorLog.ts`、示例日志 `probeErrorLog.sample.ts` 及其测试删除，Storybook 改用固定的分组数据展示各状态。
@@ -128,13 +128,13 @@ Status: implemented（2026-12-02）
 
 - 执行器（Go）：行规则（有无方括号、带时区偏移、`\r\n`、续行）；时间窗边界；合并计数在同一错误超过 100 次时仍准确；超过 50 组时的截断和排序；从中间开始读时丢弃半行；`covered_from` 的三种情况（覆盖整个窗口、文件晚于窗口起点、没有带时间戳的行）；符号链接被跳过；非法配置 ID、分钟数、采集器名和多余字段被拒绝；没有文件时返回 `no_file`；结果里没有 `I!` 和 stdout 内容。
 - 服务端：两个团队的权限隔离（看不到的节点返回 404，且不发 NATS 请求）；状态表每一行，包括 `NoRespondersError` 和超时；前四种状态不调用 `Executor`；配置 ID 来自服务端绑定；坏组被丢弃；脱敏哨兵值（URL 密码、`password=`、`token=`）不出现在响应和日志中；日志模板与参数分离、只有一条 traceback。
-- 页面：状态到文案的映射；页签未打开时不请求；非 Telegraf 不请求；快速切换探针时过期响应被丢弃；`covered_from` 和 `truncated` 的提示。
+- 页面：状态到文案的映射；页签未打开时不请求；不在允许名单里的采集器不请求；快速切换探针时过期响应被丢弃；`covered_from` 和 `truncated` 的提示。
 
 ## Acceptance
 
 - 一台 Linux 节点和一台 Windows 节点，Telegraf 的一个输出指向不可达地址：15 分钟窗口能看到合并后的 `E! [outputs.*]`，次数随时间增长，没有 `I!`。
 - 把 Telegraf 配置改坏，使其启动失败：能看到没有插件名的 `E!`（显示为 `agent`），并出现「只覆盖 HH:mm 之后」的提示。
-- 选中 Filebeat 或 OTel：显示「暂只支持 Telegraf」，服务端没有收到请求。
+- 选中 NodeExporter：显示「暂不支持该探针」，服务端没有收到请求。Filebeat、OTel-Collector、Snmptrapd 等已纳入允许名单的采集器会发请求，规则见扩展规格。
 - 节点上仍是旧版执行器：显示「执行器未响应」；升级执行器包后能读到日志。停掉执行器：显示「执行器未运行」。
 - 换另一个团队的账号：拿不到这台节点的日志。
 - 配置页签的主配置、子配置、编辑和搜索保持不变。
@@ -143,7 +143,7 @@ Status: implemented（2026-12-02）
 
 - 宿主机 shell、`tail` / `grep` / `awk` / `python`，以及任意路径读取。
 - 在 sidecar 心跳里携带日志正文。
-- Filebeat、Auditbeat、Packetbeat、Winlogbeat、Vector 的日志格式见 `specs/changes/node-mgmt-probe-log-beats-vector/spec.md`。OTel、Exporter、Ansible-Executor、NATS-Executor 仍不在范围内。
+- Filebeat、Auditbeat、Packetbeat、Winlogbeat、Vector、Ansible-Executor、NATS-Executor、OTel-Collector、Snmptrapd 的日志格式见 `specs/changes/node-mgmt-probe-log-beats-vector/spec.md`。各类 Exporter 仍不在范围内。
 - 自定义安装目录。
 - 作业中心代读、日志下载、全文检索、实时滚动。
 - 重启前被 sidecar 清空的日志的找回。

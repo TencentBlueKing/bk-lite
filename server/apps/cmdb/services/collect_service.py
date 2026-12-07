@@ -31,6 +31,7 @@ from apps.cmdb.services.collect_hit_state_service import CollectHitStateService
 from apps.cmdb.services.collection_offset_policy import restore_owned_offsets, supports_task
 from apps.cmdb.services.collection_offset_service import CollectionOffsetService
 from apps.cmdb.services.encrypt_collect_password import get_collect_model_passwords
+from apps.cmdb.services.instance_identity import optional_inst_uuid
 from apps.cmdb.services.unique_write_lock import UniqueWriteLockService
 from apps.cmdb.services.vmware_collection_scope import VmwareCollectionScope
 from apps.cmdb.tasks.celery_tasks import sync_collect_task
@@ -108,6 +109,142 @@ class CollectModelService(object):
     @staticmethod
     def should_sync_node_params(instance):
         return not instance.is_k8s
+
+    @staticmethod
+    def _selection_instance_id(value):
+        if isinstance(value, bool) or value in (None, ""):
+            return None
+        if isinstance(value, int):
+            return value
+        text = str(value).strip()
+        if text.isdigit():
+            return int(text)
+        return None
+
+    @classmethod
+    def _selection_identity(cls, item):
+        if not isinstance(item, dict):
+            return None, None
+        inst_uuid = optional_inst_uuid(item.get("inst_uuid"))
+        inst_id = None
+        for key in ("_id", "inst_id", "instance_id"):
+            inst_id = cls._selection_instance_id(item.get(key))
+            if inst_id is not None:
+                break
+        return inst_uuid, inst_id
+
+    @classmethod
+    def resolve_live_selected_assets(cls, instances):
+        """下发前按 UUID 或实例 ID 重查已选资产。查到的实例覆盖任务里保存的副本。"""
+        if not isinstance(instances, list):
+            return instances
+        from apps.cmdb.services.instance import InstanceManage
+
+        uuids = []
+        inst_ids = []
+        for item in instances:
+            inst_uuid, inst_id = cls._selection_identity(item)
+            if inst_uuid:
+                uuids.append(inst_uuid)
+            elif inst_id is not None:
+                inst_ids.append(inst_id)
+        if not uuids and not inst_ids:
+            return instances
+
+        by_uuid = {}
+        if uuids:
+            for row in InstanceManage.query_entity_by_uuids(list(dict.fromkeys(uuids))) or []:
+                inst_uuid = optional_inst_uuid(row.get("inst_uuid"))
+                if inst_uuid:
+                    by_uuid[inst_uuid] = row
+        by_id = {}
+        if inst_ids:
+            for row in InstanceManage.query_entity_by_ids(list(dict.fromkeys(inst_ids))) or []:
+                inst_id = cls._selection_instance_id(row.get("_id"))
+                if inst_id is not None:
+                    by_id[inst_id] = row
+
+        resolved = []
+        for item in instances:
+            if not isinstance(item, dict):
+                resolved.append(item)
+                continue
+            inst_uuid, inst_id = cls._selection_identity(item)
+            if inst_uuid is None and inst_id is None:
+                resolved.append(item)
+                continue
+            live = by_uuid.get(inst_uuid) if inst_uuid else by_id.get(inst_id)
+            if not live:
+                identity = {}
+                if inst_uuid:
+                    identity["inst_uuid"] = inst_uuid
+                if inst_id is not None:
+                    identity["_id"] = inst_id
+                resolved.append(identity)
+                logger.warning(
+                    "event=collect_task_selected_asset_missing inst_uuid=%s inst_id=%s",
+                    inst_uuid or "",
+                    inst_id if inst_id is not None else "",
+                )
+                continue
+            resolved.append(dict(live))
+        return resolved
+
+    @classmethod
+    def _instances_reference_asset(cls, instances, inst_uuid, inst_id):
+        if isinstance(instances, dict):
+            if inst_uuid and inst_uuid in {optional_inst_uuid(item) for item in instances.get("subnet_uuids") or []}:
+                return True
+            if inst_id is not None and inst_id in {cls._selection_instance_id(item) for item in instances.get("subnet_ids") or []}:
+                return True
+            return False
+        if not isinstance(instances, list):
+            return False
+        for item in instances:
+            selected_uuid, selected_id = cls._selection_identity(item)
+            if inst_uuid and selected_uuid == inst_uuid:
+                return True
+            if inst_id is not None and selected_id == inst_id:
+                return True
+        return False
+
+    @classmethod
+    def tasks_selecting_asset(cls, *, inst_uuid=None, inst_id=None):
+        inst_uuid = optional_inst_uuid(inst_uuid)
+        inst_id = cls._selection_instance_id(inst_id)
+        if inst_uuid is None and inst_id is None:
+            return []
+        matched_ids = [
+            task_id
+            for task_id, instances in CollectModels.objects.values_list("id", "instances")
+            if cls._instances_reference_asset(instances, inst_uuid, inst_id)
+        ]
+        if not matched_ids:
+            return []
+        return list(CollectModels.objects.filter(id__in=matched_ids))
+
+    @classmethod
+    def reproject_tasks_for_asset(cls, asset):
+        """已选资产变化后重新下发。下发内容以实时查询为准，不回写任务里的资产副本。"""
+        if not isinstance(asset, dict):
+            return
+        inst_uuid = optional_inst_uuid(asset.get("inst_uuid"))
+        inst_id = cls._selection_instance_id(asset.get("_id"))
+        for task in cls.tasks_selecting_asset(inst_uuid=inst_uuid, inst_id=inst_id):
+            if not task.enabled or not cls.should_sync_node_params(task):
+                continue
+            try:
+                cls.project_collect_task(task, replace=True)
+            except Exception as exc:
+                logger.error(
+                    "event=collect_task_asset_reproject_failed task_id=%s inst_uuid=%s inst_id=%s failed_stage=%s error_type=%s",
+                    task.id,
+                    inst_uuid or "",
+                    inst_id if inst_id is not None else "",
+                    "replace_node_config",
+                    type(exc).__name__,
+                    exc_info=safe_exception_info(exc),
+                )
 
     @classmethod
     def should_register_sync_beat(cls, instance):
@@ -593,9 +730,14 @@ class CollectModelService(object):
         if not enabled:
             cls.delete_butch_node_params(previous or task)
             return
-        if replace:
-            cls.delete_butch_node_params(previous or task)
-        cls.push_butch_node_params(task)
+        original_instances = getattr(task, "instances", None)
+        try:
+            task.instances = cls.resolve_live_selected_assets(original_instances)
+            if replace:
+                cls.delete_butch_node_params(previous or task)
+            cls.push_butch_node_params(task)
+        finally:
+            task.instances = original_instances
 
     @classmethod
     def project_collect_task(cls, task, *, previous=None, replace=False):

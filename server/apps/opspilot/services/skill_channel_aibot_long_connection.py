@@ -1,8 +1,7 @@
-"""智能体企微机器人长连接：明文帧、流式回覆、环境内单连接。"""
+"""智能体企微机器人长连接：明文帧、终态回复、环境内单连接。"""
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import threading
@@ -13,7 +12,7 @@ from typing import Any, Callable
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.services.skill_channel_aibot_long_connection_media import WecomMediaRejected, upload_wecom_file
-from apps.opspilot.services.skill_channel_im_media import strip_markdown_images, wecom_long_connection_outbound
+from apps.opspilot.services.skill_channel_im_media import wecom_long_connection_outbound
 from apps.opspilot.services.skill_channel_tool_organization import actor_or_none, incoming_message_is_org_control
 from apps.opspilot.utils.enterprise_wechat_aibot_chat_flow_utils import EnterpriseWechatAibotChatFlowUtils
 
@@ -33,16 +32,14 @@ LONG_CONNECTION_URL_ENV = "WECOM_AIBOT_LONG_CONNECTION_URL"
 LEADER_LOCK_KEY = "opspilot:wecom-aibot-long-connection:leader"
 LEADER_LOCK_TTL_SECONDS = 30
 
-PROCESSING_TEXT = "正在处理"
 TIMEOUT_TEXT = "处理超时，请再发一次"
 UNSUPPORTED_TEXT = "当前仅支持文本消息"
 FAILURE_TEXT = "处理失败，请稍后重试"
 EMPTY_ANSWER_TEXT = "处理完成，但未产生可展示内容"
 FILE_DELIVERY_FAILED_TEXT = "文件发送失败，请稍后重试或联系管理员"
 
-STREAM_REFRESH_SECONDS = 2
 STREAM_DEADLINE_SECONDS = 10 * 60
-# 企微约 10 分钟关掉这条流。提前结束，结束帧才发得出去。
+# 留出发送结束帧的时间。
 STREAM_FINISH_LEAD_SECONDS = 30
 HEARTBEAT_SECONDS = 30
 
@@ -66,17 +63,6 @@ if redis.call("get", KEYS[1]) == ARGV[1] then
 end
 return 0
 """
-
-
-def _long_connection_stream_outbound(content: str, *, finish: bool) -> tuple[str, list[tuple[str, bytes]]]:
-    """刷新帧去掉图片外链。结束帧只回文字，图片在流结束后按素材另发。历史仍存原文。"""
-    raw = content or ""
-    if not finish:
-        if "![" not in raw:
-            return raw, []
-        visible = strip_markdown_images(raw)
-        return (visible or "附图"), []
-    return wecom_long_connection_outbound(raw)
 
 
 def long_connection_url() -> str:
@@ -105,24 +91,6 @@ def long_connection_credentials(config: dict[str, Any] | None) -> tuple[str, str
     if not bot_id or not secret:
         return None
     return bot_id, secret
-
-
-def visible_answer_delta(event: dict[str, Any]) -> str | None:
-    """流式正文只保留最终回答，丢掉思考、工具和规划 JSON。"""
-    if not isinstance(event, dict) or event.get("type") != "TEXT_MESSAGE_CONTENT":
-        return None
-    delta = event.get("delta") or ""
-    if not isinstance(delta, str) or not delta:
-        return None
-    stripped = delta.strip()
-    if stripped.startswith("{"):
-        try:
-            payload = json.loads(stripped)
-        except json.JSONDecodeError:
-            payload = None
-        if isinstance(payload, dict) and payload.get("phase") in {"planning", "planned", "replanning", "idle", "start", "end"}:
-            return None
-    return delta
 
 
 class LeaderLock:
@@ -198,8 +166,6 @@ class Turn:
     external_user_id: str
     user_message: str
     started_at: float
-    last_sent_at: float
-    displayed: str = ""
     generated: str = ""
     closed: bool = False
     request: AnswerRequest | None = None
@@ -264,21 +230,15 @@ class WecomAibotConnection:
 
     def tick(self) -> None:
         now = self.clock.now()
-        image_batches: list[tuple[Turn, list[tuple[str, bytes]]]] = []
         with self._lock:
             for turn in list(self._turns.values()):
-                image_batches.extend(self._apply_deadline(turn, now))
-                self._maybe_refresh(turn, now)
-        for turn, images in image_batches:
-            self._deliver_images(turn, images)
+                self._apply_deadline(turn, now)
 
     def note_generated(self, turn: Turn, text: str) -> None:
-        now = self.clock.now()
         with self._lock:
             if turn.closed or (turn.request and turn.request.cancelled):
                 return
             turn.generated = text
-            self._maybe_refresh(turn, now)
 
     def note_file(self, turn: Turn, filename: str, content: bytes) -> None:
         if not isinstance(content, bytes) or not content:
@@ -299,7 +259,7 @@ class WecomAibotConnection:
             turn.closed = True
             content = (turn.generated or "").strip() or EMPTY_ANSWER_TEXT
             files = list(turn.files)
-            images = self._send_stream(turn, content, finish=True)
+            images = self._send_final(turn, content)
             self._persist_assistant(turn, content)
             self._turns.pop(turn.session_key, None)
         self._deliver_images(turn, images)
@@ -312,7 +272,7 @@ class WecomAibotConnection:
                 return
             turn.closed = True
             content = message or FAILURE_TEXT
-            self._send_stream(turn, content, finish=True)
+            self._send_final(turn, content)
             self._persist_assistant(turn, content)
             self._turns.pop(turn.session_key, None)
         logger.info(REPLY_FINISHED_LOG_TEMPLATE, self.channel.id, "failed")
@@ -326,9 +286,7 @@ class WecomAibotConnection:
         with self._lock:
             previous = self._turns.get(session_key)
             if previous is not None:
-                images = self._interrupt_locked(previous)
-                # 图片必须用旧 req_id，并且排在下一条流式帧之前。
-                self._deliver_images(previous, images)
+                self._interrupt_locked(previous)
             turn = Turn(
                 req_id=req_id,
                 stream_id=uuid.uuid4().hex,
@@ -337,63 +295,33 @@ class WecomAibotConnection:
                 external_user_id=external_user_id,
                 user_message=cleaned,
                 started_at=now,
-                last_sent_at=now,
             )
             request = AnswerRequest(self, turn)
             turn.request = request
             self._turns[session_key] = turn
             if not incoming_message_is_org_control(self.channel, actor_or_none(self.channel, turn.external_user_id), turn.user_message):
                 self._persist_user(turn)
-            self._send_stream(turn, PROCESSING_TEXT, finish=False)
-            turn.displayed = PROCESSING_TEXT
         self.agent_runner(request)
 
-    def _interrupt_locked(self, turn: Turn) -> list[tuple[str, bytes]]:
+    def _interrupt_locked(self, turn: Turn) -> None:
         if turn.request is not None:
             turn.request.cancelled = True
-        if turn.closed:
-            return []
         turn.closed = True
-        generated = turn.generated or ""
-        content = generated if generated.strip() else (turn.displayed or PROCESSING_TEXT)
-        images = list(self._send_stream(turn, content, finish=True))
-        if generated.strip():
-            self._persist_assistant(turn, turn.generated)
         self._turns.pop(turn.session_key, None)
         logger.info(REPLY_FINISHED_LOG_TEMPLATE, self.channel.id, "interrupted")
-        return images
 
-    def _apply_deadline(self, turn: Turn, now: float) -> list[tuple[Turn, list[tuple[str, bytes]]]]:
+    def _apply_deadline(self, turn: Turn, now: float) -> None:
         if turn.closed:
-            return []
+            return
         if now - turn.started_at < STREAM_DEADLINE_SECONDS - STREAM_FINISH_LEAD_SECONDS:
-            return []
+            return
         if turn.request is not None:
             turn.request.cancelled = True
         turn.closed = True
-        generated = (turn.generated or "").strip()
-        content = turn.generated if generated else TIMEOUT_TEXT
-        images = self._send_stream(turn, content, finish=True)
-        self._persist_assistant(turn, content)
+        self._send_final(turn, TIMEOUT_TEXT)
+        self._persist_assistant(turn, TIMEOUT_TEXT)
         self._turns.pop(turn.session_key, None)
         logger.info(REPLY_FINISHED_LOG_TEMPLATE, self.channel.id, "timeout")
-        if not images:
-            return []
-        return [(turn, images)]
-
-    def _maybe_refresh(self, turn: Turn, now: float) -> None:
-        if turn.closed:
-            return
-        generated = turn.generated or ""
-        if not generated.strip():
-            return
-        if generated == turn.displayed:
-            return
-        if now - turn.last_sent_at < STREAM_REFRESH_SECONDS:
-            return
-        self._send_stream(turn, generated, finish=False)
-        turn.displayed = generated
-        turn.last_sent_at = now
 
     def _reply_unsupported(self, req_id: str) -> None:
         turn = Turn(
@@ -404,9 +332,8 @@ class WecomAibotConnection:
             external_user_id="",
             user_message="",
             started_at=self.clock.now(),
-            last_sent_at=self.clock.now(),
         )
-        self._send_stream(turn, UNSUPPORTED_TEXT, finish=True)
+        self._send_final(turn, UNSUPPORTED_TEXT)
 
     def _deliver_files(self, turn: Turn, files: list[tuple[str, bytes]]) -> None:
         exchange = getattr(self.transport, "exchange", None)
@@ -452,11 +379,11 @@ class WecomAibotConnection:
         except Exception as exc:
             logger.warning(FILE_NOTICE_FAILED_LOG_TEMPLATE, self.channel.id, type(exc).__name__)
 
-    def _send_stream(self, turn: Turn, content: str, *, finish: bool) -> list[tuple[str, bytes]]:
-        visible, images = _long_connection_stream_outbound(content, finish=finish)
+    def _send_final(self, turn: Turn, content: str) -> list[tuple[str, bytes]]:
+        visible, images = wecom_long_connection_outbound(content)
         text = EnterpriseWechatAibotChatFlowUtils.truncate_markdown(visible or "")
-        stream: dict[str, Any] = {"id": turn.stream_id, "finish": finish, "content": text}
-        if finish and images:
+        stream: dict[str, Any] = {"id": turn.stream_id, "finish": True, "content": text}
+        if images:
             logger.info(IMAGE_REPLY_LOG_TEMPLATE, self.channel.id, len(images))
         self.transport.send_json(
             {
@@ -465,7 +392,7 @@ class WecomAibotConnection:
                 "body": {"msgtype": "stream", "stream": stream},
             }
         )
-        return images if finish else []
+        return images
 
     def _deliver_images(self, turn: Turn, images: list[tuple[str, bytes]]) -> None:
         exchange = getattr(self.transport, "exchange", None)

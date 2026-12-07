@@ -100,41 +100,29 @@ def test_monitor_clear_cmdb_id(monitor):
     )
 
 
-def test_monitor_query_active_alerts_from_alert_center(monitor, monkeypatch):
-    monkeypatch.setenv("ALERTS_INTERNAL_EVENT_AUTH_LITE_ALERTS_KEY", "k")
+def test_monitor_query_active_alerts_from_alert_center(monitor):
     monitor.ingest_client = monitor.client
-    monitor.query_active_alerts_from_alert_center(alert_ids=[1, 2], noise="ignored")
+    # 告警中心预览按位置参数调用，须与 Log 门面一致。
+    monitor.query_active_alerts_from_alert_center([1, 2])
     method, args, kwargs = _last(monitor.client)
     assert method == "monitor_query_active_alerts_from_alert_center"
     assert args == ()
     params = kwargs["params"]
-    assert params["alert_ids"] == [1, 2]
-    assert "noise" not in params
-    assert set(params) == {"alert_ids", "internal_auth"}
-    assert params["internal_auth"]["caller"] == "lite-alerts"
-    assert params["internal_auth"]["signature"]
+    assert params == {"alert_ids": [1, 2]}
 
 
-def test_monitor_close_alerts_from_alert_center(monitor, monkeypatch):
-    monkeypatch.setenv("ALERTS_INTERNAL_EVENT_AUTH_LITE_ALERTS_KEY", "k")
+def test_monitor_close_alerts_from_alert_center(monitor):
     monitor.ingest_client = monitor.client
     monitor.close_alerts_from_alert_center(
-        alert_ids=[9],
-        operator="lite-alerts",
+        [9],
+        operator="op1",
         reason="source_closed",
-        noise="ignored",
     )
     method, args, kwargs = _last(monitor.client)
     assert method == "monitor_close_alerts_from_alert_center"
     assert args == ()
     params = kwargs["params"]
-    assert params["alert_ids"] == [9]
-    assert params["operator"] == "lite-alerts"
-    assert params["reason"] == "source_closed"
-    assert "noise" not in params
-    assert set(params) == {"alert_ids", "operator", "reason", "internal_auth"}
-    assert params["internal_auth"]["caller"] == "lite-alerts"
-    assert params["internal_auth"]["signature"]
+    assert params == {"alert_ids": [9], "operator": "op1", "reason": "source_closed"}
 
 
 def test_monitor_local_client_appclient_path(monkeypatch):

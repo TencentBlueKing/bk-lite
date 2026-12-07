@@ -154,7 +154,7 @@ export default function ContextUsageRing({ usage }: { usage: LlmContextUsage | n
         aria-label={`${percent}% ${t('chat.contextUsage.title')}`}
       >
         <UsageRingGlyph percent={percent} />
-        <span>{percent}%</span>
+        <span>{t('chat.contextUsage.title')}</span>
       </button>
     </Popover>
   );

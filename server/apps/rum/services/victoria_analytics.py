@@ -281,6 +281,7 @@ class VictoriaAnalytics:
                         "duration": event.get("networkDuration") or "",
                         "initiator": event.get("networkInitiator") or "",
                         "route": event.get("route") or "",
+                        "traceId": (event.get("traceId") or "") if event.get("networkTracePropagated") else "",
                         "timestamp": ts,
                     }
                 )

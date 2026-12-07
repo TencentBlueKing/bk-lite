@@ -55,7 +55,9 @@ import {
   canOpenMonitorLink,
   canSyncMonitor,
   buildCmdbToMonitorFollowUp,
+  cmdbToMonitorFollowUpTitleKey,
   resolveImportFollowUpOffer,
+  type LinkFollowUpSource,
   isSystemLinkAttr,
   resolveListDisplayFieldKeys,
   buildExternalIdLines,
@@ -848,7 +850,11 @@ const AssetDataContent = () => {
     handleDeleteWithConfirm(() => batchDeleteInstances(selectedRowKeys.map((k) => String(k))));
   };
 
-  const confirmMonitorFollowUp = (rawIds: unknown[], createdCount?: number) => {
+  const confirmMonitorFollowUp = (
+    rawIds: unknown[],
+    createdCount?: number,
+    source: LinkFollowUpSource = 'selection',
+  ) => {
     const offer = buildCmdbToMonitorFollowUp(
       clientData,
       clientLoading,
@@ -859,12 +865,10 @@ const AssetDataContent = () => {
     );
     if (!offer) return false;
     confirm({
-      title: offer.overflow
-        ? t('Model.systemLinkageFollowUpOverflow', '', {
-          count: offer.ids.length,
-          total: offer.ids.length + offer.overflow,
-        })
-        : t('Model.systemLinkageBatchConfirm', '', { count: offer.ids.length }),
+      title: t(cmdbToMonitorFollowUpTitleKey(source, Boolean(offer.overflow)), '', {
+        count: offer.ids.length,
+        total: offer.ids.length + offer.overflow,
+      }),
       okText: t('common.confirm'),
       cancelText: t('common.cancel'),
       centered: true,
@@ -935,7 +939,7 @@ const AssetDataContent = () => {
       showInstanceModal({ inst_uuid: id });
       return;
     }
-    if (id) confirmMonitorFollowUp([id]);
+    if (id) confirmMonitorFollowUp([id], undefined, 'created');
   };
 
   const showAttrModal = (type: 'add' | 'edit' | 'batchEdit', row = {}) => {
@@ -1453,7 +1457,7 @@ const AssetDataContent = () => {
       clientLoading,
       monitorSyncable,
     });
-    if (offer) confirmMonitorFollowUp(offer.ids, offer.ids.length + offer.overflow);
+    if (offer) confirmMonitorFollowUp(offer.ids, offer.ids.length + offer.overflow, 'created');
   }, transferPageActive);
   const pendingTransfers = transfers.tasks.filter(task => ['queued', 'running'].includes(task.status)).length;
   const onTransferSubmitted = (task: TransferTask) => {

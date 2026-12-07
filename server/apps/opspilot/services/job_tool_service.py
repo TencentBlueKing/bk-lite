@@ -26,6 +26,8 @@ from django.db import close_old_connections
 from django.utils import timezone
 
 from apps.core.logger import opspilot_logger as logger
+from apps.opspilot.metis.llm.chain.entity import JOB_SUBMITTED_EVENT
+from apps.opspilot.metis.llm.chain.nested_stream import publish_owned_custom_event_from_worker
 from apps.opspilot.metis.llm.common.job_target_choice import OTHER_JOB_TARGET, target_label
 from apps.opspilot.metis.llm.tools.rpc_identity import configurable_from_config, resolve_rpc_user_info
 from apps.opspilot.metis.llm.tools.search_terms import user_message_from_config
@@ -33,6 +35,7 @@ from apps.opspilot.models import ChatAttachment, SkillConversation, SkillConvers
 from apps.opspilot.services.chat_attachment_service import DISTRIBUTE_STAGE_REASON_PREFIX
 from apps.opspilot.services.job_probe_redirection import probe_file_redirect_issue
 from apps.opspilot.services.job_read_only_validation import validate_read_only_probe
+from apps.opspilot.services.job_service_lifecycle import requested_service_restart
 from apps.opspilot.services.job_task_title import resolve_job_title
 from apps.opspilot.utils.pending_question import deserialize_evidence
 from apps.rpc.job_mgmt import JobMgmt
@@ -734,16 +737,26 @@ def _submit_script(user_info, session_key, body, user_text, confirmed_rerun, *, 
             job_name = anchor.record.get("job_name") or legacy_name
         return _finish_script(user_info, session_key, anchor, timeout=body.get("timeout"), job_name=job_name)
     result = _call(ACTION_EXECUTE, user_info, body)
+    submitted = result.get("result") is True
     if body.get("approved_submit_key") and result.get("error") == "approved_submission_unknown":
         recovered = _call(ACTION_EXECUTE, user_info, {**body, "recover_only": True})
         if recovered.get("result"):
             result = recovered
     if not result.get("result"):
         return result
-    return _finish_submitted_script(user_info, session_key, result["data"], fingerprint, timeout=body.get("timeout"), job_name=job_name)
+    return _finish_submitted_script(
+        user_info, session_key, result["data"], fingerprint, timeout=body.get("timeout"), job_name=job_name, submitted=submitted
+    )
 
 
-def _finish_submitted_script(user_info, session_key, data, fingerprint, *, timeout, job_name=""):
+def _publish_job_submitted(task_id):
+    if type(task_id) is int and 0 < task_id < 2**53:
+        publish_owned_custom_event_from_worker(JOB_SUBMITTED_EVENT, {"task_id": task_id})
+
+
+def _finish_submitted_script(user_info, session_key, data, fingerprint, *, timeout, job_name="", submitted=False):
+    from apps.opspilot.metis.llm.chain.job_report_delivery import remember_job_report_submission
+
     task_id = data["task_id"]
     job_name = data.get("job_name") or job_name
     anchor = _find_note(user_info, session_key, task_id=task_id, kind=KIND_SCRIPT)
@@ -757,6 +770,9 @@ def _finish_submitted_script(user_info, session_key, data, fingerprint, *, timeo
             status=STATUS_PENDING,
             job_name=job_name,
         )
+    if submitted and not data.get("idempotent_replay"):
+        _publish_job_submitted(task_id)
+    remember_job_report_submission(task_id)
     return _finish_script(user_info, session_key, anchor, timeout=timeout, job_name=job_name)
 
 
@@ -912,13 +928,25 @@ def _target_options(hits):
 def search_job_targets(config, keyword: str):
     user_info, session_key, configurable = session_context(config)
     stated = _lookup_source(configurable)
-    if stated is None:
+    exact = configurable.get("_opspilot_exact_target_search") is True
+    query = {"keyword": keyword}
+    if exact:
+        node_type = configurable.get("_opspilot_target_node_type")
+        text = _target_task_text(config, session_key, configurable)
+        sources = [stated] if stated else _job_inventory_sources(text, "manual")
+        if node_type:
+            sources = [source for source in sources if source == "node_mgmt"]
+            query["node_type"] = node_type
+        if not sources:
+            return {"result": False, "message": "本次作业指定的来源中没有适用的主机类型，请核对目标范围。"}
+        stated = sources[0] if len(sources) == 1 else ""
+        query["exact_keyword"] = True
+    elif stated is None:
         texts = user_statement_texts(config, session_key)
         chosen = _chosen_target(texts)
         if chosen:
             return chosen
         stated = _stated_target_source(texts)
-    query = {"keyword": keyword}
     if stated:
         query["source"] = stated
     result = _call(ACTION_SEARCH_TARGETS, user_info, query)
@@ -931,6 +959,8 @@ def search_job_targets(config, keyword: str):
                 "result": False,
                 "message": f"在{_SOURCE_LABEL[stated]}中未查到匹配「{keyword}」的主机。请核对目标或查看该来源的主机清单。",
             }
+        if exact:
+            return {"result": False, "message": f"未在授权目标中查到匹配「{keyword}」的主机，请核对名称或 IP。"}
         return {
             "ask": True,
             "question": f"按名称或 IP 未查到匹配「{keyword}」的主机。要查看哪个来源的主机清单？",
@@ -956,30 +986,42 @@ _TARGET_OS_PREFIX = re.compile(
 _INVENTORY_NAMES = {"作业管理": "manual", "节点管理": "node_mgmt", "manual": "manual", "job_mgmt": "manual", "node_mgmt": "node_mgmt"}
 _INVENTORY_NAME = r"作业管理|节点管理|(?<![a-z0-9_./-])(?:manual|job_mgmt|node_mgmt)(?![a-z0-9_./-])"
 _INVENTORY_GROUP = re.compile(rf"(?:{_INVENTORY_NAME})(?:\s*(?:和|与|及|、|或|/)\s*(?:{_INVENTORY_NAME}))*", re.I | re.ASCII)
-_INVENTORY_TARGET = re.compile(r"^[\s中的里上下内]*(?:(?:linux|windows)\s*)?(?:容器)?(?:目标|来源|主机|服务器|节点|机器|清单|IP|\d+\.)", re.I | re.ASCII)
+_INVENTORY_TARGET = re.compile(
+    r"^[\s中的里上下内]*(?:(?:只有|仅有|有)?(?:一|两|[0-9]+)\s*(?:个|台)\s*)?" r"(?:(?:linux|windows)\s*)?(?:容器)?(?:目标|来源|主机|服务器|节点|机器|清单|IP|\d+\.)",
+    re.I | re.ASCII,
+)
+
+
+def _target_task_text(config, session_key, configurable):
+    requests = [request for request in (configurable.get("user_requests") or ()) if isinstance(request, str) and request.strip()]
+    return "\n".join(requests) if requests else current_user_text(config, session_key).strip()
 
 
 def _job_inventory_sources(text, first_source):
     # 来源约束只来自当前用户对目标的描述。模块名称也可能修饰脚本等其他资源。
     included, excluded = set(), set()
-    for match in _INVENTORY_GROUP.finditer(text):
-        names = re.findall(_INVENTORY_NAME, match.group().lower(), flags=re.ASCII)
-        before, after = text[: match.start()].rstrip(), text[match.end() :].lstrip()
-        source_value = not after.rstrip("。！？.!? ") or before.endswith(("来源为", "来源是", "来源：", "来源="))
-        if not (source_value or _INVENTORY_TARGET.match(after)):
-            continue
-        negative = before.endswith(("排除", "不要", "不用", "不含", "不选", "不在", "不从", "除"))
-        (excluded if negative else included).update(_INVENTORY_NAMES[name] for name in names)
+    for line in text.splitlines():
+        for match in _INVENTORY_GROUP.finditer(line):
+            names = re.findall(_INVENTORY_NAME, match.group().lower(), flags=re.ASCII)
+            before, after = line[: match.start()].rstrip(), line[match.end() :].lstrip()
+            source_value = not after.rstrip("。！？.!? ") or before.endswith(("来源为", "来源是", "来源：", "来源="))
+            if not (source_value or _INVENTORY_TARGET.match(after)):
+                continue
+            negative = before.endswith(("排除", "不要", "不用", "不含", "不选", "不在", "不从", "除"))
+            (excluded if negative else included).update(_INVENTORY_NAMES[name] for name in names)
     ordered = dict.fromkeys((first_source, *_SOURCE_LABEL))
     return [source for source in ordered if (not included or source in included) and source not in excluded]
 
 
-def _list_selection_targets(user_info, sources, os_type):
+def _list_selection_targets(user_info, sources, os_type, node_type=""):
     if not sources:
         return {"result": False, "message": "当前条件排除了所有目标来源，请指定本次作业要查询的来源。"}
     items, pages = [], {}
     for source in sources:
-        result = _call(ACTION_LIST_TARGETS, user_info, {"source": source, "cursor": "", "os_type": os_type})
+        query = {"source": source, "cursor": "", "os_type": os_type}
+        if node_type:
+            query["node_type"] = node_type
+        result = _call(ACTION_LIST_TARGETS, user_info, query)
         if not result.get("result"):
             reason = result.get("message") or "暂时无法读取清单"
             return {**result, "failed_source": source, "message": f"{_SOURCE_LABEL[source]}查询失败：{reason}"}
@@ -1003,19 +1045,28 @@ def list_job_targets(config, source: str, cursor: str = "", os_type: str = ""):
     if scope and cursor and mapped != scope:
         raise JobToolError("分页游标须来自当前目标来源。")
     # 只继承本轮开头明确指定的目标系统。脚本、文件名及历史对话里的系统词不能限定本次清单。
-    text = current_user_text(config, session_key).strip()
-    mentioned = set(_OS_NAME.findall(text.lower()))
-    if len(mentioned) == 1 and _TARGET_OS_PREFIX.match(text):
+    node_type = configurable.get("_opspilot_target_node_type") or ""
+    text = _target_task_text(config, session_key, configurable) if node_type else current_user_text(config, session_key).strip()
+    initial_statement = text.split("\n", 1)[0] if node_type else text
+    mentioned = set(_OS_NAME.findall(initial_statement.lower()))
+    if len(mentioned) == 1 and _TARGET_OS_PREFIX.match(initial_statement):
         os_type = mentioned.pop()
     selection_step = configurable.get("_job_target_selection_step") and mapped in _SOURCE_LABEL
     if selection_step:
         sources = [scope] if scope else _job_inventory_sources(text, mapped)
+        if node_type:
+            sources = [allowed for allowed in sources if allowed == "node_mgmt"]
+            if not sources:
+                return {"result": False, "message": "本次作业指定的来源中没有适用的主机类型，请核对目标范围。"}
         if cursor and mapped not in sources:
             raise JobToolError("分页游标须来自当前目标来源。")
     if selection_step and not cursor:
-        result = _list_selection_targets(user_info, sources, os_type)
+        result = _list_selection_targets(user_info, sources, os_type, node_type)
     else:
-        result = _call(ACTION_LIST_TARGETS, user_info, {"source": scope or mapped, "cursor": cursor or "", "os_type": os_type})
+        query = {"source": scope or mapped, "cursor": cursor or "", "os_type": os_type}
+        if node_type:
+            query["node_type"] = node_type
+        result = _call(ACTION_LIST_TARGETS, user_info, query)
     if scope and result.get("result"):
         data = result["data"]
         if data.get("items"):
@@ -1454,6 +1505,18 @@ def _submit_confirmed_custom_script(
     return result
 
 
+def _custom_script_input_issue(script_type, operation, verification, diagnostics, transition_probe, prepare_followup):
+    if script_type not in {"shell", "python", "powershell", "bat"} or not operation:
+        return {"result": False, "message": "请提供有效的脚本类型和非空脚本内容。"}
+    if transition_probe and (not verification or prepare_followup):
+        return {"result": False, "message": "前后标识比对需要独立的状态核验段，并且只能用于操作脚本。"}
+    if (verification or diagnostics) and script_type != "shell":
+        return {"result": False, "message": "只有生成的 Shell 作业支持分段核验和诊断，其他脚本类型请提供完整脚本。"}
+    if prepare_followup and (verification or diagnostics):
+        return {"result": False, "error": "preflight_validation_failed", "message": "只读预检只填写主脚本，核验和诊断应在正式作业中提供。"}
+    return None
+
+
 def run_custom_script(
     config,
     *,
@@ -1470,6 +1533,7 @@ def run_custom_script(
     diagnostic_script="",
     prepare_followup=False,
     execution_method_quote="",
+    requires_execution_evidence=False,
     include_process_tree=None,
 ):
     user_info, session_key, configurable = session_context(config)
@@ -1477,15 +1541,11 @@ def run_custom_script(
     target_ids = _recovery_target_ids(configurable, source, target_ids)
     user_text = current_user_text(config, session_key).strip()
     operation = str(script_content or "").strip()
-    if script_type not in {"shell", "python", "powershell", "bat"} or not operation:
-        return {"result": False, "message": "请提供有效的脚本类型和非空脚本内容。"}
     verification = verification_script.strip()
     diagnostics = diagnostic_script.strip()
     transition_probe = transition_probe.strip()
-    if transition_probe and (not verification or prepare_followup):
-        return {"result": False, "message": "前后标识比对需要独立的状态核验段，并且只能用于操作脚本。"}
-    if (verification or diagnostics) and script_type != "shell":
-        return {"result": False, "message": "只有生成的 Shell 作业支持分段核验和诊断，其他脚本类型请提供完整脚本。"}
+    if issue := _custom_script_input_issue(script_type, operation, verification, diagnostics, transition_probe, prepare_followup):
+        return issue
     content = _custom_script_content(operation, verification, diagnostics, transition_probe, script_type, prepare_followup, include_process_tree)
     key_material = json.dumps([user_info, session_key], ensure_ascii=False, sort_keys=True)
     key = "opspilot:job-custom-confirm:" + hashlib.sha256(key_material.encode()).hexdigest()
@@ -1564,22 +1624,37 @@ def run_custom_script(
         decision = reply.get("decision") if reply else "unclear"
         if same_proposal and decision == "cancel":
             cache.delete(key)
-            return {"result": True, "status": "cancelled", "message": "已取消本次脚本执行。"}
+            message = "已取消本次只读复核。原作业的核验结论仍以原回执为准。" if post_change_of is not None else "已取消本次脚本执行。"
+            return {"result": True, "status": "cancelled", "message": message}
         if prepare_followup and (issue := _custom_preflight_issue(script_type, content)):
             return issue
-        if (verification or diagnostics) and not same_proposal:
+        requires_evidence = requires_execution_evidence or transition_probe or requested_service_restart(task_requests[:1])
+        if requires_evidence and not (prepare_followup or same_proposal):
             preparation_verified = origin and (origin.status == STATUS_SUCCESS or origin.verified_preparation)
-            if prepare_followup or not (preparation_verified or _user_supplied_method(user_text, operation, execution_method_quote)):
+            if not (preparation_verified or _user_supplied_method(user_text, operation, execution_method_quote)):
                 return {
                     "result": False,
                     "error": "preflight_required",
                     "message": (
-                        "本次操作尚无该目标执行方式的依据。请立即对同一目标调用 job_mgmt_run_custom，"
-                        "使用单段只读脚本识别实际运行环境和可用执行方式。设置 prepare_followup=true，"
-                        "留空 verification_script 和 diagnostic_script。探测成功后根据真实输出生成操作确认卡。"
+                        "本次操作依赖尚未核实的执行前提。请对同一目标使用精简的只读脚本，只核实会影响下一步操作的事实。"
+                        "设置 prepare_followup=true，留空 verification_script 和 diagnostic_script，再根据实际回执起草正式作业。"
                     ),
                     "next_arguments": {"target_source": target_source, "target_ids": target_ids, "prepare_followup": True},
                 }
+        if (verification or diagnostics) and not origin:
+            from apps.opspilot.services.job_followup_validation import check_shell_syntax
+
+            syntax_issue = check_shell_syntax(
+                {
+                    "script_type": script_type,
+                    "script_content": operation,
+                    "verification_script": verification,
+                    "diagnostic_script": diagnostics,
+                    "transition_probe": transition_probe,
+                }
+            )
+            if syntax_issue:
+                return {"result": False, "error": "script_validation_failed", "message": syntax_issue.reason}
         target_description = _script_target_description(binding, configurable.get("_selected_job_target"))
         target_description = target_description or f"作业目标：{body['target_source']} 目标 {target_ids}\n"
         shown_name = re.sub(r"([\\`*_{}\[\]<>()])", r"\\\1", job_name)
@@ -1944,10 +2019,18 @@ def distribute_staged_files(
         fingerprint=fingerprint,
         status=STATUS_PENDING,
     )
+    _publish_job_submitted(anchor.task_id)
     result, elapsed = _poll(user_info, anchor.task_id)
     if not result.get("result"):
         return _file_result_when_query_fails(anchor, elapsed)
-    return _file_tool_result(anchor, result["data"], elapsed)
+    data = result["data"]
+    output = _file_tool_result(anchor, data, elapsed)
+    if data.get("status") in TERMINAL_STATUSES:
+        publish_owned_custom_event_from_worker(
+            JOB_OUTPUT_NAME,
+            {"task_id": anchor.task_id, "status": output, "kind": KIND_FILE, "result_url": _job_result_url(anchor.task_id)},
+        )
+    return output
 
 
 def list_job_executions(config, **filters):

@@ -1,8 +1,9 @@
 import { findRegenerationMessage } from '@bk-lite/chat-content/regeneration';
+import { deriveChatTurnStatus } from '@bk-lite/chat-content/core';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Image, Input, message as antMessage, Modal, Popconfirm, Tooltip, Upload} from 'antd';
-import {DeleteOutlined, DownloadOutlined, FullscreenExitOutlined, FullscreenOutlined, LoadingOutlined, PaperClipOutlined, RightOutlined, SendOutlined} from '@ant-design/icons';
-import { ChatContentProvider, JobExecutionDetails, renderChatMarkdown, sanitizeChatHtml as sanitizeHtml } from '@bk-lite/chat-content/ui';
+import {DeleteOutlined, DownloadOutlined, FullscreenExitOutlined, FullscreenOutlined, LoadingOutlined, PaperClipOutlined, SendOutlined} from '@ant-design/icons';
+import { ChatContentProvider, ChatTurnStatus, ExecutionPlanPanel, normalizeThinkingText, renderChatMarkdown, sanitizeChatHtml as sanitizeHtml } from '@bk-lite/chat-content/ui';
 import '@bk-lite/chat-content/style.css';
 import useApiClient from '@/utils/request';
 import { useWikiApi } from '@/app/opspilot/api/wiki';
@@ -12,8 +13,8 @@ import MessageActions from '../custom-chat/actions';
 import PermissionWrapper from '@/components/permission';
 import BrowserStepProgress from './BrowserStepProgress';
 import AgentStepProgress from './AgentStepProgress';
-import PlannedExecutionSteps from './PlannedExecutionSteps';
-import PlannedExecutionStatus, { isActivePlannedExecutionStatus } from './PlannedExecutionStatus';
+import ToolCallGroup from './ToolCallGroup';
+import { isActivePlannedExecutionStatus } from './PlannedExecutionStatus';
 import WikiCitations from './WikiCitations';
 import ApprovalCard from './ApprovalCard';
 import WikiMaterialWriteCard from './WikiMaterialWriteCard';
@@ -61,72 +62,10 @@ import {
 import DistributeFileButton from './DistributeFileButton';
 import StagedDistributeFiles from './StagedDistributeFiles';
 
-const normalizeThinkingText = (value?: string) => {
-  if (!value) return '';
-
-  return value
-    .replace(/<\/?think>/gi, '')
-    .replace(/^\s+/, '')
-    .replace(/\s+$/, '');
-};
-
-const ThinkingPanel: React.FC<{ thinking?: string; isThinking?: boolean }> = ({ thinking, isThinking }) => {
-  const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(Boolean(isThinking));
-  const previousThinkingRef = useRef(Boolean(isThinking));
-
-  useEffect(() => {
-    if (isThinking) {
-      setExpanded(true);
-    } else if (previousThinkingRef.current) {
-      setExpanded(false);
-    }
-
-    previousThinkingRef.current = Boolean(isThinking);
-  }, [isThinking]);
-
-  const normalizedThinking = normalizeThinkingText(thinking);
-
-  if (!normalizedThinking && !isThinking) {
-    return null;
-  }
-
-  const statusText = isThinking
-    ? t('chat.thinking', '思考中...')
-    : t('chat.thinkingDone', '已完成思考');
-
-  return (
-    <div className="my-1.5">
-      <button
-        type="button"
-        className="inline-flex items-center gap-1.5 py-0.5 px-1 -ml-1 text-xs text-[var(--color-text-3)] hover:text-[var(--color-text-2)] hover:bg-[var(--color-fill-1)] rounded transition-colors cursor-pointer select-none group border-0 bg-transparent"
-        onClick={() => setExpanded(prev => !prev)}
-      >
-        <RightOutlined className={`text-[9px] text-[var(--color-text-4)] group-hover:text-[var(--color-text-3)] transition-transform duration-200 ${expanded ? 'rotate-90' : 'rotate-0'}`} />
-        <span className="flex items-center gap-1.5 font-normal">
-          <span className={`inline-block h-1.5 w-1.5 rounded-full ${isThinking ? 'bg-[var(--color-primary)] animate-neutral-pulse' : 'bg-emerald-500'}`} />
-          <span>{statusText}</span>
-        </span>
-        {isThinking && (
-          <span className="flex items-center gap-0.5 ml-0.5">
-            <span className="h-1 w-1 rounded-full bg-[var(--color-primary)] animate-bounce" />
-            <span className="h-1 w-1 rounded-full bg-[var(--color-primary)] animate-bounce [animation-delay:0.2s]" />
-            <span className="h-1 w-1 rounded-full bg-[var(--color-primary)] animate-bounce [animation-delay:0.4s]" />
-          </span>
-        )}
-      </button>
-      {expanded && (
-        <div className="my-1.5 ml-1 pl-3 border-l-2 border-[var(--color-fill-3)] text-xs text-[var(--color-text-3)] leading-relaxed whitespace-pre-wrap">
-          {normalizedThinking ? (
-            <div>{normalizedThinking}</div>
-          ) : (
-            <div className="text-[var(--color-text-4)]">{t('chat.organizing', '正在整理思路...')}</div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-};
+const messageActionsClass = `max-h-0 overflow-hidden pointer-events-none opacity-0 transition-opacity motion-reduce:transition-none
+  group-hover:mt-1 group-hover:max-h-none group-hover:overflow-visible group-hover:pointer-events-auto group-hover:opacity-100
+  group-focus-within:mt-1 group-focus-within:max-h-none group-focus-within:overflow-visible group-focus-within:pointer-events-auto group-focus-within:opacity-100
+  [@media(hover:none)]:mt-1 [@media(hover:none)]:max-h-none [@media(hover:none)]:overflow-visible [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100`;
 
 const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   handleSendMessage,
@@ -145,7 +84,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   distributeSessionId,
   onDistributeReady,
 }) => {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const { post } = useApiClient();
   const { fetchPage, fetchMaterialInfo } = useWikiApi();
   const imeEnterGuard = useImeEnterGuard();
@@ -191,6 +130,8 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   const chatContentRef = useRef<HTMLDivElement>(null);
   const scrollAnimationFrameRef = useRef<number | null>(null);
   const followOutputRef = useRef(true);
+  const submittingJobRef = useRef(false);
+  const [planReveal, setPlanReveal] = useState<{ messageId: string; request: number }>();
 
   // 仅在父级提供历史消息时同步；空数组不得把正在流式的会话清空
   useEffect(() => {
@@ -291,7 +232,9 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
         (target.repairCommands && target.repairCommands.length > 0) ||
         (target.plannedExecutionSteps && target.plannedExecutionSteps.length > 0) ||
         target.jobOutputs?.length ||
+        target.jobSubmitted ||
         target.jobFollowupFailures?.length ||
+        target.jobTaskOutcome ||
         (target.browserStepsHistory && target.browserStepsHistory.steps.length > 0)
       );
       if (hasVisibleContent) {
@@ -326,6 +269,53 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
 
   const lastMessage = messages[messages.length - 1];
   const pendingChoice = lastMessage?.role === 'bot' ? pendingUserChoice(lastMessage.userChoiceRequests) : undefined;
+  const statusMessage = lastMessage?.role === 'bot' && (!loading || lastMessage.id === currentBotMessageRef.current?.id) ? lastMessage : undefined;
+  const activeChoice = statusMessage ? pendingChoice : undefined;
+  const activeApproval = statusMessage?.approvalRequests?.find(request => request.status === 'pending');
+  const statusTools = statusMessage?.toolCalls || [];
+  const currentTool = [...statusTools].reverse().find(tool => tool.status === 'calling')?.name;
+  const turnStatus = deriveChatTurnStatus({
+    active: loading,
+    waitingForConfirmation: Boolean(activeChoice || activeApproval),
+    waitingForTarget: activeChoice?.purpose === 'job_target',
+    submittedConfirmation: loading && submittingJobRef.current,
+    startedAt: currentBotMessageRef.current?.createAt ? Date.parse(currentBotMessageRef.current.createAt) : undefined,
+    plannedExecutionStatus: statusMessage?.plannedExecutionStatus ?? undefined,
+    plannedExecutionActivity: statusMessage?.plannedExecutionActivity,
+    currentTool,
+    isThinking: statusMessage?.isThinking,
+    isAnalyzingResult: Boolean(statusTools.length && !currentTool && !statusMessage?.content?.trim()),
+    jobSubmitted: statusMessage?.jobSubmitted,
+    jobOutputs: statusMessage?.jobOutputs,
+    jobOutcome: statusMessage?.jobTaskOutcome,
+    hasUnconfirmedOutcome: statusMessage?.plannedExecutionSteps?.some(step => step.status === 'unconfirmed'),
+  });
+  const hasTurnProcess = Boolean(statusMessage && (
+    statusTools.length || statusMessage.plannedExecutionSteps?.length || statusMessage.plannedExecutionActivity ||
+    statusMessage.plannedExecutionStatus || statusMessage.jobOutputs?.length || statusMessage.jobSubmitted ||
+    statusMessage.thinking || statusMessage.isThinking || statusMessage.jobTaskOutcome
+  ));
+  const findTurnElement = (messageId: string) =>
+    Array.from(chatContentRef.current?.querySelectorAll<HTMLElement>('[data-chat-turn-message]') || [])
+      .find(element => element.dataset.chatTurnMessage === messageId);
+
+  const viewTurnProcess = () => {
+    if (!statusMessage) return;
+    const toggle = findTurnElement(statusMessage.id)?.querySelector<HTMLElement>('[data-execution-plan-toggle]');
+    followOutputRef.current = false;
+    setPlanReveal(previous => ({ messageId: statusMessage.id, request: (previous?.request || 0) + 1 }));
+    toggle?.focus({ preventScroll: true });
+    toggle?.scrollIntoView?.({ block: 'nearest' });
+  };
+  const viewTurnConfirmation = () => {
+    if (!statusMessage) return;
+    const requestId = activeChoice?.choice_id ?? activeApproval?.tool_call_id;
+    if (!requestId) return;
+    const card = Array.from(findTurnElement(statusMessage.id)?.querySelectorAll<HTMLElement>('[data-chat-confirmation-id]') || [])
+      .find(element => element.dataset.chatConfirmationId === requestId);
+    card?.focus({ preventScroll: true });
+    card?.scrollIntoView?.({ block: 'nearest' });
+  };
 
   const displayMessages = useMemo(() => applyAnsweredUserChoices(messages), [messages]);
 
@@ -597,6 +587,10 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
       if ((msg.trim() || ready.length > 0) && !loading && token && !hasPendingDraft) {
         followOutputRef.current = true;
         currentBotMessageRef.current = null;
+        submittingJobRef.current = Boolean(
+          pendingChoice?.purpose === 'job_confirmation' && choice?.optionKey &&
+          choice.optionKey === pendingChoice.options[0]?.key
+        );
         const files = ready.map((item) => ({
           id: item.id,
           name: item.name,
@@ -605,9 +599,12 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
           status: item.status,
         }));
         const reply = choice || (pendingChoice ? { replyToChoiceId: pendingChoice.choice_id } : undefined);
-        if (reply) await sendMessage(msg, messages, files, reply);
-        else await sendMessage(msg, messages, files);
-        return true;
+        try {
+          if (reply) return await sendMessage(msg, messages, files, reply);
+          return await sendMessage(msg, messages, files);
+        } finally {
+          submittingJobRef.current = false;
+        }
       }
       return false;
     },
@@ -769,6 +766,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
 
       const userMessage = findRegenerationMessage(messages, id);
       if (!userMessage) return;
+      followOutputRef.current = true;
       // 保留全部对话记录，仅用被点击消息对应的问题重新生成（在末尾追加新答案）
       await sendMessage(userMessage.content, messages, userMessage.attachments);
     },
@@ -791,24 +789,40 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
       const inactive = mode === 'display' || !token || hasPendingDraft
         || msg.id !== lastMessage?.id || request.choice_id !== pendingChoice?.choice_id;
       return (
-        <UserChoiceCard
-          key={request.choice_id}
-          request={request}
-          token={token || ''}
-          onSendMessage={(text, choice) => handleSend(text, undefined, choice)}
-          readOnly={inactive}
-          locked={!inactive && loading}
-        />
+        <div key={request.choice_id} data-chat-confirmation-id={request.choice_id} tabIndex={-1}>
+          <UserChoiceCard
+            request={request}
+            token={token || ''}
+            onSendMessage={(text, choice) => handleSend(text, undefined, choice)}
+            readOnly={inactive}
+            locked={!inactive && loading}
+          />
+        </div>
       );
     };
+    const renderApproval = (request: NonNullable<CustomChatMessage['approvalRequests']>[number]) => (
+      <div key={request.tool_call_id} data-chat-confirmation-id={request.tool_call_id} tabIndex={-1}>
+        <ApprovalCard
+          request={request}
+          token={token || ''}
+          onDecision={handleApprovalDecision}
+          readOnly={mode === 'display'}
+        />
+      </div>
+    );
     const visibleReportFileDownloads = Array.isArray(reportFileDownloads)
       ? reportFileDownloads.filter(isRenderableReportDownload)
       : [];
 
-    // 工具全部完成但模型还没吐字：这轮最容易被误读成「已结束」，显式提示仍在分析
-    const hasTools = Array.isArray(toolCalls) && toolCalls.length > 0;
-    const allToolsFinished = hasTools && toolCalls!.every(tool => tool.status !== 'calling');
-    const isAwaitingAssistant = Boolean(isStreamingTools) && allToolsFinished && !(content || '').trim() && !isThinking;
+    const isCurrentTurn = msg.id === currentBotMessageRef.current?.id;
+    const isStreaming = Boolean(isStreamingTools || (loading && isCurrentTurn));
+    const waitingForConfirmation = mode !== 'display' && msg.id === lastMessage?.id &&
+      Boolean(pendingChoice || approvalRequests?.some(request => request.status === 'pending'));
+    const phase = plannedExecutionStatus?.phase;
+    const planning = isStreaming && (phase === 'planning' || phase === 'replanning') ? phase : undefined;
+    const browserProgress = browserStepsHistory?.steps.length ? browserStepsHistory : undefined;
+    const activity = isStreaming && !waitingForConfirmation ? msg.plannedExecutionActivity : undefined;
+    const hasProgress = Boolean(agentStepProgress?.length || browserProgress);
 
     let replacedContent = parseReferenceLinks(stripPlannedExecutionDumps(content || ''));
     replacedContent = stripChoicePromptFromContent(replacedContent, userChoiceRequests);
@@ -865,15 +879,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
             )}
             {Array.isArray(approvalRequests) && approvalRequests.length > 0 && (
               <div className="mt-2">
-                {approvalRequests.map(req => (
-                  <ApprovalCard
-                    key={req.tool_call_id}
-                    request={req}
-                    token={token || ''}
-                    onDecision={handleApprovalDecision}
-                    readOnly={mode === 'display'}
-                  />
-                ))}
+                {approvalRequests.map(renderApproval)}
               </div>
             )}
             {Array.isArray(wikiMaterialWrites) && wikiMaterialWrites.length > 0 && (
@@ -997,15 +1003,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
       if (Array.isArray(approvalRequests) && approvalRequests.length > 0) {
         elements.push(
           <div key="approvals" className="mt-2">
-            {approvalRequests.map(req => (
-              <ApprovalCard
-                key={req.tool_call_id}
-                request={req}
-                token={token || ''}
-                onDecision={handleApprovalDecision}
-                readOnly={mode === 'display'}
-              />
-            ))}
+            {approvalRequests.map(renderApproval)}
           </div>
         );
       }
@@ -1068,36 +1066,31 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
             ))}
           </div>
         )}
-        <ThinkingPanel thinking={thinking} isThinking={isThinking} />
+        <ExecutionPlanPanel
+          steps={plannedExecutionSteps}
+          tools={toolCalls}
+          renderTools={(calls, streaming) => <ToolCallGroup toolCalls={calls} isStreaming={streaming} />}
+          analysis={thinking}
+          isAnalyzing={Boolean(isStreaming && isThinking)}
+          isStreaming={isStreaming}
+          waitingForConfirmation={waitingForConfirmation}
+          planning={planning}
+          activity={activity}
+          outputs={msg.jobOutputs}
+          failures={msg.jobFollowupFailures}
+          outcome={msg.jobTaskOutcome}
+          jobSubmitted={msg.jobSubmitted}
+          revealRequest={planReveal?.messageId === msg.id ? planReveal.request : undefined}
+        >
+          {hasProgress && (
+            <>
+              {!!agentStepProgress?.length && <AgentStepProgress steps={agentStepProgress} />}
+              {browserProgress && <BrowserStepProgress history={browserProgress} />}
+            </>
+          )}
+        </ExecutionPlanPanel>
         <SkillView items={skillViews} />
-        {Array.isArray(agentStepProgress) && agentStepProgress.length > 0 && (
-          <AgentStepProgress steps={agentStepProgress} />
-        )}
-        {plannedExecutionStatus && isActivePlannedExecutionStatus(plannedExecutionStatus.phase) && (
-          <PlannedExecutionStatus status={plannedExecutionStatus} />
-        )}
-        {Array.isArray(plannedExecutionSteps) && plannedExecutionSteps.length > 0 && (
-          <PlannedExecutionSteps
-            steps={plannedExecutionSteps}
-            toolCalls={Array.isArray(toolCalls) ? toolCalls : []}
-            isStreaming={Boolean(isStreamingTools)}
-          />
-        )}
-        {browserStepsHistory && browserStepsHistory.steps.length > 0 && (
-          <BrowserStepProgress history={browserStepsHistory} />
-        )}
         {renderContentWithInlineComponents()}
-        <JobExecutionDetails outputs={msg.jobOutputs} failures={msg.jobFollowupFailures} />
-        {isAwaitingAssistant && (
-          <div
-            className="my-1.5 flex items-center gap-1.5 py-0.5 text-xs text-[var(--color-text-3)]"
-            role="status"
-            aria-live="polite"
-          >
-            <LoadingOutlined className="text-[var(--color-primary)] text-xs" spin />
-            <span>{t('chat.analyzingResult')}</span>
-          </div>
-        )}
         {!!msg.wikiCitations?.length && <WikiCitations citations={msg.wikiCitations} content={replacedContent} />}
       </>
     );
@@ -1302,7 +1295,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   const guideData = parseGuideItems(guide || '');
 
   return (
-    <ChatContentProvider value={{ translate: t, post, submitApproval: async body => { await post('/opspilot/bot_mgmt/submit_approval/', body); }, loadCitation: async citation => {
+    <ChatContentProvider value={{ locale, translate: t, post, submitApproval: async body => { await post('/opspilot/bot_mgmt/submit_approval/', body); }, loadCitation: async citation => {
       if (citation.kind.includes('material')) { const info = await fetchMaterialInfo(citation.id); return info.parsed_markdown || info.original || info.ai_summary || ''; }
       return (await fetchPage(citation.id)).body || '';
     } }}>
@@ -1375,25 +1368,27 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
               )}
             </div>
           )}
-          <div className="space-y-4">
+          <div className="flex flex-col gap-3">
             {displayMessages.map(msg => {
               const isUser = msg.role === 'user';
               const hasBrowserSteps = msg.browserStepsHistory && msg.browserStepsHistory.steps.length > 0;
               const hasThinking = Boolean(normalizeThinkingText(msg.thinking)) || Boolean(msg.isThinking);
               const hasPlanStatus = isActivePlannedExecutionStatus(msg.plannedExecutionStatus?.phase);
               const hasPlanSteps = Array.isArray(msg.plannedExecutionSteps) && msg.plannedExecutionSteps.length > 0;
-              const hasJobDetails = Boolean(msg.jobOutputs?.length || msg.jobFollowupFailures?.length);
-              const isEmptyMessage = !msg.content && !hasBrowserSteps && !hasThinking && !hasPlanStatus && !hasPlanSteps && !hasJobDetails;
+              const hasJobDetails = Boolean(msg.jobOutputs?.length || msg.jobFollowupFailures?.length || msg.jobTaskOutcome || msg.jobSubmitted);
+              const isEmptyMessage = !msg.content && !hasBrowserSteps && !hasThinking && !hasPlanStatus && !hasPlanSteps &&
+                !hasJobDetails && !msg.toolCalls?.length && !msg.agentStepProgress?.length &&
+                !msg.approvalRequests?.length && !msg.userChoiceRequests?.length;
               const isCurrentBotLoading = loading && currentBotMessageRef.current?.id === msg.id;
 
               if (isUser) {
                 return (
-                  <div key={msg.id} className="group flex flex-col items-end w-full my-1.5">
+                  <div key={msg.id} className="group flex flex-col items-end w-full">
                     <div className={`${styles.userMessageBubble}`}>
                       {renderContent(msg)}
                     </div>
                     {mode === 'chat' && (
-                      <div className="mt-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+                      <div className={messageActionsClass}>
                         <MessageActions
                           message={msg}
                           onCopy={handleCopyMessage}
@@ -1407,19 +1402,12 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
               }
 
               return (
-                <div key={msg.id} className="group flex flex-col items-start w-full my-1.5 text-[13px] leading-relaxed text-[var(--color-text-1)]">
+                <div key={msg.id} data-chat-turn-message={msg.id} className="group flex flex-col items-start w-full text-[13px] leading-relaxed text-[var(--color-text-1)]">
                   <div className="w-full">
-                    {isEmptyMessage && isCurrentBotLoading ? (
-                      <div className="flex items-center gap-2 py-2 text-[var(--color-text-3)] text-xs">
-                        <LoadingOutlined className="text-[var(--color-primary)]" spin />
-                        <span>{t('chat.thinkingAndReplying', '正在思考与生成回复...')}</span>
-                      </div>
-                    ) : (
-                      renderContent(msg)
-                    )}
+                    {(!isEmptyMessage || !isCurrentBotLoading) && renderContent(msg)}
                   </div>
                   {!isCurrentBotLoading && mode === 'chat' && (
-                    <div className="mt-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+                    <div className={messageActionsClass}>
                       <MessageActions
                         message={msg}
                         onCopy={handleCopyMessage}
@@ -1437,6 +1425,11 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
         {mode === 'chat' && (
           <div className="flex-shrink-0 pt-2">
             <SessionFileBar files={collectSessionFiles(messages)} />
+            <ChatTurnStatus
+              state={turnStatus}
+              onViewProcess={hasTurnProcess ? viewTurnProcess : undefined}
+              onViewConfirmation={activeChoice || activeApproval ? viewTurnConfirmation : undefined}
+            />
             {renderSend({
               placeholder: t('chat.inputPlaceholder'),
             })}

@@ -300,7 +300,7 @@
           "warning": "警告 {count}",
           "refresh": "刷新",
           "loading": "正在读取该探针的 stderr",
-          "unsupported": "暂只支持 Telegraf",
+          "unsupported": "暂不支持该探针",
           "offline": "节点离线，读不到本机日志",
           "executorStopped": "执行器未运行",
           "notConfigured": "该探针没有绑定配置",

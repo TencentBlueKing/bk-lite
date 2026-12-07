@@ -1,7 +1,7 @@
 Oracle-Exporter:
-  desc: The Oracle Exporter collector regularly gathers metrics from Oracle, including
-    uptime, operation counts, transaction commits and rollbacks, as well as various
-    wait times.
+  desc: Collects Oracle uptime, SQL activity, transaction commits and rollbacks, wait
+    time, disk group capacity, disk reads and writes, archive space, and data
+    protection delay.
   name: Oracle(Exporter)
 monitor_object:
   Oracle: Oracle
@@ -61,6 +61,15 @@ monitor_object_metric:
     oracledb_wait_time_user_io_gauge:
       name: OracleDb User I/O Wait Time
       desc: The time waiting for the user I/O operation to complete
+    oracledb_wait_time_administrative_gauge:
+      name: Administrative Wait Time
+      desc: Time spent waiting on administrative work
+    oracledb_wait_time_cluster_gauge:
+      name: Cluster Wait Time
+      desc: Time spent waiting on coordination between cluster nodes
+    oracledb_wait_time_scheduler_gauge:
+      name: Scheduler Wait Time
+      desc: Time spent waiting on scheduled jobs
     oracledb_resource_utilization_rate:
       name: OracleDb Resource Utilization Rate
       desc: The utilization rate of a resource in the current Oracle DB instance,
@@ -113,6 +122,57 @@ monitor_object_metric:
     oracledb_rac_node_gauge:
       name: OracleDb RAC Node Count
       desc: The current number of Oracle database cluster nodes
+    oracledb_asm_diskgroup_total_gauge:
+      name: Disk Group Capacity
+      desc: Total capacity of the disk group
+    oracledb_asm_diskgroup_free_gauge:
+      name: Disk Group Free Space
+      desc: Free space remaining in the disk group
+    oracledb_asm_diskgroup_usage_gauge:
+      name: Disk Group Usage
+      desc: Share of disk group capacity currently in use
+    oracledb_asm_disk_stat_reads_counter:
+      name: Disk Read Requests
+      desc: Cumulative number of read requests for the disk
+    oracledb_asm_disk_stat_writes_counter:
+      name: Disk Write Requests
+      desc: Cumulative number of write requests for the disk
+    oracledb_asm_disk_stat_read_time_counter:
+      name: Disk Read Time
+      desc: Cumulative time spent on disk read requests. A value of 100000 equals 1 second.
+    oracledb_asm_disk_stat_write_time_counter:
+      name: Disk Write Time
+      desc: Cumulative time spent on disk write requests. A value of 100000 equals 1 second.
+    oracledb_asm_disk_stat_bytes_read_counter:
+      name: Disk Bytes Read
+      desc: Cumulative amount of data read from the disk
+    oracledb_asm_disk_stat_bytes_written_counter:
+      name: Disk Bytes Written
+      desc: Cumulative amount of data written to the disk
+    oracledb_asm_disk_stat_io_gauge:
+      name: Disk I/O Requests
+      desc: Cumulative number of read and write requests for the disk
+    oracledb_asm_space_consumers_size_mb_gauge:
+      name: Space Used by File Type
+      desc: Space used by each file type, in megabytes
+    oracledb_asm_space_consumers_files_gauge:
+      name: Files by File Type
+      desc: Number of files of each file type
+    oracledb_dataguard_apply_lag_delay_gauge:
+      name: Apply Lag
+      desc: How far data protection apply is behind
+    oracledb_dataguard_transport_lag_delay_gauge:
+      name: Transport Lag
+      desc: How far data protection transport is behind
+    oracledb_archived_log_total_gauge:
+      name: Archive Capacity
+      desc: Total capacity of the disk group that holds archive logs
+    oracledb_archived_log_used_gauge:
+      name: Archive Used Space
+      desc: Used space in the disk group that holds archive logs
+    oracledb_archived_log_usage_ratio_gauge:
+      name: Archive Usage
+      desc: Share of archive disk group capacity currently in use
     process_cpu_seconds_total_counter:
       name: OracleDb Monitoring Probe Process CPU Time
       desc: The total amount of CPU time used by the Oracle Database Monitoring Probe
@@ -146,6 +206,10 @@ monitor_object_metric:
       desc: The total number of times of collecting indicators since the OracleDB
         monitoring probe was started, and if the process is restarted, it will be
         recalculated
+    oracledb_exporter_scrape_errors_total_counter:
+      name: Scrape Failure Count
+      desc: Number of failed collections since the monitoring probe started. The count
+        starts over when the process restarts
 monitor_object_metric_group:
   Oracle:
     Base: Base
@@ -156,5 +220,8 @@ monitor_object_metric_group:
     PGA: PGA
     Tablespace: Tablespace
     RAC: RAC
+    ASM: Automatic Storage Management
+    DataGuard: Data Protection
+    Archive: Archive
     Process: Process
     SelfMonitor: SelfMonitor

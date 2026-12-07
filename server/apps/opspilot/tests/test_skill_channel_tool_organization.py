@@ -60,6 +60,7 @@ class Probe:
                 self.identity = identity
         payload = json.dumps({"type": "TEXT_MESSAGE_CONTENT", "delta": MODEL_TEXT}, ensure_ascii=False)
         yield f"data: {payload}\n\n"
+        yield 'data: {"type":"RUN_FINISHED"}\n\n'
 
     def _enter(self, params):
         self.model += 1
@@ -257,8 +258,8 @@ class Lane:
             stream = (item.get("body") or {}).get("stream") or {}
             if stream.get("finish"):
                 finished.append(stream.get("content"))
-        assert finished
-        return finished[-1]
+        [reply] = finished
+        return reply
 
 
 def test_one_group_continues_and_announces_once():
@@ -741,15 +742,11 @@ def _other_conversation(channel, external_user_id, content):
 
 class FeishuGateway:
     def __init__(self):
-        self.updates = []
-        self._seq = 0
+        self.replies = []
 
     def reply_markdown(self, message_id, text):
-        self._seq += 1
-        return f"om_reply_{self._seq}"
-
-    def update_markdown(self, message_id, text):
-        self.updates.append(text)
+        self.replies.append(text)
+        return f"om_reply_{len(self.replies)}"
 
     def reply_file(self, message_id, filename, content):
         return None
@@ -767,7 +764,7 @@ class FeishuLane:
 
     def say(self, content):
         self.count += 1
-        before = len(self.gateway.updates)
+        before = len(self.gateway.replies)
         self.connection.handle(
             FeishuInbound(
                 message_id=f"om_user_{self.count}",
@@ -780,8 +777,8 @@ class FeishuLane:
                 sender_type="user",
             )
         )
-        assert len(self.gateway.updates) > before
-        return self.gateway.updates[-1]
+        [reply] = self.gateway.replies[before:]
+        return reply
 
 
 def test_execute_kwargs_keep_the_web_caller_and_do_not_touch_another_users_org():

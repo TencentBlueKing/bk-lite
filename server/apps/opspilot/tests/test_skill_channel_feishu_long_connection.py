@@ -16,7 +16,6 @@ from apps.opspilot.services.skill_channel_feishu_long_connection import (
     FILE_FAILED_TEXT,
     IMAGE_FAILED_LOG_TEMPLATE,
     LEADER_LOCK_KEY,
-    PROCESSING_TEXT,
     REPLY_FAILED_LOG_TEMPLATE,
     STREAM_DEADLINE_SECONDS,
     STREAM_FINISH_LEAD_SECONDS,
@@ -69,7 +68,6 @@ class FakeGateway:
         self.updates = []
         self.files = []
         self.images = []
-        self.fail_updates = 0
         self.fail_files = False
         self.fail_images = False
         self.events = []
@@ -86,9 +84,6 @@ class FakeGateway:
         return reply_id
 
     def update_markdown(self, message_id, text):
-        if self.fail_updates:
-            self.fail_updates -= 1
-            raise FeishuDeliveryError("update")
         self.updates.append((message_id, text))
 
     def reply_file(self, message_id, filename, content):
@@ -318,23 +313,23 @@ def test_webhook_and_disabled_channels_are_not_connected():
     assert opened == ["cli_live"]
 
 
-def test_text_updates_the_same_bubble_then_finishes():
+def test_only_completed_text_is_sent():
     channel = _channel()
     agent = RecordingAgent()
     clock = ManualClock()
     session, gateway, clock = _session(channel, agent, clock=clock)
     session.handle(_text())
 
-    assert gateway.replies == [("om_user", PROCESSING_TEXT, "om_1")]
+    assert gateway.replies == []
     assert agent.requests[0].user_message == "你好"
     agent.requests[0].publish("磁盘")
     clock.advance(2)
     session.tick()
-    assert gateway.updates == [("om_1", "磁盘")]
+    assert gateway.replies == []
     agent.requests[0].publish("磁盘使用率 70%")
     agent.requests[0].finish()
-    assert gateway.updates[-1] == ("om_1", "磁盘使用率 70%")
-    assert [item[1] for item in gateway.replies] == [PROCESSING_TEXT]
+    assert gateway.replies == [("om_user", "磁盘使用率 70%", "om_1")]
+    assert gateway.updates == []
 
 
 def test_feishu_markdown_keeps_org_commands_inside_code():
@@ -343,7 +338,7 @@ def test_feishu_markdown_keeps_org_commands_inside_code():
     assert text == "当前组织是 Default。要换组织请发送 `/切换组织`。要退出请发送 `/取消`。"
 
 
-def test_feishu_reply_and_updates_render_markdown_on_the_same_message():
+def test_feishu_final_reply_renders_safe_markdown():
     gateway = object.__new__(LarkFeishuTransport)
     gateway._api = Mock()
     messages = gateway._api.im.v1.message
@@ -361,33 +356,12 @@ def test_feishu_reply_and_updates_render_markdown_on_the_same_message():
     agent.requests[0].finish()
 
     messages.reply.assert_called_once()
-    initial = messages.reply.call_args.args[0]
-    assert initial.paths["message_id"] == "om_user"
-    updates = [call.args[0] for call in messages.update.call_args_list]
-    assert [update.paths["message_id"] for update in updates] == ["om_answer", "om_answer"]
+    reply = messages.reply.call_args.args[0]
+    assert reply.paths["message_id"] == "om_user"
+    messages.update.assert_not_called()
     safe_final = final + '\n&lt;at user_id="all">&lt;/at>'
-    for request, markdown in zip([initial, *updates], [PROCESSING_TEXT, partial, safe_final], strict=True):
-        assert request.body.msg_type == "post"
-        assert json.loads(request.body.content)["zh_cn"]["content"] == [[{"tag": "md", "text": markdown}]]
-
-
-def test_update_failure_sends_the_current_text_once():
-    channel = _channel()
-    agent = RecordingAgent()
-    clock = ManualClock()
-    gateway = FakeGateway()
-    gateway.fail_updates = 1
-    session, gateway, clock = _session(channel, agent, gateway, clock)
-    session.handle(_text())
-    agent.requests[0].publish("第一段")
-    clock.advance(2)
-    session.tick()
-    assert ("om_user", "第一段", "om_2") in gateway.replies
-    agent.requests[0].publish("第一段加上第二段")
-    clock.advance(2)
-    session.tick()
-    assert gateway.updates == [("om_2", "第一段加上第二段")]
-    assert [text for _message_id, text, _reply_id in gateway.replies].count("第一段") == 1
+    assert reply.body.msg_type == "post"
+    assert json.loads(reply.body.content)["zh_cn"]["content"] == [[{"tag": "md", "text": safe_final}]]
 
 
 def test_non_text_replies_without_agent():
@@ -413,7 +387,7 @@ def test_group_mention_strips_only_the_bot_placeholder():
         )
     )
     assert agent.requests[0].user_message == "@_user_2 看一下"
-    assert gateway.replies[0][1] == PROCESSING_TEXT
+    assert gateway.replies == []
 
 
 def test_group_message_without_bot_mention_is_ignored():
@@ -443,98 +417,32 @@ def test_same_chat_interrupts_the_previous_turn():
     session.handle(_text(message_id="om_new", text="第二句"))
     session.wait()
     assert agent.requests[0].cancelled is True
-    assert ("om_1", "半截") in gateway.updates
+    assert gateway.updates == []
     assert gateway.images == []
-    assert gateway.replies[-1][1] == PROCESSING_TEXT
-    assert gateway.replies[-1][0] == "om_new"
-
-
-def test_interrupt_delivers_images_from_generated_answer(monkeypatch):
-    from apps.opspilot.services.skill_channel_im_media import ImImage
-
-    image_url = "https://blocked.example/a.png?sig=SENTINEL_IMAGE_URL"
-    image = ImImage(alt="图", source_url=image_url, public_url=image_url, content=b"png", content_type="image/png")
-
-    def fake_outbound(text):
-        if image_url in (text or ""):
-            return "说明", [image]
-        return text, []
-
-    monkeypatch.setattr(
-        "apps.opspilot.services.skill_channel_feishu_long_connection.feishu_outbound",
-        fake_outbound,
-    )
-    agent = RecordingAgent()
-    session, gateway, _clock = _session(_channel(), agent)
-    session.handle(_text(message_id="om_old", text="第一句"))
-    answer = f"说明\n\n![图]({image_url})"
-    agent.requests[0].publish(answer)
-    session.handle(_text(message_id="om_new", text="第二句"))
-
-    assert gateway.images == [("om_old", "图", b"png", "image/png")]
-    assert ("om_1", "说明") in gateway.updates
-    assert all("SENTINEL_IMAGE_URL" not in text for _mid, text in gateway.updates)
-    assert gateway.replies[-1] == ("om_new", PROCESSING_TEXT, "om_2")
-    assert agent.requests[0].cancelled is True
+    assert gateway.replies == []
     assert agent.requests[1].user_message == "第二句"
 
 
-def test_interrupt_image_delivery_releases_the_connection_lock(monkeypatch):
-    from apps.opspilot.services.skill_channel_im_media import ImImage
-
-    image_url = "https://blocked.example/a.png?sig=SENTINEL_IMAGE_URL"
-    image = ImImage(alt="图", source_url=image_url, public_url=image_url, content=b"png", content_type="image/png")
-    monkeypatch.setattr(
-        "apps.opspilot.services.skill_channel_feishu_long_connection.feishu_outbound",
-        lambda text: ("说明", [image]) if image_url in (text or "") else (text, []),
-    )
-    held = {"show": None, "images": None}
-    original_show = FeishuConnection._show
-    original_deliver = FeishuConnection._deliver_images
-
-    def spy_show(self, turn, text):
-        held["show"] = self._lock.locked()
-        return original_show(self, turn, text)
-
-    def spy_deliver(self, turn, content):
-        held["images"] = self._lock.locked()
-        return original_deliver(self, turn, content)
-
-    monkeypatch.setattr(FeishuConnection, "_show", spy_show)
-    monkeypatch.setattr(FeishuConnection, "_deliver_images", spy_deliver)
-    agent = RecordingAgent()
-    session, gateway, _clock = _session(_channel(), agent)
-    session.handle(_text(message_id="om_old", text="第一句"))
-    agent.requests[0].publish(f"说明\n\n![图]({image_url})")
-    session.handle(_text(message_id="om_new", text="第二句"))
-
-    assert held == {"show": False, "images": False}
-    assert gateway.images == [("om_old", "图", b"png", "image/png")]
-    assert ("om_1", "说明") in gateway.updates
-
-
-def test_interrupt_delivers_images_after_bubble_already_refreshed(monkeypatch):
-    from apps.opspilot.services.skill_channel_im_media import ImImage
-
-    image_url = "https://blocked.example/a.png?sig=SENTINEL_IMAGE_URL"
-    image = ImImage(alt="图", source_url=image_url, public_url=image_url, content=b"png", content_type="image/png")
-    monkeypatch.setattr(
-        "apps.opspilot.services.skill_channel_feishu_long_connection.feishu_outbound",
-        lambda text: ("说明", [image]) if image_url in (text or "") else (text, []),
-    )
+def test_cancelled_turn_discards_staged_images_and_files():
     agent = RecordingAgent()
     clock = ManualClock()
     session, gateway, clock = _session(_channel(), agent, clock=clock)
-    session.handle(_text(text="看图"))
-    answer = f"说明\n\n![图]({image_url})"
-    agent.requests[0].publish(answer)
+    session.handle(_text(message_id="om_old", text="第一句"))
+    old_request = agent.requests[0]
+    old_request.publish("说明\n\n![图](https://example.com/a.png)")
+    old_request.add_generated_file("old.txt", b"staged")
     clock.advance(2)
     session.tick()
+    session.handle(_text(message_id="om_new", text="第二句"))
+    old_request.finish()
+    agent.requests[1].publish("第二句的结论")
+    agent.requests[1].finish()
+
+    assert old_request.cancelled
+    assert gateway.replies == [("om_new", "第二句的结论", "om_1")]
+    assert gateway.updates == []
     assert gateway.images == []
-    assert gateway.updates[-1] == ("om_1", "说明")
-    session.handle(_text(message_id="om_next", text="下一句"))
-    assert gateway.images == [("om_user", "图", b"png", "image/png")]
-    assert all("SENTINEL_IMAGE_URL" not in text for _mid, text in gateway.updates)
+    assert gateway.files == []
 
 
 def test_duplicate_message_does_not_start_another_turn():
@@ -544,7 +452,7 @@ def test_duplicate_message_does_not_start_another_turn():
     session.handle(event)
     session.handle(event)
     assert len(agent.requests) == 1
-    assert len(gateway.replies) == 1
+    assert gateway.replies == []
 
 
 def test_persist_user_failure_does_not_swallow_the_message(monkeypatch, caplog):
@@ -565,8 +473,8 @@ def test_persist_user_failure_does_not_swallow_the_message(monkeypatch, caplog):
 
     assert session._turns == {}
     assert agent.requests == []
-    assert gateway.updates == [("om_1", FAILURE_TEXT)]
-    assert PROCESSING_TEXT not in [text for _message_id, text in gateway.updates]
+    assert gateway.replies == [("om_user", FAILURE_TEXT, "om_1")]
+    assert gateway.updates == []
     records = [record for record in caplog.records if record.msg == REPLY_FAILED_LOG_TEMPLATE]
     assert len(records) == 1
     assert records[0].levelno == logging.WARNING
@@ -584,7 +492,7 @@ def test_persist_user_failure_does_not_swallow_the_message(monkeypatch, caplog):
     assert attempts["count"] == 2
     assert len(agent.requests) == 1
     assert agent.requests[0].user_message == "你好"
-    assert [item[1] for item in gateway.replies] == [PROCESSING_TEXT, PROCESSING_TEXT]
+    assert gateway.replies == [("om_user", FAILURE_TEXT, "om_1")]
 
 
 def test_seen_ids_drop_expired_and_oldest_finished_messages(monkeypatch):
@@ -652,7 +560,7 @@ def test_pump_stops_when_the_lock_is_lost():
     assert opened[0].events
 
 
-def test_timeout_replaces_the_bubble_without_a_file():
+def test_timeout_discards_staged_text_and_file():
     agent = RecordingAgent()
     clock = ManualClock()
     gateway = FakeGateway()
@@ -672,9 +580,8 @@ def test_timeout_replaces_the_bubble_without_a_file():
     clock.advance(STREAM_DEADLINE_SECONDS - STREAM_FINISH_LEAD_SECONDS)
     session.tick()
     session.wait()
-    assert gateway.updates[-1] == ("om_1", "已经写出的一半")
+    assert gateway.replies == [("om_user", TIMEOUT_TEXT, "om_1")]
     assert gateway.files == []
-    assert TIMEOUT_TEXT not in [text for _mid, text in gateway.updates]
 
 
 def test_timeout_without_text_uses_the_fixed_notice():
@@ -689,16 +596,16 @@ def test_timeout_without_text_uses_the_fixed_notice():
     clock.advance(STREAM_DEADLINE_SECONDS - STREAM_FINISH_LEAD_SECONDS)
     session.tick()
     session.wait()
-    assert gateway.updates[-1] == ("om_1", TIMEOUT_TEXT)
+    assert gateway.replies[0] == ("om_user", TIMEOUT_TEXT, "om_1")
 
 
-def test_failure_replaces_the_bubble_and_skips_files():
+def test_failure_sends_explanation_and_skips_files():
     agent = RecordingAgent()
     session, gateway, _clock = _session(_channel(), agent)
     session.handle(_text())
     agent.requests[0].add_generated_file("a.txt", b"abc")
     agent.requests[0].fail("流里的失败说明")
-    assert gateway.updates[-1] == ("om_1", "流里的失败说明")
+    assert gateway.replies[0] == ("om_user", "流里的失败说明", "om_1")
     assert gateway.files == []
 
 
@@ -707,7 +614,7 @@ def test_failure_without_stream_text_uses_the_fixed_notice():
     session, gateway, _clock = _session(_channel(), agent)
     session.handle(_text())
     agent.requests[0].fail(None)
-    assert gateway.updates[-1] == ("om_1", FAILURE_TEXT)
+    assert gateway.replies[0] == ("om_user", FAILURE_TEXT, "om_1")
 
 
 def test_empty_answer_uses_the_fixed_notice():
@@ -715,7 +622,7 @@ def test_empty_answer_uses_the_fixed_notice():
     session, gateway, _clock = _session(_channel(), agent)
     session.handle(_text())
     agent.requests[0].finish()
-    assert gateway.updates[-1] == ("om_1", EMPTY_ANSWER_TEXT)
+    assert gateway.replies[0] == ("om_user", EMPTY_ANSWER_TEXT, "om_1")
 
 
 def test_finished_answer_sends_a_separate_file():
@@ -725,7 +632,7 @@ def test_finished_answer_sends_a_separate_file():
     agent.requests[0].publish("报告在附件")
     agent.requests[0].add_generated_file("报告.txt", b"hello")
     agent.requests[0].finish()
-    assert gateway.updates[-1] == ("om_1", "报告在附件")
+    assert gateway.replies[0] == ("om_user", "报告在附件", "om_1")
     assert gateway.files == [("om_user", "报告.txt", b"hello")]
 
 
@@ -738,11 +645,11 @@ def test_file_failure_keeps_the_answer_and_sends_a_notice():
     agent.requests[0].publish("正文")
     agent.requests[0].add_generated_file("报告.txt", b"hello")
     agent.requests[0].finish()
-    assert gateway.updates[-1] == ("om_1", "正文")
+    assert gateway.replies[0] == ("om_user", "正文", "om_1")
     assert ("om_user", FILE_FAILED_TEXT, "om_2") in gateway.replies
 
 
-def test_finished_answer_sends_image_without_url_in_the_bubble(monkeypatch):
+def test_finished_answer_sends_image_without_url_in_reply(monkeypatch):
     from apps.opspilot.services.skill_channel_im_media import ImImage
 
     image_url = "https://blocked.example/a.png?sig=SENTINEL_IMAGE_URL"
@@ -758,12 +665,12 @@ def test_finished_answer_sends_image_without_url_in_the_bubble(monkeypatch):
     agent.requests[0].publish(f"说明\n\n![图]({image_url})")
     clock.advance(2)
     session.tick()
-    assert gateway.updates[-1] == ("om_1", "说明")
-    assert "SENTINEL_IMAGE_URL" not in gateway.updates[-1][1]
+    assert gateway.replies == []
+    assert gateway.images == []
     agent.requests[0].finish()
-    assert gateway.updates[-1] == ("om_1", "说明")
+    assert gateway.replies[0] == ("om_user", "说明", "om_1")
     assert gateway.images == [("om_user", "图", b"png", "image/png")]
-    assert all("SENTINEL_IMAGE_URL" not in text for _mid, text in gateway.updates)
+    assert all("SENTINEL_IMAGE_URL" not in text for _mid, text, _reply_id in gateway.replies)
 
 
 def test_image_failure_sends_a_notice_without_the_url(monkeypatch, caplog):
@@ -783,7 +690,7 @@ def test_image_failure_sends_a_notice_without_the_url(monkeypatch, caplog):
     session.handle(_text())
     agent.requests[0].publish(f"说明\n\n![图]({image_url})")
     agent.requests[0].finish()
-    assert gateway.updates[-1] == ("om_1", "说明")
+    assert gateway.replies[0] == ("om_user", "说明", "om_1")
     assert ("om_user", FEISHU_IMAGE_FAILED_TEXT, "om_2") in gateway.replies
     records = [record for record in caplog.records if record.msg == IMAGE_FAILED_LOG_TEMPLATE]
     assert [(record.args[1], record.args[2]) for record in records] == [("image", "FeishuDeliveryError")]
@@ -914,7 +821,7 @@ class TestFeishuHistory:
         assert saved["ou_b"] == [("user", "乙的问题"), ("assistant", "回答乙")]
         assert "回答乙" not in str(saved["ou_a"])
 
-    def test_interrupt_keeps_partial_answer_in_history(self):
+    def test_interrupt_leaves_only_user_messages_in_history(self):
         channel = self._saved_channel(self._skill())
         agent = RecordingAgent()
         started = threading.Event()
@@ -937,8 +844,7 @@ class TestFeishuHistory:
 
         conversation = SkillConversation.objects.get(channel=channel, external_user_id="ou_user")
         rows = list(conversation.messages.order_by("id").values_list("role", "content"))
-        assert rows == [("user", "第一句"), ("assistant", "半截回答"), ("user", "第二句")]
-        assert PROCESSING_TEXT not in [content for _role, content in rows]
+        assert rows == [("user", "第一句"), ("user", "第二句")]
 
     def test_write_identity_uses_open_id_not_message_id(self):
         channel = self._saved_channel(self._skill())

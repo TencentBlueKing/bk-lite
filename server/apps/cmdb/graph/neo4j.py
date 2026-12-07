@@ -1104,19 +1104,6 @@ class Neo4jClient:
 
         return {i[group_by_attr]: i["count"] for i in data}
 
-    @staticmethod
-    def _build_exclude_fields_list(exclude_fields: list) -> str:
-        if not exclude_fields:
-            return "[]"
-        validated_fields = []
-        for field in exclude_fields:
-            try:
-                validated_fields.append(f"'{CQLValidator.validate_field(field)}'")
-            except Exception as exc:
-                logger.warning("event=cmdb_neo4j_exclude_field_skipped error_type=%s", type(exc).__name__)
-                continue
-        return "[" + ", ".join(validated_fields) + "]"
-
     def _full_text_where(
         self,
         *,
@@ -1139,19 +1126,18 @@ class Neo4jClient:
         if created:
             query_params["created_by"] = created
             conditions.append("n._creator = $created_by")
-        exclude_list_str = self._build_exclude_fields_list(ExcludeFieldsCache.get_exclude_fields())
+        exclude_clause, exclude_params = ExcludeFieldsCache.fulltext_exclude_clause(
+            ExcludeFieldsCache.get_exclude_fields(),
+            parameterized=True,
+        )
+        query_params.update(exclude_params)
         query_params["search_term"] = search
         if case_sensitive:
-            search_condition = (
-                f"ANY(key IN keys(n) WHERE "
-                f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                f"n[key] IS NOT NULL AND "
-                f"toString(n[key]) = $search_term)"
-            )
+            search_condition = f"ANY(key IN keys(n) WHERE " f"{exclude_clause} AND " f"n[key] IS NOT NULL AND " f"toString(n[key]) = $search_term)"
         else:
             search_condition = (
                 f"ANY(key IN keys(n) WHERE "
-                f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
+                f"{exclude_clause} AND "
                 f"n[key] IS NOT NULL AND "
                 f"toLower(toString(n[key])) CONTAINS toLower($search_term))"
             )

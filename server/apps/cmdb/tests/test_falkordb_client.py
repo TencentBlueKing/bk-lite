@@ -9,6 +9,7 @@ from uuid import UUID
 
 import pytest
 
+from apps.cmdb.display_field.cache import ExcludeFieldsCache
 from apps.cmdb.graph.falkordb import FalkorDBClient, FalkorDBConnectionPool
 from apps.core.exceptions.base_app_exception import BaseAppException
 
@@ -82,12 +83,14 @@ def test_format_properties_escapes():
     assert "it\\'s" in out
 
 
-def test_build_exclude_fields_list():
-    assert FalkorDBClient._build_exclude_fields_list([]) == "[]"
-    out = FalkorDBClient._build_exclude_fields_list(["name", "1bad", "org"])
-    # 1bad 不合法被跳过
-    assert "'name'" in out and "'org'" in out
-    assert "1bad" not in out
+def test_fulltext_exclude_clause_scopes_tokens():
+    clause, params = ExcludeFieldsCache.fulltext_exclude_clause(["switch|sn", "bare", "laptop|sn"], parameterized=True)
+    assert "n.model_id + '|' + key" in clause
+    assert params["fulltext_exclude_tokens"] == ["switch|sn", "laptop|sn"]
+    literal, literal_params = ExcludeFieldsCache.fulltext_exclude_clause(["switch|sn"], parameterized=False)
+    assert literal_params == {}
+    assert "'switch|sn'" in literal
+    assert "bare" not in literal
 
 
 def test_format_properties_params():
@@ -918,7 +921,7 @@ def test_entity_count_with_permission_dict():
 def patch_exclude(monkeypatch):
     monkeypatch.setattr(
         "apps.cmdb.graph.falkordb.ExcludeFieldsCache.get_exclude_fields",
-        lambda: ["organization", "_creator"],
+        lambda: ["host|organization", "switch|sn"],
     )
 
 
@@ -943,6 +946,8 @@ def test_full_text_merges_permission_params_dict(patch_exclude):
     assert "n.organization IN $list1" in c._graph.last_query
     assert c._graph.last_params["list1"] == [1]
     assert c._graph.last_params["search_term"] == "nginx"
+    assert "n.model_id + '|' + key" in c._graph.last_query
+    assert c._graph.last_params["fulltext_exclude_tokens"] == ["host|organization", "switch|sn"]
 
 
 def test_full_text_allows_legitimate_empty_exclude_fields(monkeypatch):

@@ -204,6 +204,26 @@ export const canOpenCmdbLink = (
 
 export const LINK_FOLLOW_UP_LIMIT = 100;
 
+export type LinkFollowUpSource = 'selection' | 'created';
+
+export const cmdbToMonitorFollowUpTitleKey = (
+  source: LinkFollowUpSource,
+  overflow: boolean,
+) => {
+  if (source === 'created' && overflow) return 'Model.systemLinkageFollowUpOverflow';
+  if (source === 'created') return 'Model.systemLinkageFollowUpConfirm';
+  return 'Model.systemLinkageBatchConfirm';
+};
+
+export const monitorToCmdbFollowUpTitleKey = (
+  source: LinkFollowUpSource,
+  overflow: boolean,
+) => {
+  if (source === 'created' && overflow) return 'monitor.integrations.syncToCmdbFollowUpOverflow';
+  if (source === 'created') return 'monitor.integrations.syncToCmdbFollowUpConfirm';
+  return 'monitor.integrations.syncToCmdbConfirm';
+};
+
 export interface LinkFollowUpOffer {
   ids: string[];
   overflow: number;

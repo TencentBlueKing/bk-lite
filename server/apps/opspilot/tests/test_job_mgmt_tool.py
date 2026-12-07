@@ -3,7 +3,7 @@
 import json
 import subprocess
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from django.core.files.storage import FileSystemStorage
@@ -353,6 +353,55 @@ def test_job_target_selection_uses_target_references_in_the_current_request(monk
     cfg["configurable"]["_job_target_selection_step"] = True
     result = list_job_targets(cfg, "manual")
     assert queried == expected and result["data"]["checked_sources"] == expected
+
+
+@pytest.mark.parametrize(
+    ("scope_statement", "expected_result"),
+    [
+        ("用作业管理脚本", True),
+        ("只用节点管理目标", True),
+        ("排除节点管理目标", False),
+        ("只用作业管理的主机", False),
+    ],
+)
+def test_typed_job_target_list_stays_inside_the_requested_source(monkeypatch, scope_statement, expected_result):
+    from apps.opspilot.services.job_tool_service import list_job_targets
+
+    query = Mock(return_value=_empty_target_page())
+    monkeypatch.setattr("apps.opspilot.services.job_tool_service._call", query)
+    cfg = _config("用户刚补充主机情况")
+    cfg["configurable"].update(
+        _job_target_selection_step=True,
+        _opspilot_target_node_type="container",
+        user_requests=["在容器节点上查看目录", scope_statement],
+    )
+    result = list_job_targets(cfg, "node_mgmt")
+
+    assert result["result"] is expected_result
+    if expected_result:
+        assert query.call_args.args[2] == {"source": "node_mgmt", "cursor": "", "os_type": "", "node_type": "container"}
+        assert result["data"]["checked_sources"] == ["node_mgmt"]
+    else:
+        query.assert_not_called()
+
+
+def test_exact_job_target_search_uses_current_task_scope_instead_of_older_messages(monkeypatch):
+    from apps.opspilot.services.job_tool_service import search_job_targets
+
+    node = {"source": "node_mgmt", "id": "worker-1", "name": "应用节点", "ip": "10.0.0.7", "node_type": "container"}
+    query = Mock(return_value={"result": True, "data": {"hits": [node]}})
+    monkeypatch.setattr("apps.opspilot.services.job_tool_service._call", query)
+    cfg = _config("应用节点")
+    cfg["configurable"].update(
+        _opspilot_exact_target_search=True,
+        user_requests=["在容器节点上查看目录", "节点管理中只有一个容器节点", "应用节点"],
+        chat_history=[{"role": "user", "content": "上个任务用作业管理目标"}],
+    )
+    assert search_job_targets(cfg, "应用节点")["use"] == node
+    assert query.call_args.args[2] == {"keyword": "应用节点", "exact_keyword": True, "source": "node_mgmt"}
+    cfg["configurable"]["_opspilot_target_node_type"] = "container"
+    assert search_job_targets(cfg, "应用节点")["use"] == node
+    assert query.call_args.args[2] == {"keyword": "应用节点", "exact_keyword": True, "source": "node_mgmt", "node_type": "container"}
 
 
 def test_job_target_selection_lists_candidates_and_pagination_per_source(monkeypatch):
@@ -831,6 +880,70 @@ def test_updated_verification_needs_fresh_confirmation():
     assert not JobExecution.objects.exists()
 
 
+def test_verified_script_uses_the_authorized_executor_without_a_discovery_card():
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_custom
+
+    args = {
+        "script_type": "shell",
+        "script_content": "printf '%s\\n' payload > staging-result",
+        "verification_script": 'test "$(cat staging-result)" = payload',
+        "diagnostic_script": "stat staging-result",
+        "target_source": "manual",
+        "target_ids": str(_target().id),
+    }
+    call = {"type": "tool_call", "name": job_mgmt_run_custom.name, "id": "script", "args": args}
+    session = "verified-without-discovery"
+    card = job_mgmt_run_custom.invoke(call, config=_config("生成结果并核对内容", session))
+    proposal = json.loads(card.content)
+    assert proposal["options"] == ["确认执行", "取消"], proposal
+    approval = card.artifact["job_confirmation"]
+    approved_body = approval["question"].split("```shell\n", 1)[1].rsplit("\n```", 1)[0]
+    assert all(args[field] in approved_body for field in ("script_content", "verification_script", "diagnostic_script"))
+    assert not JobExecution.objects.exists()
+
+    config = _reply("确认执行", {"job_confirmation_id": approval["id"]}, "confirm", session)
+    approved = job_mgmt_run_custom.invoke(call, config=config)
+    assert approved.artifact["task_id"] == JobExecution.objects.get().id
+    assert JobExecution.objects.get().script_content == approved_body
+
+
+def test_verified_script_checks_syntax_before_generating_a_card():
+    result = run_custom_script(
+        _config("生成结果并核验"),
+        script_type="shell",
+        script_content="printf ready",
+        verification_script="if test -s result; then",
+        target_source="manual",
+        target_ids=[_target().id],
+    )
+    assert result["error"] == "script_validation_failed"
+    assert "独立核验段" in result["message"]
+    assert "job_confirmation_id" not in result and not JobExecution.objects.exists()
+
+
+@pytest.mark.parametrize(
+    ("user_request", "extra"),
+    [
+        ("重启 widget 服务并核验状态", {}),
+        ("部署组件并确认代次变化", {"transition_probe": "componentctl generation widget"}),
+    ],
+)
+def test_known_prerequisites_require_evidence_even_without_a_model_declaration(user_request, extra):
+    result = run_custom_script(
+        _config(user_request),
+        script_type="shell",
+        script_content="componentctl deploy widget",
+        verification_script="componentctl status widget",
+        target_source="manual",
+        target_ids=[_target().id],
+        requires_execution_evidence=False,
+        **extra,
+    )
+    assert result["error"] == "preflight_required"
+    assert result["next_arguments"]["prepare_followup"] is True
+    assert "job_confirmation_id" not in result and not JobExecution.objects.exists()
+
+
 @pytest.mark.parametrize("quote", ["", "Linux", "worker", "deployctl", "status", "ployctl"])
 def test_unverified_generated_operation_requires_a_probe_before_an_execution_card(quote):
     from apps.opspilot.metis.llm.common.tool_failure import is_non_replanable_tool_failure, is_tool_result_failure
@@ -843,13 +956,14 @@ def test_unverified_generated_operation_requires_a_probe_before_an_execution_car
         "target_source": "manual",
         "target_ids": [target.id],
         "execution_method_quote": quote,
+        "requires_execution_evidence": True,
     }
     result = run_custom_script(_config("在 Linux 上重启 worker 并核验 status"), **args)
     assert result["error"] == "preflight_required"
     assert result["next_arguments"] == {"target_source": "manual", "target_ids": [target.id], "prepare_followup": True}
     assert not result.get("ask") and not JobExecution.objects.exists()
     assert is_tool_result_failure(result) and not is_non_replanable_tool_failure(result)
-    assert run_custom_script(_config("在 Linux 上重启 worker"), **args, prepare_followup=True)["error"] == "preflight_required"
+    assert run_custom_script(_config("在 Linux 上重启 worker"), **args, prepare_followup=True)["error"] == "preflight_validation_failed"
 
 
 def test_operator_command_reference_is_literal_and_bound_to_the_action():
@@ -860,6 +974,7 @@ def test_operator_command_reference_is_literal_and_bound_to_the_action():
         "target_source": "manual",
         "target_ids": [_target().id],
         "execution_method_quote": "unitadmin",
+        "requires_execution_evidence": True,
     }
     assert run_custom_script(_config("请用 myunitadmin 检查 worker"), **args).get("error") == "preflight_required"
     assert run_custom_script(_config("重启unitadmin服务"), **args).get("error") == "preflight_required"
@@ -956,6 +1071,56 @@ def _reply(text, prompt, decision, session, *, recovery=False):
     if recovery:
         config["configurable"]["job_confirmation_reply"]["recovery_only"] = True
     return config
+
+
+@pytest.mark.django_db(transaction=True)
+def test_confirmed_custom_job_streams_the_durable_job_id_before_the_receipt(monkeypatch):
+    import asyncio
+    from threading import Event
+
+    from asgiref.sync import async_to_sync
+
+    from apps.opspilot.metis.llm.chain.nested_stream import OwnedEventQueue, attach_owned_stream_context, make_owned_stream_context
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_custom
+
+    target = _target()
+    session = "job-submit-events"
+    conversation = _conversation(session)
+    poll_release = Event()
+
+    def poll(_user_info, _task_id):
+        assert poll_release.wait(3)
+        return {"result": False}, 0
+
+    monkeypatch.setattr("apps.opspilot.services.job_tool_service._poll", poll)
+
+    async def run():
+        queue = OwnedEventQueue(10)
+        stream = make_owned_stream_context(queue)
+        args = {"script_type": "shell", "script_content": "echo approved", "target_source": "manual", "target_ids": str(target.pk)}
+        call = {"type": "tool_call", "name": job_mgmt_run_custom.name, "id": "call-1", "args": args}
+        proposal = await job_mgmt_run_custom.ainvoke(call, config=attach_owned_stream_context(_config("执行脚本", session), stream))
+        card = {"job_confirmation_id": proposal.artifact["job_confirmation"]["id"]}
+        assert queue.empty() and not await JobExecution.objects.aexists()
+
+        config = attach_owned_stream_context(_reply("确认执行", card, "confirm", session), stream)
+        confirmed = asyncio.create_task(job_mgmt_run_custom.ainvoke(call, config=config))
+        try:
+            event = await asyncio.wait_for(queue.get(), timeout=2)
+            task_id = (await JobExecution.objects.aget()).pk
+            assert event["name"] == "job_submitted" and event["data"] == {"task_id": task_id}
+            assert await SkillConversationMessage.objects.filter(conversation=conversation, content__contains='"name": "job_record"').aexists()
+            assert not confirmed.done()
+        finally:
+            poll_release.set()
+            await confirmed
+
+        config = attach_owned_stream_context(_reply("确认执行", card, "confirm", session, recovery=True), stream)
+        recovered = await job_mgmt_run_custom.ainvoke(call, config=config)
+        assert recovered.artifact["task_id"] == task_id
+        assert queue.empty() and await JobExecution.objects.acount() == 1
+
+    async_to_sync(run)()
 
 
 def test_lost_job_record_write_recovers_original_approved_custom_job_without_redispatch(mocker):
@@ -1633,6 +1798,62 @@ def test_file_result_is_only_success_or_failure(staged_storage, monkeypatch):
     assert result == "成功"
     assert "/data/opspilot-deliver" not in result
     assert DistributionFile.objects.count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(("status", "label"), [(ExecutionStatus.SUCCESS, "成功"), (ExecutionStatus.FAILED, "失败")])
+def test_new_file_distribution_streams_matching_submission_and_terminal_result(staged_storage, monkeypatch, status, label):
+    import asyncio
+    from threading import Event
+
+    from asgiref.sync import async_to_sync
+
+    from apps.opspilot.metis.llm.chain.nested_stream import OwnedEventQueue, attach_owned_stream_context, make_owned_stream_context
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_distribute, job_mgmt_query
+    from apps.opspilot.services import job_tool_service
+
+    session = "file-submit-events"
+    target = _target()
+    staged = _stage(session)
+    _conversation(session)
+    release_receipt = Event()
+    poll = job_tool_service._poll
+
+    def wait_for_receipt(user_info, task_id):
+        assert release_receipt.wait(5)
+        return poll(user_info, task_id)
+
+    monkeypatch.setattr(job_tool_service, "_poll", wait_for_receipt)
+
+    async def run():
+        queue = OwnedEventQueue(10)
+        config = attach_owned_stream_context(_config("把 demo.txt 覆盖到 /data/deliver", session), make_owned_stream_context(queue))
+        args = {"file_ids": str(staged.pk), "target_source": "manual", "target_ids": str(target.pk), "target_path": "/data/deliver"}
+        call = {"type": "tool_call", "name": job_mgmt_distribute.name, "id": "distribute", "args": args}
+        submitted = asyncio.create_task(job_mgmt_distribute.ainvoke(call, config=config))
+        try:
+            event = await asyncio.wait_for(queue.get(), timeout=3)
+            job = await JobExecution.objects.aget()
+            assert event["name"] == "job_submitted" and event["data"] == {"task_id": job.pk}
+            assert queue.empty() and not submitted.done()
+            await JobExecution.objects.filter(pk=job.pk).aupdate(status=status)
+        finally:
+            release_receipt.set()
+            response = await submitted
+
+        receipt = await asyncio.wait_for(queue.get(), timeout=3)
+        assert receipt["name"] == "job_script_output"
+        assert receipt["data"] == {
+            "task_id": job.pk,
+            "status": label,
+            "kind": "file",
+            "result_url": f"/job/execution/job-record?id={job.pk}",
+        }
+        assert response.content == label and response.artifact is None
+        assert await job_mgmt_query.ainvoke({"task_id": job.pk}, config=config) == label
+        assert queue.empty()
+
+    async_to_sync(run)()
 
 
 def test_unfinished_file_distribution_returns_the_job_record_link(staged_storage):

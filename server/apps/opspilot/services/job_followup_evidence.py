@@ -1,5 +1,6 @@
 """为同一作业请求保留已确认执行的逐目标回执。"""
 
+import hashlib
 import re
 import shlex
 
@@ -16,6 +17,7 @@ _QUERY_LINE_BYTES = 512
 _QUERY_RESULT_ROWS = 64
 _EXECUTABLE = re.compile(r"[\w./+-]+")
 _LITERAL_ARGUMENT = re.compile(r"[\w./:@%+=, -]+")
+_PROBE_DIGEST = re.compile(r"[0-9a-f]{64}")
 _DISCOVERY_COMMANDS = frozenset(
     "command type which whereis realpath readlink basename dirname "
     "ps pgrep pidof pstree top htop kill killall pkill uname hostname id who w uptime date "
@@ -137,10 +139,14 @@ def _current_receipt(receipt: dict, executed_args: dict, expected_count: int) ->
     )
 
 
+def _matches_scope(previous: object, scope: tuple[str, list[str]]) -> bool:
+    return isinstance(previous, dict) and (previous.get("target_source"), previous.get("target_ids")) == scope
+
+
 def _scoped_receipts(previous: object, scope: tuple[str, list[str]], current: dict | None) -> list[dict]:
-    source, ids = scope
+    _, ids = scope
     history = {}
-    if isinstance(previous, dict) and previous.get("target_source") == source and previous.get("target_ids") == ids:
+    if _matches_scope(previous, scope):
         items = previous.get("receipts")
         for item in items[-_RECEIPT_LIMIT:] if isinstance(items, list) else ():
             if isinstance(item, dict) and (entry := _receipt_entry(item, len(ids), item.get("executed_script"), item.get("prepare_followup"))):
@@ -160,7 +166,34 @@ def record_followup_evidence(previous: object, *, receipt: dict, executed_args: 
         return {}
     source, ids = scope
     current = _current_receipt(receipt, executed_args, len(ids))
-    return {"target_source": source, "target_ids": ids, "receipts": _scoped_receipts(previous, scope, current)}
+    prior = _scoped_receipts(previous, scope, None)
+    if current and prior and _target_keys(prior[-1]["targets"], len(ids)) != _target_keys(current["targets"], len(ids)):
+        previous, prior = None, []
+    history = _probe_history(previous, scope, prior)
+    if current and current.get("prepare_followup") is True and (identity := probe_identity(executed_args.get("script_content"))):
+        history.add(identity)
+    return {
+        "target_source": source,
+        "target_ids": ids,
+        "receipts": _scoped_receipts(previous, scope, current),
+        "probe_history": sorted(history),
+    }
+
+
+def _probe_history(previous: object, scope: tuple[str, list[str]], receipts: list[dict]) -> set[str]:
+    recorded = previous.get("probe_history") if _matches_scope(previous, scope) else None
+    history = {entry for entry in recorded if isinstance(entry, str) and _PROBE_DIGEST.fullmatch(entry)} if isinstance(recorded, list) else set()
+    for batch in receipts:
+        if batch.get("prepare_followup") is True and not batch["executed_script_limited"] and (identity := probe_identity(batch["executed_script"])):
+            history.add(identity)
+    return history
+
+
+def recorded_probe(previous: object, *, executed_args: dict) -> bool:
+    """按目标和查询去重，诊断正文裁剪后仍保留执行痕迹。"""
+    scope = _target_scope(executed_args)
+    identity = probe_identity(executed_args.get("script_content"))
+    return bool(scope and identity and identity in _probe_history(previous, scope, _scoped_receipts(previous, scope, None)))
 
 
 def followup_evidence_for_review(evidence: object, *, receipt: dict, executed_args: dict) -> list[dict]:
@@ -177,6 +210,7 @@ def followup_evidence_for_review(evidence: object, *, receipt: dict, executed_ar
     for index, target in enumerate(targets):
         key = _target_key(target)
         output = {stream: [] for stream in _STREAMS}
+        line_counts = dict.fromkeys(_STREAMS, 0)
         observations = []
         for batch, by_target in indexed:
             item = by_target[key]
@@ -191,7 +225,11 @@ def followup_evidence_for_review(evidence: object, *, receipt: dict, executed_ar
                 text = item[stream]
                 if text:
                     output[stream].append(text)
-                observation[f"{stream}_line_count"] = sum(bool(line.strip()) for line in text.splitlines())
+                row_count = sum(bool(line.strip()) for line in text.splitlines())
+                start = line_counts[stream] + 1
+                line_counts[stream] += row_count
+                observation[f"{stream}_line_count"] = row_count
+                observation[f"{stream}_line_range"] = [start, line_counts[stream]] if row_count else None
             observations.append(observation)
         result.append({**target, **{stream: "\n".join(parts) for stream, parts in output.items()}, "observations": observations})
     return result
@@ -223,6 +261,15 @@ def _direct_probe_words(script: object) -> list[str]:
 def is_direct_probe_query(script: str) -> bool:
     """判断整个脚本是否只含一个可归因的字面量查询命令。"""
     return bool(_direct_probe_words(script))
+
+
+def probe_identity(script: object) -> str:
+    """只归一安全的字面量参数，复合脚本的引号、换行和空白仍影响标识。"""
+    if not isinstance(script, str) or not script.strip():
+        return ""
+    words = _direct_probe_words(script)
+    key = "argv\0" + shlex.join(words) if words else "script\0" + script
+    return hashlib.sha256(key.encode("utf-8", "replace")).hexdigest()
 
 
 def has_unobserved_probe_location(script: str, user_requests, targets) -> bool:

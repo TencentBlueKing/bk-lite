@@ -30,7 +30,7 @@ def query_active_alert_ids(alert_ids):
     active_ids = list(
         MonitorAlert.objects.filter(id__in=ids, status="new").order_by("id").values_list("id", flat=True)
     )
-    return {"result": True, "active_ids": active_ids}
+    return {"result": True, "message": "", "data": {"active_ids": active_ids}}
 
 
 def close_alerts_from_alert_center(alert_ids, operator, reason):

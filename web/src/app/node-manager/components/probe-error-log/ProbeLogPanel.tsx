@@ -14,6 +14,22 @@ import ProbeErrorLogCard, {
 
 const MIN_MINUTES = 1;
 const MAX_MINUTES = 60;
+const SUPPORTED_PROBE_LOG_COLLECTORS = new Set([
+  'Telegraf',
+  'Filebeat',
+  'Auditbeat',
+  'Packetbeat',
+  'Winlogbeat',
+  'Vector',
+  'Ansible-Executor',
+  'NATS-Executor',
+  'OTel-Collector',
+  'Snmptrapd',
+]);
+
+function probeLogSupported(collectorName: string) {
+  return SUPPORTED_PROBE_LOG_COLLECTORS.has(collectorName);
+}
 const MESSAGE_PREFIX = 'node-manager.cloudregion.node.probeLog';
 const KNOWN_STATUSES = new Set<ProbeLogCardStatus>([
   'unsupported',
@@ -79,19 +95,19 @@ const ProbeLogPanel: React.FC<ProbeLogPanelProps> = ({
     : 'inactive';
   const [appliedKey, setAppliedKey] = useState(queryKey);
   const [status, setStatus] = useState<ProbeLogCardStatus>(
-    collectorName === 'Telegraf' ? 'loading' : 'unsupported'
+    probeLogSupported(collectorName) ? 'loading' : 'unsupported'
   );
   const [ready, setReady] = useState<ProbeLogReadyView | null>(null);
 
   if (queryKey !== appliedKey) {
     setAppliedKey(queryKey);
-    setStatus(active && collectorName !== 'Telegraf' ? 'unsupported' : 'loading');
+    setStatus(active && !probeLogSupported(collectorName) ? 'unsupported' : 'loading');
     setReady(null);
     setLevel('all');
   }
 
   useEffect(() => {
-    if (!active || collectorName !== 'Telegraf') {
+    if (!active || !probeLogSupported(collectorName)) {
       return;
     }
     if (!nodeId || !collectorId) {

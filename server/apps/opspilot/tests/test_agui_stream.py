@@ -122,6 +122,28 @@ def test_late_tool_events_keep_the_step_that_ran_them():
     assert results[1]["toolCallId"] == "call-monitor"
 
 
+@pytest.mark.parametrize("from_runtime", [True, False])
+def test_job_receipt_uses_the_same_display_id_as_the_tool_result(monkeypatch, from_runtime):
+    receipt = {"task_id": 73, "status": "成功"}
+    monkeypatch.setattr("apps.opspilot.services.job_tool_service.latest_display_payload", lambda task_id: receipt if task_id == 73 else None)
+    graph = _FakeBasicGraph([])
+    encoder = EventEncoder()
+    event = {"name": "job_mgmt_run_custom", "run_id": "runtime-job", "metadata": {"opspilot_step_index": 2}}
+    calls: dict = {}
+    start = graph._handle_tool_start_event(event, {"input": {}}, encoder, None, calls)
+    start_id = _parse_sse_payloads(start)[0]["toolCallId"]
+    result = ToolMessage(content="已完成", artifact={"task_id": 73}, tool_call_id="model-job", name=event["name"])
+
+    if from_runtime:
+        events = graph._handle_tool_end_event(event, {"output": result}, encoder, calls)
+    else:
+        events, _, _ = graph._emit_tool_result_events_from_messages([result], encoder, calls)
+
+    payloads = _parse_sse_payloads(events)
+    assert next(event for event in payloads if event["type"] == "TOOL_CALL_RESULT")["toolCallId"] == start_id
+    assert next(event for event in payloads if event.get("name") == "job_script_output")["value"] == {**receipt, "tool_call_id": start_id}
+
+
 def test_replayed_choice_marker_is_not_shown_as_a_tool_call():
     graph = _FakeBasicGraph([])
     backfill, _, _ = graph._emit_tool_result_events_from_messages(

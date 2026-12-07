@@ -68,7 +68,7 @@ path 端点（urls.py:57-63）：`api/test/`（request_test，receiver.py:107）
 - `[alerts#20260701-009]` 补录动作规则、执行记录、Celery 任务、ActionEngine 与 job_mgmt 回调入口。
 
 ## 6. 风险 / 待确认
-- 与 monitor/log 各自产生的 Alert 如何统一收敛到本模块【待确认】。
+- 与 monitor/log 各自产生的 Alert 如何统一收敛到本模块：人工关闭已可经 NATS 回写 WeOpsX 监控 / 日志领域告警（页面可选不回写），外部源不回写；完整双向生命周期仍待确认。
 - 动作处理目前仅落地 `job` 类型，其它动作类型（如 ITSM/Webhook）在前端配置中仍为禁用态【已实现/已存在，范围受限】。
 - 富化提供方当前仍以现有提供方与投影配置为主，跨外部系统的丰富度与失败补偿策略【待确认】。
 

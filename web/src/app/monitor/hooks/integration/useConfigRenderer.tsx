@@ -28,6 +28,10 @@ import {
   ScriptWindowsRunAsBanner
 } from '@/app/monitor/(pages)/integration/list/detail/configure/scriptCollectForm';
 import Password from '@/components/password';
+import {
+  COLLECT_INTERVAL_MIN_SECONDS,
+  collectIntervalInputMin
+} from './collectInterval';
 import GroupTreeSelector from '@/components/group-tree-select';
 import { useTranslation } from '@/utils/i18n';
 import FieldGuideTip from '@/components/field-guide-tip';
@@ -461,11 +465,11 @@ export const useConfigRenderer = () => {
             validator: async (_: unknown, value: unknown) => {
               if (value !== undefined && value !== null && value !== '') {
                 const num = Number(value);
-                if (Number.isFinite(num) && num < 60) {
+                if (Number.isFinite(num) && num < COLLECT_INTERVAL_MIN_SECONDS) {
                   throw new Error(
                     t(
                       'monitor.integrations.intervalMin60',
-                      '采集间隔不能小于 60 秒'
+                      '采集间隔不能小于 10 秒'
                     )
                   );
                 }
@@ -626,7 +630,12 @@ export const useConfigRenderer = () => {
               placeholder={widget_props.placeholder || label}
               className="mr-[10px] align-middle"
               style={formWidgetWidthStyle(widgetStyle)}
-              min={widget_props.min || 1}
+              min={
+                name === 'interval'
+                  ? collectIntervalInputMin(widget_props.min)
+                  : // 显式 0 要保留。|| 会把 0 当成没写，空闲连接就无法填 0。
+                    (widget_props.min ?? 1)
+              }
               precision={
                 widget_props.precision !== undefined
                   ? widget_props.precision

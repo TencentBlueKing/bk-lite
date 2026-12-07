@@ -160,6 +160,11 @@ def parse_operator_payload(action: str, data) -> dict:
             if reason is not None and not isinstance(reason, str):
                 _validation_error("reason 必须是字符串")
             result["reason"] = reason
+        if "close_source" in data:
+            close_source = data["close_source"]
+            if not isinstance(close_source, bool):
+                _validation_error("close_source 必须是布尔值")
+            result["close_source"] = close_source
     elif action == "acknowledge":
         pass
     else:

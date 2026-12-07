@@ -33,7 +33,7 @@
 - Celery 任务与调度【已实现/已存在】：
   - `tasks/grouping_rule.py:sync_instance_and_group`（同步实例分组，查 VM）—— 由 beat 每 10 分钟触发（`config.py:8-11`）。
   - `tasks/monitor_policy.py:retry_alert_center_lifecycle_notify_task`（告警中心生命周期通知重试，`monitor_policy.py:100`）—— 由 beat 每 5 分钟触发（`config.py:12-15`）。
-  - `tasks/monitor_policy.py:scan_policy_task`（策略扫描评估）—— 不在静态 `config.py` 中，而是按每条策略的 `schedule`（min/hour/day）动态注册为 django-celery-beat 的 `PeriodicTask`（任务名 `scan_policy_task_{policy_id}`），在策略保存时由 `views/monitor_policy.py:380-395` 创建/更新（crontab 由 `format_crontab` 依策略调度生成，`views/monitor_policy.py:340-378`）；仍属周期调度，只是周期随策略而定，非 NATS 触发。
+  - `tasks/monitor_policy.py:scan_policy_task`（策略扫描评估）—— 不在静态 `config.py` 中，而是按每条策略的 `schedule`（sec/min/hour/day）动态注册为 django-celery-beat 的 `PeriodicTask`（任务名 `scan_policy_task_{policy_id}`）。`sec` 用 `IntervalSchedule`（10–59 秒），分钟、小时、天仍用 `format_crontab` 生成的 crontab；一条任务只填一种调度。仍属周期调度，只是周期随策略而定，非 NATS 触发。
 - 策略扫描服务层 `tasks/services/policy_scan/`：`scanner.py`、`metric_query.py`、`alert_detector.py`、`event_alert_manager.py`、`snapshot_recorder.py`（入口 `MonitorPolicyScan`）。
 - 多指标条件【已实现】：`query_condition.type=multi`，2–5 个条件、组合方式仅全部满足、级别取最低、前置条件只做门槛。判定在 `tasks/utils/policy_calculate_multi.py`，事件形状与 `calculate_alerts` 一致。策略组按 `condition_thresholds` 改各条件阈值。条件条目可不带 `source`（原生指标）；`source: formula` 时该条是条件内公式，操作数在 `operands[]`，结果名称是条目 `metric_name`。契约见 `specs/changes/monitor-policy-multi-metric/spec.md` 与 `specs/changes/monitor-policy-condition-source/spec.md`。
 - `retry_alert_center_lifecycle_notify_task` 关键约束【已实现/已存在】：每次最多取 200 条待重试告警（`monitor_policy.py:110`）；单条最大重试 10 次（`alert_center_retry_count__lt=10`，`monitor_policy.py:109`）；达上限的告警以 ERROR 汇总告警并不再补偿，需人工介入（`monitor_policy.py:149-154`）。

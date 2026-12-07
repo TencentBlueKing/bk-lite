@@ -300,7 +300,7 @@
           "warning": "Warnings {count}",
           "refresh": "Refresh",
           "loading": "Reading this probe's stderr",
-          "unsupported": "Only Telegraf is supported for now",
+          "unsupported": "This probe is not supported",
           "offline": "The node is offline, so local logs cannot be read",
           "executorStopped": "The executor is not running",
           "notConfigured": "This probe has no bound configuration",

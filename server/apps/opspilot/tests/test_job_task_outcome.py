@@ -1,6 +1,6 @@
 import pytest
 
-from apps.opspilot.services.job_task_outcome import format_job_task_outcome
+from apps.opspilot.services.job_task_outcome import format_job_task_outcome, job_task_outcome_from_receipt
 
 
 def _target(name="节点甲", *, exit_code=0, timed_out=False, stdout=""):
@@ -166,3 +166,27 @@ def test_target_identity_or_count_mismatch_does_not_claim_completion(targets, ex
     text = format_job_task_outcome("启动组件", "operation", result, verified=True, requires_transition=False)
     assert "已完成「启动组件」" not in text
     assert "与确认范围不一致" in text
+
+
+@pytest.mark.parametrize(
+    ("result", "expected_status", "expected_text"),
+    [
+        (_payload(_target(stdout=_wrapped("widget RUNNING"))), "verified", "已完成"),
+        (_payload(_target(stdout="widget RUNNING")), "unconfirmed", "未能确认"),
+        (_payload(_target(exit_code=1), status="失败", execution_status="failed"), "failed", "未完成"),
+        (
+            _payload(_target(exit_code=1, stdout=_wrapped("widget STOPPED", verification_rc=1)), status="失败", execution_status="failed"),
+            "verification_failed",
+            "核验未通过",
+        ),
+        (_payload(_target(stdout=_wrapped("widget RUNNING")), expected_target_count=2), "partial", "仅部分目标"),
+        (_payload(status="已取消", execution_status="cancelled"), "cancelled", "已取消"),
+        (_payload(_target(timed_out=True), status="失败", execution_status="timeout"), "unconfirmed", "变更结果未确认"),
+    ],
+)
+def test_task_status_and_summary_share_the_same_receipt_decision(result, expected_status, expected_text):
+    outcome = job_task_outcome_from_receipt("重启组件", "operation", result, verified=True, requires_transition=False)
+
+    assert outcome.status == expected_status
+    assert outcome.task_id == 42
+    assert expected_text in outcome.text

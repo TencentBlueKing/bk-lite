@@ -1,3 +1,5 @@
+import { stripChoicePromptFromContent } from '@bk-lite/chat-content/userChoiceOptions';
+
 export interface WebchatChoiceOption {
   key: string;
   label: string;
@@ -97,14 +99,19 @@ export function attachChoiceHistory<T extends { sender: string; content: string 
 ): T[] {
   return messages.map((message, index) => {
     if (message.sender !== 'bot' || typeof message.content !== 'string') return message;
-    const choice = choiceValueFromVisibleText(message.content);
+    const requests = message.metadata?.userChoiceRequests;
+    const remainingContent = stripChoicePromptFromContent(
+      message.content,
+      Array.isArray(requests) ? requests : undefined,
+    );
+    const choice = choiceValueFromVisibleText(remainingContent);
     if (!choice) return message;
     const later = messages.slice(index + 1).find((item) => item.sender === 'user' && typeof item.content === 'string' && item.content.trim());
     const answer = typeof later?.content === 'string' ? later.content.trim() : '';
     const matched = choice.options?.find((option) => option.label === answer || option.key === answer);
     return {
       ...message,
-      content: stripWebchatChoiceDump(message.content, choice),
+      content: stripWebchatChoiceDump(remainingContent, choice),
       metadata: {
         ...(message.metadata || {}),
         userChoice: {

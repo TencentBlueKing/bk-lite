@@ -181,9 +181,11 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
   return (
     <>
     <div
-      className={`flex min-h-7 items-center gap-0.5 text-xs transition-opacity duration-150 motion-reduce:transition-none
-        focus-within:pointer-events-auto focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100
-        ${isBot ? '-ml-1.5 mt-1' : 'justify-end'} ${visible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+      className={`flex items-center gap-0.5 text-xs transition-opacity duration-150 motion-reduce:transition-none
+        focus-within:max-h-none focus-within:overflow-visible focus-within:pointer-events-auto focus-within:opacity-100
+        [@media(hover:none)]:max-h-none [@media(hover:none)]:overflow-visible [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100
+        ${isBot ? '-ml-1.5 focus-within:mt-1 [@media(hover:none)]:mt-1' : 'justify-end'} ${isBot && visible ? 'mt-1' : ''}
+        ${visible ? 'opacity-100' : 'max-h-0 overflow-hidden pointer-events-none opacity-0'}`}
     >
       <button
         ref={copyBtnRef}

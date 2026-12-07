@@ -393,6 +393,7 @@ channel:
     receivers_system_user: 平台用户 ID 字符串，取自 GET /openapi/v1/system-mgmt/users 返回的 id，且必须属于当前组织。不要传用户名。1 到 100 个，不能重复。
     receivers_free_text: 渠道侧接收人名，原样附在消息里，不是平台用户 ID。1 到 100 个，每个最长 150 个字符，不能重复。
     receivers_default: 接收人列表。
+    attachments: 仅邮件渠道使用。最多 1 个对象的数组，每项只有 filename 和 content。content 为标准 base64，不超过 2.5 MiB。
 tag:
   # job
   job_execution: 作业执行
