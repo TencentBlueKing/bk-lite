@@ -18,7 +18,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 @pytest.fixture
 def flow():
     script = Script.objects.create(name="读取申请", content='echo "$1"', params=[{"name": "spec", "is_required": True}], team=[1])
-    target = Target.objects.create(name="执行机", ip="192.0.2.11", team=[1])
+    target = Target.objects.create(name="执行机", ip="192.0.2.11", team=[1], ssh_user="tester", ssh_password="test-only-secret")
     auto = {"kind": "job_template", "script_id": script.id, "target_id": target.id, "table_key": "machines", "params": {"spec": "size"}}
     auto["binding"] = {"operator": "publisher", "team_id": 1, "script_hash": payload_hash(script_payload(script))}
     workflow = Workflow.objects.create(key="batch", name="批量只读")

@@ -191,6 +191,7 @@ def _submit_batch(ticket, execution, config, progress):
             credential_actor=credential_actor(operator, ticket.domain, team),
             timeout_explicit=False,
             client_request_id=f"itsm-template-{execution.pk}-{index}",
+            allow_saved_script_request_id=True,
         )
         # 同事务持久化等待期限，进程若在提交后、派发前退出也会由作业平台收敛。
         ExecutionTimeoutService.arm_pending(job.pk)
@@ -255,6 +256,7 @@ def review_failed_row(ticket, execution, config, row_number, outcome):
             credential_actor=credential_actor(operator, ticket.domain, team),
             timeout_explicit=False,
             client_request_id=f"itsm-template-{execution.pk}-{row_number}-retry-{len(attempts)}",
+            allow_saved_script_request_id=True,
         )
         ExecutionTimeoutService.arm_pending(replacement.pk)
         transaction.on_commit(lambda job=replacement: ExecutionService._dispatch_or_raise(job), robust=True)
