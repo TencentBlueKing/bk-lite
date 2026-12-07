@@ -256,12 +256,24 @@ class ExecutionService:
             username=username,
             timeout_explicit=timeout_explicit,
             credential_actor=credential_actor,
+            client_request_id=client_request_id,
         )
         cls._dispatch_or_raise(execution)
         return execution
 
     @classmethod
-    def prepare_quick_execution(cls, *, data, team, authorized_team_ids, username, timeout_explicit, credential_actor=None, client_request_id=None):
+    def prepare_quick_execution(
+        cls,
+        *,
+        data,
+        team,
+        authorized_team_ids,
+        username,
+        timeout_explicit,
+        credential_actor=None,
+        client_request_id=None,
+        allow_saved_script_request_id=False,
+    ):
         """执行快速作业的相同校验并持久化，允许调用方将作业与业务回执在同一事务提交。"""
         target_source = data["target_source"]
         target_list = data["target_list"]
@@ -270,7 +282,7 @@ class ExecutionService:
 
         script = cls.fetch_authorized_script(data["script_id"], authorized_team_ids) if data.get("script_id") else None
         playbook = cls.fetch_authorized_playbook(data["playbook_id"], authorized_team_ids) if data.get("playbook_id") else None
-        if client_request_id and (script or playbook):
+        if client_request_id and (script or playbook) and not (script and allow_saved_script_request_id):
             raise ExecutionAuthorizationError("作业提交键只用于已确认的自定义脚本")
 
         name = data["name"]
