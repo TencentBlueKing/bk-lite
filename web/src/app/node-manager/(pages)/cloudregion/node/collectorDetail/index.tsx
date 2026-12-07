@@ -599,6 +599,11 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                 <div className="truncate text-sm font-medium">
                   {collector.collector_name}
                 </div>
+                {collector.dispatch_stopped ? (
+                  <div className="mt-1 text-xs text-[var(--color-text-3)]">
+                    {t('node-manager.cloudregion.node.dispatchStopped')}
+                  </div>
+                ) : null}
                 {collector.pack_version ? (
                   <div className="mt-1 text-xs text-[var(--color-text-3)]">
                     {t('node-manager.cloudregion.node.collectorVersion')}:{' '}

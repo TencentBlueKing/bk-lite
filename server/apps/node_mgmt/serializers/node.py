@@ -83,6 +83,11 @@ class BatchOperateNodeCollectorSerializer(serializers.Serializer):
     operation = serializers.ChoiceField(choices=["start", "restart", "stop"], required=True)
 
 
+class CollectorUninstallSerializer(serializers.Serializer):
+    node_ids = serializers.ListField(child=serializers.CharField(max_length=100), allow_empty=False)
+    collector_id = serializers.CharField(max_length=100)
+
+
 class BatchUpdateNodeOrganizationsSerializer(serializers.Serializer):
     node_ids = serializers.ListField(
         child=serializers.CharField(max_length=100),

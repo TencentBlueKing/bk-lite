@@ -55,7 +55,7 @@ NATS handlers（`@nats_client.register`，`nats/node.py`）：
 - WinRM：Windows 控制器远程安装由云区域内健康的 Ansible Executor 连接目标主机，固定使用 HTTPS/5986、NTLM 和服务端证书校验；Executor 将原生 `bklite-controller-bootstrap.exe` 分发到目标主机并执行，不新增独立 WinRM 服务。远程安装成功后尽力登记到 Windows「程序和功能」，失败不阻断安装。本机卸载不回写节点管理。页面远程卸载会清理该程序记录。
 - Celery：
   - 控制器：`install/uninstall_controller`。
-  - 采集器：`install_collector`（实际执行安装）；`uninstall_collector` 当前为占位任务，函数体仅 `pass`、未实现卸载逻辑（`tasks/installer.py:1148-1150`）。
+  - 采集器：`install_collector` 执行安装；`uninstall_collector` 先暂不下发并停止，再删除下发目录内的那一个包路径。成功后清理只属于该节点的配置、当前安装状态、组件版本和暂不下发。NATS Executor 拒绝卸载。
   - 收敛 / 超时（两组）：控制器安装侧 `converge_controller_install_connectivity_for_node`（`tasks/installer.py:722`）/ `timeout_controller_install_task`（`tasks/installer.py:766`）；采集器动作侧 `converge_collector_action_task_for_node`（`tasks/action_task.py:153`）/ `timeout_collector_action_task`（`tasks/action_task.py:217`）。
   - 其他：`discover_node_versions`、`sync_node_properties_to_sidecar`（推送配置到 sidecar.yaml）、`check_all_region_services`（健康检查 nats-executor/stargazer）。
 - 管理命令【已实现/已存在】：`node_init` 初始化内置节点数据；`collector_package_init` / `controller_package_init` 上传 collector/controller 包；`installer_init` 上传 latest 安装器对象，其中 Windows GUI 安装器使用默认 `installer` variant，Windows 远程安装产物使用 `--variant bootstrap` 上传到 `installer/windows/x86_64/bklite-controller-bootstrap.exe`；`node_token_init` / `reset_node_token` 生成或重置节点 token；`backfill_node_cpu_architecture`、`backfill_package_storage_paths`、`verify_architecture_rollout` 分别用于 CPU 架构回填、包对象路径回填与架构发布校验。
@@ -78,6 +78,6 @@ NATS handlers（`@nats_client.register`，`nats/node.py`）：
 - 模型：`models/sidecar.py:44-49`（Node.node_type/install_method）、`models/sidecar.py:162-168`（SidecarApiToken）、`models/cloud_region.py:9`（CloudRegion.proxy_address）、`models/cloud_region.py:30-42`（CloudRegionService）。
 - NATS handlers：`nats/node.py` 的 `get_cloud_region_proxy_address`、`install_collector` / `install_managed_component`、`install_controller`。
 - 安装事件流（NATS core）：`tasks/installer.py:591-604`、`server/nats_client/clients.py:256-285`。
-- Celery 收敛/超时与卸载：`tasks/installer.py:722,766`、采集器卸载占位任务 `tasks/installer.py:1148-1150`、`tasks/action_task.py:153,217`。
+- Celery 收敛/超时与卸载：`tasks/installer.py` 的 `uninstall_collector`、控制器安装收敛与超时；采集器动作侧 `tasks/action_task.py` 的收敛与超时。
 - migration：`migrations/0027_cloudregion_proxy_address.py`、`migrations/0035_backfill_container_node_cpu_architecture.py`。
 - 管理命令与安装令牌：`management/commands/{node_init.py:8,collector_package_init.py:7,controller_package_init.py:7,installer_init.py:10,node_token_init.py:8,reset_node_token.py:8,backfill_node_cpu_architecture.py:11,backfill_package_storage_paths.py:12,verify_architecture_rollout.py:10}`、`views/sidecar.py:338,395,532,564,583`、`services/install_token.py:11,103`、`services/installer_session.py:51`。

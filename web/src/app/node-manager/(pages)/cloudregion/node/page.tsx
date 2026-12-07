@@ -670,6 +670,10 @@ const Node = () => {
               );
             }
           );
+          const dispatchStoppedCount = allCollectors.filter(
+            (collector: { dispatch_stopped?: boolean }) =>
+              collector.dispatch_stopped === true
+          ).length;
           const upgradeableCollectors = listNodeUpgradeableCollectors(record);
           const upgradeableIds = new Set(
             upgradeableCollectors.map((item) => item.componentId)
@@ -713,10 +717,22 @@ const Node = () => {
               );
             })
             .filter(Boolean);
+          const dispatchStoppedTag =
+            dispatchStoppedCount > 0 ? (
+              <Tag
+                key="dispatch-stopped"
+                className="cursor-pointer py-1 px-2"
+                onClick={() => handleCollectorTagClick(record, allCollectors)}
+              >
+                {t('node-manager.cloudregion.node.dispatchStopped')}:{' '}
+                {dispatchStoppedCount}
+              </Tag>
+            ) : null;
           if (
             statusTags.length === 0 &&
             upgradeableTags.length === 0 &&
-            focusTags.length === 0
+            focusTags.length === 0 &&
+            dispatchStoppedTag === null
           ) {
             return <span>--</span>;
           }
@@ -725,6 +741,7 @@ const Node = () => {
               {upgradeableTags}
               {focusTags}
               {statusTags}
+              {dispatchStoppedTag}
             </div>
           );
         }
@@ -760,6 +777,7 @@ const Node = () => {
       'startCollector',
       'restartCollector',
       'stopCollector',
+      'uninstallCollector',
       'uninstallController'
     ];
     if (collectorOperationTypes.includes(config.type)) {

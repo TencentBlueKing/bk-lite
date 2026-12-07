@@ -77,6 +77,7 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
       getCollectorlist,
       getPackageList,
       installCollector,
+      uninstallCollector,
       batchOperationCollector,
       getConfiglist,
       applyConfig
@@ -85,7 +86,7 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
     const nodeStateEnum = commonContext?.nodeStateEnum || {};
     const cloudId = useCloudId();
     const collectorFormRef = useRef<FormInstance>(null);
-    const popcConfirmArr = ['restartCollector'];
+    const popcConfirmArr = ['restartCollector', 'uninstallCollector'];
     const [type, setType] = useState<string>('installCollector');
     const [nodeIds, setNodeIds] = useState<string[]>(['']);
     const [collectorVisible, setCollectorVisible] = useState<boolean>(false);
@@ -390,6 +391,14 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
             };
             extraConfig = { collectorId: collector || undefined };
             request = batchOperationCollector;
+            break;
+          case 'uninstallCollector':
+            params = {
+              node_ids: nodeIds,
+              collector_id: collector
+            };
+            extraConfig = { collectorId: collector || undefined };
+            request = uninstallCollector;
             break;
           case 'installCollector':
           default:

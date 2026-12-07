@@ -58,7 +58,8 @@ export type OperationType =
   | 'installCollector'
   | 'startCollector'
   | 'restartCollector'
-  | 'stopCollector';
+  | 'stopCollector'
+  | 'uninstallCollector';
 
 // 文案配置
 export interface OperationTextConfig {
@@ -143,6 +144,7 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
     getCollectorNodes,
     getCollectorOperationNodes,
     installCollector,
+    uninstallCollector,
     batchOperationCollector
   } = useNodeManagerApi();
   const { getManualInstallStatus, getInstallCommand } = useControllerApi();
@@ -293,6 +295,12 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
         error: t('node-manager.cloudregion.node.restartError'),
         timeout: t('node-manager.cloudregion.node.restartTimeout'),
         running: t('node-manager.cloudregion.node.restarting')
+      },
+      uninstallCollector: {
+        success: t('node-manager.cloudregion.node.successUninstall'),
+        error: t('node-manager.cloudregion.node.failUninstall'),
+        timeout: t('node-manager.cloudregion.node.uninstallTimeout'),
+        running: t('node-manager.cloudregion.node.uninstalling')
       }
     };
     return textMap[operationType];
@@ -792,18 +800,20 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
           current: paginationRef.current.current,
           pageSize: paginationRef.current.pageSize
         });
-        const response =
-          operationType === 'installCollector'
-            ? await getCollectorNodes({
-              taskId: taskIds,
-              page: pageQuery.page,
-              page_size: pageQuery.page_size
-            })
-            : await getCollectorOperationNodes({
-              taskId: taskIds,
-              page: pageQuery.page,
-              page_size: pageQuery.page_size
-            });
+        const usesCollectorTaskProgress =
+          operationType === 'installCollector' ||
+          operationType === 'uninstallCollector';
+        const response = usesCollectorTaskProgress
+          ? await getCollectorNodes({
+            taskId: taskIds,
+            page: pageQuery.page,
+            page_size: pageQuery.page_size
+          })
+          : await getCollectorOperationNodes({
+            taskId: taskIds,
+            page: pageQuery.page,
+            page_size: pageQuery.page_size
+          });
         if (!requestGuardRef.current.shouldContinue(currentGeneration)) {
           return;
         }
@@ -825,7 +835,8 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
         );
         if (retryTaskIds.length > 0) {
           const fetchRetryNodes =
-            operationType === 'installCollector'
+            operationType === 'installCollector' ||
+            operationType === 'uninstallCollector'
               ? getCollectorNodes
               : getCollectorOperationNodes;
           for (const retryTaskId of retryTaskIds) {
@@ -991,6 +1002,13 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
         content2: t(
           'node-manager.cloudregion.node.confirmFinishRestartContent2'
         )
+      },
+      uninstallCollector: {
+        title: t('node-manager.cloudregion.node.confirmFinishUninstallTitle'),
+        content1: t('node-manager.cloudregion.node.confirmFinishContent1'),
+        content2: t(
+          'node-manager.cloudregion.node.confirmFinishUninstallContent2'
+        )
       }
     };
     return operationTextMap[operationType];
@@ -1092,6 +1110,19 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
         const retryPayload = await installCollector({
           collector_package: collectorPackageId,
           nodes: [String(nodeId)]
+        });
+        rememberCollectorRetryTask(retryPayload);
+      } else if (operationType === 'uninstallCollector') {
+        if (!collectorId) {
+          notification.error({
+            message: t('node-manager.cloudregion.node.retry'),
+            description: 'Missing collector info'
+          });
+          return;
+        }
+        const retryPayload = await uninstallCollector({
+          collector_id: collectorId,
+          node_ids: [String(nodeId)]
         });
         rememberCollectorRetryTask(retryPayload);
       } else {

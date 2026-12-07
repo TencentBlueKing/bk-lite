@@ -36,6 +36,7 @@ const CollectorOperation: React.FC<CollectorOperationProps> = ({
       startCollector: t('node-manager.cloudregion.node.startCollector'),
       restartCollector: t('node-manager.cloudregion.node.restartCollector'),
       stopCollector: t('node-manager.cloudregion.node.stopCollector'),
+      uninstallCollector: t('node-manager.cloudregion.node.uninstallCollector'),
       uninstallController: t(
         'node-manager.cloudregion.node.uninstallController'
       )

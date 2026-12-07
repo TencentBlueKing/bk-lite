@@ -15,8 +15,15 @@ from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.models import NodeCollectorInstallStatus
 from apps.node_mgmt.models.action import CollectorActionTask, CollectorActionTaskNode
-from apps.node_mgmt.models.sidecar import Action, ChildConfig, Collector, CollectorConfiguration, Node
+from apps.node_mgmt.models.sidecar import ChildConfig, Collector, CollectorConfiguration, CollectorDispatchHold, Node
 from apps.node_mgmt.serializers.node import NodeSerializer
+from apps.node_mgmt.services.collector_dispatch import (
+    REASON_NOT_INSTALLED,
+    REASON_START_FIRST,
+    commit_collector_operation,
+    held_node_ids,
+    present_node_ids,
+)
 from apps.node_mgmt.services.node_status_filter import apply_display_collector_status
 from apps.node_mgmt.services.sidecar import Sidecar
 from apps.node_mgmt.tasks.action_task import ACTION_TASK_TIMEOUT_SECONDS, timeout_collector_action_task
@@ -149,6 +156,7 @@ class NodeService:
 
         # 先查询安装状态，收集安装记录中涉及的 collector_id
         node_ids = [node["id"] for node in node_data]
+        held_pairs = set(CollectorDispatchHold.objects.filter(node_id__in=node_ids).values_list("node_id", "collector_id")) if node_ids else set()
         node_install_map = {}
         objs = NodeCollectorInstallStatus.objects.filter(node__in=node_ids)
         for obj in objs:
@@ -183,6 +191,7 @@ class NodeService:
                 for install_item in node_collector_install:
                     collector_obj = collector_dict.get(install_item["collector_id"])
                     install_item["collector_name"] = collector_obj.name if collector_obj else None
+                    install_item["dispatch_stopped"] = (node["id"], install_item["collector_id"]) in held_pairs
 
                 node["status"]["collectors_install"] = node_collector_install
 
@@ -196,6 +205,7 @@ class NodeService:
                 collector_id = collector.get("collector_id")
                 collector_obj = collector_dict.get(collector_id)
                 collector["collector_name"] = collector_obj.name if collector_obj else None
+                collector["dispatch_stopped"] = (node["id"], collector_id) in held_pairs
 
                 NodeService._apply_configuration_fields(
                     collector,
@@ -265,19 +275,21 @@ class NodeService:
         created_by="",
         domain="domain.com",
         updated_by_domain="domain.com",
+        reported_collector_ids=None,
     ):
-        """批量操作节点采集器"""
-        # 一次性查询所有节点，避免重复查询
-        nodes = Node.objects.filter(id__in=node_ids).select_related("cloud_region")
-        total_count = nodes.count()
+        """批量操作节点采集器。停止留下暂不下发，启动清除它，重启在暂不下发时失败。"""
+        nodes = list(Node.objects.filter(id__in=node_ids).select_related("cloud_region"))
+        total_count = len(nodes)
         if total_count == 0:
             raise BaseAppException("No valid nodes found for collector operation")
+        if operation not in ("start", "stop", "restart"):
+            raise BaseAppException("不支持的采集器操作")
 
-        cloud_region = None
-        first_node = nodes.first()
-        if first_node:
-            cloud_region = first_node.cloud_region
+        collector = Collector.objects.filter(id=collector_id).first()
+        if collector is None:
+            raise BaseAppException("采集器不存在")
 
+        cloud_region = nodes[0].cloud_region
         task_obj = CollectorActionTask.objects.create(
             collector_id=collector_id,
             cloud_region=cloud_region,
@@ -306,39 +318,35 @@ class NodeService:
         task_nodes = {
             item.node_id: item for item in CollectorActionTaskNode.objects.filter(task_id=task_obj.id, node_id__in=[node.id for node in nodes])
         }
+        present = present_node_ids(nodes, collector.id)
+        if reported_collector_ids and str(collector.id) in {str(item) for item in reported_collector_ids}:
+            present.update(node.id for node in nodes)
+        held = held_node_ids([node.id for node in nodes], collector.id)
+        nodes_with_config = set(CollectorConfiguration.objects.filter(collector=collector, nodes__in=nodes).values_list("nodes__id", flat=True))
+        accepted = 0
 
-        # 如果是 start 或 restart 操作，需要检查并创建默认配置
-        if operation in ["start", "restart"]:
-            try:
-                collector = Collector.objects.get(id=collector_id)
-
-                # 批量查询已有配置的节点，避免N+1查询
-                nodes_with_config = CollectorConfiguration.objects.filter(collector=collector, nodes__in=nodes).values_list("nodes__id", flat=True)
-
-                nodes_with_config_set = set(nodes_with_config)
-
-                # 只为没有配置的节点创建默认配置
-                for node in nodes:
-                    if node.id not in nodes_with_config_set:
-                        NodeService._create_collector_default_config(node, collector)
-
-            except Collector.DoesNotExist:
-                logger.error(f"Collector {collector_id} does not exist")
-            except Exception as e:
-                logger.error(f"Error checking/creating default config for collector {collector_id}: {e}")
-
-        # 执行原有的操作逻辑
         for node in nodes:
-            action_data = {
-                "collector_id": collector_id,
-                "properties": {operation: True},
-                "task_id": task_obj.id,
-            }
-            action, created = Action.objects.get_or_create(node=node)
-            action.action.append(action_data)
-            action.save()
-
             task_node = task_nodes.get(node.id)
+            if node.id not in present:
+                NodeService._mark_collector_operation_failed(task_node, collector.id, operation, REASON_NOT_INSTALLED)
+                continue
+            if operation == "restart" and node.id in held:
+                NodeService._mark_collector_operation_failed(task_node, collector.id, operation, REASON_START_FIRST)
+                continue
+            try:
+                if operation in ("start", "restart") and node.id not in nodes_with_config:
+                    NodeService._create_collector_default_config(node, collector)
+                commit_collector_operation(node, collector, operation, task_id=task_obj.id)
+            except Exception as exc:
+                logger.warning(
+                    "collector operation failed, task_id=%s, node_id=%s, failed_stage=enqueue, error_type=%s",
+                    task_obj.id,
+                    node.id,
+                    type(exc).__name__,
+                )
+                NodeService._mark_collector_operation_failed(task_node, collector.id, operation, "采集器操作失败")
+                continue
+            accepted += 1
             if task_node and task_node.status == "waiting":
                 task_node.status = "running"
                 task_node.result = {
@@ -365,12 +373,43 @@ class NodeService:
                 }
                 task_node.save(update_fields=["status", "result"])
 
-        timeout_collector_action_task.apply_async(
-            args=[task_obj.id],
-            countdown=ACTION_TASK_TIMEOUT_SECONDS,
-        )
+        error_count = total_count - accepted
+        if error_count:
+            task_obj.error_count = error_count
+            if accepted == 0:
+                task_obj.status = "error"
+            task_obj.save(update_fields=["error_count", "status"])
+
+        if accepted:
+            timeout_collector_action_task.apply_async(
+                args=[task_obj.id],
+                countdown=ACTION_TASK_TIMEOUT_SECONDS,
+            )
 
         return task_obj.id
+
+    @staticmethod
+    def _mark_collector_operation_failed(task_node, collector_id, operation, message):
+        if task_node is None:
+            return
+        task_node.status = "error"
+        task_node.result = {
+            "overall_status": "error",
+            "final_message": message,
+            "steps": [
+                {
+                    "action": "dispatch_command",
+                    "status": "error",
+                    "message": message,
+                    "timestamp": dj_timezone.now().isoformat(),
+                    "details": {
+                        "collector_id": collector_id,
+                        "operation": operation,
+                    },
+                }
+            ],
+        }
+        task_node.save(update_fields=["status", "result"])
 
     @staticmethod
     def _create_collector_default_config(node, collector):

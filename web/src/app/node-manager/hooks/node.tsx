@@ -327,6 +327,17 @@ const useCollectorItems = (): MenuProps['items'] => {
           </PermissionWrapper>
         ),
         key: 'stopCollector'
+      },
+      {
+        label: (
+          <PermissionWrapper
+            className="customMenuItem"
+            requiredPermissions={['OperateCollector']}
+          >
+            {t('node-manager.cloudregion.node.uninstallCollector')}
+          </PermissionWrapper>
+        ),
+        key: 'uninstallCollector'
       }
     ],
     [t]
@@ -474,6 +485,15 @@ const buildNodeSearchFieldConfigs = ({
         { id: 'not_started', name: t('node-manager.cloudregion.node.notStarted') },
         { id: '10', name: t('node-manager.cloudregion.node.installing') },
         { id: '12', name: t('node-manager.cloudregion.node.failInstall') }
+      ]
+    },
+    {
+      name: 'dispatch_stopped',
+      label: t('node-manager.cloudregion.node.dispatchStopped'),
+      lookup_expr: 'in',
+      options: [
+        { id: 'true', name: t('node-manager.cloudregion.node.yes') },
+        { id: 'false', name: t('node-manager.cloudregion.node.no') }
       ]
     },
     {

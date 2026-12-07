@@ -10,12 +10,12 @@ from rest_framework.test import APIClient
 
 from apps.base.models import User, UserAPISecret
 from apps.node_mgmt.models import CloudRegion, Collector, Node, NodeComponentVersion, NodeOrganization
-from apps.node_mgmt.models.installer import ControllerTask, ControllerTaskNode
+from apps.node_mgmt.models.installer import CollectorTask, CollectorTaskNode, ControllerTask, ControllerTaskNode
 from apps.node_mgmt.models.package import PackageVersion
+from apps.node_mgmt.openapi_serializers import NodeListQuerySerializer
 from apps.node_mgmt.serializers.installer import ControllerInstallRequestSerializer
 from apps.node_mgmt.services.installer import InstallerService
 from apps.node_mgmt.services.node import NodeService
-from apps.node_mgmt.openapi_serializers import NodeListQuerySerializer
 from apps.system_mgmt.models import Group, Menu, Role
 from apps.system_mgmt.models import User as SystemUser
 
@@ -30,6 +30,7 @@ COMMAND_URL = "/openapi/v1/node/controllers/install-command"
 TASKS_URL = "/openapi/v1/node/install-tasks"
 COLLECTOR_INSTALL_URL = "/openapi/v1/node/collectors/install"
 OPERATE_URL = "/openapi/v1/node/collectors/operate"
+UNINSTALL_URL = "/openapi/v1/node/collectors/uninstall"
 BIND_URL = "/openapi/v1/node/configurations/bind"
 
 
@@ -391,6 +392,45 @@ def test_api_tenant_cannot_operate_other_org_collector(tenants, monkeypatch):
     assert response.status_code == 400
     assert response.json()["message"] == "节点不存在"
     assert called["value"] is False
+
+
+def test_api_tenant_can_uninstall_collector_on_own_node(tenants, monkeypatch):
+    region = _region()
+    node = _node(region, name="own", organization=tenants.a.team.id)
+    delayed = {}
+
+    def _delay(task_id):
+        delayed["task_id"] = task_id
+
+    monkeypatch.setattr("apps.node_mgmt.tasks.installer.uninstall_collector.delay", _delay)
+    response = APIClient().post(
+        UNINSTALL_URL,
+        {"node_ids": [node.id], "collector_id": "telegraf-linux"},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["data"]["task_id"] == delayed["task_id"]
+    task = CollectorTask.objects.get(id=delayed["task_id"])
+    assert task.type == "uninstall"
+    assert task.collector_id == "telegraf-linux"
+    assert CollectorTaskNode.objects.filter(task=task, node=node).exists()
+
+
+def test_api_tenant_cannot_uninstall_collector_on_other_org_node(tenants):
+    region = _region()
+    node = _node(region, name="other", organization=tenants.b.team.id)
+    response = APIClient().post(
+        UNINSTALL_URL,
+        {"node_ids": [node.id], "collector_id": "telegraf-linux"},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["message"] == "节点不存在"
+    assert not CollectorTask.objects.filter(type="uninstall").exists()
 
 
 def test_api_tenant_can_bind_configuration_on_own_node(tenants, monkeypatch):
