@@ -164,7 +164,11 @@ def test_task_save_rejects_existing_alias_target(graph, monkeypatch):
         duplicate,
         data={"name": "edited duplicate"},
         partial=True,
-        context={"request": SimpleNamespace(user=SimpleNamespace(username="test"), COOKIES={"current_team": "1"})},
+        context={
+            "request": SimpleNamespace(
+                user=SimpleNamespace(username="test", domain="test", group_list=[{"id": 1}], roles=[]), COOKIES={"current_team": "1"}
+            )
+        },
     )
     assert not serializer.is_valid()
     assert "其他采集任务" in str(serializer.errors)
@@ -293,7 +297,14 @@ def serializer(t, data, monkeypatch):
     monkeypatch.setattr("apps.core.utils.serializers.get_permission_rules", lambda *a, **kw: {"team": [1]})
     monkeypatch.setattr(CmdbRulesFormatUtil, "format_user_groups_permissions", lambda *a, **kw: {})
     return CollectModelSerializer(
-        t, data=data, partial=True, context={"request": SimpleNamespace(user=SimpleNamespace(username="test"), COOKIES={"current_team": "1"})}
+        t,
+        data=data,
+        partial=True,
+        context={
+            "request": SimpleNamespace(
+                user=SimpleNamespace(username="test", domain="test", group_list=[{"id": 1}], roles=[]), COOKIES={"current_team": "1"}
+            )
+        },
     )
 
 
