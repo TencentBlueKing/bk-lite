@@ -2272,6 +2272,7 @@ def application_resource_topology_by_uuid(inst_uuid=None, depth=None, user_info=
             depth=resolved_depth,
             permission_map=permission_map,
             user=user,
+            language=_resolve_nats_cmdb_language(user_info),
         )
     except BaseAppException:
         return _topo_search_lite_failure("not_found", "实例不存在")

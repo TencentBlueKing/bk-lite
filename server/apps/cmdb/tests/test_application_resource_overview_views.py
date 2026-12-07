@@ -98,7 +98,7 @@ def test_application_resource_topology_ok(superuser, monkeypatch):
     monkeypatch.setattr(
         f"{VIEWS}.ApplicationResourceOverviewService.build_application_topology",
         staticmethod(
-            lambda inst_id, model_id, depth=1, permission_map=None, user=None: {
+            lambda inst_id, model_id, depth=1, permission_map=None, user=None, language=None: {
                 "center": {"id": APP_UUID},
                 "nodes": [],
                 "links": [],
@@ -124,7 +124,7 @@ def test_application_resource_topology_accepts_depth_five(superuser, monkeypatch
     monkeypatch.setattr(
         f"{VIEWS}.ApplicationResourceOverviewService.build_application_topology",
         staticmethod(
-            lambda inst_id, model_id, depth=1, permission_map=None, user=None: captured.update(depth=depth)
+            lambda inst_id, model_id, depth=1, permission_map=None, user=None, language=None: captured.update(depth=depth)
             or {
                 "center": {"id": APP_UUID},
                 "nodes": [],
