@@ -11,6 +11,7 @@ import PlatformApiTask from '../platformApiTask';
 import CloudTask from '../cloudTask';
 import SnmpTask from '../snmpTask';
 import VMTask from '../vmTask';
+import HypervTask from '../hypervTask';
 import WinSphereTask from '../winsphereTask';
 import InfluxdbTask from '../influxdbTask';
 import IPMITask from '../ipmiTask';
@@ -132,8 +133,9 @@ function credentialFor(form: keyof typeof components, entry: Entry): CredentialP
 }
 
 it.each(entries.filter((entry) => entry.binding))('$id 页面手动与已有凭据生成可回放的创建、编辑请求', async (entry) => {
-  const formKind = (entry.id === 'pc' ? 'winrm' : entry.id === 'config_file' ? 'config_file' : getCredentialDescriptor(entry)?.formKind) as keyof typeof components;
-  const Component = components[formKind];
+  const formKind = (entry.id === 'pc' || entry.id === 'hyperv_host' ? 'winrm' : entry.id === 'config_file' ? 'config_file' : getCredentialDescriptor(entry)?.formKind) as keyof typeof components;
+  const Component: React.ComponentType<React.ComponentProps<typeof HypervTask>> | undefined =
+    entry.id === 'hyperv_host' ? HypervTask : components[formKind];
   expect(Component).toBeTruthy();
   const modelItem = { ...entry, credential_category: entry.binding!.split('/')[0], credential_type_keys: [entry.binding!.split('/')[1]], credential_schema: schema };
   state.target = { inst_uuid: '63e4a531-b6bb-43cc-9eae-8eb8a09f795e', model_id: entry.model_id, inst_name: 'page-target',
