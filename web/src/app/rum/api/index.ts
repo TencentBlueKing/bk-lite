@@ -32,6 +32,8 @@ export interface RumApplicationView {
   controlUnavailable?: boolean;
 }
 
+export type RumTraceLinkState = 'linked' | 'unlinked' | 'no_traffic' | 'unknown';
+
 export interface RumApplicationStatus {
   application: string;
   enabled: boolean;
@@ -40,6 +42,7 @@ export interface RumApplicationStatus {
   store: { state: 'ok' | 'waiting'; at?: number };
   controllerUnreachable?: boolean;
   checkedAt: number;
+  traceLink?: { state: RumTraceLinkState; window: '1h' };
 }
 
 export interface RumSnippetInput {
