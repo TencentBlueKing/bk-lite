@@ -36,7 +36,10 @@ def build_json_membership_query(queryset, field_name, expected_values):
     支持 JSON contains 的数据库走原生查询；SQLite 等不支持 contains 的
     后端只物化主键和目标字段，再返回等价的主键条件。
     """
-    field = queryset.model._meta.get_field(field_name)
+    model = queryset.model
+    for part in field_name.split("__"):
+        field = model._meta.get_field(part)
+        model = field.related_model
     if not isinstance(field, JSONField):
         prepared = []
         for value in expected_values or []:
