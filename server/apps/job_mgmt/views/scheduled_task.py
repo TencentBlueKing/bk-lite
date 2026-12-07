@@ -26,6 +26,7 @@ from apps.job_mgmt.serializers.scheduled_task import (
 )
 from apps.job_mgmt.services.celery_dispatch import dispatch_celery_task
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
+from apps.job_mgmt.services.manual_target_secret import unconfigured_manual_message_for
 from apps.job_mgmt.services.scheduled_task_authz import ScheduledTaskTeamBoundaryError, validate_scheduled_task_resource_boundary
 from apps.job_mgmt.services.scheduled_task_service import ScheduledTaskService
 from apps.job_mgmt.services.script_params_service import ScriptParamsService
@@ -231,6 +232,9 @@ class ScheduledTaskViewSet(AuthViewSet):
                     {"error": job_message(request, "error.no_execution_targets", "No execution targets configured")},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            blocked = unconfigured_manual_message_for(instance.target_source, target_list)
+            if blocked:
+                return Response({"error": blocked, "message": blocked}, status=status.HTTP_400_BAD_REQUEST)
 
             # 处理参数：解析 is_modified=False 的参数并转换为字符串
             params = instance.params if isinstance(instance.params, list) else []
