@@ -7,7 +7,7 @@ import { ItsmListToolbar, ItsmListTabs, ItsmCreateButton, ItsmRowActions } from 
 
 import { Alert, Button, Empty, Popconfirm, Tag, Tooltip, message } from 'antd';
 import { ImportDialog } from '../components/import-dialog';
-import { CopyOutlined, PlayCircleOutlined } from '@ant-design/icons';
+import { EyeOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import { ItsmDrawer as OperateModal } from '@/app/itsm/components/interaction-surfaces';
 import { useTranslation } from '@/utils/i18n';
 import { useRouter } from 'next/navigation';
@@ -56,14 +56,6 @@ export default function WorkflowListPage() {
     try { const created = await api.createWorkflow({name:'新建流程',key:`flow_${Date.now()}`}) as {id:number}; router.push(`/itsp/workflow/designer/${created.id}`); }
     catch(error) { report(error); } finally { setBusy(false); }
   };
-  const duplicate = async (record: WorkflowListItem) => {
-    if (!record.published_version_no || busy) return;
-    setBusy(true);
-    try {
-      const copy = await api.duplicateWorkflow(record.id, record.published_version_no) as { id: number };
-      router.push(`/itsp/workflow/designer/${copy.id}`);
-    } catch (error) { report(error); } finally { setBusy(false); }
-  };
   const importFile = async (file: File) => {
     setBusy(true);
     try {
@@ -100,17 +92,20 @@ export default function WorkflowListPage() {
 </>} />
     <CustomTable fill queryKey={`${status}:${keyword}`} rowKey="id" dataSource={(data.items || []).filter(item=>(status === 'all' || (status === 'published' ? !!item.current_version_id : !item.current_version_id)) && `${item.name} ${item.key}`.toLowerCase().includes(keyword.trim().toLowerCase()))} columns={[
       {title:'流程名称',dataIndex:'name',key:'name',render:(value:string,row:WorkflowListItem)=><ItsmListEntry allowed={Boolean(data.can_edit)} href={`/itsp/workflow/designer/${row.id}`}>{value}</ItsmListEntry>}, {title:'标识',dataIndex:'key',key:'key'},
-      {title:'当前版本',key:'status',render:(_,row:WorkflowListItem)=><Tag color={row.current_version_id?'processing':'default'}>{row.current_version_id?`V${row.current_version_no}`:'未发布'}</Tag>},
-      {title:'操作',key:'action',fixed:'right',width:200,render:(_,row:WorkflowListItem)=><ItsmRowActions items={[
+      {title:'最新发布版本',key:'published_version',render:(_,row:WorkflowListItem)=><Tag color={row.published_version_no?'processing':'default'}>{row.published_version_no?`V${row.published_version_no}`:'未发布'}</Tag>},
+      {title:'当前预览版本',key:'preview_version',render:(_,row:WorkflowListItem)=>row.draft_version_no
+        ? <Tag color="warning">V{row.draft_version_no} 草稿</Tag>
+        : <Tag color={row.current_version_id || row.published_version_no?'processing':'default'}>{row.current_version_id
+          ? `V${row.current_version_no} 已启用` : row.published_version_no ? `V${row.published_version_no} 已发布` : '无设计版本'}</Tag>},
+      {title:'操作',key:'action',fixed:'right',width:120,render:(_,row:WorkflowListItem)=><ItsmRowActions items={[
         {key:'design',label:'设计',kind:'edit',hidden:!data.can_edit,onClick:()=>router.push(`/itsp/workflow/designer/${row.id}`)},
         {key:'versions',label:'版本管理',kind:'history',onClick:()=>void loadVersions(row)},
-        {key:'copy',label:t('itsm.design.copyFlow'),icon:<CopyOutlined />,more:true,hidden:!data.can_add || !data.can_edit || !row.published_version_no,disabled:busy,onClick:()=>void duplicate(row)},
         {key:'export',label:'导出',kind:'export',more:true,onClick:()=>void exportFile(row)},
       ]} />}
 
     ]} />
     <OperateModal fill title={`${selected?.name || ''} · 版本管理`} width={760} open={!!selected} footer={null} onCancel={()=>{requestId.current++;setSelected(null);}}>
-      <Alert type="info" showIcon className="mb-4 shrink-0" message="草稿可编辑，发布后锁定。启用历史版本仅影响新工单，已有工单继续使用原版本。" />
+      <Alert type="info" showIcon className="mb-4 shrink-0" message="草稿可编辑，发布后锁定。点击设计进入当前预览版本；启用历史版本仅影响新工单。" />
       {versionError ? <Alert type="error" message={versionError} action={<Button onClick={()=>selected && void loadVersions(selected)}>重试</Button>} /> : versionLoading ? <div role="status" aria-busy="true" aria-label="正在加载版本" className="flex min-h-0 flex-1 flex-col gap-2">
         <div aria-hidden="true" className="h-8 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)] motion-reduce:animate-none" />
         {Array.from({ length: 4 }, (_, index) => <div key={index} aria-hidden="true" className="h-10 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)] motion-reduce:animate-none" />)}
@@ -118,7 +113,10 @@ export default function WorkflowListPage() {
         {title:'版本',dataIndex:'version_no',render:value=>`V${value}`},
         {title:'状态',render:(_,row)=><Tag color={row.is_current?'processing':row.is_published?'default':'warning'}>{row.is_current?'当前版本':row.is_published?'历史版本':'草稿'}</Tag>},
         {title:'工单数',dataIndex:'ticket_count'},
-        {title:'操作',render:(_,row)=>row.is_published && !row.is_current && data.can_publish ? <Popconfirm title={`启用 V${row.version_no}？`} description="新工单将使用该版本，已有工单不受影响。" okText="确认启用" cancelText="取消" onConfirm={()=>enable(row)}><Tooltip title="启用此版本"><Button type="text" icon={<PlayCircleOutlined />} loading={switching===row.id} disabled={switching!==undefined} aria-label="启用此版本" /></Tooltip></Popconfirm>:null}
+        {title:'操作',render:(_,row)=><div className="flex items-center gap-1">
+          {row.is_published && data.can_edit && <Tooltip title="查看此版本"><Button type="text" icon={<EyeOutlined />} aria-label="查看此版本" onClick={()=>router.push(`/itsp/workflow/designer/${selected?.id}?version=${row.version_no}`)} /></Tooltip>}
+          {row.is_published && !row.is_current && data.can_publish && <Popconfirm title={`启用 V${row.version_no}？`} description="新工单将使用该版本，已有工单不受影响。" okText="确认启用" cancelText="取消" onConfirm={()=>enable(row)}><Tooltip title="启用此版本"><Button type="text" icon={<PlayCircleOutlined />} loading={switching===row.id} disabled={switching!==undefined} aria-label="启用此版本" /></Tooltip></Popconfirm>}
+        </div>}
       ]} /></div>}
     </OperateModal>
   </div>;

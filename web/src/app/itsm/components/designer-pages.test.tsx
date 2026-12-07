@@ -5,9 +5,9 @@ import FormPage from '../form/designer/[id]/page';
 import WorkflowPage from '../workflow/designer/[id]/page';
 import type { FormFieldSchema, FormSchema } from '../types';
 
-const state = vi.hoisted(() => ({ id: '1' }));
-const api = vi.hoisted(() => ({ ready: true, getForm: vi.fn(), getDesign: vi.fn(), saveDesign: vi.fn(), saveForm: vi.fn(), publishForm: vi.fn() }));
-vi.mock('next/navigation', () => ({ useParams: () => ({ id: state.id }), useRouter: () => ({}) }));
+const state = vi.hoisted(() => ({ id: '1', push: vi.fn() }));
+const api = vi.hoisted(() => ({ ready: true, getForm: vi.fn(), getDesign: vi.fn(), saveDesign: vi.fn(), saveForm: vi.fn(), publishForm: vi.fn(), duplicateWorkflow: vi.fn(), discardWorkflowDraft: vi.fn() }));
+vi.mock('next/navigation', () => ({ useParams: () => ({ id: state.id }), useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: state.push }) }));
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => api }));
 vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('./interaction-surfaces', () => ({ ItsmDrawer: () => null, ItsmModal: () => null, usePageLeave: () => {} }));
@@ -75,4 +75,23 @@ it('从发布版本新建草稿后继续显示版本快照中的字段', async (
   await screen.findByText('V5');
   expect(screen.getByRole('button', { name: '原名' })).toBeTruthy();
   expect(api.getForm).not.toHaveBeenCalled();
+});
+
+it('草稿右上角可复制为新流程或丢弃后回到已发布版本', async () => {
+  const draft = { workflow_name: '采购流程', form_id: 8, locked: false, version_no: 7, version_id: 100, can_copy: true, form_schema: schema };
+  api.getDesign.mockResolvedValueOnce(draft).mockResolvedValue({ ...draft, locked: true, version_no: 6, version_id: 99 });
+  api.duplicateWorkflow.mockResolvedValue({ id: 17 });
+  api.discardWorkflowDraft.mockResolvedValue({ current_version_no: 6 });
+  render(<WorkflowPage />);
+  expect(await screen.findByText('V7')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '新建草稿' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '复制为新流程' }));
+  await waitFor(() => expect(api.duplicateWorkflow).toHaveBeenCalledWith(1, 7));
+  expect(state.push).toHaveBeenCalledWith('/itsp/workflow/designer/17');
+  fireEvent.click(await screen.findByRole('button', { name: /丢弃草稿/ }));
+  fireEvent.click(await screen.findByText('确认丢弃'));
+  await waitFor(() => expect(api.discardWorkflowDraft).toHaveBeenCalledWith(1, 100));
+  await screen.findByText('V6');
+  expect(screen.getByRole('button', { name: '新建草稿' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /丢弃草稿/ })).toBeNull();
 });

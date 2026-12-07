@@ -1,8 +1,8 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Page from './page';
-const api = vi.hoisted(() => ({ ready: true, listWorkflows: vi.fn(), listWorkflowVersions: vi.fn(), enableWorkflowVersion: vi.fn(), importWorkflow: vi.fn(), duplicateWorkflow: vi.fn(), push: vi.fn() }));
+const api = vi.hoisted(() => ({ ready: true, listWorkflows: vi.fn(), listWorkflowVersions: vi.fn(), enableWorkflowVersion: vi.fn(), discardWorkflowDraft: vi.fn(), importWorkflow: vi.fn(), duplicateWorkflow: vi.fn(), push: vi.fn() }));
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => api }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: api.push }) }));
 vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key === "itsm.design.copyFlow" ? "复制为新流程" : key }) }));
@@ -10,18 +10,47 @@ Object.defineProperty(window, 'matchMedia', { writable: true, value: () => ({ ma
 afterEach(cleanup);
 beforeEach(() => {
   vi.clearAllMocks();
-  api.listWorkflows.mockResolvedValue({ items: [{ id: 1, name: '采购流程', key: 'purchase', current_version_id: 99, current_version_no: 2 }], can_add: true, can_edit: true, can_publish: true });
+  api.listWorkflows.mockResolvedValue({ items: [{ id: 1, name: '采购流程', key: 'purchase', current_version_id: 99, current_version_no: 2, published_version_no: 2 }], can_add: true, can_edit: true, can_publish: true });
   api.listWorkflowVersions.mockResolvedValue({ items: [{ id: 100, version_no: 3, is_published: false, is_current: false, ticket_count: 0 }, {id:99,version_no:2,is_published:true,is_current:true,ticket_count:4}, {id:98,version_no:1,is_published:true,is_current:false,ticket_count:2}] });
 });
 it('导入只有全局入口，操作使用有名称的图标按钮，展示业务版本号', async () => {
   render(<Page />); await screen.findByText('采购流程');
   expect(screen.getAllByRole('button',{name:'导入'})).toHaveLength(1);
   expect(screen.queryByText('导入为新流程')).toBeNull();
-  expect(screen.getByText('V2')).toBeTruthy();
+  expect(screen.getAllByText('最新发布版本').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('当前预览版本').length).toBeGreaterThan(0);
+  expect(screen.getByText('V2 已启用')).toBeTruthy();
   expect(screen.getByRole('button',{name:'设计'})).toBeTruthy();
   expect(screen.getByRole('button',{name:'版本管理'})).toBeTruthy();
   expect(screen.getByRole('button',{name:'导出'})).toBeTruthy();
   expect(screen.queryByRole('button',{name:'更多操作'})).toBeNull();
+});
+it('列表同时显示已发布版本与草稿，版本管理可只读查看当前已发布版', async () => {
+  api.listWorkflows.mockResolvedValue({ items: [{ id: 1, name: '采购流程', key: 'purchase', current_version_id: 99,
+    current_version_no: 6, published_version_no: 6, draft_version_no: 7 }], can_edit: true, can_publish: true });
+  api.listWorkflowVersions.mockResolvedValue({ items: [{ id: 100, version_no: 7, is_published: false, is_current: false, ticket_count: 0 },
+    { id: 99, version_no: 6, is_published: true, is_current: true, ticket_count: 4 }] });
+  render(<Page />); await screen.findByText('采购流程');
+  expect(screen.getByText('V6')).toBeTruthy();
+  expect(screen.getByText('V7 草稿')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '版本管理' }));
+  const dialog = await screen.findByRole('dialog');
+  const buttons = await within(dialog).findAllByRole('button', { name: '查看此版本' });
+  expect(buttons).toHaveLength(1);
+  fireEvent.click(buttons[0]);
+  expect(api.push).toHaveBeenCalledWith('/itsp/workflow/designer/1?version=6');
+});
+it('版本管理保留查看与启用，复制和丢弃不重复出现', async () => {
+  api.listWorkflows.mockResolvedValue({ items: [{ id: 1, name: '采购流程', key: 'purchase', current_version_id: 99,
+    current_version_no: 6, published_version_no: 6, draft_version_no: 7 }], can_add: true, can_edit: true, can_publish: true });
+  api.listWorkflowVersions.mockResolvedValue({ items: [{ id: 100, version_no: 7, is_published: false, is_current: false, ticket_count: 0 },
+    { id: 99, version_no: 6, is_published: true, is_current: true, ticket_count: 4 }] });
+  render(<Page />); fireEvent.click(await screen.findByRole('button', { name: '版本管理' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(await within(dialog).findByText('草稿')).toBeTruthy();
+  expect(within(dialog).getByRole('button', { name: '查看此版本' })).toBeTruthy();
+  expect(within(dialog).queryByRole('button', { name: '丢弃草稿' })).toBeNull();
+  expect(within(dialog).queryByRole('button', { name: '复制为新流程' })).toBeNull();
 });
 it('版本弹窗区分草稿与历史，切换后刷新当前状态', async () => {
   api.enableWorkflowVersion.mockImplementation(async () => { api.listWorkflowVersions.mockResolvedValue({items:[{id:98,version_no:1,is_published:true,is_current:true,ticket_count:2}]}); });
@@ -61,22 +90,9 @@ it('发布状态按当前启用版本分组，与关键词共同筛选并回到�
   expect(screen.queryByRole('button',{name:'新建流程'})).toBeNull();
 });
 
-it.each([[true,true,3,true],[true,false,3,false],[false,true,3,false],[true,true,null,false]])(
-  '复制入口遵循新增、编辑权限及发布状态 %s/%s/%s', async (add,edit,version,visible) => {
-    api.listWorkflows.mockResolvedValue({can_add:add,can_edit:edit,items:[{id:1,name:'采购流程',key:'purchase',current_version_no:1,published_version_no:version}]});
-    api.duplicateWorkflow.mockResolvedValue({id:17});
-    render(<Page />);
-    await screen.findByRole('button',{name:'版本管理'});
-    const more = screen.queryByRole('button',{name:'更多操作'});
-    if (!visible) {
-      expect(more).toBeNull();
-      expect(screen.queryByRole('button',{name:'复制为新流程'})).toBeNull();
-      return;
-    }
-    fireEvent.click(more!);
-    const item = await screen.findByRole('menuitem',{name:/复制为新流程/});
-    fireEvent.click(item!);
-    await waitFor(() => expect(api.push).toHaveBeenCalledWith('/itsp/workflow/designer/17'));
-    expect(api.duplicateWorkflow).toHaveBeenCalledWith(1,3);
-  }
-);
+it('无草稿时预览当前启用版本，最新发布版本仍单独显示', async () => {
+  api.listWorkflows.mockResolvedValue({items:[{id:1,name:'采购流程',key:'purchase',published_version_no:6,current_version_id:98,current_version_no:5}],can_edit:true});
+  render(<Page />); await screen.findByText('采购流程');
+  expect(screen.getByText('V6')).toBeTruthy();
+  expect(screen.getByText('V5 已启用')).toBeTruthy();
+});

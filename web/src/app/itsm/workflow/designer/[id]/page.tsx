@@ -1,12 +1,12 @@
 'use client';
 
-import { Alert, Button, Select, Tabs, message } from 'antd';
+import { Alert, Button, Popconfirm, Select, Tabs, message } from 'antd';
 import { showItsmError } from '@/app/itsm/components/error-feedback';
 import { EditableDesignerName } from '../../../components/editable-designer-name';
 import { DesignerLoadStatus, useDesignerLoad } from '../../../components/designer-load';
 import { ItsmBackButton } from '@/app/itsm/components/back-button';
-import { useParams } from 'next/navigation';
-import { useCallback, useRef, useState } from 'react';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useRef, useState } from 'react';
 import { useItsmApi } from '../../../api/useItsmApi';
 import { useTranslation } from '@/utils/i18n';
 import { ItsmModal as OperateModal, usePageLeave } from '@/app/itsm/components/interaction-surfaces';
@@ -22,35 +22,48 @@ import type { FormFieldSchema, FormSchema } from '../../../types';
 interface DesignPayload extends FlowDesign {
   locked?: boolean;
   can_publish: boolean;
+  can_copy?: boolean;
   form_schema?: FormSchema;
   form_id?: number | null;
   workflow_name?: string;
   version_no?: number;
+  version_id?: number | null;
 }
 
 const missing = (design: FlowDesign) => {
   const incoming = new Set(design.edges.map((edge) => edge.to));
   return design.nodes.filter((node) => node.type !== 'start' && !incoming.has(node.id)).map((node) => node.id)
-    .concat(design.nodes.some((node) => node.type === 'end') ? [] : ['end']);
+    .concat(design.nodes.some((node) => node.type === 'end') ? [] : ['end'])
+    .concat((design.settings?.pending_branches || []).map(branch => branch.gateway_id));
 };
 
 export default function WorkflowDesignerPage() {
-  const params = useParams<{ id: string }>();
-  return <WorkflowEditor key={params.id} workflowId={Number(params.id)} />;
+  return <Suspense fallback={null}><WorkflowDesignerRoute /></Suspense>;
 }
 
-function WorkflowEditor({ workflowId }: { workflowId: number }) {
+function WorkflowDesignerRoute() {
+  const params = useParams<{ id: string }>();
+  const version = useSearchParams().get('version');
+  const viewedVersion = version && /^\d+$/.test(version) ? Number(version) : undefined;
+  return <WorkflowEditor key={`${params.id}:${viewedVersion || ''}`} workflowId={Number(params.id)} viewedVersion={viewedVersion} />;
+}
+
+function WorkflowEditor({ workflowId, viewedVersion }: { workflowId: number; viewedVersion?: number }) {
   const { t } = useTranslation();
+  const router = useRouter();
   const api = useItsmApi();
   const [name, setName] = useState('');
   const [versionNo, setVersionNo] = useState(0);
+  const [versionId, setVersionId] = useState<number | null>(null);
   const [locked, setLocked] = useState(false);
   const [canPublish, setCanPublish] = useState(false);
+  const [canCopy, setCanCopy] = useState(false);
   const [formId, setFormId] = useState<number | null>(null);
   const [fields, setFields] = useState<FormFieldSchema[]>([]);
   const [design, setDesign] = useState<FlowDesign>(DEMO_FLOW);
   const [baseline,setBaseline]=useState('');
-  usePageLeave(!!baseline && JSON.stringify({design,fields})!==baseline);
+  const dirty = !!baseline && JSON.stringify({design,fields}) !== baseline;
+  usePageLeave(!locked && !viewedVersion && dirty);
   const [invalid, setInvalid] = useState<string[]>([]);
   const [tab, setTab] = useState('form');
   const [preview, setPreview] = useState(false);
@@ -77,16 +90,18 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
   };
 
   const read = useCallback(async () => {
-    const data = await api.getDesign(workflowId) as DesignPayload;
+    const data = await api.getDesign(workflowId, viewedVersion) as DesignPayload;
     if (data.form_schema) return { data, schema: data.form_schema };
     const form = data.form_id ? await api.getForm(data.form_id) as { schema?: FormSchema } : null;
     return { data, schema: form?.schema };
-  }, [api.getDesign, api.getForm, workflowId]);
+  }, [api.getDesign, api.getForm, workflowId, viewedVersion]);
   const apply = useCallback(({ data, schema }: Awaited<ReturnType<typeof read>>) => {
     setName(data.workflow_name || '');
     setVersionNo(data.version_no || 0);
+    setVersionId(data.version_id ?? null);
     setLocked(Boolean(data.locked));
     setCanPublish(data.can_publish);
+    setCanCopy(Boolean(data.can_copy));
     setFormId(data.form_id ?? null);
     const nextDesign = data.nodes?.length ? { nodes: data.nodes, edges: data.edges || [], settings: data.settings } : DEMO_FLOW;
     const nextFields = schema?.fields || [];
@@ -97,7 +112,9 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
   }, []);
   const { ready, error, load } = useDesignerLoad(api.ready && Boolean(workflowId), read, apply);
 
-  const updateDesign = useCallback((next: FlowDesign) => setDesign((current) => ({ ...current, ...next })), []);
+  const updateDesign = useCallback((next: FlowDesign) => {
+    if (!viewedVersion) setDesign((current) => ({ ...current, ...next }));
+  }, [viewedVersion]);
 
   const schema: FormSchema = { ...formBase, version: 1, fields };
 
@@ -143,9 +160,36 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
     }
   };
 
+  const copyFlow = async () => {
+    if (dirty && !locked) { message.warning('请先保存草稿，再复制为新流程'); return; }
+    setBusy(true);
+    try {
+      const copied = await api.duplicateWorkflow(workflowId, versionNo) as { id: number };
+      router.push(`/itsp/workflow/designer/${copied.id}`);
+    } catch (error) { showItsmError(error, '复制流程失败', message.error); }
+    finally { setBusy(false); }
+  };
+
+  const discardDraft = async () => {
+    if (!versionId) return;
+    setBusy(true);
+    try {
+      await api.discardWorkflowDraft(workflowId, versionId);
+      message.success(`V${versionNo} 草稿已丢弃`);
+      await load();
+    } catch (error) { showItsmError(error, '丢弃草稿失败', message.error); }
+    finally { setBusy(false); }
+  };
+
   const publish = async () => {
     const ids = missing(design);
     setInvalid(ids);
+    const pending = design.settings?.pending_branches || [];
+    if (pending.length) {
+      message.warning(`分支 ${pending[0].name || pending[0].id} 尚未连接节点`);
+      setTab('flow');
+      return;
+    }
     if (ids.length) {
       message.warning(t('itsm.design.unlinked'));
       setTab('flow');
@@ -172,7 +216,7 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
         <div className="flex items-center gap-2">
           <ItsmBackButton href="/itsp/workflow" label="返回流程列表" />
           <div className="flex items-center gap-2.5">
-            <EditableDesignerName name={name} label="流程名称" fallback={t('itsm.design.flowFallback')} disabled={busy}
+            <EditableDesignerName name={name} label="流程名称" fallback={t('itsm.design.flowFallback')} disabled={busy || Boolean(viewedVersion)}
               onSave={async next => { await api.renameWorkflow(workflowId, next); setName(next); }} />
             <span className="rounded bg-[var(--color-fill-1)] px-2 py-0.5 text-xs font-medium text-[var(--color-text-2)]">
               V{versionNo || 1}
@@ -184,7 +228,7 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
                   : 'bg-[var(--color-fill-1)] text-[var(--color-text-3)]'
               }`}
             >
-              {locked ? t('itsm.design.active') : t('itsm.design.draft')}
+              {viewedVersion ? '已发布 · 只读' : locked ? t('itsm.design.active') : t('itsm.design.draft')}
             </span>
           </div>
         </div>
@@ -193,7 +237,9 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
           <Button onClick={() => setPreview((current) => !current)}>{preview ? t('itsm.design.backDesign') : t('itsm.design.preview')}</Button>
           <div className="mx-1 h-4 w-px bg-[var(--color-border)]" />
           <Button loading={busy} disabled={locked} onClick={() => { void save(); }}>{t('itsm.common.save')}</Button>
-          <Button loading={busy} disabled={!locked} onClick={() => { void createDraft(); }}>新建草稿</Button>
+          {locked && !viewedVersion && <Button loading={busy} onClick={() => { void createDraft(); }}>新建草稿</Button>}
+          {canCopy && versionNo > 0 && <Button loading={busy} disabled={busy} onClick={() => { void copyFlow(); }}>复制为新流程</Button>}
+          {!locked && versionId && <Popconfirm title={`丢弃 V${versionNo} 草稿？`} description="草稿设计将删除，无法恢复；已发布版本和已有工单不受影响。" okText="确认丢弃" cancelText="取消" onConfirm={() => void discardDraft()}><Button danger loading={busy}>丢弃草稿</Button></Popconfirm>}
           {canPublish && <Button type="primary" loading={busy} disabled={locked} onClick={() => { void publish(); }}>{t('itsm.design.publish')}</Button>}
         </div>
       </div>
@@ -215,7 +261,7 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
         <Alert
           type="warning"
           showIcon
-          message={t('itsm.design.lockedHint')}
+          message={viewedVersion ? `正在查看 V${viewedVersion} 已发布版本，草稿内容不会改变。` : t('itsm.design.lockedHint')}
         />
       ) : null}
       {preview ? (
