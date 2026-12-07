@@ -8,6 +8,8 @@ it('页面入口保留链接目标且不触发行选择', () => {
   render(<div onClick={rowClick}><ItsmListEntry href="/itsp/form/designer/3">表单甲</ItsmListEntry></div>);
   const link = screen.getByRole('link', { name: '表单甲' });
   expect(link.getAttribute('href')).toBe('/itsp/form/designer/3');
+  expect(link.className).toContain('text-[var(--color-primary)]');
+  expect(link.className).toContain('no-underline');
   fireEvent.click(link, { ctrlKey: true });
   expect(rowClick).not.toHaveBeenCalled();
 });
