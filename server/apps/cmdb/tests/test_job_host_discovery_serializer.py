@@ -283,7 +283,7 @@ def test_service_update_clears_persisted_hosts_before_pushing_new_config(catalog
     from apps.cmdb.services.collect_service import CollectModelService
     from apps.cmdb.services.first_collection_orchestrator import FirstCollectionOrchestrator
 
-    serializer = task_serializer({"is_interval": True, "cycle_value": "30"})
+    serializer = task_serializer({"is_interval": True, "cycle_value": "30", "access_point": [{"id": "proxy-1", "cloud_region": 2}]})
     assert serializer.is_valid(), serializer.errors
     instance = serializer.save()
     request = serializer.context["request"]
@@ -334,8 +334,8 @@ def test_service_update_clears_persisted_hosts_before_pushing_new_config(catalog
     assert events[0][1][0]["inst_uuid"] == HOST_UUID
     assert events[1][0] == "push"
     assert events[1][1]["cmdbhosts"] == "10.0.0.20"
-    assert "cmdbcloud_region_id" not in events[1][1]
-    ready.assert_called_once()
+    assert events[1][1]["cmdbcloud_region_id"] == "2"
+    ready.assert_not_called()
 
 
 def test_repeated_uuid_is_one_host_target(catalog):
