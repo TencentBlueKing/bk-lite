@@ -25,6 +25,9 @@ monitor_object_metric:
     process_alive:
       name: Process Alive
       desc: Whether matched process metrics are reporting; alive means data is present, inactive means no matched process is reporting.
+    process_matched_count:
+      name: Matched Process Count
+      desc: How many processes the current match rule hits. A lookup that hits nothing stays 0. A failed lookup is shown on its own. Nothing is shown when no sample has been reported.
     process_port_alive:
       name: Port Liveness
       desc: Status of configured ports; alive=all reachable, dead=all unreachable, partially dead=some unreachable; missing series means no port config or no data.
