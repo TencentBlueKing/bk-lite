@@ -1747,6 +1747,7 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
             depth=depth,
             permission_map=permissions_map,
             user=request.user,
+            language=request.user.locale,
         )
         return WebUtils.response_success(result)
 

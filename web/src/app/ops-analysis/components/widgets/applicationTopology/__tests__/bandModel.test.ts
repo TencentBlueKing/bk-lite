@@ -95,6 +95,7 @@ describe('application topology bands', () => {
     expect(layout.bands.find((band) => band.key === 'service')?.empty).toBe(true);
     expect(layout.bands.find((band) => band.key === 'infrastructure')?.empty).toBe(true);
     expect(byId[CENTER].layer).toBe('root');
+    expect(byId[CENTER].modelName).toBe('system');
     expect(byId[CENTER].tone).toBe('critical');
     expect(byId[CENTER].badge).toBe('3');
     expect(byId[HOST].layer).toBe('host');
@@ -104,6 +105,33 @@ describe('application topology bands', () => {
     expect(byId[CACHE].tone).toBe('normal');
     expect(byId[HIDDEN]).toBeUndefined();
     expect(layout.edges.map((edge) => edge.id)).toEqual(['a', 'b']);
+  });
+
+  it('keeps catalog model display names on band nodes', () => {
+    const layout = buildApplicationTopologyLayout({
+      centerId: CENTER,
+      laneWidth: 900,
+      nodes: [
+        {
+          id: CENTER,
+          name: 'app',
+          model_id: 'system',
+          model_name: '应用系统',
+          app_topo_layer: 'system',
+        },
+        {
+          id: HOST,
+          name: 'ops-portal',
+          model_id: 'application',
+          model_name: '应用',
+          app_topo_layer: 'service',
+        },
+      ],
+      links: [],
+    });
+    const byId = Object.fromEntries(layout.nodes.map((node) => [node.id, node]));
+    expect(byId[CENTER].modelName).toBe('应用系统');
+    expect(byId[HOST].modelName).toBe('应用');
   });
 
   it('labels associations and bends edges that skip a layer', () => {
