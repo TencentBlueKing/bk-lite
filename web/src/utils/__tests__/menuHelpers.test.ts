@@ -10,6 +10,7 @@ import {
   isPathCoveredByMenus,
   resolveMenuIcon,
   resolveSegmentedSelectedUrl,
+  shouldRenderSecondLayerMenu,
 } from '../menuHelpers';
 import type { MenuItem } from '@/types/index';
 
@@ -429,6 +430,23 @@ describe('findSectionMenuChildren', () => {
     ).map((item) => item.name);
     expect(names).toEqual(['application_role', 'data_permission', 'custom_menu']);
   });
+});
+
+it('表单设计页不套二级页签，列表页仍然保留', () => {
+  const menus = [menu({
+    name: 'form',
+    url: '',
+    children: [
+      menu({ url: '/itsp/form', name: 'form' }),
+      menu({ url: '/itsp/form/dictionaries', name: 'data' }),
+    ],
+  })];
+  expect(isImmersiveDesignerPath('/itsp/form/designer/7')).toBe(true);
+  expect(isImmersiveDesignerPath('/itsp/form/designer/7/')).toBe(true);
+  expect(isImmersiveDesignerPath('/itsp/workflow/designer/8')).toBe(false);
+  expect(isImmersiveDesignerPath('/itsp/form')).toBe(false);
+  expect(shouldRenderSecondLayerMenu('/itsp/form/designer/7', menus)).toBe(false);
+  expect(shouldRenderSecondLayerMenu('/itsp/form', menus)).toBe(true);
 });
 
 it('ITSM 详情选中最近的列表页签，避免短前缀抢占', () => {

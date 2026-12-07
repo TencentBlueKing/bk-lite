@@ -34,11 +34,8 @@ export default function PrintPreviewPage() {
     return () => { current = false; };
   }, [attempt, fallback, previewPrintTemplate, ready]);
 
-  return <section className="mx-auto flex w-full flex-col gap-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
-    <header className="flex flex-wrap items-center gap-3 border-b border-[var(--color-border)] pb-3">
-      <h1 className="text-base font-semibold">{t('itsm.print.preview')}</h1>
-      <p className="text-sm text-[var(--color-text-2)]">{t('itsm.print.sampleDescription')}</p>
-    </header>
+  return <section className="flex h-full min-h-0 flex-col gap-3 overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
+    <p className="m-0 mx-auto w-full max-w-5xl shrink-0 text-center text-sm text-[var(--color-text-2)]">{t('itsm.print.sampleDescription')}</p>
     {preview.status === 'loading' && <PrintDocumentSkeleton label={t('itsm.print.loading')} />}
     {preview.status === 'error' && <Alert type="error" message={preview.message}
       action={<Button onClick={() => setAttempt(value => value + 1)}>{t('itsm.common.retry')}</Button>} />}

@@ -238,7 +238,8 @@ export function TicketWorkbench({ initialTab = 'all', restoreView = false }: { i
     className: key.endsWith('_at') || key === 'sla' ? 'tabular-nums' : undefined,
     sorter: sortable.has(key), sortOrder: query.ordering.replace('-', '') === key ? query.ordering.startsWith('-') ? 'descend' : 'ascend' : null,
     render: (value: unknown, record: TicketListItem) => {
-      if (key === 'sn' || key === 'title') return <ItsmListEntry href={`/itsp/tickets/${record.id}?from=tickets`} onNavigate={saveReturnView}>{String(value || '--')}</ItsmListEntry>;
+      if (key === 'sn') return <ItsmListEntry href={`/itsp/tickets/${record.id}?from=tickets`} onNavigate={saveReturnView}>{String(value || '--')}</ItsmListEntry>;
+      if (key === 'title') return <EllipsisWithTooltip text={String(value || '--')} />;
       if (key === 'status') { const status = STATUS.find(item => item.value === value); return <Tag color={status?.color}>{status?.label || String(value || '--')}</Tag>; }
       if (key === 'creator') return <UserNames names={typeof value === 'string' && value ? [value] : []} />;
       if (key === 'node') return <EllipsisWithTooltip text={(record.tasks ?? []).map(task => task.node_name || task.node_id).filter(Boolean).join('、') || '--'} />;
@@ -282,7 +283,7 @@ export function TicketWorkbench({ initialTab = 'all', restoreView = false }: { i
     </>} />
     {selected.length > 0 && availability?.reason ? <Alert className="mb-3 shrink-0" showIcon type="warning" message={availability.reason} /> : null}
     {loadError ? <Alert className="mb-3 shrink-0" showIcon type="error" message={loadError} action={<Button onClick={() => setRefresh(value => value + 1)}>重试</Button>} /> : null}
-    <div ref={tableContainer} className="relative min-h-0 flex-1 overflow-hidden [&_.ant-table-body]:overflow-y-auto [&_.ant-table-column-sorters]:!justify-start [&_.ant-table-column-title]:!flex-none [&_.ant-table-tbody>tr:hover_a]:!text-[var(--color-primary)] [&_.ant-table-tbody>tr:hover_a]:underline">
+    <div ref={tableContainer} className="relative min-h-0 flex-1 overflow-hidden [&_.ant-table-body]:overflow-y-auto [&_.ant-table-column-sorters]:!justify-start [&_.ant-table-column-title]:!flex-none">
     <CustomTable<TicketListItem> rowKey="id" loading={loading} dataSource={items} columns={tableColumns}
       onSettingClick={() => { setColumnDraft(columns); setColumnOpen(true); }} settingLabel="展示字段"
       rowSelection={{ selectedRowKeys: selected, onChange: keys => { if (keys.length > 50) message.warning('每次最多选择 50 项'); setSelected(keys.slice(0, 50)); }, preserveSelectedRowKeys: false, getCheckboxProps: () => ({ disabled: loading }) }}

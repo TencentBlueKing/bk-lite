@@ -80,14 +80,14 @@ function ItsmNode({ data, selected }: NodeProps<ItsmFlowNodeType>) {
   const { t } = useTranslation();
   const nodeId = useNodeId();
   const typeLabel = t(nodeLabelId(data.nodeType));
-  const handleClass = '!h-3 !w-3 !rounded-full !border-2 !border-[var(--color-bg)] !bg-[var(--color-primary)]';
+  const handleClass = '!h-2.5 !w-2.5 !rounded-full !border-2 !border-[var(--color-bg)] !bg-[var(--color-primary)]';
 
   return (
     <div
       style={{ width: NODE_WIDTH, height: NODE_HEIGHT }}
-      className={`relative flex items-center gap-2.5 rounded-lg border px-3 py-2 transition-all ${
+      className={`relative flex items-center gap-2.5 rounded-lg border-[1px] border-solid px-3 py-2 transition-all ${
         selected
-          ? 'border-[var(--color-primary)] bg-[var(--color-primary-bg-active)] shadow-xs'
+          ? 'border-[var(--color-primary)] bg-[var(--color-primary-bg-active)]'
           : 'border-[var(--color-border)] bg-[var(--color-bg)] hover:border-[var(--color-primary)]'
       }`}
     >

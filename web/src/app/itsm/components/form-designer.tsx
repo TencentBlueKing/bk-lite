@@ -297,7 +297,7 @@ function CanvasPane({ children, onBlankClick }: { children: ReactNode; onBlankCl
       onClick={onBlankClick}
     >
       <div className="flex min-h-full shrink-0 flex-col bg-[var(--color-fill-1)] p-3 pb-0">
-        <div className="flex flex-1 flex-col gap-4 rounded-lg border-[1px] border-solid border-[var(--color-border)] bg-[var(--color-bg)] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+        <div className="flex flex-1 flex-col gap-4 bg-[var(--color-bg)] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
           {children}
         </div>
       </div>
@@ -723,8 +723,8 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
 
   return (
     <DndContext sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragMove={refreshGuide} onDragEnd={onDragEnd} onDragCancel={() => { holdClear(); draggingRef.current = false; setDraggingKey(''); setActiveFieldId(''); updateGuide(null); }}>
-    <div className="grid h-full min-h-0 items-stretch overflow-hidden bg-[var(--color-bg)]" style={{ gridTemplateColumns: `${leftOpen ? leftWidth : 28}px minmax(0,1fr) ${rightOpen ? rightWidth : 28}px` }}>
-      <div className={`relative z-20 flex h-full min-h-0 flex-col gap-3 overflow-x-hidden bg-[var(--color-bg)] ${leftOpen ? 'py-3' : 'p-1'}`}>
+    <div className="grid h-full min-h-0 grid-rows-[minmax(0,1fr)] items-stretch overflow-hidden bg-[var(--color-bg)]" style={{ gridTemplateColumns: `${leftOpen ? leftWidth : 28}px minmax(0,1fr) ${rightOpen ? rightWidth : 28}px` }}>
+      <div className={`relative z-20 flex h-full min-h-0 flex-col gap-3 overflow-hidden bg-[var(--color-bg)] ${leftOpen ? 'py-3' : 'p-1'}`}>
         <SplitEdge edge="right" open={leftOpen} width={leftWidth} min={200} max={360} label={leftOpen ? '收起控件' : '展开控件'} pointLeft={leftOpen} onWidth={setLeftWidth} onToggle={() => setLeftOpen((open) => !open)} />
         {leftOpen ? <>
         <div className="mr-3 grid grid-cols-2 gap-1 rounded-lg bg-[var(--color-fill-1)] p-1">
@@ -780,7 +780,7 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
         </CanvasPane>
       </div>
 
-      <div className="relative z-20 flex h-full min-h-0 flex-col overflow-x-hidden bg-[var(--color-bg)]">
+      <div className="relative z-20 flex h-full min-h-0 flex-col overflow-hidden bg-[var(--color-bg)]">
         <SplitEdge edge="left" open={rightOpen} width={rightWidth} min={300} max={480} label={rightOpen ? '收起属性' : '展开属性'} pointLeft={!rightOpen} onWidth={setRightWidth} onToggle={() => setRightOpen((open) => !open)} />
         {rightOpen ? <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto py-4 pr-4 pl-5">
         <div className="text-sm font-medium text-[var(--color-text-1)]">字段属性</div>
