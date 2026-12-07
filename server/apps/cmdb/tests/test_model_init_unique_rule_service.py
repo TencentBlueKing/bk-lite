@@ -16,13 +16,18 @@ def test_model_init_enables_existing_unique_rule_conflict_tolerance():
     with (
         patch("apps.cmdb.management.commands.model_init.ModelMigrate") as mock_migrator_cls,
         patch("apps.cmdb.management.commands.model_init.ModelManage._apply_model_config_post_import_extras") as mock_apply_extras,
+        patch("apps.cmdb.display_field.initializer.DisplayFieldInitializer") as display_init,
+        patch("apps.cmdb.services.startup_seed.mark_seed") as mark_seed,
     ):
         mock_migrator = MagicMock()
         mock_migrator.model_config = {"attr-host": []}
         mock_migrator.main.return_value = {"ok": True}
         mock_migrator_cls.return_value = mock_migrator
+        display_init.return_value.initialize_all.return_value = {"success": True}
 
         call_command("model_init")
+
+    mark_seed.assert_called_once()
 
     mock_migrator_cls.assert_called_once_with(sync_app_topo_layer=False)
     mock_apply_extras.assert_called_once_with(
@@ -35,11 +40,14 @@ def test_model_init_passes_sync_app_topo_layer_flag():
     with (
         patch("apps.cmdb.management.commands.model_init.ModelMigrate") as mock_migrator_cls,
         patch("apps.cmdb.management.commands.model_init.ModelManage._apply_model_config_post_import_extras") as mock_apply_extras,
+        patch("apps.cmdb.display_field.initializer.DisplayFieldInitializer") as display_init,
+        patch("apps.cmdb.services.startup_seed.mark_seed"),
     ):
         mock_migrator = MagicMock()
         mock_migrator.model_config = {"attr-host": []}
         mock_migrator.main.return_value = {"ok": True}
         mock_migrator_cls.return_value = mock_migrator
+        display_init.return_value.initialize_all.return_value = {"success": True}
 
         call_command("model_init", "--sync-app-topo-layer")
 

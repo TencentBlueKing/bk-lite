@@ -1032,6 +1032,7 @@ class InstanceManage(object):
         relation_filters=None,
         condition_params: list = None,
         condition_logic: str = "AND",
+        order_clause: str | None = None,
     ):
         """实例列表"""
 
@@ -1041,7 +1042,9 @@ class InstanceManage(object):
 
         _page = dict(skip=(page - 1) * page_size, limit=page_size)
         order_type = "ASC"
-        if order and order.startswith("-"):
+        if order_clause:
+            order = ""
+        elif order and order.startswith("-"):
             order = order[1:]
             order_type = "DESC"
 
@@ -1060,6 +1063,7 @@ class InstanceManage(object):
                 order_type=order_type,
                 case_sensitive=case_sensitive,
                 relation_filters=relation_filters,
+                order_clause=order_clause,
             )
 
         with GraphClient() as ag:
@@ -1073,6 +1077,7 @@ class InstanceManage(object):
                 case_sensitive=case_sensitive,
                 condition_params=list(condition_params or []),
                 condition_logic=condition_logic,
+                order_clause=order_clause,
             )
             inst_list, count = ag.query_entity(**query)
         return inst_list, count

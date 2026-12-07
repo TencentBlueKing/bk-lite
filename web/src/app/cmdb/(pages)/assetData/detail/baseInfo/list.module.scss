@@ -89,6 +89,20 @@
     overflow-wrap: anywhere;
 }
 
+// 表格字段独占一行。固定 300px / 32% 会把 colspan 内容格锁死，表格仍被挤在半行里。
+.list :global(td.ant-descriptions-item-content.cmdb-desc-table-field),
+.list.embed :global(td.ant-descriptions-item-content.cmdb-desc-table-field) {
+    width: auto !important;
+    max-width: none !important;
+    min-width: 0 !important;
+}
+
+.list :global(td.ant-descriptions-item-content.cmdb-desc-table-field > span) {
+    display: block;
+    width: 100%;
+    min-width: 0;
+}
+
 .list :global(.ant-btn-link) {
     margin: 0 !important;
     padding: 0 !important;
