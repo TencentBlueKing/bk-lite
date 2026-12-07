@@ -293,7 +293,7 @@
       "occur_time": "问题发生时间", "resolve_time": "问题解决时间", "channel": "提单渠道", "priority": "优先级"
     },
     "node": {
-      "start": "开始", "end": "结束", "submit": "提单节点", "approval": "审批节点", "manual": "手动节点",
+      "start": "开始", "end": "结束", "submit": "提单节点", "approval": "审批节点", "manual": "手动节点", "handle": "手动节点",
       "auto": "自动节点", "decision": "决策节点", "notice": "发送通知", "parallel": "并行网关",
       "branch": "分支网关", "branch_condition": "分支条件网关", "parallel_condition": "并行条件网关",
       "converge": "汇聚网关", "manual_trigger": "手动触发", "rule_trigger": "规则组触发",
@@ -301,7 +301,7 @@
       "subprocess_handle": "子流程处理", "knowledge": "知识发布"
     },
     "nodeGroup": {
-      "basic": "基础", "gateway": "网关", "dispatch": "派单", "subprocess": "子流程", "knowledge": "知识"
+      "event": "起止", "basic": "基础", "gateway": "网关", "dispatch": "派单", "subprocess": "子流程", "knowledge": "知识"
     },
     "admin": {
       "workflow": "流程管理",

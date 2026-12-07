@@ -20,8 +20,23 @@ it('服务支持搜索、收藏与申请入口', async () => {
   expect((await screen.findByRole('link', { name: /电脑申请/ })).getAttribute('href')).toBe('/itsp/tickets/new?service_id=1');
   expect(screen.getByText('选择服务，开始你的申请')).toBeTruthy();
   expect(await screen.findByRole('combobox', { name: '服务目录筛选' })).toBeTruthy();
-  fireEvent.change(screen.getByRole('textbox', { name: '搜索服务' }), { target: { value: '电脑' } });
+  const searchBox = screen.getByRole('textbox', { name: '搜索服务' });
+  const submitSearch = (value: string) => {
+    fireEvent.change(searchBox, { target: { value } });
+    fireEvent.keyDown(searchBox, { key: 'Enter' });
+    fireEvent.keyUp(searchBox, { key: 'Enter' });
+  };
+  fireEvent.change(searchBox, { target: { value: '电脑' } });
+  expect(screen.getByRole('link', { name: /网络申请/ })).toBeTruthy();
+  submitSearch('电脑');
   expect(screen.queryByRole('link', { name: /网络申请/ })).toBeNull();
+  expect(screen.getByRole('link', { name: /电脑申请/ }).closest('.portal-widget')).toBeTruthy();
+  fireEvent.change(searchBox, { target: { value: '没有这个' } });
+  expect(screen.queryByText('未找到匹配的服务，试试其他关键词')).toBeNull();
+  submitSearch('没有这个');
+  const missing = await screen.findByText('未找到匹配的服务，试试其他关键词');
+  expect(missing.closest('.portal-widget')).toBeTruthy();
+  submitSearch('电脑');
   fireEvent.click(screen.getByRole('button', { name: '收藏电脑申请' }));
   await waitFor(() => expect(api.toggleFavorite).toHaveBeenCalledWith(1));
 });
@@ -91,7 +106,11 @@ it('工作台展示真实工单、公告与趋势，移除目录后仍能搜索�
   expect(screen.getByRole('img', { name: '近十四天新建与完成工单趋势' })).toBeTruthy();
   fireEvent.click(screen.getByText('维护公告'));
   expect(screen.getByText('请提前保存工作')).toBeTruthy();
-  fireEvent.change(screen.getByRole('textbox', { name: '搜索服务' }), { target: { value: '电脑' } });
+  const searchBox = screen.getByRole('textbox', { name: '搜索服务' });
+  fireEvent.change(searchBox, { target: { value: '电脑' } });
+  expect(screen.getByRole('link', { name: /我的审批/ })).toBeTruthy();
+  fireEvent.keyDown(searchBox, { key: 'Enter' });
+  fireEvent.keyUp(searchBox, { key: 'Enter' });
   expect(screen.getByRole('link', { name: /电脑申请/ })).toBeTruthy();
   expect(screen.queryByRole('link', { name: /我的审批/ })).toBeNull();
 });

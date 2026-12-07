@@ -293,7 +293,7 @@
       "occur_time": "Occurred at", "resolve_time": "Resolved at", "channel": "Channel", "priority": "Priority"
     },
     "node": {
-      "start": "Start", "end": "End", "submit": "Submit", "approval": "Approval", "manual": "Manual",
+      "start": "Start", "end": "End", "submit": "Submit", "approval": "Approval", "manual": "Manual", "handle": "Manual",
       "auto": "Automatic", "decision": "Decision", "notice": "Notify", "parallel": "Parallel gateway",
       "branch": "Branch gateway", "branch_condition": "Conditional branch", "parallel_condition": "Conditional parallel",
       "converge": "Join", "manual_trigger": "Manual trigger", "rule_trigger": "Rule trigger",
@@ -301,7 +301,7 @@
       "subprocess_handle": "Subprocess handle", "knowledge": "Knowledge"
     },
     "nodeGroup": {
-      "basic": "Basic", "gateway": "Gateway", "dispatch": "Dispatch", "subprocess": "Subprocess", "knowledge": "Knowledge"
+      "event": "Start / End", "basic": "Basic", "gateway": "Gateway", "dispatch": "Dispatch", "subprocess": "Subprocess", "knowledge": "Knowledge"
     },
     "admin": {
       "workflow": "Workflows",

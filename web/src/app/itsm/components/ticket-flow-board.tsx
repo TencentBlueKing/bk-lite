@@ -1,10 +1,10 @@
 'use client';
 
-import { Background, Controls, MiniMap, useReactFlow, Handle, Position, ReactFlow, ReactFlowProvider, type Node, type NodeProps } from '@xyflow/react';
+import { Background, MiniMap, useReactFlow, Handle, Position, ReactFlow, ReactFlowProvider, type Node, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import dagre from 'dagre';
 import { Button, Modal, Popover, Select, Tag, Tooltip } from 'antd';
-import { AimOutlined, LoadingOutlined, DownOutlined, UpOutlined, UserOutlined, ZoomInOutlined } from '@ant-design/icons';
+import { AimOutlined, CompressOutlined, DownOutlined, ExpandOutlined, FullscreenOutlined, UpOutlined, UserOutlined, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons';
 import { NodeGlyph } from './node-glyph';
 import { jobProgressLabel, TicketJobRecords } from './ticket-job-progress';
 import { NODE_PALETTE, runningNodeLabel } from '../constants/node-catalog';
@@ -12,8 +12,8 @@ import { formatTicketTime } from './ticket-collaboration';
 import { useMemo, useState } from 'react';
 import type { TicketProgressEdge, TicketProgressNode } from '../types';
 
-const NODE_WIDTH = 220;
-const NODE_HEIGHT = 88;
+const NODE_WIDTH = 148;
+const NODE_HEIGHT = 56;
 const OVERVIEW = { minZoom: 0.01, maxZoom: 1, padding: 0.15 };
 const GATEWAY_TYPES = new Set(['parallel', 'parallel_condition', 'branch', 'branch_condition', 'exclusive', 'converge']);
 
@@ -30,21 +30,20 @@ interface FlowNodeData extends Record<string, unknown> {
   finished_at?: string;
 }
 
-const STATE_CLASS = {
-  passed: '[--node-accent:var(--color-primary)]',
-  accepted: '[--node-accent:var(--color-success)]',
-  rejected: '[--node-accent:var(--color-fail)]',
-  failed: '[--node-accent:var(--color-fail)]',
-  current: '[--node-accent:var(--color-warning)]',
-  waiting: '[--node-accent:var(--color-border)]',
+const NODE_STATE_CLASS: Record<string, string> = {
+  passed: 'border-[1px] border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_6%,var(--color-bg))]',
+  accepted: 'border-[1px] border-[var(--color-success)] bg-[color-mix(in_srgb,var(--color-success)_6%,var(--color-bg))]',
+  rejected: 'border-[1px] border-[var(--color-fail)] bg-[color-mix(in_srgb,var(--color-fail)_6%,var(--color-bg))]',
+  failed: 'border-[1px] border-[var(--color-fail)] bg-[color-mix(in_srgb,var(--color-fail)_6%,var(--color-bg))]',
+  current: 'border-[1px] border-[var(--color-warning)] bg-[color-mix(in_srgb,var(--color-warning)_6%,var(--color-bg))]',
+  waiting: 'border-[1px] border-[var(--color-border)] bg-[var(--color-bg)]',
 };
-const FRAME_CLASS = 'bg-[linear-gradient(145deg,color-mix(in_srgb,var(--node-accent)_40%,var(--color-bg))_0%,var(--node-accent)_55%,color-mix(in_srgb,var(--node-accent)_75%,var(--color-border))_100%)]';
-
 const STATE_LABEL = { passed: '已流转', accepted: '接受', rejected: '拒绝', failed: '执行失败', current: '待处理', waiting: '未到达' };
 
 export function ProgressNode({ data }: NodeProps<Node<FlowNodeData, 'progress'>>) {
   const outcome = data.state === 'done' ? data.outcome || 'passed' : data.state;
   const statusLabel = data.executing ? runningNodeLabel(data.nodeType) : STATE_LABEL[outcome];
+  const marker = data.executing ? statusLabel : data.state === 'current' ? '当前节点' : data.state === 'failed' ? '执行失败' : '';
   const progress = data.job_progress && jobProgressLabel(data.job_progress, data.job_records || []);
   const typeLabel = NODE_PALETTE.find((item) => item.type === (data.nodeType === 'handle' ? 'manual' : data.nodeType))?.label || '流程节点';
   return (
@@ -58,18 +57,20 @@ export function ProgressNode({ data }: NodeProps<Node<FlowNodeData, 'progress'>>
         {data.finished_at ? <span>处理时间 {formatTicketTime(data.finished_at)}</span> : null}
       </div>
     }>
-      <div tabIndex={0} aria-current={data.state === 'current' || data.state === 'failed' ? 'step' : undefined} aria-label={`${data.label}，${statusLabel}`} style={{ width: NODE_WIDTH, height: NODE_HEIGHT }} className={`relative rounded-xl p-[2px] shadow-[0_2px_4px_color-mix(in_srgb,var(--color-text-1)_8%,transparent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] ${FRAME_CLASS} ${STATE_CLASS[outcome]}`}>
-        {data.state === 'current' ? <span className="absolute -top-7 left-1/2 inline-flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--color-warning)] bg-[var(--color-bg)] px-2 py-0.5 text-xs font-medium text-[var(--color-warning)]">{data.executing ? <LoadingOutlined /> : <AimOutlined />}{data.executing ? statusLabel : '当前节点'}</span> : null}
-        {data.state === 'failed' ? <span className="absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-[var(--color-fail)] bg-[var(--color-bg)] px-2 py-0.5 text-xs font-medium text-[var(--color-fail)]">执行失败</span> : null}
-        <Handle type="target" position={Position.Left} className="!h-2 !w-2 !border-0 !bg-[var(--color-border)]" />
-        <div className="flex h-full flex-col justify-center gap-2 rounded-[10px] bg-[var(--color-bg)] px-3 shadow-[inset_0_1px_2px_color-mix(in_srgb,var(--color-text-1)_4%,transparent)]">
-          <div className="flex min-w-0 items-center gap-2"><NodeGlyph type={data.nodeType} compact /><span className="truncate text-xs font-semibold text-[var(--color-text-1)]">{data.label}</span></div>
-          {progress ? <span className="truncate text-xs text-[var(--color-text-2)]">{progress}</span> : data.assignees.length ? <div className="flex min-w-0 items-center gap-1">
-            <Tag icon={<UserOutlined />} className="!m-0 !flex !max-w-[150px] !items-center !gap-1"><span className="truncate">{data.assignees[0]}</span></Tag>
-            {data.assignees.length > 1 ? <Tag className="!m-0">+{data.assignees.length - 1}</Tag> : null}
-          </div> : null}
+      <div tabIndex={0} aria-current={data.state === 'current' || data.state === 'failed' ? 'step' : undefined} aria-label={`${data.label}，${statusLabel}`} style={{ width: NODE_WIDTH, height: NODE_HEIGHT }} className={`relative flex items-center gap-2.5 rounded-lg border-solid px-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] ${NODE_STATE_CLASS[outcome] || NODE_STATE_CLASS.waiting}`}>
+        <Handle type="target" position={Position.Left} className="!h-2.5 !w-2.5 !rounded-full !border-2 !border-[var(--color-bg)] !bg-[var(--color-primary)]" />
+        <NodeGlyph type={data.nodeType} />
+        <div className="flex min-w-0 flex-1 flex-col justify-center">
+          <span className="truncate text-xs font-semibold text-[var(--color-text-1)]">{data.label}</span>
+          <span className="flex min-w-0 items-center gap-1 truncate text-[11px] text-[var(--color-text-3)]">
+            {marker ? <span className={`shrink-0 ${data.state === 'failed' ? 'text-[var(--color-fail)]' : 'text-[var(--color-warning)]'}`}>{marker}</span> : null}
+            {progress ? <span className="truncate">{progress}</span> : data.assignees.length ? <>
+              <span className="truncate">{data.assignees[0]}</span>
+              {data.assignees.length > 1 ? <span className="shrink-0">+{data.assignees.length - 1}</span> : null}
+            </> : marker ? null : <span className="truncate">{typeLabel}</span>}
+          </span>
         </div>
-        <Handle type="source" position={Position.Right} className="!h-2 !w-2 !border-0 !bg-[var(--color-border)]" />
+        <Handle type="source" position={Position.Right} className="!h-2.5 !w-2.5 !rounded-full !border-2 !border-[var(--color-bg)] !bg-[var(--color-primary)]" />
       </div>
     </Popover>
   );
@@ -128,10 +129,22 @@ const focusOptions = (ids: string[]) => ({
   padding: 0.3,
 });
 
+function FlowCanvasTools({ fullscreen, onToggle }: { fullscreen: boolean; onToggle: () => void }) {
+  const { zoomIn, zoomOut, fitView } = useReactFlow();
+  return (
+    <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1 rounded-lg border-[1px] border-solid border-[var(--color-border)] bg-[color-mix(in_srgb,var(--color-bg)_90%,transparent)] p-1 shadow-[0_1px_2px_rgba(0,0,0,0.04)] backdrop-blur-[8px]">
+      <Tooltip title="缩小"><Button size="small" aria-label="缩小" icon={<ZoomOutOutlined />} onClick={() => void zoomOut({ duration: 150 })} /></Tooltip>
+      <Tooltip title="放大"><Button size="small" aria-label="放大" icon={<ZoomInOutlined />} onClick={() => void zoomIn({ duration: 150 })} /></Tooltip>
+      <Tooltip title="适应画面"><Button size="small" aria-label="适应画面" icon={<FullscreenOutlined />} onClick={() => void fitView({ padding: 0.2, maxZoom: 1, duration: 200 })} /></Tooltip>
+      <Tooltip title={fullscreen ? '退出全屏' : '全屏查看流程'}><Button size="small" aria-label={fullscreen ? '退出全屏' : '全屏查看流程'} icon={fullscreen ? <CompressOutlined /> : <ExpandOutlined />} onClick={onToggle} /></Tooltip>
+    </div>
+  );
+}
+
 function FlowNavigation({ nodes, focusIds }: { nodes: TicketProgressNode[]; focusIds: string[] }) {
   const { fitView } = useReactFlow();
   const focus = (ids: string[]) => { void fitView({ ...focusOptions(ids), duration: 250 }); };
-  return <div className="flex shrink-0 items-center gap-2 pb-2">
+  return <div className="flex shrink-0 items-center gap-2">
     <Select aria-label="定位流程节点" placeholder="搜索并定位节点" className="w-64" showSearch optionFilterProp="label" value={null}
       options={nodes.map(node => ({ value: node.id, label: node.name }))} onChange={id => focus([id])} />
     <Button size="small" aria-label="定位当前节点" disabled={!focusIds.length} onClick={() => focus(focusIds)} icon={<AimOutlined />}>定位当前</Button>
@@ -160,11 +173,11 @@ export function TicketFlowBoard({ nodes, edges, open: openProp, onOpenChange }: 
       style: { stroke: taken ? 'var(--color-primary)' : 'var(--color-border)' },
     };
   });
-  const canvas = <ReactFlowProvider><div className="flex h-full flex-col"><FlowNavigation nodes={prepared} focusIds={focusIds} /><div className="min-h-0 flex-1"><ReactFlow key={focusIds.join(',')}
+  const canvas = <ReactFlowProvider><div className="flex h-full flex-col gap-2"><FlowNavigation nodes={prepared} focusIds={focusIds} /><div className="min-h-0 flex-1"><ReactFlow key={focusIds.join(',')}
     nodes={flowNodes} edges={flowEdges} nodeTypes={NODE_TYPES}
     minZoom={OVERVIEW.minZoom} fitView fitViewOptions={focusIds.length ? focusOptions(focusIds) : OVERVIEW}
     nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} proOptions={{ hideAttribution: true }}
-  ><Background /><Controls showFitView={false} showInteractive={false} /><MiniMap pannable zoomable nodeColor="var(--color-primary)" maskColor="var(--color-fill-2)" bgColor="var(--color-bg)" /></ReactFlow></div></div></ReactFlowProvider>;
+  ><Background /><FlowCanvasTools fullscreen={fullscreen} onToggle={() => setFullscreen(value => !value)} /><MiniMap pannable zoomable style={{ width: 112, height: 72 }} nodeColor="var(--color-primary)" maskColor="var(--color-fill-2)" bgColor="var(--color-bg)" className="!right-2.5 !bottom-2.5 !m-0 overflow-hidden rounded-md !border-[1px] !border-solid !border-[var(--color-border)]" /></ReactFlow></div></div></ReactFlowProvider>;
   return (
     <div>
       {openProp === undefined ? <div className="mb-3 flex justify-center">
@@ -172,15 +185,27 @@ export function TicketFlowBoard({ nodes, edges, open: openProp, onOpenChange }: 
           {open ? '收起流程图' : '展开流程图'} {open ? <UpOutlined /> : <DownOutlined />}
         </Button>
       </div> : null}
-      {open ? <section aria-label="工单流程图" className="relative rounded-md bg-[var(--color-bg)] p-4">
-        <div className="absolute left-3 top-3 z-10 flex flex-wrap gap-3 text-xs text-[var(--color-text-3)]" aria-label="节点状态图例">
-          {(['waiting', 'passed', 'accepted', 'rejected', 'current', 'failed'] as const).map((state) => <span key={state} className="flex items-center gap-1"><span className={`h-3 w-4 rounded-sm p-[1.5px] ${FRAME_CLASS} ${STATE_CLASS[state]}`}><span className="block h-full w-full rounded-[1px] bg-[var(--color-bg)]" /></span>{STATE_LABEL[state]}</span>)}
+      {open ? <section aria-label="工单流程图" className="flex h-96 max-h-[42vh] flex-col gap-2 rounded-md bg-[var(--color-bg)] px-4 py-3">
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-[var(--color-text-3)]" aria-label="节点状态图例">
+          {(['waiting', 'passed', 'accepted', 'rejected', 'current', 'failed'] as const).map((state) => <span key={state} className="flex items-center gap-1"><span className={`h-3 w-4 rounded-sm border-solid ${NODE_STATE_CLASS[state]}`} />{STATE_LABEL[state]}</span>)}
         </div>
-        <div className="absolute right-3 top-3 z-10"><Tooltip title="全屏查看流程"><Button aria-label="全屏查看流程" size="small" icon={<ZoomInOutlined />} onClick={() => setFullscreen(true)} /></Tooltip></div>
-        <div className="h-96 max-h-[42vh] pt-8">{!fullscreen ? canvas : null}</div>
+        <div className="min-h-0 flex-1">{!fullscreen ? canvas : null}</div>
       </section> : null}
-      <Modal title="工单流程" open={fullscreen} onCancel={() => setFullscreen(false)} footer={null} width="100vw" className="!top-0 !max-w-none !pb-0" destroyOnHidden>
-        <div className="h-[calc(100dvh-110px)]">{fullscreen ? canvas : null}</div>
+      <Modal
+        title="工单流程"
+        open={fullscreen}
+        onCancel={() => setFullscreen(false)}
+        footer={null}
+        width="100%"
+        style={{ top: 0, margin: 0, paddingBottom: 0, maxWidth: '100vw' }}
+        styles={{
+          content: { height: '100dvh', borderRadius: 0, display: 'flex', flexDirection: 'column', padding: 0 },
+          header: { flex: 'none', margin: 0, padding: '16px 48px 16px 24px' },
+          body: { flex: '1 1 auto', minHeight: 0, padding: 0 },
+        }}
+        destroyOnHidden
+      >
+        <div className="h-full">{fullscreen ? canvas : null}</div>
       </Modal>
     </div>
   );

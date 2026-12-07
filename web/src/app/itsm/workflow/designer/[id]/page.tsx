@@ -167,11 +167,10 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
   if (!ready) return <DesignerLoadStatus error={error} retry={load} href="/itsp/workflow" label="返回流程列表" />;
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 overflow-hidden">
-      <div className="sticky top-0 z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] px-4 py-2 shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-        <div className="flex items-center gap-3">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg bg-[var(--color-bg)]">
+      <div className="sticky top-0 z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2">
+        <div className="flex items-center gap-2">
           <ItsmBackButton href="/itsp/workflow" label="返回流程列表" />
-          <div className="h-4 w-px bg-[var(--color-border)]" />
           <div className="flex items-center gap-2.5">
             <EditableDesignerName name={name} label="流程名称" fallback={t('itsm.design.flowFallback')} disabled={busy}
               onSave={async next => { await api.renameWorkflow(workflowId, next); setName(next); }} />
@@ -190,7 +189,7 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button disabled={locked} onClick={()=>void openTemplates()}>选择表单模板</Button>
+          <Button type="link" disabled={locked} className="px-0 mr-1" onClick={()=>void openTemplates()}>选择表单模板</Button>
           <Button onClick={() => setPreview((current) => !current)}>{preview ? t('itsm.design.backDesign') : t('itsm.design.preview')}</Button>
           <div className="mx-1 h-4 w-px bg-[var(--color-border)]" />
           <Button loading={busy} disabled={locked} onClick={() => { void save(); }}>{t('itsm.common.save')}</Button>
@@ -198,15 +197,19 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
           {canPublish && <Button type="primary" loading={busy} disabled={locked} onClick={() => { void publish(); }}>{t('itsm.design.publish')}</Button>}
         </div>
       </div>
-      <OperateModal title="从表单模板创建" open={templateOpen} width={900} onCancel={()=>{ templateRequest.current++; setTemplateOpen(false); }} confirmLoading={templateLoading} okButtonProps={{disabled:!templateSchema || templateLoading}} onOk={()=>{
+      <OperateModal title="从表单模板创建" open={templateOpen} width={800} onCancel={()=>{ templateRequest.current++; setTemplateOpen(false); }} confirmLoading={templateLoading} okButtonProps={{disabled:!templateSchema || templateLoading}} onOk={()=>{
         if (!templateSchema) return;
         setFormId(null); setFormBase(structuredClone(templateSchema)); setFields(structuredClone(templateSchema.fields));
         setDesign(current=>({...current,nodes:current.nodes.map(node=>({...node,field_perm:{}})),settings:{...current.settings,template_source_id:templateId}}));
         setTemplateOpen(false); message.success('已复制模板，请保存流程');
       }}>
-        <Select className="w-full mb-4" aria-label="选择表单模板" showSearch optionFilterProp="label" loading={templateLoading} value={templateId} options={templates.map(item=>({value:item.id,label:item.name}))} onChange={id=>void selectTemplate(id)} />
-        <Alert className="mb-4" type="info" showIcon message="复制后独立维护，不影响原模板。应用将替换当前表单并清空节点字段权限，请重新检查节点配置。" />
-        {templateSchema && <FormRenderer key={templateId} schema={templateSchema} readOnly hideSubmit onSubmit={()=>undefined} />}
+        <div className="flex flex-col gap-6">
+          <div>
+            <Select className="w-full" aria-label="选择表单模板" placeholder="请选择表单模板" showSearch optionFilterProp="label" loading={templateLoading} value={templateId} options={templates.map(item=>({value:item.id,label:item.name}))} onChange={id=>void selectTemplate(id)} />
+            <p className="m-0 mt-1 text-xs text-[var(--color-text-3)]">复制后独立维护，不影响原模板。应用将替换当前表单并清空节点字段权限，请重新检查节点配置。</p>
+          </div>
+          {templateSchema && <FormRenderer key={templateId} schema={templateSchema} readOnly hideSubmit onSubmit={()=>undefined} />}
+        </div>
       </OperateModal>
       {locked ? (
         <Alert
@@ -218,7 +221,7 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
       {preview ? (
         <WorkflowPreview schema={schema} design={design} />
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] px-3 pb-3 shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg)] px-3">
           <Tabs
             className="flex min-h-0 flex-1 flex-col [&_.ant-tabs-content]:h-full [&_.ant-tabs-content-holder]:min-h-0 [&_.ant-tabs-content-holder]:flex-1 [&_.ant-tabs-nav]:sticky [&_.ant-tabs-nav]:top-0 [&_.ant-tabs-nav]:z-20 [&_.ant-tabs-nav]:mb-2 [&_.ant-tabs-nav]:bg-[var(--color-bg)] [&_.ant-tabs-tabpane]:h-full"
             activeKey={tab}
@@ -228,7 +231,7 @@ function WorkflowEditor({ workflowId }: { workflowId: number }) {
                 key: 'form',
                 label: t('itsm.design.formTab'),
                 children: (
-                  <div className={`h-full ${locked ? 'pointer-events-none opacity-60' : ''}`}>
+                  <div className={`h-full min-h-0 overflow-hidden ${locked ? 'pointer-events-none opacity-60' : ''}`}>
                     <FormDesigner fields={fields} onChange={setFields} />
                   </div>
                 ),

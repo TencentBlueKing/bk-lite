@@ -2,7 +2,6 @@
 
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent, type DragMoveEvent, type DragStartEvent } from '@dnd-kit/core';
 import { SortableContext, rectSortingStrategy, useSortable } from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
 import { Button, Checkbox, DatePicker, Empty, Input, InputNumber, message, Radio, Select, Switch } from 'antd';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ALL_FIELDS, BASIC_FIELDS, CASCADE_TYPES, CHOICE_TYPES, FULL_ROW_TYPES, SCENE_FIELDS, SENIOR_FIELDS, fieldLabelId, type CatalogField } from '../constants/field-catalog';
@@ -10,7 +9,8 @@ import type { FormFieldSchema } from '../types';
 import { SubProcessBinding } from './subprocess-field';
 import { FieldFetchEditor } from './field-fetch-editor';
 import { ConditionBuilder } from './condition-builder';
-import { CanvasTools } from './canvas-tools';
+import { FieldCardTools } from './canvas-tools';
+import { SplitEdge, useStoredWidth } from './designer-split';
 import { FIELD_GROUP_COLOR, FieldGlyph } from './field-glyph';
 import { useTranslation } from '@/utils/i18n';
 
@@ -252,7 +252,7 @@ function PaletteControl({
       ref={setNodeRef}
       role="button"
       tabIndex={0}
-      className={`group flex cursor-grab items-center gap-2 rounded-md bg-[var(--color-fill-1)] px-2 py-1.5 text-left transition-all hover:bg-[var(--color-fill-2)] active:cursor-grabbing ${
+      className={`group flex cursor-grab items-center gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-[var(--color-fill-1)] focus-visible:outline focus-visible:outline-[var(--color-primary)] active:cursor-grabbing ${
         isDragging ? 'opacity-40' : ''
       }`}
       {...listeners}
@@ -285,17 +285,22 @@ function PaletteControl({
   );
 }
 
-function CanvasPane({ children }: { children: ReactNode }) {
+function CanvasPane({ children, onBlankClick }: { children: ReactNode; onBlankClick?: () => void }) {
   const { setNodeRef, isOver } = useDroppable({ id: 'form-canvas' });
   return (
     <div
       id="itsm-form-canvas"
       ref={setNodeRef}
-      className={`mx-auto flex h-full min-h-0 w-full flex-1 flex-col gap-3 overflow-y-auto overscroll-contain rounded-lg border bg-[var(--color-bg)] p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ${
-        isOver ? 'border-[var(--color-primary)]' : 'border-[var(--color-border)]'
+      className={`mx-auto h-full min-h-0 w-full flex-1 overflow-y-auto overscroll-contain bg-[var(--color-fill-1)] ${
+        isOver ? 'outline outline-1 outline-[var(--color-primary)]' : ''
       }`}
+      onClick={onBlankClick}
     >
-      {children}
+      <div className="flex min-h-full shrink-0 flex-col bg-[var(--color-fill-1)] p-3 pb-0">
+        <div className="flex flex-1 flex-col gap-4 bg-[var(--color-bg)] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+          {children}
+        </div>
+      </div>
     </div>
   );
 }
@@ -386,17 +391,16 @@ function FieldPreview({ field }: { field: FormFieldSchema }) {
 }
 
 function SortableCard({ field, selected, guide, onSelect, onCopy, onRemove, children }: { field: FormFieldSchema; selected: boolean; guide?: InsertGuide | null; onSelect: () => void; onCopy: () => void; onRemove: () => void; children?: ReactNode }) {
-  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: field.key });
+  const { attributes, listeners, setNodeRef, isDragging } = useSortable({ id: field.key, animateLayoutChanges: () => false });
   const edge = guide?.keys.includes(field.key) ? guide.edge : null;
-  const bar = 'pointer-events-none absolute z-10 bg-[var(--color-primary)]';
+  const line = 'pointer-events-none absolute z-10 rounded-full bg-[var(--color-primary)]';
   return (
     <div
       ref={setNodeRef}
       data-field-key={field.key}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`group relative flex cursor-grab flex-col gap-1.5 rounded-md border bg-[var(--color-bg)] px-3 py-2 transition-all active:cursor-grabbing ${columnClass[fieldSpan(field)]} ${field.rowBreak ? 'col-start-1' : ''} ${
-        selected ? 'border-[var(--color-primary)]' : 'border-transparent hover:border-[var(--color-border)]'
-      }`}
+      className={`group relative flex cursor-grab flex-col gap-2 rounded-md border-[1px] border-solid bg-[var(--color-bg)] px-3 py-2.5 active:cursor-grabbing ${columnClass[fieldSpan(field)]} ${field.rowBreak ? 'col-start-1' : ''} ${
+        isDragging ? 'opacity-40' : ''
+      } ${selected ? 'border-[var(--color-primary)]' : 'border-[var(--color-border)]'}`}
       {...attributes}
       {...listeners}
       onClick={(event) => {
@@ -404,22 +408,18 @@ function SortableCard({ field, selected, guide, onSelect, onCopy, onRemove, chil
         onSelect();
       }}
     >
-      {selected ? (
-        <div className="absolute -top-3 right-1 z-20">
-          <CanvasTools onCopy={onCopy} onDelete={onRemove} />
-        </div>
-      ) : null}
-      <div className="flex items-center gap-1">
-        <span className="text-xs font-medium text-[var(--color-text-1)]">
+      {selected ? <FieldCardTools onCopy={onCopy} onDelete={onRemove} /> : null}
+      <div className={`flex items-center ${selected ? 'pr-12' : ''}`}>
+        <span className="min-w-0 truncate text-sm font-medium text-[var(--color-text-1)]">
           {field.required ? <span className="mr-0.5 text-[var(--color-fail)]">*</span> : null}
           {field.label}
         </span>
       </div>
       {children ?? <FieldPreview field={field} />}
-      {edge === 'left' ? <span className={`${bar} bottom-0 left-0 top-0 w-1`} /> : null}
-      {edge === 'right' ? <span className={`${bar} bottom-0 right-0 top-0 w-1`} /> : null}
-      {edge === 'top' ? <span className={`${bar} left-0 right-0 top-0 h-1`} /> : null}
-      {edge === 'bottom' ? <span className={`${bar} bottom-0 left-0 right-0 h-1`} /> : null}
+      {edge === 'left' ? <span className={`${line} -left-2 bottom-1 top-1 w-0.5`} /> : null}
+      {edge === 'right' ? <span className={`${line} -right-2 bottom-1 top-1 w-0.5`} /> : null}
+      {edge === 'top' ? <span className={`${line} -top-2 right-1 left-1 h-0.5`} /> : null}
+      {edge === 'bottom' ? <span className={`${line} -bottom-2 right-1 left-1 h-0.5`} /> : null}
     </div>
   );
 }
@@ -439,13 +439,14 @@ function GroupDrop({
   onCopy: (key: string) => void;
   onRemove: (key: string) => void;
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: `group:${field.key}` });
+  const { setNodeRef } = useDroppable({ id: `group:${field.key}` });
   const children = field.children || [];
+  const open = guide?.scope === field.key;
   return (
     <div
       ref={setNodeRef}
       data-group-key={field.key}
-      className={`min-h-16 rounded-md border border-dashed p-2 ${isOver ? 'border-[var(--color-primary)] bg-[var(--color-primary-bg)]' : 'border-[var(--color-border)] bg-[var(--color-fill-1)]'}`}
+      className={`rounded-md border-[1px] border-dashed p-2 transition-[background-color,border-color,min-height,box-shadow] duration-200 ease-out ${open ? 'min-h-24 border-[var(--color-primary)] bg-[var(--color-primary-bg-active)] shadow-[inset_0_0_0_1px_var(--color-primary)]' : 'min-h-16 border-[var(--color-border)] bg-[var(--color-fill-1)]'}`}
     >
       <SortableContext items={children.map((item) => item.key)} strategy={rectSortingStrategy}>
         <div className="grid grid-cols-12 gap-2">
@@ -462,20 +463,34 @@ function GroupDrop({
           ))}
         </div>
       </SortableContext>
-      {children.length ? null : <div className="py-3 text-center text-xs text-[var(--color-text-3)]">{field.type === 'table' ? '将基础字段拖到这里' : '拖到分组里'}</div>}
+      {children.length ? null : <div className={`py-3 text-center text-xs ${open ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-3)]'}`}>{open ? '松手放入' : field.type === 'table' ? '将基础字段拖到这里' : '拖到分组里'}</div>}
     </div>
   );
 }
 
 export function FormDesigner({ fields, onChange }: FormDesignerProps) {
   const { t } = useTranslation();
-  const [selectedKey, setSelectedKey] = useState(fields[0]?.key || '');
+  const [selectedKey, setSelectedKey] = useState('');
   const [paletteTab, setPaletteTab] = useState<'type' | 'scene'>('type');
   const [draggingKey, setDraggingKey] = useState('');
+  const [activeFieldId, setActiveFieldId] = useState('');
   const [guide, setGuide] = useState<InsertGuide | null>(null);
+  const guideRef = useRef<InsertGuide | null>(null);
+  const draggingRef = useRef(false);
+  const skipClearRef = useRef(false);
+  const holdClear = () => {
+    skipClearRef.current = true;
+    window.setTimeout(() => { skipClearRef.current = false; }, 0);
+  };
+  const updateGuide = (next: InsertGuide | null) => {
+    guideRef.current = next;
+    setGuide(next);
+  };
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
-  const selected = fields.flatMap((field) => [field, ...(field.children || [])]).find((field) => field.key === selectedKey) || fields[0];
+  const [leftWidth, setLeftWidth] = useStoredWidth('itsm-form-palette-width-v5', 210, 200, 360);
+  const [rightWidth, setRightWidth] = useStoredWidth('itsm-form-inspector-width-v3', 380, 300, 480);
+  const selected = fields.flatMap((field) => [field, ...(field.children || [])]).find((field) => field.key === selectedKey);
   const rowTable = fields.find(parent => parent.type === 'table' && parent.children?.some(child => child.key === selected?.key));
   const rowFields = rowTable?.children;
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
@@ -486,10 +501,7 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
       .map((field) => ({ ...field, children: field.children ? visit(field.children) : field.children }));
     const next = visit(fields);
     onChange(next);
-    if (selectedKey === key) {
-      const flat = next.flatMap((field) => [field, ...(field.children || [])]);
-      setSelectedKey(flat[0]?.key || '');
-    }
+    if (selectedKey === key) setSelectedKey('');
   };
 
   const copyField = (key: string) => {
@@ -569,11 +581,33 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
   const catalogOf = (token: string) => ALL_FIELDS.find((item) => (item.key || item.type) === token);
 
   const onDragStart = (event: DragStartEvent) => {
+    draggingRef.current = true;
     const token = String(event.active.data.current?.catalogKey || '');
     if (token) {
       setDraggingKey(token);
+      setActiveFieldId('');
+      return;
     }
+    setActiveFieldId(String(event.active.id));
   };
+
+  useEffect(() => {
+    const release = () => {
+      window.setTimeout(() => {
+        if (!draggingRef.current) return;
+        draggingRef.current = false;
+        setDraggingKey('');
+        setActiveFieldId('');
+        updateGuide(null);
+      }, 0);
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+    };
+  }, []);
 
   const refreshGuide = (event: DragMoveEvent) => {
     const point = dropPoint(event);
@@ -596,13 +630,15 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
     });
     if (group) {
       const parent = fields.find((field) => field.key === group.dataset.groupKey);
-      setGuide(parent ? resolveGuide(parent.children || [], point, parent.key, activeId) ?? { scope: parent.key, anchor: '', edge: 'bottom', keys: [] } : null);
+      updateGuide(parent ? resolveGuide(parent.children || [], point, parent.key, activeId) ?? { scope: parent.key, anchor: '', edge: 'bottom', keys: [] } : null);
       return;
     }
-    setGuide(resolveGuide(fields, point, '', activeId.startsWith('control:') || activeId.startsWith('scene:') ? '' : activeId));
+    updateGuide(resolveGuide(fields, point, '', activeId.startsWith('control:') || activeId.startsWith('scene:') ? '' : activeId));
   };
 
   const onDragEnd = (event: DragEndEvent) => {
+    holdClear();
+    const guide = guideRef.current;
     const overId = String(event.over?.id ?? '');
     const currentGuide = overId.startsWith('group:') && guide?.scope !== overId.slice(6)
       ? { scope: overId.slice(6), anchor: '', edge: 'bottom' as const, keys: [] } : guide;
@@ -614,8 +650,10 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
       }
       return !target || !isDropContainer(field);
     };
+    draggingRef.current = false;
     setDraggingKey('');
-    setGuide(null);
+    setActiveFieldId('');
+    updateGuide(null);
     const { active, over } = event;
     if (!over && !currentGuide) {
       return;
@@ -678,28 +716,26 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
   };
 
   const dragging = catalogOf(draggingKey);
+  const activeField = fields.flatMap((field) => [field, ...(field.children || [])]).find((field) => field.key === activeFieldId);
   const paletteGroups = paletteTab === 'type'
     ? [{ name: t('itsm.admin.basicFields'), tone: 'basic' as const, items: BASIC_FIELDS }, { name: t('itsm.admin.seniorFields'), tone: 'senior' as const, items: SENIOR_FIELDS }]
     : [{ name: t('itsm.admin.sceneFields'), tone: 'scene' as const, items: SCENE_FIELDS }];
 
   return (
-    <DndContext sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragMove={refreshGuide} onDragEnd={onDragEnd} onDragCancel={() => { setDraggingKey(''); setGuide(null); }}>
-    <div className="grid h-full min-h-0 items-stretch overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]" style={{ gridTemplateColumns: `${leftOpen ? 240 : 28}px minmax(0,1fr) ${rightOpen ? 300 : 28}px` }}>
-      <div className={`relative flex h-full min-h-0 flex-col gap-3 overflow-hidden border-r border-[var(--color-border)] bg-[var(--color-bg)] ${leftOpen ? 'p-4' : 'p-1'}`}>
-        <button type="button" aria-label={leftOpen ? '收起控件' : '展开控件'} className="absolute top-1/2 -right-3 z-20 flex h-12 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--color-primary)] text-white shadow-md" onClick={() => setLeftOpen((open) => !open)}>
-          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-            <path d={leftOpen ? 'M9 2.5 L4.5 7 L9 11.5' : 'M5 2.5 L9.5 7 L5 11.5'} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
+    <DndContext sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragMove={refreshGuide} onDragEnd={onDragEnd} onDragCancel={() => { holdClear(); draggingRef.current = false; setDraggingKey(''); setActiveFieldId(''); updateGuide(null); }}>
+    <div className="grid h-full min-h-0 grid-rows-[minmax(0,1fr)] items-stretch overflow-hidden bg-[var(--color-bg)]" style={{ gridTemplateColumns: `${leftOpen ? leftWidth : 28}px minmax(0,1fr) ${rightOpen ? rightWidth : 28}px` }}>
+      <div className={`relative z-20 flex h-full min-h-0 flex-col gap-3 overflow-hidden bg-[var(--color-bg)] ${leftOpen ? 'py-3' : 'p-1'}`}>
+        <SplitEdge edge="right" open={leftOpen} width={leftWidth} min={200} max={360} label={leftOpen ? '收起控件' : '展开控件'} pointLeft={leftOpen} onWidth={setLeftWidth} onToggle={() => setLeftOpen((open) => !open)} />
         {leftOpen ? <>
-        <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--color-fill-1)] p-1">
-          <button type="button" className={`rounded px-2 py-1 text-xs ${paletteTab === 'type' ? 'bg-[var(--color-bg)] font-medium text-[var(--color-text-1)]' : 'text-[var(--color-text-3)]'}`} onClick={() => setPaletteTab('type')}>字段类型</button>
-          <button type="button" className={`rounded px-2 py-1 text-xs ${paletteTab === 'scene' ? 'bg-[var(--color-bg)] font-medium text-[var(--color-text-1)]' : 'text-[var(--color-text-3)]'}`} onClick={() => setPaletteTab('scene')}>{t('itsm.admin.sceneTab')}</button>
+        <div className="mr-3 grid grid-cols-2 gap-1 rounded-lg bg-[var(--color-fill-1)] p-1">
+          <button type="button" className={`cursor-pointer rounded px-2 py-1 text-xs ${paletteTab === 'type' ? 'bg-[var(--color-bg)] font-medium text-[var(--color-text-1)]' : 'text-[var(--color-text-3)]'}`} onClick={() => setPaletteTab('type')}>字段类型</button>
+          <button type="button" className={`cursor-pointer rounded px-2 py-1 text-xs ${paletteTab === 'scene' ? 'bg-[var(--color-bg)] font-medium text-[var(--color-text-1)]' : 'text-[var(--color-text-3)]'}`} onClick={() => setPaletteTab('scene')}>{t('itsm.admin.sceneTab')}</button>
         </div>
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="space-y-3 pr-3">
           {paletteGroups.map((group) => (
             <div key={group.name} className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-text-1)]">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-text-3)]">
                 <span className="h-3 w-0.5 rounded-full" style={{ background: FIELD_GROUP_COLOR[group.tone] }} />
                 {group.name}
               </div>
@@ -708,18 +744,17 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
               ))}
             </div>
           ))}
+          </div>
         </div>
         </> : null}
       </div>
 
-      <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--color-fill-1)] p-2">
-        <CanvasPane>
-          <div className="flex items-center justify-between border-b border-[var(--color-border)] pb-3">
-            <div className="text-sm font-medium text-[var(--color-text-1)]">表单画布</div>
-          </div>
+      <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--color-fill-1)]">
+        <CanvasPane onBlankClick={() => { if (!skipClearRef.current && !draggingRef.current) setSelectedKey(''); }}>
+          <div className="text-sm font-medium text-[var(--color-text-1)]">表单画布</div>
           {fields.length ? (
             <SortableContext items={fields.map((field) => field.key)} strategy={rectSortingStrategy}>
-              <div className="grid min-h-full grid-cols-12 content-start gap-3 pb-48">
+              <div className="grid shrink-0 grid-cols-12 content-start gap-4">
                 {fields.map((field) => (
                   <SortableCard
                     key={field.key}
@@ -738,30 +773,24 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
               </div>
             </SortableContext>
           ) : (
-            <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-fill-1)] py-20">
-              <Empty description="把左侧控件拖到这里" />
+            <div className="flex flex-1 flex-col items-center justify-center rounded-lg border-[1px] border-dashed border-[var(--color-border)] bg-[var(--color-bg)] py-16">
+              <Empty description="把左侧控件拖到这里，或点击添加" />
             </div>
           )}
         </CanvasPane>
       </div>
 
-      <div className={`relative flex h-full min-h-0 flex-col gap-3 overflow-y-auto border-l border-[var(--color-border)] bg-[var(--color-bg)] ${rightOpen ? 'p-4' : 'overflow-hidden p-1'}`}>
-        <button type="button" aria-label={rightOpen ? '收起属性' : '展开属性'} className="absolute top-1/2 -left-3 z-20 flex h-12 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--color-primary)] text-white shadow-md" onClick={() => setRightOpen((open) => !open)}>
-          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-            <path d={rightOpen ? 'M5 2.5 L9.5 7 L5 11.5' : 'M9 2.5 L4.5 7 L9 11.5'} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
-        {rightOpen ? <>
-        <div className="border-b border-[var(--color-border)] pb-2.5">
-          <div className="text-sm font-medium text-[var(--color-text-1)]">字段属性</div>
-        </div>
+      <div className="relative z-20 flex h-full min-h-0 flex-col overflow-hidden bg-[var(--color-bg)]">
+        <SplitEdge edge="left" open={rightOpen} width={rightWidth} min={300} max={480} label={rightOpen ? '收起属性' : '展开属性'} pointLeft={!rightOpen} onWidth={setRightWidth} onToggle={() => setRightOpen((open) => !open)} />
+        {rightOpen ? <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto py-4 pr-4 pl-5">
+        <div className="text-sm font-medium text-[var(--color-text-1)]">字段属性</div>
         {selected ? (
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-2">
               <span className="text-xs font-medium text-[var(--color-text-2)]">字段名称</span>
               <Input value={selected.label} placeholder="标签" onChange={(event) => patch(selected.key, { label: event.target.value })} />
             </div>
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-2">
               <span className="text-xs font-medium text-[var(--color-text-2)]">字段标识 (Key)</span>
               <Input key={selected.key} defaultValue={selected.key} placeholder="key" onBlur={event => {
                 const key = event.target.value.trim();
@@ -775,15 +804,15 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
                 setSelectedKey(key);
               }} />
             </div>
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-2">
               <span className="text-xs font-medium text-[var(--color-text-2)]">提示文字</span>
               <Input value={selected.placeholder || ''} placeholder="请输入" onChange={(event) => patch(selected.key, { placeholder: event.target.value })} />
             </div>
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-2">
               <span className="text-xs font-medium text-[var(--color-text-2)]">描述信息</span>
               <Input.TextArea rows={3} value={selected.hint || ''} placeholder="请输入" onChange={(event) => patch(selected.key, { hint: event.target.value })} />
             </div>
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-2">
               <span className="text-xs font-medium text-[var(--color-text-2)]">状态</span>
               <div className="grid grid-cols-4 overflow-hidden rounded-lg border border-[var(--color-border)] text-xs">
                 {([
@@ -795,7 +824,7 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
                   <button
                     key={value}
                     type="button"
-                    className={`px-1 py-1.5 ${(selected.state || 'default') === value ? 'bg-[var(--color-primary)] text-white' : 'bg-[var(--color-bg)] text-[var(--color-text-2)]'}`}
+                    className={`cursor-pointer px-1 py-1.5 ${(selected.state || 'default') === value ? 'bg-[var(--color-primary)] text-white' : 'bg-[var(--color-bg)] text-[var(--color-text-2)]'}`}
                     onClick={() => patch(selected.key, { state: value })}
                   >
                     {label}
@@ -805,7 +834,7 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
             </div>
             {(selected.state || 'default') === 'hidden' ? (
               <>
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-col gap-2">
                   <span className="text-xs font-medium text-[var(--color-text-2)]">隐藏后清空字段值</span>
                   <Radio.Group
                     value={selected.hideValueClearMode || 'keep'}
@@ -813,7 +842,7 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
                     onChange={(event) => patch(selected.key, { hideValueClearMode: event.target.value })}
                   />
                 </div>
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-col gap-2">
                   <span className="text-xs font-medium text-[var(--color-text-2)]">隐藏字段提交设置</span>
                   <Select
                     value={selected.hideLogic || 'visible'}
@@ -828,24 +857,24 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
             {CASCADE_TYPES.has(selected.type) ? (
               <div className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] p-3">
                 <span className="text-xs font-medium text-[var(--color-text-2)]">设置</span>
-                <label className="flex items-center gap-2 text-xs text-[var(--color-text-1)]">
-                  <input type="checkbox" checked={Boolean(selected.cascadeAnyLevel)} onChange={(event) => patch(selected.key, { cascadeAnyLevel: event.target.checked })} />
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--color-text-1)]">
+                  <input type="checkbox" className="cursor-pointer" checked={Boolean(selected.cascadeAnyLevel)} onChange={(event) => patch(selected.key, { cascadeAnyLevel: event.target.checked })} />
                   允许选择任一层级
                 </label>
-                <label className="flex items-center gap-2 text-xs text-[var(--color-text-1)]">
-                  <input type="checkbox" checked={selected.showCascadePath !== false} onChange={(event) => patch(selected.key, { showCascadePath: event.target.checked })} />
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--color-text-1)]">
+                  <input type="checkbox" className="cursor-pointer" checked={selected.showCascadePath !== false} onChange={(event) => patch(selected.key, { showCascadePath: event.target.checked })} />
                   选择结果显示层级路径
                 </label>
               </div>
             ) : null}
-            <div className="flex flex-col gap-2 border-t border-[var(--color-border)] pt-3">
+            <div className="flex flex-col gap-2">
               <span className="text-xs font-semibold text-[var(--color-text-2)]">校验</span>
               <div className="flex items-center justify-between rounded-lg border border-[var(--color-border)] bg-[var(--color-fill-1)] px-3 py-2">
                 <span className="text-xs font-medium text-[var(--color-text-1)]">必填</span>
                 <Switch checked={Boolean(selected.required)} onChange={(required) => patch(selected.key, { required })} />
               </div>
             </div>
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-2">
               <span className="text-xs font-medium text-[var(--color-text-2)]">宽度</span>
               <div className="flex overflow-hidden rounded-lg border border-[var(--color-border)] text-xs">
                 {WIDTHS.map((item, index) => {
@@ -855,7 +884,7 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
                       key={item.span}
                       type="button"
                       disabled={locked}
-                      className={`flex-1 px-1 py-1.5 ${index ? 'border-l border-[var(--color-border)]' : ''} ${fieldSpan(selected) === item.span ? 'bg-[var(--color-bg)] font-semibold text-[var(--color-text-1)] shadow-xs' : 'bg-[var(--color-fill-1)] text-[var(--color-text-2)]'} ${locked ? 'cursor-not-allowed opacity-40' : ''}`}
+                      className={`flex-1 px-1 py-1.5 ${index ? 'border-l border-[var(--color-border)]' : ''} ${fieldSpan(selected) === item.span ? 'bg-[var(--color-primary)] text-white' : 'bg-[var(--color-bg)] text-[var(--color-text-2)]'} ${locked ? 'cursor-not-allowed opacity-40' : 'cursor-pointer'}`}
                       onClick={() => patch(selected.key, { span: item.span })}
                     >
                       {item.label}
@@ -864,7 +893,7 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
                 })}
               </div>
             </div>
-            <div className="flex flex-col gap-2 border-t border-[var(--color-border)] pt-3">
+            <div className="flex flex-col gap-2">
               <span className="text-xs font-semibold text-[var(--color-text-2)]">显隐条件</span>
               <ConditionBuilder
                 fields={(rowFields || fields).filter(field => field.key !== selected.key).map(field => field.key)}
@@ -874,20 +903,22 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
             </div>
           </div>
         ) : (
-          <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-fill-1)] py-16">
-            <Empty description="请先选择对应组件以配置字段属性" />
-          </div>
+          <div className="flex flex-1 items-center justify-center text-xs text-[var(--color-text-3)]">选择字段</div>
         )}
-        </> : null}
+        </div> : null}
       </div>
     </div>
-    <DragOverlay>
+    <DragOverlay dropAnimation={{ duration: 180, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }}>
       {dragging ? (
-        <div className="flex cursor-grabbing items-center gap-2 rounded-md bg-[var(--color-fill-1)] px-2 py-1.5 shadow-xs">
+        <div className="flex cursor-grabbing items-center gap-2 rounded-md bg-[var(--color-bg)] px-2 py-1.5 shadow-[0_8px_20px_rgba(0,0,0,0.12)]">
           <span className="shrink-0" style={{ color: FIELD_GROUP_COLOR[dragging.group] }}>
             <FieldGlyph type={dragging.type} />
           </span>
           <span className="text-xs text-[var(--color-text-1)]">{dragging.label}</span>
+        </div>
+      ) : activeField ? (
+        <div className="cursor-grabbing rounded-md border-[1px] border-solid border-[var(--color-primary)] bg-[var(--color-bg)] px-3 py-2 shadow-[0_8px_20px_rgba(0,0,0,0.12)]">
+          <span className="text-sm font-medium text-[var(--color-text-1)]">{activeField.label}</span>
         </div>
       ) : null}
     </DragOverlay>
@@ -904,7 +935,7 @@ function FieldTypeProps({ field, patch }: { field: FormFieldSchema; patch: (key:
         <Switch aria-label="默认选择第一项" checked={field.props?.defaultFirstOption === true} onChange={enabled => setProp('defaultFirstOption', enabled)} />
       </label>}
       {field.type === 'radio' || field.type === 'checkbox' ? (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-2">
           <span className="text-xs font-medium text-[var(--color-text-2)]">排列</span>
           <Radio.Group
             value={field.optionLayout || 'horizontal'}
@@ -921,13 +952,13 @@ function FieldTypeProps({ field, patch }: { field: FormFieldSchema; patch: (key:
         </div>
       ) : null}
       {field.type === 'textarea' ? (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-2">
           <span className="text-xs font-medium text-[var(--color-text-2)]">可见行数</span>
           <Input value={String(field.rows || 3)} onChange={(event) => patch(field.key, { rows: Number(event.target.value) || 3 })} />
         </div>
       ) : null}
       {field.type === 'time' ? (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-2">
           <span className="text-xs font-medium text-[var(--color-text-2)]">时间步长（分钟）</span>
           <Input value={String(field.props?.step ?? 1)} onChange={(event) => setProp('step', event.target.value)} />
         </div>
@@ -945,20 +976,20 @@ function FieldTypeProps({ field, patch }: { field: FormFieldSchema; patch: (key:
         </div>
       ) : null}
       {field.type === 'calculate' ? (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-2">
           <span className="text-xs font-medium text-[var(--color-text-2)]">计算公式</span>
           <Input placeholder="sum(明细.数量)" value={String(field.props?.expr || '')} onChange={(event) => setProp('expr', event.target.value)} />
         </div>
       ) : null}
       {field.type === 'link' ? (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-2">
           <span className="text-xs font-medium text-[var(--color-text-2)]">链接地址</span>
           <Input placeholder="https://" value={String(field.props?.href || '')} onChange={(event) => setProp('href', event.target.value)} />
         </div>
       ) : null}
       {field.type === 'subProcessForm' && <SubProcessBinding value={Number(field.props?.workflow_version_id) || undefined} onChange={(value) => setProp('workflow_version_id', value)} />}
       {(field.type === 'table' && !field.children) || field.type === 'nestedTable' || field.type === 'task' || field.type === 'cab' ? (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-2">
           {field.children?.filter(column => column.type === 'select').map(column => (
             <label key={column.key} className="flex items-center justify-between">
               {column.label}默认选择第一项

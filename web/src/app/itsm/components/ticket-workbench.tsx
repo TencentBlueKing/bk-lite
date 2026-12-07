@@ -238,7 +238,8 @@ export function TicketWorkbench({ initialTab = 'all', restoreView = false }: { i
     className: key.endsWith('_at') || key === 'sla' ? 'tabular-nums' : undefined,
     sorter: sortable.has(key), sortOrder: query.ordering.replace('-', '') === key ? query.ordering.startsWith('-') ? 'descend' : 'ascend' : null,
     render: (value: unknown, record: TicketListItem) => {
-      if (key === 'sn' || key === 'title') return <ItsmListEntry href={`/itsp/tickets/${record.id}?from=tickets`} onNavigate={saveReturnView}>{String(value || '--')}</ItsmListEntry>;
+      if (key === 'sn') return <ItsmListEntry href={`/itsp/tickets/${record.id}?from=tickets`} onNavigate={saveReturnView}>{String(value || '--')}</ItsmListEntry>;
+      if (key === 'title') return <EllipsisWithTooltip text={String(value || '--')} />;
       if (key === 'status') { const status = STATUS.find(item => item.value === value); return <Tag color={status?.color}>{status?.label || String(value || '--')}</Tag>; }
       if (key === 'creator') return <UserNames names={typeof value === 'string' && value ? [value] : []} />;
       if (key === 'node') return <EllipsisWithTooltip text={(record.tasks ?? []).map(task => task.node_name || task.node_id).filter(Boolean).join('、') || '--'} />;
@@ -255,7 +256,7 @@ export function TicketWorkbench({ initialTab = 'all', restoreView = false }: { i
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     <Tabs type="line" className="shrink-0 [&_.ant-tabs-content-holder]:!hidden [&_.ant-tabs-nav]:!mb-3 [&_.ant-tabs-nav]:!bg-transparent [&_.ant-tabs-tab]:!bg-transparent" tabBarExtraContent={<Tooltip title="保存当前筛选为分组"><Button type="text" aria-label="保存为分组" icon={<PlusOutlined />} onClick={() => { setGroupName(''); setGroupFilters({ ...draft }); setGroupOpen(true); }} /></Tooltip>} activeKey={tab} onChange={switchTab} items={[
       ...GROUPS,
-      ...views.map(view => ({ key: `view:${view.id}`, label: <span className="inline-flex max-w-40 items-center gap-1"><span className="truncate">{view.name}</span><Popconfirm title={`删除分组“${view.name}”？`} description="不删除其中的工单。" onConfirm={event => { event?.stopPropagation(); return deleteGroup(view.id); }} onCancel={event => event?.stopPropagation()}><Button type="text" size="small" className="!h-5 !w-5 !min-w-0 shrink-0 text-[var(--color-text-3)]" aria-label={`删除分组 ${view.name}`} icon={<CloseOutlined />} onClick={event => event.stopPropagation()} /></Popconfirm></span> })),
+      ...views.map(view => ({ key: `view:${view.id}`, label: <span className="group/view inline-flex max-w-40 items-center"><span className="truncate">{view.name}</span><Popconfirm title={`删除分组“${view.name}”？`} description="不删除其中的工单。" onConfirm={event => { event?.stopPropagation(); return deleteGroup(view.id); }} onCancel={event => event?.stopPropagation()}><Button type="text" size="small" className="!ml-0 !h-4 !w-0 !min-w-0 shrink-0 !overflow-hidden !p-0 text-[var(--color-text-3)] opacity-0 transition-all group-hover/view:!ml-1 group-hover/view:!w-4 group-hover/view:opacity-100 group-focus-within/view:!ml-1 group-focus-within/view:!w-4 group-focus-within/view:opacity-100 [&_.anticon]:!text-xs" aria-label={`删除分组 ${view.name}`} icon={<CloseOutlined />} onClick={event => event.stopPropagation()} /></Popconfirm></span> })),
     ]} />
     <ToolbarSplitShell className="shrink-0" trailing={<>
         <Select aria-label="筛选状态" mode="multiple" maxTagCount="responsive" className="w-40" allowClear placeholder="全部状态" options={STATUS} value={draft.status ? draft.status.split(',') : []} onChange={value => setDraft({ ...draft, status: value.join(',') })} />

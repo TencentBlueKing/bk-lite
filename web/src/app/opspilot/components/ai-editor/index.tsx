@@ -11,6 +11,21 @@ type AIEditorProps = Omit<HTMLAttributes<HTMLDivElement>, 'onChange'> & {
   options?: Omit<AiEditorOptions, 'element'>;
 };
 
+export function quietCharacterCount(editor: AiEditor) {
+  const footer = editor.footer;
+  const paint = () => {
+    const line = document.createElement('div');
+    const count = document.createElement('span');
+    count.textContent = `${footer.count} 字`;
+    count.style.color = 'var(--color-text-3)';
+    count.style.fontSize = '12px';
+    line.append(count);
+    footer.replaceChildren(line);
+  };
+  footer.updateCharacters = paint;
+  paint();
+}
+
 const AIEditor = forwardRef<HTMLDivElement, AIEditorProps>(function AIEditor(
   { placeholder, defaultValue, value, onChange, options, ...props }: AIEditorProps,
   ref
@@ -43,7 +58,6 @@ const AIEditor = forwardRef<HTMLDivElement, AIEditorProps>(function AIEditor(
         aiEditorRef.current = null;
       }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
