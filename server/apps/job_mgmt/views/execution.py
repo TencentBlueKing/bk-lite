@@ -122,7 +122,7 @@ class JobExecutionViewSet(AuthViewSet):
                 timeout_explicit="timeout" in request.data,
             )
         except (ExecutionAuthorizationError, ExecutionDispatchError) as e:
-            return Response({"error": e.message}, status=e.status_code)
+            return Response({"error": e.message, "message": e.message}, status=e.status_code)
 
         playbook_name = execution.playbook.name if execution.playbook_id else execution.name
         log_operation(request, "execute", "job", f"快速执行作业: {playbook_name}")
@@ -170,7 +170,7 @@ class JobExecutionViewSet(AuthViewSet):
                 credential_actor=request_credential_actor(request),
             )
         except (ExecutionAuthorizationError, ExecutionDispatchError) as e:
-            return Response({"error": e.message}, status=e.status_code)
+            return Response({"error": e.message, "message": e.message}, status=e.status_code)
 
         log_operation(request, "execute", "job", "文件分发")
 
@@ -271,7 +271,7 @@ class JobExecutionViewSet(AuthViewSet):
                 original=original, username=username, authorized_team_ids=authorized_team_ids, credential_actor=request_credential_actor(request)
             )
         except (ExecutionAuthorizationError, ExecutionDispatchError) as e:
-            return Response({"error": e.message}, status=e.status_code)
+            return Response({"error": e.message, "message": e.message}, status=e.status_code)
 
         return Response(
             JobExecutionDetailSerializer(execution, context={"request": request}).data,

@@ -17,6 +17,7 @@ from typing import List
 from apps.job_mgmt.constants import CredentialSource, ExecutionStatus, JobType, TargetSource, TriggerSource
 from apps.job_mgmt.models import DistributionFile, JobExecution, Playbook, Script, Target
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
+from apps.job_mgmt.services.manual_target_secret import manual_secret_ready, manual_unconfigured_message
 from apps.job_mgmt.services.script_normalize import normalize_script_line_endings
 from apps.job_mgmt.services.script_params_service import ScriptParamsService
 from apps.job_mgmt.services.source_distribution_plan import SourceFileError, plan_sources
@@ -91,6 +92,8 @@ class ExecutionService:
                 target.team
             ):
                 raise ExecutionAuthorizationError("仓库凭据目标不属于当前执行组织或缺少可信身份", status_code=403)
+            if not manual_secret_ready(target):
+                raise ExecutionAuthorizationError(manual_unconfigured_message(target.name))
         return targets
 
     @staticmethod
@@ -373,6 +376,12 @@ class ExecutionService:
         target_list = original.target_list or []
         if not target_list:
             raise ExecutionAuthorizationError("原执行目标已不存在", status_code=400)
+
+        if original.target_source == TargetSource.MANUAL:
+            manual_ids = [item.get("target_id") for item in target_list if isinstance(item, dict) and item.get("target_id")]
+            for target in Target.objects.filter(id__in=manual_ids):
+                if not manual_secret_ready(target):
+                    raise ExecutionAuthorizationError(manual_unconfigured_message(target.name))
 
         if uses_vault_targets(original.target_source, target_list):
             cls.validate_manual_targets(target_list, authorized_team_ids, credential_actor=credential_actor)

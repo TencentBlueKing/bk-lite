@@ -207,6 +207,26 @@ const useJobApi = () => {
     });
   };
 
+  const downloadTargetImportTemplate = async (): Promise<Blob> => {
+    return await get('/job_mgmt/api/target/import_template/', {
+      responseType: 'blob',
+    });
+  };
+
+  const importTargets = async (
+    file: File
+  ): Promise<{
+    created: Array<{ row: number; id: number; name: string }>;
+    updated: Array<{ row: number; id: number; name: string }>;
+    failed: Array<{ row: number; reason: string; values?: string[] }>;
+  }> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return await post('/job_mgmt/api/target/import/', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  };
+
   // Query nodes from Node Manager
   const queryNodes = async (
     params: {
@@ -649,6 +669,8 @@ const useJobApi = () => {
     syncTargets,
     testTargetConnection,
     testSavedTargetConnection,
+    downloadTargetImportTemplate,
+    importTargets,
     queryNodes,
     getScriptList,
     getScriptSelectionIds,
