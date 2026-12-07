@@ -1219,11 +1219,6 @@ class CollectModelService(object):
                 error_message="连通性测试进行中",
                 status_code=409,
             )
-        if instance.sync_status in {"pending", "failed"}:
-            from apps.cmdb.services.immediate_collection import ImmediateCollectionService
-
-            return ImmediateCollectionService.sync(instance, operator)
-
         before_snapshot = cls._snapshot_task(instance)
         cls.repair_host_cloud_snapshot(instance)
         execution_id = uuid.uuid4().hex

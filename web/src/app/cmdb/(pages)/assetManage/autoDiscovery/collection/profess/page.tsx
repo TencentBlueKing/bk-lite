@@ -772,7 +772,7 @@ const ProfessionalCollection: React.FC = () => {
 
   const handleCollectNow = useCallback(
     async (record: CollectTask) => {
-      if (record.enabled === false || executingTaskIds.includes(record.id)) {
+      if (executingTaskIds.includes(record.id)) {
         return;
       }
       try {
@@ -949,7 +949,6 @@ const ProfessionalCollection: React.FC = () => {
         modelId: record.model_id,
         taskType: record.task_type,
         enabled: taskEnabled,
-        syncStatus: String(record.sync_status || ''),
         testing: checking,
         collecting: Boolean(record.open_collect) || executing,
       });
@@ -969,8 +968,7 @@ const ProfessionalCollection: React.FC = () => {
             requiredPermissions={['Execute']}
             instPermissions={record.permission}
           >
-            <Tooltip title={taskEnabled ? undefined : t('Collection.taskDisabled')}>
-              <span className="inline-flex">
+            <span className="inline-flex">
                 {actions.showCollectNow && record.model_id !== 'pc' ? (
                   <Button
                     type="link"
@@ -983,25 +981,28 @@ const ProfessionalCollection: React.FC = () => {
                     {t('Collection.table.collectNow')}
                   </Button>
                 ) : (
-                  <Button
-                    type="link"
-                    size="small"
-                    className="h-auto px-0"
-                    disabled={executing || !taskEnabled}
-                    loading={loadingExec}
-                    onClick={() => handleExecuteNow(record)}
-                  >
-                    {record.model_id === 'pc'
-                      ? t(
-                        loadingExec
-                          ? 'Collection.PCTask.syncingLatestResult'
-                          : 'Collection.PCTask.syncLatestResult'
-                      )
-                      : t(loadingExec ? 'Collection.table.syncing' : 'Collection.table.sync')}
-                  </Button>
+                  <Tooltip title={taskEnabled ? undefined : t('Collection.taskDisabled')}>
+                    <span className="inline-flex">
+                      <Button
+                        type="link"
+                        size="small"
+                        className="h-auto px-0"
+                        disabled={executing || !taskEnabled}
+                        loading={loadingExec}
+                        onClick={() => handleExecuteNow(record)}
+                      >
+                        {record.model_id === 'pc'
+                          ? t(
+                            loadingExec
+                              ? 'Collection.PCTask.syncingLatestResult'
+                              : 'Collection.PCTask.syncLatestResult'
+                          )
+                          : t(loadingExec ? 'Collection.table.syncing' : 'Collection.table.sync')}
+                      </Button>
+                    </span>
+                  </Tooltip>
                 )}
-              </span>
-            </Tooltip>
+            </span>
           </PermissionWrapper>
           {ACCESS_CHECK_MODEL_IDS.has(record.model_id) && (
             <PermissionWrapper
@@ -1170,21 +1171,6 @@ const ProfessionalCollection: React.FC = () => {
             </div>
           );
         },
-      },
-      {
-        title: t('Collection.table.uploadSync'),
-        dataIndex: 'sync_status',
-        key: 'sync_status',
-        width: 104,
-        render: (_status: string, record: CollectTask) =>
-          collectionActions({
-            modelId: record.model_id,
-            taskType: record.task_type,
-            enabled: record.enabled !== false,
-            syncStatus: String(record.sync_status || ''),
-            testing: false,
-            collecting: false,
-          }).syncLabel,
       },
       {
         title: t('Collection.table.latestOverview'),
@@ -1879,12 +1865,9 @@ const ProfessionalCollection: React.FC = () => {
               {!['k8s', 'k8s_cluster', 'config_file', 'network_config_file', 'pc'].includes(currentTask.model_id) && (
                 <Button
                   type="primary"
-                  disabled={!['pending', 'failed'].includes(String(currentTask.sync_status || ''))}
                   onClick={() => handleExecuteNow(currentTask)}
                 >
-                  {currentTask.sync_status === 'failed'
-                    ? t('Collection.table.syncAgain')
-                    : t('Collection.table.sync')}
+                  {t('Collection.table.sync')}
                 </Button>
               )}
             </div>

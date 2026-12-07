@@ -1,3 +1,7 @@
+import re
+from datetime import timedelta
+
+from django.db import transaction
 from django.utils.timezone import now
 
 from apps.cmdb.collection.round_identity import same_collection_round
@@ -14,6 +18,43 @@ _ERROR_CODE = {
     "AcceptanceMetricMissing": "acceptance_missing",
     "not_linux": "not_linux",
 }
+_FAILURE_TEXT = {
+    "node_busy": "节点正在执行另一次采集",
+    "not_linux": "采集节点不是 Linux",
+    "acceptance_missing": "采集器没有返回接纳结果",
+    "missing_round_key": "采集器没有带回这一轮的身份",
+    "dispatch_failed": "指令没有下发到节点",
+    "periodic_in_progress": "周期任务正在采集，本次手动执行已终止。",
+    "stage_timeout": "超过时限，没有收到完成回程",
+    "collect_failed": "目标资源没有采集成功",
+    "collection_failed": "目标资源没有采集成功",
+    "snmp_no_response": "设备没有 SNMP 响应",
+    "authentication_failed": "凭据没有通过认证",
+    "target_unreachable": "目标不可达",
+    "tls_validation_failed": "证书校验没有通过",
+    "plugin_timeout": "采集超时",
+    "marker_not_published": "采集已结束，但完成标记没有写入",
+    "channel_upload_failed": "这一通道的数据没有上报成功",
+    "sync_failed": "写入 CMDB 失败",
+}
+_DECISION_TEXT = {
+    "empty_raw": "这一轮没有读到可写入的数据",
+    "pc_empty": "没有发现 PC 的最新上报",
+    "all_raw_failed": "这一轮采集结果全部失败",
+    "partial": "有一部分数据没有写入",
+    "collection_exception": "采集执行失败",
+    "result_persistence": "采集结果没有写入",
+    "timeout": "采集执行超时",
+    "force_stop": "采集被停止",
+    "sync_blocked": "同步已停止",
+    "ip_scan_no_targets": "所选范围没有可扫描的地址",
+    "ip_scan_probe_error": "探活没有完成",
+    "ip_scan_no_reply": "没有发现在线地址",
+    "asset_sync_failed": "资产没有写入",
+    "unclassified": "写入 CMDB 失败",
+}
+_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_STACK_RE = re.compile(r"Traceback \(most recent call last\)|File [\"'].+[\"'], line \d+|\b[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)\b")
 _MAX_LOGS = 50
 
 
@@ -28,12 +69,132 @@ def expire_open_run(task):
     run = _open_run(task)
     if run is None:
         return None
+    error_stage = (
+        run.stage
+        if run.stage
+        in {
+            ImmediateCollectionRun.STAGE_DISPATCH,
+            ImmediateCollectionRun.STAGE_COLLECT,
+            ImmediateCollectionRun.STAGE_UPLOAD,
+            ImmediateCollectionRun.STAGE_SYNC,
+        }
+        else ImmediateCollectionRun.STAGE_DISPATCH
+    )
     run.stage = ImmediateCollectionRun.STAGE_FAILED
-    run.error_stage = run.error_stage or ImmediateCollectionRun.STAGE_DISPATCH
+    run.error_stage = error_stage
     run.error_code = "stage_timeout"
-    _append_log(run, run.error_stage, "这一段超时", "stage_timeout")
+    _append_log(run, run.error_stage, _failure_text("stage_timeout"), "stage_timeout")
     run.save(update_fields=["stage", "error_stage", "error_code", "logs"])
     return _payload(run)
+
+
+def expire_stale_open_runs():
+    expired = 0
+    runs = ImmediateCollectionRun.objects.filter(finished_at__isnull=True).select_related("collect_task")
+    current = now()
+    for run in runs:
+        timeout = int(getattr(run.collect_task, "timeout", None) or 300)
+        if run.started_at and run.started_at <= current - timedelta(seconds=timeout + 120):
+            expire_open_run(run.collect_task)
+            expired += 1
+    return expired
+
+
+def settle_synced_run(task_id, exec_status, digest):
+    from apps.cmdb.models.collect_model import CollectModels
+
+    task = CollectModels.objects.filter(id=task_id).first()
+    run = _open_run(task) if task is not None else None
+    if task is None or run is None or run.stage not in {ImmediateCollectionRun.STAGE_UPLOAD, ImmediateCollectionRun.STAGE_SYNC}:
+        return None
+    digest = digest or {}
+    success_count, failure_count = _sync_counts(digest)
+    failed = exec_status in {CollectRunStatusType.ERROR, CollectRunStatusType.PARTIAL_SUCCESS} or failure_count > 0
+    if failed and failure_count == 0:
+        failure_count = 1
+    task.exec_time = now()
+    task.save(update_fields=["exec_time"])
+    run.stage = ImmediateCollectionRun.STAGE_FAILED if failed else ImmediateCollectionRun.STAGE_FINISHED
+    run.finished_at = now()
+    run.error_stage = ImmediateCollectionRun.STAGE_SYNC if failed else ""
+    run.error_code = "sync_failed" if failed else ""
+    _append_log(
+        run,
+        ImmediateCollectionRun.STAGE_SYNC,
+        _sync_log_text(task, digest, success_count, failure_count, failed, exec_status),
+        run.error_code,
+    )
+    run.save(update_fields=["stage", "finished_at", "error_stage", "error_code", "logs"])
+    return _payload(run)
+
+
+def _sync_counts(digest) -> tuple[int, int]:
+    write_keys = ("add_success", "update_success", "delete_success", "add_error", "update_error", "delete_error", "association_error")
+    if any(key in digest for key in write_keys):
+        success = sum(int(digest.get(key) or 0) for key in ("add_success", "update_success", "delete_success"))
+        failed = sum(int(digest.get(key) or 0) for key in ("add_error", "update_error", "delete_error", "association_error"))
+        return success, failed
+    return int(digest.get("collect_success") or 0), int(digest.get("collect_failed") or 0)
+
+
+def _sync_failure_reasons(task) -> str:
+    format_data = getattr(task, "format_data", None) or {}
+    if not isinstance(format_data, dict):
+        return ""
+    reasons = []
+    for key in ("add", "update", "delete", "association"):
+        rows = format_data.get(key) or []
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict) or row.get("_status") == "success":
+                continue
+            text = _public_reason(row.get("_error"))
+            if not text or text in reasons:
+                continue
+            reasons.append(text)
+            if len(reasons) == 3:
+                return "；".join(reasons)
+    if reasons:
+        return "；".join(reasons)
+    return _public_reason(format_data.get("__sync_blocked_reason__"))
+
+
+def _sync_log_text(task, digest, success_count, failure_count, failed, exec_status) -> str:
+    summary = f"成功 {success_count} 条，失败 {failure_count} 条"
+    if not failed:
+        return summary
+    reason = _sync_failure_reasons(task) or _decision_reason(digest, exec_status)
+    return f"{summary}。{reason}"
+
+
+def _decision_reason(digest, exec_status) -> str:
+    decision = str((digest or {}).get("decision") or "")
+    if decision in _DECISION_TEXT:
+        return _DECISION_TEXT[decision]
+    if exec_status == CollectRunStatusType.PARTIAL_SUCCESS:
+        return _DECISION_TEXT["partial"]
+    if exec_status == CollectRunStatusType.TIME_OUT:
+        return _DECISION_TEXT["timeout"]
+    return _FAILURE_TEXT["sync_failed"]
+
+
+def _public_reason(value) -> str:
+    text = " ".join(str(value or "").split())
+    if not text or _STACK_RE.search(text):
+        return ""
+    return text[:80]
+
+
+def _failure_text(code: str, default: str = "dispatch_failed") -> str:
+    return _FAILURE_TEXT.get(code) or _FAILURE_TEXT[default]
+
+
+def _stable_code(raw: str, default: str) -> str:
+    code = str(raw or "").strip()[:64]
+    if code in _FAILURE_TEXT or _CODE_RE.fullmatch(code):
+        return code
+    return default
 
 
 class ImmediateCollectionService:
@@ -41,8 +202,6 @@ class ImmediateCollectionService:
     def start(cls, task, operator):
         if getattr(task, "task_type", "") == CollectPluginTypes.K8S:
             return WebUtils.response_error(error_message="K8s 不支持立即采集", status_code=400)
-        if not bool(getattr(task, "enabled", True)):
-            return WebUtils.response_error(error_message="任务已关闭", status_code=400)
         if CollectAccessCheck.objects.filter(task_id=task.pk, status="running").exists():
             return WebUtils.response_error(
                 {"error_code": "check_running"},
@@ -62,6 +221,9 @@ class ImmediateCollectionService:
         )
         config_id = f"cmdb_{task.id}"
         node_id = _node_id(task)
+        paused = not bool(getattr(task, "enabled", True))
+        if paused and not _project_paused_task(task, run):
+            return WebUtils.response_success(_payload(run))
         try:
             result = NodeMgmt().run_telegraf_child_configs_once(
                 request_id=f"immediate-{run.id}",
@@ -77,14 +239,81 @@ class ImmediateCollectionService:
                 type(exc).__name__,
             )
             result = {"status": "failed", "channels": {config_id: {"status": "failed", "error_type": "dispatch_failed"}}}
+        finally:
+            if paused:
+                _withdraw_paused_task(task, run)
         _apply_dispatch(run, result, config_id)
         return WebUtils.response_success(_payload(run))
+
+    @classmethod
+    def apply_progress(cls, task, message):
+        run = _open_run(task)
+        message = message or {}
+        round_key = str(message.get("round_key") or "")
+        if run is None or not round_key or run.round_key != round_key:
+            return None
+        stage = str(message.get("stage") or "")
+        result = str(message.get("result") or "")
+        channel = str(message.get("channel") or "")[:32]
+        default_code = "collect_failed" if stage == "collect" else "marker_not_published"
+        error_code = _stable_code(message.get("error_code"), default_code) if result == "failed" else ""
+        if _progress_seen(run, stage, result, error_code, channel):
+            return _payload(run)
+        done = message.get("done")
+        total = message.get("total")
+        if stage == "collect" and result == "succeeded":
+            _append_log(run, ImmediateCollectionRun.STAGE_COLLECT, "目标采集结束", "", channel=channel, done=done, total=total)
+            if run.stage == ImmediateCollectionRun.STAGE_COLLECT:
+                run.stage = ImmediateCollectionRun.STAGE_UPLOAD
+            run.save(update_fields=["stage", "logs"])
+            return _payload(run)
+        if stage == "collect" and result == "failed":
+            run.stage = ImmediateCollectionRun.STAGE_FAILED
+            run.error_stage = ImmediateCollectionRun.STAGE_COLLECT
+            run.error_code = error_code
+            run.finished_at = now()
+            _append_log(
+                run,
+                ImmediateCollectionRun.STAGE_COLLECT,
+                _failure_text(error_code, "collect_failed"),
+                error_code,
+                channel=channel,
+                done=done,
+                total=total,
+            )
+            run.save(update_fields=["stage", "error_stage", "error_code", "finished_at", "logs"])
+            return _payload(run)
+        if stage == "upload" and result == "succeeded":
+            _append_log(run, ImmediateCollectionRun.STAGE_UPLOAD, "完成标记已写入", "", channel=channel)
+            run.stage = ImmediateCollectionRun.STAGE_UPLOAD
+            run.save(update_fields=["stage", "logs"])
+            task.exec_status = CollectRunStatusType.SUCCESS
+            task.save(update_fields=["exec_status"])
+            _queue_sync(task.id)
+            return _payload(run)
+        if stage == "upload" and result == "failed":
+            run.stage = ImmediateCollectionRun.STAGE_FAILED
+            run.error_stage = ImmediateCollectionRun.STAGE_UPLOAD
+            run.error_code = error_code
+            run.finished_at = now()
+            _append_log(
+                run,
+                ImmediateCollectionRun.STAGE_UPLOAD,
+                _failure_text(error_code, "marker_not_published"),
+                error_code,
+                channel=channel,
+            )
+            run.save(update_fields=["stage", "error_stage", "error_code", "finished_at", "logs"])
+            return _payload(run)
+        return _payload(run)
 
     @classmethod
     def apply_marker(cls, task, marker):
         run = _open_run(task)
         if run is None or not same_collection_round({"round_key": run.round_key}, marker or {}):
             return None
+        if any(item.get("result") == "完成标记已写入" for item in run.logs or []):
+            return _payload(run)
         marker = marker or {}
         channel = str(marker.get("channel") or "device")
         if marker.get("ok", True) is False:
@@ -92,7 +321,7 @@ class ImmediateCollectionService:
             run.error_stage = ImmediateCollectionRun.STAGE_UPLOAD
             run.error_code = "channel_upload_failed"
             run.finished_at = now()
-            _append_log(run, ImmediateCollectionRun.STAGE_UPLOAD, "通道上报失败", "channel_upload_failed", channel=channel)
+            _append_log(run, ImmediateCollectionRun.STAGE_UPLOAD, _failure_text("channel_upload_failed"), "channel_upload_failed", channel=channel)
             run.save(update_fields=["stage", "error_stage", "error_code", "finished_at", "logs"])
             return _payload(run)
         if _expects_topology(task):
@@ -104,16 +333,12 @@ class ImmediateCollectionService:
         run.stage = ImmediateCollectionRun.STAGE_UPLOAD
         _append_log(run, ImmediateCollectionRun.STAGE_UPLOAD, "完成标记已写入", "")
         run.save(update_fields=["stage", "logs"])
-        task.sync_status = "pending"
-        task.sync_round = run.round_key
         task.exec_status = CollectRunStatusType.SUCCESS
-        task.save(update_fields=["sync_status", "sync_round", "exec_status"])
+        task.save(update_fields=["exec_status"])
         return _payload(run)
 
     @classmethod
     def apply_direct_sync(cls, task, *, written: bool):
-        task.sync_status = "success" if written else "failed"
-        task.save(update_fields=["sync_status"])
         run = _open_run(task)
         if run is None:
             return None
@@ -128,54 +353,41 @@ class ImmediateCollectionService:
             run.error_stage = ImmediateCollectionRun.STAGE_SYNC
             run.error_code = "sync_failed"
             run.finished_at = now()
-            _append_log(run, ImmediateCollectionRun.STAGE_SYNC, "落库失败", "sync_failed")
+            _append_log(run, ImmediateCollectionRun.STAGE_SYNC, _failure_text("sync_failed"), "sync_failed")
         run.save(update_fields=["stage", "finished_at", "error_stage", "error_code", "logs"])
         return _payload(run)
 
-    @classmethod
-    def sync(cls, task, operator):
-        if task.sync_status not in {"pending", "failed"}:
-            return WebUtils.response_error(error_message="没有已上报的一轮", status_code=400)
-        run = ImmediateCollectionRun.objects.filter(collect_task=task).order_by("-id").first()
-        task.sync_status = "running"
-        task.save(update_fields=["sync_status"])
-        if run is not None and run.finished_at is None:
-            run.stage = ImmediateCollectionRun.STAGE_SYNC
-            _append_log(run, ImmediateCollectionRun.STAGE_SYNC, "开始写入这一轮", "")
-            run.save(update_fields=["stage", "logs"])
-        try:
-            outcome = write_uploaded_round(task)
-        except Exception as exc:  # noqa: BLE001 - 同步写入边界
-            logger.error(
-                "event=immediate_collection_failed task_id=%s failed_stage=sync error_type=%s",
-                task.id,
-                type(exc).__name__,
-            )
-            outcome = {"success_count": 0, "failure_count": 1}
-        success_count = int(outcome.get("success_count") or 0)
-        failure_count = int(outcome.get("failure_count") or 0)
-        failed = failure_count > 0
-        task.sync_status = "failed" if failed else "success"
-        task.exec_time = now()
-        task.save(update_fields=["sync_status", "exec_time"])
-        if run is not None:
-            run.stage = ImmediateCollectionRun.STAGE_FAILED if failed else ImmediateCollectionRun.STAGE_FINISHED
-            run.finished_at = now()
-            run.error_stage = ImmediateCollectionRun.STAGE_SYNC if failed else ""
-            run.error_code = "sync_failed" if failed else ""
-            _append_log(
-                run,
-                ImmediateCollectionRun.STAGE_SYNC,
-                f"成功 {success_count} 条，失败 {failure_count} 条",
-                run.error_code,
-            )
-            run.save(update_fields=["stage", "finished_at", "error_stage", "error_code", "logs"])
-        return WebUtils.response_success(_payload(run) if run is not None else None)
+
+def _project_paused_task(task, run) -> bool:
+    """周期开关关闭时节点上没有常驻配置。手动这一轮临时下发，用完再撤。"""
+    from apps.cmdb.services.collect_service import CollectModelService
+
+    try:
+        CollectModelService.push_butch_node_params(task)
+    except Exception as exc:  # noqa: BLE001 - 节点下发是外部边界
+        logger.error(
+            "event=immediate_collection_failed run_id=%s task_id=%s failed_stage=dispatch error_type=%s",
+            run.id,
+            task.id,
+            type(exc).__name__,
+        )
+        _finish_dispatch(run, "dispatch_failed", _failure_text("dispatch_failed"), change_exec_status=True)
+        return False
+    return True
 
 
-def write_uploaded_round(task):
-    sync_collect_task(task.id, task.task_id or "", None, None, resolve_latest_round=True)
-    return {"success_count": 1, "failure_count": 0}
+def _withdraw_paused_task(task, run):
+    from apps.cmdb.services.collect_service import CollectModelService
+
+    try:
+        CollectModelService.delete_butch_node_params(task)
+    except Exception as exc:  # noqa: BLE001 - 撤回失败不能改写这次手动执行的结果
+        logger.error(
+            "event=immediate_collection_withdraw_failed run_id=%s task_id=%s failed_stage=dispatch error_type=%s",
+            run.id,
+            task.id,
+            type(exc).__name__,
+        )
 
 
 def _expects_topology(task) -> bool:
@@ -209,39 +421,83 @@ def _payload(run):
     }
 
 
-def _append_log(run, stage, text, error_code, channel=""):
-    logs = list(run.logs or [])
-    logs.append(
-        {
-            "time": now().isoformat(),
-            "stage": stage,
-            "result": text,
-            "error_code": error_code,
-            "target": "",
-            "channel": channel,
-        }
+def _queue_sync(task_id):
+    def _send():
+        sync_collect_task.delay(task_id, resolve_latest_round=True)
+
+    transaction.on_commit(_send)
+
+
+def _progress_seen(run, stage, result, error_code, channel):
+    if result == "failed":
+        return any(item.get("stage") == stage and item.get("error_code") == error_code and item.get("channel") == channel for item in run.logs or [])
+    expected = {
+        ("collect", "succeeded"): "目标采集结束",
+        ("upload", "succeeded"): "完成标记已写入",
+    }.get((stage, result))
+    if expected is None:
+        return False
+    return any(
+        item.get("stage") == stage and item.get("result") == expected and item.get("error_code") == error_code and item.get("channel") == channel
+        for item in run.logs or []
     )
+
+
+def _append_log(run, stage, text, error_code, channel="", done=None, total=None):
+    logs = list(run.logs or [])
+    entry = {
+        "time": now().isoformat(),
+        "stage": stage,
+        "result": text,
+        "error_code": error_code,
+        "target": "",
+        "channel": channel,
+    }
+    if done is not None:
+        entry["done"] = done
+    if total is not None:
+        entry["total"] = total
+    logs.append(entry)
     run.logs = logs[-_MAX_LOGS:]
+
+
+def _finish_dispatch(run, error_code, text, *, change_exec_status):
+    run.stage = ImmediateCollectionRun.STAGE_FAILED
+    run.error_stage = ImmediateCollectionRun.STAGE_DISPATCH
+    run.error_code = error_code
+    run.finished_at = now()
+    _append_log(run, ImmediateCollectionRun.STAGE_DISPATCH, text, error_code)
+    run.save(update_fields=["stage", "error_stage", "error_code", "finished_at", "logs"])
+    if change_exec_status:
+        task = run.collect_task
+        task.exec_status = CollectRunStatusType.ERROR
+        task.save(update_fields=["exec_status"])
 
 
 def _apply_dispatch(run, result, config_id):
     channels = (result or {}).get("channels") if isinstance(result, dict) else {}
     channel = channels.get(config_id) if isinstance(channels, dict) else None
     status = str((channel or {}).get("status") or "")
-    if status in {"accepted", "duplicate_active"}:
+    if status == "duplicate_active":
+        _finish_dispatch(run, "periodic_in_progress", _failure_text("periodic_in_progress"), change_exec_status=False)
+        return
+    if status == "accepted":
+        round_key = str((channel or {}).get("round_key") or "")[:128]
+        if not round_key:
+            _finish_dispatch(run, "missing_round_key", _failure_text("missing_round_key"), change_exec_status=False)
+            return
         run.stage = ImmediateCollectionRun.STAGE_COLLECT
-        run.round_key = str((channel or {}).get("round_key") or "")[:128]
+        run.round_key = round_key
         _append_log(run, ImmediateCollectionRun.STAGE_DISPATCH, "采集器已确认接收本次执行指令", "")
         run.save(update_fields=["stage", "round_key", "logs"])
         return
     raw_error = str((channel or {}).get("error_type") or "dispatch_failed")
-    error_code = _ERROR_CODE.get(raw_error, raw_error if raw_error.replace("_", "").isalnum() else "dispatch_failed")
-    error_code = error_code[:64]
+    error_code = _stable_code(_ERROR_CODE.get(raw_error, raw_error), "dispatch_failed")
     run.stage = ImmediateCollectionRun.STAGE_FAILED
     run.error_stage = ImmediateCollectionRun.STAGE_DISPATCH
     run.error_code = error_code
     run.finished_at = now()
-    _append_log(run, ImmediateCollectionRun.STAGE_DISPATCH, "指令下发失败", error_code)
+    _append_log(run, ImmediateCollectionRun.STAGE_DISPATCH, _failure_text(error_code), error_code)
     run.save(update_fields=["stage", "error_stage", "error_code", "finished_at", "logs"])
     task = run.collect_task
     task.exec_status = CollectRunStatusType.ERROR

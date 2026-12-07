@@ -1132,6 +1132,27 @@ def _record_config_file_sync(payload: dict, result: dict) -> None:
 
 
 @nats_client.register
+def receive_collection_progress(data: dict):
+    """接收手动采集的阶段进度。周期采集不写运行记录。"""
+    from apps.cmdb.models.collect_model import CollectModels
+    from apps.cmdb.services.immediate_collection import ImmediateCollectionService
+
+    payload = data or {}
+    task_id = payload.get("collect_task_id")
+    task = CollectModels.objects.filter(id=task_id, is_system=False).first()
+    if task is None:
+        return {"result": True, "applied": False}
+    ImmediateCollectionService.apply_progress(task, payload)
+    logger.info(
+        "event=collection_progress_applied task_id=%s stage=%s result=%s",
+        task_id,
+        str(payload.get("stage") or "-")[:32],
+        str(payload.get("result") or "-")[:32],
+    )
+    return {"result": True, "applied": True}
+
+
+@nats_client.register
 def receive_config_file_result(data: dict):
     """接收 Stargazer 回传的配置文件采集结果并落库。"""
     result = ConfigFileService.process_collect_result(data)
