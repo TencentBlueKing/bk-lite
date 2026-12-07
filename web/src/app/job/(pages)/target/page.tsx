@@ -17,7 +17,7 @@ import {
   Modal,
   Typography,
 } from 'antd';
-import { PlusOutlined, InboxOutlined, CloseOutlined, DownOutlined } from '@ant-design/icons';
+import { PlusOutlined, InboxOutlined, CloseOutlined, DownOutlined, CloudUploadOutlined, DownloadOutlined } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
 import useBatchSelection from '@/app/job/components/use-batch-selection';
 import OperateModal from '@/components/operate-modal';
@@ -1032,17 +1032,11 @@ const TargetWorkspace = () => {
           open={importOpen}
           width={600}
           confirmLoading={importLoading}
-          confirmText={t('job.confirmImport')}
+          confirmText={t('common.confirm')}
           cancelText={t('job.cancel')}
           confirmDisabled={!importFile}
           onConfirm={handleImportTargets}
           onCancel={() => { setImportOpen(false); setImportFile(null); }}
-          primaryFirst={false}
-          beforeUploadPanel={(
-            <Button type="link" className="px-0" onClick={handleDownloadTemplate}>
-              {t('job.downloadTargetTemplate')}
-            </Button>
-          )}
           uploadProps={{
             accept: '.xlsx',
             maxCount: 1,
@@ -1060,15 +1054,29 @@ const TargetWorkspace = () => {
             onRemove: () => {
               setImportFile(null);
             },
-            uploadText: t('job.importTargetsUpload'),
-            uploadHint: (
-              <>
-                <div>{t('job.importTargetsHint')}</div>
-                <div>{t('job.importTargetsSecretHint')}</div>
-                <div>{t('job.importTargetsLimitHint')}</div>
-              </>
+            icon: <CloudUploadOutlined />,
+            uploadText: (
+              <span className="inline-flex items-center justify-center">
+                {t('job.importTargetsUpload')}
+                <Button type="link">{t('job.importTargetsClickUpload')}</Button>
+              </span>
             ),
           }}
+          afterUploadPanel={(
+            <div className="mt-[16px]">
+              <p className="text-[12px] text-[var(--color-text-3)]">
+                {t('job.importTargetsLimitHint')}
+              </p>
+              <Button
+                type="link"
+                className="p-0"
+                icon={<DownloadOutlined />}
+                onClick={handleDownloadTemplate}
+              >
+                {t('job.downloadTargetTemplate')}
+              </Button>
+            </div>
+          )}
         />
       )}
       <Modal

@@ -38,6 +38,13 @@ _DROPDOWNS = {
     "M": '"密码,密钥"',
 }
 
+# 占位文案不是合法业务值。未改直接导入时，新增行对不上云区域/组织，修改行编号不是正整数。
+_EXAMPLE_FILL = "FFF8E1"
+_EXAMPLE_ROWS = (
+    (None, "示例-新增-linux", "Linux", "填写云区域名称", "192.168.1.10", "填写组织名称", "Ansible", "手动录入", None, None, 22, "root", "密码"),
+    ("填写已有编号", "示例-修改-windows", "Windows", "填写云区域名称", "192.168.1.20", "填写组织名称", "Ansible", "凭据管理", "填写凭据名称", "HTTPS", 5986, None, None),
+)
+
 
 class TargetImportFileError(Exception):
     """整文件拒绝。调用方返回 4xx，不落任何行。"""
@@ -66,6 +73,12 @@ def build_target_import_template() -> bytes:
         validation.errorTitle = "取值无效"
         validation.add(f"{column}2:{column}{MAX_DATA_ROWS + 1}")
         sheet.add_data_validation(validation)
+    example_fill = PatternFill("solid", fgColor=_EXAMPLE_FILL)
+    for example in _EXAMPLE_ROWS:
+        sheet.append(list(example))
+    for row in sheet.iter_rows(min_row=2, max_row=1 + len(_EXAMPLE_ROWS), max_col=len(TARGET_HEADERS)):
+        for cell in row:
+            cell.fill = example_fill
 
     guide = workbook.create_sheet(GUIDE_SHEET)
     guide["A1"] = "填写说明"
@@ -78,6 +91,8 @@ def build_target_import_template() -> bytes:
         "所属组织填组织树上的名称，多个名称用英文逗号分隔。",
         "执行驱动只能填 Ansible。凭据来源只能填「手动录入」或「凭据管理」。",
         "最多 1000 行数据（不含表头和空行），文件不超过 5MB。",
+        "「目标」表第 2、3 行是填写示例：第 2 行是新增（目标编号留空），第 3 行是修改（把「填写已有编号」换成列表里的目标编号）。",
+        "导入前请删除或改写这两行示例。示例里没有密码、私钥、密钥口令，这两项仍要到目标编辑页补。",
     )
     for offset, line in enumerate(lines, start=2):
         guide[f"A{offset}"] = line

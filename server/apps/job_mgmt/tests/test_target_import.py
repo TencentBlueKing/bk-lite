@@ -10,6 +10,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db.models.query import QuerySet
 from django.utils import timezone
 from openpyxl import Workbook, load_workbook
+from openpyxl.utils import get_column_letter
 
 from apps.job_mgmt.constants import ExecutionStatus, TargetSource
 from apps.job_mgmt.models import JobExecution, ScheduledTask, Target
@@ -43,6 +44,14 @@ def _sheet(rows, headers=None, sheet_name="目标"):
 
 def _upload(content, name="targets.xlsx"):
     return SimpleUploadedFile(name, content)
+
+
+def _fill_rgb(cell):
+    return str(getattr(cell.fill.fgColor, "rgb", "") or "")[-6:].upper()
+
+
+def _row_values(sheet, index):
+    return [cell.value for cell in sheet[index][: len(TARGET_HEADERS)]]
 
 
 def _line(
@@ -115,12 +124,121 @@ class TestTargetImport:
         workbook = load_workbook(BytesIO(response.content))
         sheet = workbook["目标"]
         assert [cell.value for cell in sheet[1]] == list(TARGET_HEADERS)
-        assert "密码" not in TARGET_HEADERS
-        assert workbook["填写说明"]["A5"].value.startswith("常用端口：Linux 22")
+        assert {"密码", "私钥", "密钥口令"}.isdisjoint(TARGET_HEADERS)
+        assert _row_values(sheet, 2) == [
+            None,
+            "示例-新增-linux",
+            "Linux",
+            "填写云区域名称",
+            "192.168.1.10",
+            "填写组织名称",
+            "Ansible",
+            "手动录入",
+            None,
+            None,
+            22,
+            "root",
+            "密码",
+        ]
+        assert _row_values(sheet, 3) == [
+            "填写已有编号",
+            "示例-修改-windows",
+            "Windows",
+            "填写云区域名称",
+            "192.168.1.20",
+            "填写组织名称",
+            "Ansible",
+            "凭据管理",
+            "填写凭据名称",
+            "HTTPS",
+            5986,
+            None,
+            None,
+        ]
+        assert sheet["A4"].value is None
+        assert sheet["A3"].value == "填写已有编号"
+        assert not str(sheet["A3"].value).isdecimal()
+        assert _fill_rgb(sheet["A1"]) == "1F4E79"
+        assert all(_fill_rgb(cell) == "FFF8E1" for cell in sheet[2][: len(TARGET_HEADERS)])
+        assert all(_fill_rgb(cell) == "FFF8E1" for cell in sheet[3][: len(TARGET_HEADERS)])
+        assert [sheet.column_dimensions[get_column_letter(index)].width for index in range(1, 14)] == [
+            14,
+            24,
+            14,
+            18,
+            18,
+            28,
+            14,
+            14,
+            24,
+            12,
+            10,
+            18,
+            16,
+        ]
+        target_text = " ".join(str(value) for value in _row_values(sheet, 1) + _row_values(sheet, 2) + _row_values(sheet, 3) if value is not None)
+        assert "私钥" not in target_text
+        assert "密钥口令" not in target_text
+        assert target_text.count("密码") == 1
+        guide = workbook["填写说明"]
+        assert guide["A5"].value.startswith("常用端口：Linux 22")
+        assert guide["A8"].value.startswith("最多 1000 行")
+        assert guide["A9"].value == "「目标」表第 2、3 行是填写示例：第 2 行是新增（目标编号留空），第 3 行是修改（把「填写已有编号」换成列表里的目标编号）。"
+        assert guide["A10"].value == "导入前请删除或改写这两行示例。示例里没有密码、私钥、密钥口令，这两项仍要到目标编辑页补。"
+        assert guide["A11"].value is None
         formulas = {str(item.sqref): item.formula1 for item in sheet.data_validations.dataValidation}
         assert formulas["C2:C1001"] == '"Linux,Windows"'
         assert formulas["G2:G1001"] == '"Ansible"'
         assert "手动录入" in formulas["H2:H1001"]
+
+    def test_unchanged_template_examples_fail_and_do_not_update_targets(self, su_client):
+        region = _prepare()
+        existing = _bare_target(
+            name="keep-me",
+            ip="10.9.9.9",
+            ssh_password="keep-secret",
+            cloud_region_id=region.id,
+        )
+        before = (
+            existing.name,
+            existing.ip,
+            existing.ssh_user,
+            existing.ssh_password,
+            existing.os_type,
+            list(existing.team),
+            existing.cloud_region_id,
+            existing.credential_source,
+            existing.updated_at,
+        )
+        count = Target.objects.count()
+        downloaded = su_client.get(TEMPLATE_URL)
+        response = su_client.post(
+            IMPORT_URL,
+            {"file": _upload(downloaded.content, "目标导入模板.xlsx")},
+            format="multipart",
+        )
+        assert response.status_code == 200
+        assert response.data["created"] == []
+        assert response.data["updated"] == []
+        reasons = {item["row"]: item["reason"] for item in response.data["failed"]}
+        assert reasons == {
+            2: "找不到组织「填写组织名称」",
+            3: "目标编号必须是正整数",
+        }
+        existing.refresh_from_db()
+        assert (
+            existing.name,
+            existing.ip,
+            existing.ssh_user,
+            existing.ssh_password,
+            existing.os_type,
+            list(existing.team),
+            existing.cloud_region_id,
+            existing.credential_source,
+            existing.updated_at,
+        ) == before
+        assert Target.objects.count() == count
+        assert Target.objects.filter(name__in=["示例-新增-linux", "示例-修改-windows"]).count() == 0
 
     def test_create_and_update_by_id_not_name_or_ip(self, su_client):
         region = _prepare()
