@@ -2,6 +2,7 @@
 
 import pytest
 from celery import Celery
+from kombu.transport.memory import Channel
 
 from apps.core.celery_runtime.routing import TASK_ROUTES, configure_routes
 
@@ -10,10 +11,12 @@ pytestmark = pytest.mark.unit
 
 @pytest.fixture
 def routing_app():
+    Channel.queues.clear()
     app = Celery("routing_test", broker="memory://", set_as_current=False)
     configure_routes(app)
     yield app
     app.close()
+    Channel.queues.clear()
 
 
 @pytest.mark.parametrize(
@@ -23,6 +26,7 @@ def routing_app():
         ("apps.node_mgmt.tasks.action_task.converge_collector_action_task_for_node", "state"),
         ("apps.alerts.tasks.tasks.sync_notify", "notification"),
         ("apps.cmdb.tasks.celery_tasks.reconcile_instance_auto_association_task", "background"),
+        ("apps.job_mgmt.tasks.execute_script_task", "job"),
         ("apps.future.tasks.new_task", "celery"),
     ],
 )
@@ -33,7 +37,14 @@ def test_apply_async_reaches_expected_queue_without_changing_arguments(routing_a
     task = routing_app.task(name=name, shared=False)(unchanged)
     task.apply_async(args=["unchanged"])
     with routing_app.connection_for_read() as connection:
-        message = connection.SimpleQueue(queue).get(block=False)
+        messages = connection.SimpleQueue(queue)
+        for _ in range(10000):
+            message = messages.get(block=False)
+            if message.headers["task"] == name:
+                break
+            message.ack()
+        else:
+            pytest.fail(f"目标任务未投递到 {queue}")
         assert message.headers["task"] == name
         assert message.payload[0] == ["unchanged"]
         message.ack()
