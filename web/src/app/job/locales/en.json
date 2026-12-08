@@ -392,7 +392,6 @@
     "noTransferPairs": "No transferable host pairs remain after excluding self-copies.",
     "overlapInfo": "Self-copies will be skipped for {count} overlapping hosts.",
     "badSourcePath": "Paths cannot contain .. or recursive ** wildcards.",
-    "clearSources": "Clear",
     "selectedSources": "{count} selected",
     "sourceHost": "Source host",
     "groupBySource": "Create a subdirectory per source",
