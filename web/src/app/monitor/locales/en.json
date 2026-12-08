@@ -615,6 +615,8 @@
       "clickhouse_asynchronous_metrics_load_average1": "Load Average (1m)",
       "alertList": "Alert List",
       "publicWidgetNotFound": "The monitor instance does not exist or is no longer valid",
+      "openInMonitor": "Open in monitoring ↗",
+      "openInAlerts": "Open in alerts ↗",
       "monitoringPolicy": "Monitoring Policy",
       "chainTroubleshoot": "Chain check",
       "reportStatus": "Report status",

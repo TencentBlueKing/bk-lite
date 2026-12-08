@@ -615,6 +615,8 @@
       "clickhouse_asynchronous_metrics_load_average1": "系统负载（1分钟）",
       "alertList": "告警列表",
       "publicWidgetNotFound": "监控实例不存在或已失效",
+      "openInMonitor": "在监控中打开 ↗",
+      "openInAlerts": "在告警中打开 ↗",
       "monitoringPolicy": "监控策略",
       "chainTroubleshoot": "链路排查",
       "reportStatus": "上报状态",

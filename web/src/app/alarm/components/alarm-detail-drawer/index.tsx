@@ -31,6 +31,7 @@ import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import Icon from '@/components/icon';
 import { useCopy } from '@/hooks/useCopy';
 import { useTranslation } from '@/utils/i18n';
+import { monitorInstanceDetailHref } from '@/utils/embeddedModuleHref';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import type {
   AlarmActionContextProps,
@@ -577,6 +578,8 @@ const AlarmDetailDrawer = forwardRef<
                 identifier={currentObject?.monitorId || ''}
                 identifierProp="monitorId"
                 toolbarStart={renderObjectSwitcher()}
+                fallbackOpenHref={monitorInstanceDetailHref(currentObject?.monitorId || '')}
+                fallbackOpenLabel={t('monitor.views.openInMonitor')}
               />
             </div>
           )}
