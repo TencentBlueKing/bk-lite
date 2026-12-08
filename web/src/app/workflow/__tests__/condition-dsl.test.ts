@@ -102,6 +102,14 @@ describe('结构化条件节点', () => {
     expect(configured.tasks[0].expression).toBe(
       "(($.left_0 == $.right_0 && $.left_1 == $.right_1) || ($.left_2 == $.right_2)) ? 'publish' : 'false'",
     );
+    expect(configured.tasks[0].inputParameters).toEqual({
+      left_0: '${workflow.input.cpu}',
+      right_0: 80,
+      left_1: '${workflow.input.region}',
+      right_1: 'cn',
+      left_2: '${workflow.input.force}',
+      right_2: true,
+    });
     expect(configured.tasks[0].decisionCases).toEqual({ publish: [] });
     expect(configured.tasks[0].defaultCase).toEqual([]);
     const preview = conditionExitPreview(config.exits![0]);

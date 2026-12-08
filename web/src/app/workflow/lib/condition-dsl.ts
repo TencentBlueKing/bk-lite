@@ -308,13 +308,15 @@ function compileExpression(config: ConditionConfiguration): { expression: string
   const inputParameters: Record<string, unknown> = {};
   const exitTexts: string[] = [];
   for (const exit of normalized.exits) {
-    for (const group of exit.groups) {
-      group.rules.forEach((rule, offset) => {
-        inputParameters[`left_${index + offset}`] = rule.left;
-        inputParameters[`right_${index + offset}`] = rule.right;
-      });
-    }
     const compiled = compileExitExpression(exit, index);
+    let cursor = index;
+    for (const group of exit.groups) {
+      for (const rule of group.rules) {
+        inputParameters[`left_${cursor}`] = rule.left;
+        inputParameters[`right_${cursor}`] = rule.right;
+        cursor += 1;
+      }
+    }
     exitTexts.push(compiled.text);
     index = compiled.nextIndex;
   }
