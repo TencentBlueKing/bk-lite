@@ -34,8 +34,10 @@ import {
   type CollectorPackageVersionOption
 } from '@/app/node-manager/utils/collectorPackageSelection';
 import {
+  CONFIRM_OPERATION_TYPES,
   EXECUTOR_TYPE_TAG,
   asCollectorCatalogList,
+  collectorOperationRequest,
   filterCollectorsForOperationType,
   groupCollectorsForOperationSelect,
   listCollectorUpdateHints,
@@ -86,7 +88,7 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
     const nodeStateEnum = commonContext?.nodeStateEnum || {};
     const cloudId = useCloudId();
     const collectorFormRef = useRef<FormInstance>(null);
-    const popcConfirmArr = ['restartCollector', 'uninstallCollector'];
+    const popcConfirmArr = CONFIRM_OPERATION_TYPES;
     const [type, setType] = useState<string>('installCollector');
     const [nodeIds, setNodeIds] = useState<string[]>(['']);
     const [collectorVisible, setCollectorVisible] = useState<boolean>(false);
@@ -363,31 +365,41 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
           {};
 
         switch (type) {
-          case 'startCollector':
+          case 'startProcess':
+            params = {
+              node_ids: nodeIds,
+              collector_id: collector,
+              operation: collectorOperationRequest('startProcess')
+            };
+            extraConfig = { collectorId: collector || undefined };
+            request = batchOperationCollector;
+            break;
+          case 'startComponent':
             params = {
               node_ids: nodeIds,
               collector_id: collector,
               configuration: values.configuration,
-              operation: 'start'
+              operation: collectorOperationRequest('startComponent')
             };
             extraConfig = { collectorId: collector || undefined };
             request = batchOperationCollector;
             startCollector(request, params, extraConfig);
             return;
-          case 'restartCollector':
+          case 'restartProcess':
             params = {
               node_ids: nodeIds,
               collector_id: collector,
-              operation: 'restart'
+              operation: collectorOperationRequest('restartProcess')
             };
             extraConfig = { collectorId: collector || undefined };
             request = batchOperationCollector;
             break;
-          case 'stopCollector':
+          case 'pauseProcess':
+          case 'stopComponent':
             params = {
               node_ids: nodeIds,
               collector_id: collector,
-              operation: 'stop'
+              operation: collectorOperationRequest(type)
             };
             extraConfig = { collectorId: collector || undefined };
             request = batchOperationCollector;
@@ -650,7 +662,7 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
               }
             ></Select>
           </Form.Item>
-          {type === 'startCollector' &&
+          {type === 'startComponent' &&
             collector &&
             !collector.includes('telegraf') && (
               <Form.Item

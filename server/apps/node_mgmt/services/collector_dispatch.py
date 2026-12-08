@@ -19,7 +19,7 @@ from apps.node_mgmt.models.sidecar import Action, CollectorConfiguration, Collec
 from apps.node_mgmt.services.sidecar_cache import NODE_ETAG_CACHE_PREFIX, invalidate_node_etags
 
 REASON_NOT_INSTALLED = "未安装"
-REASON_START_FIRST = "请先启动"
+REASON_START_FIRST = "请先启动组件"
 REASON_UNSAFE_PATH = "路径不在采集器下发目录内"
 REASON_NATS_EXECUTOR = "NATS Executor 不能卸载"
 REASON_DELETE_FAILED = "删除采集器程序失败"
@@ -31,12 +31,24 @@ NATS_EXECUTOR_NAME = "NATS-Executor"
 NATS_EXECUTABLE_NAMES = frozenset({"nats-executor", "nats-executor.exe"})
 RUNNING_OR_ABNORMAL = frozenset({0, 2})
 IN_FLIGHT_STATUSES = ("waiting", "running")
+# 下发给 sidecar 的属性只有这三种。任务动作值可以更细。
+SIDECAR_PROPERTY = {
+    "start": "start",
+    "stop": "stop",
+    "restart": "restart",
+    "start_component": "start",
+    "stop_component": "stop",
+}
 OPPOSITE_ACTIONS = {
     "start": frozenset({"stop"}),
     "stop": frozenset({"start", "restart"}),
     "restart": frozenset({"stop"}),
 }
-COLLECTOR_OPERATIONS = frozenset({"start", "stop", "restart"})
+PROCESS_OPERATIONS = frozenset({"start", "stop", "restart"})
+COMPONENT_OPERATIONS = frozenset({"start_component", "stop_component"})
+COLLECTOR_OPERATIONS = PROCESS_OPERATIONS | COMPONENT_OPERATIONS
+# 补停要认的进行中停止：新的停止组件，以及历史任务里写成 stop 的那一次。
+IN_PROGRESS_STOP_ACTIONS = frozenset({"stop", "stop_component"})
 
 
 def is_nats_executor(collector) -> bool:
@@ -92,6 +104,8 @@ def present_node_ids(nodes, collector_id):
             continue
         if _heartbeat_reports_collector(node.status, wanted):
             present.add(node.id)
+    # 停止组件后心跳可能不再上报，安装记录也未必有。暂不下发说明程序还在这台节点上。
+    present.update(held_node_ids(node_ids, collector_id))
     return present
 
 
@@ -102,17 +116,18 @@ def held_node_ids(node_ids, collector_id):
 
 
 def commit_collector_operation(node, collector, operation, task_id=None):
-    """写入或清除暂不下发，并入队一次性动作。相反的未领走动作先拿掉。"""
+    """按动作入队一次性指令。只有启动组件和停止组件改暂不下发。"""
     if operation not in COLLECTOR_OPERATIONS:
         raise ValueError("unsupported collector operation")
+    prop = SIDECAR_PROPERTY[operation]
     with transaction.atomic():
-        if operation == "start":
+        if operation == "start_component":
             CollectorDispatchHold.objects.filter(node=node, collector=collector).delete()
-        elif operation == "stop":
+        elif operation == "stop_component":
             CollectorDispatchHold.objects.get_or_create(node=node, collector=collector)
         action, _created = Action.objects.get_or_create(node=node)
-        queued = _drop_opposite_actions(list(action.action or []), collector.id, operation)
-        item = {"collector_id": collector.id, "properties": {operation: True}}
+        queued = _drop_opposite_actions(list(action.action or []), collector.id, prop)
+        item = {"collector_id": collector.id, "properties": {prop: True}}
         if task_id:
             item["task_id"] = task_id
         queued.append(item)
@@ -181,7 +196,7 @@ def supplement_held_collector_stops(node_id, status_payload):
             NodeService.batch_operate_node_collector(
                 [node_id],
                 collector_id,
-                "stop",
+                "stop_component",
                 created_by="system",
                 reported_collector_ids=[collector_id],
             )
@@ -199,7 +214,7 @@ def stop_in_progress(node_id, collector_id) -> bool:
         node_id=node_id,
         status__in=IN_FLIGHT_STATUSES,
         task__collector_id=collector_id,
-        task__action="stop",
+        task__action__in=IN_PROGRESS_STOP_ACTIONS,
     ).exists():
         return True
     for action in Action.objects.filter(node_id=node_id):
@@ -212,6 +227,18 @@ def stop_in_progress(node_id, collector_id) -> bool:
             if properties.get("stop") is True:
                 return True
     return False
+
+
+def collectors_hidden_after_uninstall(collectors_by_id, node_ids_by_collector):
+    """最近一次成功任务是卸载的（节点，采集器）。之后又成功安装的不在其中。"""
+    hidden = set()
+    for collector_id, node_ids in node_ids_by_collector.items():
+        collector = collectors_by_id.get(collector_id)
+        if collector is None or not node_ids:
+            continue
+        for node_id in node_ids_blocked_by_uninstall(collector, node_ids):
+            hidden.add((str(node_id), str(collector_id)))
+    return hidden
 
 
 def node_ids_blocked_by_uninstall(collector, node_ids):

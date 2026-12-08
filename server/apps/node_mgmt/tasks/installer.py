@@ -1770,7 +1770,7 @@ def _run_collector_uninstall(task_id):
             continue
         stage = "stop"
         try:
-            commit_collector_operation(node, collector, "stop")
+            commit_collector_operation(node, collector, "stop_component")
             package_path = resolve_collector_package_path(node.operating_system, collector.executable_path)
             if package_path is None:
                 _fail_collector_uninstall_node(node_obj, REASON_UNSAFE_PATH)

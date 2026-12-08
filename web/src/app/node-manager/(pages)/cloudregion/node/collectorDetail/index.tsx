@@ -5,7 +5,8 @@ import React, {
   forwardRef,
   useImperativeHandle,
   useRef,
-  useMemo
+  useMemo,
+  useEffect
 } from 'react';
 import {
   Tag,
@@ -58,16 +59,18 @@ import {
   type ModulePushTarget
 } from '@/app/node-manager/utils/modulePush';
 import {
-  listNodeHostedCollectors,
+  buildHostedCollectorCards,
+  hostedCollectorRosterKey,
   resolveMainConfig
 } from '@/app/node-manager/utils/collectorConfig';
 
 interface CollectorDetailDrawerProps extends ModalSuccess {
   nodeStateEnum?: any;
+  nodes?: TableDataItem[];
 }
 
 const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
-  ({ onSuccess, nodeStateEnum = {} }, ref) => {
+  ({ onSuccess, nodeStateEnum = {}, nodes = [] }, ref) => {
     const { t } = useTranslation();
     const { convertToLocalizedTime } = useLocalizedTime();
     const statusMap = useTelegrafMap();
@@ -113,6 +116,7 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
     const [detailTab, setDetailTab] = useState<'config' | 'log'>('config');
     const [listCollapsed, setListCollapsed] = useState(false);
     const [statusCollapsed, setStatusCollapsed] = useState(false);
+    const rosterKeyRef = useRef('');
 
     useImperativeHandle(ref, () => ({
       showModal: ({ row, focusCollectorName }) => {
@@ -120,21 +124,10 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
         setDetailTab('config');
         setListCollapsed(false);
         setStatusCollapsed(false);
-        const filteredCollectors: TableDataItem[] = listNodeHostedCollectors(
+        const filteredCollectors = buildHostedCollectorCards(
           row
-        ).map((collector) => {
-          const versionInfo = (row.versions || []).find(
-            (item: TableDataItem) =>
-              item.component_type === 'collector' &&
-              String(item.component_id) === String(collector.collector_id)
-          );
-          return {
-            ...collector,
-            pack_version: versionInfo?.version || '',
-            latest_version: versionInfo?.latest_version || '',
-            upgradeable: Boolean(versionInfo?.upgradeable)
-          };
-        });
+        ) as TableDataItem[];
+        rosterKeyRef.current = hostedCollectorRosterKey(filteredCollectors);
         setCollectors(filteredCollectors);
         setForm(row);
         selectedCollectorRef.current = null;
@@ -172,6 +165,40 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
         }
       }
     }));
+
+    useEffect(() => {
+      if (!visible || form?.id == null) {
+        return;
+      }
+      const fresh = nodes.find((item) => String(item.id) === String(form.id));
+      if (!fresh) {
+        return;
+      }
+      const cards = buildHostedCollectorCards(fresh) as TableDataItem[];
+      const key = hostedCollectorRosterKey(cards);
+      if (key === rosterKeyRef.current) {
+        return;
+      }
+      rosterKeyRef.current = key;
+      setCollectors(cards);
+      setForm(fresh);
+      const current = selectedCollectorRef.current;
+      if (!current) {
+        return;
+      }
+      const matched = cards.find(
+        (item) => String(item.collector_id) === String(current.collector_id)
+      );
+      if (!matched) {
+        selectedCollectorRef.current = null;
+        setSelectedCollector(null);
+        setMainConfig(null);
+        return;
+      }
+      const next = { ...current, ...matched };
+      selectedCollectorRef.current = next;
+      setSelectedCollector(next);
+    }, [nodes, visible, form?.id]);
 
     const applyMainConfig = (
       configs: ConfigData[],

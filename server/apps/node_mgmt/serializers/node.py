@@ -80,7 +80,10 @@ class BatchBindingNodeConfigurationSerializer(serializers.Serializer):
 class BatchOperateNodeCollectorSerializer(serializers.Serializer):
     node_ids = serializers.ListField(child=serializers.CharField(), required=True)
     collector_id = serializers.CharField(required=True)
-    operation = serializers.ChoiceField(choices=["start", "restart", "stop"], required=True)
+    operation = serializers.ChoiceField(
+        choices=["start", "restart", "stop", "start_component", "stop_component"],
+        required=True,
+    )
 
 
 class CollectorUninstallSerializer(serializers.Serializer):

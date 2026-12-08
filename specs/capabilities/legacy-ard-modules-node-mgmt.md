@@ -55,7 +55,7 @@ NATS handlers（`@nats_client.register`，`nats/node.py`）：
 - WinRM：Windows 控制器远程安装由云区域内健康的 Ansible Executor 连接目标主机，固定使用 HTTPS/5986、NTLM 和服务端证书校验；Executor 将原生 `bklite-controller-bootstrap.exe` 分发到目标主机并执行，不新增独立 WinRM 服务。远程安装成功后尽力登记到 Windows「程序和功能」，失败不阻断安装。本机卸载不回写节点管理。页面远程卸载会清理该程序记录。
 - Celery：
   - 控制器：`install/uninstall_controller`。
-  - 采集器：`install_collector` 执行安装；`uninstall_collector` 先暂不下发并停止，再删除下发目录内的那一个包路径。成功后清理只属于该节点的配置、当前安装状态、组件版本和暂不下发。NATS Executor 拒绝卸载。
+  - 采集器：`install_collector` 执行安装；`uninstall_collector` 先暂不下发并停止，再删除下发目录内的那一个包路径。成功后清理只属于该节点的配置、当前安装状态、组件版本和暂不下发。NATS Executor 拒绝卸载。进程操作 `start` / `stop` / `restart` 只入队一次 sidecar 动作，不写暂不下发；已暂不下发时这三项失败，原因是请先启动组件。停止组件 `stop_component` 写入暂不下发并入队停止；启动组件 `start_component` 删掉暂不下发，缺配置则补默认配置，再入队启动。下发属性仍只有 start/stop/restart。补停只针对暂不下发。卸载成功后，节点名单不再包含该采集器，即使心跳还报着它，直到之后有一次成功安装。
   - 收敛 / 超时（两组）：控制器安装侧 `converge_controller_install_connectivity_for_node`（`tasks/installer.py:722`）/ `timeout_controller_install_task`（`tasks/installer.py:766`）；采集器动作侧 `converge_collector_action_task_for_node`（`tasks/action_task.py:153`）/ `timeout_collector_action_task`（`tasks/action_task.py:217`）。
   - 其他：`discover_node_versions`、`sync_node_properties_to_sidecar`（推送配置到 sidecar.yaml）、`check_all_region_services`（健康检查 nats-executor/stargazer）。
 - 管理命令【已实现/已存在】：`node_init` 初始化内置节点数据；`collector_package_init` / `controller_package_init` 上传 collector/controller 包；`installer_init` 上传 latest 安装器对象，其中 Windows GUI 安装器使用默认 `installer` variant，Windows 远程安装产物使用 `--variant bootstrap` 上传到 `installer/windows/x86_64/bklite-controller-bootstrap.exe`；`node_token_init` / `reset_node_token` 生成或重置节点 token；`backfill_node_cpu_architecture`、`backfill_package_storage_paths`、`verify_architecture_rollout` 分别用于 CPU 架构回填、包对象路径回填与架构发布校验。

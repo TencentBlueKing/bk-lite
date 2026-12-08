@@ -20,6 +20,7 @@ import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import PermissionWrapper from '@/components/permission';
 import { OPERATE_SYSTEMS } from '@/app/node-manager/constants/cloudregion';
 import { COLLECTOR_LABEL } from '@/app/node-manager/constants/collector';
+import { HOSTED_COMPONENT_MENU } from '@/app/node-manager/utils/collectorConfig';
 import type { MenuProps } from 'antd';
 interface HookParams {
   checkConfig: (row: TableDataItem) => void;
@@ -283,63 +284,22 @@ const useInstallMap = (): Record<string, Record<string, string>> => {
 const useCollectorItems = (): MenuProps['items'] => {
   const { t } = useTranslation();
   return useMemo(
-    () => [
-      {
-        label: (
-          <PermissionWrapper
-            className="customMenuItem"
-            requiredPermissions={['OperateCollector']}
-          >
-            {t('node-manager.cloudregion.node.installCollector')}
-          </PermissionWrapper>
-        ),
-        key: 'installCollector'
-      },
-      {
-        label: (
-          <PermissionWrapper
-            className="customMenuItem"
-            requiredPermissions={['OperateCollector']}
-          >
-            {t('node-manager.cloudregion.node.startCollector')}
-          </PermissionWrapper>
-        ),
-        key: 'startCollector'
-      },
-      {
-        label: (
-          <PermissionWrapper
-            className="customMenuItem"
-            requiredPermissions={['OperateCollector']}
-          >
-            {t('node-manager.cloudregion.node.restartCollector')}
-          </PermissionWrapper>
-        ),
-        key: 'restartCollector'
-      },
-      {
-        label: (
-          <PermissionWrapper
-            className="customMenuItem"
-            requiredPermissions={['OperateCollector']}
-          >
-            {t('node-manager.cloudregion.node.stopCollector')}
-          </PermissionWrapper>
-        ),
-        key: 'stopCollector'
-      },
-      {
-        label: (
-          <PermissionWrapper
-            className="customMenuItem"
-            requiredPermissions={['OperateCollector']}
-          >
-            {t('node-manager.cloudregion.node.uninstallCollector')}
-          </PermissionWrapper>
-        ),
-        key: 'uninstallCollector'
-      }
-    ],
+    () =>
+      HOSTED_COMPONENT_MENU.map((group) => ({
+        type: 'group' as const,
+        label: t(`node-manager.cloudregion.node.${group.labelKey}`),
+        children: group.items.map((key) => ({
+          key,
+          label: (
+            <PermissionWrapper
+              className="customMenuItem"
+              requiredPermissions={['OperateCollector']}
+            >
+              {t(`node-manager.cloudregion.node.${key}`)}
+            </PermissionWrapper>
+          )
+        }))
+      })),
     [t]
   );
 };

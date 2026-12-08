@@ -774,9 +774,11 @@ const Node = () => {
     // 安装组件、启动组件、重启组件、停止组件、卸载控制器 - 进入步骤页面
     const collectorOperationTypes = [
       'installCollector',
-      'startCollector',
-      'restartCollector',
-      'stopCollector',
+      'startProcess',
+      'pauseProcess',
+      'restartProcess',
+      'startComponent',
+      'stopComponent',
       'uninstallCollector',
       'uninstallController'
     ];
@@ -983,6 +985,7 @@ const Node = () => {
                 />
                 <CollectorDetailDrawer
                   ref={collectorDetailRef}
+                  nodes={nodeList}
                   nodeStateEnum={nodeStateEnum}
                   onSuccess={() => getNodes(searchFilters)}
                 />

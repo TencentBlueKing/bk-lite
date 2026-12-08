@@ -18,8 +18,11 @@ from apps.node_mgmt.models.action import CollectorActionTask, CollectorActionTas
 from apps.node_mgmt.models.sidecar import ChildConfig, Collector, CollectorConfiguration, CollectorDispatchHold, Node
 from apps.node_mgmt.serializers.node import NodeSerializer
 from apps.node_mgmt.services.collector_dispatch import (
+    COLLECTOR_OPERATIONS,
+    PROCESS_OPERATIONS,
     REASON_NOT_INSTALLED,
     REASON_START_FIRST,
+    collectors_hidden_after_uninstall,
     commit_collector_operation,
     held_node_ids,
     present_node_ids,
@@ -173,6 +176,10 @@ class NodeService:
         # 批量查询所有需要的 Collector 和 CollectorConfiguration（仅过滤本页涉及的 ID）
         collectors = Collector.objects.filter(id__in=collector_ids) if collector_ids else []
         collector_dict = {collector.id: collector for collector in collectors}
+        hidden_collectors = collectors_hidden_after_uninstall(
+            collector_dict,
+            NodeService._collector_node_mentions(node_data, node_install_map),
+        )
 
         # 服务端绑定是 configuration_* 的权威来源；status 字段仅作回退
         node_assignment_map = NodeService._build_node_assignment_map(node_ids)
@@ -186,14 +193,18 @@ class NodeService:
         # 处理节点数据
         for node in node_data:
             node_collector_install = node_install_map.get(node["id"], [])
-            if node_collector_install:
-                # 为 collectors_install 中的每个项添加 collector_name
-                for install_item in node_collector_install:
-                    collector_obj = collector_dict.get(install_item["collector_id"])
-                    install_item["collector_name"] = collector_obj.name if collector_obj else None
-                    install_item["dispatch_stopped"] = (node["id"], install_item["collector_id"]) in held_pairs
-
-                node["status"]["collectors_install"] = node_collector_install
+            visible_install = []
+            for install_item in node_collector_install:
+                if (str(node["id"]), str(install_item["collector_id"])) in hidden_collectors:
+                    continue
+                collector_obj = collector_dict.get(install_item["collector_id"])
+                install_item["collector_name"] = collector_obj.name if collector_obj else None
+                install_item["dispatch_stopped"] = (node["id"], install_item["collector_id"]) in held_pairs
+                visible_install.append(install_item)
+            if visible_install:
+                node["status"]["collectors_install"] = visible_install
+            else:
+                node["status"].pop("collectors_install", None)
 
             if "collectors" not in node["status"]:
                 continue
@@ -201,8 +212,11 @@ class NodeService:
             node_assignments = node_assignment_map.get(node["id"], {})
 
             # 处理采集器状态：忽略不支持空跑的采集器的特定错误，将其状态改为正常
+            visible_collectors = []
             for collector in node["status"]["collectors"]:
                 collector_id = collector.get("collector_id")
+                if (str(node["id"]), str(collector_id)) in hidden_collectors:
+                    continue
                 collector_obj = collector_dict.get(collector_id)
                 collector["collector_name"] = collector_obj.name if collector_obj else None
                 collector["dispatch_stopped"] = (node["id"], collector_id) in held_pairs
@@ -228,6 +242,8 @@ class NodeService:
                             node.get("name", node["id"]),
                             verbose_msg.strip(),
                         )
+                visible_collectors.append(collector)
+            node["status"]["collectors"] = visible_collectors
 
         # 计算节点活跃度，一分钟内为活跃
         for node in node_data:
@@ -242,6 +258,24 @@ class NodeService:
             else:
                 node["active"] = False
         return node_data
+
+    @staticmethod
+    def _collector_node_mentions(node_data, node_install_map):
+        mentions = {}
+        for node in node_data:
+            status = node.get("status") if isinstance(node.get("status"), dict) else {}
+            for collector in status.get("collectors") or []:
+                if not isinstance(collector, dict):
+                    continue
+                collector_id = collector.get("collector_id")
+                if collector_id not in (None, ""):
+                    mentions.setdefault(collector_id, set()).add(node["id"])
+        for node_id, items in node_install_map.items():
+            for item in items:
+                collector_id = item.get("collector_id")
+                if collector_id not in (None, ""):
+                    mentions.setdefault(collector_id, set()).add(node_id)
+        return mentions
 
     @staticmethod
     def batch_binding_node_configuration(node_ids, collector_configuration_id):
@@ -277,12 +311,12 @@ class NodeService:
         updated_by_domain="domain.com",
         reported_collector_ids=None,
     ):
-        """批量操作节点采集器。停止留下暂不下发，启动清除它，重启在暂不下发时失败。"""
+        """批量操作节点采集器。进程三项不改暂不下发；停止组件写入，启动组件清除。"""
         nodes = list(Node.objects.filter(id__in=node_ids).select_related("cloud_region"))
         total_count = len(nodes)
         if total_count == 0:
             raise BaseAppException("No valid nodes found for collector operation")
-        if operation not in ("start", "stop", "restart"):
+        if operation not in COLLECTOR_OPERATIONS:
             raise BaseAppException("不支持的采集器操作")
 
         collector = Collector.objects.filter(id=collector_id).first()
@@ -330,11 +364,11 @@ class NodeService:
             if node.id not in present:
                 NodeService._mark_collector_operation_failed(task_node, collector.id, operation, REASON_NOT_INSTALLED)
                 continue
-            if operation == "restart" and node.id in held:
+            if operation in PROCESS_OPERATIONS and node.id in held:
                 NodeService._mark_collector_operation_failed(task_node, collector.id, operation, REASON_START_FIRST)
                 continue
             try:
-                if operation in ("start", "restart") and node.id not in nodes_with_config:
+                if operation == "start_component" and node.id not in nodes_with_config:
                     NodeService._create_collector_default_config(node, collector)
                 commit_collector_operation(node, collector, operation, task_id=task_obj.id)
             except Exception as exc:

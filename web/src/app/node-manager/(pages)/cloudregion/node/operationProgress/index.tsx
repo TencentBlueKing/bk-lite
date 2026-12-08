@@ -50,15 +50,18 @@ import {
   mergeCollectorRetryRows,
   readCollectorRetryTaskId
 } from './collectorRetryTaskState';
+import { collectorOperationRequest } from '@/app/node-manager/utils/collectorConfig';
 
 // 操作类型
 export type OperationType =
   | 'installController'
   | 'uninstallController'
   | 'installCollector'
-  | 'startCollector'
-  | 'restartCollector'
-  | 'stopCollector'
+  | 'startProcess'
+  | 'pauseProcess'
+  | 'restartProcess'
+  | 'startComponent'
+  | 'stopComponent'
   | 'uninstallCollector';
 
 // 文案配置
@@ -278,19 +281,31 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
         timeout: t('node-manager.cloudregion.node.installTimeout'),
         running: t('node-manager.cloudregion.node.remoteInstalling')
       },
-      startCollector: {
+      startProcess: {
         success: t('node-manager.cloudregion.node.startSuccess'),
         error: t('node-manager.cloudregion.node.startError'),
         timeout: t('node-manager.cloudregion.node.startTimeout'),
         running: t('node-manager.cloudregion.node.starting')
       },
-      stopCollector: {
+      startComponent: {
+        success: t('node-manager.cloudregion.node.startSuccess'),
+        error: t('node-manager.cloudregion.node.startError'),
+        timeout: t('node-manager.cloudregion.node.startTimeout'),
+        running: t('node-manager.cloudregion.node.starting')
+      },
+      pauseProcess: {
         success: t('node-manager.cloudregion.node.stopSuccess'),
         error: t('node-manager.cloudregion.node.stopError'),
         timeout: t('node-manager.cloudregion.node.stopTimeout'),
         running: t('node-manager.cloudregion.node.stopping')
       },
-      restartCollector: {
+      stopComponent: {
+        success: t('node-manager.cloudregion.node.stopSuccess'),
+        error: t('node-manager.cloudregion.node.stopError'),
+        timeout: t('node-manager.cloudregion.node.stopTimeout'),
+        running: t('node-manager.cloudregion.node.stopping')
+      },
+      restartProcess: {
         success: t('node-manager.cloudregion.node.restartSuccess'),
         error: t('node-manager.cloudregion.node.restartError'),
         timeout: t('node-manager.cloudregion.node.restartTimeout'),
@@ -986,17 +1001,27 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
           'node-manager.cloudregion.node.confirmFinishInstallContent2'
         )
       },
-      startCollector: {
+      startProcess: {
         title: t('node-manager.cloudregion.node.confirmFinishStartTitle'),
         content1: t('node-manager.cloudregion.node.confirmFinishContent1'),
         content2: t('node-manager.cloudregion.node.confirmFinishStartContent2')
       },
-      stopCollector: {
+      startComponent: {
+        title: t('node-manager.cloudregion.node.confirmFinishStartTitle'),
+        content1: t('node-manager.cloudregion.node.confirmFinishContent1'),
+        content2: t('node-manager.cloudregion.node.confirmFinishStartContent2')
+      },
+      pauseProcess: {
         title: t('node-manager.cloudregion.node.confirmFinishStopTitle'),
         content1: t('node-manager.cloudregion.node.confirmFinishContent1'),
         content2: t('node-manager.cloudregion.node.confirmFinishStopContent2')
       },
-      restartCollector: {
+      stopComponent: {
+        title: t('node-manager.cloudregion.node.confirmFinishStopTitle'),
+        content1: t('node-manager.cloudregion.node.confirmFinishContent1'),
+        content2: t('node-manager.cloudregion.node.confirmFinishStopContent2')
+      },
+      restartProcess: {
         title: t('node-manager.cloudregion.node.confirmFinishRestartTitle'),
         content1: t('node-manager.cloudregion.node.confirmFinishContent1'),
         content2: t(
@@ -1134,15 +1159,18 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
           });
           return;
         }
-        const operationMap: Record<string, string> = {
-          startCollector: 'start',
-          stopCollector: 'stop',
-          restartCollector: 'restart'
-        };
+        const operation = collectorOperationRequest(operationType);
+        if (!operation) {
+          notification.error({
+            message: t('node-manager.cloudregion.node.retry'),
+            description: 'Missing collector operation'
+          });
+          return;
+        }
         const retryPayload = await batchOperationCollector({
           node_ids: [String(nodeId)],
           collector_id: collectorId,
-          operation: operationMap[operationType]
+          operation
         });
         rememberCollectorRetryTask(retryPayload);
       }

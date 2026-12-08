@@ -81,12 +81,14 @@ def test_extract_collector_message_non_dict_returns_empty():
 @pytest.mark.django_db
 def test_reconcile_marks_finished_and_counts(base_objs):
     region, collector, node = base_objs
-    task = CollectorActionTask.objects.create(
-        collector=collector, cloud_region=region, action="start", status="running", total_count=2
-    )
+    task = CollectorActionTask.objects.create(collector=collector, cloud_region=region, action="start", status="running", total_count=2)
     node2 = Node.objects.create(
-        id="node-action-2", name="n2", ip="10.0.0.2", operating_system="linux",
-        collector_configuration_directory="/etc", cloud_region=region,
+        id="node-action-2",
+        name="n2",
+        ip="10.0.0.2",
+        operating_system="linux",
+        collector_configuration_directory="/etc",
+        cloud_region=region,
     )
     CollectorActionTaskNode.objects.create(task=task, node=node, status="success", result={})
     CollectorActionTaskNode.objects.create(task=task, node=node2, status="error", result={})
@@ -102,9 +104,7 @@ def test_reconcile_marks_finished_and_counts(base_objs):
 @pytest.mark.django_db
 def test_reconcile_marks_running_when_pending(base_objs):
     region, collector, node = base_objs
-    task = CollectorActionTask.objects.create(
-        collector=collector, cloud_region=region, action="stop", status="waiting", total_count=1
-    )
+    task = CollectorActionTask.objects.create(collector=collector, cloud_region=region, action="stop", status="waiting", total_count=1)
     CollectorActionTaskNode.objects.create(task=task, node=node, status="running", result={})
 
     at._reconcile_collector_action_tasks({task.id})
@@ -141,9 +141,7 @@ def test_converge_success_updates_task_node_and_task(base_objs):
     node.status = {"collectors": [{"collector_id": collector.id, "status": 0, "message": "ok"}]}
     node.save()
 
-    task = CollectorActionTask.objects.create(
-        collector=collector, cloud_region=region, action="start", status="running", total_count=1
-    )
+    task = CollectorActionTask.objects.create(collector=collector, cloud_region=region, action="start", status="running", total_count=1)
     tn = CollectorActionTaskNode.objects.create(
         task=task,
         node=node,
@@ -167,9 +165,7 @@ def test_converge_failed_collector_marks_error(base_objs):
     node.status = {"collectors": [{"collector_id": collector.id, "status": at.FAILED_STATUS, "verbose_message": "crash"}]}
     node.save()
 
-    task = CollectorActionTask.objects.create(
-        collector=collector, cloud_region=region, action="start", status="running", total_count=1
-    )
+    task = CollectorActionTask.objects.create(collector=collector, cloud_region=region, action="start", status="running", total_count=1)
     tn = CollectorActionTaskNode.objects.create(
         task=task,
         node=node,
@@ -185,16 +181,51 @@ def test_converge_failed_collector_marks_error(base_objs):
 
 
 @pytest.mark.django_db
+def test_converge_stop_succeeds_when_collector_leaves_the_heartbeat(base_objs):
+    region, collector, node = base_objs
+    node.status = {"collectors": [{"collector_id": "other", "status": 0}]}
+    node.save()
+    task = CollectorActionTask.objects.create(collector=collector, cloud_region=region, action="stop_component", status="running", total_count=1)
+    tn = CollectorActionTaskNode.objects.create(
+        task=task,
+        node=node,
+        status="running",
+        result={"steps": [{"action": "execute_command", "status": "running", "message": "Execute collector action"}]},
+    )
+
+    at.converge_collector_action_task_for_node(node.id)
+
+    tn.refresh_from_db()
+    assert tn.status == "success"
+    task.refresh_from_db()
+    assert task.status == "finished"
+
+
+def test_converge_start_stays_running_when_collector_is_absent(base_objs):
+    region, collector, node = base_objs
+    node.status = {"collectors": []}
+    node.save()
+    task = CollectorActionTask.objects.create(collector=collector, cloud_region=region, action="start_component", status="running", total_count=1)
+    tn = CollectorActionTaskNode.objects.create(
+        task=task, node=node, status="running", result={"steps": [{"action": "execute_command", "status": "running", "message": "wait"}]}
+    )
+
+    at.converge_collector_action_task_for_node(node.id)
+
+    tn.refresh_from_db()
+    assert tn.status == "running"
+
+
 def test_converge_running_status_unchanged(base_objs):
     region, collector, node = base_objs
     # status=99 -> running，不收敛
     node.status = {"collectors": [{"collector_id": collector.id, "status": 99}]}
     node.save()
-    task = CollectorActionTask.objects.create(
-        collector=collector, cloud_region=region, action="start", status="running", total_count=1
-    )
+    task = CollectorActionTask.objects.create(collector=collector, cloud_region=region, action="start", status="running", total_count=1)
     tn = CollectorActionTaskNode.objects.create(
-        task=task, node=node, status="running",
+        task=task,
+        node=node,
+        status="running",
         result={"steps": [{"action": "consume_ack", "status": "running", "message": "wait"}]},
     )
     at.converge_collector_action_task_for_node(node.id)
@@ -213,9 +244,7 @@ def test_timeout_task_missing_returns_none():
 @pytest.mark.django_db
 def test_timeout_already_finished_noop(base_objs):
     region, collector, node = base_objs
-    task = CollectorActionTask.objects.create(
-        collector=collector, cloud_region=region, action="start", status="finished", total_count=1
-    )
+    task = CollectorActionTask.objects.create(collector=collector, cloud_region=region, action="start", status="finished", total_count=1)
     # 不应改任何状态
     assert at.timeout_collector_action_task(task.id) is None
     task.refresh_from_db()
@@ -225,11 +254,11 @@ def test_timeout_already_finished_noop(base_objs):
 @pytest.mark.django_db
 def test_timeout_marks_pending_nodes_error(base_objs):
     region, collector, node = base_objs
-    task = CollectorActionTask.objects.create(
-        collector=collector, cloud_region=region, action="start", status="running", total_count=1
-    )
+    task = CollectorActionTask.objects.create(collector=collector, cloud_region=region, action="start", status="running", total_count=1)
     tn = CollectorActionTaskNode.objects.create(
-        task=task, node=node, status="running",
+        task=task,
+        node=node,
+        status="running",
         result={"steps": [{"action": "consume_ack", "status": "running", "message": "wait"}]},
     )
 

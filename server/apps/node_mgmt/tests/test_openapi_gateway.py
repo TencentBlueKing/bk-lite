@@ -10,8 +10,10 @@ from rest_framework.test import APIClient
 
 from apps.base.models import User, UserAPISecret
 from apps.node_mgmt.models import CloudRegion, Collector, Node, NodeComponentVersion, NodeOrganization
+from apps.node_mgmt.models.action import CollectorActionTask
 from apps.node_mgmt.models.installer import CollectorTask, CollectorTaskNode, ControllerTask, ControllerTaskNode
 from apps.node_mgmt.models.package import PackageVersion
+from apps.node_mgmt.models.sidecar import CollectorDispatchHold
 from apps.node_mgmt.openapi_serializers import NodeListQuerySerializer
 from apps.node_mgmt.serializers.installer import ControllerInstallRequestSerializer
 from apps.node_mgmt.services.installer import InstallerService
@@ -372,7 +374,8 @@ def test_api_tenant_can_install_collector_on_own_node(tenants, monkeypatch):
     assert response.json()["data"]["task_id"] == 7
 
 
-def test_api_tenant_cannot_operate_other_org_collector(tenants, monkeypatch):
+@pytest.mark.parametrize("operation", ["start", "stop", "restart", "start_component", "stop_component"])
+def test_api_tenant_cannot_operate_other_org_collector(tenants, monkeypatch, operation):
     region = _region()
     node = _node(region, name="other", organization=tenants.b.team.id)
     called = {"value": False}
@@ -384,7 +387,7 @@ def test_api_tenant_cannot_operate_other_org_collector(tenants, monkeypatch):
     monkeypatch.setattr(NodeService, "batch_operate_node_collector", staticmethod(_operate))
     response = APIClient().post(
         OPERATE_URL,
-        {"node_ids": [node.id], "collector_id": "telegraf", "operation": "stop"},
+        {"node_ids": [node.id], "collector_id": "telegraf", "operation": operation},
         format="json",
         **_auth(tenants.a.token),
     )
@@ -392,6 +395,43 @@ def test_api_tenant_cannot_operate_other_org_collector(tenants, monkeypatch):
     assert response.status_code == 400
     assert response.json()["message"] == "节点不存在"
     assert called["value"] is False
+
+
+def test_api_tenant_process_stop_does_not_hold_and_component_stop_does(tenants, monkeypatch):
+    region = _region()
+    node = _node(region, name="own", organization=tenants.a.team.id)
+    collector = Collector.objects.create(
+        id=f"col-{uuid.uuid4().hex[:6]}",
+        name="Telegraf",
+        service_type="svc",
+        node_operating_system="linux",
+        executable_path="/opt/fusion-collectors/bin/telegraf",
+    )
+    node.status = {"collectors": [{"collector_id": collector.id, "status": 0}]}
+    node.save(update_fields=["status"])
+    monkeypatch.setattr("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async", lambda *args, **kwargs: None)
+
+    paused = APIClient().post(
+        OPERATE_URL,
+        {"node_ids": [node.id], "collector_id": collector.id, "operation": "stop"},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+    assert paused.status_code == 200, paused.json()
+    pause_task = CollectorActionTask.objects.get(id=paused.json()["data"]["task_id"])
+    assert pause_task.action == "stop"
+    assert not CollectorDispatchHold.objects.filter(node=node, collector=collector).exists()
+
+    stopped = APIClient().post(
+        OPERATE_URL,
+        {"node_ids": [node.id], "collector_id": collector.id, "operation": "stop_component"},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+    assert stopped.status_code == 200, stopped.json()
+    stop_task = CollectorActionTask.objects.get(id=stopped.json()["data"]["task_id"])
+    assert stop_task.action == "stop_component"
+    assert CollectorDispatchHold.objects.filter(node=node, collector=collector).exists()
 
 
 def test_api_tenant_can_uninstall_collector_on_own_node(tenants, monkeypatch):

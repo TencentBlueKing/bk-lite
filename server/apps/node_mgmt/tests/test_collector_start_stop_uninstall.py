@@ -15,6 +15,7 @@ from apps.node_mgmt.models.cloud_region import CloudRegion
 from apps.node_mgmt.models.installer import CollectorTask, CollectorTaskNode, NodeCollectorInstallStatus
 from apps.node_mgmt.models.node_version import NodeComponentVersion
 from apps.node_mgmt.models.sidecar import Action, ChildConfig, CollectorConfiguration, CollectorDispatchHold
+from apps.node_mgmt.serializers.node import NodeSerializer
 from apps.node_mgmt.services.collector_dispatch import resolve_collector_package_path
 from apps.node_mgmt.services.installer import InstallerService
 from apps.node_mgmt.services.node import NodeService
@@ -112,7 +113,37 @@ def test_package_path_stays_inside_the_download_directory():
     assert resolve_collector_package_path("windows", r"C:\fusion-collectors\bin\..\Windows\System32") is None
 
 
-def test_stop_removes_assignment_keeps_binding_and_invalidates_etag(settings):
+def test_pause_process_keeps_assignment_and_does_not_write_hold(settings):
+    settings.CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "collector-pause-etag",
+        }
+    }
+    region = _region()
+    collector = _collector("Telegraf")
+    node = _node(region, collector)
+    kept = _bind(region, collector, node)
+    cache.set(f"node_etag_{node.id}", "etag-old", 60)
+
+    with patch("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async"):
+        task_id = NodeService.batch_operate_node_collector([node.id], collector.id, "stop", created_by="tester")
+
+    assert CollectorActionTask.objects.get(id=task_id).action == "stop"
+    assert not CollectorDispatchHold.objects.filter(node=node, collector=collector).exists()
+    assert kept.nodes.filter(id=node.id).exists()
+    assert cache.get(f"node_etag_{node.id}") is None
+    queued = Action.objects.get(node=node).action
+    assert any(item["collector_id"] == collector.id and item["properties"].get("stop") for item in queued)
+    with patch("apps.node_mgmt.services.sidecar.Sidecar.trigger_converge_tasks_if_needed"):
+        response = Sidecar.update_node_client(_heartbeat(node, [{"collector_id": collector.id, "status": 0}]), node.id)
+    assignment_ids = {item["collector_id"] for item in _assignments(response)}
+    assert collector.id in assignment_ids
+    assert CollectorActionTask.objects.filter(collector=collector, action="stop_component").count() == 0
+    assert CollectorActionTask.objects.filter(collector=collector, action="stop").count() == 1
+
+
+def test_stop_component_removes_assignment_keeps_binding_and_invalidates_etag(settings):
     settings.CACHES = {
         "default": {
             "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
@@ -135,8 +166,9 @@ def test_stop_removes_assignment_keeps_binding_and_invalidates_etag(settings):
     cache.set(f"node_etag_{node.id}", "etag-old", 60)
 
     with patch("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async"):
-        NodeService.batch_operate_node_collector([node.id], collector.id, "stop", created_by="tester")
+        task_id = NodeService.batch_operate_node_collector([node.id], collector.id, "stop_component", created_by="tester")
 
+    assert CollectorActionTask.objects.get(id=task_id).action == "stop_component"
     assert CollectorDispatchHold.objects.filter(node=node, collector=collector).exists()
     assert kept.nodes.filter(id=node.id).exists()
     assert cache.get(f"node_etag_{node.id}") is None
@@ -155,27 +187,56 @@ def test_stop_removes_assignment_keeps_binding_and_invalidates_etag(settings):
     assert kept.nodes.filter(id=node.id).exists()
 
 
-def test_start_restores_assignment_and_restart_fails_while_held():
+def test_held_process_operations_fail_and_start_component_restores_assignment():
     region = _region()
     collector = _collector("Telegraf")
     node = _node(region, collector)
-    config = _bind(region, collector, node)
+    other = _node(region, collector, ip="10.20.0.11")
+    config = _bind(region, collector, node, other)
     CollectorDispatchHold.objects.create(node=node, collector=collector)
 
     with patch("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async"):
-        restart_id = NodeService.batch_operate_node_collector([node.id], collector.id, "restart")
-    restart_node = CollectorActionTaskNode.objects.get(task_id=restart_id, node=node)
-    assert restart_node.status == "error"
-    assert restart_node.result["final_message"] == "请先启动"
-    assert CollectorDispatchHold.objects.filter(node=node, collector=collector).exists()
-    assert not Action.objects.filter(node=node).exists()
+        for operation in ("start", "stop", "restart"):
+            task_id = NodeService.batch_operate_node_collector([node.id, other.id], collector.id, operation)
+            failed = CollectorActionTaskNode.objects.get(task_id=task_id, node=node)
+            continued = CollectorActionTaskNode.objects.get(task_id=task_id, node=other)
+            assert failed.status == "error"
+            assert failed.result["final_message"] == "请先启动组件"
+            assert continued.status == "running"
+            assert CollectorDispatchHold.objects.filter(node=node, collector=collector).exists()
+            assert not CollectorDispatchHold.objects.filter(node=other, collector=collector).exists()
+            queued = Action.objects.filter(node=node).first()
+            assert queued is None or not any(item.get("collector_id") == collector.id for item in (queued.action or []) if isinstance(item, dict))
 
     with patch("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async"):
-        NodeService.batch_operate_node_collector([node.id], collector.id, "start")
+        task_id = NodeService.batch_operate_node_collector([node.id], collector.id, "start_component")
+    assert CollectorActionTask.objects.get(id=task_id).action == "start_component"
     assert not CollectorDispatchHold.objects.filter(node=node, collector=collector).exists()
     with patch("apps.node_mgmt.services.sidecar.Sidecar.trigger_converge_tasks_if_needed"):
         response = Sidecar.update_node_client(_heartbeat(node, [{"collector_id": collector.id, "status": 0}]), node.id)
     assert config.id in {item["configuration_id"] for item in _assignments(response)}
+
+
+def test_start_component_after_stop_when_heartbeat_drops_the_collector():
+    region = _region()
+    collector = _collector("Telegraf")
+    node = _node(region, collector)
+    _bind(region, collector, node)
+
+    with patch("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async"):
+        NodeService.batch_operate_node_collector([node.id], collector.id, "stop_component")
+    node.status = {"collectors": []}
+    node.save(update_fields=["status"])
+
+    with patch("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async"):
+        task_id = NodeService.batch_operate_node_collector([node.id], collector.id, "start_component")
+
+    task_node = CollectorActionTaskNode.objects.get(task_id=task_id, node=node)
+    assert task_node.status == "running"
+    assert task_node.result["final_message"] != "未安装"
+    assert not CollectorDispatchHold.objects.filter(node=node, collector=collector).exists()
+    queued = Action.objects.get(node=node).action
+    assert any(item.get("collector_id") == collector.id and item.get("properties", {}).get("start") for item in queued)
 
 
 def test_uninstalled_node_fails_without_default_config_or_action():
@@ -186,7 +247,7 @@ def test_uninstalled_node_fails_without_default_config_or_action():
         patch("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async") as apply_mock,
         patch("apps.node_mgmt.services.node.Sidecar.get_cloud_region_envconfig", return_value={"SIDECAR_INPUT_MODE": "nats"}),
     ):
-        task_id = NodeService.batch_operate_node_collector([node.id], collector.id, "start")
+        task_id = NodeService.batch_operate_node_collector([node.id], collector.id, "start_component")
     apply_mock.assert_not_called()
     task_node = CollectorActionTaskNode.objects.get(task_id=task_id, node=node)
     assert task_node.status == "error"
@@ -201,7 +262,7 @@ def test_mixed_batch_continues_after_one_node_is_not_installed():
     ready = _node(region, collector)
     missing = _node(region, status={})
     with patch("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async"):
-        task_id = NodeService.batch_operate_node_collector([ready.id, missing.id], collector.id, "stop")
+        task_id = NodeService.batch_operate_node_collector([ready.id, missing.id], collector.id, "stop_component")
     assert CollectorActionTaskNode.objects.get(task_id=task_id, node=ready).status == "running"
     failed = CollectorActionTaskNode.objects.get(task_id=task_id, node=missing)
     assert failed.status == "error"
@@ -215,13 +276,13 @@ def test_stop_timeout_keeps_hold_and_another_stop_can_be_queued():
     collector = _collector("Telegraf")
     node = _node(region, collector)
     with patch("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async"):
-        task_id = NodeService.batch_operate_node_collector([node.id], collector.id, "stop")
+        task_id = NodeService.batch_operate_node_collector([node.id], collector.id, "stop_component")
     timeout_collector_action_task(task_id)
     assert CollectorDispatchHold.objects.filter(node=node, collector=collector).exists()
     task_node = CollectorActionTaskNode.objects.get(task_id=task_id, node=node)
     assert task_node.status == "error"
     with patch("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async"):
-        NodeService.batch_operate_node_collector([node.id], collector.id, "stop")
+        NodeService.batch_operate_node_collector([node.id], collector.id, "stop_component")
     queued = [item for item in Action.objects.get(node=node).action if item["collector_id"] == collector.id and item["properties"].get("stop")]
     assert len(queued) == 2
 
@@ -260,9 +321,9 @@ def test_running_hold_supplements_one_stop_and_skips_an_in_progress_stop(setting
         response = Sidecar.update_node_client(_heartbeat(node, [{"collector_id": collector.id, "status": 0}]), node.id)
     assert response.status_code == 202
     assert any(item.get("properties", {}).get("stop") for item in _actions(response))
-    assert CollectorActionTask.objects.filter(collector=collector, action="stop").count() == 1
+    assert CollectorActionTask.objects.filter(collector=collector, action="stop_component").count() == 1
 
-    waiting = CollectorActionTask.objects.create(collector=collector, action="stop", status="running")
+    waiting = CollectorActionTask.objects.create(collector=collector, action="stop_component", status="running")
     CollectorActionTaskNode.objects.create(task=waiting, node=node, status="running", result={})
     Action.objects.create(node=node, action=[{"collector_id": collector.id, "properties": {"stop": True}, "task_id": waiting.id}])
     with (
@@ -270,7 +331,7 @@ def test_running_hold_supplements_one_stop_and_skips_an_in_progress_stop(setting
         patch("apps.node_mgmt.services.sidecar.Sidecar.trigger_converge_tasks_if_needed"),
     ):
         Sidecar.update_node_client(_heartbeat(node, [{"collector_id": collector.id, "status": 2}]), node.id)
-    assert CollectorActionTask.objects.filter(collector=collector, action="stop").count() == 2
+    assert CollectorActionTask.objects.filter(collector=collector, action="stop_component").count() == 2
 
 
 def test_list_marks_dispatch_stopped_separately_from_process_stop():
@@ -425,3 +486,72 @@ def test_uninstall_retry_finishes_cleanup_when_the_package_is_already_gone():
     assert not config.nodes.filter(id=node.id).exists()
     assert not NodeCollectorInstallStatus.objects.filter(node=node, collector=collector).exists()
     assert CollectorTaskNode.objects.get(task_id=task_id, node=node).status == "success"
+
+
+def test_start_component_fills_missing_config_and_process_start_does_not():
+    region = _region()
+    collector = _collector("Telegraf", default_config={"nats": "interval = 10"})
+    node = _node(region, collector)
+    with (
+        patch("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async"),
+        patch("apps.node_mgmt.services.node.Sidecar.get_cloud_region_envconfig", return_value={"SIDECAR_INPUT_MODE": "nats"}),
+    ):
+        NodeService.batch_operate_node_collector([node.id], collector.id, "start")
+    assert not CollectorConfiguration.objects.filter(collector=collector, nodes=node).exists()
+    with (
+        patch("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async"),
+        patch("apps.node_mgmt.services.node.Sidecar.get_cloud_region_envconfig", return_value={"SIDECAR_INPUT_MODE": "nats"}),
+    ):
+        task_id = NodeService.batch_operate_node_collector([node.id], collector.id, "start_component")
+    assert CollectorActionTask.objects.get(id=task_id).action == "start_component"
+    assert CollectorConfiguration.objects.filter(collector=collector, nodes=node).exists()
+
+
+def _finished_collector_task(node, collector, task_type, *, node_status="success"):
+    task = CollectorTask.objects.create(type=task_type, collector_id=collector.id, status="finished")
+    CollectorTaskNode.objects.create(task=task, node=node, status=node_status, result={})
+    return task
+
+
+def _roster_ids(node):
+    row = NodeSerializer(node).data
+    NodeService.process_node_data([row])
+    status = row.get("status") or {}
+    collectors = list(status.get("collectors") or [])
+    installed = list(status.get("collectors_install") or [])
+    seen = {item.get("collector_id") for item in collectors}
+    merged = collectors + [item for item in installed if item.get("collector_id") not in seen]
+    versions = {item.get("component_id"): item.get("version") for item in row.get("versions") or [] if item.get("component_type") == "collector"}
+    return [item.get("collector_id") for item in merged], versions
+
+
+def test_uninstall_success_drops_the_card_until_a_later_install_writes_the_version():
+    region = _region()
+    collector = _collector("Telegraf")
+    node = _node(region, collector)
+    node.status = {
+        **(node.status or {}),
+        "collectors_install": [{"collector_id": collector.id, "status": 11}],
+    }
+    node.save(update_fields=["status"])
+    _finished_collector_task(node, collector, "uninstall")
+    ids, _versions = _roster_ids(node)
+    assert collector.id not in ids
+
+    _finished_collector_task(node, collector, "install")
+    NodeCollectorInstallStatus.objects.create(node=node, collector=collector, status="success", result={})
+    NodeComponentVersion.objects.create(node=node, component_type="collector", component_id=collector.id, version="3.1.4")
+    ids, versions = _roster_ids(node)
+    assert collector.id in ids
+    assert versions[collector.id] == "3.1.4"
+
+
+def test_uninstall_failure_keeps_the_card_while_heartbeat_still_reports_it():
+    region = _region()
+    collector = _collector("Telegraf")
+    node = _node(region, collector)
+    NodeCollectorInstallStatus.objects.create(node=node, collector=collector, status="success", result={})
+    _finished_collector_task(node, collector, "install")
+    _finished_collector_task(node, collector, "uninstall", node_status="error")
+    ids, _versions = _roster_ids(node)
+    assert collector.id in ids

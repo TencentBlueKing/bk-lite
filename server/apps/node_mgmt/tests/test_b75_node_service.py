@@ -636,11 +636,11 @@ def test_batch_operate_stop_creates_task_and_actions(setup):
     tn = CollectorActionTaskNode.objects.get(task=task, node=node)
     assert tn.status == "running"
     assert tn.result["overall_status"] == "running"
-    assert CollectorDispatchHold.objects.filter(node=node, collector=collector).exists()
+    assert not CollectorDispatchHold.objects.filter(node=node, collector=collector).exists()
 
 
 @pytest.mark.django_db
-def test_batch_operate_start_creates_default_config(setup):
+def test_batch_operate_start_component_creates_default_config(setup):
     region, collector, node = setup
     node.status = {"collectors": [{"collector_id": collector.id, "status": 3}]}
     node.save(update_fields=["status"])
@@ -651,7 +651,12 @@ def test_batch_operate_start_creates_default_config(setup):
         return_value={"SIDECAR_INPUT_MODE": "nats"},
     ):
         NodeService.batch_operate_node_collector([node.id], collector.id, "start")
-    # 为没有配置的节点创建了默认配置
+    assert not CollectorConfiguration.objects.filter(collector=collector, nodes=node).exists()
+    with patch("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async"), patch(
+        "apps.node_mgmt.services.node.Sidecar.get_cloud_region_envconfig",
+        return_value={"SIDECAR_INPUT_MODE": "nats"},
+    ):
+        NodeService.batch_operate_node_collector([node.id], collector.id, "start_component")
     assert CollectorConfiguration.objects.filter(collector=collector, nodes=node).exists()
 
 
