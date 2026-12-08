@@ -373,6 +373,8 @@ const FileDistPage = () => {
       localFileNames={localFiles.map((file) => file.name)}
       sourceFilePath={sourceFilePath}
       grouped={grouped}
+      targetPath={targetPath || ''}
+      targetSource={targetSource}
     />
   );
 
