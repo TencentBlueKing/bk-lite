@@ -75,15 +75,19 @@ def personal_group(queryset, tab, username):
     return queryset
 
 
-def filtered_tickets(request, scoped_tickets, filters, catalog=None):
+def filtered_tickets(request, scoped_tickets, filters, catalog=None, *, prioritize_vip=True):
     queryset = scoped_tickets
     ordering = filters.get("ordering")
     if ordering:
         queryset = queryset.order_by(ordering.replace("status", "status__key"), "-id")
+    elif prioritize_vip:
+        vip_users = VipUser.objects.filter(domain=domain_of(request), is_enabled=True)
+        if vip_users.exists():
+            queryset = queryset.annotate(_vip=Exists(vip_users.filter(username=OuterRef("creator")))).order_by("-_vip", "-id")
+        else:
+            queryset = queryset.order_by("-id")
     else:
-        queryset = queryset.annotate(
-            _vip=Exists(VipUser.objects.filter(domain=domain_of(request), username=OuterRef("creator"), is_enabled=True))
-        ).order_by("-_vip", "-id")
+        queryset = queryset.order_by("-id")
     if status := filters.get("status"):
         queryset = queryset.filter(status__key__in=status.split(","))
     for key, lookup in {"creator": "creator", "workflow_id": "workflow_id", "priority": "form_data__priority"}.items():

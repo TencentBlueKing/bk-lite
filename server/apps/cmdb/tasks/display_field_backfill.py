@@ -32,11 +32,11 @@ DISPLAY_BACKFILL_LOCK_LEASE = 310
 
 
 def display_backfill_pending() -> bool:
-    """没有完成记录、未完成，或游标还在，都还要清洗。"""
+    """全局阶段未完成，或任一模型阶段未完成，都还要清洗。"""
     row = CmdbRepairState.objects.filter(stage=DISPLAY_BACKFILL_STAGE).first()
-    if row is None:
+    if row is None or not (row.completed and not row.cursor):
         return True
-    return not (row.completed and not row.cursor)
+    return CmdbRepairState.objects.filter(stage__startswith="display_backfill:", completed=False).exists()
 
 
 def disable_display_field_backfill_periodic_task():
@@ -104,18 +104,24 @@ def enqueue_display_instance_backfill() -> None:
         )
 
 
-def request_display_instance_backfill() -> None:
-    """新的展示字段出现后清掉完成标记，并投递一次。"""
-    mark_display_backfill_dirty()
+def request_display_instance_backfill(model_id: str | None = None) -> None:
+    """新的展示字段出现后只打开该模型的回填，并投递一次。"""
+    if model_id:
+        from apps.cmdb.services.startup_seed import defer_display_model_backfill
+
+        defer_display_model_backfill(model_id)
+    else:
+        mark_display_backfill_dirty()
     enqueue_display_instance_backfill()
 
 
 @shared_task(name=DISPLAY_BACKFILL_TASK, soft_time_limit=240, time_limit=300)
 def backfill_cmdb_display_fields(force: bool = False) -> dict[str, Any]:
     """分页回填实例 _display。与组织/用户同步共用写锁，避免两路同时改同一字段。"""
+    per_model_pending = CmdbRepairState.objects.filter(stage__startswith="display_backfill:", completed=False).exists()
     if force:
         mark_display_backfill_dirty()
-    elif _idle(_display_state()):
+    elif _idle(_display_state()) and not per_model_pending:
         disable_display_field_backfill_periodic_task()
         return {"status": "idle"}
 
@@ -146,6 +152,8 @@ def backfill_cmdb_display_fields(force: bool = False) -> dict[str, Any]:
 
 def _backfill_under_lock() -> dict[str, Any]:
     row = _display_state()
+    if _idle(row):
+        return _backfill_one_model()
     cursor = _load_cursor(row)
     initializer = DisplayFieldInitializer()
     if cursor is None:
@@ -172,7 +180,10 @@ def _backfill_under_lock() -> dict[str, Any]:
         if not _store_if_same_generation(row, generation, completed=True, cursor=None):
             logger.info("event=display_backfill_reset")
             return {"status": "reset", "instances_updated": result["instances_updated"]}
-        disable_display_field_backfill_periodic_task()
+        if CmdbRepairState.objects.filter(stage__startswith="display_backfill:", completed=False).exists():
+            _schedule_again(DISPLAY_BACKFILL_CONTINUE_COUNTDOWN)
+        else:
+            disable_display_field_backfill_periodic_task()
         logger.info(
             "event=display_backfill_finished instances_seen=%s instances_updated=%s error_count=%s",
             result["instances_seen"],
@@ -196,6 +207,62 @@ def _backfill_under_lock() -> dict[str, Any]:
     )
     return {
         "status": "continue",
+        "instances_seen": result["instances_seen"],
+        "instances_updated": result["instances_updated"],
+    }
+
+
+def _backfill_one_model() -> dict[str, Any]:
+    state = CmdbRepairState.objects.filter(stage__startswith="display_backfill:", completed=False).order_by("stage").first()
+    if state is None:
+        disable_display_field_backfill_periodic_task()
+        return {"status": "idle"}
+    model_id = state.stage[len("display_backfill:") :]
+    generation = state.fingerprint
+    initializer = DisplayFieldInitializer()
+    result = initializer.backfill_bounded(
+        max_instances=DISPLAY_BACKFILL_BUDGET,
+        cursor=_load_cursor(state),
+        only_model_id=model_id,
+    )
+    state.refresh_from_db()
+    if state.fingerprint != generation:
+        logger.info("event=display_backfill_reset model_id=%s", model_id)
+        return {"status": "reset", "instances_updated": result["instances_updated"]}
+    if result["query_failed"]:
+        if not _store_if_same_generation(state, generation, completed=False, cursor=result["next_cursor"]):
+            logger.info("event=display_backfill_reset model_id=%s", model_id)
+            return {"status": "reset", "instances_updated": result["instances_updated"]}
+        logger.warning("event=display_backfill_query_paused model_id=%s", model_id)
+        _schedule_again(DISPLAY_BACKFILL_RETRY_COUNTDOWN)
+        return {"status": "retry", "reason": "query_failed", "instances_updated": result["instances_updated"]}
+    if result["done"]:
+        if not _store_if_same_generation(state, generation, completed=True, cursor=None):
+            logger.info("event=display_backfill_reset model_id=%s", model_id)
+            return {"status": "reset", "instances_updated": result["instances_updated"]}
+        if CmdbRepairState.objects.filter(stage__startswith="display_backfill:", completed=False).exists():
+            _schedule_again(DISPLAY_BACKFILL_CONTINUE_COUNTDOWN)
+        else:
+            disable_display_field_backfill_periodic_task()
+        logger.info(
+            "event=display_backfill_model_finished model_id=%s instances_seen=%s instances_updated=%s",
+            model_id,
+            result["instances_seen"],
+            result["instances_updated"],
+        )
+        return {
+            "status": "done",
+            "model_id": model_id,
+            "instances_seen": result["instances_seen"],
+            "instances_updated": result["instances_updated"],
+        }
+    if not _store_if_same_generation(state, generation, completed=False, cursor=result["next_cursor"]):
+        logger.info("event=display_backfill_reset model_id=%s", model_id)
+        return {"status": "reset", "instances_updated": result["instances_updated"]}
+    _schedule_again(DISPLAY_BACKFILL_CONTINUE_COUNTDOWN)
+    return {
+        "status": "continue",
+        "model_id": model_id,
         "instances_seen": result["instances_seen"],
         "instances_updated": result["instances_updated"],
     }

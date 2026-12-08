@@ -261,6 +261,7 @@ export function createAGUIEventHandler(deps: AGUIEventHandlerDeps): AGUIEventDis
       case 'RUN_ERROR': {
         textBatcher.flush();
         setIsThinking(false);
+        setIsLoading(false);
         const error = event.message || translate('chat.defaultError', '未知错误');
         const errorLabel = translate('chat.errorTitle', '错误');
         const errorContent = `\n\n❌ **${errorLabel}**: ${error}`;

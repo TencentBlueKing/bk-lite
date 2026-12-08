@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -45,6 +45,14 @@ class DesignNode(BaseModel):
 class DesignEdge(BaseModel):
     from_: str = Field(alias="from")
     to: str
+    source_handle: Literal["top", "right", "bottom", "left"] | None = None
+    target_handle: Literal["top", "right", "bottom", "left"] | None = None
+    route_offset_x: float | None = None
+    route_offset_y: float | None = None
+    branch_id: str | None = None
+    branch_x: float | None = None
+    branch_y: float | None = None
+    name: str = ""
     condition: dict[str, Any] | None = None
     default: bool = False
 

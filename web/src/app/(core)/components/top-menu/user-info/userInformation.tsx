@@ -489,10 +489,11 @@ const UserInformation: React.FC<UserInformationProps> = ({
                       const superAdmin = userInfo.role_list.find((role: any) => !role.app && role.name === 'admin');
                       const auditor = !superAdmin && userInfo.role_list.find((role: any) => !role.app && role.name === 'auditor');
 
-                      // 过滤掉平台超管/审计员，其他角色按应用分组
-                      const normalRoles = userInfo.role_list.filter((role: any) => !(
-                        !role.app && (role.name === 'admin' || role.name === 'auditor')
-                      ));
+                      // 过滤掉平台超管/审计员和控制台，其他角色按应用分组
+                      const normalRoles = userInfo.role_list.filter((role: any) =>
+                        role.app !== 'ops-console' &&
+                        !(!role.app && (role.name === 'admin' || role.name === 'auditor'))
+                      );
                       const groupedRoles = normalRoles.reduce((acc: any, role: any) => {
                         const appKey = role.app || 'other';
                         if (!acc[appKey]) {

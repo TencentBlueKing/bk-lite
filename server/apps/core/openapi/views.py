@@ -7,6 +7,7 @@
 
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
@@ -44,6 +45,32 @@ def _try_authenticate(request):
         return authenticate_request(request), None
     except AuthenticationFailed as exc:
         return getattr(exc, "identity", None), _auth_error_response(exc)
+
+
+# 只放宽邮件发送这一条，让最长 2.5 MiB 的 base64 附件能进入解析。5 MiB 是读入保护，不是对外的整段请求配额。
+_NOTIFICATION_SEND = ("system-mgmt", "notification-channels/send")
+_NOTIFICATION_SEND_MAX_BODY = 5 * 1024 * 1024
+
+
+def _cache_notification_send_body(request, service, sub_path):
+    """读入并缓存发送请求正文，使随后的 request.body 不再做全局 2.5 MiB 检查。"""
+    if request.method == "GET" or (service, sub_path.strip("/")) != _NOTIFICATION_SEND:
+        return None
+    try:
+        declared = int(request.META.get("CONTENT_LENGTH") or 0)
+    except (TypeError, ValueError):
+        declared = 0
+    if declared > _NOTIFICATION_SEND_MAX_BODY:
+        return fail(ErrorCode.SCHEMA_INVALID, "request body is too large")
+    try:
+        body = request.read()
+    finally:
+        request._stream.close()
+    request._body = body
+    request._stream = io.BytesIO(body)
+    if len(body) > _NOTIFICATION_SEND_MAX_BODY:
+        return fail(ErrorCode.SCHEMA_INVALID, "request body is too large")
+    return None
 
 
 def _extract_payload(request):
@@ -111,6 +138,10 @@ def _invoke(request, service, sub_path, identity):
     if endpoint is None:
         # 对不存在的 path 与无权知晓的 path 返回一致，不泄漏资源存在性
         return fail(ErrorCode.NOT_FOUND, "no such endpoint")
+
+    too_large = _cache_notification_send_body(request, service, sub_path)
+    if too_large is not None:
+        return too_large
 
     payload, error = _extract_payload(request)
     if error is not None:

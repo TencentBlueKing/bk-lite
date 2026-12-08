@@ -38,6 +38,7 @@ import {
 import { useRumSearchParams } from '@/app/rum/lib/search-params';
 import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
 import { groupTimelineByView } from '@/app/rum/sessions/lib/group-timeline';
+import { NetworkTraceLink } from '@/app/rum/sessions/ui/network-trace-link';
 import { presentTimelineError, rumTraceHref } from '@/app/rum/sessions/lib/timeline-error';
 import { useTranslation } from '@/utils/i18n';
 
@@ -783,6 +784,7 @@ export default function SessionDetailPage() {
                                         {formatNetworkDuration(item.raw.duration)}
                                       </span>
                                     ) : null}
+                                    <NetworkTraceLink traceId={item.raw.traceId} />
                                   </div>
                                 ) : null}
                                 {item.kind === 'console' && item.raw ? (

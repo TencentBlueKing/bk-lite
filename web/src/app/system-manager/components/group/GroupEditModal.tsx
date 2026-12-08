@@ -8,7 +8,7 @@ import { useGroupApi } from '@/app/system-manager/api/group';
 import { useUserApi } from '@/app/system-manager/api/user';
 import { useClientData } from '@/context/client';
 import RoleTransfer from '@/app/system-manager/components/user/roleTransfer';
-import { processRoleTreeData } from '@/app/system-manager/utils/userFormUtils';
+import { clientsForRoleTree, processRoleTreeData } from '@/app/system-manager/utils/userFormUtils';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 
 interface ModalProps {
@@ -93,7 +93,7 @@ const GroupEditModal = forwardRef<GroupModalRef, ModalProps>(({
   const fetchAvailableRoles = async () => {
     try {
       setRoleLoading(true);
-      const roleData = await loadRoleList({ client_list: resolvedClientData });
+      const roleData = await loadRoleList({ client_list: clientsForRoleTree(resolvedClientData) });
       setRoleTreeData(processRoleTreeData(roleData, t('common.externalApp'), false));
     } catch (error) {
       console.error('Failed to fetch roles:', error);

@@ -284,7 +284,12 @@
     "day": "天",
     "saved": "状态已更新",
     "copied": "已复制",
-    "other": "其他"
+    "other": "其他",
+    "category": "分类",
+    "source": "来源",
+    "enabledStatus": "启用状态",
+    "disabled": "禁用",
+    "enabled": "启用"
   },
   "userInfo": {
     "basicInfo": "基础信息",

@@ -218,6 +218,7 @@ def test_init_cmdb_enqueues_backfill_and_survives_broker_outage(monkeypatch, cap
     def _call(name, *args, **kwargs):
         calls.append((name, kwargs))
 
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.repair_model_organization", lambda: True)
     monkeypatch.setattr("apps.core.management.commands.batch_init.call_command", _call)
     monkeypatch.setattr("apps.cmdb.tasks.display_field_backfill.disable_display_field_backfill_periodic_task", lambda: None)
     monkeypatch.setattr("apps.cmdb.tasks.uuid_migration.disable_uuid_migration_periodic_task", lambda: None)
@@ -256,6 +257,7 @@ def test_init_cmdb_skips_backfill_after_completion(monkeypatch):
     from apps.core.management.commands.batch_init import Command
 
     mark_display_backfill_complete()
+    monkeypatch.setattr("apps.cmdb.services.startup_seed.repair_model_organization", lambda: True)
     delays = []
     disabled = []
     monkeypatch.setattr("apps.core.management.commands.batch_init.call_command", lambda *args, **kwargs: None)
@@ -320,13 +322,14 @@ def test_new_display_field_reopens_backfill(monkeypatch):
     queued = []
     monkeypatch.setattr(backfill_cmdb_display_fields, "delay", lambda **kwargs: queued.append(kwargs))
 
-    ModelManage._request_display_instance_backfill()
+    ModelManage._request_display_instance_backfill("host")
 
     assert queued == [{"force": False}]
     assert display_backfill_pending() is True
-    row = CmdbRepairState.objects.get(stage=STAGE_DISPLAY_BACKFILL)
-    assert row.cursor == ""
-    assert row.completed is False
+    assert CmdbRepairState.objects.get(stage=STAGE_DISPLAY_BACKFILL).completed is True
+    model_row = CmdbRepairState.objects.get(stage="display_backfill:host")
+    assert model_row.completed is False
+    assert model_row.cursor == ""
 
 
 def test_completion_does_not_cover_a_newer_generation(monkeypatch, locmem_cache):
@@ -449,3 +452,35 @@ def test_models_only_enqueues_one_backfill_for_many_definitions(monkeypatch):
     initializer.initialize_all(instances=False)
 
     assert queued == [{"force": False}]
+
+
+def test_per_model_backfill_queries_only_that_model(monkeypatch, locmem_cache):
+    from apps.cmdb.models.repair_state import mark_display_backfill_complete
+    from apps.cmdb.services.startup_seed import defer_display_model_backfill
+
+    queried = []
+
+    class _Initializer:
+        def backfill_bounded(self, **kwargs):
+            queried.append(kwargs["only_model_id"])
+            return {
+                "done": True,
+                "query_failed": False,
+                "next_cursor": None,
+                "instances_seen": 1,
+                "instances_updated": 0,
+                "errors": [],
+            }
+
+    mark_display_backfill_complete()
+    defer_display_model_backfill("host")
+    monkeypatch.setattr("apps.cmdb.tasks.display_field_backfill.DisplayFieldInitializer", _Initializer)
+    monkeypatch.setattr(backfill_cmdb_display_fields, "apply_async", lambda **kwargs: None)
+
+    result = backfill_cmdb_display_fields()
+
+    assert queried == ["host"]
+    assert result["status"] == "done"
+    assert result["model_id"] == "host"
+    assert CmdbRepairState.objects.get(stage="display_backfill:host").completed is True
+    assert CmdbRepairState.objects.get(stage=STAGE_DISPLAY_BACKFILL).completed is True

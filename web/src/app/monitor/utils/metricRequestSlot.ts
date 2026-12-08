@@ -97,7 +97,7 @@ export function shouldLimitMonitorQueryUrl(url?: string): boolean {
   const path = url.split('?')[0];
   return (
     /\/monitor\/api\/metrics_instance\/query_by_metric(_range)?\/?$/.test(path) ||
-    /\/monitor\/api\/monitor_instance\/[^/]+\/(list|search|effective_plugins|display_metrics)\/?$/.test(
+    /\/monitor\/api\/monitor_instance\/[^/]+\/(list|search|effective_plugins|display_metrics|chain_status|chain|chain\/diagnose)\/?$/.test(
       path
     ) ||
     /\/monitor\/api\/metrics\/[^/]+\/vm-fields\/?$/.test(path) ||

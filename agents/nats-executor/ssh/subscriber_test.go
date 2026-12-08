@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	gossh "golang.org/x/crypto/ssh"
 	"nats-executor/local"
@@ -87,6 +88,78 @@ func (s *stubSubscriber) Subscribe(subject string, cb nats.MsgHandler) (*nats.Su
 	s.subject = subject
 	s.handler = cb
 	return nil, s.err
+}
+
+func TestSSHSubscriberDoesNotBlockShortRequestBehindLongRun(t *testing.T) {
+	original := sshDialFn
+	defer func() { sshDialFn = original }()
+	longStarted := make(chan struct{})
+	longFinished := make(chan struct{})
+	shortStarted := make(chan struct{})
+	releaseLong := make(chan struct{})
+	released := false
+	defer func() {
+		if !released {
+			close(releaseLong)
+		}
+	}()
+	sshDialFn = func(network, addr string, config *gossh.ClientConfig) (sshClient, error) {
+		return stubSSHClient{newSession: func() (sshSession, error) {
+			return &subscriberStubSSHSession{run: func(command string) error {
+				if strings.Contains(command, "long-probe") {
+					close(longStarted)
+					<-releaseLong
+					close(longFinished)
+				} else {
+					close(shortStarted)
+				}
+				return nil
+			}}, nil
+		}}, nil
+	}
+	sub := &stubSubscriber{}
+	if err := subscribeSSHExecutor(sub, nil, strPtr("instance-1")); err != nil {
+		t.Fatal(err)
+	}
+	request := func(command string) *nats.Msg {
+		payload, err := json.Marshal(map[string]any{"args": []map[string]any{{
+			"command": command, "execute_timeout": 5, "host": "10.0.0.1", "port": 22, "user": "root", "password": "x",
+		}}, "kwargs": map[string]any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &nats.Msg{Data: payload}
+	}
+	longRequest := request("long-probe")
+	shortRequest := request("short-probe")
+	callbackDone := make(chan struct{})
+	go func() {
+		sub.handler(longRequest)
+		sub.handler(shortRequest)
+		close(callbackDone)
+	}()
+	select {
+	case <-longStarted:
+	case <-time.After(time.Second):
+		t.Fatal("long request did not start")
+	}
+	select {
+	case <-shortStarted:
+	case <-time.After(time.Second):
+		t.Fatal("short request waited for long request")
+	}
+	select {
+	case <-callbackDone:
+	case <-time.After(time.Second):
+		t.Fatal("subscription callback remained blocked")
+	}
+	close(releaseLong)
+	released = true
+	select {
+	case <-longFinished:
+	case <-time.After(time.Second):
+		t.Fatal("long request did not finish")
+	}
 }
 
 func TestHandleSSHExecuteMessageRejectsMalformedJSON(t *testing.T) {

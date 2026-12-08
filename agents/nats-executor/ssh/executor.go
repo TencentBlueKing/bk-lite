@@ -1260,10 +1260,21 @@ func buildPublicKeyAuthMethod(signer ssh.Signer, profile sshCompatibilityProfile
 func subscribeSSHExecutor(sub subscriber, nc *nats.Conn, instanceId *string) error {
 	subject := fmt.Sprintf("ssh.execute.%s", *instanceId)
 	logger.Infof("[SSH Subscribe] Instance: %s, Subscribing to subject: %s", *instanceId, subject)
+	slots := make(chan struct{}, 8)
 
 	_, err := sub.Subscribe(subject, func(msg *nats.Msg) {
 		logger.Debugf("[SSH Subscribe] Instance: %s, Received message, size: %d bytes", *instanceId, len(msg.Data))
-		respondSSHExecuteMessage(natsInboundMsg{msg}, msg.Data, *instanceId, nc)
+		select {
+		case slots <- struct{}{}:
+			go func() {
+				defer func() { <-slots }()
+				respondSSHExecuteMessage(natsInboundMsg{msg}, msg.Data, *instanceId, nc)
+			}()
+		default:
+			if err := msg.Respond(utils.NewErrorExecuteResponse(*instanceId, utils.ErrorCodeExecutionFailure, "SSH executor is busy")); err != nil {
+				logger.Errorf("[SSH Subscribe] Instance: %s, Error responding to busy SSH request: %v", *instanceId, err)
+			}
+		}
 	})
 	return err
 }

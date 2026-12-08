@@ -1,0 +1,42 @@
+from core.collection.progress_callback import build_progress_messages
+
+
+def test_manual_round_emits_collect_then_upload():
+    messages = build_progress_messages(
+        params={"progress_subject": "receive_collection_progress", "collect_task_id": 15, "tags": {"instance_id": "cmdb_15"}},
+        round_key="round-15",
+        summary={"total": 2, "collection_succeeded": 2, "collection_failed": 0, "round_complete_marker_published": 1},
+        status="completed",
+    )
+
+    assert [item["stage"] for item in messages] == ["collect", "upload"]
+    assert messages[0]["result"] == "succeeded"
+    assert messages[0]["done"] == 2
+    assert messages[1]["round_key"] == "round-15"
+    assert messages[1]["result"] == "succeeded"
+
+
+def test_periodic_round_without_progress_subject_emits_nothing():
+    messages = build_progress_messages(
+        params={"collect_task_id": 15},
+        round_key="round-15",
+        summary={"total": 1, "collection_succeeded": 1, "round_complete_marker_published": 1},
+        status="completed",
+    )
+
+    assert messages == []
+
+
+def test_config_file_round_stops_after_collect_progress():
+    messages = build_progress_messages(
+        params={
+            "progress_subject": "receive_collection_progress",
+            "callback_subject": "receive_config_file_result",
+            "collect_task_id": 9,
+        },
+        round_key="round-9",
+        summary={"total": 1, "collection_succeeded": 1, "round_complete_marker_published": 0},
+        status="completed",
+    )
+
+    assert [item["stage"] for item in messages] == ["collect"]

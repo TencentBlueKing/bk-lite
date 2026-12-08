@@ -203,9 +203,18 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       color: HOST_PALETTE.neutral
     },
     {
+      name: 'mem_free',
+      display_name: '空闲内存',
+      description: '主机当前空闲的物理内存。有页缓存分解时，内存构成的进程占用按总量、空闲、页缓存和缓冲对齐得到，不用总量减可用顶替。',
+      unit: 'bytes',
+      query: 'mem_free{instance_type="os", __$labels__} or mem_free_gauge{instance_type="os", __$labels__}',
+      color: HOST_PALETTE.neutral,
+      linuxOnly: true
+    },
+    {
       name: 'mem_used',
       display_name: '已用内存',
-      description: '主机已用内存字节。性能页内存构成在缺少该序列时用总量减可用推算。',
+      description: '主机已用内存字节。有页缓存分解时，内存构成的进程占用不使用本序列，也不用总量减可用顶替。',
       unit: 'bytes',
       query: 'mem_used{instance_type="os", __$labels__} or mem_used_gauge{instance_type="os", __$labels__}',
       color: HOST_SERIES_COLOR.memUsed,

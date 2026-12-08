@@ -184,6 +184,8 @@
       "release": "Release",
       "releasePlaceholder": "e.g. 1.0.0",
       "replay": "Session replay",
+      "tracing": "Link APM traces",
+      "tracingHint": "Requests from a sampled session are all recorded by the backend. Cross-origin APIs must allow traceparent and tracestate.",
       "tabNpm": "NPM",
       "tabReact": "React",
       "tabCdn": "CDN (recommended)",
@@ -299,6 +301,7 @@
         "console": "Console"
       },
       "replay": "Session replay",
+      "traceLink": "Trace",
       "replayHint": "Short-lived grants; integrity is verified in the browser before playback.",
       "replayState": "State",
       "replayUnavailable": "Could not load the replay manifest",

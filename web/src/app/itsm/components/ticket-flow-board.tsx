@@ -107,13 +107,19 @@ const layout = (nodes: TicketProgressNode[], edges: TicketProgressEdge[]) => {
   });
 };
 
-const withPassedGateways = (nodes: TicketProgressNode[], edges: TicketProgressEdge[]): TicketProgressNode[] => {
+export const withPassedGateways = (nodes: TicketProgressNode[], edges: TicketProgressEdge[]): TicketProgressNode[] => {
   const state = new Map(nodes.map((node) => [node.id, node.state]));
   let changed = true;
   while (changed) {
     changed = false;
     nodes.forEach((node) => {
       if (!GATEWAY_TYPES.has(node.type) || state.get(node.id) !== 'waiting') {
+        return;
+      }
+      const incoming = edges.filter((edge) => edge.to === node.id);
+      if (incoming.length && (node.type === 'parallel'
+        ? incoming.some((edge) => state.get(edge.from) === 'waiting')
+        : incoming.every((edge) => state.get(edge.from) === 'waiting'))) {
         return;
       }
       const reached = edges.some((edge) => edge.from === node.id && state.get(edge.to) !== 'waiting');
@@ -125,6 +131,21 @@ const withPassedGateways = (nodes: TicketProgressNode[], edges: TicketProgressEd
   }
   return nodes.map((node) => ({ ...node, state: state.get(node.id) || node.state, outcome: state.get(node.id) !== node.state ? 'passed' : node.outcome }));
 };
+
+export function traversedEdgeIds(nodes: TicketProgressNode[], edges: TicketProgressEdge[]): Set<string> {
+  const states = new Map(nodes.map(node => [node.id, node.state]));
+  const exits = new Map<string, number>();
+  const entrances = new Map<string, number>();
+  edges.forEach(edge => {
+    exits.set(edge.from, (exits.get(edge.from) || 0) + 1);
+    entrances.set(edge.to, (entrances.get(edge.to) || 0) + 1);
+  });
+  return new Set(edges.filter(edge => {
+    if (!states.has(edge.from) || !states.has(edge.to) || states.get(edge.from) === 'waiting' || states.get(edge.to) === 'waiting') return false;
+    // 两端都有其他路径时，仅凭节点到达状态无法确认这条线被引擎选中。
+    return exits.get(edge.from) === 1 || entrances.get(edge.to) === 1;
+  }).map(edge => `${edge.from}->${edge.to}`));
+}
 
 const focusOptions = (ids: string[]) => ({
   nodes: ids.map(id => ({ id })),
@@ -167,10 +188,9 @@ export function TicketFlowBoard({ nodes, edges, open: openProp, onOpenChange }: 
   const current = prepared.filter((node) => node.state === 'current' || node.state === 'failed');
   const focusIds = current.map(node => node.id);
   const flowNodes = useMemo(() => layout(prepared, edges), [prepared, edges]);
+  const traversed = traversedEdgeIds(prepared, edges);
   const flowEdges = edges.filter((edge) => edge.from && edge.to).map((edge) => {
-    const source = prepared.find((node) => node.id === edge.from);
-    const target = prepared.find((node) => node.id === edge.to);
-    const taken = source?.state !== 'waiting' && target?.state !== 'waiting';
+    const taken = traversed.has(`${edge.from}->${edge.to}`);
     return {
       id: `${edge.from}-${edge.to}`,
       source: edge.from,

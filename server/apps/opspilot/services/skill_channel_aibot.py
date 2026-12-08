@@ -23,7 +23,6 @@ SHORT_CONNECTION_FILE_LINKED_LOG = "event=wecom_aibot_short_connection_file_link
 SHORT_CONNECTION_FILE_SKIPPED_LOG = "event=wecom_aibot_short_connection_file_skipped channel_id=%s failed_stage=download_origin file_count=%s"
 SHORT_CONNECTION_IMAGE_REPLY_LOG = "event=wecom_aibot_short_connection_image_reply channel_id=%s image_count=%s"
 DOWNLOAD_PUBLIC_BASE_URL_ENV = "WECOM_AIBOT_PUBLIC_BASE_URL"
-SHORT_CONNECTION_PROCESSING_TEXT = "正在处理"
 SHORT_CONNECTION_STREAM_CACHE_SECONDS = 7200
 SHORT_CONNECTION_STREAM_FALLBACK_SECONDS = 20
 _STREAM_KEY = "skill_channel_aibot_stream:{channel_id}:{stream_id}"
@@ -165,12 +164,7 @@ def claim_short_connection_delivery(channel_id: int, stream_id: str) -> bool:
     if not cache.add(claim_key, "1", _DELIVERY_CLAIM_SECONDS):
         return False
     state = dict(cache.get(key) or {})
-    if (
-        state.get("phase") != "finished"
-        or state.get("stream_committed")
-        or state.get("delivered")
-        or state.get("text_delivered")
-    ):
+    if state.get("phase") != "finished" or state.get("stream_committed") or state.get("delivered") or state.get("text_delivered"):
         cache.delete(claim_key)
         return False
     state["text_delivered"] = True
@@ -227,7 +221,7 @@ def short_connection_stream_payload(channel_id: int, stream_id: str) -> tuple[di
     if state.get("phase") != "finished":
         return {
             "msgtype": "stream",
-            "stream": {"id": stream_id, "finish": False, "content": SHORT_CONNECTION_PROCESSING_TEXT},
+            "stream": {"id": stream_id, "finish": False, "content": ""},
         }, False
     visible = state.get("visible")
     if not isinstance(visible, str):
@@ -244,7 +238,7 @@ def short_connection_stream_payload(channel_id: int, stream_id: str) -> tuple[di
         if not cache.add(_image_claim_key(channel_id, stream_id), "1", _DELIVERY_CLAIM_SECONDS):
             return {
                 "msgtype": "stream",
-                "stream": {"id": stream_id, "finish": False, "content": SHORT_CONNECTION_PROCESSING_TEXT},
+                "stream": {"id": stream_id, "finish": False, "content": ""},
             }, False
         stream["msg_item"] = items
         images_included = True
@@ -407,7 +401,7 @@ class SkillChannelAibotUtils(EnterpriseWechatAibotChatFlowUtils):
                 "stream": {
                     "id": stream_id,
                     "finish": False,
-                    "content": SHORT_CONNECTION_PROCESSING_TEXT,
+                    "content": "",
                 },
             },
             self.channel_id,

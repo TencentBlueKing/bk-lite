@@ -22,6 +22,7 @@
   "instance_id_keys": ["instance_id", "process_name"],
   "supplementary_indicators": [
     "process_alive",
+    "process_matched_count",
     "process_cpu_usage",
     "process_mem_usage",
     "process_port_alive",
@@ -66,6 +67,14 @@
       "metrics": [
         {"plugin": "Process", "metric": "process_num_threads"},
         {"plugin": "Process Remote", "metric": "process_num_threads"}
+      ]
+    },
+    {
+      "name": "匹配进程数",
+      "sort_order": 5,
+      "metrics": [
+        {"plugin": "Process", "metric": "process_matched_count"},
+        {"plugin": "Process Remote", "metric": "process_matched_count"}
       ]
     }
   ],
@@ -147,6 +156,20 @@
       ],
       "instance_id_keys": ["instance_id", "process_name"],
       "description": "Whether at least one matched process is currently reporting metrics."
+    },
+    {
+      "metric_group": "Status",
+      "name": "process_matched_count",
+      "query": "(sum(procstat_lookup_pid_count{instance_type=\"process\", collect_type=\"host\", result=\"success\", __$labels__}) by (instance_id, process_name, pattern) unless on (instance_id, process_name) (max(tlast_over_time(procstat_lookup_result_code{instance_type=\"process\", collect_type=\"host\", result=\"lookup_error\", __$labels__}[20m])) by (instance_id, process_name) > max(tlast_over_time(procstat_lookup_pid_count{instance_type=\"process\", collect_type=\"host\", result=\"success\", __$labels__}[20m])) by (instance_id, process_name))) or on (instance_id, process_name) (max((procstat_lookup_result_code{instance_type=\"process\", collect_type=\"host\", result=\"lookup_error\", __$labels__} >= bool 0) * -1) by (instance_id, process_name) unless on (instance_id, process_name) (max(tlast_over_time(procstat_lookup_pid_count{instance_type=\"process\", collect_type=\"host\", result=\"success\", __$labels__}[20m])) by (instance_id, process_name) >= max(tlast_over_time(procstat_lookup_result_code{instance_type=\"process\", collect_type=\"host\", result=\"lookup_error\", __$labels__}[20m])) by (instance_id, process_name)))",
+      "display_name": "Matched Process Count",
+      "data_type": "Enum",
+      "unit": "[{\"name\":\"查找失败\",\"id\":-1,\"color\":\"#8c8c8c\"}]",
+      "dimensions": [
+        {"name": "process_name", "description": "process_name"},
+        {"name": "pattern", "description": "pattern"}
+      ],
+      "instance_id_keys": ["instance_id", "process_name"],
+      "description": "How many processes the current match rule hits. A lookup that hits nothing stays 0. A failed lookup is shown on its own. Nothing is shown when no sample has been reported."
     },
     {
       "metric_group": "Status",

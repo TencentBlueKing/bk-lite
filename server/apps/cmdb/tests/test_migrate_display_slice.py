@@ -1504,8 +1504,8 @@ class TestModelMigrateWithDB:
         monkeypatch.setattr(m, "migrate_public_enum_libraries", lambda: {"created": 0})
         monkeypatch.setattr(m, "migrate_models", lambda: (["m"], ["ca"]))
         monkeypatch.setattr(m, "migrate_associations", lambda: ["a"])
-        called = {"organization": 0}
-        monkeypatch.setattr(m, "check_and_update_old_models_group", lambda: None)
+        called = {"organization": 0, "model_group": 0}
+        monkeypatch.setattr(m, "check_and_update_old_models_group", lambda: called.__setitem__("model_group", 1))
         monkeypatch.setattr(
             m,
             "check_and_update_old_instances_organization",
@@ -1513,6 +1513,7 @@ class TestModelMigrateWithDB:
         )
         res = m.main()
         assert called["organization"] == 0
+        assert called["model_group"] == 0
         assert res == {
             "classification": ["c"],
             "public_enum_libraries": {"created": 0},
@@ -1528,19 +1529,17 @@ class TestModelMigrateWithDB:
         monkeypatch.setattr(m, "migrate_models", lambda: ([], []))
         monkeypatch.setattr(m, "migrate_associations", lambda: [])
 
-        def _boom():
-            raise RuntimeError("graph down")
-
-        called = {"organization": 0}
-        monkeypatch.setattr(m, "check_and_update_old_models_group", _boom)
+        called = {"organization": 0, "model_group": 0}
+        monkeypatch.setattr(m, "check_and_update_old_models_group", lambda: called.__setitem__("model_group", 1))
         monkeypatch.setattr(
             m,
             "check_and_update_old_instances_organization",
             lambda: called.__setitem__("organization", called["organization"] + 1),
         )
-        # 模型组织修补的异常被吞掉，main 仍返回完整结构。实例组织全表修复不再进入启动。
+        # 模型组织修补已离开 model_init，改由启动的一次性阶段执行。
         res = m.main()
         assert called["organization"] == 0
+        assert called["model_group"] == 0
         assert set(res.keys()) == {"classification", "public_enum_libraries", "model", "classification_assos", "association"}
 
     def test_check_and_update_old_instances_organization(self, monkeypatch):
@@ -1799,8 +1798,8 @@ class TestExcludeFieldsCache:
             }
         ]
         fields = ExcludeFieldsCache._build_exclude_fields(models)
-        assert set(fields) == {"organization", "pwd"}
-        assert "name" not in fields
+        assert set(fields) == {"host|organization", "host|pwd"}
+        assert "host|name" not in fields
 
     def test_build_exclude_fields_rejects_bad_attrs(self):
         from apps.cmdb.display_field.cache import ExcludeFieldsCache
@@ -1855,7 +1854,7 @@ class TestExcludeFieldsCache:
         _patch_graph(monkeypatch, "apps.cmdb.display_field.cache", query_entity=(models, 1))
 
         assert ExcludeFieldsCache.refresh_cache() is True
-        assert "organization" in ExcludeFieldsCache.get_exclude_fields()
+        assert "host|organization" in ExcludeFieldsCache.get_exclude_fields()
         assert ExcludeFieldsCache.get_model_fields_mapping() == {"host": {"organization": ["organization"], "user": []}}
 
     def test_get_model_attrs_cache_hit_and_miss(self, monkeypatch):
@@ -1922,7 +1921,7 @@ class TestExcludeFieldsCache:
         models = [{"model_id": "host", "attrs": json.dumps([{"attr_id": "org", "attr_type": "organization"}])}]
         _patch_graph(monkeypatch, "apps.cmdb.display_field.cache", query_entity=(models, 1))
         # 缓存为空 -> 触发刷新后返回
-        assert "org" in ExcludeFieldsCache.get_exclude_fields()
+        assert "host|org" in ExcludeFieldsCache.get_exclude_fields()
 
 
 # ===========================================================================

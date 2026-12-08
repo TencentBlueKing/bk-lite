@@ -2,7 +2,7 @@ const COLLECT_PATH = '/rum/v1/collect';
 const REPLAY_PATH = '/rum/v1/replay';
 const SDK_PATH = '/rum/bklite-rum-sdk.js';
 /** Must match server/apps/rum/constants.py BKLITE_RUM_SDK_VERSION (packages/bklite-rum-sdk/src/release-artifact.test.ts). */
-const SDK_PACKAGE_VERSION = '0.1.0';
+const SDK_PACKAGE_VERSION = '0.2.0';
 const SDK_PACKAGE_PATH = `/rum/bklite-rum-sdk-${SDK_PACKAGE_VERSION}.tgz`;
 
 export interface RumBrowserEndpoints {

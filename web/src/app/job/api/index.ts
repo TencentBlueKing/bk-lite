@@ -207,6 +207,26 @@ const useJobApi = () => {
     });
   };
 
+  const downloadTargetImportTemplate = async (): Promise<Blob> => {
+    return await get('/job_mgmt/api/target/import_template/', {
+      responseType: 'blob',
+    });
+  };
+
+  const importTargets = async (
+    file: File
+  ): Promise<{
+    created: Array<{ row: number; id: number; name: string }>;
+    updated: Array<{ row: number; id: number; name: string }>;
+    failed: Array<{ row: number; reason: string; values?: string[] }>;
+  }> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return await post('/job_mgmt/api/target/import/', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  };
+
   // Query nodes from Node Manager
   const queryNodes = async (
     params: {
@@ -228,7 +248,7 @@ const useJobApi = () => {
         name: string;
         ip: string;
         os_type: string;
-        cloud_region: number;
+        cloud_region_id: number;
         cloud_region_name: string;
       }>;
     };
@@ -437,7 +457,12 @@ const useJobApi = () => {
   const createFileDistribution = async (
     data: {
       name: string;
-      file_ids: number[];
+      file_ids?: number[];
+      file_source?: 'upload' | 'target';
+      source_target_id?: number;
+      source_target_ids?: number[];
+      group_by_source?: boolean;
+      source_file_path?: string;
       target_source: ExecutionTargetSource;
       target_list: TargetListItem[];
       target_path: string;
@@ -644,6 +669,8 @@ const useJobApi = () => {
     syncTargets,
     testTargetConnection,
     testSavedTargetConnection,
+    downloadTargetImportTemplate,
+    importTargets,
     queryNodes,
     getScriptList,
     getScriptSelectionIds,

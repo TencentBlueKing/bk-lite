@@ -51,6 +51,13 @@ class Ticket(ItsmModel):
     class Meta:
         db_table = "itsm_ticket"
         constraints = [models.UniqueConstraint(fields=["domain", "creator", "creation_key"], name="itsm_unique_creation_key")]
+        indexes = [
+            models.Index(
+                fields=["domain", "status", "workflow", "-id"],
+                include=["title", "sn"],
+                name="itsm_ticket_search_cover_idx",
+            )
+        ]
 
 
 class TicketTask(ItsmModel):

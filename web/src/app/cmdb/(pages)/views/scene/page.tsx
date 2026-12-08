@@ -520,7 +520,7 @@ const SceneViewPage = () => {
                     );
                     const columns = linkFirstColumn(
                       attrs.length
-                        ? getAssetColumns({ attrList: attrs, userList, t })
+                        ? getAssetColumns({ attrList: attrs, userList, t, showFieldHint: false })
                         : [
                           {
                             title: t('name'),

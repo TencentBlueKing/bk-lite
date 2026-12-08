@@ -80,9 +80,24 @@ _COLLECT_FAILURE_DECISIONS = frozenset(
         "timeout",
         "force_stop",
         "unclassified",
+        "ip_scan_no_targets",
+        "ip_scan_probe_error",
+        "ip_scan_no_reply",
     }
 )
 _EMPTY_RAW_MESSAGE = "未发现任何有效数据，请检查采集目标连通性、凭据与采集范围配置"
+_IP_SCAN_NO_TARGETS_ICMP = "IP 扫描未执行探活：所选网段没有可扫描地址，本次未发送 ICMP"
+_IP_SCAN_NO_TARGETS_TCP = "IP 扫描未执行探活：所选网段没有可扫描地址，本次未拨测 TCP 端口"
+_IP_SCAN_PROBE_ERROR = "IP 扫描 ICMP 探活失败：探测调用异常，没有地址回报"
+_IP_SCAN_NO_REPLY_ICMP = "IP 扫描没有发现在线地址：已发送 ICMP，地址均无应答"
+_IP_SCAN_NO_REPLY_TCP = "IP 扫描没有发现在线地址：已拨测 TCP 端口，地址均无应答"
+_IP_SCAN_FAILURES = {
+    ("no_targets", "icmp"): (_IP_SCAN_NO_TARGETS_ICMP, "ip_scan_no_targets"),
+    ("no_targets", "tcp"): (_IP_SCAN_NO_TARGETS_TCP, "ip_scan_no_targets"),
+    ("probe_error", "icmp"): (_IP_SCAN_PROBE_ERROR, "ip_scan_probe_error"),
+    ("no_reply", "icmp"): (_IP_SCAN_NO_REPLY_ICMP, "ip_scan_no_reply"),
+    ("no_reply", "tcp"): (_IP_SCAN_NO_REPLY_TCP, "ip_scan_no_reply"),
+}
 _PC_EMPTY_MESSAGE = "未发现 PC 最新上报结果，请检查目标采集是否已完成及数据上报时间"
 _ALL_RAW_FAILED_MESSAGE = "本轮采集结果全部失败，请检查原始数据中的采集错误"
 _PARTIAL_MESSAGE = "部分采集或数据写入失败，请检查原始数据及错误数"
@@ -93,6 +108,36 @@ def _bounded_collect_count(value) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         return 0
     return value if 0 <= value <= 10_000_000 else 0
+
+
+def _apply_ip_scan_digest(collect_digest, format_data):
+    """把 IP 扫描结论写入摘要。成功和失败都保留这次实际使用的探活方式。"""
+    summary = format_data.get("ip_scan_summary") if isinstance(format_data, dict) else None
+    if not isinstance(summary, dict):
+        return None
+    outcome = summary.get("outcome")
+    method = summary.get("scan_method")
+    if (outcome, method) not in _IP_SCAN_FAILURES and not (outcome == "ok" and method in {"icmp", "tcp"}):
+        return None
+    error_type = summary.get("error_type")
+    if "error_type" in summary and not (isinstance(error_type, str) and error_type.isidentifier() and len(error_type) <= 80):
+        summary = dict(summary)
+        summary.pop("error_type", None)
+        format_data["ip_scan_summary"] = summary
+    collect_digest["scan_method"] = method
+    collect_digest["scan_outcome"] = outcome
+    collect_digest["scan_target_count"] = _bounded_collect_count(summary.get("target_count"))
+    collect_digest["scan_alive_count"] = _bounded_collect_count(summary.get("alive_count"))
+    collect_digest["scan_probe_error_count"] = _bounded_collect_count(summary.get("probe_error_count"))
+    if outcome == "probe_error" and isinstance(summary.get("error_type"), str):
+        collect_digest["scan_error_type"] = summary["error_type"]
+    return summary
+
+
+def _ip_scan_failure(summary) -> tuple[str, str] | None:
+    if not isinstance(summary, dict):
+        return None
+    return _IP_SCAN_FAILURES.get((summary.get("outcome"), summary.get("scan_method")))
 
 
 def classify_collect_decision(digest, *, exec_status=None) -> str:
@@ -263,23 +308,6 @@ def _build_safe_error_message(err: Exception) -> str:
         return args_message
 
     return err.__class__.__name__
-
-
-def _build_traceback_excerpt(traceback_text: str, max_lines: int = 16) -> str:
-    if not traceback_text:
-        return ""
-    lines = [line.rstrip() for line in str(traceback_text).splitlines() if line.strip()]
-    if not lines:
-        return ""
-    return "\n".join(lines[-max_lines:])
-
-
-def _build_traceback_location(traceback_text: str) -> str:
-    if not traceback_text:
-        return ""
-    lines = [line.strip() for line in str(traceback_text).splitlines() if line.strip()]
-    file_lines = [line for line in lines if line.startswith('File "')]
-    return file_lines[-1] if file_lines else ""
 
 
 def _claim_collect_task_execution(instance_id, start_time, execution_id=None):
@@ -491,6 +519,13 @@ def trigger_first_collection(task_id, _expected_fingerprint, reason):
     return {"status": "retired", "task_id": task_id, "reason": reason}
 
 
+@shared_task(name="apps.cmdb.tasks.celery_tasks.expire_immediate_collection_runs")
+def expire_immediate_collection_runs():
+    from apps.cmdb.services.immediate_collection import expire_stale_open_runs
+
+    return expire_stale_open_runs()
+
+
 @shared_task(name="apps.cmdb.tasks.celery_tasks.recover_first_collection_runs")
 def recover_first_collection_runs():
     from apps.cmdb.services.first_collection_orchestrator import FirstCollectionOrchestrator
@@ -590,8 +625,6 @@ def sync_collect_task(  # noqa: C901
     from apps.cmdb.services.collect_service import CollectModelService
 
     exec_error_message = ""
-    exec_traceback_excerpt = ""
-    exec_traceback_location = ""
     task_exec_status = CollectRunStatusType.SUCCESS
     failed_stage = "-"
     result_persisted = False
@@ -628,9 +661,6 @@ def sync_collect_task(  # noqa: C901
         failed_stage = "-"
 
     except Exception as err:
-        import traceback
-
-        traceback_text = traceback.format_exc()
         logger.exception(
             "event=collect_task_stage_failed task_id=%s execution_id=%s " "failed_stage=%s error_type=%s",
             instance_id,
@@ -639,10 +669,6 @@ def sync_collect_task(  # noqa: C901
             type(err).__name__,
         )
         exec_error_message = "采集任务执行失败（task_id={}）：{}".format(instance_id, _build_safe_error_message(err))
-        exec_traceback_excerpt = _build_traceback_excerpt(traceback_text)
-        exec_traceback_location = _build_traceback_location(traceback_text)
-        if exec_traceback_location:
-            exec_error_message = f"{exec_error_message} @ {exec_traceback_location}"
         result = {}
         format_data = {}
         instance.exec_status = CollectRunStatusType.ERROR
@@ -683,11 +709,14 @@ def sync_collect_task(  # noqa: C901
         collect_digest["update_success"] = collect_digest["update"] - collect_digest["update_error"]
         collect_digest["delete_success"] = collect_digest["delete"] - collect_digest["delete_error"]
         collect_digest["association_success"] = collect_digest["association"] - collect_digest["association_error"]
+        ip_scan_summary = _apply_ip_scan_digest(collect_digest, format_data)
+        ip_scan_failure = _ip_scan_failure(ip_scan_summary)
         # 如果任务执行失败，添加错误信息提示
         if task_exec_status == CollectRunStatusType.ERROR:
             collect_digest["message"] = exec_error_message
-            if exec_traceback_excerpt:
-                collect_digest["traceback"] = exec_traceback_excerpt
+        elif ip_scan_failure:
+            collect_digest["message"], collect_digest["decision"] = ip_scan_failure
+            instance.exec_status = CollectRunStatusType.ERROR
         elif len(raw_data) == 0 and not pc_summary and not (collect_digest.get("raw_host", 0) or collect_digest.get("raw_process", 0)):
             collect_digest["message"] = _EMPTY_RAW_MESSAGE
             instance.exec_status = CollectRunStatusType.ERROR
@@ -816,6 +845,16 @@ def sync_collect_task(  # noqa: C901
         _bounded_collect_count(collect_digest.get("collect_success")),
         _bounded_collect_count(collect_digest.get("collect_failed")),
     )
+    try:
+        from apps.cmdb.services.immediate_collection import settle_synced_run
+
+        settle_synced_run(instance_id, terminal_status, collect_digest)
+    except Exception as err:  # noqa: BLE001 - 进度收口失败不改变已经落库的采集结果
+        logger.error(
+            "event=immediate_collection_settle_failed task_id=%s error_type=%s",
+            instance_id,
+            type(err).__name__,
+        )
 
 
 def _apply_last_synced_round(
@@ -1051,6 +1090,13 @@ def sync_collect_tasks_gate():  # noqa: C901
                 continue
             last_synced = get_last_synced_round(row.get("collect_digest"))
             completed_round = completed_rounds.get(instance_id)
+            marker_round_key = str((getattr(completed_round, "labels", None) or {}).get("round_key") or "")
+            if marker_round_key:
+                from apps.cmdb.services.immediate_collection import ImmediateCollectionService
+
+                open_task = CollectModels.objects.filter(id=task_id).first()
+                if open_task is not None:
+                    ImmediateCollectionService.apply_marker(open_task, {"round_key": marker_round_key, "channel": "device"})
             round_ts = completed_round.started_at if completed_round is not None else None
             has_data = instance_id in compat_data_instance_ids
             action = decide_gate_action(

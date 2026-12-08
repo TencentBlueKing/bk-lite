@@ -37,6 +37,14 @@ _instance_status_cache: dict[str, tuple[float, dict]] = {}
 STATUS_QUERY_MAX_SERIES = 10000
 
 
+def _restrict_chain_problems(queryset, chain_problem):
+    if not chain_problem:
+        return queryset
+    from apps.monitor.services.chain_status import restrict_queryset_to_chain_problems
+
+    return restrict_queryset_to_chain_problems(queryset)
+
+
 class MonitorObjectService:
     @staticmethod
     def _project_instance_identity(qs):
@@ -246,6 +254,7 @@ class MonitorObjectService:
         ordering=None,
         order="asc",
         script_attach_candidates=False,
+        chain_problem=False,
     ):
         """获取监控对象实例"""
         from apps.monitor.services.instance_list_ordering import apply_ordering_to_instances, parse_ordering_params
@@ -340,6 +349,7 @@ class MonitorObjectService:
         from apps.monitor.services.monitor_instance import order_monitor_instances
 
         qs = order_monitor_instances(qs.distinct())
+        qs = _restrict_chain_problems(qs, chain_problem)
 
         count = qs.count()
         projected_qs = MonitorObjectService._project_instance_identity(qs)

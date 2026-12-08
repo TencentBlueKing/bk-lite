@@ -2,6 +2,7 @@
 
 from functools import cached_property
 from pathlib import PurePosixPath
+from types import SimpleNamespace
 
 from django.db import transaction
 from rest_framework import serializers
@@ -11,6 +12,7 @@ from apps.core.utils.serializers import TeamSerializer
 from apps.job_mgmt.constants import CredentialSource, ExecutorDriver, OSType, SSHCredentialType, WinRMScheme, WinRMTransport
 from apps.job_mgmt.models import Target
 from apps.job_mgmt.serializers.validators import validate_manual_credentials
+from apps.job_mgmt.services.manual_target_secret import manual_secret_ready, manual_unconfigured_message
 from apps.job_mgmt.services.resource_organizations import organization_ids
 from apps.job_mgmt.services.target_vault import describe_target_credential, describe_target_credentials, request_credential_actor
 from apps.job_mgmt.utils.i18n import serializer_message
@@ -291,6 +293,21 @@ class TargetTestConnectionSerializer(serializers.Serializer):
         """验证测试连接参数"""
         saved = self.context.get("saved_target")
         effective = _connection_values(attrs, saved)
+        self.manual_secret_blocked = False
+        probe = SimpleNamespace(
+            credential_source=effective.get("credential_source"),
+            os_type=effective.get("os_type", OSType.LINUX),
+            ssh_user=effective.get("ssh_user"),
+            ssh_password=effective.get("ssh_password"),
+            ssh_credential_type=effective.get("ssh_credential_type", SSHCredentialType.PASSWORD),
+            ssh_key_file=effective.get("ssh_key_file"),
+            winrm_user=effective.get("winrm_user"),
+            winrm_password=effective.get("winrm_password"),
+        )
+        if saved is not None and not manual_secret_ready(probe):
+            self.manual_secret_blocked = True
+            self.manual_secret_message = manual_unconfigured_message(saved.name)
+            return attrs
         validate_manual_credentials(effective, require_cloud_region=True, serializer=self)
         if saved:
             for key in _CONNECTION_FIELDS + ("ssh_user", "winrm_user"):

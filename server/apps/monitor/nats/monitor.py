@@ -3949,5 +3949,25 @@ def get_monitor_effective_plugins(monitor_object_id=None, instance_id=None, user
     return {"result": True, "data": data, "message": ""}
 
 
+@nats_client.register
+def monitor_query_active_alerts_from_alert_center(params):
+    params = dict(params or {})
+    from apps.monitor.services.alert_center_writeback import query_active_alert_ids
+
+    return query_active_alert_ids(params.get("alert_ids"))
+
+
+@nats_client.register
+def monitor_close_alerts_from_alert_center(params):
+    params = dict(params or {})
+    from apps.monitor.services.alert_center_writeback import close_alerts_from_alert_center
+
+    return close_alerts_from_alert_center(
+        params.get("alert_ids"),
+        params.get("operator"),
+        params.get("reason"),
+    )
+
+
 from apps.monitor.nats import host_health as _host_health_nats  # noqa: E402,F401
 from apps.monitor.nats import process_health as _process_health_nats  # noqa: E402,F401

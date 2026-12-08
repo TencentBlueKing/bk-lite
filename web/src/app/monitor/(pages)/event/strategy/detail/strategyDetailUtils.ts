@@ -5,6 +5,7 @@ import {
   SegmentedItem,
   UnitListItem
 } from '@/app/monitor/types';
+import { SCHEDULE_UNIT_MAP } from '@/app/monitor/constants/event';
 import { isStringArray } from '@/app/monitor/utils/common';
 import { getMonitorUnitSelectLabel } from '@/app/monitor/components/monitor-shared/unit-label';
 import { MetricExpressionMode } from './formulaExpressionUtils';
@@ -747,10 +748,27 @@ export const policyPeriodToSeconds = (
   if (value == null || !Number.isFinite(value) || value <= 0) {
     return null;
   }
+  if (type === 'sec') return value;
   if (type === 'min') return value * 60;
   if (type === 'hour') return value * 3600;
   if (type === 'day') return value * 86400;
   return null;
+};
+
+/** 换单位后数字超出该单位范围就清空，不自动改成下限。 */
+export const scheduleNumberForUnit = (
+  value: number | null | undefined,
+  unit: string
+): number | null => {
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    return null;
+  }
+  const min = SCHEDULE_UNIT_MAP[`${unit}Min`];
+  const max = SCHEDULE_UNIT_MAP[`${unit}Max`];
+  if (typeof min !== 'number' || typeof max !== 'number' || value < min || value > max) {
+    return null;
+  }
+  return value;
 };
 
 export const compareSpanSpec = (

@@ -1,5 +1,15 @@
 import { expect, it } from 'vitest';
 import { canvasFromDesign, designFromCanvas, type FlowDesign } from '../constants/demo-flow';
+it.each(['approval', 'handle', 'manual', 'manual_trigger', 'submit', 'subprocess_handle'])(
+  '%s 节点的处理人和兜底策略保存后仍可读取', (type) => {
+    const graph = canvasFromDesign({ nodes: [{ id: 'node', type, name: '人工节点' }], edges: [] });
+    graph.nodes[0].data.assignees = ['admin', 'eqwe'];
+    const saved = designFromCanvas(graph.nodes, []).nodes[0];
+    expect(saved.assignee).toEqual({ source: 'users', value: ['admin', 'eqwe'] });
+    expect(saved.fallback).toBe('block');
+    expect(canvasFromDesign({ nodes: [saved], edges: [] }).nodes[0].data.assignees).toEqual(['admin', 'eqwe']);
+  },
+);
 it('清空处理人和操作按钮必须持久化，不恢复旧值', () => {
   const graph=canvasFromDesign({nodes:[{id:'a',type:'handle',name:'处理',assignee:{source:'users',value:['old']},actions:['submit']}],edges:[]});
   graph.nodes[0].data.assignees=[]; graph.nodes[0].data.actions=[];

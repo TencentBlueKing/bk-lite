@@ -15,13 +15,16 @@ import {
   Popconfirm,
   message,
   Input,
-  Space
+  Space,
+  Tabs
 } from 'antd';
 import {
   RightOutlined,
   GlobalOutlined,
   EditOutlined,
-  ExclamationCircleOutlined
+  ExclamationCircleOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined
 } from '@ant-design/icons';
 import Icon from '@/components/icon';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -44,6 +47,7 @@ import useNodeManagerApi from '@/app/node-manager/api';
 import useCloudId from '@/app/node-manager/hooks/useCloudRegionId';
 import CustomTable from '@/components/custom-table';
 import ConfigModal from './configModal';
+import ProbeLogPanel from '@/app/node-manager/components/probe-error-log/ProbeLogPanel';
 import PermissionWrapper from '@/components/permission';
 import { useUserInfoContext } from '@/context/userInfo';
 import { useClientData } from '@/context/client';
@@ -106,10 +110,16 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
     });
     const [searchKeyword, setSearchKeyword] = useState<string>('');
     const [inputValue, setInputValue] = useState<string>('');
+    const [detailTab, setDetailTab] = useState<'config' | 'log'>('config');
+    const [listCollapsed, setListCollapsed] = useState(false);
+    const [statusCollapsed, setStatusCollapsed] = useState(false);
 
     useImperativeHandle(ref, () => ({
       showModal: ({ row, focusCollectorName }) => {
         setVisible(true);
+        setDetailTab('config');
+        setListCollapsed(false);
+        setStatusCollapsed(false);
         const filteredCollectors: TableDataItem[] = listNodeHostedCollectors(
           row
         ).map((collector) => {
@@ -301,6 +311,9 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
       subConfigAbortControllerRef.current?.abort();
       selectedCollectorRef.current = null;
       setVisible(false);
+      setDetailTab('config');
+      setListCollapsed(false);
+      setStatusCollapsed(false);
       setCollectors([]);
       setSelectedCollector(null);
       setForm({});
@@ -329,6 +342,7 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
       }
       selectedCollectorRef.current = collector;
       setSelectedCollector(collector);
+      setStatusCollapsed(false);
       applyMainConfig(allConfigs, collector, { page: 1, configType: '' });
     };
 
@@ -547,6 +561,94 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
       }
     };
 
+    const hostedCollectors = getSortedGroupedCollectors().flatMap(
+      ([, items]) => items
+    );
+    const statusBodyText = [
+      typeof selectedCollector?.message === 'string'
+        ? selectedCollector.message
+        : '',
+      selectedCollector?.verbose_message || ''
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const statusCanCollapse =
+      statusBodyText.length > 80 ||
+      statusBodyText.split('\n').filter((line) => line.trim()).length > 2;
+    const statusBodyHidden = statusCanCollapse && statusCollapsed;
+
+    const renderHostedCollectorCards = () =>
+      hostedCollectors.map((collector) => {
+        const collectorStatusInfo = getStatusInfo(collector.status);
+        const selected =
+          selectedCollector?.collector_id === collector.collector_id;
+        return (
+          <div
+            key={collector.collector_id}
+            className={`flex cursor-pointer items-center justify-between rounded border border-[var(--color-border-1)] border-l-4 p-3 transition-colors ${
+              selected
+                ? 'bg-[var(--color-bg-hover)]'
+                : 'bg-[var(--color-bg-1)] hover:bg-[var(--color-bg-hover)]'
+            }`}
+            style={{ borderLeftColor: collectorStatusInfo.color }}
+            onClick={() => handleCollectorClick(collector)}
+          >
+            <div className="flex min-w-0 flex-1 items-center">
+              <div className="mr-2">{collectorStatusInfo.icon}</div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-medium">
+                  {collector.collector_name}
+                </div>
+                {collector.pack_version ? (
+                  <div className="mt-1 text-xs text-[var(--color-text-3)]">
+                    {t('node-manager.cloudregion.node.collectorVersion')}:{' '}
+                    {collector.pack_version}
+                    {collector.upgradeable
+                      ? ` · ${t(
+                        'node-manager.cloudregion.node.collectorUpgradeable',
+                        '',
+                        { version: collector.latest_version || '--' }
+                      )}`
+                      : ''}
+                  </div>
+                ) : null}
+                <div
+                  className="mt-1 text-xs"
+                  style={{ color: collectorStatusInfo.color }}
+                >
+                  {collectorStatusInfo.text}
+                </div>
+              </div>
+            </div>
+            <RightOutlined className="ml-2 text-xs" />
+          </div>
+        );
+      });
+
+    const renderHostedListHeader = () => (
+      <div className="mb-2 flex items-center">
+        <b className="mr-2">
+          {t('node-manager.cloudregion.node.hostedProgramList')}
+        </b>
+        <Badge
+          size="small"
+          count={collectors.length}
+          showZero
+          color="var(--color-fill-1)"
+          className="bg-[var(--color-fill-2)] text-[var(--color-text-2)] shadow-none"
+        />
+        <Button
+          type="text"
+          size="small"
+          className="ml-auto"
+          icon={<MenuFoldOutlined />}
+          onClick={() => setListCollapsed(true)}
+        >
+          {t('common.collapse')}
+        </Button>
+      </div>
+    );
+
     return (
       <div>
         <OperateDrawer
@@ -576,6 +678,13 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
           open={visible}
           width={800}
           destroyOnHidden
+          styles={{
+            body: {
+              overflowX: 'hidden',
+              overflowY: 'auto',
+              scrollbarGutter: 'stable'
+            }
+          }}
           onClose={handleCancel}
         >
           {soldPushTargets.length > 0 && (
@@ -652,97 +761,64 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
               </div>
             </div>
           )}
-          <div className="flex h-full">
-            <div className="w-1/3 pr-4 border-r border-gray-200">
-              <div className="flex items-center mb-2">
-                <b className="mr-2">
-                  {t('node-manager.cloudregion.node.hostedProgramList')}
-                </b>
-                <Badge
+          <div className="flex">
+            {listCollapsed ? (
+              <div className="flex w-[9.25rem] shrink-0 flex-col gap-1 border-r border-gray-200 pr-2">
+                <Button
+                  type="text"
                   size="small"
-                  count={collectors.length}
-                  showZero
-                  color="var(--color-fill-1)"
-                  className="bg-[var(--color-fill-2)] text-[var(--color-text-2)] shadow-none"
-                />
-              </div>
-              <div className="space-y-2">
-                {getSortedGroupedCollectors().map(([status, items]) => {
+                  className="self-start px-1"
+                  icon={<MenuUnfoldOutlined />}
+                  onClick={() => setListCollapsed(false)}
+                >
+                  {t('common.expand')}
+                </Button>
+                {hostedCollectors.map((collector) => {
+                  const collectorStatusInfo = getStatusInfo(collector.status);
+                  const selected =
+                    selectedCollector?.collector_id === collector.collector_id;
                   return (
-                    <div key={status} className="text-[12px]">
-                      <div className="space-y-2 mb-2">
-                        {items.map((collector) => {
-                          const collectorStatusInfo = getStatusInfo(
-                            collector.status
-                          );
-                          return (
-                            <div
-                              key={collector.collector_id}
-                              className={`flex cursor-pointer items-center justify-between rounded border border-[var(--color-border-1)] border-l-4 p-3 transition-colors ${
-                                selectedCollector?.collector_id ===
-                                collector.collector_id
-                                  ? 'bg-[var(--color-bg-hover)]'
-                                  : 'bg-[var(--color-bg-1)] hover:bg-[var(--color-bg-hover)]'
-                              }`}
-                              style={{
-                                borderLeftColor: collectorStatusInfo.color
-                              }}
-                              onClick={() => handleCollectorClick(collector)}
-                            >
-                              <div className="flex items-center flex-1">
-                                <div className="mr-2">
-                                  {collectorStatusInfo.icon}
-                                </div>
-                                <div className="flex-1">
-                                  <div className="font-medium text-sm">
-                                    {collector.collector_name}
-                                  </div>
-                                  {collector.pack_version ? (
-                                    <div className="text-xs text-[var(--color-text-3)] mt-1">
-                                      {t(
-                                        'node-manager.cloudregion.node.collectorVersion'
-                                      )}
-                                      : {collector.pack_version}
-                                      {collector.upgradeable
-                                        ? ` · ${t(
-                                          'node-manager.cloudregion.node.collectorUpgradeable',
-                                          '',
-                                          {
-                                            version:
-                                              collector.latest_version || '--'
-                                          }
-                                        )}`
-                                        : ''}
-                                    </div>
-                                  ) : null}
-                                  <div
-                                    className="text-xs mt-1"
-                                    style={{ color: collectorStatusInfo.color }}
-                                  >
-                                    {collectorStatusInfo.text}
-                                  </div>
-                                </div>
-                              </div>
-                              <RightOutlined className="text-xs" />
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
+                    <button
+                      key={collector.collector_id}
+                      type="button"
+                      title={collector.collector_name}
+                      className={`flex w-full items-center gap-1 rounded px-1 py-1 text-left ${
+                        selected
+                          ? 'bg-[var(--color-bg-hover)]'
+                          : 'hover:bg-[var(--color-bg-hover)]'
+                      }`}
+                      style={
+                        selected
+                          ? {
+                            boxShadow: `inset 2px 0 0 ${collectorStatusInfo.color}`
+                          }
+                          : undefined
+                      }
+                      onClick={() => handleCollectorClick(collector)}
+                    >
+                      <span className="shrink-0">{collectorStatusInfo.icon}</span>
+                      <span className="line-clamp-2 min-w-0 flex-1 break-words text-xs font-medium leading-4">
+                        {collector.collector_name}
+                      </span>
+                    </button>
                   );
                 })}
               </div>
-            </div>
-            <div className="w-2/3 pl-4 flex flex-col overflow-y-auto">
+            ) : (
+              <div className="w-1/3 shrink-0 border-r border-gray-200 pr-4">
+                {renderHostedListHeader()}
+                <div className="space-y-2">{renderHostedCollectorCards()}</div>
+              </div>
+            )}
+            <div className="min-w-0 flex-1 pl-4">
               {selectedCollector ? (
-                <div className="space-y-4 flex flex-col h-full">
-                  {/* 采集器名称 */}
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    <span className="text-sm text-[var(--color-text-2)]">
+                <div className="flex flex-col space-y-4">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-sm font-medium">
                       {selectedCollector.collector_name}
                     </span>
                     {selectedCollector.pack_version ? (
-                      <Tag>
+                      <Tag className="mr-0">
                         {selectedCollector.pack_version}
                         {selectedCollector.upgradeable
                           ? ` → ${selectedCollector.latest_version || '--'}`
@@ -750,119 +826,160 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                       </Tag>
                     ) : null}
                   </div>
-                  {/* 状态信息 */}
-                  <div className="py-3 px-4 bg-[var(--color-fill-1)] rounded flex-shrink-0">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-sm">
+                  <div className="rounded bg-[var(--color-fill-1)] px-4 py-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold">
                         {t('node-manager.cloudregion.node.runningStatus')}
                       </span>
-                      <Tag
-                        color={getStatusInfo(selectedCollector.status).tagColor}
-                      >
-                        {getStatusInfo(selectedCollector.status).text}
-                      </Tag>
-                    </div>
-                    <div
-                      className="text-xs"
-                      style={{
-                        color: getStatusInfo(selectedCollector.status).color
-                      }}
-                    >
-                      <span className="flex items-center text-xs">
-                        <span
-                          className="mr-1 text-base"
-                          style={{
-                            color: getStatusInfo(selectedCollector.status)
-                              .color
-                          }}
-                        >
-                          {React.cloneElement(
-                            getStatusInfo(selectedCollector.status).icon.props
-                              .children,
-                            {
-                              style: {
-                                ...getStatusInfo(selectedCollector.status).icon
-                                  .props.children.props.style,
-                                fontSize: '14px'
-                              }
-                            }
-                          )}
-                        </span>
-                        <span className="whitespace-pre-line">
-                          {selectedCollector.message || '--'}
-                        </span>
-                      </span>
-                      <p className="mt-[4px] whitespace-pre-line">
-                        {selectedCollector.verbose_message || ''}
-                      </p>
-                    </div>
-                  </div>
-
-                  <Spin spinning={mainConfigLoading}>
-                    {/* 主配置 */}
-                    <div className="py-3 px-4 mb-4 bg-[var(--color-fill-1)] rounded flex-shrink-0">
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-semibold">
-                          {t(
-                            'node-manager.cloudregion.Configuration.mainConfiguration'
-                          )}
-                        </span>
-                        <PermissionWrapper
-                          requiredPermissions={['EditMainConfiguration']}
-                        >
+                      <div className="flex items-center gap-1">
+                        {statusCanCollapse ? (
                           <Button
-                            type="primary"
+                            type="link"
                             size="small"
-                            icon={<EditOutlined />}
-                            disabled={!mainConfig?.key}
-                            onClick={handleMainConfigEdit}
+                            className="px-1"
+                            onClick={() =>
+                              setStatusCollapsed((collapsed) => !collapsed)
+                            }
                           >
-                            {t('common.edit')}
+                            {statusCollapsed
+                              ? t('common.expand')
+                              : t('common.collapse')}
                           </Button>
-                        </PermissionWrapper>
+                        ) : null}
+                        <Tag
+                          color={
+                            getStatusInfo(selectedCollector.status).tagColor
+                          }
+                        >
+                          {getStatusInfo(selectedCollector.status).text}
+                        </Tag>
                       </div>
                     </div>
-                    {/* 子配置 */}
-                    {mainConfig && (
-                      <div className="flex-1 flex flex-col">
-                        <div className="bg-[var(--color-fill-2)] rounded-t flex items-center justify-between p-[10px] flex-shrink-0">
-                          <span className="text-sm font-bold">
-                            {t(
-                              'node-manager.cloudregion.Configuration.subconfiguration'
+                    {statusBodyHidden ? null : (
+                      <div
+                        className="mt-2 text-xs"
+                        style={{
+                          color: getStatusInfo(selectedCollector.status).color
+                        }}
+                      >
+                        <span className="flex items-center text-xs">
+                          <span
+                            className="mr-1 text-base"
+                            style={{
+                              color: getStatusInfo(selectedCollector.status)
+                                .color
+                            }}
+                          >
+                            {React.cloneElement(
+                              getStatusInfo(selectedCollector.status).icon.props
+                                .children,
+                              {
+                                style: {
+                                  ...getStatusInfo(selectedCollector.status)
+                                    .icon.props.children.props.style,
+                                  fontSize: '14px'
+                                }
+                              }
                             )}
                           </span>
-                          <Input.Search
-                            placeholder={t(
-                              'node-manager.cloudregion.Configuration.searchPlaceholder'
-                            )}
-                            value={inputValue}
-                            onChange={(e) => setInputValue(e.target.value)}
-                            onSearch={handleSearch}
-                            onClear={handleClearSearch}
-                            allowClear
-                            className="w-[250px]"
-                          />
-                        </div>
-                        <div className="flex-1">
-                          <CustomTable
-                            scroll={{
-                              y: !subConfigs?.length
-                                ? 'auto'
-                                : 'calc(100vh - 482px)',
-                              x: 'max-content'
-                            }}
-                            columns={subConfigColumns}
-                            dataSource={subConfigs}
-                            loading={subConfigLoading}
-                            rowKey="id"
-                            pagination={subConfigPagination}
-                            size="small"
-                            onChange={handleSubConfigTableChange}
-                          />
-                        </div>
+                          <span className="whitespace-pre-line">
+                            {selectedCollector.message || '--'}
+                          </span>
+                        </span>
+                        <p className="mt-[4px] whitespace-pre-line">
+                          {selectedCollector.verbose_message || ''}
+                        </p>
                       </div>
                     )}
-                  </Spin>
+                  </div>
+                  <div className="flex items-center justify-between rounded bg-[var(--color-fill-1)] px-4 py-3">
+                    <span className="text-sm font-semibold">
+                      {t(
+                        'node-manager.cloudregion.Configuration.mainConfiguration'
+                      )}
+                    </span>
+                    <PermissionWrapper
+                      requiredPermissions={['EditMainConfiguration']}
+                    >
+                      <Button
+                        type="primary"
+                        size="small"
+                        icon={<EditOutlined />}
+                        loading={mainConfigLoading}
+                        disabled={!mainConfig?.key}
+                        onClick={handleMainConfigEdit}
+                      >
+                        {t('common.edit')}
+                      </Button>
+                    </PermissionWrapper>
+                  </div>
+                  <Tabs
+                    size="small"
+                    className="[&_.ant-tabs-nav]:mb-4"
+                    activeKey={detailTab}
+                    onChange={(key) => setDetailTab(key as 'config' | 'log')}
+                    items={[
+                      {
+                        key: 'config',
+                        label: t('node-manager.cloudregion.node.config'),
+                        children: (
+                          <Spin spinning={mainConfigLoading}>
+                              {mainConfig && (
+                                <div className="flex flex-1 flex-col">
+                                  <div className="flex flex-shrink-0 items-center justify-between rounded-t bg-[var(--color-fill-2)] p-[10px]">
+                                    <span className="text-sm font-bold">
+                                      {t(
+                                        'node-manager.cloudregion.Configuration.subconfiguration'
+                                      )}
+                                    </span>
+                                    <Input.Search
+                                      placeholder={t(
+                                        'node-manager.cloudregion.Configuration.searchPlaceholder'
+                                      )}
+                                      value={inputValue}
+                                      onChange={(e) => setInputValue(e.target.value)}
+                                      onSearch={handleSearch}
+                                      onClear={handleClearSearch}
+                                      allowClear
+                                      className="w-[250px]"
+                                    />
+                                  </div>
+                                  <div className="flex-1">
+                                    <CustomTable
+                                      scroll={{
+                                        y: !subConfigs?.length
+                                          ? 'auto'
+                                          : 'calc(100vh - 482px)',
+                                        x: 'max-content'
+                                      }}
+                                      columns={subConfigColumns}
+                                      dataSource={subConfigs}
+                                      loading={subConfigLoading}
+                                      rowKey="id"
+                                      pagination={subConfigPagination}
+                                      size="small"
+                                      onChange={handleSubConfigTableChange}
+                                    />
+                                  </div>
+                                </div>
+                              )}
+                          </Spin>
+                        )
+                      },
+                      {
+                        key: 'log',
+                        label: t('node-manager.cloudregion.node.probeLogTab'),
+                        children: (
+                          <ProbeLogPanel
+                            nodeId={String(form.id || '')}
+                            collectorId={String(selectedCollector.collector_id || '')}
+                            collectorName={String(selectedCollector.collector_name || '')}
+                            active={visible && detailTab === 'log'}
+                          />
+                        )
+                      }
+                    ]}
+                  />
                 </div>
               ) : (
                 <CompactEmptyState description={t('common.noData')} />

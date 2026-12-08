@@ -29,9 +29,15 @@ from apps.log.services.successful_login_count import (
     is_windows_os,
     merge_login_counts,
 )
+from apps.log.utils.locale_text import log_text
 from apps.log.utils.log_group import LogGroupQueryBuilder
-from apps.log.utils.query_log import VictoriaMetricsAPI
+from apps.log.utils.query_log import LogScanTimeout, LogTimeRangeRejected, VictoriaMetricsAPI
 from apps.rpc.system_mgmt import SystemMgmt
+
+
+def _scan_failure(exc):
+    key = "error.time_range_rejected" if isinstance(exc, LogTimeRangeRejected) else "error.scan_timeout"
+    return {"result": False, "data": [], "message": log_text(None, key)}
 
 
 def _normalize_bounded_int(value, field_name: str, default, max_value: int):
@@ -167,7 +173,10 @@ def log_search(query, time_range, limit=10, *args, **kwargs):
     if query == LogGroupQueryBuilder.DENY_ALL_QUERY:
         return {"result": True, "data": [], "message": ""}
     vm_api = VictoriaMetricsAPI()
-    data = vm_api.query(query, start_time, end_time, limit)
+    try:
+        data = vm_api.query(query, start_time, end_time, limit)
+    except (LogScanTimeout, LogTimeRangeRejected) as exc:
+        return _scan_failure(exc)
     if isinstance(data, list):
         data = [to_logical_event(item) for item in data]
     return {"result": True, "data": data, "message": ""}
@@ -190,7 +199,10 @@ def log_hits(query, time_range, field, fields_limit=5, step="5m", *args, **kwarg
     if query == LogGroupQueryBuilder.DENY_ALL_QUERY:
         return {"result": True, "data": [], "message": ""}
     vm_api = VictoriaMetricsAPI()
-    resp = vm_api.hits(query, start_time, end_time, to_storage_field(field), fields_limit, step)
+    try:
+        resp = vm_api.hits(query, start_time, end_time, to_storage_field(field), fields_limit, step)
+    except (LogScanTimeout, LogTimeRangeRejected) as exc:
+        return _scan_failure(exc)
     data = []
     for hit_dict in resp["hits"]:
         timestamps = hit_dict.get("timestamps", [])
@@ -725,7 +737,10 @@ def _llm_execute_log_search(query, time_range, limit, user_info, log_group_ids=N
     if final_query == LogGroupQueryBuilder.DENY_ALL_QUERY:
         return {"result": True, "data": [], "message": ""}
     vm_api = VictoriaMetricsAPI()
-    data = vm_api.query(final_query, start_time, end_time, limit)
+    try:
+        data = vm_api.query(final_query, start_time, end_time, limit)
+    except (LogScanTimeout, LogTimeRangeRejected) as exc:
+        return _scan_failure(exc)
     if isinstance(data, list):
         data = [to_logical_event(item) for item in data]
     return {"result": True, "data": data, "message": ""}
@@ -762,4 +777,30 @@ def log_search_structured(query_data=None, user_info=None, **kwargs):
         query_data.get("limit") or 10,
         user_info,
         query_data.get("log_group_ids"),
+    )
+
+
+@nats_client.register
+def log_query_active_alerts_from_alert_center(params):
+    """告警中心关闭前查询仍活跃的日志告警 ID。签名为 (params)，须整包。"""
+    from apps.log.services.alert_center_writeback import query_active_alert_ids
+
+    params = dict(params or {})
+    return {
+        "result": True,
+        "message": "",
+        "data": {"active_ids": query_active_alert_ids(params.get("alert_ids"))},
+    }
+
+
+@nats_client.register
+def log_close_alerts_from_alert_center(params):
+    """告警中心人工关闭后系统关闭对应日志告警。签名为 (params)，须整包。"""
+    from apps.log.services.alert_center_writeback import close_alerts_from_alert_center
+
+    params = dict(params or {})
+    return close_alerts_from_alert_center(
+        params.get("alert_ids"),
+        operator=params.get("operator") or "",
+        reason=params.get("reason") or "alert_center_manual_close",
     )

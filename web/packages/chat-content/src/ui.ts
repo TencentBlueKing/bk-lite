@@ -12,3 +12,8 @@ export * from './ContentCards';
 export { default as AgentStepProgress } from './AgentStepProgress';
 export { default as BrowserStepProgress } from './BrowserStepProgress';
 export { default as PlannedExecutionStatus, isActivePlannedExecutionStatus } from './PlannedExecutionStatus';
+export { default as JobFollowupProgress } from './JobFollowupProgress';
+export { default as JobExecutionDetails } from './JobExecutionDetails';
+export { default as ExecutionPlanPanel, normalizeThinkingText } from './ExecutionPlanPanel';
+export { default as ChatTurnStatus } from './ChatTurnStatus';
+export * from './chatTurnStatusState';

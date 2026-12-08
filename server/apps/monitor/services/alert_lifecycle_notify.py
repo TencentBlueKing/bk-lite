@@ -338,6 +338,10 @@ class AlertLifecycleNotifier:
         if not_targeted_ids:
             self._reset_alert_center_flags_by_ids(not_targeted_ids)
 
+        from apps.monitor.services.notice_state import refresh_notice_states
+
+        refresh_notice_states([alert.id for alert in alerts])
+
     def _mark_alert_center_notified(self, alert_ids):
         if not alert_ids:
             return
@@ -431,6 +435,9 @@ class AlertLifecycleNotifier:
 
         if alerts_to_update:
             MonitorAlert.objects.bulk_update(alerts_to_update, fields=["notice_logs"])
+            from apps.monitor.services.notice_state import refresh_notice_states
+
+            refresh_notice_states([alert.id for alert in alerts_to_update])
 
     def _resolve_notice_type_ids(self, alert):
         if alert.notice_type_ids:

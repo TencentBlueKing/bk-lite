@@ -702,7 +702,7 @@
       "instance_id_keys": [
         "instance_id"
       ],
-      "description": "Represents the percentage of memory currently in use, indicating overall memory pressure."
+      "description": "Share of memory that is not presently available, used to judge memory pressure. Available memory includes reclaimable cache and buffers."
     },
     {
       "metric_group": "Memory",

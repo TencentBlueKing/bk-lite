@@ -3,6 +3,8 @@ from apps.system_mgmt.services.platform_roles import is_platform_admin, is_platf
 
 from .common import *  # noqa: F401,F403
 
+_WORKBENCH_APP_NAMES = ("ops-console",)
+
 
 @nats_client.register
 def get_user_menus(client_id, roles, username, is_superuser, is_auditor=False):
@@ -48,7 +50,9 @@ def get_client(client_id="", username="", domain="domain.com"):
         if not unrestricted:
             app_name_list = list(Role.objects.filter(id__in=all_role_ids).values_list("app", flat=True).distinct())
             if "" not in app_name_list:
-                app_list = app_list.filter(name__in=app_name_list)
+                visible_names = set(app_name_list)
+                visible_names.update(_WORKBENCH_APP_NAMES)
+                app_list = app_list.filter(name__in=visible_names)
     return_data = list(app_list.order_by("id").values())
     return {"result": True, "data": return_data}
 

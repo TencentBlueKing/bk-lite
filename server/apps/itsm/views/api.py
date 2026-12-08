@@ -291,7 +291,10 @@ def workflows(request):
         rows = (
             Workflow.objects.filter(domain=domain_of(request))
             .select_related("current_version")
-            .annotate(published_version_no=Max("versions__version_no", filter=Q(versions__is_published=True)))
+            .annotate(
+                published_version_no=Max("versions__version_no", filter=Q(versions__is_published=True)),
+                draft_version_no=Max("versions__version_no", filter=Q(versions__is_published=False)),
+            )
         )
         current = _page(request, rows)
         return WebUtils.response_success(
@@ -309,6 +312,7 @@ def workflows(request):
                         "current_version_id": item.current_version_id,
                         "current_version_no": item.current_version.version_no if item.current_version_id else None,
                         "published_version_no": item.published_version_no,
+                        "draft_version_no": item.draft_version_no,
                     }
                     for item in current
                 ],
@@ -368,11 +372,17 @@ def workflow_design(request, workflow_id):
     workflows = Workflow.objects.filter(domain=domain_of(request))
     workflow = (workflows if request.method == "GET" else workflows.select_for_update()).get(id=workflow_id)
     if request.method == "GET":
-        version = (
-            workflow.versions.filter(is_published=False).order_by("-version_no").first()
-            or workflow.current_version
-            or workflow.versions.order_by("-version_no").first()
-        )
+        requested_version = request.GET.get("version")
+        if requested_version is not None:
+            if not requested_version.isdecimal() or int(requested_version) < 1:
+                return WebUtils.response_error("版本号无效", status_code=400)
+            version = workflow.versions.get(version_no=int(requested_version), is_published=True)
+        else:
+            version = (
+                workflow.versions.filter(is_published=False).order_by("-version_no").first()
+                or workflow.current_version
+                or workflow.versions.order_by("-version_no").first()
+            )
         design = version.design if version and isinstance(version.design, dict) else {}
         if version and not version.is_published and "form_schema" not in design and not workflow.form_id and workflow.current_version:
             published_schema = workflow.current_version.design.get("form_schema")
@@ -383,8 +393,10 @@ def workflow_design(request, workflow_id):
                 **design,
                 "locked": bool(version and version.is_published),
                 "can_publish": has_permission(request, "workflow-Publish") and has_permission(request, "form-Publish"),
+                "can_copy": has_permission(request, "workflow-Add"),
                 "form_id": workflow.form_id,
                 "workflow_name": workflow.name,
+                "version_id": version.id if version else None,
                 "version_no": version.version_no if version else 0,
             }
         )
@@ -418,6 +430,26 @@ def workflow_design(request, workflow_id):
 
 
 @csrf_exempt
+@require_http_methods(["DELETE"])
+@api_errors
+@HasPermission("workflow-Edit,workflow-Draft")
+@transaction.atomic
+def discard_workflow_draft(request, workflow_id, version_id):
+    workflow = Workflow.objects.select_for_update().filter(domain=domain_of(request)).get(id=workflow_id)
+    version = workflow.versions.get(id=version_id)
+    latest_id = workflow.versions.order_by("-version_no").values_list("id", flat=True).first()
+    if version.is_published or version.id == workflow.current_version_id or version.id != latest_id:
+        return WebUtils.response_error("只能丢弃最新的未发布草稿", status_code=400)
+    if version.tickets.exists():
+        return WebUtils.response_error("已有工单使用该草稿，不能丢弃", status_code=400)
+    try:
+        version.delete()
+    except ProtectedError:
+        return WebUtils.response_error("草稿已被引用，不能丢弃", status_code=400)
+    return WebUtils.response_success({"current_version_no": workflow.current_version.version_no if workflow.current_version_id else None})
+
+
+@csrf_exempt
 @require_POST
 @api_errors
 @HasPermission("workflow-Edit,workflow-Draft")
@@ -428,7 +460,7 @@ def duplicate_workflow_version(request, workflow_id, version_no):
     from apps.itsm.services.ticket.service import workflow_schema
 
     version = WorkflowVersion.objects.select_related("workflow__form__current_version").get(
-        workflow_id=workflow_id, workflow__domain=domain_of(request), version_no=version_no, is_published=True
+        workflow_id=workflow_id, workflow__domain=domain_of(request), version_no=version_no
     )
     source = version.workflow
     schema = workflow_schema(version)

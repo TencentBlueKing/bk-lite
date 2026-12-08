@@ -1,8 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  DownOutlined,
-  SettingOutlined,
-} from '@ant-design/icons';
+import { SettingOutlined } from '@ant-design/icons';
 import { Button, Form, Radio, Select, Tooltip } from 'antd';
 import type { ResponseFieldDefinition } from '@/app/ops-analysis/types/dataSource';
 import {
@@ -19,6 +16,7 @@ import {
 } from '../utils/cardListSettingsModel';
 import { ConfigSectionTitle } from '../configTitles';
 import { ChartRoleLabel, RefreshFieldsButton } from './chartRoleLabel';
+import { OptionalGroup } from '@/app/ops-analysis/components/ops-analysis-config-sections/optional-config-group';
 
 interface CardListSettingsSectionProps {
   t: (
@@ -147,55 +145,6 @@ const LayoutPicker = ({
     </div>
   );
 };
-
-const OptionalGroup = ({
-  title,
-  summary,
-  open,
-  testId,
-  onToggle,
-  children,
-}: {
-  title: string;
-  summary: string;
-  open: boolean;
-  testId: string;
-  onToggle: () => void;
-  children: React.ReactNode;
-}) => (
-  <section>
-    <button
-      type="button"
-      aria-expanded={open}
-      data-testid={testId}
-      className="flex w-full cursor-pointer items-center gap-2 rounded-md py-3 text-left transition-colors duration-150 hover:bg-(--color-fill-1) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]"
-      onClick={onToggle}
-    >
-      <DownOutlined
-        aria-hidden
-        data-testid={`${testId}-chevron`}
-        className={`shrink-0 text-xs text-(--color-text-3) transition-transform duration-150 ${open ? '' : '-rotate-90'}`}
-      />
-      <span className="min-w-0 flex-1 truncate text-sm font-medium leading-5 text-(--color-text-1)">
-        {title}
-      </span>
-      <span
-        data-testid={`${testId}-summary`}
-        hidden={open}
-        className="max-w-[45%] shrink-0 truncate text-xs leading-5 text-(--color-text-3)"
-      >
-        {summary}
-      </span>
-    </button>
-    <div
-      data-testid={`${testId}-body`}
-      className={open ? 'pb-3 pl-5' : 'hidden'}
-      hidden={!open}
-    >
-      {children}
-    </div>
-  </section>
-);
 
 const FieldLabel = ({
   text,

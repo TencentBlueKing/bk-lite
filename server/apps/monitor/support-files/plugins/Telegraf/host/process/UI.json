@@ -29,8 +29,8 @@
         {
           "label": "Port",
           "value": "net_response",
-          "description": "启用端口存活探测：勾选后表格出现端口列，仅对填写了端口的进程做 TCP 探测",
-          "description_en": "Enable TCP port liveness checks. When selected, the Ports column appears; only rows with ports configured are probed.",
+          "description": "启用端口存活探测：勾选后表格出现端口列和探测地址列，仅对填写了端口的进程做 TCP 探测。",
+          "description_en": "Enable TCP port liveness checks. When selected, the Ports and Probe Address columns appear; only rows with ports configured are probed.",
           "label_en": "Port"
         }
       ],
@@ -143,6 +143,40 @@
         "placeholder_en": "80,443"
       },
       "label_en": "Ports"
+    },
+    {
+      "name": "probe_address",
+      "label": "探测地址",
+      "type": "input",
+      "required": false,
+      "default_value": "127.0.0.1",
+      "description": "本机 TCP 探活使用的监听地址。默认 127.0.0.1；进程只绑在非回环地址时，再改成该地址。留空按 127.0.0.1 下发。",
+      "description_en": "Listen address used for local TCP liveness probes. Defaults to 127.0.0.1; change it only when the process binds a non-loopback address. An empty value is also issued as 127.0.0.1.",
+      "guide_short": "本机 TCP 探活使用的监听地址。默认 127.0.0.1；进程只绑在非回环地址时，再改成该地址。留空按 127.0.0.1 下发。",
+      "guide_short_en": "Listen address used for local TCP liveness probes. Defaults to 127.0.0.1; change it only when the process binds a non-loopback address. An empty value is also issued as 127.0.0.1.",
+      "dependency": {
+        "field": "metric_type",
+        "includes": "net_response"
+      },
+      "widget_props": {
+        "placeholder": "127.0.0.1",
+        "placeholder_en": "127.0.0.1"
+      },
+      "rules": [
+        {
+          "type": "pattern",
+          "pattern": "^(?!\\s*(?:0\\.0\\.0\\.0|::|\\[::\\])\\s*$).+$",
+          "message": "请改为 127.0.0.1 或进程实际绑定的地址",
+          "message_en": "Change it to 127.0.0.1 or the address the process actually binds."
+        },
+        {
+          "type": "pattern",
+          "pattern": "^\\s*(?:(?:(?:25[0-5]|2[0-4]\\d|1\\d{2}|[1-9]\\d?|0)\\.){3}(?:25[0-5]|2[0-4]\\d|1\\d{2}|[1-9]\\d?|0)|\\[(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}|(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}|(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}|(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(?:(?::[0-9a-fA-F]{1,4}){1,6})|:(?:(?::[0-9a-fA-F]{1,4}){1,7}|:)|::(?:ffff(?::0{1,4})?:)?(?:(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9])\\.){3}(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9])|(?:[0-9a-fA-F]{1,4}:){1,4}:(?:(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9])\\.){3}(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9]))\\]|(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}|(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}|(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}|(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(?:(?::[0-9a-fA-F]{1,4}){1,6})|:(?:(?::[0-9a-fA-F]{1,4}){1,7}|:)|::(?:ffff(?::0{1,4})?:)?(?:(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9])\\.){3}(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9])|(?:[0-9a-fA-F]{1,4}:){1,4}:(?:(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9])\\.){3}(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9])))?\\s*$",
+          "message": "请填写有效的 IP 地址",
+          "message_en": "Enter a valid IP address."
+        }
+      ],
+      "label_en": "Probe Address"
     },
     {
       "name": "instance_name",

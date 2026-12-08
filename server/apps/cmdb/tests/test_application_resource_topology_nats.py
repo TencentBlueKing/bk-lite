@@ -42,8 +42,13 @@ def test_application_topology_nats_uses_instance_model_and_depth(monkeypatch):
     captured = {}
     _allow(monkeypatch, _system())
 
-    def fake_build(inst_id, model_id, depth=1, permission_map=None, user=None):
-        captured["args"] = {"inst_id": inst_id, "model_id": model_id, "depth": depth}
+    def fake_build(inst_id, model_id, depth=1, permission_map=None, user=None, language=None):
+        captured["args"] = {
+            "inst_id": inst_id,
+            "model_id": model_id,
+            "depth": depth,
+            "language": language,
+        }
         return {"center": {"id": CENTER_UUID}, "nodes": [], "links": [], "truncated": False}
 
     monkeypatch.setattr(
@@ -55,6 +60,7 @@ def test_application_topology_nats_uses_instance_model_and_depth(monkeypatch):
     assert captured["args"]["model_id"] == "system"
     assert captured["args"]["depth"] == 4
     assert captured["args"]["inst_id"] == 11
+    assert captured["args"]["language"] == "zh-Hans"
 
 
 def test_application_topology_nats_defaults_depth_and_denies_without_permission(monkeypatch):

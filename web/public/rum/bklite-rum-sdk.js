@@ -6448,15 +6448,13 @@
     const result = {
       collect: [],
       ordinary: [],
-      replay: [],
-      traces: []
+      replay: []
     };
     for (const item of items) {
+      if (item.type === TransportItemType.TRACE)
+        continue;
       if (isReplayReservedEvent(item)) {
         result.replay.push(item);
-      } else if (item.type === TransportItemType.TRACE) {
-        result.collect.push(item);
-        result.traces.push(item);
       } else {
         result.collect.push(item);
         result.ordinary.push(item);
@@ -6468,19 +6466,14 @@
     if (items.length === 0) {
       throw new TypeError("collect batch cannot be empty");
     }
-    const sanitized = items.map((item) => ({
+    const ordinary = items.filter((item) => item.type !== TransportItemType.TRACE).map((item) => ({
       ...item,
       meta: sanitizeMeta(item.meta)
     }));
-    const traces = sanitized.filter((item) => item.type === TransportItemType.TRACE);
-    const ordinary = sanitized.filter((item) => item.type !== TransportItemType.TRACE);
-    const body = getTransportBody(ordinary.length > 0 ? ordinary : traces.slice(0, 1));
-    if (traces.length > 0) {
-      body.traces = {
-        resourceSpans: traces.flatMap((item) => item.payload.resourceSpans ?? [])
-      };
+    if (ordinary.length === 0) {
+      throw new TypeError("collect batch cannot be empty");
     }
-    return { body };
+    return { body: getTransportBody(ordinary) };
   }
 
   // src/queue.ts
@@ -6916,11 +6909,10 @@
         this.debug("ordinary", "invalid-item");
         return;
       }
-      const { collect, replay, traces } = classifyItems(items);
+      const { collect, replay } = classifyItems(items);
       const operations = [];
       if (collect.length > 0) {
-        const channel = traces.length === collect.length ? "traces" : "ordinary";
-        operations.push(this.settle(channel, this.enqueueCollect(collect, this.ordinaryQueue, channel)));
+        operations.push(this.settle("ordinary", this.enqueueCollect(collect, this.ordinaryQueue)));
       }
       if (this.options.replay?.enabled === true) {
         operations.push(...this.prepareReplayOperations(replay).map((operation) => this.settle("replay", operation)));
@@ -7048,7 +7040,7 @@
       this.pendingReplayBoundary = undefined;
       return items;
     }
-    enqueueCollect(items, queue, channel) {
+    enqueueCollect(items, queue) {
       const chunks = [];
       let current = [];
       for (const item of items) {
@@ -7057,7 +7049,7 @@
         try {
           candidateBody = JSON.stringify(createCollectBatch(candidate).body);
         } catch {
-          this.debug(channel, "invalid-item");
+          this.debug("ordinary", "invalid-item");
           continue;
         }
         if (byteLength(candidateBody) <= MAX_COLLECT_BODY_BYTES) {
@@ -7071,11 +7063,11 @@
         try {
           singleBody = JSON.stringify(createCollectBatch([item]).body);
         } catch {
-          this.debug(channel, "invalid-item");
+          this.debug("ordinary", "invalid-item");
           continue;
         }
         if (byteLength(singleBody) > MAX_COLLECT_BODY_BYTES) {
-          this.debug(channel, "event-too-large");
+          this.debug("ordinary", "event-too-large");
           continue;
         }
         current = [item];
@@ -7453,7 +7445,12 @@
     const endpoint = config.endpoint.replace(/\/+$/, "");
     const replayEnabled = Boolean(config.replay);
     const samplingRate = replayEnabled ? config.replay && config.replay.samplingRate || 0.1 : 0;
+    const tracing = config.tracing && window.__coreRumTracing ? window.__coreRumTracing.createCoreRumTracing({
+      propagateTraceHeaderCorsUrls: config.tracing.propagateTraceHeaderCorsUrls
+    }) : undefined;
     const instrumentations = withoutFaroUserAction(getWebInstrumentations());
+    if (tracing)
+      instrumentations.push(tracing);
     if (replayEnabled && window.__coreRumReplay) {
       const replay = window.__coreRumReplay;
       instrumentations.push(new replay.ReplayInstrumentation({
@@ -7476,6 +7473,7 @@
         release: config.app.release
       },
       sessionTracking: { enabled: true, samplingRate: sessionTrackingRate(config) },
+      ...tracing ? { trackResources: false } : {},
       pageTracking: { generatePageId: () => crypto.randomUUID() },
       transports: [
         new CoreRumTransport({
@@ -7519,7 +7517,18 @@
 
   // scripts/cdn-entry.ts
   var root = globalThis;
+  root.__coreRumFaroWebSdk = {
+    get faro() {
+      return faro;
+    },
+    BaseInstrumentation,
+    getUrlFromResource,
+    isArray,
+    unknownString,
+    UserActionState,
+    VERSION
+  };
   root.initCoreRum = initCoreRum;
 })();
 
-//# debugId=455297EDF4A32E8564756E2164756E21
+//# debugId=8F3C4D5383ECDA7164756E2164756E21

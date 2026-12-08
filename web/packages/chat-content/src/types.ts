@@ -9,6 +9,13 @@ export interface ApprovalRequest {
   status: 'pending' | 'approved' | 'rejected';
 }
 
+export interface JobFollowupCheckFailure {
+  task_id: number;
+  attempt: number;
+  stage: 'drafting' | 'validation' | 'reviewing';
+  reason: string;
+}
+
 export interface UserChoiceOption {
   key: string;
   label: string;
@@ -22,6 +29,7 @@ export interface UserChoiceRequest {
   execution_id: string;
   node_id: string;
   choice_id: string;
+  purpose?: 'job_target' | 'job_confirmation';
   a2ui?: A2UIReportContract;
   title: string;
   description?: string;

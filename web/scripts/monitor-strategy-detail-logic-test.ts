@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 import {
   FORMULA_DEFAULT_RESULT_UNIT,
@@ -75,6 +77,21 @@ import {
 } from '../src/app/monitor/(pages)/event/strategy/detail/formulaExpressionUtils';
 import type { GroupedUnitList } from '../src/app/monitor/types';
 import { UnitListItem } from '../src/app/monitor/types';
+
+const newStrategySource = readFileSync(
+  fileURLToPath(new URL('../src/app/monitor/(pages)/event/strategy/detail/page.tsx', import.meta.url)),
+  'utf8'
+);
+assert.match(
+  newStrategySource,
+  /setUnit\(schedule\?\.type \|\| 'min'\)/,
+  '频率单位缺失时回退 min，避免空单位导致输入框不可用'
+);
+assert.match(
+  newStrategySource,
+  /period: 5,\s*schedule: 5,/,
+  '新建策略的汇聚周期和检测频率仍是 5 分钟'
+);
 
 const plugins = [
   { label: '主机（Telegraf）', value: 1 },
@@ -809,9 +826,6 @@ assert.deepEqual(
 const enumOptions = getThresholdUnitOptions({ unitList: crossSystemUnitList, metricUnit: 'bytes', isEnumMetric: true });
 assert.equal(enumOptions.length, 0);
 
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-
 const strategyDetailPath = fileURLToPath(
   new URL(
     '../src/app/monitor/(pages)/event/strategy/detail/page.tsx',
@@ -863,6 +877,11 @@ assert.match(
   strategyDetailSource,
   /setUnit\(schedule\?\.type \|\| 'min'\)/,
   '频率单位缺失时回退 min，避免空单位导致输入框不可用'
+);
+assert.match(
+  strategyDetailSource,
+  /period: 5,\s*schedule: 5,/,
+  '新建策略的汇聚周期和检测频率仍是 5 分钟'
 );
 assert.match(
   strategyDetailSource,

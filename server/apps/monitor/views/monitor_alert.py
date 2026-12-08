@@ -23,11 +23,9 @@ from apps.monitor.models import (
     PolicyGroupRule,
     PolicyInstanceBaseline,
 )
-from apps.monitor.serializers.monitor_alert import (
-    AssignHandlersSerializer,
-    MonitorAlertSerializer,
-    MonitorAlertUpdateSerializer,
-)
+from apps.monitor.serializers.monitor_alert import AssignHandlersSerializer, MonitorAlertSerializer, MonitorAlertUpdateSerializer
+from apps.monitor.serializers.monitor_policy import MonitorPolicySerializer
+from apps.monitor.services.alert_access import visible_monitor_alerts
 from apps.monitor.services.alert_handlers import (
     AlertHandlerConflict,
     AlertHandlerForbidden,
@@ -39,19 +37,14 @@ from apps.monitor.services.alert_handlers import (
     is_my_alert_query,
     reassign_alert,
 )
-from apps.monitor.serializers.monitor_policy import MonitorPolicySerializer
-from apps.monitor.services.alert_access import visible_monitor_alerts
 from apps.monitor.services.alert_lifecycle_events import record_lifecycle_events
 from apps.monitor.services.alert_lifecycle_notify import AlertLifecycleNotifier
 from apps.monitor.services.chart_unit import convert_snapshots_copy, resolve_chart_unit
-from apps.monitor.tasks.utils.policy_methods import resolve_result_unit
 from apps.monitor.services.policy_baseline import PolicyBaselineService
+from apps.monitor.tasks.utils.policy_methods import resolve_result_unit
 from apps.monitor.utils.dimension import parse_instance_id
 from apps.monitor.utils.pagination import parse_page_params
-from apps.monitor.utils.user_display import (
-    enrich_alerts_handlers_display,
-    enrich_alerts_notice_users_display,
-)
+from apps.monitor.utils.user_display import enrich_alerts_handlers_display, enrich_alerts_notice_users_display
 from config.drf.pagination import CustomPageNumberPagination
 
 
@@ -217,6 +210,11 @@ class MonitorAlertViewSet(
             return MonitorAlertUpdateSerializer
         return super().get_serializer_class()
 
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context["include_notice_channels"] = getattr(self, "action", None) == "retrieve"
+        return context
+
     def get_queryset(self):
         """所有入口均从告警组织快照派生可见集合。"""
         request = self.request
@@ -253,10 +251,7 @@ class MonitorAlertViewSet(
         _policy_ids = [alert["policy_id"] for alert in results if alert["policy_id"]]
         policies = list(MonitorPolicy.objects.filter(id__in=_policy_ids).prefetch_related("policyorganization_set"))
         policy_dict = {policy.id: policy for policy in policies}
-        group_by_policy = {
-            rule.policy_id: rule.group
-            for rule in PolicyGroupRule.objects.filter(policy_id__in=_policy_ids).select_related("group")
-        }
+        group_by_policy = {rule.policy_id: rule.group for rule in PolicyGroupRule.objects.filter(policy_id__in=_policy_ids).select_related("group")}
         policy_permission_map = self._build_policy_permission_map(request, policies)
         data_team_ids = self._get_data_scope(request).data_team_ids
 
@@ -284,9 +279,7 @@ class MonitorAlertViewSet(
             )
             if alert["policy"] is not None:
                 group = group_by_policy.get(policy_id)
-                alert["policy"]["policy_group"] = (
-                    {"id": group.id, "name": group.name} if group is not None else None
-                )
+                alert["policy"]["policy_group"] = {"id": group.id, "name": group.name} if group is not None else None
 
         enrich_alerts_notice_users_display(results)
         enrich_alerts_handlers_display(results)
@@ -389,10 +382,14 @@ class MonitorAlertViewSet(
         return None
 
     def retrieve(self, request, *args, **kwargs):
-        return self._handler_action_response(self.get_object())
+        # 详情自己 new 了序列化器，不走 get_serializer，渠道明细要在这里打开。
+        return self._handler_action_response(self.get_object(), include_notice_channels=True)
 
-    def _handler_action_response(self, alert):
-        data = MonitorAlertSerializer(alert).data
+    def _handler_action_response(self, alert, *, include_notice_channels=False):
+        data = MonitorAlertSerializer(
+            alert,
+            context={"include_notice_channels": include_notice_channels},
+        ).data
         enrich_alerts_notice_users_display([data])
         enrich_alerts_handlers_display([data])
         return Response(data)
@@ -605,10 +602,7 @@ class MonitorEventViewSet(AlertPermissionMixin, viewsets.ViewSet):
         accessible_policy_qs = self.get_accessible_policy_queryset(request)
         event_obj = (
             MonitorEvent.objects.filter(id=event_id)
-            .filter(
-                Q(alert_id__in=accessible_alerts.values("id"))
-                | Q(alert__isnull=True, policy_id__in=accessible_policy_qs.values("id"))
-            )
+            .filter(Q(alert_id__in=accessible_alerts.values("id")) | Q(alert__isnull=True, policy_id__in=accessible_policy_qs.values("id")))
             .filter(Q(alert__isnull=True) | Q(alert__policy_id=F("policy_id")))
             .first()
         )

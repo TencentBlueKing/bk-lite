@@ -52,6 +52,7 @@ const useScheduleList = (): ListItem[] => {
   const { t } = useTranslation();
   return useMemo(
     () => [
+      { label: t('monitor.events.seconds'), value: 'sec' },
       { label: t('monitor.events.minutes'), value: 'min' },
       { label: t('monitor.events.hours'), value: 'hour' },
       { label: t('monitor.events.days'), value: 'day' },

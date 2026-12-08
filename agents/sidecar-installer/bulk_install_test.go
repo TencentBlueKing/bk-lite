@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -159,7 +161,7 @@ func TestBulkResultRetriesAndKeepsExitCode(t *testing.T) {
 	defer server.Close()
 
 	exitCode := 7
-	postBulkResult(server.Client(), server.URL, "batch-token", "node-id", "failed", "download", exitCode)
+	postBulkResult(server.Client(), server.URL, "batch-token", "node-id", "failed", "download", "", "", exitCode)
 	if calls != 4 {
 		t.Fatalf("attempts = %d", calls)
 	}
@@ -179,12 +181,18 @@ func TestBulkSuccessReportOmitsStage(t *testing.T) {
 	}))
 	defer server.Close()
 
-	postBulkResult(server.Client(), server.URL, "batch-token", "node-id", "success", "", 0)
+	postBulkResult(server.Client(), server.URL, "batch-token", "node-id", "success", "", "clock_check", "disk", 0)
 	if _, sent := form["stage"]; sent {
 		t.Fatalf("success report included stage: %v", form)
 	}
 	if _, sent := form["exit_code"]; sent {
 		t.Fatalf("success report included exit code: %v", form)
+	}
+	if _, sent := form["step"]; sent {
+		t.Fatalf("success report included step: %v", form)
+	}
+	if _, sent := form["error_type"]; sent {
+		t.Fatalf("success report included error type: %v", form)
 	}
 	if form.Get("outcome") != "success" {
 		t.Fatalf("form = %v", form)
@@ -249,16 +257,63 @@ func TestRedactBulkEventRemovesSessionAndPackageAddress(t *testing.T) {
 
 func TestEmitBulkResultReportsOnce(t *testing.T) {
 	var calls int
-	setBulkResultReporter(func(outcome, stage string, exitCode int) {
+	setBulkResultReporter(func(outcome, stage, step, errorType string, exitCode int) {
 		calls++
-		if outcome != "failed" || stage != "download" || exitCode != 1 {
-			t.Fatalf("report = %s %s %d", outcome, stage, exitCode)
+		if outcome != "failed" || stage != "download" || step != "fetch_session" || errorType != "connection" || exitCode != 1 {
+			t.Fatalf("report = %s %s %s %s %d", outcome, stage, step, errorType, exitCode)
 		}
 	})
 	t.Cleanup(func() { setBulkResultReporter(nil) })
-	emitBulkFailure("fetch_session", 1)
-	emitBulkFailure("install", 9)
+	emitBulkFailure("fetch_session", 1, "connection")
+	emitBulkFailure("install", 9, "disk")
 	if calls != 1 {
 		t.Fatalf("reports = %d", calls)
+	}
+}
+
+func TestBulkFailureReportIncludesAllowlistedDetail(t *testing.T) {
+	var form url.Values
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if err := request.ParseForm(); err != nil {
+			t.Errorf("parse form: %v", err)
+		}
+		form = request.PostForm
+		writer.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	postBulkResult(server.Client(), server.URL, "batch-token", "node-id", "failed", "install", "clock_check", "clock_skew", 1)
+	if form.Get("step") != "clock_check" || form.Get("error_type") != "clock_skew" || form.Get("exit_code") != "1" || form.Get("stage") != "install" {
+		t.Fatalf("form = %v", form)
+	}
+}
+
+func TestEmitBulkFailureDropsUnknownDetail(t *testing.T) {
+	setBulkResultReporter(func(_, stage, step, errorType string, exitCode int) {
+		if stage != "install" || step != "" || errorType != "" || exitCode != 1 {
+			t.Fatalf("report = %s %s %s %d", stage, step, errorType, exitCode)
+		}
+	})
+	t.Cleanup(func() { setBulkResultReporter(nil) })
+	emitBulkFailure("客户端原文", 1, "自由文本")
+}
+
+func TestWriteBulkDiagWritesOnlyAllowlistedFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "diag")
+	t.Setenv("BKLITE_BULK_DIAG", path)
+	writeBulkDiag("extract_package", "disk")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != "step=extract_package\nerror_type=disk\n" {
+		t.Fatalf("diag = %q", body)
+	}
+
+	rejected := filepath.Join(t.TempDir(), "rejected")
+	t.Setenv("BKLITE_BULK_DIAG", rejected)
+	writeBulkDiag("自由文本", "injected")
+	if _, err := os.Stat(rejected); !os.IsNotExist(err) {
+		t.Fatalf("unknown detail was written: %v", err)
 	}
 }

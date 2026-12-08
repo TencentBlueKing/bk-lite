@@ -166,6 +166,23 @@ def test_skill_guard_blocks_read_file_and_strips_tools_after_fail_then_probe():
     assert called["n"] == 0
     assert "禁止 read_file" in blocked.content
 
+    allowed = SkillExecutionGuardMiddleware(enabled=True, readable_skill_ids={"disk"})
+    seen = {"n": 0}
+
+    def allow_handler(req):
+        seen["n"] += 1
+        return "READ"
+
+    result = allowed.wrap_tool_call(
+        SimpleNamespace(
+            tool_call={"name": "read_file", "args": {"file_path": "/skills/disk/references/rule.md"}, "id": "c3"},
+            state={"messages": []},
+        ),
+        allow_handler,
+    )
+    assert seen["n"] == 1
+    assert result == "READ"
+
     visible = []
 
     def model_handler(request):
@@ -537,6 +554,57 @@ def test_planned_execution_limit_middleware_messages_and_continue():
 
     assert middleware2.effective_run_limit == 2
     assert not hasattr(middleware2, "grant_continue")
+
+    from apps.opspilot.metis.llm.middleware.planned_execution_limits import records_planned_model_calls
+
+    assert records_planned_model_calls(["prepare_conversation_skill_package"]) is False
+    assert records_planned_model_calls(["prepare_conversation_skill_package", "grep"]) is True
+    assert records_planned_model_calls([]) is True
+    middleware2.record_model_calls = False
+    assert middleware2.before_model({"run_model_call_count": 10, "messages": []}, None) is None
+    assert middleware2.after_model({"run_model_call_count": 10, "messages": []}, None) is None
+    middleware2.record_model_calls = True
+    assert middleware2.after_model({"run_model_call_count": 0, "messages": []}, None)["run_model_call_count"] == 1
+    middleware.record_model_calls = False
+    token_still_stops = middleware.before_model({"run_model_call_count": 0, "messages": []}, None)
+    assert LIMIT_MARKER_TOKEN_BUDGET in token_still_stops["messages"][0].content
+
+
+def test_one_skill_invocation_counts_prepare_and_first_script_once():
+    """读技能、列目录、装依赖和第一次跑脚本是同一次技能调用。再跑脚本或改跑别的工具才再计一次。"""
+    from langchain_core.messages import AIMessage
+
+    from apps.opspilot.metis.llm.middleware.planned_execution_limits import PlannedExecutionLimitMiddleware
+
+    middleware = PlannedExecutionLimitMiddleware(run_limit=10, token_budget=0)
+    package = "7c223d18d4594d628da9b24ba29a8314"
+
+    def turn(state, name, args):
+        state = dict(state)
+        state["messages"] = [AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": name}])]
+        update = middleware.after_model(state, None) or {}
+        state.update(update)
+        return state
+
+    state = {"run_model_call_count": 0, "messages": []}
+    state = turn(state, "read_file", {"file_path": f"/skills/{package}/SKILL.md"})
+    state = turn(state, "execute", {"command": f"ls /skills/{package}"})
+    state = turn(state, "execute", {"command": f"python -m pip install -r /skills/{package}/requirements.txt"})
+    state = turn(state, "execute", {"command": f"python /skills/{package}/scripts/roll.py"})
+    assert state["run_model_call_count"] == 1
+
+    state = turn(state, "execute", {"command": f"python /skills/{package}/scripts/roll.py"})
+    assert state["run_model_call_count"] == 2
+
+    state = turn(state, "execute", {"command": "python /tmp/other.py"})
+    assert state["run_model_call_count"] == 3
+
+    probing = {"run_model_call_count": 0, "messages": []}
+    for _ in range(8):
+        probing = turn(probing, "execute", {"command": f"ls /skills/{package}"})
+    assert probing["run_model_call_count"] == 1
+    probing = turn(probing, "execute", {"command": f"ls /skills/{package}"})
+    assert probing["run_model_call_count"] == 2
 
 
 @pytest.mark.asyncio
@@ -1244,6 +1312,7 @@ def test_drop_type_choice_when_declared_strips_monitor_type_ask(caplog):
         steps=[
             ToolExecutionStep(objective="列类型并确认", tools=["monitor_list_objects", "request_user_choice"]),
             ToolExecutionStep(objective="列实例", tools=["monitor_list_object_instances"]),
+            ToolExecutionStep(objective="确认采样时间范围", tools=["request_user_choice"]),
         ],
     )
     k8s = ToolExecutionPlan(
@@ -1269,6 +1338,7 @@ def test_drop_type_choice_when_declared_strips_monitor_type_ask(caplog):
     assert [step.tools for step in mixed_stripped.steps] == [
         ["monitor_list_objects"],
         ["monitor_list_object_instances"],
+        ["request_user_choice"],
     ]
 
     undeclared = drop_type_choice_when_declared(plan, "fusion-collector-default 的 CPU")
@@ -1525,10 +1595,16 @@ def test_is_llm_upstream_error_detects_gateway_failures():
     assert is_llm_upstream_error(gateway)
     assert extract_llm_upstream_request_id(gateway) == "202609051131219225871028268d9d61rWfvQV9"
     text = llm_upstream_user_message(gateway)
-    assert "上游请求失败" in text
-    assert "202609051131219225871028268d9d61rWfvQV9" in text
+    assert text == ("upstream error: do request failed (request id: 202609051131219225871028268d9d61rWfvQV9)")
     assert "uvx" not in text
     assert is_llm_upstream_error(RateLimitError("rate limited"))
+    assert "上游请求失败" in llm_upstream_user_message(RateLimitError("rate limited"))
+    tpm = RateLimitError(
+        "Error code: 429 - {'error': {'code': 'ModelAccountTpmRateLimitExceeded', "
+        "'message': 'TPM (Tokens Per Minute) limit of the model deepseek-v4-flash is exceeded. "
+        "Please try again later', 'param': '', 'type': 'TooManyRequests'}}"
+    )
+    assert llm_upstream_user_message(tpm) == ("TPM (Tokens Per Minute) limit of the model deepseek-v4-flash is exceeded. Please try again later")
     assert not is_llm_upstream_error("connection refused")
     assert not is_llm_upstream_error("BadRequestError: request exceeds the available context size")
     assert not is_llm_upstream_error('{"error": "Pod not found", "code": 500}')
@@ -1666,9 +1742,9 @@ def test_missing_query_params_ask_user_instead_of_cli_fallback():
 
     missing = ToolMessage(content='{"error": "metric is required"}', name="monitor_query_metric_data", tool_call_id="c1")
     uvx_reply = AIMessage(content="建议采用替代方案：uvx fusion-monitor --target fusion-")
-    choice = ToolMessage(content="用户回答: CPU使用率", name="request_user_choice", tool_call_id="c2")
+    choice = ToolMessage(content="请求选项无效", name="request_user_choice", tool_call_id="c2", status="error")
     assert step_has_unasked_missing_params([missing, uvx_reply])
-    assert not step_has_unasked_missing_params([missing, choice])
+    assert step_has_unasked_missing_params([missing, choice])
     assert is_substitute_plan_message(uvx_reply)
     assert not is_substitute_plan_message(choice)
 
@@ -1712,16 +1788,21 @@ def test_compact_planned_execution_messages_truncates_tool_and_ai_text():
     from langchain_core.messages import AIMessage, ToolMessage
 
     from apps.opspilot.metis.llm.agent.tool_execution_planner import compact_planned_execution_messages
+    from apps.opspilot.metis.llm.common.tool_input import tool_input_request, user_input_artifact
+    from apps.opspilot.utils.pending_question import TERMINAL_CHOICE_METADATA, messages_include_terminal_choice
 
+    question = "请选择要查询的指标"
     messages = [
-        ToolMessage(content="t" * 5000, tool_call_id="c1", name="diagnose_kubernetes_pod_issues"),
-        AIMessage(content="a" * 3000),
+        ToolMessage(content="t" * 5000, tool_call_id="c1", name="lookup", artifact=user_input_artifact(question, ["CPU", "内存"])),
+        AIMessage(content="a" * 3000, response_metadata={TERMINAL_CHOICE_METADATA: "card-id"}),
         AIMessage(content="keep tool call", tool_calls=[{"id": "1", "name": "x", "args": {}}]),
     ]
     out = compact_planned_execution_messages(messages, max_tool_chars=120, max_ai_chars=80)
     assert len(out[0].content) <= 120
     assert out[0].content.endswith("...(truncated)")
+    assert tool_input_request(out[0]) == {"question": question, "options": ["CPU", "内存"]}
     assert len(out[1].content) <= 80
+    assert messages_include_terminal_choice([out[1]])
     assert out[2].content == "keep tool call"
 
 
@@ -2434,6 +2515,34 @@ async def test_planner_drops_use_skills_without_packages():
 
     plan = await ToolExecutionPlanner(FakeLLM()).plan("你好", tools, skill_packages=[])
     assert plan.steps == []
+
+
+@pytest.mark.asyncio
+async def test_empty_plan_names_skill_forces_runtime():
+    """用户点名要用技能做事，规划器交回空步骤时仍要进入技能运行时。"""
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import USE_SKILLS_TOOL_NAME
+
+    packages = [{"name": "slack-gif-creator", "description": "做 Slack 表情动图", "triggers": ["slack-gif-creator"]}]
+
+    class FakeLLM:
+        async def ainvoke(self, messages, config=None):
+            return AIMessage(content=json.dumps({"goal": "制作表情", "steps": []}, ensure_ascii=False))
+
+    message = "请用 Slack GIF 技能做一张 128×128 的表情动画。画一个圆从左边滚到右边，大约 1 秒，保存成 gif。"
+    plan = await ToolExecutionPlanner(FakeLLM()).plan(message, [], skill_packages=packages)
+    assert [step.tools for step in plan.steps] == [[USE_SKILLS_TOOL_NAME, "generate_attachment_file"]]
+
+    delivered = await ToolExecutionPlanner(FakeLLM()).plan(message, [_tool("generate_attachment_file")], skill_packages=packages)
+    assert [step.tools for step in delivered.steps] == [[USE_SKILLS_TOOL_NAME, "generate_attachment_file"]]
+
+    short = await ToolExecutionPlanner(FakeLLM()).plan("用 slack 生成一个转圈的 gif，1秒左右即可", [], skill_packages=packages)
+    assert [step.tools for step in short.steps] == [[USE_SKILLS_TOOL_NAME, "generate_attachment_file"]]
+
+    greeting = await ToolExecutionPlanner(FakeLLM()).plan("你好", [], skill_packages=packages)
+    assert greeting.steps == []
+
+    weather = await ToolExecutionPlanner(FakeLLM()).plan("今天天气怎么样", [], skill_packages=packages)
+    assert weather.steps == []
 
 
 def test_attachment_step_produced_file_requires_download_url():

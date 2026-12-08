@@ -34,7 +34,6 @@ export const NODE_GROUPS: Array<{ id: string; name: string; items: CatalogNode[]
     items: [
       { type: 'parallel', label: '并行网关', group: 'gateway' },
       { type: 'branch', label: '分支网关', group: 'gateway' },
-      { type: 'branch_condition', label: '分支条件网关', group: 'gateway' },
       { type: 'parallel_condition', label: '并行条件网关', group: 'gateway' },
       { type: 'converge', label: '汇聚网关', group: 'gateway' },
     ],
@@ -68,7 +67,7 @@ export const NODE_GROUPS: Array<{ id: string; name: string; items: CatalogNode[]
 
 export const NODE_PALETTE = NODE_GROUPS.flatMap((group) => group.items);
 
-export const nodeLabelId = (type: string) => `itsm.node.${type}`;
+export const nodeLabelId = (type: string) => `itsm.node.${['exclusive', 'branch_condition'].includes(type) ? 'branch' : type}`;
 export const nodeGroupId = (name: string) => `itsm.nodeGroup.${name}`;
 
 export const NODE_ACTIONS = [

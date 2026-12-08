@@ -89,6 +89,40 @@ def test_projection_queries_do_not_load_tasks_or_sla(sample):
     assert len(captured) <= 3
 
 
+def test_default_list_without_vip_avoids_vip_sort(sample):
+    from apps.itsm.models import Ticket
+
+    ticket, _ = sample
+    newer = TicketService().create(ticket.workflow_version, {"title": "较新工单", "amount": 1}, "owner")
+    req = request(payload={"fields": "sn,title"}, username="owner")
+    req.user.is_superuser = True
+    with CaptureQueriesContext(connection) as captured:
+        result = data(tickets(req))
+    assert [item["id"] for item in result["items"]] == [newer.id, ticket.id]
+    ticket_queries = [query["sql"] for query in captured if Ticket._meta.db_table in query["sql"]]
+    assert ticket_queries
+    assert all("itsm_vip_user" not in sql for sql in ticket_queries)
+
+
+def test_default_list_keeps_vip_priority(sample):
+    from apps.itsm.models.extend import VipUser
+
+    ticket, _ = sample
+    newer = TicketService().create(ticket.workflow_version, {"title": "普通用户工单", "amount": 1}, "other")
+    VipUser.objects.create(domain=ticket.domain, username=ticket.creator, is_enabled=True)
+    req = request(payload={"fields": "sn,title"}, username="owner")
+    req.user.is_superuser = True
+    with CaptureQueriesContext(connection) as captured:
+        result = data(tickets(req))
+    assert [item["id"] for item in result["items"]] == [ticket.id, newer.id]
+    ticket_queries = [query["sql"].replace('"', "").replace("`", "") for query in captured if "itsm_ticket" in query["sql"]]
+    assert any("ORDER BY itsm_ticket.id DESC" in sql for sql in ticket_queries)
+    assert all("EXISTS(SELECT" not in sql for sql in ticket_queries)
+    second_page = request(payload={"fields": "sn,title", "page_size": "1", "page": "2"}, username="owner")
+    second_page.user.is_superuser = True
+    assert data(tickets(second_page))["items"][0]["id"] == newer.id
+
+
 def test_batch_returns_all_items_and_selects_actor_task(sample):
     ticket, task = sample
     with patch("apps.itsm.views.ticket_operations._service", return_value=TicketService()):

@@ -19,6 +19,7 @@ from typing_extensions import Annotated, NotRequired
 
 from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
 from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_user_choice
+from apps.opspilot.services.conversation_skill_package import PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL
 from apps.opspilot.utils.pending_question import KIND_LIMIT_CONTINUE
 
 LimitKind = Literal["model_calls", "token_budget"]
@@ -29,6 +30,11 @@ _LIMIT_MARKERS = (LIMIT_MARKER_MODEL_CALLS, LIMIT_MARKER_TOKEN_BUDGET)
 
 _RUN_MODEL_CALL_LIMIT_ENV = "OPSPILOT_DEEPAGENT_RUN_MODEL_CALL_LIMIT"
 _DEFAULT_RUN_MODEL_CALL_LIMIT = 10
+_SKILL_BUNDLE_TOOLS = frozenset({"execute", "read_file", "write_file", "edit_file", "ls", "grep", "glob"})
+_SKILL_PATH_RE = re.compile(r"/skills/([^/\s'\"\\]+)")
+_SKILL_SCRIPT_RE = re.compile(r"/skills/[^/\s'\"\\]+/scripts/[^/\s'\"\\]+\.py")
+# 一次技能调用里读包、列目录、装依赖和第一次跑脚本共用这一额度。再空转就重新计数。
+_SKILL_BUNDLE_TURN_LIMIT = 8
 _MAX_TOKENS_BUDGET_ENV = "OPSPILOT_DEEPAGENT_MAX_TOKENS_BUDGET"
 _DEFAULT_MAX_TOKENS_BUDGET = 0
 _SOFT_WRAP_UP_HINT = "【预算提示】累计 token 已接近上限，请尽快基于已有证据收尾，" "避免继续大量工具调用；证据不足时只补最关键的一次查询。"
@@ -80,6 +86,12 @@ def resolve_planned_execution_token_budget(graph_request: Any) -> int:
     if req > 0:
         return req
     return get_planned_execution_max_tokens_budget()
+
+
+def records_planned_model_calls(tool_names) -> bool:
+    """只含生成技能包的步骤不计入模型次数。空步骤和其他工具仍计入。"""
+    names = [str(name) for name in (tool_names or []) if str(name or "").strip()]
+    return names != [PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL]
 
 
 def resolve_planned_execution_soft_budget_ratio(graph_request: Any) -> float:
@@ -206,6 +218,67 @@ def scrub_limit_markers_from_summary(text: str) -> str:
 
 class PlannedExecutionLimitState(AgentState):
     run_model_call_count: NotRequired[Annotated[int, UntrackedValue]]
+    skill_bundle_package: NotRequired[Annotated[str, UntrackedValue]]
+    skill_bundle_turns: NotRequired[Annotated[int, UntrackedValue]]
+    skill_bundle_script_seen: NotRequired[Annotated[bool, UntrackedValue]]
+
+
+def _tool_call_text(call: dict[str, Any]) -> str:
+    args = call.get("args") or {}
+    if not isinstance(args, dict):
+        return ""
+    return " ".join(str(args.get(key) or "") for key in ("command", "file_path", "path"))
+
+
+def _skill_bundle_package(tool_calls: list[dict[str, Any]]) -> str | None:
+    """这一回合的工具都落在同一个 /skills/<包> 里时，返回包名。"""
+    if not tool_calls:
+        return None
+    packages: set[str] = set()
+    for call in tool_calls:
+        if str(call.get("name") or "") not in _SKILL_BUNDLE_TOOLS:
+            return None
+        match = _SKILL_PATH_RE.search(_tool_call_text(call))
+        if not match:
+            return None
+        packages.add(match.group(1))
+    if len(packages) != 1:
+        return None
+    return next(iter(packages))
+
+
+def _runs_skill_script(tool_calls: list[dict[str, Any]]) -> bool:
+    return any(str(call.get("name") or "") == "execute" and _SKILL_SCRIPT_RE.search(_tool_call_text(call)) for call in tool_calls)
+
+
+def _latest_tool_calls(state: PlannedExecutionLimitState) -> list[dict[str, Any]]:
+    for message in reversed(state.get("messages") or []):
+        if isinstance(message, AIMessage):
+            return [call for call in (getattr(message, "tool_calls", None) or []) if isinstance(call, dict)]
+    return []
+
+
+def _next_model_call_count(state: PlannedExecutionLimitState) -> dict[str, Any]:
+    """同一技能调用里的准备动作和第一次跑脚本只计 1 次。"""
+    count = int(state.get("run_model_call_count", 0) or 0)
+    calls = _latest_tool_calls(state)
+    package = _skill_bundle_package(calls)
+    script = _runs_skill_script(calls)
+    current = str(state.get("skill_bundle_package") or "")
+    turns = int(state.get("skill_bundle_turns", 0) or 0)
+    seen = bool(state.get("skill_bundle_script_seen"))
+    same_skill = bool(package) and package == current
+    if same_skill and turns < _SKILL_BUNDLE_TURN_LIMIT and not (script and seen):
+        update: dict[str, Any] = {"skill_bundle_turns": turns + 1}
+        if script:
+            update["skill_bundle_script_seen"] = True
+        return update
+    return {
+        "run_model_call_count": count + 1,
+        "skill_bundle_package": package or "",
+        "skill_bundle_turns": 1 if package else 0,
+        "skill_bundle_script_seen": bool(package and script),
+    }
 
 
 class PlannedExecutionLimitMiddleware(AgentMiddleware):
@@ -228,6 +301,7 @@ class PlannedExecutionLimitMiddleware(AgentMiddleware):
         self._accumulator = accumulator
         self._soft_warned = False
         self.enforce_limits = True
+        self.record_model_calls = True
 
     @property
     def effective_run_limit(self) -> int:
@@ -272,7 +346,7 @@ class PlannedExecutionLimitMiddleware(AgentMiddleware):
                     )
                 ],
             }
-        if run_count >= self.effective_run_limit:
+        if self.record_model_calls and run_count >= self.effective_run_limit:
             return {
                 "jump_to": "end",
                 "messages": [
@@ -304,7 +378,9 @@ class PlannedExecutionLimitMiddleware(AgentMiddleware):
         return self.before_model(state, runtime)
 
     def after_model(self, state: PlannedExecutionLimitState, runtime: Any) -> dict[str, Any] | None:
-        return {"run_model_call_count": int(state.get("run_model_call_count", 0) or 0) + 1}
+        if not self.record_model_calls:
+            return None
+        return _next_model_call_count(state)
 
     async def aafter_model(self, state: PlannedExecutionLimitState, runtime: Any) -> dict[str, Any] | None:
         return self.after_model(state, runtime)

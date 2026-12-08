@@ -134,6 +134,8 @@ class APISecretAuthBackend(ModelBackend):
         except MultipleObjectsReturned:
             logger.error("Duplicate API token records detected")
             return None
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as e:
             if user_secret is not None:
                 logger.error("API token authentication failed for %s@%s: %s", user_secret.username, user_secret.domain, str(e))
@@ -241,6 +243,8 @@ class APISecretAuthBackend(ModelBackend):
             if get_user_permission_version(user.username, user.domain) != permission_version:
                 raise RuntimeError("Permission version changed while calculating API token permissions")
 
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as e:
             logger.error(f"Failed to populate user permissions for {user.username}@{user.domain}: {e}")
             # 设置空权限，让权限检查正常拒绝

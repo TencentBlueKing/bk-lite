@@ -1,14 +1,20 @@
 """脚本 child TOML 契约：inputs.bklite_script 之后的 processor 强制 instance_id。"""
 
-import tomllib
 from fnmatch import fnmatchcase
 
+import pytest
+import tomllib
+
+from apps.core.exceptions.base_app_exception import ValidationAppException
 from apps.monitor.services.custom_script_plugin import (
     DEFAULT_SCRIPT_CHILD_TEMPLATE,
+    DEFAULT_SCRIPT_UI_TEMPLATE,
     RESERVED_SCRIPT_TAG_KEYS,
+    SCRIPT_INTERVAL_MIN_ERROR,
+    SCRIPT_MIN_INTERVAL_SECONDS,
     CustomScriptPluginService,
+    assert_script_interval,
 )
-
 
 PLATFORM_INSTANCE_ID = "platform-instance-1"
 SCRIPT_BODY = "echo my_metric 1"
@@ -74,7 +80,7 @@ def test_script_child_template_locks_instance_id_after_bklite_script():
     assert 'reserved_instance_id = "{{ instance_id }}"' in processor
     assert "[inputs.bklite_script.tags]" in template
     tags_block = template[template.index("[inputs.bklite_script.tags]") : template.index("[[processors.starlark]]")]
-    assert "instance_id = \"{{ instance_id }}\"" in tags_block
+    assert 'instance_id = "{{ instance_id }}"' in tags_block
     assert "[[processors.starlark]]" not in tags_block
 
     rendered = CustomScriptPluginService.render_child_template(RENDER_FIXTURE)
@@ -258,3 +264,18 @@ def test_two_script_child_locks_do_not_rewrite_each_other():
         assert kept.name == "prometheus_verify_7131_ok"
         assert kept.tags == foreign
         assert "bklite_script_reserved_keys" not in kept.tags
+
+
+def test_script_interval_allows_ten_seconds_and_keeps_default_sixty():
+    assert SCRIPT_MIN_INTERVAL_SECONDS == 10
+    assert assert_script_interval(10) == 10
+    assert assert_script_interval("10s") == 10
+    with pytest.raises(ValidationAppException, match="10"):
+        assert_script_interval(9)
+    with pytest.raises(ValidationAppException, match="10"):
+        assert_script_interval(None)
+    fields = {item["name"]: item for item in DEFAULT_SCRIPT_UI_TEMPLATE["form_fields"]}
+    assert fields["interval"]["default_value"] == 60
+    assert fields["interval"]["widget_props"]["min"] == 10
+    assert "10" in fields["interval"]["description"]
+    assert "10" in SCRIPT_INTERVAL_MIN_ERROR

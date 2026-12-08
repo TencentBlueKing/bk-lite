@@ -403,10 +403,10 @@ tools:
   conversation_skill_package:
     name: Generate Skill Package
     description: |
-      Organize the conversation, extract the operating steps, and generate a skill package.
+      Turn the conversation or a public GitHub repository into an executable skill package.
     tools:
       prepare_conversation_skill_package:
-        description: Organize the conversation, extract the operating steps, and generate a skill package.
+        description: Turn the conversation or a public GitHub repository into an executable skill package.
   kubernetes:
     name: Kubernetes Tools
     description: |
@@ -946,36 +946,22 @@ tools:
   python:
     name: Python Executor
     description: |
-      Python Tool Module
-
-      This module contains all Python-related tool functions:
-      - executor: Python code execution tool
-
-      **Key Features:**
-      - Safely execute Python code
-      - Support data processing and computation
-      - Return execution results
-
-      **Tool List:**
-      - python_execute_direct: Directly execute Python code
+      Process workspace files, attachments, and tool results for this run in a Server subprocess.
+      Supports parsing, aggregation, and file generation. Read complete tool results using the relative path large_tool_results/<filename>.
+      Code runs with the Server OS identity and has no host isolation. Use authorized job tools for target host or container node operations.
     tools:
       python_execute_direct:
-        description: Execute Python in a local Server subprocess with libraries, network access, and workspace file access
+        description: Process workspace files and tool results with Python. Use authorized job tools for target host or container node operations.
   shell:
     name: Shell Executor
     description: |
-      Shell Tool Module
-
-      Execute commands in the local Server task workspace, sharing the task working directory with Python and skill execute.
-      Supports curl, pipes, redirects, and scripts. Commands run sequentially in one shell.
+      Process workspace files and tool results for this run in a Server subprocess, sharing the workspace with Python and skill execute.
+      Read complete tool results using the relative path large_tool_results/<filename>. Commands run sequentially in one shell.
       The batch has a 120-second timeout and a 64 KiB combined output limit; interactive input is unsupported.
-      Code runs with the Server OS identity and has no host isolation. Use SSH or K8s tools for target hosts.
-
-      **Tool List:**
-      - shell_execute: Execute shell command list, execute in order and return results
+      Commands run with the Server OS identity and have no host isolation. Use authorized job tools for target host or container node operations.
     tools:
       shell_execute:
-        description: Execute shell commands sequentially in the local Server task workspace, sharing the task working directory; return combined output with the exit code on failure
+        description: Process workspace files and tool results with Shell. Use authorized job tools for target host or container node operations.
   browser_use:
     name: Browser Automation
     description: |

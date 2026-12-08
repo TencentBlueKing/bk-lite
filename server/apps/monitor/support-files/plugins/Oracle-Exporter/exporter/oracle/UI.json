@@ -152,10 +152,10 @@
       "type": "switch",
       "required": false,
       "default_value": false,
-      "description": "仅在数据库使用 ASM 时开启。开启前需为监控账号授予 ASM 视图权限；未使用 ASM 时保持关闭，避免无效查询和额外开销。",
-      "description_en": "Turn this on only when the database uses ASM. Grant the monitoring account the ASM views before enabling it. Keep it off when ASM is not in use, to avoid useless queries and extra overhead.",
-      "guide_short": "默认关闭。单实例未部署 ASM 时保持关闭。开启前先授予对应视图权限，避免无效查询和额外开销。",
-      "guide_short_en": "Off by default. Keep it off on a single instance that does not use ASM. Grant the matching views before turning it on, to avoid useless queries and extra overhead.",
+      "description": "仅在数据库使用 ASM 时开启。",
+      "description_en": "Turn this on only when the database uses ASM.",
+      "guide_short": "默认关闭。未使用 ASM，或单实例未部署 ASM 时保持关闭。开启前需为监控账号授予 ASM 视图权限，避免无效查询和额外开销。",
+      "guide_short_en": "Off by default. Keep it off when ASM is not in use, including a single instance without ASM. Grant the monitoring account the ASM views before turning it on, to avoid useless queries and extra overhead.",
       "transform_on_create": {
         "mapping": {
           "true": "--isASM",
@@ -190,10 +190,10 @@
       "type": "switch",
       "required": false,
       "default_value": false,
-      "description": "仅在数据库为 RAC 集群时开启。开启前需为监控账号授予 RAC 视图权限；单实例未部署 RAC 时保持关闭，避免无效查询和额外开销。",
-      "description_en": "Turn this on only for a RAC cluster. Grant the monitoring account the RAC views before enabling it. Keep it off on a single instance without RAC, to avoid useless queries and extra overhead.",
-      "guide_short": "默认关闭。单实例未部署 RAC 时保持关闭。开启前先授予对应视图权限，避免无效查询和额外开销。",
-      "guide_short_en": "Off by default. Keep it off on a single instance that is not RAC. Grant the matching views before turning it on, to avoid useless queries and extra overhead.",
+      "description": "仅在数据库为 RAC 集群时开启。",
+      "description_en": "Turn this on only for a RAC cluster.",
+      "guide_short": "默认关闭。单实例未部署 RAC 时保持关闭。开启前需为监控账号授予 RAC 视图权限，避免无效查询和额外开销。",
+      "guide_short_en": "Off by default. Keep it off on a single instance without RAC. Grant the monitoring account the RAC views before turning it on, to avoid useless queries and extra overhead.",
       "transform_on_create": {
         "mapping": {
           "true": "--isRAC",
@@ -228,10 +228,10 @@
       "type": "switch",
       "required": false,
       "default_value": false,
-      "description": "仅在数据库已开启归档日志时启用。开启前需为监控账号授予归档视图权限；未开启归档时保持关闭，避免无效查询和额外开销。单实例若已是归档模式，可单独打开本开关。",
-      "description_en": "Turn this on only when archive logging is enabled. Grant the monitoring account the archive views before enabling it. Keep it off when archive logging is not enabled, to avoid useless queries and extra overhead. A single instance already in ARCHIVELOG mode can turn this switch on by itself.",
-      "guide_short": "默认关闭。未开启归档时保持关闭。单实例只要已启用归档日志，就可以单独打开；开启前先授予对应视图权限，避免无效查询和额外开销。",
-      "guide_short_en": "Off by default. Keep it off when archive logging is not enabled. A single instance that already uses archive logging can turn this switch on by itself. Grant the matching views first, to avoid useless queries and extra overhead.",
+      "description": "仅在数据库已开启归档日志时启用。",
+      "description_en": "Turn this on only when archive logging is enabled.",
+      "guide_short": "默认关闭。未开启归档时保持关闭。单实例若已是归档模式，可单独打开本开关。开启前需为监控账号授予归档视图权限，避免无效查询和额外开销。",
+      "guide_short_en": "Off by default. Keep it off when archive logging is not enabled. A single instance already in ARCHIVELOG mode can turn this switch on by itself. Grant the monitoring account the archive views before turning it on, to avoid useless queries and extra overhead.",
       "transform_on_create": {
         "mapping": {
           "true": "--isArchiveLog",
@@ -266,10 +266,10 @@
       "type": "switch",
       "required": false,
       "default_value": false,
-      "description": "仅在数据库配置了 Data Guard 时开启。开启前需为监控账号授予 Data Guard 视图权限；未部署 Data Guard 时保持关闭，避免无效查询和额外开销。",
-      "description_en": "Turn this on only when Data Guard is configured. Grant the monitoring account the Data Guard views before enabling it. Keep it off when Data Guard is not deployed, to avoid useless queries and extra overhead.",
-      "guide_short": "默认关闭。单实例未部署 Data Guard 时保持关闭。开启前先授予对应视图权限，避免无效查询和额外开销。",
-      "guide_short_en": "Off by default. Keep it off on a single instance that does not use Data Guard. Grant the matching views before turning it on, to avoid useless queries and extra overhead.",
+      "description": "仅在数据库配置了 Data Guard 时开启。",
+      "description_en": "Turn this on only when Data Guard is configured.",
+      "guide_short": "默认关闭。单实例未部署 Data Guard 时保持关闭。开启前需为监控账号授予 Data Guard 视图权限，避免无效查询和额外开销。",
+      "guide_short_en": "Off by default. Keep it off when Data Guard is not deployed, including a single instance. Grant the monitoring account the Data Guard views before turning it on, to avoid useless queries and extra overhead.",
       "transform_on_create": {
         "mapping": {
           "true": "--isDataGuard",
@@ -299,15 +299,124 @@
       "label_en": "Collect Data Guard"
     },
     {
+      "name": "ENV_QUERY_TIMEOUT_ARG",
+      "label": "查询超时",
+      "type": "inputNumber",
+      "required": false,
+      "default_value": 5,
+      "description": "单次查询最长等待时间。",
+      "description_en": "Maximum wait for a single query.",
+      "guide_short": "默认 5 秒，与采集程序内置默认一致。调大可等更慢的查询，调小会让超时的查询更快失败。",
+      "guide_short_en": "The default is 5 seconds, the same as the collector's built-in default. Increase it to wait for slower queries, or decrease it so a timed-out query fails sooner.",
+      "widget_props": {
+        "min": 1,
+        "precision": 0,
+        "placeholder": "5",
+        "addonAfter": "s",
+        "placeholder_en": "5"
+      },
+      "transform_on_create": {
+        "flag": "--query.timeout"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.env_config.QUERY_TIMEOUT_ARG__{{config_id}}",
+        "to_form": {
+          "regex": "^--query\\.timeout\\s+(\\S+)$"
+        },
+        "to_api": {
+          "flag": "--query.timeout"
+        }
+      },
+      "label_en": "Query Timeout"
+    },
+    {
+      "name": "ENV_MAX_OPEN_CONNS_ARG",
+      "label": "最大打开连接",
+      "type": "inputNumber",
+      "required": false,
+      "default_value": 10,
+      "description": "采集进程同时打开的数据库连接上限。",
+      "description_en": "Maximum number of database connections the collector may open at once.",
+      "guide_short": "默认 10，与采集程序内置默认一致。只在连接数不够或需要限制连接时调整。",
+      "guide_short_en": "The default is 10, the same as the collector's built-in default. Change it only when more connections are required or the connection count must be limited.",
+      "widget_props": {
+        "min": 1,
+        "precision": 0,
+        "placeholder": "10",
+        "placeholder_en": "10"
+      },
+      "transform_on_create": {
+        "flag": "--database.maxOpenConns"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.env_config.MAX_OPEN_CONNS_ARG__{{config_id}}",
+        "to_form": {
+          "regex": "^--database\\.maxOpenConns\\s+(\\S+)$"
+        },
+        "to_api": {
+          "flag": "--database.maxOpenConns"
+        }
+      },
+      "label_en": "Max Open Connections"
+    },
+    {
+      "name": "ENV_MAX_IDLE_CONNS_ARG",
+      "label": "最大空闲连接",
+      "type": "inputNumber",
+      "required": false,
+      "default_value": 10,
+      "description": "允许保留的空闲数据库连接数。填 0 表示不保留空闲连接。不传时采集程序使用内置默认 10。",
+      "description_en": "Idle database connections that may be kept. Enter 0 to keep none. When this value is not passed, the collector uses its built-in default of 10.",
+      "guide_short": "填 0 表示不保留空闲连接。不传时采集程序使用内置默认 10。",
+      "guide_short_en": "Enter 0 to keep no idle connections. When this value is not passed, the collector uses its built-in default of 10.",
+      "widget_props": {
+        "min": 0,
+        "precision": 0,
+        "placeholder": "10",
+        "placeholder_en": "10"
+      },
+      "transform_on_create": {
+        "flag": "--database.maxIdleConns"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.env_config.MAX_IDLE_CONNS_ARG__{{config_id}}",
+        "to_form": {
+          "regex": "^--database\\.maxIdleConns\\s+(\\S+)$"
+        },
+        "to_api": {
+          "flag": "--database.maxIdleConns"
+        }
+      },
+      "label_en": "Max Idle Connections"
+    },
+    {
+      "name": "ENV_CUSTOM_METRICS_ARG",
+      "type": "hidden",
+      "required": false,
+      "default_value": "",
+      "transform_on_create": {
+        "flag": "--custom.metrics"
+      },
+      "transform_on_edit": {
+        "origin_path": "child.env_config.CUSTOM_METRICS_ARG__{{config_id}}",
+        "to_form": {
+          "regex": "^--custom\\.metrics\\s+(\\S+)$"
+        },
+        "to_api": {
+          "flag": "--custom.metrics"
+        }
+      }
+    },
+    {
       "name": "ENV_RESTART_INTERVAL",
       "label": "重启间隔",
       "type": "input",
       "required": false,
-      "default_value": "24h",
-      "description": "采集进程按该间隔自动重启，释放长期连接占用的游标。必须带单位，如 24h、12h、30m，单位为 h、m 或 s，不能只填数字。留空表示关闭自动重启。",
-      "description_en": "The collector restarts on this interval to release cursors held by long-lived connections. Include a unit, such as 24h, 12h, or 30m. Use h, m, or s. Do not enter a number alone. Leave the field empty to disable automatic restart.",
-      "guide_short": "可选，默认 24h。填写带单位的时长，如 24h、12h、30m；单位只能是 h、m 或 s，不能只填数字。留空表示关闭自动重启。",
-      "guide_short_en": "Optional. The default is 24h. Enter a duration with a unit, such as 24h, 12h, or 30m. Allowed units are h, m, and s. A number alone is not valid. Leave the field empty to disable automatic restart.",
+      "omit_when_empty": true,
+      "description": "留空则不自动重启。",
+      "description_en": "Leave empty to skip automatic restart.",
+      "guide_short": "采集进程按该间隔自动重启，用于释放长期连接占用的游标。填写带单位的时长，如 24h、12h、30m；单位只能是 h、m 或 s，不能只填数字。留空表示关闭自动重启。",
+      "guide_short_en": "The collector restarts on this interval to release cursors held by long-lived connections. Enter a duration with a unit, such as 24h, 12h, or 30m. Allowed units are h, m, and s. A number alone is not valid. Leave the field empty to disable automatic restart.",
       "widget_props": {
         "placeholder": "如 24h、12h、30m，留空表示关闭",
         "placeholder_en": "24h, 12h, or 30m; leave empty to disable"

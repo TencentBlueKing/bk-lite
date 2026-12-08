@@ -1,6 +1,6 @@
 {
   "plugin": "Oracle-Exporter",
-  "plugin_desc": "It is used to collect metrics on Oracle's uptime, operation counts, transaction commits/rollbacks, and various wait times in real-time via the exporter method, assisting users in health checks and performance tuning.",
+  "plugin_desc": "Collects Oracle uptime, SQL activity, transaction commits and rollbacks, wait time, disk group capacity, disk reads and writes, archive space, and data protection delay for health checks and performance tuning.",
   "status_query": "any({instance_type='oracle', collect_type='exporter'}) by (instance_id)",
   "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"ENV_HOST"}}],
   "instance_summary_columns": [{"fact":"asset.ip","title":"monitor.views.assetIp","order":10}],
@@ -232,6 +232,39 @@
     "query": "oracledb_wait_time_user_io_gauge{__$labels__}"
   },
   {
+    "metric_group": "Wait",
+    "name": "oracledb_wait_time_administrative_gauge",
+    "display_name": "Administrative Wait Time",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "ms",
+    "dimensions": [],
+    "description": "Time spent waiting on administrative work.",
+    "query": "oracledb_wait_time_administrative_gauge{__$labels__}"
+  },
+  {
+    "metric_group": "Wait",
+    "name": "oracledb_wait_time_cluster_gauge",
+    "display_name": "Cluster Wait Time",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "ms",
+    "dimensions": [],
+    "description": "Time spent waiting on coordination between cluster nodes.",
+    "query": "oracledb_wait_time_cluster_gauge{__$labels__}"
+  },
+  {
+    "metric_group": "Wait",
+    "name": "oracledb_wait_time_scheduler_gauge",
+    "display_name": "Scheduler Wait Time",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "ms",
+    "dimensions": [],
+    "description": "Time spent waiting on scheduled jobs.",
+    "query": "oracledb_wait_time_scheduler_gauge{__$labels__}"
+  },
+  {
     "metric_group": "Resource",
     "name": "oracledb_resource_utilization_rate",
     "display_name": "OracleDb Resource Utilization Rate",
@@ -436,6 +469,476 @@
     "query": "oracledb_rac_node_gauge{__$labels__}"
   },
   {
+    "metric_group": "ASM",
+    "name": "oracledb_asm_diskgroup_total_gauge",
+    "display_name": "Disk Group Capacity",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "bytes",
+    "dimensions": [
+        {
+            "name": "diskgroup_name",
+            "description": "Disk Group Name"
+        }
+    ],
+    "description": "Total capacity of the disk group.",
+    "query": "oracledb_asm_diskgroup_total_gauge{__$labels__}"
+  },
+  {
+    "metric_group": "ASM",
+    "name": "oracledb_asm_diskgroup_free_gauge",
+    "display_name": "Disk Group Free Space",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "bytes",
+    "dimensions": [
+        {
+            "name": "diskgroup_name",
+            "description": "Disk Group Name"
+        }
+    ],
+    "description": "Free space remaining in the disk group.",
+    "query": "oracledb_asm_diskgroup_free_gauge{__$labels__}"
+  },
+  {
+    "metric_group": "ASM",
+    "name": "oracledb_asm_diskgroup_usage_gauge",
+    "display_name": "Disk Group Usage",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "percent",
+    "dimensions": [
+        {
+            "name": "diskgroup_name",
+            "description": "Disk Group Name"
+        }
+    ],
+    "description": "Share of disk group capacity currently in use.",
+    "query": "oracledb_asm_diskgroup_usage_gauge{__$labels__}"
+  },
+  {
+    "metric_group": "ASM",
+    "name": "oracledb_asm_disk_stat_reads_counter",
+    "display_name": "Disk Read Requests",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "counts",
+    "dimensions": [
+        {
+            "name": "inst_id",
+            "description": "Instance ID"
+        },
+        {
+            "name": "node_name",
+            "description": "Node Name"
+        },
+        {
+            "name": "instance_name",
+            "description": "Instance Name"
+        },
+        {
+            "name": "diskgroup_name",
+            "description": "Disk Group Name"
+        },
+        {
+            "name": "disk_number",
+            "description": "Disk Number"
+        },
+        {
+            "name": "failgroup",
+            "description": "Failure Group"
+        },
+        {
+            "name": "path",
+            "description": "Disk Path"
+        }
+    ],
+    "description": "Cumulative number of read requests for the disk.",
+    "query": "oracledb_asm_disk_stat_reads_counter{__$labels__}"
+  },
+  {
+    "metric_group": "ASM",
+    "name": "oracledb_asm_disk_stat_writes_counter",
+    "display_name": "Disk Write Requests",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "counts",
+    "dimensions": [
+        {
+            "name": "inst_id",
+            "description": "Instance ID"
+        },
+        {
+            "name": "node_name",
+            "description": "Node Name"
+        },
+        {
+            "name": "instance_name",
+            "description": "Instance Name"
+        },
+        {
+            "name": "diskgroup_name",
+            "description": "Disk Group Name"
+        },
+        {
+            "name": "disk_number",
+            "description": "Disk Number"
+        },
+        {
+            "name": "failgroup",
+            "description": "Failure Group"
+        },
+        {
+            "name": "path",
+            "description": "Disk Path"
+        }
+    ],
+    "description": "Cumulative number of write requests for the disk.",
+    "query": "oracledb_asm_disk_stat_writes_counter{__$labels__}"
+  },
+  {
+    "metric_group": "ASM",
+    "name": "oracledb_asm_disk_stat_read_time_counter",
+    "display_name": "Disk Read Time",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "",
+    "dimensions": [
+        {
+            "name": "inst_id",
+            "description": "Instance ID"
+        },
+        {
+            "name": "node_name",
+            "description": "Node Name"
+        },
+        {
+            "name": "instance_name",
+            "description": "Instance Name"
+        },
+        {
+            "name": "diskgroup_name",
+            "description": "Disk Group Name"
+        },
+        {
+            "name": "disk_number",
+            "description": "Disk Number"
+        },
+        {
+            "name": "failgroup",
+            "description": "Failure Group"
+        },
+        {
+            "name": "path",
+            "description": "Disk Path"
+        }
+    ],
+    "description": "Cumulative time spent on disk read requests. A value of 100000 equals 1 second.",
+    "query": "oracledb_asm_disk_stat_read_time_counter{__$labels__}"
+  },
+  {
+    "metric_group": "ASM",
+    "name": "oracledb_asm_disk_stat_write_time_counter",
+    "display_name": "Disk Write Time",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "",
+    "dimensions": [
+        {
+            "name": "inst_id",
+            "description": "Instance ID"
+        },
+        {
+            "name": "node_name",
+            "description": "Node Name"
+        },
+        {
+            "name": "instance_name",
+            "description": "Instance Name"
+        },
+        {
+            "name": "diskgroup_name",
+            "description": "Disk Group Name"
+        },
+        {
+            "name": "disk_number",
+            "description": "Disk Number"
+        },
+        {
+            "name": "failgroup",
+            "description": "Failure Group"
+        },
+        {
+            "name": "path",
+            "description": "Disk Path"
+        }
+    ],
+    "description": "Cumulative time spent on disk write requests. A value of 100000 equals 1 second.",
+    "query": "oracledb_asm_disk_stat_write_time_counter{__$labels__}"
+  },
+  {
+    "metric_group": "ASM",
+    "name": "oracledb_asm_disk_stat_bytes_read_counter",
+    "display_name": "Disk Bytes Read",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "bytes",
+    "dimensions": [
+        {
+            "name": "inst_id",
+            "description": "Instance ID"
+        },
+        {
+            "name": "node_name",
+            "description": "Node Name"
+        },
+        {
+            "name": "instance_name",
+            "description": "Instance Name"
+        },
+        {
+            "name": "diskgroup_name",
+            "description": "Disk Group Name"
+        },
+        {
+            "name": "disk_number",
+            "description": "Disk Number"
+        },
+        {
+            "name": "failgroup",
+            "description": "Failure Group"
+        },
+        {
+            "name": "path",
+            "description": "Disk Path"
+        }
+    ],
+    "description": "Cumulative amount of data read from the disk.",
+    "query": "oracledb_asm_disk_stat_bytes_read_counter{__$labels__}"
+  },
+  {
+    "metric_group": "ASM",
+    "name": "oracledb_asm_disk_stat_bytes_written_counter",
+    "display_name": "Disk Bytes Written",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "bytes",
+    "dimensions": [
+        {
+            "name": "inst_id",
+            "description": "Instance ID"
+        },
+        {
+            "name": "node_name",
+            "description": "Node Name"
+        },
+        {
+            "name": "instance_name",
+            "description": "Instance Name"
+        },
+        {
+            "name": "diskgroup_name",
+            "description": "Disk Group Name"
+        },
+        {
+            "name": "disk_number",
+            "description": "Disk Number"
+        },
+        {
+            "name": "failgroup",
+            "description": "Failure Group"
+        },
+        {
+            "name": "path",
+            "description": "Disk Path"
+        }
+    ],
+    "description": "Cumulative amount of data written to the disk.",
+    "query": "oracledb_asm_disk_stat_bytes_written_counter{__$labels__}"
+  },
+  {
+    "metric_group": "ASM",
+    "name": "oracledb_asm_disk_stat_io_gauge",
+    "display_name": "Disk I/O Requests",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "counts",
+    "dimensions": [
+        {
+            "name": "inst_id",
+            "description": "Instance ID"
+        },
+        {
+            "name": "node_name",
+            "description": "Node Name"
+        },
+        {
+            "name": "instance_name",
+            "description": "Instance Name"
+        },
+        {
+            "name": "diskgroup_name",
+            "description": "Disk Group Name"
+        },
+        {
+            "name": "disk_number",
+            "description": "Disk Number"
+        },
+        {
+            "name": "failgroup",
+            "description": "Failure Group"
+        },
+        {
+            "name": "path",
+            "description": "Disk Path"
+        }
+    ],
+    "description": "Cumulative number of read and write requests for the disk.",
+    "query": "oracledb_asm_disk_stat_io_gauge{__$labels__}"
+  },
+  {
+    "metric_group": "ASM",
+    "name": "oracledb_asm_space_consumers_size_mb_gauge",
+    "display_name": "Space Used by File Type",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "MB",
+    "dimensions": [
+        {
+            "name": "inst_id",
+            "description": "Instance ID"
+        },
+        {
+            "name": "diskgroup_name",
+            "description": "Disk Group Name"
+        },
+        {
+            "name": "node_name",
+            "description": "Node Name"
+        },
+        {
+            "name": "instance_name",
+            "description": "Instance Name"
+        },
+        {
+            "name": "sid",
+            "description": "Database Name"
+        },
+        {
+            "name": "file_type",
+            "description": "File Type"
+        }
+    ],
+    "description": "Space used by each file type, in megabytes.",
+    "query": "oracledb_asm_space_consumers_size_mb_gauge{__$labels__}"
+  },
+  {
+    "metric_group": "ASM",
+    "name": "oracledb_asm_space_consumers_files_gauge",
+    "display_name": "Files by File Type",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "counts",
+    "dimensions": [
+        {
+            "name": "inst_id",
+            "description": "Instance ID"
+        },
+        {
+            "name": "diskgroup_name",
+            "description": "Disk Group Name"
+        },
+        {
+            "name": "node_name",
+            "description": "Node Name"
+        },
+        {
+            "name": "instance_name",
+            "description": "Instance Name"
+        },
+        {
+            "name": "sid",
+            "description": "Database Name"
+        },
+        {
+            "name": "file_type",
+            "description": "File Type"
+        }
+    ],
+    "description": "Number of files of each file type.",
+    "query": "oracledb_asm_space_consumers_files_gauge{__$labels__}"
+  },
+  {
+    "metric_group": "DataGuard",
+    "name": "oracledb_dataguard_apply_lag_delay_gauge",
+    "display_name": "Apply Lag",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "s",
+    "dimensions": [],
+    "description": "How far data protection apply is behind.",
+    "query": "oracledb_dataguard_apply_lag_delay_gauge{__$labels__}"
+  },
+  {
+    "metric_group": "DataGuard",
+    "name": "oracledb_dataguard_transport_lag_delay_gauge",
+    "display_name": "Transport Lag",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "s",
+    "dimensions": [],
+    "description": "How far data protection transport is behind.",
+    "query": "oracledb_dataguard_transport_lag_delay_gauge{__$labels__}"
+  },
+  {
+    "metric_group": "Archive",
+    "name": "oracledb_archived_log_total_gauge",
+    "display_name": "Archive Capacity",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "bytes",
+    "dimensions": [
+        {
+            "name": "diskgroup_name",
+            "description": "Disk Group Name"
+        }
+    ],
+    "description": "Total capacity of the disk group that holds archive logs.",
+    "query": "oracledb_archived_log_total_gauge{__$labels__}"
+  },
+  {
+    "metric_group": "Archive",
+    "name": "oracledb_archived_log_used_gauge",
+    "display_name": "Archive Used Space",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "bytes",
+    "dimensions": [
+        {
+            "name": "diskgroup_name",
+            "description": "Disk Group Name"
+        }
+    ],
+    "description": "Used space in the disk group that holds archive logs.",
+    "query": "oracledb_archived_log_used_gauge{__$labels__}"
+  },
+  {
+    "metric_group": "Archive",
+    "name": "oracledb_archived_log_usage_ratio_gauge",
+    "display_name": "Archive Usage",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "percent",
+    "dimensions": [
+        {
+            "name": "diskgroup_name",
+            "description": "Disk Group Name"
+        }
+    ],
+    "description": "Share of archive disk group capacity currently in use.",
+    "query": "oracledb_archived_log_usage_ratio_gauge{__$labels__}"
+  },
+  {
     "metric_group": "Process",
     "name": "process_cpu_seconds_total_counter",
     "display_name": "OracleDb Monitoring Probe Process CPU Time",
@@ -522,6 +1025,22 @@
     "dimensions": [],
     "description": "The total number of times of collecting indicators since the OracleDB monitoring probe was started, and if the process is restarted, it will be recalculated.",
     "query": "oracledb_exporter_scrapes_total_counter{__$labels__}"
+  },
+  {
+    "metric_group": "SelfMonitor",
+    "name": "oracledb_exporter_scrape_errors_total_counter",
+    "display_name": "Scrape Failure Count",
+    "instance_id_keys": ["instance_id"],
+    "data_type": "Number",
+    "unit": "counts",
+    "dimensions": [
+        {
+            "name": "collector",
+            "description": "Collection Item"
+        }
+    ],
+    "description": "Number of failed collections since the monitoring probe started. The count starts over when the process restarts.",
+    "query": "oracledb_exporter_scrape_errors_total_counter{__$labels__}"
   }
 ]
 }

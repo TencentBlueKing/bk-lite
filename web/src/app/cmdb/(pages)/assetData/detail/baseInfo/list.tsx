@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import informationList from './list.module.scss';
-import { Form, Button, Collapse, Descriptions, message, Modal, Popover, Select, Tooltip } from 'antd';
+import { Form, Button, Collapse, Descriptions, message, Modal, Popover, Select } from 'antd';
 import {
   deepClone,
   getFieldItem,
@@ -25,7 +25,6 @@ import {
   CaretRightOutlined,
   DownOutlined,
   UpOutlined,
-  QuestionCircleOutlined,
   LockOutlined,
   SyncOutlined,
   LinkOutlined,
@@ -35,6 +34,7 @@ import {
 import { useInstanceApi } from '@/app/cmdb/api';
 import { isCloudRegionAttr, toCloudSelectValue } from '@/app/cmdb/utils/cloudRegion';
 import useAssetDataStore from '@/app/cmdb/store/useAssetDataStore';
+import AttrFieldHint from '@/app/cmdb/components/attrFieldHint';
 import { useUserInfoContext } from '@/context/userInfo';
 import { useClientData } from '@/context/client';
 import TagCapsuleGroup from '@/components/tag-capsule-group';
@@ -47,6 +47,7 @@ import {
 import MonitorBindModal from './MonitorBindModal';
 import InstUuidCopy from '../../instUuidCopy';
 import { HandledRequestError } from '@/utils/request';
+import { DESCRIPTION_COLUMN, layoutDescriptionItems } from './descriptionLayout';
 
 const InfoList: React.FC<AssetDataFieldProps> = ({
   propertyList,
@@ -274,7 +275,12 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
         item.label = (
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
-              {item.attr_name}
+              <AttrFieldHint
+                name={item.attr_name}
+                attrType={item.attr_type}
+                userPrompt={item.user_prompt}
+                t={t}
+              />
               {Array.isArray(instDetail.manual_fields) && instDetail.manual_fields.includes(item.attr_id) ? (
                 <Popover
                   trigger="hover"
@@ -318,11 +324,6 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
               {item.is_required ? (
                 <span className={informationList.required}></span>
               ) : null}
-              {item.user_prompt ? (
-                <Tooltip title={item.user_prompt}>
-                  <QuestionCircleOutlined className="ml-1 text-[var(--color-text-4)] cursor-help" />
-                </Tooltip>
-              ) : null}
             </div>
             {item.attr_type === 'table' && !item.isEdit && (
               <Button
@@ -351,9 +352,9 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
           >
             <div
               key={item.key}
-              className={`flex items-center ${informationList.formItem}`}
+              className={`flex w-full ${item.attr_type === 'table' ? 'items-start' : 'items-center'} ${informationList.formItem}`}
             >
-              <div className="flex items-center flex-1 min-w-0">
+              <div className={`flex min-w-0 flex-1 ${item.attr_type === 'table' ? 'items-start' : 'items-center'}`}>
                 {item.isEdit ? (
                   <Form.Item
                     name={item.key}
@@ -402,7 +403,7 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
                 )}
               </div>
               <div
-                className={`flex flex-shrink-0 ${informationList.operateBtn} ${item.isEdit && item.attr_type === 'table' ? 'items-start self-start' : 'items-center'}`}
+                className={`flex flex-shrink-0 ${informationList.operateBtn} ${item.attr_type === 'table' ? 'items-start self-start' : 'items-center'}`}
               >
                 {item.isEdit ? (
                   <>
@@ -456,9 +457,6 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
             </div>
           </Form>
         );
-        if (item.attr_type === 'table') {
-          item.span = 2;
-        }
       });
     })
 
@@ -765,8 +763,8 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
             children: (
               <Descriptions
                 bordered
-                items={group.attrs || []}
-                column={2}
+                items={layoutDescriptionItems(group.attrs || [], DESCRIPTION_COLUMN)}
+                column={DESCRIPTION_COLUMN}
               />
             ),
           }))}

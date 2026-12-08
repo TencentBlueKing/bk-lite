@@ -196,6 +196,9 @@ async def test_same_task_id_and_request_only_schedule_one_collection_run(monkeyp
 
     assert first.status == SubmissionStatus.ACCEPTED
     assert duplicate.status == SubmissionStatus.DUPLICATE_ACTIVE
+    assert first.round_key
+    assert duplicate.round_key == first.round_key
+    assert first.round_key != first.task_id
     assert duplicate.task_id == first.task_id
     assert duplicate.fence == first.fence
     assert len(scheduled_tasks) == 1

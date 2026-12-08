@@ -43,9 +43,12 @@ import {
 import Icon from '@/components/icon';
 import OpsPilotStudioWorkbenchSkeleton from '@/app/opspilot/components/opspilot-studio-workbench-skeleton';
 import {
+  applySkillPackageCatalogChange,
   getSkillPackageKey as getPackageKey,
   loadSkillSettingsAuxiliary,
   mergeSkillPackageCatalog,
+  SKILL_PACKAGE_CATALOG_CHANGED,
+  type SkillPackageCatalogChange,
 } from '@/app/opspilot/utils/skillSettingsBootstrap';
 import AssetTagFilterBar from '@/app/opspilot/components/tool/assetTagFilterBar';
 import { collectTagChips, filterTaggedAssets } from '@/app/opspilot/utils/assetTagFilter';
@@ -108,6 +111,48 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
   useEffect(() => {
     setImportNotes(takeAgentImportNotes());
   }, []);
+
+  const availableSkillAssetsRef = useRef(availableSkillAssets);
+  const selectedSkillAssetKeysRef = useRef(selectedSkillAssetKeys);
+  const fetchSkillPackagesRef = useRef(fetchSkillPackages);
+  availableSkillAssetsRef.current = availableSkillAssets;
+  selectedSkillAssetKeysRef.current = selectedSkillAssetKeys;
+  fetchSkillPackagesRef.current = fetchSkillPackages;
+
+  useEffect(() => {
+    const onCatalogChanged = (event: Event) => {
+      const detail = (event as CustomEvent<SkillPackageCatalogChange>).detail;
+      if (!detail || String(detail.skill_id ?? '') !== String(id)) return;
+      const snapshot = detail.package ? withResolvedVariables(detail.package) : undefined;
+      const apply = (listed: SkillPackage[]) => {
+        const previousKeys = selectedSkillAssetKeysRef.current;
+        const next = applySkillPackageCatalogChange(
+          availableSkillAssetsRef.current,
+          previousKeys,
+          { ...detail, package: snapshot },
+          listed,
+        );
+        availableSkillAssetsRef.current = next.available;
+        selectedSkillAssetKeysRef.current = next.selectedKeys;
+        setAvailableSkillAssets(next.available);
+        setSelectedSkillAssetKeys(next.selectedKeys);
+        if (detail.attached) {
+          const added = next.selectedKeys.filter((key) => !previousKeys.includes(key));
+          if (added.length > 0) {
+            setDraftSkillAssetKeys((prev) => Array.from(new Set([...prev, ...added])));
+          }
+        }
+      };
+      apply([]);
+      void fetchSkillPackagesRef.current({ is_enabled: 1 })
+        .then((response) => {
+          apply((response?.items || []).map(withResolvedVariables));
+        })
+        .catch(() => undefined);
+    };
+    window.addEventListener(SKILL_PACKAGE_CATALOG_CHANGED, onCatalogChanged);
+    return () => window.removeEventListener(SKILL_PACKAGE_CATALOG_CHANGED, onCatalogChanged);
+  }, [id]);
 
   const currentModelName = useMemo(() => {
     if (!selectedModelId) return '';
