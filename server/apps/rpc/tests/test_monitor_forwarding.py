@@ -100,6 +100,31 @@ def test_monitor_clear_cmdb_id(monitor):
     )
 
 
+def test_monitor_query_active_alerts_from_alert_center(monitor):
+    monitor.ingest_client = monitor.client
+    # 告警中心预览按位置参数调用，须与 Log 门面一致。
+    monitor.query_active_alerts_from_alert_center([1, 2])
+    method, args, kwargs = _last(monitor.client)
+    assert method == "monitor_query_active_alerts_from_alert_center"
+    assert args == ()
+    params = kwargs["params"]
+    assert params == {"alert_ids": [1, 2]}
+
+
+def test_monitor_close_alerts_from_alert_center(monitor):
+    monitor.ingest_client = monitor.client
+    monitor.close_alerts_from_alert_center(
+        [9],
+        operator="op1",
+        reason="source_closed",
+    )
+    method, args, kwargs = _last(monitor.client)
+    assert method == "monitor_close_alerts_from_alert_center"
+    assert args == ()
+    params = kwargs["params"]
+    assert params == {"alert_ids": [9], "operator": "op1", "reason": "source_closed"}
+
+
 def test_monitor_local_client_appclient_path(monkeypatch):
     monkeypatch.setenv("IS_LOCAL_RPC", "0")
     m = Monitor(is_local_client=True)

@@ -3,9 +3,11 @@
 from django.db import transaction
 from rest_framework import serializers
 
+from apps.core.utils.serializers import TeamNameSerializerMixin
 from apps.job_mgmt.constants import TargetSource
 from apps.job_mgmt.models import ScheduledTask
 from apps.job_mgmt.serializers.validators import validate_scheduled_task_payload
+from apps.job_mgmt.services.manual_target_secret import unconfigured_manual_message_for
 from apps.job_mgmt.services.scheduled_task_authz import ScheduledTaskTeamBoundaryError, resolve_single_task_team
 from apps.job_mgmt.services.scheduled_task_service import ScheduledTaskService
 from apps.job_mgmt.utils.i18n import choice_message, serializer_message
@@ -22,12 +24,13 @@ def _schedule_failure_message(serializer, key: str, default: str, exc: BaseExcep
     return serializer_message(serializer, key, default, detail=detail)
 
 
-class ScheduledTaskListSerializer(serializers.ModelSerializer):
+class ScheduledTaskListSerializer(TeamNameSerializerMixin, serializers.ModelSerializer):
     """定时任务列表序列化器"""
 
     job_type_display = serializers.SerializerMethodField()
     schedule_type_display = serializers.CharField(source="get_schedule_type_display", read_only=True)
     target_count = serializers.SerializerMethodField()
+    team_name = serializers.SerializerMethodField()
     last_execution_status = serializers.SerializerMethodField()
     last_execution_at = serializers.SerializerMethodField()
 
@@ -50,6 +53,8 @@ class ScheduledTaskListSerializer(serializers.ModelSerializer):
             "last_execution_status",
             "run_count",
             "target_count",
+            "team",
+            "team_name",
             "created_by",
             "created_at",
         ]
@@ -69,12 +74,13 @@ class ScheduledTaskListSerializer(serializers.ModelSerializer):
         return getattr(obj, "last_execution_at", None)
 
 
-class ScheduledTaskDetailSerializer(serializers.ModelSerializer):
+class ScheduledTaskDetailSerializer(TeamNameSerializerMixin, serializers.ModelSerializer):
     """定时任务详情序列化器"""
 
     job_type_display = serializers.SerializerMethodField()
     schedule_type_display = serializers.CharField(source="get_schedule_type_display", read_only=True)
     script_type_display = serializers.CharField(source="get_script_type_display", read_only=True)
+    team_name = serializers.SerializerMethodField()
     script_name = serializers.CharField(source="script.name", read_only=True, default=None)
     playbook_name = serializers.CharField(source="playbook.name", read_only=True, default=None)
 
@@ -109,6 +115,7 @@ class ScheduledTaskDetailSerializer(serializers.ModelSerializer):
             "last_run_at",
             "run_count",
             "team",
+            "team_name",
             "created_by",
             "created_at",
             "updated_by",
@@ -166,6 +173,9 @@ class ScheduledTaskCreateSerializer(serializers.ModelSerializer):
             resolve_single_task_team(attrs, instance=None)
         except ScheduledTaskTeamBoundaryError as exc:
             raise serializers.ValidationError({exc.field: exc.message}) from exc
+        blocked = unconfigured_manual_message_for(attrs.get("target_source"), attrs.get("target_list"))
+        if blocked:
+            raise serializers.ValidationError({"target_list": blocked})
         return attrs
 
     def create(self, validated_data):
@@ -255,6 +265,11 @@ class ScheduledTaskUpdateSerializer(serializers.ModelSerializer):
             resolve_single_task_team(attrs, instance=self.instance)
         except ScheduledTaskTeamBoundaryError as exc:
             raise serializers.ValidationError({exc.field: exc.message}) from exc
+        source = attrs.get("target_source", self.instance.target_source)
+        target_list = attrs.get("target_list", self.instance.target_list)
+        blocked = unconfigured_manual_message_for(source, target_list)
+        if blocked:
+            raise serializers.ValidationError({"target_list": blocked})
         return attrs
 
     def update(self, instance, validated_data):

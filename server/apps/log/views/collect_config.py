@@ -27,10 +27,11 @@ from apps.log.models import CollectConfig, CollectInstance, CollectInstanceOrgan
 from apps.log.models.policy import Policy
 from apps.log.serializers.collect_config import CollectTypeSerializer
 from apps.log.services.access_scope import LogAccessScopeService
+from apps.log.services.collect_instance_status import build_collect_instance_status, build_collect_instance_status_page
 from apps.log.services.collect_type import CollectTypeService
 from apps.log.services.collector_node_exit import LogCollectorNodeExit
 from apps.log.services.log_extractor.publication import mark_dirty
-from apps.log.services.search import SearchService
+from apps.log.services.search import SearchService, respond_log_scan
 from apps.rpc.node_mgmt import NodeMgmt
 
 
@@ -203,8 +204,10 @@ class CollectTypeViewSet(ModelViewSet):
         if not final_query:
             return WebUtils.response_success([])
 
-        data = SearchService.all_field_names(final_query, start_time, end_time, [], resolved_groups=[])
-        return WebUtils.response_success(data)
+        return respond_log_scan(
+            request,
+            lambda: SearchService.all_field_names(final_query, start_time, end_time, [], resolved_groups=[]),
+        )
 
     @action(methods=["get"], detail=False, url_path="display_category_enum")
     def display_category_enum(self, request, *args, **kwargs):
@@ -337,9 +340,16 @@ class CollectTypeViewSet(ModelViewSet):
         except ValueError as exc:
             return WebUtils.response_error(error_message=str(exc), status_code=403)
 
-        data = SearchService.all_field_names(query, start_time, end_time, scope.log_groups, resolved_groups=scope.resolved_group_objects)
-
-        return WebUtils.response_success(data)
+        return respond_log_scan(
+            request,
+            lambda: SearchService.all_field_names(
+                query,
+                start_time,
+                end_time,
+                scope.log_groups,
+                resolved_groups=scope.resolved_group_objects,
+            ),
+        )
 
 
 class CollectInstanceViewSet(ViewSet):
@@ -363,6 +373,7 @@ class CollectInstanceViewSet(ViewSet):
     OPERATE_PERMISSION = "Operate"
     PAGE_SIZE_MAX = 500
     PAGE_SIZE_ALL = -1
+    PAGE_STATUS_LIMIT = 100
 
     @staticmethod
     def _normalize_ids(values):
@@ -764,6 +775,26 @@ class CollectInstanceViewSet(ViewSet):
                 return error_response
         CollectTypeService.set_instances_organizations(instance_ids, organizations)
         return WebUtils.response_success()
+
+    @action(methods=["post"], detail=False, url_path="collect_status")
+    def collect_status(self, request):
+        instance_id = request.data.get("instance_id")
+        instances, error_response = self._authorize_instances(request, [instance_id], required_permission="View")
+        if error_response:
+            return error_response
+        return WebUtils.response_success(build_collect_instance_status(instances[0]))
+
+    @action(methods=["post"], detail=False, url_path="collect_status_page")
+    def collect_status_page(self, request):
+        normalized_ids = self._normalize_ids(request.data.get("instance_ids", []))
+        if len(normalized_ids) > self.PAGE_STATUS_LIMIT:
+            return WebUtils.response_error(error_message="instance_ids exceeds page limit")
+        instances, error_response = self._authorize_instances(request, normalized_ids, required_permission="View")
+        if error_response:
+            return error_response
+        instance_map = {str(instance.id): instance for instance in instances}
+        ordered = [instance_map[instance_id] for instance_id in normalized_ids]
+        return WebUtils.response_success(build_collect_instance_status_page(ordered))
 
 
 class CollectConfigViewSet(ViewSet):

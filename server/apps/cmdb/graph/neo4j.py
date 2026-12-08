@@ -367,6 +367,7 @@ class Neo4jClient:
         case_sensitive: bool = True,
         include_count: bool = True,
         fields: list[str] | None = None,
+        order_clause: str | None = None,
     ):
         """
         查询实体
@@ -429,7 +430,10 @@ class Neo4jClient:
         sql_str = f"MATCH (n{label_str}) {params_str} RETURN {projection}"
 
         # order by
-        sql_str += f" ORDER BY n.{order} {order_type}" if order else f" ORDER BY ID(n) {order_type}"
+        if order_clause:
+            sql_str += order_clause
+        else:
+            sql_str += f" ORDER BY n.{order} {order_type}" if order else f" ORDER BY ID(n) {order_type}"
 
         count_str = f"MATCH (n{label_str}) {params_str} RETURN COUNT(n) AS count"
         count = None
@@ -457,6 +461,7 @@ class Neo4jClient:
         order_type="ASC",
         fields=None,
         include_count=True,
+        order_clause=None,
     ):
         from apps.cmdb.graph.advanced_filter import ADVANCED_FILTER_TIMEOUT_SECONDS, AdvancedFilterTimeout, data_and_count_statements
         from apps.cmdb.graph.export_query import entity_projection
@@ -464,7 +469,7 @@ class Neo4jClient:
         validated_order = CQLValidator.validate_field(order) if order else None
         validated_order_type = CQLValidator.validate_order_type(order_type)
         projection = "n" if fields is None else entity_projection(fields)
-        data_sql, count_sql = data_and_count_statements(match, projection, validated_order, validated_order_type, page)
+        data_sql, count_sql = data_and_count_statements(match, projection, validated_order, validated_order_type, page, order_clause=order_clause)
         try:
             count = None
             if page and include_count:
@@ -1104,19 +1109,6 @@ class Neo4jClient:
 
         return {i[group_by_attr]: i["count"] for i in data}
 
-    @staticmethod
-    def _build_exclude_fields_list(exclude_fields: list) -> str:
-        if not exclude_fields:
-            return "[]"
-        validated_fields = []
-        for field in exclude_fields:
-            try:
-                validated_fields.append(f"'{CQLValidator.validate_field(field)}'")
-            except Exception as exc:
-                logger.warning("event=cmdb_neo4j_exclude_field_skipped error_type=%s", type(exc).__name__)
-                continue
-        return "[" + ", ".join(validated_fields) + "]"
-
     def _full_text_where(
         self,
         *,
@@ -1139,19 +1131,18 @@ class Neo4jClient:
         if created:
             query_params["created_by"] = created
             conditions.append("n._creator = $created_by")
-        exclude_list_str = self._build_exclude_fields_list(ExcludeFieldsCache.get_exclude_fields())
+        exclude_clause, exclude_params = ExcludeFieldsCache.fulltext_exclude_clause(
+            ExcludeFieldsCache.get_exclude_fields(),
+            parameterized=True,
+        )
+        query_params.update(exclude_params)
         query_params["search_term"] = search
         if case_sensitive:
-            search_condition = (
-                f"ANY(key IN keys(n) WHERE "
-                f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
-                f"n[key] IS NOT NULL AND "
-                f"toString(n[key]) = $search_term)"
-            )
+            search_condition = f"ANY(key IN keys(n) WHERE " f"{exclude_clause} AND " f"n[key] IS NOT NULL AND " f"toString(n[key]) = $search_term)"
         else:
             search_condition = (
                 f"ANY(key IN keys(n) WHERE "
-                f"none(excluded IN {exclude_list_str} WHERE excluded = key) AND "
+                f"{exclude_clause} AND "
                 f"n[key] IS NOT NULL AND "
                 f"toLower(toString(n[key])) CONTAINS toLower($search_term))"
             )

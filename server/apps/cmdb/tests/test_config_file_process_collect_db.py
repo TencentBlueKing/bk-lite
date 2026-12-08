@@ -799,7 +799,7 @@ def test_concurrent_business_key_commits_only_one_row():
 def test_dedupe_migration_keeps_earliest_record():
     executor = MigrationExecutor(connection)
     old_target = [("cmdb", "0031_subscriptiondelivery")]
-    latest_target = [("cmdb", "0042_collectmodels_system_code_unique")]
+    restore_targets = list(executor.loader.graph.leaf_nodes())
     executor.migrate(old_target)
     try:
         old_apps = executor.loader.project_state(old_target).apps
@@ -822,7 +822,7 @@ def test_dedupe_migration_keeps_earliest_record():
         assert historical_version.objects.filter(id=second.id).exists()
     finally:
         executor = MigrationExecutor(connection)
-        executor.migrate(latest_target)
+        executor.migrate(restore_targets)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -830,7 +830,7 @@ def test_content_lifecycle_migration_classifies_existing_versions():
     executor = MigrationExecutor(connection)
     old_target = [("cmdb", "0032_dedupe_config_file_versions")]
     new_target = [("cmdb", "0033_config_file_content_lifecycle")]
-    latest_target = [("cmdb", "0042_collectmodels_system_code_unique")]
+    restore_targets = list(executor.loader.graph.leaf_nodes())
     executor.migrate(old_target)
     try:
         old_apps = executor.loader.project_state(old_target).apps
@@ -860,4 +860,4 @@ def test_content_lifecycle_migration_classifies_existing_versions():
         assert missing_version.content_error == "历史配置版本缺少正文对象"
     finally:
         executor = MigrationExecutor(connection)
-        executor.migrate(latest_target)
+        executor.migrate(restore_targets)

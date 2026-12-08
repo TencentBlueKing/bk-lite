@@ -10,7 +10,11 @@ const expectedFiles = [
   'dist/replay-privacy.d.ts',
   'dist/replay.d.ts',
   'dist/retry.d.ts',
+  'dist/tracing.d.ts',
+  'dist/tracing.js',
+  'dist/tracing.js.map',
   'dist/transport.d.ts',
+  'dist/user-action.d.ts',
   'package.json',
   'sbom.cdx.json',
 ];

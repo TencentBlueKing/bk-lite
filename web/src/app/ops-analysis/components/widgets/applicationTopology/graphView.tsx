@@ -158,18 +158,6 @@ const resolveApplicationTopologyNodePalette = (
   mode === 'screen-dark' ? SCREEN_DARK_NODE_PALETTE : ADAPTIVE_NODE_PALETTE
 );
 
-const CATEGORY_LABEL_KEY: Record<string, string> = {
-  application: 'dashboard.applicationTopologyGroupApplication',
-  host: 'dashboard.applicationTopologyGroupHost',
-  database: 'dashboard.applicationTopologyGroupDatabase',
-  middleware: 'dashboard.applicationTopologyGroupMiddleware',
-  cache: 'dashboard.applicationTopologyGroupCache',
-  message_queue: 'dashboard.applicationTopologyGroupMessageQueue',
-  hardware: 'dashboard.applicationTopologyGroupHardware',
-  rack_room: 'dashboard.applicationTopologyGroupRackRoom',
-  other: 'dashboard.applicationTopologyGroupOther',
-};
-
 /** 图例和节点角标。正常、告警、未接入都用实心圆，不用整块染色。 */
 const STATUS_MARK: Record<ApplicationTopologyTone, string> = {
   normal: '#22C55E',
@@ -787,7 +775,7 @@ const ApplicationTopologyGraphView = ({
                     className="block truncate text-sm"
                     style={{ color: nodePalette.meta }}
                   >
-                    {node.modelId} · {t(CATEGORY_LABEL_KEY[node.category] || CATEGORY_LABEL_KEY.other)}
+                    {node.modelId} · {node.modelName || node.modelId}
                   </span>
                 </span>
                 <StatusMark tone={node.tone} badge={node.badge} />

@@ -45,6 +45,25 @@ class MonitorPluginService:
         return [data.get("name")] if data.get("name") else []
 
     @staticmethod
+    def reject_conflicting_pack_plugin(data: dict) -> None:
+        plugin_name = str(data.get("plugin") or "").strip()
+        existing = MonitorPlugin.objects.filter(name=plugin_name).first() if plugin_name else None
+        if existing is None:
+            return
+        incoming_objects = {str(name).strip() for name in MonitorPluginService._extract_monitor_object_names(data) if str(name or "").strip()}
+        existing_objects = {name.strip() for name in existing.monitor_object.values_list("name", flat=True) if name and name.strip()}
+        incoming_type = str(data.get("collect_type") or "").strip()
+        existing_type = str(existing.collect_type or "").strip()
+        if incoming_objects == existing_objects and incoming_type == existing_type:
+            return
+        message = f"采集包插件名「{existing.name}」与已有插件撞名，已拒绝覆盖。"
+        if incoming_objects != existing_objects:
+            message += f"库中原关联对象：{'、'.join(sorted(existing_objects)) or '（无）'}；采集包声明对象：{'、'.join(sorted(incoming_objects)) or '（无）'}。"
+        if incoming_type != existing_type:
+            message += f"库中原采集类型：{existing_type or '（空）'}；采集包声明采集类型：{incoming_type or '（空）'}。"
+        raise BaseAppException(message)
+
+    @staticmethod
     def _sync_plugin_monitor_objects(plugin_name: str, monitor_object_names: list[str]):
         if not plugin_name:
             return

@@ -45,6 +45,9 @@ class Graph:
     def query_entity_by_inst_uuids(self, values):
         return [copy.deepcopy(r) for r in self.rows.values() if r["inst_uuid"] in values]
 
+    def query_entity_by_ids(self, values):
+        return [copy.deepcopy(r) for r in self.rows.values() if r["_id"] in values]
+
     def set_entity_properties(self, label, ids, info, *args):
         if self.fail_root and info["model_id"] == "vmware_vc":
             raise RuntimeError("root write failed")
@@ -86,10 +89,10 @@ class Graph:
 def graph(monkeypatch):
     from apps.cmdb.collection import common, metrics_cannula
     from apps.cmdb.graph.drivers import graph_client
-    from apps.cmdb.services import collect_service, vmware_collection_scope
+    from apps.cmdb.services import collect_service, instance, vmware_collection_scope
 
     g = Graph()
-    for module in (common, metrics_cannula, graph_client, collect_service, vmware_collection_scope):
+    for module in (common, metrics_cannula, graph_client, collect_service, instance, vmware_collection_scope):
         monkeypatch.setattr(module, "GraphClient", lambda **kw: g)
     monkeypatch.setattr(
         common.ModelManage,
@@ -161,7 +164,11 @@ def test_task_save_rejects_existing_alias_target(graph, monkeypatch):
         duplicate,
         data={"name": "edited duplicate"},
         partial=True,
-        context={"request": SimpleNamespace(user=SimpleNamespace(username="test"), COOKIES={})},
+        context={
+            "request": SimpleNamespace(
+                user=SimpleNamespace(username="test", domain="test", group_list=[{"id": 1}], roles=[]), COOKIES={"current_team": "1"}
+            )
+        },
     )
     assert not serializer.is_valid()
     assert "其他采集任务" in str(serializer.errors)
@@ -289,7 +296,17 @@ def serializer(t, data, monkeypatch):
 
     monkeypatch.setattr("apps.core.utils.serializers.get_permission_rules", lambda *a, **kw: {"team": [1]})
     monkeypatch.setattr(CmdbRulesFormatUtil, "format_user_groups_permissions", lambda *a, **kw: {})
-    return CollectModelSerializer(t, data=data, partial=True, context={"request": SimpleNamespace(user=SimpleNamespace(username="test"), COOKIES={})})
+    monkeypatch.setattr("apps.cmdb.serializers.collect_serializer.InstanceManage._has_topology_view_permission", lambda *a, **kw: True)
+    return CollectModelSerializer(
+        t,
+        data=data,
+        partial=True,
+        context={
+            "request": SimpleNamespace(
+                user=SimpleNamespace(username="test", domain="test", group_list=[{"id": 1}], roles=[]), COOKIES={"current_team": "1"}
+            )
+        },
+    )
 
 
 def test_original_owner_can_save_despite_legacy_duplicate(graph, monkeypatch):

@@ -64,7 +64,7 @@ The views for the default metrics are always required. ASM, RAC, archive, and Da
 
 2. From the actual collector node, validate the database host, port, `service_name`, and monitoring account.
 3. Enter the username, password, service name, database host, and database port. All four switches are off by default. On a single instance without ASM, RAC, or Data Guard, keep those switches off. If that single instance already uses archive logging, Collect Archive Logs can be turned on by itself. Grant the matching views before turning any switch on.
-4. The restart interval defaults to `24h`. Include a unit, such as `24h`, `12h`, or `30m`. Use `h`, `m`, or `s`. Do not enter a number alone. Leave it empty to disable automatic restart. Then enter an unused listen port and the interval (default `60` seconds).
+4. Leave the restart interval empty to skip automatic restart. Include a unit, such as `24h`, `12h`, or `30m`. Use `h`, `m`, or `s`. Do not enter a number alone. Then enter an unused listen port and the interval (default `60` seconds).
 5. In the monitored objects table, select the node and enter the listen port, host, port, instance name, and optional group.
 6. Save the configuration and wait for at least one collection interval.
 
@@ -97,7 +97,10 @@ nc -vz db.example.com 1521
 | Collect RAC | No | Off by default. Keep it off on a single instance without RAC. Grant the matching views before turning it on, to avoid useless queries and extra overhead. |
 | Collect Archive Logs | No | Off by default. Keep it off when archive logging is not enabled. A single instance that already uses archive logging can turn this on by itself. Grant the matching views first. |
 | Collect Data Guard | No | Off by default. Keep it off when Data Guard is not deployed. Grant the matching views before turning it on, to avoid useless queries and extra overhead. |
-| Restart Interval | No | Default `24h`. Include a unit, such as `24h`, `12h`, or `30m`. Use `h`, `m`, or `s`. Do not enter a number alone. Leave it empty to disable automatic restart. |
+| Query Timeout | No | Maximum wait for a single query, in seconds. The default is `5`. |
+| Max Open Connections | No | Maximum number of database connections open at once. The default is `10`. |
+| Max Idle Connections | No | Idle connections that may be kept. Enter 0 to keep none. When this value is not passed, the collector uses its built-in default of 10. New instances default to 10. |
+| Restart Interval | No | Leave it empty to skip automatic restart. Include a unit, such as `24h`, `12h`, or `30m`. Use `h`, `m`, or `s`. Do not enter a number alone. |
 | Node | Yes | Collector node that runs Oracle-Exporter. |
 | Instance Name | Yes | Display name in the platform. |
 | Group | No | Optional instance group. |
@@ -132,7 +135,7 @@ Then confirm that these metrics are queryable in the platform:
 ### Only some metrics are present
 
 - A successful login does not prove access to every dynamic performance view. Use the actual query error in the collector log to grant the minimum required read access.
-- ASM, RAC, and Data Guard metrics appear only when the matching switch is on and the account can read the corresponding views. On a single instance without those components, keep the matching switches off.
+- Disk group capacity, free space, and usage are collected by default. Disk reads, writes, and space by file type appear only when Collect ASM is on and the account can read the matching views. RAC and Data Guard metrics appear only when the matching switch is on and the account can read the corresponding views. On a single instance without those components, keep the matching switches off.
 - Archive log metrics appear when Collect Archive Logs is on and the account can read the archive views. A single instance that already uses archive logging can turn that switch on by itself.
 - Keep an unused feature off to avoid useless queries and extra overhead.
 - Tablespace, session, and resource metrics depend on different views; verify both privileges and whether the target instance provides the data.

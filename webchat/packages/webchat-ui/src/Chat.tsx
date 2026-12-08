@@ -2,8 +2,8 @@
 
 import { pendingUserChoice } from '@bk-lite/chat-content/userChoiceOptions';
 
-import { ChatContentProvider } from '@bk-lite/chat-content/ui';
-import { applyChatContentEvent, isChatContentEvent, type ChatContentState } from '@bk-lite/chat-content/core';
+import { ChatContentProvider, ChatTurnStatus } from '@bk-lite/chat-content/ui';
+import { applyChatContentEvent, deriveChatTurnStatus, isChatContentEvent, type ChatContentState } from '@bk-lite/chat-content/core';
 import { setContentLocale } from '@bk-lite/chat-content/translation';
 import { loadWikiCitation } from '@bk-lite/chat-content/wikiCitation';
 import React, {
@@ -30,7 +30,8 @@ import {
 } from '@webchat/core';
 import { AGUIHandler, AGUIEvent, type CustomProtocolEvent } from './agui';
 import type { ChatProps } from './chatProps';
-import { createAGUIEventHandler, shouldShowAnalyzingIndicator, shouldShowTypingPlaceholder } from './aguiEventHandler';
+import { createAGUIEventHandler, shouldShowAnalyzingIndicator } from './aguiEventHandler';
+import { getContentChunks } from './contentChunks';
 import { parseLegacyMessage } from './legacyMessage';
 import { useMessageHandlers } from './hooks/useMessageHandlers';
 import { ConfirmDialog } from './components/ConfirmDialog';
@@ -40,7 +41,7 @@ import { ConversationSkeleton } from './components/ConversationSkeleton';
 import { PillComposer } from './components/PillComposer';
 import ContextUsageRing from './components/ContextUsageRing';
 import { collectSessionAttachmentFiles } from './sessionFiles';
-import { applyPlannedExecutionStep, createPlannedExecutionState } from './plannedExecution';
+import { applyPlannedExecutionActivity, applyPlannedExecutionStep, createPlannedExecutionState, type PlannedExecutionActivity } from './plannedExecution';
 import { attachmentMetadata, chatAttachmentEndpoints, fetchChatAttachmentStatus, isAllowedChatFile, listJobDistributeFiles, uploadChatFile, uploadJobDistributeFile, type StoredChatAttachment } from './chatAttachments';
 import {
   pendingImagesReducer,
@@ -69,6 +70,21 @@ const MessageBubble = React.lazy(async () => {
   const mod = await import('./components/MessageBubble');
   return { default: mod.MessageBubble };
 });
+
+function ScrollToLatestMessage({ messagesScrollerRef, messages, activeChoiceId, activity }: {
+  messagesScrollerRef: React.RefObject<HTMLDivElement>;
+  messages: Message[];
+  activeChoiceId: string | null;
+  activity?: PlannedExecutionActivity;
+}) {
+  useEffect(() => {
+    // Keep the outer panel and its composer in place.
+    const scroller = messagesScrollerRef.current;
+    if (!scroller) return;
+    scroller.scrollTop = scroller.scrollHeight;
+  }, [messagesScrollerRef, messages, activeChoiceId, activity]);
+  return null;
+}
 
 // 图片大小上限（字节），默认 4MB，可通过 NEXT_PUBLIC_MAX_IMAGE_SIZE 环境变量覆盖
 const MAX_IMAGE_SIZE =
@@ -166,6 +182,9 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
   }, [onAnswerFeedback]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [turn, setTurn] = useState<{ startedAt: number; previousMessageId?: string; submittedConfirmation: boolean }>();
+  const [revealedPlan, setRevealedPlan] = useState<{ messageId: string; request: number }>();
+  const [liveActivity, setLiveActivity] = useState<PlannedExecutionActivity>();
   const [isThinking, setIsThinking] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
@@ -246,6 +265,8 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     currentMessageIdRef.current = null;
     setIsLoading(false);
     setIsThinking(false);
+    setTurn(undefined);
+    setRevealedPlan(undefined);
     setHitlEvent(null);
     setContextUsage(null);
 
@@ -373,6 +394,8 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     currentMessageIdRef.current = null;
     setIsLoading(false);
     setIsThinking(false);
+    setTurn(undefined);
+    setRevealedPlan(undefined);
     setHitlEvent(null);
     setContextUsage(null);
     sessionManagerRef.current?.clearSession();
@@ -428,18 +451,27 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
       }
       return;
     }
+    if (event.name === 'planned_execution_activity') {
+      const stepIndex = plannedStateRef.current.currentStepIndex;
+      const receivedAt = Date.now();
+      setLiveActivity(previous => applyPlannedExecutionActivity(stepIndex, previous, event.value, receivedAt));
+      return;
+    }
     if (event.name === 'planned_execution_step' && event.value && typeof event.value === 'object') {
       plannedStateRef.current = applyPlannedExecutionStep(
         plannedStateRef.current,
         event.value as Record<string, unknown>,
       );
       const steps = plannedStateRef.current.steps;
+      const currentStepIndex = plannedStateRef.current.currentStepIndex;
+      setLiveActivity(previous => previous?.stepIndex === currentStepIndex ? previous : undefined);
       const messageId = currentMessageIdRef.current;
       setMessages((prev) => prev.map((message) => (
         message.id === messageId
           ? { ...message, metadata: { ...message.metadata, plannedSteps: steps } }
           : message
       )));
+      return;
     }
     if (event.name === 'assistant_text_retract') {
       handleAGUIEvent.retractLiveText();
@@ -749,6 +781,57 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     : undefined;
   const canAnswerChoice = Boolean(sseUrl && !historyLoading && !isLoading &&
     !documentChips.some(item => item.status && item.status !== 'ready'));
+  const activeChoiceId = canAnswerChoice ? pendingChoice?.choice_id ?? null : null;
+  const visibleActivity = isLoading && !historyLoading && !hitlEvent && !pendingChoice ? liveActivity : undefined;
+  const isAnalyzingToolResult = !historyLoading && !hitlEvent && !pendingChoice && !visibleActivity &&
+    shouldShowAnalyzingIndicator(isLoading, isThinking, messages);
+  const statusMessage = lastMessage?.sender === 'bot' && (!isLoading || turn?.previousMessageId !== lastMessage.id)
+    ? lastMessage : undefined;
+  const statusContent: ChatContentState | undefined = statusMessage?.metadata;
+  const turnContent = turn && statusMessage?.id !== turn.previousMessageId ? statusContent : undefined;
+  const plannedSteps = statusMessage?.metadata?.plannedSteps;
+  const statusTools = statusMessage ? getContentChunks(statusMessage).flatMap(chunk => (
+    chunk.type === 'toolCalls' ? chunk.toolCalls : []
+  )) : [];
+  const runningTool = statusTools.filter(tool => tool.status === 'running').pop();
+  const awaitingChoice = statusMessage ? pendingChoice : undefined;
+  const awaitingApproval = hitlEvent?.name === 'approval_request'
+    && statusContent?.approvalRequests?.some(request => request.status === 'pending');
+  const turnStatus = historyLoading ? null : deriveChatTurnStatus({
+    active: isLoading,
+    waitingForTarget: awaitingChoice?.purpose === 'job_target',
+    waitingForConfirmation: Boolean(awaitingChoice || awaitingApproval),
+    submittedConfirmation: turn?.submittedConfirmation,
+    startedAt: turn?.startedAt,
+    plannedExecutionStatus: statusContent?.plannedExecutionStatus,
+    plannedExecutionActivity: visibleActivity,
+    currentTool: runningTool?.name,
+    isThinking,
+    isAnalyzingResult: Boolean(statusMessage && isAnalyzingToolResult),
+    jobSubmitted: turnContent?.jobSubmitted,
+    jobOutputs: turnContent?.jobOutputs,
+    jobOutcome: turnContent?.jobTaskOutcome,
+  });
+  const hasProcess = statusMessage && Boolean(
+    statusTools.some(tool => tool.name !== 'generate_attachment_file') || (Array.isArray(plannedSteps) && plannedSteps.length)
+    || statusMessage.metadata?.thinking || statusContent?.agentStepProgress?.length || statusContent?.browserStepsHistory
+    || statusContent?.plannedExecutionStatus || statusContent?.jobOutputs?.length || statusContent?.jobFollowupFailures?.length
+    || visibleActivity || isAnalyzingToolResult,
+  );
+
+  const viewMessageDetail = (messageId: string, detail: 'plan' | 'confirmation') => {
+    const scroller = messagesScrollerRef.current;
+    if (!scroller) return;
+    const message = Array.from(scroller.querySelectorAll<HTMLElement>('[data-chat-message-id]'))
+      .find(element => element.dataset.chatMessageId === messageId);
+    const focusTarget = message?.querySelector<HTMLElement>(detail === 'plan'
+      ? '[data-execution-plan-toggle]'
+      : '[data-chat-confirmation]');
+    if (!focusTarget) return;
+    if (detail === 'plan') setRevealedPlan(previous => ({ messageId, request: (previous?.request ?? 0) + 1 }));
+    scroller.scrollTop += focusTarget.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12;
+    focusTarget.focus({ preventScroll: true });
+  };
 
   // Send message. 第二个参数要么是待分发文件 id，要么是选择卡点击。
   const handleSendMessage = useCallback(async (
@@ -763,10 +846,11 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     const activeDocuments = replay ? replayAttachments : documentChips;
     const activeImages = replay ? [] : uploadedImages;
     const hasDraft = Boolean(replayImages.length || value.trim() || activeImages.length || activeDocuments.length || distributeFileIds.length);
-    if (!hasDraft || isLoading || historyLoading) return;
-    if (choice?.choiceId && choice.choiceId !== pendingChoice?.choice_id) return;
-    if (!distributeFileIds.length && activeDocuments.some((item) => item.status && item.status !== 'ready')) return;
+    if (!hasDraft || isLoading || historyLoading) return false;
+    if (choice?.choiceId && choice.choiceId !== pendingChoice?.choice_id) return false;
+    if (!distributeFileIds.length && activeDocuments.some((item) => item.status && item.status !== 'ready')) return false;
     plannedStateRef.current = createPlannedExecutionState();
+    setLiveActivity(undefined);
 
     // Build message content
     let messageContent: string | MessageContent[];
@@ -803,6 +887,14 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     };
 
     const answeringChoice = sseUrl && !replay ? pendingChoice : undefined;
+    setTurn({
+      startedAt: userMsg.timestamp,
+      previousMessageId: lastMessage?.id,
+      submittedConfirmation: answeringChoice?.purpose === 'job_confirmation' && answeringChoice.options.some(option => (
+        !option.disabled && option.label.startsWith('确认')
+        && (choice?.optionKey ? option.key === choice.optionKey : option.label === value.trim())
+      )),
+    });
     if (!answeringChoice) addMessage(userMsg);
     if (!replay) setInputValue('');
     setHitlEvent(null);
@@ -820,7 +912,8 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
         const streamLifecycle = streamLifecycleRef.current;
         const stream = streamLifecycle?.begin();
         if (!streamLifecycle || !stream) {
-          return;
+          setIsLoading(false);
+          return false;
         }
 
         // Get current session data
@@ -846,7 +939,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
         if (uploadedAttachments.some((item) => item.status !== 'ready') || activeDocuments.some((item) => item.status && item.status !== 'ready')) {
           reportImageError(new Error(t('file.notReady', '文件解析中，请稍后再发送')));
           setIsLoading(false);
-          return;
+          return false;
         }
         const readyAttachments = [...activeDocuments, ...uploadedAttachments].filter((item) => !item.status || item.status === 'ready');
         const requestBody: Record<string, unknown> = {
@@ -858,9 +951,11 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
           ...(pageContext ? { page_context: pageContext } : {}),
         };
         delete requestBody.reply_to_choice_id;
+        delete requestBody.choice_options;
         if (choice?.choiceId) {
           requestBody.choice_id = choice.choiceId;
           requestBody.choice_option = choice.optionKey || '';
+          if (choice.selectedKeys?.length) requestBody.choice_options = choice.selectedKeys;
         } else {
           delete requestBody.choice_id;
           delete requestBody.choice_option;
@@ -956,6 +1051,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
             stateMachineRef.current?.transition('connected');
           },
         });
+        return !answeringChoice || answerSent;
       } else {
         // Simulate response for demo
         setTimeout(() => {
@@ -970,14 +1066,16 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
           setIsLoading(false);
         }, 1000);
       }
+      return true;
     } catch (error) {
       handleAGUIEvent.flushPendingText();
       if (isAbortError(error)) {
-        return;
+        return false;
       }
       console.error('Error sending message:', error);
       onError?.(toError(error));
       setIsLoading(false);
+      return false;
     }
   }, [
     isLoading,
@@ -1055,6 +1153,8 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     currentMessageIdRef.current = null;
     setIsLoading(false);
     setIsThinking(false);
+    setTurn(undefined);
+    setRevealedPlan(undefined);
     // Reset state machine to initial state
     stateMachineRef.current?.transition('idle');
     // Close the confirmation dialog
@@ -1092,13 +1192,6 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     setIsFullscreen(next);
     onFullscreenChange?.(next);
   }, [onFullscreenChange, panelFullscreen]);
-
-  // 只滚动消息区。scrollIntoView 会连外层 overflow 一起滚，侧栏撑开后输入框会被顶到对话区顶部。
-  useEffect(() => {
-    const scroller = messagesScrollerRef.current;
-    if (!scroller) return;
-    scroller.scrollTop = scroller.scrollHeight;
-  }, [messages]);
 
   const handleApprovalDecision = (id: string, status: 'approved' | 'rejected') => {
     setMessages(prev => prev.map(item => {
@@ -1198,7 +1291,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
         className={`flex min-h-0 flex-1 basis-0 flex-col overflow-y-auto ${wideLayout || panelFullscreen ? 'px-6 pb-2 pt-5' : 'px-4 pb-1.5 pt-4'}`}
         style={{ background: WC.stage }}
       >
-        <div className="flex min-h-0 w-full flex-1 flex-col space-y-5">
+        <div className="flex min-h-0 w-full flex-1 flex-col gap-3">
         {historyLoading ? (
           <ConversationSkeleton />
         ) : messages.length === 0 ? (
@@ -1232,12 +1325,17 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
               <MessageBubble
                 key={msg.id}
                 message={msg}
+                isStreaming={isLoading && !historyLoading && !hitlEvent && msg.id === currentMessageIdRef.current}
+                isAnalyzingToolResult={isAnalyzingToolResult && msg.id === currentMessageIdRef.current}
+                executionActivity={msg.id === currentMessageIdRef.current ? visibleActivity : undefined}
+                planRevealRequest={revealedPlan?.messageId === msg.id ? revealedPlan.request : undefined}
                 onFeedback={onAnswerFeedback && handleAnswerFeedback}
                 isLastBotMessage={isPartOfLastQA}
                 fillWidth={wideLayout || panelFullscreen}
                 contentReadOnly={!hitlEvent || msg.id !== currentMessageIdRef.current}
                 onApproval={handleApprovalDecision}
-                activeChoiceId={msg === lastMessage && canAnswerChoice ? pendingChoice?.choice_id ?? null : null}
+                awaitingChoice={msg === lastMessage && Boolean(pendingChoice)}
+                activeChoiceId={msg === lastMessage ? activeChoiceId : null}
                 onSendMessage={handleSendMessage}
                 onRegenerate={handleRegenerate}
                 onCopy={handleCopy}
@@ -1254,40 +1352,16 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
               />
             );
               })}
+              <ScrollToLatestMessage
+                messagesScrollerRef={messagesScrollerRef}
+                messages={messages}
+                activeChoiceId={activeChoiceId}
+                activity={visibleActivity}
+              />
             </React.Suspense>
           );
         })()}
         
-        {/* Show loading/thinking state */}
-        {shouldShowTypingPlaceholder(isLoading, isThinking, messages) && (
-          <div className="flex w-full items-center gap-1.5" role="status" aria-live="polite">
-            <span
-              className={`text-xs font-medium ${isThinking ? 'webchat-thinking-shimmer' : ''}`}
-              style={isThinking ? undefined : { color: WC.muted }}
-            >
-              {isThinking ? t('chat.thinking', '思考中') : t('chat.replying', '正在回复')}
-            </span>
-            <span className="webchat-thinking-dots" aria-hidden>
-              <span />
-              <span />
-              <span />
-            </span>
-          </div>
-        )}
-
-        {/* Tools done, model still analyzing: otherwise the turn looks frozen */}
-        {shouldShowAnalyzingIndicator(isLoading, isThinking, messages) && (
-          <div className="flex w-full items-center gap-1.5" role="status" aria-live="polite">
-            <span className="text-xs font-medium webchat-thinking-shimmer">{t('chat.analyzingToolResult', '正在分析工具结果')}</span>
-            <span className="webchat-thinking-dots" aria-hidden>
-              <span />
-              <span />
-              <span />
-            </span>
-          </div>
-        )}
-
-
         </div>
       </div>
 
@@ -1366,9 +1440,16 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
           </div>
         )}
         
-              {conversationHistoryEnabled ? (
-                <div className="mb-1 flex h-8 items-center justify-end">
-                  <ContextUsageRing usage={contextUsage} />
+              {turnStatus || conversationHistoryEnabled ? (
+                <div className="mb-1 flex min-h-8 items-center justify-end gap-1" data-chat-composer-status>
+                  <ChatTurnStatus
+                    className="flex-1"
+                    state={turnStatus}
+                    onViewProcess={hasProcess ? () => viewMessageDetail(statusMessage.id, 'plan') : undefined}
+                    onViewConfirmation={statusMessage && (awaitingChoice || awaitingApproval)
+                      ? () => viewMessageDetail(statusMessage.id, 'confirmation') : undefined}
+                  />
+                  {conversationHistoryEnabled ? <ContextUsageRing usage={contextUsage} compact={Boolean(turnStatus)} /> : null}
                 </div>
               ) : null}
               <PillComposer

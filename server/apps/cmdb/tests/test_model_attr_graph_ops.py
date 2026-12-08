@@ -43,6 +43,27 @@ def test_create_model_attr_missing_model_and_duplicate():
             ModelManage.create_model_attr("host", {"attr_id": "cpu", "attr_type": "str", "attr_name": "CPU"})
 
 
+def test_create_model_attr_fills_missing_constraints_and_keeps_given_ones(monkeypatch):
+    graph = _Graph()
+    monkeypatch.setattr("apps.cmdb.services.model.create_change_record", lambda **kw: None)
+    monkeypatch.setattr("apps.cmdb.display_field.ExcludeFieldsCache.update_on_model_change", lambda model_id: None)
+    with patch("apps.cmdb.services.model.GraphClient", return_value=graph):
+        created = ModelManage.create_model_attr("host", {"attr_id": "cpu", "attr_type": "str", "attr_name": "CPU"})
+    assert created["option"]["validation_type"] == "unrestricted"
+    assert created["option"]["widget_type"] == "single_line"
+    assert created["user_prompt"] == ""
+
+    kept = ModelManage.ensure_attr_constraint_defaults(
+        {"attr_id": "ip", "attr_type": "str", "option": {"validation_type": "ipv4", "widget_type": "single_line"}}
+    )
+    assert kept["option"]["validation_type"] == "ipv4"
+    numbered = ModelManage.ensure_attr_constraint_defaults({"attr_id": "cores", "attr_type": "int", "option": {"max_value": 8}})
+    assert numbered["option"]["max_value"] == 8
+    assert "min_value" not in numbered["option"]
+    timed = ModelManage.ensure_attr_constraint_defaults({"attr_id": "boot", "attr_type": "time"})
+    assert timed["option"]["display_format"] == "datetime"
+
+
 def test_create_model_attr_writes_attr_and_change_record(monkeypatch):
     graph = _Graph()
     records = []
@@ -79,7 +100,7 @@ def test_create_model_attr_writes_attr_and_change_record(monkeypatch):
 def test_create_model_attr_tag_and_enum_public_library(monkeypatch):
     graph = _Graph()
     monkeypatch.setattr("apps.cmdb.services.model.create_change_record", lambda **kw: None)
-    monkeypatch.setattr(ModelManage, "_request_display_instance_backfill", lambda: None)
+    monkeypatch.setattr(ModelManage, "_request_display_instance_backfill", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         "apps.cmdb.display_field.ExcludeFieldsCache.update_on_model_change",
         lambda model_id: None,
@@ -128,6 +149,7 @@ def test_update_model_attr_missing_and_protected():
 
 
 def test_update_model_attr_writes_fields(monkeypatch):
+    monkeypatch.setattr("apps.cmdb.services.model.guard_attr_change_against_unique_rules", lambda *args, **kwargs: None)
     attrs = (
         '[{"attr_id":"cpu","attr_type":"str","attr_group":"old","attr_name":"旧",' '"is_required":false,"editable":true,"option":[],"user_prompt":""}]'
     )
@@ -198,6 +220,7 @@ def test_search_model_filters_hidden_and_permissions():
     assert {m["model_id"] for m in all_models} == {"host", "hidden", "bare"}
 
 
+@pytest.mark.django_db
 def test_delete_model_calls_batch_delete_and_invalidates_cache(monkeypatch):
     graph = _Graph()
     graph.batch_delete_entity = MagicMock()

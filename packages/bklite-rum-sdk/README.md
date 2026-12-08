@@ -12,7 +12,7 @@ tarball for its own version; copy the exact command from the console's RUM setup
 page (NPM tab):
 
 ```sh
-npm install https://<console>/rum/bklite-rum-sdk-0.1.0.tgz @grafana/faro-web-sdk@2.8.2
+npm install https://<console>/rum/bklite-rum-sdk-0.2.0.tgz @grafana/faro-web-sdk@2.8.2
 ```
 
 Faro's published manifest uses a compatible range for `@grafana/faro-core`.
@@ -64,9 +64,9 @@ sets are not configurable. Only `202` means accepted; `408`, `429`, `502`,
 
 ## Delivery limits
 
-- Ordinary events and browser traces share one Faro body, Batch ID, and bounded
-  2 MiB queue. The body is retried unchanged until the Gateway has durably
-  accepted every signal present in the batch.
+- Ordinary events share one Faro body, Batch ID, and bounded 2 MiB queue.
+  Browser spans are not uploaded. The body is retried unchanged until the
+  Gateway has durably accepted every signal present in the batch.
 - Replay: a separate serial 8 MiB queue with snapshot-rooted segments.
 - A single collect body never exceeds 1 MiB.
 - Network failures and the fixed retryable statuses use jittered exponential

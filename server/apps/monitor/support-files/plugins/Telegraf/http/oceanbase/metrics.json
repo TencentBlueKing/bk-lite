@@ -1,6 +1,7 @@
 {
   "plugin": "OceanBase OCP",
-  "plugin_desc": "Collect a compressed official OceanBase OCP set: 33 Excel-recommended alarms plus Realtime Metrics and zip-valued resource gauges for clusters, tenants, hosts, observers, units and OBProxy.",
+  "plugin_desc": "Collect a compressed official OceanBase OCP set: 33 Excel-recommended alarms, 5 XCE backup/standby-tenant alarms, plus Realtime Metrics and zip-valued resource gauges for clusters, tenants, hosts, observers, units and OBProxy.",
+  "support_collect_detect": true,
   "status_query": "any({instance_type='oceanbase_ocp', collect_type='http'}) by (instance_id)",
   "instance_fact_bindings": [
     {
@@ -839,6 +840,104 @@
             "resource_id"
           ],
           "description": "Excel recommended alarm tenant_all_unit_server_not_connectable on OceanBase Tenant: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "standby tenant",
+          "name": "standby_tenant_delay_seconds_gauge",
+          "query": "standby_tenant_delay_seconds_gauge{resource_type=\"oceanbase_tenant\", __$labels__}",
+          "display_name": "备租户同步延迟",
+          "data_type": "Number",
+          "unit": "s",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "OCP metric standby_tenant_delay_seconds (TENANT). Unit: s. Empty when the tenant is not a standby."
+        },
+        {
+          "metric_group": "standby tenant",
+          "name": "standby_tenant_restore_status_code_gauge",
+          "query": "standby_tenant_restore_status_code_gauge{resource_type=\"oceanbase_tenant\", __$labels__}",
+          "display_name": "备租户恢复状态码",
+          "data_type": "Number",
+          "unit": "none",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "OCP metric standby_tenant_restore_status_code (TENANT). Empty when the tenant is not a standby."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_base_backup_fail_gauge",
+          "query": "oceanbase_alarm_base_backup_fail_gauge{resource_type=\"oceanbase_tenant\", __$labels__}",
+          "display_name": "数据备份任务失败",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "XCE alarm base_backup_fail. OCP Scope=Backup with empty includeTargets; attached to OceanBase Tenant via tenant_name/ob_cluster_name labels. Active OCP event count. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_inc_backup_delay_gauge",
+          "query": "oceanbase_alarm_inc_backup_delay_gauge{resource_type=\"oceanbase_tenant\", __$labels__}",
+          "display_name": "日志备份延迟",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "XCE alarm inc_backup_delay. OCP Scope=Backup event relay on OceanBase Tenant. Active OCP event count. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_base_backup_too_long_time_no_one_success_task_gauge",
+          "query": "oceanbase_alarm_base_backup_too_long_time_no_one_success_task_gauge{resource_type=\"oceanbase_tenant\", __$labels__}",
+          "display_name": "数据备份较长时间没有成功的备份",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "XCE alarm base_backup_too_long_time_no_one_success_task. OCP Scope=Backup event relay on OceanBase Tenant. Active OCP event count. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_standby_tenant_sync_delay_too_long_gauge",
+          "query": "oceanbase_alarm_standby_tenant_sync_delay_too_long_gauge{resource_type=\"oceanbase_tenant\", __$labels__}",
+          "display_name": "备租户同步延迟超出配置",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "XCE alarm standby_tenant_sync_delay_too_long on OceanBase Tenant: active OCP event count for this instance. 0 means clear."
+        },
+        {
+          "metric_group": "Recommended Alarm",
+          "name": "oceanbase_alarm_standby_tenant_sync_status_error_gauge",
+          "query": "oceanbase_alarm_standby_tenant_sync_status_error_gauge{resource_type=\"oceanbase_tenant\", __$labels__}",
+          "display_name": "备租户同步状态异常",
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "description": "XCE alarm standby_tenant_sync_status_error on OceanBase Tenant: active OCP event count for this instance. 0 means clear."
         }
       ]
     },

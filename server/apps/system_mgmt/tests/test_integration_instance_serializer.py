@@ -1,4 +1,4 @@
-from unittest.mock import ANY, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -37,6 +37,9 @@ class FakeManifest:
         self.name = name or "feishu"
         self.instance_template = instance_template or []
         self.capabilities = capabilities or []
+
+    def get_capability(self, capability_key):
+        return next((item for item in self.capabilities if item.key == capability_key), None)
 
     def get_all_connection_fields(self):
         fields = list(self.instance_template)
@@ -383,7 +386,8 @@ def login_auth_ready_instance(db, monkeypatch):
 
 @pytest.mark.django_db
 def test_login_auth_callback_url_forwards_redirect_origin_from_context(
-    login_auth_ready_instance, request_factory,
+    login_auth_ready_instance,
+    request_factory,
 ):
     """S1:redirect_origin 为 None 时,生成函数收到 None,行为向后兼容。"""
     request = request_factory.get("/")
@@ -404,7 +408,8 @@ def test_login_auth_callback_url_forwards_redirect_origin_from_context(
 
 @pytest.mark.django_db
 def test_login_auth_callback_url_passes_through_same_origin_redirect_origin(
-    login_auth_ready_instance, request_factory,
+    login_auth_ready_instance,
+    request_factory,
 ):
     """S2:同源 redirect_origin 原样透传给生成函数。"""
     request = request_factory.get("/")
@@ -425,7 +430,8 @@ def test_login_auth_callback_url_passes_through_same_origin_redirect_origin(
 
 @pytest.mark.django_db
 def test_login_auth_callback_url_normalizes_empty_redirect_origin_to_none(
-    login_auth_ready_instance, request_factory,
+    login_auth_ready_instance,
+    request_factory,
 ):
     """S3:空串统一归一化为 None,避免函数被同源校验空检后再降级。"""
     request = request_factory.get("/")
@@ -445,7 +451,8 @@ def test_login_auth_callback_url_normalizes_empty_redirect_origin_to_none(
 
 @pytest.mark.django_db
 def test_login_auth_callback_url_passes_through_cross_origin_redirect_origin(
-    login_auth_ready_instance, request_factory,
+    login_auth_ready_instance,
+    request_factory,
 ):
     """S4:跨域 redirect_origin 仍按契约透传给生成函数;具体降级由生成函数负责。"""
     request = request_factory.get("/")
@@ -465,7 +472,8 @@ def test_login_auth_callback_url_passes_through_cross_origin_redirect_origin(
 
 @pytest.mark.django_db
 def test_login_auth_callback_url_returns_empty_when_capability_not_declared(
-    db, request_factory,
+    db,
+    request_factory,
 ):
     """S5:实例未声明 login_auth 能力时,不调用生成函数,字段直接返回空串。"""
     request = request_factory.get("/")

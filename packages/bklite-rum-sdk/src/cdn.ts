@@ -7,6 +7,7 @@ import {
 
 import { sanitizeReplayEvent } from './replay-privacy';
 import { CoreRumTransport } from './transport';
+import { installNamedClicks, withoutFaroUserAction } from './user-action';
 
 /**
  * CDN onboarding facade. `initCoreRum` wires the platform-owned defaults for
@@ -30,8 +31,15 @@ export interface InitCoreRumConfig {
   replay?: false | { samplingRate?: number };
   /** Session sample rate. Omitted means 1. This is not replay sampling. */
   sessionTracking?: { samplingRate?: number };
-  /** Browser origins that may receive W3C trace context (optional). */
-  propagateTraceHeaderCorsUrls?: string[];
+  /**
+   * Link sampled sessions to APM. Ignored unless the tracing script has
+   * registered `window.__coreRumTracing`.
+   */
+  tracing?: { propagateTraceHeaderCorsUrls?: string[] };
+}
+
+export interface CoreRumTracingGlobals {
+  createCoreRumTracing: (options?: { propagateTraceHeaderCorsUrls?: string[] }) => Instrumentation;
 }
 
 export interface CoreRumReplayGlobals {
@@ -43,6 +51,8 @@ declare global {
   interface Window {
     initCoreRum?: (config: InitCoreRumConfig) => Faro;
     __coreRumReplay?: CoreRumReplayGlobals;
+    __coreRumTracing?: CoreRumTracingGlobals;
+    __coreRumFaroWebSdk?: { readonly faro: unknown };
   }
 }
 
@@ -62,7 +72,13 @@ export function initCoreRum(config: InitCoreRumConfig): Faro {
     ? (config.replay && config.replay.samplingRate) || 0.1
     : 0;
 
-  const instrumentations: Instrumentation[] = [...getWebInstrumentations()];
+  const tracing = config.tracing && window.__coreRumTracing
+    ? window.__coreRumTracing.createCoreRumTracing({
+        propagateTraceHeaderCorsUrls: config.tracing.propagateTraceHeaderCorsUrls,
+      })
+    : undefined;
+  const instrumentations: Instrumentation[] = withoutFaroUserAction(getWebInstrumentations());
+  if (tracing) instrumentations.push(tracing);
 
   if (replayEnabled && window.__coreRumReplay) {
     const replay = window.__coreRumReplay;
@@ -91,6 +107,7 @@ export function initCoreRum(config: InitCoreRumConfig): Faro {
       release: config.app.release,
     },
     sessionTracking: { enabled: true, samplingRate: sessionTrackingRate(config) },
+    ...(tracing ? { trackResources: false } : {}),
     pageTracking: { generatePageId: () => crypto.randomUUID() },
     transports: [
       new CoreRumTransport({
@@ -102,6 +119,8 @@ export function initCoreRum(config: InitCoreRumConfig): Faro {
     ],
     instrumentations,
   });
+
+  installNamedClicks(faro);
 
   // Default view = pathname; pages produce page views out of the box.
   function syncViewFromLocation() {

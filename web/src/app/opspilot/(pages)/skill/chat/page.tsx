@@ -5,10 +5,12 @@ import { useSearchParams } from 'next/navigation';
 import { Button, Dropdown, List, Popconfirm, Skeleton, Tag } from 'antd';
 import type { MenuProps } from 'antd';
 import CustomChatSSE from '@/app/opspilot/components/custom-chat-sse';
+import { buildChoiceReplyPayload } from '@/app/opspilot/components/custom-chat-sse/userChoiceOptions';
 import { processHistoryMessageWithExtras } from '@/app/opspilot/components/custom-chat-sse/historyMessageProcessor';
 import { parseLlmContextUsage, type LlmContextUsage } from '@/app/opspilot/components/custom-chat-sse/llmContextUsage';
 import Icon from '@/components/icon';
 import { useSkillApi } from '@/app/opspilot/api/skill';
+import type { CustomChatMessage } from '@/app/opspilot/types/global';
 import { readWebChatEntry } from '@/app/opspilot/(pages)/skill/chat/entry';
 import { useTranslation } from '@/utils/i18n';
 
@@ -227,6 +229,9 @@ const SkillWebChatPage: React.FC = () => {
           browserStepsHistory: processed.browserStepsHistory ?? null,
           agentStepProgress: processed.agentStepProgress,
           plannedExecutionSteps: processed.plannedExecutionSteps,
+          jobOutputs: processed.jobOutputs,
+          jobFollowupFailures: processed.jobFollowupFailures,
+          jobTaskOutcome: processed.jobTaskOutcome,
           wikiCitations: processed.wikiCitations,
           toolCalls: processed.toolCalls,
           isStreamingTools: false,
@@ -289,7 +294,7 @@ const SkillWebChatPage: React.FC = () => {
   const handleSendMessage = (panelSessionId: string) => async (
     message: string,
     _currentMessages?: unknown,
-    userMessage?: { attachments?: Array<{ id: number; status?: string }>; choiceId?: string; choiceOption?: string; replyToChoiceId?: string },
+    userMessage?: CustomChatMessage,
   ) => {
     if (!currentAgent?.id) return null;
     const distributeFileIds = pendingDistributeIds.current[panelSessionId] || [];
@@ -326,10 +331,7 @@ const SkillWebChatPage: React.FC = () => {
         session_id: panelSessionId,
         attachment_ids: (userMessage?.attachments || []).filter((item) => item.status === 'ready' || item.status === undefined).map((item) => item.id),
         distribute_file_ids: distributeFileIds,
-        ...(userMessage?.choiceId ? {
-          choice_id: userMessage.choiceId,
-          choice_option: userMessage.choiceOption || '',
-        } : { reply_to_choice_id: userMessage?.replyToChoiceId || '' }),
+        ...buildChoiceReplyPayload(userMessage),
       },
       interruptRequest: {
         enabled: true,

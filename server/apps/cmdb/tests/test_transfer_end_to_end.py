@@ -88,7 +88,7 @@ def test_export_http_to_readable_file_and_owner_can_download_after_resource_chan
     assert task.status == "succeeded"
     assert task.summary == {"exported": 1}
     sheet = openpyxl.load_workbook(io.BytesIO(files.objects[task.artifacts["result"]["key"]])).active
-    assert sheet.cell(4, 2).value == "host-one"
+    assert sheet.cell(5, 2).value == "host-one"
     TransferExecution.validate_download(task, files)
     current[0]["organization"] = [99]
     current[0]["model_id"] = "moved"
@@ -187,7 +187,8 @@ def test_upload_replay_and_download_http_use_owner_scope(transfer_owner, authori
     response = upload("one")
     assert response.status_code == 202
     task_id = json.loads(response.content)["data"]["task_id"]
-    assert json.loads(upload("one").content)["data"]["task_id"] == task_id
+    replay = json.loads(upload("one").content)
+    assert replay["data"]["task_id"] == task_id, replay
     assert TransferService.list(transfer_owner).count() == 1
     if source_changed:
         task = TransferService.get(transfer_owner, task_id)
@@ -204,8 +205,8 @@ def test_upload_replay_and_download_http_use_owner_scope(transfer_owner, authori
     downloaded = request_view(transfer_owner, "download", "post", task_id, {"artifact": "errors"})
     assert downloaded.status_code == 200
     assert b"".join(downloaded.streaming_content) == b"error-report"
-    downloaded.close()
     assert request_view(transfer_owner, "download", "post", task_id, {"artifact": "manifest"}).status_code == 404
+    downloaded.close()
 
 
 def test_storage_failure_does_not_evict_existing_history(transfer_owner, authorized, monkeypatch):

@@ -12,6 +12,7 @@ from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.models import WorkflowAttachmentAsset
 from apps.opspilot.services.attachment_web import render_web_attachment
 from apps.opspilot.services.workflow_attachment_service import (
+    ATTACHMENT_FILE_TYPE_CONFIG,
     build_attachment_bytes,
     build_signed_attachment_download_url,
     build_workflow_attachment_id,
@@ -142,12 +143,16 @@ def generate_attachment_file(
       with headings, lists, code or tables for reports, guides and notes. For a custom interactive
       page, supply complete HTML with its own responsive CSS. Use "native" for verbatim source.
       The server renders the HTML. Use "native" for literal HTML or an existing file. Publish only the final document.
-    - file_type: File format — "txt", "md", "html", "pdf", "docx", "pptx", "xlsx", or "csv".
+    - file_type: File format — "txt", "md", "html", "pdf", "docx", "pptx", "xlsx", "csv",
+                 "gif", "png", "jpg", "jpeg", "webp", "svg", or "zip".
                  Defaults to "md". Use "txt" for a text file; do not substitute md.
                  Use "pptx" when the user asks for PPT/PowerPoint. Never downgrade pptx to docx.
+                 gif, png, jpg, jpeg, webp, svg, and zip must use sandbox_path and leave content empty.
     - title:    Optional document title used as the Word/PDF page header.
     - sandbox_path: Existing file under the current task working directory to deliver byte-for-byte. When set,
       content must be empty; file_type must match the file's actual format. Sandbox files are not restyled.
+      After a skill script writes a gif, image, or zip, pass that path here. Copying the file inside the
+      sandbox does not give the user a download.
     - genre: "business_report" (default), "official", or "meeting_minutes". Word and PDF only.
       business_report is an analysis or inspection report. official is 公文、函、请示 or 通知.
       meeting_minutes is 会议纪要 or 会议记录. Excel ignores this.
@@ -171,6 +176,8 @@ def generate_attachment_file(
     history_priors = [str(name) for name in (configurable.get("prior_attachment_filenames") or []) if str(name).strip()]
     file_type, filename = lock_revision_attachment_type(file_type, filename, history_priors)
     normalized_type, normalized_filename, mime_type = normalize_attachment_file_type(file_type, filename)
+    if ATTACHMENT_FILE_TYPE_CONFIG[normalized_type].get("passthrough") and (str(content or "").strip() or not str(sandbox_path or "").strip()):
+        raise ValueError("gif、图片和 zip 只能从沙箱原文件交付。请传 sandbox_path，content 留空。")
     if configurable.get("attachment_versioning"):
         priors = list(history_priors)
         if execution_id:

@@ -11,6 +11,9 @@ export interface LineBarFieldMappingInput {
   valueField?: string;
   valueFields?: string[];
   seriesField?: string;
+  overlayFields?: string[];
+  /** 叠加按该字段取值拆系列。缺席表示叠加不拆系列。 */
+  overlaySeriesField?: string;
   fieldLabels?: Record<string, string>;
 }
 
@@ -51,6 +54,48 @@ export const hasExplicitLineBarMapping = (mapping?: LineBarFieldMappingInput) =>
     || normalizeLineBarFieldList(mapping?.valueFields).length
     || trimLineBarField(mapping?.seriesField),
   );
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const isObjectKeyedSeries = (value: unknown): boolean => {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  const values = Object.values(value);
+  return values.length > 0 && values.every(Array.isArray);
+};
+
+/**
+ * 未映射长表：行上同时有 name/value/series，且 series 取值不止一个。
+ * 对象键多系列保持原来的 {图例: [{name,value}]} 路径。
+ */
+export const implicitNameValueSeriesMapping = (
+  rawData: unknown,
+): LineBarFieldMappingInput | undefined => {
+  if (isObjectKeyedSeries(rawData)) {
+    return undefined;
+  }
+  const rows = collectSampleRows(rawData).filter(isPlainRecord);
+  if (
+    !rows.length
+    || !rows.some((row) => 'name' in row)
+    || !rows.some((row) => 'value' in row)
+    || !rows.some((row) => 'series' in row)
+  ) {
+    return undefined;
+  }
+  const seriesValues = new Set(rows.map((row) => String(row.series ?? '')));
+  if (seriesValues.size < 2) {
+    return undefined;
+  }
+  return {
+    dimensionField: 'name',
+    valueField: 'value',
+    valueFields: ['value'],
+    seriesField: 'series',
+  };
+};
 
 /**
  * 单值、仪表盘没选展示字段时的回填。
@@ -152,6 +197,8 @@ export const toLineBarFieldMapping = (
     valueField: config?.valueField,
     valueFields: config?.valueFields,
     seriesField: config?.seriesField,
+    overlayFields: config?.overlayFields,
+    overlaySeriesField: config?.overlaySeriesField,
     ...(Object.keys(fieldLabels).length > 0 ? { fieldLabels } : {}),
   };
 };
@@ -176,9 +223,6 @@ export const buildLineBarValueFieldOptions = (
     numberKeys.has(option.value) || !schemaKeys.has(option.value)
   ));
 };
-
-const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 const columnLooksNumeric = (
   key: string,
@@ -239,7 +283,100 @@ export interface LineBarFormFields {
   valueField?: string;
   valueFields?: string[];
   seriesField?: string;
+  overlayFields?: string[];
+  overlaySeriesField?: string;
+  overlayRightAxis?: boolean;
+  overlayUnit?: string;
+  overlayUnitId?: string;
+  overlayConversionFactor?: number;
+  overlayDecimalPlaces?: number;
 }
+
+/**
+ * 叠加是与主图共用分类轴的第二套映射。
+ * 数值列可以和主图重复，系列字段不能等于分类字段，也不能等于已选的叠加数值。
+ * 多个叠加数值和叠加系列字段同时出现时不写系列，交给保存校验报冲突。
+ * 右轴关闭时不写这一侧的单位。
+ */
+export const persistLineBarOverlay = (
+  values: LineBarFormFields,
+): {
+  overlayFields?: string[];
+  overlaySeriesField?: string;
+  overlayRightAxis?: true;
+  overlayUnit?: string;
+  overlayUnitId?: string;
+  overlayConversionFactor?: number;
+  overlayDecimalPlaces?: number;
+} => {
+  const dimensionField = trimLineBarField(values.dimensionField);
+  const userListedValues = Array.isArray(values.valueFields);
+  const listedValues = userListedValues
+    ? normalizeLineBarFieldList(values.valueFields)
+    : [];
+  const legacyValue = trimLineBarField(values.valueField);
+  const mainValues = listedValues.length > 0
+    ? listedValues
+    : (!userListedValues && legacyValue ? [legacyValue] : []);
+  if (mainValues.length === 0) return {};
+  const overlayFields = normalizeLineBarFieldList(values.overlayFields)
+    .filter((field) => field !== dimensionField);
+  if (overlayFields.length === 0) return {};
+  const rawSeries = trimLineBarField(values.overlaySeriesField);
+  const seriesCollides = Boolean(
+    rawSeries && (rawSeries === dimensionField || overlayFields.includes(rawSeries)),
+  );
+  const overlaySeriesField = !seriesCollides && overlayFields.length < 2 ? rawSeries : '';
+  const rightAxis = values.overlayRightAxis === true;
+  const overlayUnit = trimLineBarField(values.overlayUnit);
+  const overlayUnitId = trimLineBarField(values.overlayUnitId);
+  const conversion = values.overlayConversionFactor;
+  const places = values.overlayDecimalPlaces;
+  return {
+    overlayFields,
+    ...(overlaySeriesField ? { overlaySeriesField } : {}),
+    ...(rightAxis ? { overlayRightAxis: true as const } : {}),
+    ...(rightAxis && overlayUnit ? { overlayUnit } : {}),
+    ...(rightAxis && overlayUnitId ? { overlayUnitId } : {}),
+    ...(rightAxis && typeof conversion === 'number' && Number.isFinite(conversion)
+      ? { overlayConversionFactor: conversion }
+      : {}),
+    ...(rightAxis && typeof places === 'number' && Number.isFinite(places)
+      ? { overlayDecimalPlaces: places }
+      : {}),
+  };
+};
+
+/**
+ * 叠加数值列。可以与主图数值重复。分类字段除外。
+ * 主图系列字段不再让这些列失效。
+ */
+export const activeOverlayFields = (
+  mapping?: LineBarFieldMappingInput,
+): string[] => {
+  const dimensionField = trimLineBarField(mapping?.dimensionField);
+  return normalizeLineBarFieldList(mapping?.overlayFields)
+    .filter((field) => field !== dimensionField);
+};
+
+/** 把叠加数值和系列交给主图同一套互斥规则。分类轴用主图的。 */
+export const planOverlayMapping = (
+  mapping?: LineBarFieldMappingInput,
+): LineBarMappingPlan => {
+  const dimensionField = trimLineBarField(mapping?.dimensionField);
+  const overlayFields = activeOverlayFields(mapping);
+  if (overlayFields.length === 0) return { kind: 'none' };
+  const rawSeries = trimLineBarField(mapping?.overlaySeriesField);
+  const seriesField = rawSeries && rawSeries !== dimensionField && !overlayFields.includes(rawSeries)
+    ? rawSeries
+    : '';
+  return planLineBarMapping({
+    dimensionField,
+    valueFields: overlayFields,
+    seriesField: seriesField || undefined,
+    fieldLabels: mapping?.fieldLabels,
+  });
+};
 
 export const persistLineBarFormFields = (
   values: LineBarFormFields,

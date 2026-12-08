@@ -46,6 +46,21 @@ def _merge_notification_labels(labels, instance_labels):
     return merged
 
 
+def _policy_group_organization(policy):
+    """策略组规则上的组织。不是策略组策略时返回 None。"""
+    if policy is None:
+        return None
+    rule = getattr(policy, "group_rule", None)
+    group = getattr(rule, "group", None)
+    organization = getattr(group, "organization", None)
+    if organization is None:
+        return None
+    try:
+        return int(organization)
+    except (TypeError, ValueError):
+        return None
+
+
 _DISPLAY_FIELD_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 
 
@@ -323,6 +338,10 @@ class AlertLifecycleNotifier:
         if not_targeted_ids:
             self._reset_alert_center_flags_by_ids(not_targeted_ids)
 
+        from apps.monitor.services.notice_state import refresh_notice_states
+
+        refresh_notice_states([alert.id for alert in alerts])
+
     def _mark_alert_center_notified(self, alert_ids):
         if not alert_ids:
             return
@@ -416,6 +435,9 @@ class AlertLifecycleNotifier:
 
         if alerts_to_update:
             MonitorAlert.objects.bulk_update(alerts_to_update, fields=["notice_logs"])
+            from apps.monitor.services.notice_state import refresh_notice_states
+
+            refresh_notice_states([alert.id for alert in alerts_to_update])
 
     def _resolve_notice_type_ids(self, alert):
         if alert.notice_type_ids:
@@ -720,11 +742,14 @@ class AlertLifecycleNotifier:
         }
 
     def _resolve_alert_organizations(self, alert, instance_org_map, policy=None):
-        """实例组织优先；实例无组织时回退策略组织；都没有则为空。"""
+        """策略组告警只带策略组组织。其他告警仍是实例组织优先，没有再回退策略组织。"""
+        policy = policy or self.policy
+        group_organization = _policy_group_organization(policy)
+        if group_organization is not None:
+            return [group_organization]
         organizations = instance_org_map.get(alert.monitor_instance_id)
         if organizations:
             return organizations
-        policy = policy or self.policy
         if policy and getattr(policy, "organizations", None):
             return list(policy.organizations)
         return []

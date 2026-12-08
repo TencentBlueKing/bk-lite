@@ -1111,14 +1111,6 @@ class ModelMigrate:
         # 创建模型关联
         association_resp = self.migrate_associations()
 
-        try:
-            # 检查并补充旧模型的组织字段
-            self.check_and_update_old_models_group()
-        except Exception as err:  # noqa
-            import traceback
-
-            logger.error(f"Error updating old models group: {traceback.format_exc()}")
-
         return dict(
             classification=classification_resp,
             public_enum_libraries=public_enum_library_resp,

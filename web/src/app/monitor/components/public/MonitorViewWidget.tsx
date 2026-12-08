@@ -6,16 +6,25 @@ import { useTranslation } from '@/utils/i18n';
 import CompactEmptyState from '@/components/compact-empty-state';
 import useMonitorApi from '@/app/monitor/api';
 import MonitorView from '@/app/monitor/(pages)/view/monitorView';
+import { buildMonitorHrefFromContext } from '@/app/monitor/utils/embeddedObjectLink';
 import { resolveMonitorPublicContext } from './resolveMonitorPublicContext';
 import type { MonitorPublicContext } from './resolveMonitorPublicContext';
 import { publicWidgetErrorMessage } from './publicWidgetError';
+import { useEmbeddedOpenAction } from './useEmbeddedOpenLink';
 
 export interface MonitorViewWidgetProps {
   monitorId: string;
   metricKey?: string;
+  onHeaderAction?: (action: React.ReactNode) => void;
+  hideOpenLink?: boolean;
 }
 
-const MonitorViewWidget = ({ monitorId, metricKey }: MonitorViewWidgetProps) => {
+const MonitorViewWidget = ({
+  monitorId,
+  metricKey,
+  onHeaderAction,
+  hideOpenLink,
+}: MonitorViewWidgetProps) => {
   const { t } = useTranslation();
   const { lookupInstance, getEffectivePlugins } = useMonitorApi();
   const apisRef = useRef({
@@ -61,33 +70,48 @@ const MonitorViewWidget = ({ monitorId, metricKey }: MonitorViewWidgetProps) => 
     };
   }, [monitorId, reloadKey]);
 
+  const locateHref = hideOpenLink ? '' : buildMonitorHrefFromContext(context);
+  const openLink = useEmbeddedOpenAction({
+    href: locateHref,
+    label: t('monitor.views.openInMonitor'),
+    hide: hideOpenLink || !monitorId.trim(),
+    disabled: Boolean(monitorId.trim()) && !locateHref,
+    onHeaderAction,
+  });
+  const frame = (body: React.ReactNode) => (
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
+      {openLink}
+      {body}
+    </div>
+  );
+
   if (loading) {
-    return (
-      <div className="flex min-h-[280px] items-center justify-center">
+    return frame(
+      <div className="flex min-h-[280px] flex-1 items-center justify-center">
         <Spin />
-      </div>
+      </div>,
     );
   }
   if (error || !context) {
-    return (
-      <div className="flex min-h-[280px] flex-col items-center justify-center gap-3">
+    return frame(
+      <div className="flex min-h-[280px] flex-1 flex-col items-center justify-center gap-3">
         <CompactEmptyState description={error || t('common.loadFailed')} />
         <Button onClick={() => setReloadKey((current) => current + 1)}>
           {t('common.retry')}
         </Button>
-      </div>
+      </div>,
     );
   }
   if (!context.form.instance_id) {
-    return (
-      <div className="flex min-h-[280px] items-center justify-center">
+    return frame(
+      <div className="flex min-h-[280px] flex-1 items-center justify-center">
         <CompactEmptyState description={t('common.noData')} />
-      </div>
+      </div>,
     );
   }
 
-  return (
-    <div className="h-full min-h-0 min-w-0">
+  return frame(
+    <div className="h-full min-h-0 min-w-0 flex-1">
       <MonitorView
         monitorObject={context.monitorObject}
         monitorName={context.monitorName}
@@ -95,7 +119,7 @@ const MonitorViewWidget = ({ monitorId, metricKey }: MonitorViewWidgetProps) => 
         form={context.form}
         preferredMetricKey={metricKey}
       />
-    </div>
+    </div>,
   );
 };
 

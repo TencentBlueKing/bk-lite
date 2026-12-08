@@ -23,9 +23,9 @@
     },
     "pipeline": {
       "controlUnavailable": "RUM 控制面暂不可用，无法确认接入状态。",
-      "analyticsUnavailable": "RUM 分析数据面暂不可用，指标与列表可能为空。",
+      "analyticsUnavailable": "分析不可用，指标与列表可能为空。",
       "emptyControl": "无法确认接入状态，列表暂时为空。",
-      "emptyAnalytics": "分析数据面暂不可用，列表暂时为空。"
+      "emptyAnalytics": "分析不可用，列表暂时为空。"
     },
     "common": {
       "timeWindow": "时间窗",
@@ -83,6 +83,7 @@
       "metadataNotReported": "未上报",
       "waitingForTelemetry": "等待数据",
       "healthObserving": "观察中",
+      "healthSamples": "样本 {n}",
       "errorRateHint": "错误率 = 出错会话 / 总会话",
       "trendV2": "浏览趋势",
       "loadFailed": "应用列表加载失败"
@@ -111,12 +112,12 @@
       "range7d": "近 7 天",
       "kpiPoorApps": "差体验应用",
       "kpiSessions": "会话",
-      "kpiViews": "浏览",
+      "kpiViews": "打开次数",
       "kpiErrors": "错误",
       "kpiWorstLcp": "最差 LCP",
       "kpiWorstInp": "最差 INP",
       "health": {
-        "success": "观察中",
+        "success": "良好",
         "warning": "需关注",
         "danger": "差",
         "neutral": "无样本"
@@ -143,6 +144,7 @@
       "environments": "环境",
       "releases": "版本",
       "unknown": "(未知)",
+      "noGeo": "未采集地理信息",
       "recent": "近期会话",
       "recentEmpty": "当前窗口暂无会话",
       "viewAll": "查看全部",
@@ -182,6 +184,22 @@
       "release": "发布版本",
       "releasePlaceholder": "例如 1.0.0",
       "replay": "会话回放",
+      "tracing": "关联 APM 调用链",
+      "tracingHint": "打开后，片段才会给被抽中的会话注入 traceparent。同源请求自动带上。跨域接口要填在下面，并允许 traceparent 和 tracestate。部署这段代码并访问一次后，上面的线上状态才会变。",
+      "snippetOptionsHint": "下面的选项只写入即将复制的片段。它们不是应用的当前状态，刷新后回到默认，也不会改变已经部署的页面。",
+      "tracingSnippet": "写入即将复制的片段",
+      "tracingSnippetHint": "打开后，片段才会给被抽中的会话注入 traceparent。同源请求自动带上。跨域接口要填在下面，并允许 traceparent 和 tracestate。部署这段代码并访问一次后，上面的线上状态才会变。",
+      "traceLinkLive": {
+        "loading": "正在查看最近 1 小时的上报。",
+        "linked": "线上已关联",
+        "linkedDetail": "最近 1 小时已有网络请求带上调用链。这是已上报的数据，不是下面这个开关。",
+        "unlinked": "线上未关联",
+        "unlinkedDetail": "最近 1 小时的网络请求没有调用链。打开开关，部署新片段并再访问一次，这里才会变成已关联。",
+        "no_traffic": "还没有请求",
+        "no_trafficDetail": "最近 1 小时还没有网络请求，还不能判断页面有没有关联。",
+        "unknown": "暂时无法确认",
+        "unknownDetail": "暂时读不到已上报的数据，不能判断线上是否已关联。"
+      },
       "tabNpm": "NPM",
       "tabReact": "React",
       "tabCdn": "CDN（推荐）",
@@ -243,9 +261,16 @@
       "landingPage": "落地页",
       "landingPageUnknown": "未知落地页",
       "user": "用户",
-      "userId": "用户 ID",
+      "userId": "登录账号",
+      "clientIp": "客户端 IP",
+      "timelineTruncated": "只显示前 {n} 条",
       "anonymous": "匿名",
-      "viewsCount": "浏览",
+      "viewsCount": "打开次数",
+      "notRecorded": "未录制",
+      "replayStateNotRecorded": "未录制",
+      "replayStateUnavailable": "暂不可用",
+      "replayStateMissing": "未找到",
+      "replayStateReady": "可播放",
       "duration": "时长",
       "errors": "错误",
       "hasReplay": "可回放",
@@ -295,6 +320,9 @@
       "replayUnavailable": "无法加载回放清单",
       "replayEmpty": "暂无可用回放",
       "replayEmptyHint": "会话未录制，或片段尚未就绪。",
+      "replayNotRecordedHint": "当前会话未产生屏幕录像。",
+      "replayMissingHint": "录制索引还在，但片段已经找不到。",
+      "replayPendingHint": "片段尚未就绪。",
       "replayErrors": {
         "empty": "这段回放没有可播放的分段",
         "grantMissing": "回放授权不包含目标分段",
@@ -371,11 +399,12 @@
         "cls": "CLS"
       },
       "dist": {
-        "label": "CWV 分布",
+        "label": "LCP 分布",
         "good": "良好",
         "ni": "需改进",
         "poor": "差",
-        "missing": "缺失"
+        "missing": "缺失",
+        "missingCount": "缺失 {n}"
       },
       "mom": {
         "viewsDelta": "走势"
@@ -387,10 +416,12 @@
       },
       "rootCause": {
         "ok": "体验良好",
-        "watch": "部分指标需关注",
-        "poor": "体验偏差，需排查",
+        "watch": "需改进",
+        "poor": "较差",
         "lowSample": "样本不足"
       },
+      "noSample": "无样本",
+      "samples": "{n} 个样本",
       "allReleases": "全部版本",
       "dimensionTitle": "视图维度",
       "aggregate": "聚合",
@@ -406,6 +437,8 @@
       "description": "按指纹聚合前端错误，支持问题分诊。",
       "message": "错误",
       "privateMessage": "消息已隐私化",
+      "page": "页面",
+      "otherPages": "另有 {n} 个页面",
       "untitled": "异常错误",
       "count": "次数",
       "sessions": "会话",
@@ -491,6 +524,7 @@
       "delete": "删除",
       "deleteConfirm": "确认删除漏斗「{name}」？",
       "conversionRate": "整体转化率",
+      "windowHint": "从第一步起，在所选时间范围内完成后续步骤。",
       "truncated": "步骤组合已达到统计上限，转化结果不完整",
       "topDropoff": "流失最多步骤",
       "overall": "首步→末步",
@@ -703,7 +737,7 @@
       "confirmDetail": "提交后将物理抹除该用户在该应用下的所有会话、错误与录屏数据。",
       "warning": "此操作不可逆。仅在合规要求下删除指定终端用户的 RUM 数据。",
       "endUserId": "终端用户 ID",
-      "endUserPlaceholder": "例如：user-123 或匿名会话识别 ID",
+      "endUserPlaceholder": "填写上报的登录账号，例如 admin 或 name@example.com",
       "selectApplication": "选择应用",
       "scope": "删除范围",
       "scopeAll": "全部 RUM 数据",

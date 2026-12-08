@@ -408,20 +408,35 @@ def test_list_views_fills_cwv_device_and_spark_fields():
         },
     ]
     server, base = _serve(rows)
-    _VLHandler.choose = lambda query: [
-        {
-            "rum.view.name": "/cart",
-            "views": "2",
-            "sessions": "2",
-            "lcp_p75": "1800",
-            "inp_p75": "120",
-            "cls_p75": "0.05",
-            "lcp_good": "1",
-            "lcp_needs": "0",
-            "lcp_poor": "1",
-            "mobile": "1",
-        }
-    ]
+
+    def choose(query: str) -> list[dict]:
+        if "as lcp_samples" in query and "stats by" not in query:
+            return [
+                {
+                    "lcp_p75": "41388",
+                    "lcp_samples": "2",
+                    "inp_p75": "120",
+                    "inp_samples": "1",
+                    "cls_p75": "0.05",
+                    "cls_samples": "1",
+                }
+            ]
+        return [
+            {
+                "rum.view.name": "/cart",
+                "views": "2",
+                "sessions": "2",
+                "lcp_p75": "1800",
+                "inp_p75": "120",
+                "cls_p75": "0.05",
+                "lcp_good": "1",
+                "lcp_needs": "0",
+                "lcp_poor": "1",
+                "mobile": "1",
+            }
+        ]
+
+    _VLHandler.choose = choose
     try:
         analytics = VictoriaAnalytics.open(logs_endpoint=base)
         page = analytics.list_views(
@@ -449,8 +464,12 @@ def test_list_views_fills_cwv_device_and_spark_fields():
         assert row["deviceMix"]["mobile"] == 1
         assert row["deviceMix"]["desktop"] == 1
         assert any("quantile(0.75, `rum.vital.lcp`) if (`rum.vital.lcp`:*)" in query for query in _VLHandler.queries)
-        assert "stats by" in _VLHandler.got_query
+        assert any("stats by" in query for query in _VLHandler.queries)
+        assert any("as lcp_samples" in query and "stats by" not in query for query in _VLHandler.queries)
+        assert page["summary"]["lcpP75"] == 41388.0
+        assert page["summary"]["lcpSamples"] == 2
         assert page["summary"]["inpP75"] == 120.0
+        assert page["summary"]["lcpP75"] != (4444 + 41388) / 2
     finally:
         server.shutdown()
 
@@ -726,6 +745,53 @@ def test_open_pings_only_victoria_logs_without_a_traces_address():
         analytics = VictoriaAnalytics.open(logs_endpoint=f"http://{host}:{port}", ping=True)
         assert analytics.available() is True
         assert paths == ["/health"]
+    finally:
+        server.shutdown()
+
+
+def test_session_journey_network_trace_id_follows_propagation():
+    now = datetime(2026, 8, 18, 12, 0, 0, tzinfo=timezone.utc)
+    stamp = now.isoformat().replace("+00:00", "Z")
+    rows = [
+        {
+            "_time": stamp,
+            "rum.application": "storefront",
+            "rum.session.id": "s1",
+            "rum.event.type": "network",
+            "rum.network.url": "https://shop.example.test/api",
+            "rum.network.trace_propagated": "true",
+            "rum.trace.id": "00112233445566778899aabbccddeeff",
+        },
+        {
+            "_time": stamp,
+            "rum.application": "storefront",
+            "rum.session.id": "s1",
+            "rum.event.type": "network",
+            "rum.network.url": "https://other.example.test/api",
+            "rum.network.trace_propagated": "false",
+            "rum.trace.id": "ffeeddccbbaa99887766554433221100",
+        },
+    ]
+    server, base = _serve(rows)
+
+    def choose(query: str) -> list[dict]:
+        if "| stats" in query:
+            return [{"event_count": "2", "start_time": stamp, "end_time": stamp, "view_count": "0", "error_count": "0"}]
+        return rows
+
+    _VLHandler.choose = choose
+    try:
+        analytics = VictoriaAnalytics.open(logs_endpoint=base)
+        journey = analytics.session_journey(
+            "core",
+            "storefront",
+            "s1",
+            {"from": now - timedelta(minutes=1), "to": now + timedelta(minutes=1)},
+        )
+        assert [row["traceId"] for row in journey["network"]] == [
+            "00112233445566778899aabbccddeeff",
+            "",
+        ]
     finally:
         server.shutdown()
 

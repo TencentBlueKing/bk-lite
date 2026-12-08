@@ -13,7 +13,6 @@ from apps.opspilot.services.skill_channel_aibot_long_connection import (
     DEFAULT_LONG_CONNECTION_URL,
     EMPTY_ANSWER_TEXT,
     FAILURE_TEXT,
-    PROCESSING_TEXT,
     STREAM_DEADLINE_SECONDS,
     STREAM_FINISH_LEAD_SECONDS,
     SUBSCRIBE_LOG_TEMPLATE,
@@ -25,7 +24,6 @@ from apps.opspilot.services.skill_channel_aibot_long_connection import (
     WecomAibotLongConnectionLeader,
     long_connection_credentials,
     long_connection_url,
-    visible_answer_delta,
 )
 
 SECRET_SENTINEL = "LONG_CONNECTION_SECRET_SENTINEL"
@@ -525,14 +523,50 @@ def test_upload_wecom_file_retries_failed_chunks(monkeypatch):
     assert chunk_attempts["count"] == _CHUNK_UPLOAD_MAX_RETRIES + 1
 
 
-def test_visible_answer_keeps_final_text_only():
+@pytest.mark.parametrize(
+    ("final", "choice"),
+    [("核验通过，磁盘使用率 70%。", None), ("请确认是否执行。\n\n1. 确认执行\n2. 取消", {"question": "请确认是否执行。"})],
+)
+def test_agent_keeps_only_completed_text_or_the_confirmation_prompt(final, choice):
+    from apps.opspilot.services.skill_channel_aibot_long_connection_agent import _consume_answer
+
     events = [
-        {"type": "THINKING_TEXT_MESSAGE_CONTENT", "delta": "思考过程"},
-        {"type": "TOOL_CALL_RESULT", "content": "工具结果"},
-        {"type": "TEXT_MESSAGE_CONTENT", "delta": '{"phase":"planning"}'},
-        {"type": "TEXT_MESSAGE_CONTENT", "delta": "磁盘使用率 70%"},
+        {"type": "TEXT_MESSAGE_CONTENT", "messageId": "draft", "delta": "正在执行检查"},
+        {"type": "CUSTOM", "name": "assistant_text_retract", "value": {"message_id": "draft"}},
+        {"type": "CUSTOM", "name": "job_script_output", "value": {"output": "原始作业回执"}},
+        {"type": "TOOL_CALL_RESULT", "content": "原始工具结果"},
+        {"type": "THINKING_TEXT_MESSAGE_CONTENT", "delta": "分析过程"},
+        {"type": "TEXT_MESSAGE_CONTENT", "messageId": "plan", "delta": '{"phase":'},
+        {"type": "TEXT_MESSAGE_CONTENT", "messageId": "plan", "delta": '"planning"}'},
     ]
-    assert "".join(delta for event in events if (delta := visible_answer_delta(event))) == "磁盘使用率 70%"
+    if choice:
+        events.append({"type": "CUSTOM", "name": "user_choice_request", "value": choice})
+    else:
+        events.append({"type": "CUSTOM", "name": "job_task_outcome", "value": {"status": "verified", "task_id": 42}})
+    events += [
+        {"type": "TEXT_MESSAGE_CONTENT", "messageId": "final", "delta": final[:4]},
+        {"type": "TEXT_MESSAGE_CONTENT", "messageId": "final", "delta": final[4:]},
+        {"type": "RUN_FINISHED"},
+    ]
+    published = []
+
+    async def stream():
+        for event in events:
+            yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+    request = SimpleNamespace(cancelled=False, publish=published.append)
+    assert asyncio.run(_consume_answer(request, stream())) == (None, final)
+    assert published == []
+
+
+def test_unfinished_agent_stream_does_not_release_staged_text():
+    from apps.opspilot.services.skill_channel_aibot_long_connection_agent import _consume_answer
+
+    async def stream():
+        yield 'data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"draft","delta":"暂存的正文"}\n\n'
+
+    request = SimpleNamespace(cancelled=False)
+    assert asyncio.run(_consume_answer(request, stream())) == (FAILURE_TEXT, "")
 
 
 def test_subscribe_sends_bot_id_and_secret_without_logging_secret(caplog):
@@ -716,8 +750,7 @@ def test_wecom_answer_follows_the_user_message_language(monkeypatch):
 
     async def fake_stream(params, *args, **kwargs):
         captured["reply_language"] = params.get("reply_language")
-        if False:
-            yield ""
+        yield 'data: {"type":"RUN_FINISHED"}\n\n'
 
     monkeypatch.setattr("apps.opspilot.utils.agui_chat._generate_agui_stream", fake_stream)
     monkeypatch.setattr(
@@ -768,6 +801,7 @@ def test_wecom_answer_collects_generated_file(monkeypatch):
             "value": {"filename": "report.docx", "content_base64": base64.b64encode(b"hello-file").decode("ascii")},
         }
         yield f"data: {json.dumps(payload)}\n\n"
+        yield 'data: {"type":"RUN_FINISHED"}\n\n'
 
     monkeypatch.setattr("apps.opspilot.utils.agui_chat._generate_agui_stream", fake_stream)
     monkeypatch.setattr(
@@ -816,6 +850,7 @@ def test_wecom_answer_sends_generated_attachment_tool_result(monkeypatch):
             "content": ('{"filename": "广州介绍_v1.0.txt", ' '"file_url": "/api/proxy/opspilot/bot_mgmt/workflow_attachment/download/tok.en:1:sig/"}'),
         }
         yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+        yield 'data: {"type":"RUN_FINISHED"}\n\n'
 
     monkeypatch.setattr("apps.opspilot.utils.agui_chat._generate_agui_stream", fake_stream)
     monkeypatch.setattr(
@@ -892,8 +927,7 @@ def test_wecom_answer_sends_file_saved_for_this_execution(monkeypatch):
 
     async def fake_stream(params, *args, **kwargs):
         seen["execution_id"] = params.get("execution_id")
-        if False:
-            yield ""
+        yield 'data: {"type":"RUN_FINISHED"}\n\n'
 
     monkeypatch.setattr("apps.opspilot.utils.agui_chat._generate_agui_stream", fake_stream)
     monkeypatch.setattr(
@@ -1038,7 +1072,7 @@ class TestLongConnectionConversation:
         conversation = SkillConversation.objects.get(channel=channel)
         return list(conversation.messages.order_by("id").values_list("role", "content"))
 
-    def test_text_stream_overwrites_then_finishes_with_answer_only(self):
+    def test_only_completed_text_is_sent(self):
         channel = self._saved_channel(self._skill())
         agent = RecordingAgent()
         clock = ManualClock()
@@ -1046,28 +1080,20 @@ class TestLongConnectionConversation:
         session.handle_frame(_text_frame("req-1", "@机器人 查询 CPU"))
 
         assert agent.requests[0].user_message == "查询 CPU"
-        first = _stream_body(_streams(transport)[0])
-        assert first["finish"] is False
-        assert first["content"] == PROCESSING_TEXT
-
+        assert _streams(transport) == []
         agent.requests[0].publish("磁盘")
         clock.advance(2)
         session.tick()
-        second = _stream_body(_streams(transport)[1])
-        assert second["finish"] is False
-        assert second["content"] == "磁盘"
-        assert second["id"] == first["id"]
-        assert _streams(transport)[1]["headers"]["req_id"] == "req-1"
+        assert _streams(transport) == []
 
         agent.requests[0].publish("磁盘使用率 70%")
-        clock.advance(2)
-        session.tick()
         agent.requests[0].finish()
 
-        finished = _stream_body(_streams(transport)[-1])
+        [frame] = _streams(transport)
+        finished = _stream_body(frame)
         assert finished["finish"] is True
         assert finished["content"] == "磁盘使用率 70%"
-        assert finished["id"] == first["id"]
+        assert frame["headers"]["req_id"] == "req-1"
         assert self._history(channel) == [("user", "查询 CPU"), ("assistant", "磁盘使用率 70%")]
 
     def test_finish_sends_image_bytes_and_keeps_url_in_history(self, monkeypatch, caplog):
@@ -1101,19 +1127,17 @@ class TestLongConnectionConversation:
         agent.requests[0].publish(answer)
         clock.advance(2)
         session.tick()
-        refresh = _stream_body(_streams(transport)[-1])
-        assert refresh["finish"] is False
-        assert "SENTINEL_IMAGE_URL" not in refresh["content"]
-        assert "msg_item" not in refresh
+        assert _streams(transport) == []
 
         caplog.set_level(logging.INFO, logger="opspilot")
         agent.requests[0].finish()
-        finished = _stream_body(_streams(transport)[-2])
+        [text_reply, image_reply] = _streams(transport)
+        finished = _stream_body(text_reply)
         assert finished["finish"] is True
         assert finished["content"] == "说明"
         assert "msg_item" not in finished
         assert image_url not in json.dumps(finished)
-        image_message = transport.sent[-1]["body"]
+        image_message = image_reply["body"]
         assert image_message == {"msgtype": "image", "image": {"media_id": "media-img"}}
         assert uploaded == {"filename": "image-1.png", "content": image_bytes, "media_type": "image"}
         assert self._history(channel)[-1] == ("assistant", answer)
@@ -1145,7 +1169,6 @@ class TestLongConnectionConversation:
 
         assert agent.requests == []
         assert SkillConversation.objects.filter(channel=channel).count() == 0
-        assert all(item["content"] != PROCESSING_TEXT for item in (_stream_body(frame) for frame in _streams(transport)))
 
     def test_events_are_ignored(self):
         channel = self._saved_channel(self._skill())
@@ -1156,159 +1179,27 @@ class TestLongConnectionConversation:
         assert transport.sent == []
         assert agent.requests == []
 
-    def test_interrupt_ends_displayed_text_and_keeps_partial_answer(self):
+    def test_cancelled_turn_discards_staged_text_and_files(self):
         channel = self._saved_channel(self._skill())
         agent = RecordingAgent()
         session, transport, _clock = self._session(channel, agent)
         session.handle_frame(_text_frame("req-1", "第一句", chattype="group", chatid="room-1", userid="user-1"))
-        agent.requests[0].publish("半截回答")
+        old_request = agent.requests[0]
+        old_request.publish("半截回答\n\n![图](https://example.com/a.png)")
+        old_request.add_generated_file("old.txt", b"staged")
         session.handle_frame(_text_frame("req-2", "第二句", chattype="group", chatid="room-1", userid="user-1"))
+        old_request.finish()
 
-        frames = _streams(transport)
-        assert _stream_body(frames[0])["content"] == PROCESSING_TEXT
-        assert _stream_body(frames[0])["finish"] is False
-        assert _stream_body(frames[1])["content"] == "半截回答"
-        assert _stream_body(frames[1])["finish"] is True
-        assert frames[1]["headers"]["req_id"] == "req-1"
-        assert _stream_body(frames[2])["content"] == PROCESSING_TEXT
-        assert frames[2]["headers"]["req_id"] == "req-2"
-        assert agent.requests[0].cancelled is True
+        assert transport.sent == []
+        assert old_request.cancelled is True
         assert agent.requests[1].user_message == "第二句"
-        assert self._history(channel) == [
-            ("user", "第一句"),
-            ("assistant", "半截回答"),
-            ("user", "第二句"),
-        ]
-        assert not any("第一句" in content and "第二句" in content for _role, content in self._history(channel))
-
-    def test_interrupt_without_body_does_not_store_processing_text(self):
-        channel = self._saved_channel(self._skill())
-        agent = RecordingAgent()
-        session, transport, _clock = self._session(channel, agent)
-        session.handle_frame(_text_frame("req-1", "第一句"))
-        session.handle_frame(_text_frame("req-2", "第二句"))
-
-        assert _stream_body(_streams(transport)[1])["finish"] is True
-        assert _stream_body(_streams(transport)[1])["content"] == PROCESSING_TEXT
         assert self._history(channel) == [("user", "第一句"), ("user", "第二句")]
+        agent.requests[1].publish("第二句的结论")
+        agent.requests[1].finish()
 
-    def test_interrupt_delivers_images_from_generated_answer(self, monkeypatch, caplog):
-        from apps.opspilot.services.skill_channel_aibot_long_connection import IMAGE_REPLY_LOG_TEMPLATE, IMAGE_SENT_LOG_TEMPLATE
-
-        image_url = "https://blocked.example/a.png?sig=SENTINEL_IMAGE_URL"
-        image_bytes = b"\x89PNG\r\n\x1a\nhello"
-
-        def fake_outbound(text):
-            if image_url in text:
-                return "说明", [("image-1.png", image_bytes)]
-            return text, []
-
-        monkeypatch.setattr(
-            "apps.opspilot.services.skill_channel_aibot_long_connection.wecom_long_connection_outbound",
-            fake_outbound,
-        )
-        uploaded = {}
-
-        def fake_upload(exchange, *, filename, content, media_type="file"):
-            uploaded["filename"] = filename
-            uploaded["content"] = content
-            uploaded["media_type"] = media_type
-            return "media-img"
-
-        monkeypatch.setattr(
-            "apps.opspilot.services.skill_channel_aibot_long_connection.upload_wecom_file",
-            fake_upload,
-        )
-        channel = self._saved_channel(self._skill())
-        agent = RecordingAgent()
-        session, transport, _clock = self._session(channel, agent)
-        transport.exchange = lambda payload: transport.sent.append(payload) or {"errcode": 0}
-        session.handle_frame(_text_frame("req-1", "第一句"))
-        answer = f"说明\n\n![图]({image_url})"
-        agent.requests[0].publish(answer)
-        caplog.set_level(logging.INFO, logger="opspilot")
-        session.handle_frame(_text_frame("req-2", "第二句"))
-
-        assert _stream_body(_streams(transport)[1])["finish"] is True
-        assert _stream_body(_streams(transport)[1])["content"] == "说明"
-        assert _streams(transport)[1]["headers"]["req_id"] == "req-1"
-        image_at = next(index for index, item in enumerate(transport.sent) if (item.get("body") or {}).get("msgtype") == "image")
-        next_stream_at = next(
-            index
-            for index, item in enumerate(transport.sent)
-            if item.get("headers", {}).get("req_id") == "req-2" and (item.get("body") or {}).get("msgtype") == "stream"
-        )
-        assert image_at < next_stream_at
-        assert transport.sent[image_at] == {
-            "cmd": "aibot_respond_msg",
-            "headers": {"req_id": "req-1"},
-            "body": {"msgtype": "image", "image": {"media_id": "media-img"}},
-        }
-        assert uploaded == {"filename": "image-1.png", "content": image_bytes, "media_type": "image"}
-        assert ("assistant", answer) in self._history(channel)
-        rendered = " ".join(record.getMessage() for record in caplog.records)
-        assert "SENTINEL_IMAGE_URL" not in rendered
-        image_logs = [record for record in caplog.records if record.msg == IMAGE_REPLY_LOG_TEMPLATE]
-        assert image_logs[-1].args == (channel.id, 1)
-        sent_logs = [record for record in caplog.records if record.msg == IMAGE_SENT_LOG_TEMPLATE]
-        assert sent_logs[-1].args == (channel.id,)
-
-    def test_interrupt_delivers_images_already_stripped_from_the_finish_frame(self, monkeypatch):
-        image_url = "https://blocked.example/a.png?sig=SENTINEL_IMAGE_URL"
-        image_bytes = b"\x89PNG\r\n\x1a\nhello"
-        calls = []
-
-        def fake_outbound(text):
-            calls.append(text)
-            if image_url in text:
-                return "说明", [("image-1.png", image_bytes)]
-            return text, []
-
-        monkeypatch.setattr(
-            "apps.opspilot.services.skill_channel_aibot_long_connection.wecom_long_connection_outbound",
-            fake_outbound,
-        )
-        uploaded = []
-
-        def fake_upload(exchange, *, filename, content, media_type="file"):
-            uploaded.append((filename, content, media_type))
-            return "media-img"
-
-        monkeypatch.setattr(
-            "apps.opspilot.services.skill_channel_aibot_long_connection.upload_wecom_file",
-            fake_upload,
-        )
-        channel = self._saved_channel(self._skill())
-        agent = RecordingAgent()
-        clock = ManualClock()
-        session, transport, clock = self._session(channel, agent, clock)
-        transport.exchange = lambda payload: transport.sent.append(payload) or {"errcode": 0}
-        session.handle_frame(_text_frame("req-1", "看图"))
-        answer = f"说明\n\n![图]({image_url})"
-        agent.requests[0].publish(answer)
-        clock.advance(2)
-        session.tick()
-        assert not any((item.get("body") or {}).get("msgtype") == "image" for item in transport.sent)
-        session.handle_frame(_text_frame("req-2", "下一句"))
-
-        assert calls == [answer]
-        finished = [
-            item
-            for item in transport.sent
-            if (item.get("body") or {}).get("msgtype") == "stream" and (item["body"]["stream"]["finish"] is True)
-        ]
-        assert finished[0]["headers"]["req_id"] == "req-1"
-        assert finished[0]["body"]["stream"]["content"] == "说明"
-        assert image_url not in json.dumps(finished[0]["body"]["stream"])
-        assert uploaded == [("image-1.png", image_bytes, "image")]
-        image_at = next(index for index, item in enumerate(transport.sent) if (item.get("body") or {}).get("msgtype") == "image")
-        next_stream_at = next(
-            index
-            for index, item in enumerate(transport.sent)
-            if item.get("headers", {}).get("req_id") == "req-2" and (item.get("body") or {}).get("msgtype") == "stream"
-        )
-        assert image_at < next_stream_at
-        assert transport.sent[image_at]["headers"]["req_id"] == "req-1"
+        [frame] = transport.sent
+        assert frame["headers"]["req_id"] == "req-2"
+        assert _stream_body(frame)["content"] == "第二句的结论"
 
     def test_timeout_without_body_ends_with_timeout_copy(self):
         channel = self._saved_channel(self._skill())
@@ -1324,7 +1215,7 @@ class TestLongConnectionConversation:
         finished = _stream_body(_streams(transport)[-1])
         assert finished["finish"] is True
         assert finished["content"] == TIMEOUT_TEXT
-        assert len(_streams(transport)) == 2
+        assert len(_streams(transport)) == 1
         assert self._history(channel) == [("user", "慢问题"), ("assistant", TIMEOUT_TEXT)]
 
     def test_timeout_finishes_before_the_ten_minute_mark(self):
@@ -1336,7 +1227,7 @@ class TestLongConnectionConversation:
         clock.advance(STREAM_DEADLINE_SECONDS - STREAM_FINISH_LEAD_SECONDS - 1)
         session.tick()
 
-        assert _stream_body(_streams(transport)[-1])["finish"] is False
+        assert _streams(transport) == []
         clock.advance(1)
         session.tick()
         finished = _stream_body(_streams(transport)[-1])
@@ -1344,7 +1235,7 @@ class TestLongConnectionConversation:
         assert finished["content"] == TIMEOUT_TEXT
         assert clock.now() - 1_000 < STREAM_DEADLINE_SECONDS
 
-    def test_timeout_with_body_keeps_that_body(self):
+    def test_timeout_discards_staged_text(self):
         channel = self._saved_channel(self._skill())
         agent = RecordingAgent()
         clock = ManualClock()
@@ -1356,8 +1247,8 @@ class TestLongConnectionConversation:
 
         finished = _stream_body(_streams(transport)[-1])
         assert finished["finish"] is True
-        assert finished["content"] == "已经写出的正文"
-        assert self._history(channel) == [("user", "慢问题"), ("assistant", "已经写出的正文")]
+        assert finished["content"] == TIMEOUT_TEXT
+        assert self._history(channel) == [("user", "慢问题"), ("assistant", TIMEOUT_TEXT)]
 
     def test_stream_error_uses_the_channel_failure_copy(self, monkeypatch):
         channel = self._saved_channel(self._skill())
@@ -1382,7 +1273,7 @@ class TestLongConnectionConversation:
         assert self._history(channel) == [("user", "会失败"), ("assistant", failure)]
         assert FAILURE_TEXT not in finished["content"]
 
-    def test_failure_replaces_the_message_and_history(self):
+    def test_failure_discards_staged_text(self):
         channel = self._saved_channel(self._skill())
         agent = RecordingAgent()
         session, transport, _clock = self._session(channel, agent)
@@ -1456,7 +1347,7 @@ class TestLongConnectionConversation:
         assert file_reply["headers"]["req_id"] == "req-1"
         assert file_reply["body"] == {"msgtype": "file", "file": {"media_id": "media-1"}}
 
-    def test_empty_answer_finishes_instead_of_leaving_processing_text(self):
+    def test_empty_answer_sends_a_final_notice(self):
         channel = self._saved_channel(self._skill())
         agent = RecordingAgent()
         session, transport, _clock = self._session(channel, agent)

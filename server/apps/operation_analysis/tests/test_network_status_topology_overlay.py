@@ -38,9 +38,9 @@ def test_collect_overlay_ids_prefers_unique_builtin():
     assert collect_network_status_topology_overlay_datasource_ids() == {cmdb.id, monitor.id}
 
 
-def test_collect_overlay_ids_prefers_instance_scoped_alerts_when_two_builtins_share_api():
+def test_collect_overlay_ids_skips_ambiguous_alerts_even_when_builtins_share_api():
     cmdb = _ds(CMDB_API, ds_id=18, name="CMDB 实例监控ID映射")
-    alerts = DataSourceAPIModel.objects.create(
+    DataSourceAPIModel.objects.create(
         name="监控活跃告警",
         rest_api=MONITOR_API,
         is_build_in=True,
@@ -58,17 +58,17 @@ def test_collect_overlay_ids_prefers_instance_scoped_alerts_when_two_builtins_sh
         created_by="s",
         updated_by="s",
     )
-    assert collect_network_status_topology_overlay_datasource_ids() == {cmdb.id, alerts.id}
+    assert collect_network_status_topology_overlay_datasource_ids() == {cmdb.id}
 
 
-def test_collect_overlay_ids_skips_ambiguous_unless_unique_builtin():
+def test_collect_overlay_ids_skips_ambiguous_even_if_one_is_builtin():
     _ds(CMDB_API, builtin=False, ds_id=31, name="cmdb-a")
     cmdb_b = _ds(CMDB_API, builtin=False, ds_id=41, name="cmdb-b")
     monitor = _ds(MONITOR_API, ds_id=32)
     assert collect_network_status_topology_overlay_datasource_ids() == {monitor.id}
 
     DataSourceAPIModel.objects.filter(id=cmdb_b.id).update(is_build_in=True)
-    assert collect_network_status_topology_overlay_datasource_ids() == {monitor.id, cmdb_b.id}
+    assert collect_network_status_topology_overlay_datasource_ids() == {monitor.id}
 
 
 def test_view_sets_detects_nested_dashboard_and_screen():

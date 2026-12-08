@@ -1,10 +1,10 @@
 # 118 个采集入口：原始表单恢复与凭据类型分类
 
-> 后续确认：原表单字段继续保留，56 个 SSH JOB 的已有凭据绑定现改为 SSH，PC 使用 WinRM／SSH；以下原始绑定属于历史记录。当前分类及兼容规则见[最新内置目录](../../../docs/cmdb-collection-credential-type-mapping.md)。
+> 后续确认：原表单字段继续保留，56 个 SSH JOB 的已有凭据绑定现改为 SSH，PC 使用 WinRM／SSH；以下原始绑定属于历史记录。当前分类及兼容规则见[最新内置目录](../../../server/apps/cmdb/docs/notes/cmdb-collection-credential-type-mapping.md)。
 
-> Stargazer 后续补查：15 项认证依据已确认，3 项待确认；有效类型修正及采集实现边界见[最新逐项结论](../../../docs/cmdb-18-stargazer-auth-followup-2026-09-16.md)。
+> Stargazer 后续补查：15 项认证依据已确认，3 项待确认；有效类型修正及采集实现边界见[最新逐项结论](../../../server/apps/cmdb/docs/notes/cmdb-18-stargazer-auth-followup-2026-09-16.md)。
 
-> 2026-09-16 更新：最新脚本依据、有效表单修正及 18 项待确认清单见[118 项逐插件复核](../../../docs/cmdb-collection-script-credential-audit-2026-09-16.md)。下文原字段保留历史证据，当前有效配置以新复核表为准。
+> 2026-09-16 更新：最新脚本依据、有效表单修正及 18 项待确认清单见[118 项逐插件复核](../../../server/apps/cmdb/docs/notes/cmdb-collection-script-credential-audit-2026-09-16.md)。下文原字段保留历史证据，当前有效配置以新复核表为准。
 
 日期：2026-09-15。**本文替代此前“按 credential_binding 选择表单”的审计结论。**
 

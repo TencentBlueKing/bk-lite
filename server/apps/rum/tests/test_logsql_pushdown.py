@@ -27,6 +27,7 @@ from apps.rum.services.logsql_stats import (
     release_first_issue_query,
     sample_text,
     session_page_query,
+    trace_link_query,
     view_stats_query,
 )
 from apps.rum.services.monitors import MemoryEventStore, MemoryPolicyStore
@@ -418,6 +419,7 @@ def test_stats_queries_use_v138_functions():
         catalog_health_query("core", ["storefront"]),
         catalog_spark_query("core", ["storefront"], timedelta(hours=1)),
         overview_device_query("core", "storefront"),
+        trace_link_query("core", "storefront"),
     ]
     for query in queries:
         assert "any(" not in query
@@ -429,6 +431,26 @@ def test_stats_queries_use_v138_functions():
     assert "values(`user_agent.original`)" in queries[0]
     for query in queries:
         _assert_balanced(query)
+
+
+def test_trace_link_observation_reads_propagated_network_rows():
+    from apps.rum.services.victoria_analytics import VictoriaAnalytics
+
+    class _Rows:
+        def __init__(self, rows):
+            self.rows = rows
+            self.query = ""
+
+        def query_logs(self, query, start, end, limit=0):
+            self.query = query
+            return self.rows
+
+    linked = _Rows([{"requests": "4", "linked": "1"}])
+    assert VictoriaAnalytics(linked).trace_link_observation("core", "shop") == {"state": "linked", "window": "1h"}
+    assert '"rum.application":in("shop")' in linked.query
+    assert '"rum.network.trace_propagated":"true"' in linked.query
+    assert VictoriaAnalytics(_Rows([{"requests": "2", "linked": "0"}])).trace_link_observation("core", "shop")["state"] == "unlinked"
+    assert VictoriaAnalytics(_Rows([])).trace_link_observation("core", "shop")["state"] == "no_traffic"
 
 
 def _assert_balanced(query: str) -> None:
@@ -453,6 +475,43 @@ def _assert_balanced(query: str) -> None:
             assert depth >= 0, query
     assert not quote, query
     assert depth == 0, query
+
+
+def test_landing_page_uses_the_earliest_view_then_url_path():
+    from apps.rum.services.logsql_stats import error_list_query, session_page_query
+
+    named = map_session_row({"entry_view": "/node-manager/cloudregion", "entry_url": "https://example.test/later"})
+    assert named["entryRoute"] == "/node-manager/cloudregion"
+    from_url = map_session_row({"entry_view": "", "entry_url": "https://example.test/node-manager/collector?q=1"})
+    assert from_url["entryRoute"] == "/node-manager/collector"
+    unknown = map_session_row({"entry_view": "", "entry_url": ""})
+    assert unknown["entryRoute"] == ""
+    packed = map_session_row(
+        {"entry_row": '{"_time":"2026-12-01T06:17:33.161Z","rum.view.name":"/no-found","rum.page.url":"http://localhost:3000/no-found"}'}
+    )
+    assert packed["entryRoute"] == "/no-found"
+    time_only = map_session_row({"entry_view": '{"_time":"2026-12-01T06:17:33.161Z"}', "entry_url": '{"_time":"2026-12-01T06:17:33.161Z"}'})
+    assert time_only["entryRoute"] == ""
+    login = map_session_row({"user_login": "admin@example.com", "user_id": "abc"})
+    assert login["userId"] == "admin@example.com"
+    old = map_session_row({"user_id": "a" * 64})
+    assert old["userId"] == ""
+    query = session_page_query("core", _opts(userId="admin"))
+    assert '"rum.user.login":"admin"' in query
+    assert "rum.user.id" not in query.split("count_uniq", 1)[0] or '"rum.user.id":"admin"' not in query
+    hashed = "a" * 64
+    hashed_query = session_page_query("core", _opts(userId=hashed))
+    assert f'"rum.user.login":"{hashed}"' in hashed_query
+    assert f'"rum.user.id":"{hashed}"' in hashed_query
+    issue = map_error_issue({"last_view": "/rum/views", "view_pages": "3", "rum.error.fingerprint": "fp"})
+    assert issue["page"] == "/rum/views"
+    packed_issue = map_error_issue(
+        {"last_view": '{"_time":"2026-12-01T06:22:00Z","rum.view.name":"/node-manager/cloudregion/install"}', "view_pages": "3"}
+    )
+    assert packed_issue["page"] == "/node-manager/cloudregion/install"
+    assert issue["otherPages"] == 2
+    assert "row_max(_time) as last_view" in error_list_query("core", _opts())
+    assert 'row_min(_time) if ("rum.event.type":view) as entry_row' in query
 
 
 def test_sample_text_reads_one_values_element():

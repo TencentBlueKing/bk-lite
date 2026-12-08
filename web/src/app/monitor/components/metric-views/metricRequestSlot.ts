@@ -44,7 +44,19 @@ interface ExecuteMetricViewRequestInput<T> {
   post: () => Promise<T>;
   handleResponse?: (response: T) => void | Promise<void>;
   onCancelled?: () => void;
+  onFailed?: () => void;
   onCurrentSettled?: () => void;
+}
+
+function isDiscardedMetricQueryError(error: unknown): boolean {
+  const name = errorName(error);
+  if (name === 'AbortError' || name === 'CanceledError' || name === 'CancelledError') {
+    return true;
+  }
+  if (error && typeof error === 'object' && 'code' in error) {
+    return (error as { code?: unknown }).code === 'ERR_CANCELED';
+  }
+  return false;
 }
 
 function errorName(error: unknown): string {
@@ -65,8 +77,10 @@ export async function executeMetricViewRequest<T>(
     }
     await input.handleResponse?.(response);
   } catch (error: unknown) {
-    if (errorName(error) === 'CancelledError') {
+    if (isDiscardedMetricQueryError(error)) {
       input.onCancelled?.();
+    } else {
+      input.onFailed?.();
     }
   } finally {
     if (releaseMetricRequestSlotIfCurrent(input.slots, input.metricId, input.controller)) {

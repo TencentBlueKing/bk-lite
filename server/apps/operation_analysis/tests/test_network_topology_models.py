@@ -284,7 +284,7 @@ def test_clean_view_sets_rejects_duplicate_asset_within_canvas():
         topology.clean_view_sets()
     detail = exc.value.message_dict if hasattr(exc.value, "message_dict") else exc.value.messages
     joined = " ".join(str(item) for items in detail.values() for item in items)
-    assert "重复" in joined and INST_ID_10001 in joined
+    assert "重复" in joined and str(INST_ID_10001) in joined
 
 
 @pytest.mark.django_db

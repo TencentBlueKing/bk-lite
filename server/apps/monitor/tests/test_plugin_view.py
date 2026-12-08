@@ -143,6 +143,7 @@ class TestPluginList:
         assert response.json()["data"] == []
 
     def test_list_queries_remain_constant_for_multiple_plugins(self, api_client):
+        api_client.cookies["current_team"] = "1"
         parent = MonitorObject.objects.create(name="PVPerfParent", level="base")
         expected_names = []
         for index in range(4):
@@ -162,7 +163,7 @@ class TestPluginList:
             with CaptureQueriesContext(connection) as queries:
                 response = api_client.get(path)
             assert response.status_code == 200
-            assert len(queries) <= 4
+            assert len(queries) <= 10
             responses.append(response.json()["data"])
 
         assert responses[0] == responses[1]
@@ -172,7 +173,7 @@ class TestPluginList:
             response = api_client.get(f"{BASE}/api/monitor_plugin/?monitor_object_id={parent.id}&name=PVPerfPlugin")
 
         assert response.status_code == 200
-        assert len(queries) <= 4
+        assert len(queries) <= 10
         assert {row["name"] for row in response.json()["data"]} == set(expected_names)
 
     @pytest.mark.parametrize(

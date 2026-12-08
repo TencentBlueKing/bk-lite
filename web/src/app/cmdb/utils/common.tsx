@@ -46,6 +46,7 @@ import TagCascaderEditor from './tagCascaderEditor';
 import TagCapsuleGroup from '@/components/tag-capsule-group';
 import { getTagDisplayText } from '@/app/cmdb/utils/tag';
 import { HealthStatusTag, formatPowerState } from '@/app/cmdb/utils/health';
+import AttrFieldHint from '@/app/cmdb/components/attrFieldHint';
 import { YesNoBadge } from '@/app/cmdb/utils/statusTone';
 import {
   FileFieldUpload,
@@ -152,7 +153,7 @@ const TableFieldReadonlyDisplay: React.FC<{
       return sum + (col.column_type === 'number' ? 160 : 220);
     }, 0);
 
-    return Math.max(totalColumnWidth, 960);
+    return totalColumnWidth;
   }, [sortedCols]);
 
   const handleExport = () => {
@@ -462,12 +463,25 @@ export const getAssetColumns = (config: {
   attrList: AttrFieldType[];
   userList?: UserItem[];
   t?: any;
+  showFieldHint?: boolean;
+  sortable?: boolean;
 }): ColumnItem[] => {
+  const showFieldHint = config.showFieldHint !== false;
+  const sortable = config.sortable === true;
   return config.attrList.map((item: AttrFieldType) => {
     const attrType = item.attr_type;
     const attrId = item.attr_id;
     const columnItem: ColumnItem = {
       title: item.attr_name,
+      headerTitle: showFieldHint ? (
+        <AttrFieldHint
+          name={item.attr_name}
+          attrType={attrType}
+          userPrompt={item.user_prompt}
+          placement="bottomLeft"
+          t={config.t}
+        />
+      ) : undefined,
       dataIndex: attrId,
       key: attrId,
       width: 180,
@@ -475,6 +489,9 @@ export const getAssetColumns = (config: {
       ellipsis: {
         showTitle: false,
       },
+      ...(sortable && ['int', 'float', 'time', 'bool', 'str'].includes(attrType)
+        ? { sorter: () => 0 }
+        : {}),
     };
     switch (attrType) {
       case 'user':

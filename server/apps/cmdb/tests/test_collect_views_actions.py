@@ -31,6 +31,7 @@ def superuser(authenticated_user):
     u.group_list = [{"id": 1}]
     u.roles = ["admin"]
     u.domain = "domain.com"
+    u.locale = "zh-Hans"
     return u
 
 
@@ -675,7 +676,7 @@ def test_collect_task_names_includes_plugin_meta(superuser, monkeypatch):
     CollectModels.objects.create(name="ctn", task_type=CollectPluginTypes.HOST, model_id="host", cycle_value_type="cycle", team=[1], is_visible=True)
     monkeypatch.setattr(
         "apps.cmdb.views.collect.get_collect_obj_tree",
-        lambda: [{"id": "compute", "name": "计算", "children": [{"id": "host", "name": "主机"}]}],
+        lambda **kwargs: [{"id": "compute", "name": "计算", "children": [{"id": "host", "name": "主机"}]}],
     )
     request = _req("get", superuser, current_team="1")
     resp = CollectModelViewSet.as_view({"get": "collect_task_names"})(request)
@@ -711,7 +712,7 @@ def test_collect_task_names_distinguishes_physical_server_protocol_plugins(super
     CollectModels.objects.create(name="redfish", params={"collection_protocol": "redfish"}, **common)
     monkeypatch.setattr(
         "apps.cmdb.views.collect.get_collect_obj_tree",
-        lambda: [
+        lambda **kwargs: [
             {
                 "id": "host_manage",
                 "name": "主机物理主机",
@@ -731,9 +732,9 @@ def test_collect_task_names_distinguishes_physical_server_protocol_plugins(super
     assert by_name["ssh"]["plugin"] == "physcial_server"
     assert by_name["ssh"]["plugin_name"] == "物理服务器 SSH"
     assert by_name["legacy-ipmi"]["plugin"] == "physcial_server_ipmi"
-    assert by_name["legacy-ipmi"]["plugin_name"] == "物理服务器 IPMI"
+    assert by_name["legacy-ipmi"]["plugin_name"] == "【BETA】物理服务器 IPMI"
     assert by_name["redfish"]["plugin"] == "physcial_server_redfish"
-    assert by_name["redfish"]["plugin_name"] == "物理服务器 Redfish"
+    assert by_name["redfish"]["plugin_name"] == "【BETA】物理服务器 Redfish"
 
 
 @pytest.mark.django_db

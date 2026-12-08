@@ -36,6 +36,8 @@ import CustomTable from '@/components/custom-table';
 import Permission from '@/components/permission';
 import MarkdownRenderer from '@/components/markdown';
 import ExecutionStatusBadge from '@/components/execution-status-badge';
+import { SourcePullResults, SourceWriteDetails } from '@/app/job/components/source-pull-results';
+import OrganizationTags, { getOrganizationColumnWidth } from '@/app/job/components/organization-tags';
 import VersionBadge from '@/components/version-badge';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
@@ -222,11 +224,12 @@ const JobRecordPage = () => {
       !!detail.target_path ||
       !!detail.files?.length;
 
-    const mappedHosts = ((detail.target_list as Array<{ target_id?: number; node_id?: string; name?: string; ip?: string; os?: string }> | undefined) || []).map((target) => ({
+    const mappedHosts = ((detail.target_list as Array<{ target_id?: number; node_id?: string; name?: string; ip?: string; os?: string; cloud_region_id?: number }> | undefined) || []).map((target) => ({
       key: String(target.target_id || target.node_id || ''),
       hostName: target.name || '',
       ipAddress: target.ip || '',
       cloudRegion: '-',
+      cloudRegionId: target.cloud_region_id,
       osType: target.os || '-',
       currentDriver: '-',
     }));
@@ -449,6 +452,13 @@ const JobRecordPage = () => {
         const label = record.trigger_source_display || record.source_display || config.label;
         return <Tag color={config.color}>{label}</Tag>;
       },
+    },
+    {
+      title: t('job.organization'),
+      dataIndex: 'team_name',
+      key: 'team_name',
+      width: getOrganizationColumnWidth(data),
+      render: (_: unknown, record: JobRecord) => <OrganizationTags names={record.team_name} />,
     },
     {
       title: t('job.executionStatus'),
@@ -835,6 +845,9 @@ const JobRecordPage = () => {
 
     return (
       <div className="w-full h-full flex flex-col overflow-hidden">
+        <p className="mb-2 shrink-0 px-1 text-xs leading-snug text-[var(--color-text-3)]">
+          {t('job.includeSubgroupsPageNote')}
+        </p>
         {/* Header Card */}
         <div className="mb-4 shrink-0 rounded-lg border border-(--color-border-1) bg-(--color-bg-1) px-6 py-4">
           {/* Title Row */}
@@ -906,6 +919,12 @@ const JobRecordPage = () => {
                   {detail.trigger_source_display || detail.source_display || '-'}
                 </Tag>
               </div>
+              <div className="flex items-center">
+                <span className="text-[var(--color-text-3)]">{t('job.organization')}</span>
+                <span className="ml-2">
+                  <OrganizationTags names={detail.team_name} />
+                </span>
+              </div>
               <div>
                 <span className="text-[var(--color-text-3)]">{t('job.initiator')}</span>
                 <span className="ml-2 text-[var(--color-text-1)]">
@@ -964,6 +983,7 @@ const JobRecordPage = () => {
         </div>
 
         {/* Main Content: Host List + Log Panel */}
+        <SourcePullResults detail={detail} />
         <div className="flex gap-4 flex-1 min-h-0">
           {/* Left: Target Host List */}
           <div className="flex w-80 shrink-0 flex-col rounded-lg border border-(--color-border-1) bg-(--color-bg-1)">
@@ -1027,6 +1047,7 @@ const JobRecordPage = () => {
 
           {/* Right: Execution Log Panel */}
           <div className="flex min-w-0 flex-1 flex-col rounded-lg border border-(--color-border-1) bg-(--color-bg-1)">
+            <SourceWriteDetails detail={detail} targetKey={selectedTarget?.target_key} />
             {/* Log Header */}
             <div className="flex items-center justify-between border-b border-(--color-border-1) px-4 py-3">
               <div className="flex items-center gap-2">
@@ -1295,8 +1316,11 @@ const JobRecordPage = () => {
       <TopSection
         title={scopedTaskId ? (taskName || t('job.executionRecords')) : t('job.jobRecord')}
         content={scopedTaskId ? t('job.scheduledTaskRecordsDesc') : t('job.jobRecordDesc')}
-        className="mb-4 shrink-0"
+        className="mb-2 shrink-0"
       />
+      <p className="mb-4 shrink-0 px-1 text-xs leading-snug text-[var(--color-text-3)]">
+        {t('job.includeSubgroupsPageNote')}
+      </p>
 
       {/* Table Section */}
       <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-(--color-border-1) bg-(--color-bg-1) px-6 py-6">

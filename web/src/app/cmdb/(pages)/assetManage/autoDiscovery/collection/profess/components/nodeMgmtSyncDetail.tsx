@@ -161,6 +161,7 @@ const NodeMgmtSyncDetail: React.FC<NodeMgmtSyncDetailProps> = ({ open }) => {
     || task?.reconcile_error_code
     || '';
   const detail = displayPayload?.detail;
+  const hasSourceCounts = Boolean(detail?.source_pulled || detail?.source_reported);
   const displayMessage: CollectTaskMessage = displayPayload?.message || syncRun?.message || {
     all: 0,
     add: 0,
@@ -428,8 +429,16 @@ const NodeMgmtSyncDetail: React.FC<NodeMgmtSyncDetailProps> = ({ open }) => {
             <Alert
               type={healthAlert.type}
               message={t(healthAlert.textKey)}
-              description={collectDiagnoses.length ? (
+              description={(collectDiagnoses.length || hasSourceCounts) ? (
                 <div className="flex flex-col gap-1">
+                  {hasSourceCounts ? (
+                    <div>
+                      {t('Collection.nodeMgmtSync.pullSummary', undefined, {
+                        pulled: String(detail?.source_pulled || 0),
+                        reported: String(detail?.source_reported || 0),
+                      })}
+                    </div>
+                  ) : null}
                   {collectDiagnoses.map((item) => (
                     <div key={`${item.cloud_region_id}-${item.task_id}-${item.decision}`}>
                       {t(getCollectDecisionTextKey(item.decision), undefined, {

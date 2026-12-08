@@ -322,6 +322,9 @@ class TestLoginInfoView:
             group_list=[{"name": "T"}],
             roles=["r1"],
             group_tree=[],
+            module_group_tree=[],
+            module_admin_apps=[],
+            module_auditor_apps=[],
             locale="en",
             timezone="UTC",
         )
@@ -343,6 +346,9 @@ class TestLoginInfoView:
             group_list=[],
             roles=["auditor"],
             group_tree=[],
+            module_group_tree=[],
+            module_admin_apps=[],
+            module_auditor_apps=[],
             locale="en",
             timezone="UTC",
         )

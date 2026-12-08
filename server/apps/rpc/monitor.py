@@ -69,6 +69,20 @@ class Monitor(object):
         """
         return self.ingest_client.run("monitor_clear_cmdb_id", params=kwargs)
 
+    def query_active_alerts_from_alert_center(self, alert_ids):
+        """告警中心查询仍为 new 的监控告警 ID。走 ingest_client NATS。"""
+        return self.ingest_client.run(
+            "monitor_query_active_alerts_from_alert_center",
+            params={"alert_ids": alert_ids},
+        )
+
+    def close_alerts_from_alert_center(self, alert_ids, operator="", reason="alert_center_manual_close"):
+        """告警中心系统关闭监控告警。走 ingest_client NATS；不回推告警中心。"""
+        return self.ingest_client.run(
+            "monitor_close_alerts_from_alert_center",
+            params={"alert_ids": alert_ids, "operator": operator, "reason": reason},
+        )
+
     def query_active_alert_summaries_by_monitor_ids(self, monitor_ids, **kwargs):
         """CMDB room3D 等调用方：按 monitor_id 批量查活跃告警摘要。"""
         return self.ingest_client.run(

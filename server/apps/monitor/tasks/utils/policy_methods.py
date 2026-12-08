@@ -2,15 +2,14 @@ import math
 import re
 from dataclasses import dataclass
 
-from apps.core.exceptions.base_app_exception import (
-    BaseAppException,
-    ValidationAppException,
-)
+from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
 from apps.monitor.utils.unit_converter import UnitConverter
 from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
 
-
-PERIOD_PATTERN = re.compile(r"^(\d+)([mhd])$")
+# 用户填写的秒是 10–59。period_step 解析的是查询步长，10 秒窗口会得到 1s，不要用这道范围去卡步长字符串。
+USER_PERIOD_SEC_MIN = 10
+USER_PERIOD_SEC_MAX = 59
+PERIOD_PATTERN = re.compile(r"^(\d+)([smhd])$")
 RATE_FUNCTION_RE = re.compile(r"\b(?:rate|irate|increase)\s*\(", re.IGNORECASE)
 
 _DATA_BYTE_UNITS = (
@@ -51,11 +50,7 @@ QUANTITY_TO_RATE_UNIT = {
     "counts": "cps",
     "count": "cps",
 }
-ALREADY_PER_SECOND_UNITS = (
-    set(_DATA_BYTE_RATE_UNITS)
-    | set(_DATA_BIT_RATE_UNITS)
-    | {"cps", "msps", "hertz", "kilohertz", "megahertz"}
-)
+ALREADY_PER_SECOND_UNITS = set(_DATA_BYTE_RATE_UNITS) | set(_DATA_BIT_RATE_UNITS) | {"cps", "msps", "hertz", "kilohertz", "megahertz"}
 
 GROUP_AGGREGATION_ALGORITHMS = {"sum", "avg", "max", "min", "count"}
 LEGACY_WINDOW_AGGREGATION_ALGORITHMS = {
@@ -73,9 +68,7 @@ QUANTILE_ALGORITHMS = {
 }
 STDDEV_ALGORITHM = "stddev_over_time"
 COUNT_IF_ALGORITHM = "count_if_over_time"
-WINDOW_AGGREGATION_ALGORITHMS = (
-    LEGACY_WINDOW_AGGREGATION_ALGORITHMS | set(QUANTILE_ALGORITHMS) | {STDDEV_ALGORITHM}
-)
+WINDOW_AGGREGATION_ALGORITHMS = LEGACY_WINDOW_AGGREGATION_ALGORITHMS | set(QUANTILE_ALGORITHMS) | {STDDEV_ALGORITHM}
 PER_SERIES_ALGORITHMS = {"rate", "changes", "deriv"}
 NEW_ALGORITHMS = set(QUANTILE_ALGORITHMS) | {STDDEV_ALGORITHM, COUNT_IF_ALGORITHM} | PER_SERIES_ALGORITHMS
 POLICY_ALGORITHMS = WINDOW_AGGREGATION_ALGORITHMS | {COUNT_IF_ALGORITHM} | PER_SERIES_ALGORITHMS
@@ -205,10 +198,19 @@ def source_has_dispatch_targets(source):
     return True
 
 
+def user_seconds_value(value):
+    """用户周期里的秒。只接受 10–59 的整数。"""
+    if isinstance(value, bool) or not isinstance(value, int) or not USER_PERIOD_SEC_MIN <= value <= USER_PERIOD_SEC_MAX:
+        raise BaseAppException(f"invalid period value: {value}")
+    return value
+
+
 def period_to_seconds(period):
     """周期转换为秒"""
     if not period:
         raise BaseAppException("policy period is empty")
+    if period["type"] == "sec":
+        return user_seconds_value(period.get("value"))
     if period["type"] == "min":
         return period["value"] * 60
     elif period["type"] == "hour":
@@ -220,11 +222,14 @@ def period_to_seconds(period):
 
 
 def format_period(period, points=1):
-    """把策略周期对象格式化为 MetricsQL 步长，如 5m / 1h / 1d。"""
+    """把策略周期对象格式化为 MetricsQL 步长，如 10s / 5m / 1h / 1d。"""
     if not period:
         raise BaseAppException("policy period is empty")
 
     period_type = period["type"]
+    del points
+    if period_type == "sec":
+        return f"{user_seconds_value(period.get('value'))}s"
     period_value = int(period["value"])
     period_unit_map = {
         "min": "m",
@@ -233,7 +238,6 @@ def format_period(period, points=1):
     }
     if period_type not in period_unit_map:
         raise BaseAppException(f"invalid period type: {period_type}")
-    del points
     return f"{period_value}{period_unit_map[period_type]}"
 
 
@@ -245,7 +249,7 @@ def period_step(period):
 
     value = int(matched.group(1))
     unit = matched.group(2)
-    period_seconds = value * {"m": 60, "h": 3600, "d": 86400}[unit]
+    period_seconds = value * {"s": 1, "m": 60, "h": 3600, "d": 86400}[unit]
     seconds = max(1, period_seconds // 30)
     if seconds % 3600 == 0:
         return f"{seconds // 3600}h"
@@ -360,10 +364,7 @@ def _compile_last_over_time_existence(policy_like, base_query, step, group_by):
     if not group_by:
         raise BaseAppException("group_by is required")
     group_algorithm = _resolve_group_algorithm(policy_like)
-    return (
-        f"last_over_time(({group_algorithm}({base_query}) by ({group_by}))"
-        f"[{step}:{period_step(step)}])"
-    )
+    return f"last_over_time(({group_algorithm}({base_query}) by ({group_by}))" f"[{step}:{period_step(step)}])"
 
 
 def _format_forecast_lookback(policy_like):
@@ -414,16 +415,11 @@ def compile_timeleft_query(policy_like, base_query, step, group_by=None):
         grouped = f"{_resolve_group_algorithm(policy_like)}({base_query}) by ({group_by})"
         water = f"last_over_time(({grouped})[{step}:{period_step(step)}])"
         slope_src = f"({grouped})[{lookback}:{lookback_step}]"
-    return (
-        f"clamp_min({target_s} - {water}, 0) / "
-        f"clamp_min(deriv({slope_src}), 1e-9) / 3600"
-    )
+    return f"clamp_min({target_s} - {water}, 0) / " f"clamp_min(deriv({slope_src}), 1e-9) / 3600"
 
 
 def _baseline_span_expr(query, count, stride_days):
-    terms = " + ".join(
-        f"{query} offset {index * stride_days}d" for index in range(1, count + 1)
-    )
+    terms = " + ".join(f"{query} offset {index * stride_days}d" for index in range(1, count + 1))
     return f"({terms}) / {count}"
 
 
@@ -458,9 +454,7 @@ def _positive_span(policy_like, field, maximum, minimum=1):
     try:
         value = int(raw)
     except (TypeError, ValueError) as err:
-        raise ValidationAppException(
-            span_value_message(label, None, minimum, maximum)
-        ) from err
+        raise ValidationAppException(span_value_message(label, None, minimum, maximum)) from err
     message = span_value_message(label, value, minimum, maximum)
     if message:
         raise ValidationAppException(message)

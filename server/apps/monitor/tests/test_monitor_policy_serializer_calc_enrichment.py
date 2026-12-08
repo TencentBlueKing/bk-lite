@@ -1,6 +1,5 @@
 """D4 组合禁则与存量 payload 缺省。"""
 import pytest
-from rest_framework import serializers
 
 from apps.monitor.models.monitor_metrics import Metric, MetricGroup
 from apps.monitor.models.monitor_object import MonitorObject
@@ -115,9 +114,7 @@ def test_legal_compare_combinations_accepted(metric_ctx, compare_mode, kind):
 
 @pytest.mark.django_db
 def test_accepts_stddev_count_if_and_per_series(metric_ctx):
-    serializer = MonitorPolicySerializer(
-        data=_payload(metric_ctx, algorithm="stddev_over_time")
-    )
+    serializer = MonitorPolicySerializer(data=_payload(metric_ctx, algorithm="stddev_over_time"))
     assert serializer.is_valid(), serializer.errors
 
     serializer = MonitorPolicySerializer(
@@ -129,19 +126,13 @@ def test_accepts_stddev_count_if_and_per_series(metric_ctx):
     )
     assert serializer.is_valid(), serializer.errors
 
-    serializer = MonitorPolicySerializer(
-        data=_payload(metric_ctx, algorithm="rate")
-    )
+    serializer = MonitorPolicySerializer(data=_payload(metric_ctx, algorithm="rate"))
     assert serializer.is_valid(), serializer.errors
 
-    serializer = MonitorPolicySerializer(
-        data=_payload(metric_ctx, algorithm="changes")
-    )
+    serializer = MonitorPolicySerializer(data=_payload(metric_ctx, algorithm="changes"))
     assert serializer.is_valid(), serializer.errors
 
-    serializer = MonitorPolicySerializer(
-        data=_payload(metric_ctx, algorithm="deriv")
-    )
+    serializer = MonitorPolicySerializer(data=_payload(metric_ctx, algorithm="deriv"))
     assert serializer.is_valid(), serializer.errors
 
 
@@ -229,9 +220,7 @@ def test_rejects_timeleft_target_unit_outside_metric_system(metric_ctx):
 
 @pytest.mark.django_db
 def test_clears_forecast_target_unit_when_not_timeleft(metric_ctx):
-    serializer = MonitorPolicySerializer(
-        data=_payload(metric_ctx, forecast_target_unit="gibibytes")
-    )
+    serializer = MonitorPolicySerializer(data=_payload(metric_ctx, forecast_target_unit="gibibytes"))
     assert serializer.is_valid(), serializer.errors
     assert serializer.validated_data["forecast_target_unit"] == ""
 
@@ -304,12 +293,20 @@ def test_rejects_per_series_with_formula(formula_metrics=None):
     plugin = MonitorPlugin.objects.create(name="FormulaRatePlugin")
     group = MetricGroup.objects.create(monitor_object=obj, monitor_plugin=plugin, name="g")
     metric_a = Metric.objects.create(
-        monitor_object=obj, monitor_plugin=plugin, metric_group=group,
-        name="a", query="a{__$labels__}", instance_id_keys=["instance_id"],
+        monitor_object=obj,
+        monitor_plugin=plugin,
+        metric_group=group,
+        name="a",
+        query="a{__$labels__}",
+        instance_id_keys=["instance_id"],
     )
     metric_b = Metric.objects.create(
-        monitor_object=obj, monitor_plugin=plugin, metric_group=group,
-        name="b", query="b{__$labels__}", instance_id_keys=["instance_id"],
+        monitor_object=obj,
+        monitor_plugin=plugin,
+        metric_group=group,
+        name="b",
+        query="b{__$labels__}",
+        instance_id_keys=["instance_id"],
     )
     serializer = MonitorPolicySerializer(
         data={
@@ -451,3 +448,58 @@ def test_trap_clears_new_fields(metric_ctx):
     assert instance.compare_value_kind == ""
     assert instance.recovery_threshold == {}
     assert instance.forecast_target is None
+
+
+@pytest.mark.django_db
+def test_serializer_accepts_seconds_and_does_not_cap_existing_minutes(metric_ctx):
+    seconds = MonitorPolicySerializer(
+        data=_payload(
+            metric_ctx,
+            schedule={"type": "sec", "value": 15},
+            period={"type": "sec", "value": 30},
+            no_data_period={"type": "sec", "value": 40},
+            no_data_recovery_period={"type": "sec", "value": 10},
+        )
+    )
+    assert seconds.is_valid(), seconds.errors
+
+    minutes = MonitorPolicySerializer(
+        data=_payload(
+            metric_ctx,
+            schedule={"type": "min", "value": 60},
+            period={"type": "hour", "value": 30},
+            no_data_period={"type": "min", "value": 120},
+            no_data_recovery_period={"type": "min", "value": 5},
+        )
+    )
+    assert minutes.is_valid(), minutes.errors
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("schedule", 9),
+        ("schedule", 60),
+        ("period", 1),
+        ("no_data_period", 9),
+        ("no_data_recovery_period", 60),
+    ],
+)
+def test_serializer_rejects_seconds_outside_10_59(metric_ctx, field, value):
+    serializer = MonitorPolicySerializer(data=_payload(metric_ctx, **{field: {"type": "sec", "value": value}}))
+    assert serializer.is_valid() is False
+    assert field in serializer.errors
+
+
+@pytest.mark.django_db
+def test_serializer_compares_second_no_data_window_with_minute_recovery(metric_ctx):
+    serializer = MonitorPolicySerializer(
+        data=_payload(
+            metric_ctx,
+            no_data_period={"type": "sec", "value": 10},
+            no_data_recovery_period={"type": "min", "value": 1},
+        )
+    )
+    assert serializer.is_valid() is False
+    assert "无数据检测窗不能小于恢复窗" in str(serializer.errors["no_data_period"])

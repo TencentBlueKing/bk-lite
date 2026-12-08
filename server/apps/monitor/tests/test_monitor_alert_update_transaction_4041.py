@@ -77,17 +77,14 @@ class TestCloseNoDataAlertTransaction:
         policy = _make_policy()
         alert = MonitorAlert.objects.create(
             policy_id=policy.id,
+            organizations=[1],
             monitor_instance_id="h1",
             metric_instance_id="m1",
             alert_type="no_data",
             status="new",
         )
-        PolicyInstanceBaseline.objects.create(
-            policy=policy, monitor_instance_id="h1", metric_instance_id="m1"
-        )
-        PolicyInstanceBaseline.objects.create(
-            policy=policy, monitor_instance_id="h1", metric_instance_id="m2"
-        )
+        PolicyInstanceBaseline.objects.create(policy=policy, monitor_instance_id="h1", metric_instance_id="m1")
+        PolicyInstanceBaseline.objects.create(policy=policy, monitor_instance_id="h1", metric_instance_id="m2")
 
         with django_capture_on_commit_callbacks(execute=True):
             resp = api_client.patch(
@@ -104,26 +101,21 @@ class TestCloseNoDataAlertTransaction:
         stub_refresh.return_value.refresh.assert_called_once()
         stub_notifier.return_value.notify_alerts.assert_called_once()
 
-    def test_close_no_data_alert_with_update_baseline_false(
-        self, api_client, grant_all, stub_notifier
-    ):
+    def test_close_no_data_alert_with_update_baseline_false(self, api_client, grant_all, stub_notifier):
         api_client.cookies["current_team"] = "1"
         policy = _make_policy()
         alert = MonitorAlert.objects.create(
             policy_id=policy.id,
+            organizations=[1],
             monitor_instance_id="h1",
             metric_instance_id="m1",
             alert_type="no_data",
             status="new",
         )
         # 同实例的 baseline 行 (会被删)
-        target = PolicyInstanceBaseline.objects.create(
-            policy=policy, monitor_instance_id="h1", metric_instance_id="m1"
-        )
+        target = PolicyInstanceBaseline.objects.create(policy=policy, monitor_instance_id="h1", metric_instance_id="m1")
         # 异实例的 baseline 行 (不应被删)
-        other = PolicyInstanceBaseline.objects.create(
-            policy=policy, monitor_instance_id="h2", metric_instance_id="m2"
-        )
+        other = PolicyInstanceBaseline.objects.create(policy=policy, monitor_instance_id="h2", metric_instance_id="m2")
 
         resp = api_client.patch(
             f"{BASE}/api/monitor_alert/{alert.id}/",
@@ -141,22 +133,19 @@ class TestCloseNoDataAlertTransaction:
 class TestRollbackOnPerformUpdateFailure:
     """异常路径:perform_update 抛异常 → baseline 必须回滚"""
 
-    def test_perform_update_failure_rolls_back_baseline_delete(
-        self, api_client, grant_all, stub_notifier, monkeypatch
-    ):
+    def test_perform_update_failure_rolls_back_baseline_delete(self, api_client, grant_all, stub_notifier, monkeypatch):
         """update_baseline=False 路径:perform_update 抛 IntegrityError → baseline 行不应被删"""
         api_client.cookies["current_team"] = "1"
         policy = _make_policy()
         alert = MonitorAlert.objects.create(
             policy_id=policy.id,
+            organizations=[1],
             monitor_instance_id="h1",
             metric_instance_id="m1",
             alert_type="no_data",
             status="new",
         )
-        baseline = PolicyInstanceBaseline.objects.create(
-            policy=policy, monitor_instance_id="h1", metric_instance_id="m1"
-        )
+        baseline = PolicyInstanceBaseline.objects.create(policy=policy, monitor_instance_id="h1", metric_instance_id="m1")
 
         # 在事务内拦截 perform_update,人为抛 IntegrityError
         from apps.monitor.views import monitor_alert as alert_view_mod
@@ -185,23 +174,20 @@ class TestRollbackOnPerformUpdateFailure:
         # notifier 不应被调用(perform_update 失败时整个事务回滚)
         stub_notifier.return_value.notify_alerts.assert_not_called()
 
-    def test_perform_update_failure_rolls_back_baseline_refresh(
-        self, api_client, grant_all, stub_notifier, monkeypatch
-    ):
+    def test_perform_update_failure_rolls_back_baseline_refresh(self, api_client, grant_all, stub_notifier, monkeypatch):
         """update_baseline=True 路径:perform_update 抛 IntegrityError →
         PolicyBaselineService.refresh 已执行(delete+bulk_create)的事务也必须回滚"""
         api_client.cookies["current_team"] = "1"
         policy = _make_policy()
         alert = MonitorAlert.objects.create(
             policy_id=policy.id,
+            organizations=[1],
             monitor_instance_id="h1",
             metric_instance_id="m1",
             alert_type="no_data",
             status="new",
         )
-        original = PolicyInstanceBaseline.objects.create(
-            policy=policy, monitor_instance_id="h1", metric_instance_id="m1"
-        )
+        original = PolicyInstanceBaseline.objects.create(policy=policy, monitor_instance_id="h1", metric_instance_id="m1")
 
         # 用真实的 refresh,但包裹一个异常注入
         from apps.monitor.views import monitor_alert as alert_view_mod
@@ -247,9 +233,7 @@ class TestRollbackOnPerformUpdateFailure:
         # refresh 内部的 delete + bulk_create 必须整体回滚:
         # 原 m1 行应存在,且不应有 REFRESHED 行
         assert PolicyInstanceBaseline.objects.filter(id=original.id).exists()
-        assert not PolicyInstanceBaseline.objects.filter(
-            metric_instance_id="REFRESHED"
-        ).exists()
+        assert not PolicyInstanceBaseline.objects.filter(metric_instance_id="REFRESHED").exists()
         # alert 状态必须回滚
         alert.refresh_from_db()
         assert alert.status == "new"
@@ -271,14 +255,13 @@ class TestNonNoDataAlertDoesNotTouchBaseline:
         policy = _make_policy()
         alert = MonitorAlert.objects.create(
             policy_id=policy.id,
+            organizations=[1],
             monitor_instance_id="h1",
             metric_instance_id="m1",
             alert_type="alert",
             status="new",
         )
-        baseline = PolicyInstanceBaseline.objects.create(
-            policy=policy, monitor_instance_id="h1", metric_instance_id="m1"
-        )
+        baseline = PolicyInstanceBaseline.objects.create(policy=policy, monitor_instance_id="h1", metric_instance_id="m1")
 
         with django_capture_on_commit_callbacks(execute=True):
             resp = api_client.patch(
@@ -310,6 +293,7 @@ class TestNoDataAlertNoMetricInstanceId:
         policy = _make_policy()
         alert = MonitorAlert.objects.create(
             policy_id=policy.id,
+            organizations=[1],
             monitor_instance_id="h1",
             metric_instance_id="",  # 空
             alert_type="no_data",

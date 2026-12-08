@@ -156,6 +156,12 @@ def quote_logsql(value: str) -> str:
     return json.dumps(value)
 
 
+def _flag(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in {"1", "true"}
+
+
 def field(row: dict[str, str], *keys: str) -> str:
     for key in keys:
         value = (row.get(key) or "").strip()
@@ -187,7 +193,15 @@ def parse_event(row: dict[str, str]) -> dict:
         "userAgent": field(row, "user_agent.original"),
         "country": field(row, "geo.country.iso_code"),
         "city": field(row, "geo.locality.name"),
-        "userId": field(row, "rum.user.id", "rumcore.user.id"),
+        "userId": field(row, "rum.user.login", "rumcore.user.login"),
+        "userHash": field(row, "rum.user.id", "rumcore.user.id"),
+        "networkUrl": field(row, "rum.network.url"),
+        "networkStatus": field(row, "rum.network.status"),
+        "networkDuration": field(row, "rum.network.duration"),
+        "networkInitiator": field(row, "rum.network.initiator"),
+        "networkTracePropagated": _flag(row.get("rum.network.trace_propagated")),
+        "consoleLevel": field(row, "rum.console.level"),
+        "consoleMessage": field(row, "rum.console.message"),
         "sdkName": field(row, "rum.sdk.name", "rumcore.sdk.name"),
         "sdkVersion": field(row, "rum.sdk.version", "rumcore.sdk.version"),
         "traffic": field(row, "rum.traffic.class", "rumcore.traffic.class"),
@@ -417,6 +431,15 @@ def funnel_reached(events: list[dict], steps: list[str], window: timedelta) -> l
     return reached
 
 
+def _user_matches(event: dict, user_id: str) -> bool:
+    login = event.get("userId") or ""
+    if login == user_id:
+        return True
+    if len(user_id) == 64 and all(char in "0123456789abcdefABCDEF" for char in user_id):
+        return (event.get("userHash") or "").lower() == user_id.lower()
+    return False
+
+
 def _accepted_session_id(event: dict, opts: dict) -> str:
     sid = event.get("sessionId") or ""
     if not sid:
@@ -428,7 +451,7 @@ def _accepted_session_id(event: dict, opts: dict) -> str:
     if session_id and sid != session_id:
         return ""
     user_id = (opts.get("userId") or "").strip()
-    if user_id and (event.get("userId") or "") != user_id:
+    if user_id and not _user_matches(event, user_id):
         return ""
     country = (opts.get("country") or "").strip()
     if country and (event.get("country") or "") != country:

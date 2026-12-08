@@ -106,6 +106,7 @@ const ViewList: React.FC<ViewListProps> = ({
   } | null>(null);
   const [searchText, setSearchText] = useState<string>('');
   const [unassignedOnly, setUnassignedOnly] = useState(false);
+  const openedChainRef = useRef('');
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [selectedInstanceIds, setSelectedInstanceIds] = useState<React.Key[]>([]);
@@ -335,17 +336,15 @@ const ViewList: React.FC<ViewListProps> = ({
     return showMultipleConditions && !showTab;
   }, [isProcess, showTab, isPod, isNode, showMultipleConditions]);
 
-  const resolvedColumns = useMemo(
-    () =>
-      resolveViewColumns(
-        tableColumn,
-        columnPreference,
-        ['action'],
-        fixedColumnPreference,
-        DEFAULT_VIEW_FIXED_FIELD_KEYS
-      ),
-    [tableColumn, columnPreference, fixedColumnPreference]
-  );
+  const resolvedColumns = useMemo(() => {
+    return resolveViewColumns(
+      tableColumn,
+      columnPreference,
+      ['action'],
+      fixedColumnPreference,
+      DEFAULT_VIEW_FIXED_FIELD_KEYS
+    );
+  }, [tableColumn, columnPreference, fixedColumnPreference]);
 
   // 动态处理进度条列宽度；列头过滤的 filteredValue 与状态同步（服务端过滤）。
   const displayColumns = useMemo(() => {
@@ -915,11 +914,11 @@ const ViewList: React.FC<ViewListProps> = ({
             return payload?.results || [];
           }
         });
-        if (
+        const stillCurrent = () =>
           currentRequestId === requestIdRef.current &&
           objectId === currentObjectIdRef.current &&
-          !abortController.signal.aborted
-        ) {
+          !abortController.signal.aborted;
+        if (stillCurrent()) {
           setTableData(filled);
         }
       }
@@ -1002,7 +1001,7 @@ const ViewList: React.FC<ViewListProps> = ({
     getAssetInsts(objectId, 'clear');
   };
 
-  const openViewModal = async (row: TableDataItem) => {
+  const openViewModal = async (row: TableDataItem, chainHop = '') => {
     const effectivePlugins = await getEffectivePlugins(objectId, {
       instance_id: row.instance_id
     });
@@ -1016,9 +1015,34 @@ const ViewList: React.FC<ViewListProps> = ({
     viewRef.current?.showModal({
       title: t('monitor.views.indexView'),
       type: 'add',
-      form: row
+      form: {
+        ...row,
+        chainHop,
+        chainPolicyId: searchParams.get('policy_id') || '',
+        chainAlertId: searchParams.get('alert_id') || ''
+      }
     });
   };
+
+  useEffect(() => {
+    const instanceId = searchParams.get('chain_instance');
+    const hop = searchParams.get('chain_hop') || '';
+    if (!instanceId || !objectId) return;
+    const token = `${String(objectId)}:${instanceId}:${hop}`;
+    if (openedChainRef.current === token || tableLoading) return;
+    openedChainRef.current = token;
+    const row = tableData.find((item) => String(item.instance_id || '') === instanceId);
+    if (row) {
+      openViewModal(row, hop || 'data');
+      return;
+    }
+    getInstanceList(objectId, { page: 1, page_size: 1, instance_id: instanceId })
+      .then((data: { results?: TableDataItem[] }) => {
+        const target = data?.results?.[0];
+        if (target) openViewModal(target, hop || 'data');
+      })
+      .catch(() => undefined);
+  }, [objectId, searchParams, tableData, tableLoading]);
 
   const openAssignOrganization = (row: TableDataItem) => {
     instanceRef.current?.showModal({

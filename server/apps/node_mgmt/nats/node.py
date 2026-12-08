@@ -707,6 +707,24 @@ class NatsService:
             for config in configs
         ]
 
+    def get_config_updated_at_by_ids(self, ids: list):
+        """只返回配置 id 与更新时间，供日志接收状态读取发布时间。"""
+        from apps.node_mgmt.services.collect_status_facts import get_config_updated_at_by_ids
+
+        return get_config_updated_at_by_ids(ids)
+
+    def get_collector_process_fact(self, node_id, collector_name):
+        """返回节点上指定采集器的展示状态和心跳是否过期。"""
+        from apps.node_mgmt.services.collect_status_facts import get_collector_process_fact
+
+        return get_collector_process_fact(node_id, collector_name)
+
+    def get_collector_process_facts(self, pairs: list):
+        """按节点一次返回本页采集器的展示状态，不返回配置正文。"""
+        from apps.node_mgmt.services.collect_status_facts import get_collector_process_facts
+
+        return get_collector_process_facts(pairs)
+
     def update_child_config_content(self, id, content, env_config=None, replace_env=False):
         """更新子配置内容"""
 
@@ -1139,6 +1157,24 @@ def get_configs_by_ids(ids: list):
 
 
 @nats_client.register
+def get_config_updated_at_by_ids(ids: list):
+    """按配置 ID 返回更新时间，不返回配置正文或环境变量。"""
+    return NatsService().get_config_updated_at_by_ids(ids)
+
+
+@nats_client.register
+def get_collector_process_fact(node_id, collector_name):
+    """返回节点上指定采集器的展示状态，以及心跳是否超出在线窗口。"""
+    return NatsService().get_collector_process_fact(node_id, collector_name)
+
+
+@nats_client.register
+def get_collector_process_facts(pairs: list):
+    """按节点一次返回本页采集器的展示状态，不返回配置正文。"""
+    return NatsService().get_collector_process_facts(pairs)
+
+
+@nats_client.register
 def get_authorized_nodes_by_ids(node_ids: list, permission_data: dict = None):
     """根据节点ID列表获取当前调用方有权限的节点"""
     return NodeService.get_authorized_nodes_by_ids(node_ids, permission_data)
@@ -1258,12 +1294,14 @@ def _install_controller_by_nats(data: dict, organization_ids):
 
     payload = serializer.validated_data
     _validate_controller_install_scope(payload["nodes"], authorized_orgs)
+    organization_id = next(iter(authorized_orgs)) if len(authorized_orgs) == 1 else None
     task_id = InstallerService.install_controller(
         payload["cloud_region_id"],
         payload["work_node"],
         payload["package_id"],
         payload["nodes"],
         payload["cpu_architecture"],
+        organization_id=organization_id,
     )
     install_controller_task.delay(task_id)
     logger.info("event=nats_install_controller_accepted task_id=%s", task_id)

@@ -5,7 +5,9 @@ from apps.alerts.action.handlers.base import ActionHandler
 from apps.alerts.action.payload import build_match_payload, resolve_field, resolve_trigger_event_param
 from apps.alerts.action.resolver import resolve_params
 from apps.alerts.action.target_resolver import resolve_effective_team, resolve_node_target
+from apps.alerts.nats.job_result import job_result_subject
 from apps.core.logger import alert_logger as logger
+from apps.job_mgmt.constants import CallbackType
 from apps.rpc.job_mgmt import JobMgmt
 
 
@@ -70,7 +72,8 @@ class JobActionHandler(ActionHandler):
                 "params": params,
                 "timeout": cfg.get("timeout") or script.get("timeout", 600),
                 "team": effective_team,
-                "callback_url": self._callback_url(),
+                "callback_type": CallbackType.NATS,
+                "callback_subject": job_result_subject(),
             }
             resp = JobMgmt().job_script_execute(data) or {}
             if not resp.get("result"):
@@ -103,16 +106,6 @@ class JobActionHandler(ActionHandler):
         execution.status = "config_error"
         execution.result = {"message": msg}
         execution.save()
-
-    def _callback_url(self):
-        """构造作业平台完成后的回调 URL。
-
-        SELF_BASE_URL 必须是对 job_mgmt 网络可达的入口。未设置或留空时默认
-        http://server:8000（K8s Service 名与 Docker Compose 服务名相同）。
-        不允许默认到 localhost：job_mgmt 的 SSRFValidator 会拦截 loopback。
-        """
-        base = (getattr(settings, "SELF_BASE_URL", "") or "").strip().rstrip("/") or "http://server:8000"
-        return f"{base}/api/v1/alerts/api/action_callback/"
 
     def _job_url(self, task_id):
         """前端"查看作业"链接：task_id 走 query 参数（前端路由 /job/execution/job-record）。"""

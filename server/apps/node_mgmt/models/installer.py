@@ -24,6 +24,7 @@ class ControllerTask(TimeInfo, MaintainerInfo):
     status = models.CharField(max_length=100, verbose_name="任务状态")
     work_node = models.CharField(max_length=100, blank=True, verbose_name="工作节点")
     package_version_id = models.IntegerField(default=0, verbose_name="控制器版本")
+    organization_id = models.PositiveIntegerField(null=True, blank=True, verbose_name="发起组织")
 
     class Meta:
         verbose_name = "控制器任务"
@@ -83,6 +84,7 @@ class ControllerTaskNode(models.Model):
         verbose_name="提前回连节点ID",
     )
     resolved_package_version_id = models.IntegerField(default=0, verbose_name="解析后的控制器版本")
+    controller_version = models.CharField(max_length=500, blank=True, default="", verbose_name="卸载时控制器版本")
     status = models.CharField(max_length=100, default="", verbose_name="任务状态")
     result = JSONField(default=dict, verbose_name="结果")
 
@@ -152,9 +154,40 @@ class ControllerBulkAttempt(TimeInfo):
         ]
 
 
+class ControllerManualInstall(TimeInfo, MaintainerInfo):
+    """向导里提交的一次手动安装。不保存令牌和脚本。"""
+
+    cloud_region = models.ForeignKey(CloudRegion, on_delete=models.CASCADE, verbose_name="云区域")
+    organization_id = models.PositiveIntegerField(verbose_name="发起组织")
+    package_version_id = models.IntegerField(verbose_name="控制器版本")
+    os = models.CharField(max_length=100, verbose_name="操作系统")
+    cpu_architecture = models.CharField(max_length=20, blank=True, default="", verbose_name="CPU架构")
+
+    class Meta:
+        verbose_name = "控制器手动安装"
+        verbose_name_plural = "控制器手动安装"
+
+
+class ControllerManualInstallHost(models.Model):
+    record = models.ForeignKey(
+        ControllerManualInstall,
+        on_delete=models.CASCADE,
+        related_name="hosts",
+        verbose_name="手动安装",
+    )
+    ip = models.CharField(max_length=100, verbose_name="IP地址")
+    node_name = models.CharField(max_length=200, blank=True, default="", verbose_name="节点名称")
+    node_id = models.CharField(max_length=100, blank=True, default="", verbose_name="节点ID")
+
+    class Meta:
+        verbose_name = "控制器手动安装主机"
+        verbose_name_plural = "控制器手动安装主机"
+
+
 class CollectorTask(TimeInfo, MaintainerInfo):
     type = models.CharField(max_length=100, verbose_name="任务类型")
     package_version_id = models.IntegerField(default=0, verbose_name="采集器版本")
+    collector_id = models.CharField(max_length=100, blank=True, default="", db_index=True, verbose_name="采集器ID")
     status = models.CharField(max_length=100, verbose_name="任务状态")
 
     class Meta:

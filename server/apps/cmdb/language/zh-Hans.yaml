@@ -453,6 +453,9 @@ ATTR:
     bak_operator: 备份维护人
   host:
     inst_name: 实例名
+    machine_type: "机器类型"
+    mounts: "挂载点"
+    nics: "网卡"
     organization: 组织
     ip_addr: 内网IP
     host_outerip: 外网IP
@@ -1139,6 +1142,7 @@ ATTR:
     created: 创建时间
   switch:
     inst_name: 实例名
+    sn: "SN号"
     organization: 组织
     ip_addr: 管理IP
     port: 管理端口
@@ -1161,6 +1165,7 @@ ATTR:
     u_size: 占用U数
   router:
     inst_name: 实例名
+    sn: "SN号"
     organization: 组织
     ip_addr: 管理IP
     port: 管理端口
@@ -1183,6 +1188,7 @@ ATTR:
     u_size: 占用U数
   loadbalance:
     inst_name: 实例名
+    sn: "SN号"
     organization: 组织
     ip_addr: 管理IP
     port: 管理端口
@@ -1204,6 +1210,7 @@ ATTR:
     u_size: 占用U数
   firewall:
     inst_name: 实例名
+    sn: "SN号"
     organization: 组织
     ip_addr: 管理IP
     port: 管理端口
@@ -2065,6 +2072,7 @@ ATTR:
   sangforhci_vm:
     inst_name: 实例名
     organization: 组织
+    tag: 标签
     resource_name: 资源名
     resource_id: 资源ID
     ip_addr: 内网IP
@@ -4460,6 +4468,7 @@ ATTR:
     transitive: 是否可传递
   exchange_server:
     inst_name: 实例名
+    os_name: "操作系统"
     organization: 组织
     fqdn: FQDN
     ip_addr: IP地址
@@ -4575,6 +4584,120 @@ ATTR:
     enabled: 是否启用
     priority: 优先级
     forest_inst_name: 林实例名
+  volcengine_account:
+    inst_name: "实例名"
+    organization: "组织"
+    endpoint: "Endpoint"
+    tag: "标签"
+  volcengine_ecs:
+    inst_name: "实例名"
+    organization: "组织"
+    resource_name: "资源名"
+    resource_id: "资源ID"
+    region: "地域"
+    tag: "标签"
+    ip_addr: "内网IP"
+    public_ip: "公网IP"
+    zone: "可用区"
+    vpc: "VPC"
+    status: "状态"
+    instance_type: "规格"
+    os_name: "操作系统名称"
+    vcpus: "vCPU数"
+    memory_mb: "内存容量(MB)"
+    charge_type: "付费类型"
+    create_time: "创建时间"
+    expired_time: "到期时间"
+    auto_collect: "是否自动发现"
+    collect_time: "上次更新时间"
+    collect_task: "采集任务"
+  volcengine_eip:
+    inst_name: "实例名"
+    organization: "组织"
+    resource_name: "资源名"
+    resource_id: "资源ID"
+    region: "地域"
+    tag: "标签"
+    ip_addr: "公网IP"
+    status: "状态"
+    bandwidth: "带宽(Mbps)"
+    instance_type: "绑定类型"
+    instance_id: "绑定资源ID"
+    auto_collect: "是否自动发现"
+    collect_time: "上次更新时间"
+    collect_task: "采集任务"
+  volcengine_clb:
+    inst_name: "实例名"
+    organization: "组织"
+    resource_name: "资源名"
+    resource_id: "资源ID"
+    region: "地域"
+    tag: "标签"
+    vpc: "VPC"
+    ip_addr: "内网IP"
+    public_ip: "公网IP"
+    status: "状态"
+    type: "类型"
+    charge_type: "付费类型"
+    create_time: "创建时间"
+    auto_collect: "是否自动发现"
+    collect_time: "上次更新时间"
+    collect_task: "采集任务"
+  volcengine_mysql:
+    inst_name: "实例名"
+    organization: "组织"
+    resource_name: "资源名"
+    resource_id: "资源ID"
+    region: "地域"
+    tag: "标签"
+    zone: "可用区"
+    vpc: "VPC"
+    ip_addr: "内网IP"
+    port: "端口"
+    version: "数据库版本"
+    status: "状态"
+    storage_gb: "存储容量(GB)"
+    storage_type: "存储类型"
+    charge_type: "付费类型"
+    create_time: "创建时间"
+    auto_collect: "是否自动发现"
+    collect_time: "上次更新时间"
+    collect_task: "采集任务"
+  volcengine_pgsql:
+    inst_name: "实例名"
+    organization: "组织"
+    resource_name: "资源名"
+    resource_id: "资源ID"
+    region: "地域"
+    tag: "标签"
+    zone: "可用区"
+    vpc: "VPC"
+    ip_addr: "内网IP"
+    port: "端口"
+    version: "数据库版本"
+    status: "状态"
+    storage_gb: "存储容量(GB)"
+    storage_type: "存储类型"
+    charge_type: "付费类型"
+    create_time: "创建时间"
+    auto_collect: "是否自动发现"
+    collect_time: "上次更新时间"
+    collect_task: "采集任务"
+  volcengine_tos:
+    inst_name: "实例名"
+    organization: "组织"
+    resource_name: "资源名"
+    resource_id: "资源ID"
+    region: "地域"
+    tag: "标签"
+    location: "所属数据中心"
+    extranet_endpoint: "外网域名"
+    intranet_endpoint: "内网域名"
+    bucket_type: "桶类型"
+    creation_date: "创建时间"
+    auto_collect: "是否自动发现"
+    collect_time: "上次更新时间"
+    collect_task: "采集任务"
 ATTR_GROUP:
   基本信息: 基本信息
   归属信息: 归属信息

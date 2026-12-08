@@ -5,6 +5,8 @@ import { useStudioApi } from '@/app/opspilot/api/studio';
 import { List, Button, Dropdown, Skeleton, Popconfirm, Tag } from 'antd';
 import CustomChatSSE from '@/app/opspilot/components/custom-chat-sse';
 import { processHistoryMessageWithExtras } from '@/app/opspilot/components/custom-chat-sse/historyMessageProcessor';
+import { buildChoiceReplyPayload } from '@/app/opspilot/components/custom-chat-sse/userChoiceOptions';
+import type { CustomChatMessage } from '@/app/opspilot/types/global';
 import Icon from '@/components/icon';
 import { useTranslation } from '@/utils/i18n';
 import type { MenuProps } from 'antd';
@@ -154,6 +156,9 @@ const StudioChatPage: React.FC = () => {
           browserStepsHistory: processed.browserStepsHistory ?? null,
           agentStepProgress: processed.agentStepProgress,
           plannedExecutionSteps: processed.plannedExecutionSteps,
+          jobOutputs: processed.jobOutputs,
+          jobFollowupFailures: processed.jobFollowupFailures,
+          jobTaskOutcome: processed.jobTaskOutcome,
           wikiCitations: processed.wikiCitations,
           toolCalls: processed.toolCalls,
           isStreamingTools: false,
@@ -214,7 +219,7 @@ const StudioChatPage: React.FC = () => {
     }
   };
 
-  const handleSendMessage = async (message: string) => {
+  const handleSendMessage = async (message: string, _history?: CustomChatMessage[], userMessage?: CustomChatMessage) => {
     try {
       const bot_id = currentAgent?.bot_id;
       const node_id = currentAgent?.node_id;
@@ -223,6 +228,7 @@ const StudioChatPage: React.FC = () => {
       const payload = {
         message: message,
         session_id: sessionId,
+        ...(userMessage?.choiceId || userMessage?.replyToChoiceId ? buildChoiceReplyPayload(userMessage) : {}),
       };
       
       // 如果是临时会话（以 session_ 开头），在首次发送消息后添加到历史列表

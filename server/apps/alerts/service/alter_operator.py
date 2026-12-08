@@ -546,6 +546,14 @@ class AlertOperator(object):
             from apps.alerts.action.engine import ActionEngine
 
             transaction.on_commit(lambda aid=alert.alert_id: ActionEngine.dispatch_async(aid, "closed"))
+            if data.get("close_source") is not False:
+                from apps.alerts.tasks.tasks import close_source_alerts_from_alert_center
+
+                transaction.on_commit(
+                    lambda aid=alert.alert_id, operator=self.user: close_source_alerts_from_alert_center.apply_async(
+                        args=(aid, operator), retry=False
+                    ),
+                )
 
             logger.info(
                 "[AlertOperator] 告警关闭成功: alert_id=%s, user=%s, has_close_reason=%s, 状态变更: %s -> %s",

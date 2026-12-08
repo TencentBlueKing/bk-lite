@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bk-lite/rum-collector/internal/rum/authority"
 	"github.com/bk-lite/rum-collector/internal/rum/ingress"
 	"github.com/bk-lite/rum-collector/internal/rumprivacy"
 	faro "github.com/grafana/faro/pkg/go"
@@ -285,6 +286,34 @@ func TestCollectAddsServerAcceptedAtAndErasureKeys(t *testing.T) {
 	require.Equal(t, "a1d9afadac79412aba5fda15c64a1ff6d3ccf412b5fe0152d7b05823e99c8f4d", mustStringAttribute(t, attrs, "rum.user.id"))
 	require.Equal(t, "97060f42ec713d31159721df0b7a3d01297eb91b69dfe89ce53764f60fba4445", mustStringAttribute(t, attrs, "rum.erasure.session_key"))
 	require.NotContains(t, mustStringAttribute(t, attrs, "rum.user.id"), "user-42")
+	require.Equal(t, "user-42", mustStringAttribute(t, attrs, "rum.user.login"))
+}
+
+func TestCollectKeepsEmailLoginAndDropsSecretLogin(t *testing.T) {
+	r, logsSink, _ := newTestReceiver(t)
+	emailBody := []byte(`{
+		"meta":{"app":{"name":"storefront"},"session":{"id":"session-1"},"user":{"id":"admin@example.com"}},
+		"events":[{"name":"session_start","timestamp":"2026-07-15T10:00:00Z"}]
+	}`)
+	response := performCollect(r, emailBody, validHeaders())
+	require.Equal(t, http.StatusAccepted, response.Code)
+	attrs := logsSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	require.Equal(t, "admin@example.com", mustStringAttribute(t, attrs, "rum.user.login"))
+	require.Equal(t, authority.DeriveIdentityKey(testIdentityHMACSecret, "user", testTenantID, "admin@example.com"), mustStringAttribute(t, attrs, "rum.user.id"))
+	require.Equal(t, mustStringAttribute(t, attrs, "rum.user.id"), mustStringAttribute(t, attrs, "rum.erasure.user_key"))
+	require.NotContains(t, mustStringAttribute(t, attrs, "rum.user.id"), "@")
+
+	secretBody := []byte(`{
+		"meta":{"app":{"name":"storefront"},"session":{"id":"session-2"},"user":{"id":"eyJhbGciOiJIUzI1NiJ9.payload.signature"}},
+		"events":[{"name":"session_start","timestamp":"2026-07-15T10:00:00Z"}]
+	}`)
+	response = performCollect(r, secretBody, validHeaders())
+	require.Equal(t, http.StatusAccepted, response.Code)
+	secretAttrs := logsSink.AllLogs()[1].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	_, hasLogin := secretAttrs.Get("rum.user.login")
+	require.False(t, hasLogin)
+	_, hasUser := secretAttrs.Get("rum.user.id")
+	require.False(t, hasUser)
 }
 
 func TestCollectClampsUntrustedTimestamp(t *testing.T) {
@@ -598,6 +627,29 @@ func TestSanitizeValuesDropsNonFiniteAndSensitiveMeasurements(t *testing.T) {
 	require.Equal(t, map[string]float64{"lcp": 123.4}, values)
 }
 
+func TestCollectRecordsEdgeClientIPAndReadableActionNames(t *testing.T) {
+	r, logsSink, _ := newTestReceiver(t)
+	body := []byte(`{
+		"meta":{"app":{"name":"storefront"},"browser":{"ip":"198.51.100.1"}},
+		"events":[{"name":"faro.user.action","action":{"id":"a-1","name":"保存 buyer@example.com token=abc"}}]
+	}`)
+	headers := validHeaders()
+	headers["X-Forwarded-For"] = "198.51.100.1, 203.0.113.9"
+	response := performCollect(r, body, headers)
+	require.Equal(t, http.StatusAccepted, response.Code)
+	attrs := logsSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	require.Equal(t, "203.0.113.9", mustStringAttribute(t, attrs, "rum.client.ip"))
+	require.Equal(t, "保存 [redacted] token=[redacted]", mustStringAttribute(t, attrs, "rum.action.name"))
+	require.NotContains(t, attrs.AsRaw(), "198.51.100.1")
+	require.NotContains(t, attrs.AsRaw(), "buyer@example.com")
+
+	peer, peerSink, _ := newTestReceiver(t)
+	peerResponse := performCollect(peer, []byte(`{"meta":{"app":{"name":"storefront"}},"events":[{"name":"session_start"}]}`), validHeaders())
+	require.Equal(t, http.StatusAccepted, peerResponse.Code)
+	peerAttrs := peerSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+	require.Equal(t, "192.0.2.1", mustStringAttribute(t, peerAttrs, "rum.client.ip"))
+}
+
 func TestCollectMapsOfficialFaroResourceFieldsWithoutTrustingClientMethod(t *testing.T) {
 	r, logsSink, _ := newTestReceiver(t)
 	body := []byte(`{
@@ -621,6 +673,117 @@ func TestCollectMapsOfficialFaroResourceFieldsWithoutTrustingClientMethod(t *tes
 	require.Equal(t, "fullLoad", mustStringAttribute(t, attrs, "rum.network.cache"))
 	require.Equal(t, "h2", mustStringAttribute(t, attrs, "rum.network.protocol"))
 	require.NotContains(t, attrs.AsRaw(), "rum.network.method")
+}
+
+func TestCollectMapsMarkedTracingEventsToNetworkRows(t *testing.T) {
+	r, logsSink, _ := newTestReceiver(t)
+	body := []byte(`{
+		"meta":{"app":{"name":"storefront"}},
+		"events":[
+			{
+				"name":"faro.tracing.fetch",
+				"timestamp":"2026-07-15T10:00:00.042Z",
+				"trace":{"trace_id":"00112233445566778899aabbccddeeff","span_id":"0011223344556677"},
+				"attributes":{
+					"http.url":"https://api.example.test/users/123456?token=secret#profile",
+					"http.status_code":"200",
+					"duration_ns":"42000000",
+					"bklite.trace.propagated":"1",
+					"http.user_agent":"Mozilla/5.0",
+					"http.request_content_length":"128"
+				}
+			},
+			{
+				"name":"faro.tracing.xml-http-request",
+				"timestamp":"2026-07-15T10:00:01Z",
+				"trace":{"trace_id":"ffeeddccbbaa99887766554433221100","span_id":"1122334455667788"},
+				"attributes":{
+					"url.full":"https://api.example.test/orders/42?q=1",
+					"http.response.status_code":"204",
+					"duration_ns":"1500000",
+					"bklite.trace.propagated":"0"
+				}
+			},
+			{
+				"name":"faro.tracing.fetch",
+				"timestamp":"2026-07-15T10:00:02Z",
+				"attributes":{"http.url":"https://api.example.test/legacy","http.status_code":"200","duration_ns":"1000000"}
+			},
+			{
+				"name":"faro.performance.resource",
+				"timestamp":"2026-07-15T10:00:03Z",
+				"attributes":{"name":"https://api.example.test/users/123456?token=secret","initiatorType":"fetch","responseStatus":"200","duration":"42"}
+			},
+			{
+				"name":"faro.tracing.fetch",
+				"timestamp":"2026-07-15T10:00:04Z",
+				"trace":{"trace_id":"abcdefabcdefabcdefabcdefabcdefab","span_id":"abcdefabcdefabcd"},
+				"attributes":{
+					"http.url":"https://api.example.test/items/7",
+					"http.status_code":"200",
+					"duration_ns":"1499999",
+					"bklite.trace.propagated":"1"
+				}
+			}
+		]
+	}`)
+
+	response := performCollect(r, body, validHeaders())
+	require.Equal(t, http.StatusAccepted, response.Code)
+	records := logsSink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords()
+	require.Equal(t, 5, records.Len())
+
+	fetch := records.At(0)
+	fetchAttrs := fetch.Attributes()
+	require.Equal(t, "network", mustStringAttribute(t, fetchAttrs, "rum.event.type"))
+	require.Equal(t, "https://api.example.test/users/:id", mustStringAttribute(t, fetchAttrs, "rum.network.url"))
+	require.Equal(t, "200", mustStringAttribute(t, fetchAttrs, "rum.network.status"))
+	require.Equal(t, "42", mustStringAttribute(t, fetchAttrs, "rum.network.duration"))
+	require.Equal(t, "fetch", mustStringAttribute(t, fetchAttrs, "rum.network.initiator"))
+	require.Equal(t, "00112233445566778899aabbccddeeff", mustStringAttribute(t, fetchAttrs, "rum.trace.id"))
+	propagated, ok := fetchAttrs.Get("rum.network.trace_propagated")
+	require.True(t, ok)
+	require.True(t, propagated.Bool())
+	require.Equal(t, time.Date(2026, 7, 15, 10, 0, 0, 0, time.UTC), fetch.Timestamp().AsTime())
+	fetchRaw := fetchAttrs.AsRaw()
+	require.NotContains(t, fetchRaw, "Mozilla/5.0")
+	require.NotContains(t, fetchRaw, "http.user_agent")
+	require.NotContains(t, fetchRaw, "token=secret")
+	require.NotContains(t, fetch.Body().AsString(), "Mozilla")
+
+	xhr := records.At(1).Attributes()
+	require.Equal(t, "network", mustStringAttribute(t, xhr, "rum.event.type"))
+	require.Equal(t, "https://api.example.test/orders/:id", mustStringAttribute(t, xhr, "rum.network.url"))
+	require.Equal(t, "204", mustStringAttribute(t, xhr, "rum.network.status"))
+	require.Equal(t, "2", mustStringAttribute(t, xhr, "rum.network.duration"))
+	require.Equal(t, "xmlhttprequest", mustStringAttribute(t, xhr, "rum.network.initiator"))
+	require.Equal(t, "ffeeddccbbaa99887766554433221100", mustStringAttribute(t, xhr, "rum.trace.id"))
+	notPropagated, ok := xhr.Get("rum.network.trace_propagated")
+	require.True(t, ok)
+	require.False(t, notPropagated.Bool())
+	require.Equal(t, time.Date(2026, 7, 15, 10, 0, 0, int(998500000), time.UTC), records.At(1).Timestamp().AsTime())
+
+	unmarked := records.At(2)
+	require.Equal(t, "custom", mustStringAttribute(t, unmarked.Attributes(), "rum.event.type"))
+	require.NotContains(t, unmarked.Attributes().AsRaw(), "rum.network.url")
+	require.NotContains(t, unmarked.Attributes().AsRaw(), "rum.context.http.url")
+	var unmarkedBody struct {
+		Attributes map[string]string `json:"attributes"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(unmarked.Body().AsString()), &unmarkedBody))
+	require.Empty(t, unmarkedBody.Attributes)
+
+	resource := records.At(3).Attributes()
+	require.Equal(t, "network", mustStringAttribute(t, resource, "rum.event.type"))
+	require.Equal(t, "https://api.example.test/users/:id", mustStringAttribute(t, resource, "rum.network.url"))
+	require.Equal(t, "fetch", mustStringAttribute(t, resource, "rum.network.initiator"))
+	require.Equal(t, "42", mustStringAttribute(t, resource, "rum.network.duration"))
+	_, hasPropagated := resource.Get("rum.network.trace_propagated")
+	require.False(t, hasPropagated)
+
+	rounded := records.At(4)
+	require.Equal(t, "1", mustStringAttribute(t, rounded.Attributes(), "rum.network.duration"))
+	require.Equal(t, time.Date(2026, 7, 15, 10, 0, 3, 998500001, time.UTC), rounded.Timestamp().AsTime())
 }
 
 func TestCanonicalMappingCoversEverySupportedOrdinaryType(t *testing.T) {
@@ -1412,7 +1575,7 @@ func canonicalLogSnapshot(t *testing.T, logs plog.Logs) []byte {
 	keys := []string{
 		"rum.accepted_at_unix_nano", "rum.application", "rum.environment",
 		"rum.erasure.key_version", "rum.erasure.session_key", "rum.erasure.user_key", "rum.event.id", "rum.event.type", "rum.page.url",
-		"rum.release", "rum.session.id", "rum.timestamp.clamped", "rum.user.id", "rum.view.name",
+		"rum.release", "rum.session.id", "rum.timestamp.clamped", "rum.user.id", "rum.user.login", "rum.view.name",
 	}
 	attrs := map[string]any{}
 	for _, key := range keys {

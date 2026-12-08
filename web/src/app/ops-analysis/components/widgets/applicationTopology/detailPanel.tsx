@@ -27,6 +27,7 @@ import {
   type ThemeMode,
 } from '@/theme';
 import { useTranslation } from '@/utils/i18n';
+import { buildEmbeddedAlarmHref } from '@/app/monitor/utils/embeddedObjectLink';
 import { fullscreenPopupContainer } from '@/utils/fullscreenPopupContainer';
 import type { ApplicationTopologyBandNode } from './bandModel';
 import styles from './detailPanel.module.scss';
@@ -198,17 +199,43 @@ const ApplicationTopologyDetailPanel = ({
     active: monitorReady && activeTab === 'alerts',
   });
 
-  useEffect(() => {
+  const [nodeScope, setNodeScope] = useState(node.id);
+  if (nodeScope !== node.id) {
+    setNodeScope(node.id);
     setHeaderAction(null);
     setTab('cmdb');
-  }, [node.id]);
+  }
 
   const BaseInfo = baseWidget.Widget as React.ComponentType<{
     instUuid: string;
     onHeaderAction?: (action: React.ReactNode) => void;
   }> | null;
-  const MonitorView = monitorWidget.Widget as React.ComponentType<{ monitorId: string }> | null;
-  const AlertList = alertWidget.Widget as React.ComponentType<{ monitorId: string }> | null;
+  const MonitorView = monitorWidget.Widget as React.ComponentType<{
+    monitorId: string;
+    onHeaderAction?: (action: React.ReactNode) => void;
+  }> | null;
+  const AlertList = alertWidget.Widget as React.ComponentType<{
+    monitorId: string;
+    onHeaderAction?: (action: React.ReactNode) => void;
+  }> | null;
+  const alertFallbackHref = !headerAction && activeTab === 'alerts'
+    ? buildEmbeddedAlarmHref(node.monitorId)
+    : '';
+  const monitorFallback = headerAction
+    ? null
+    : activeTab === 'monitor' && node.monitorId
+      ? (
+        <Button type="link" disabled>
+          {t('opsAnalysis.architecture.linkOpenMonitor')}
+        </Button>
+      )
+      : alertFallbackHref
+        ? (
+          <Button type="link" href={alertFallbackHref} target="_blank" rel="noopener noreferrer">
+            {t('opsAnalysis.architecture.linkOpenAlarm')}
+          </Button>
+        )
+        : null;
 
   const screenSurface = chrome.surface
     ? {
@@ -265,7 +292,11 @@ const ApplicationTopologyDetailPanel = ({
               setHeaderAction(null);
               setTab(value as ApplicationTopologyDetailTabKey);
             }}
-            tabBarExtraContent={activeTab === 'cmdb' ? headerAction : null}
+            tabBarExtraContent={
+              activeTab === 'cmdb' || activeTab === 'monitor' || activeTab === 'alerts'
+                ? (headerAction || monitorFallback)
+                : null
+            }
           />
           <div className="min-h-0 flex-1 overflow-auto px-4 pt-3 pb-4">
             {activeTab === 'cmdb' ? (
@@ -297,10 +328,10 @@ const ApplicationTopologyDetailPanel = ({
                   unavailableText={t('dashboard.applicationTopologyWidgetUnavailable')}
                 >
                   {activeTab === 'monitor' && MonitorView ? (
-                    <MonitorView monitorId={node.monitorId} />
+                    <MonitorView monitorId={node.monitorId} onHeaderAction={setHeaderAction} />
                   ) : null}
                   {activeTab === 'alerts' && AlertList ? (
-                    <AlertList monitorId={node.monitorId} />
+                    <AlertList monitorId={node.monitorId} onHeaderAction={setHeaderAction} />
                   ) : null}
                 </WidgetSlot>
               ) : (

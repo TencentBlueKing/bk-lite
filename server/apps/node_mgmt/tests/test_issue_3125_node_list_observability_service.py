@@ -34,8 +34,9 @@ def test_legacy_skip_permission_logs_only_normalized_declared_callsite(
     expected_result = {"count": 1, "nodes": [{"id": "node-1"}]}
     captured = {}
 
-    def fake_get_node_list(*args):
+    def fake_get_node_list(*args, **kwargs):
         captured["args"] = args
+        captured["kwargs"] = kwargs
         return expected_result
 
     monkeypatch.setattr(nats_node, "_observed_legacy_node_list_callsites", set(), raising=False)
@@ -51,6 +52,7 @@ def test_legacy_skip_permission_logs_only_normalized_declared_callsite(
     assert result is expected_result
     assert repeated_result is expected_result
     assert captured["args"][-1] is True
+    assert captured["kwargs"] == {"keyword": None, "sink_child_config": None}
     matching_records = [record for record in caplog.records if "legacy node_list skip_permission" in record.getMessage()]
     assert len(matching_records) == 1
     assert f"declared_callsite={expected_callsite}" in matching_records[0].getMessage()
@@ -59,7 +61,7 @@ def test_legacy_skip_permission_logs_only_normalized_declared_callsite(
 
 def test_legacy_observation_is_bounded_per_normalized_callsite(monkeypatch, caplog):
     monkeypatch.setattr(nats_node, "_observed_legacy_node_list_callsites", set(), raising=False)
-    monkeypatch.setattr(nats_node.NodeService, "get_node_list", lambda *args: {"nodes": []})
+    monkeypatch.setattr(nats_node.NodeService, "get_node_list", lambda *args, **kwargs: {"nodes": []})
     caplog.set_level(logging.WARNING, logger="node")
 
     nats_node.node_list({"skip_permission": True, "legacy_callsite": "job_mgmt.connection_test"})
@@ -75,7 +77,7 @@ def test_legacy_observation_is_bounded_per_normalized_callsite(monkeypatch, capl
 
 def test_legacy_observation_logs_once_under_concurrency(monkeypatch, caplog):
     monkeypatch.setattr(nats_node, "_observed_legacy_node_list_callsites", set(), raising=False)
-    monkeypatch.setattr(nats_node.NodeService, "get_node_list", lambda *args: {"nodes": []})
+    monkeypatch.setattr(nats_node.NodeService, "get_node_list", lambda *args, **kwargs: {"nodes": []})
     caplog.set_level(logging.WARNING, logger="node")
     barrier = Barrier(8)
 
@@ -87,17 +89,16 @@ def test_legacy_observation_logs_once_under_concurrency(monkeypatch, caplog):
         list(pool.map(call_node_list, range(8)))
 
     messages = [record.getMessage() for record in caplog.records if "legacy node_list skip_permission" in record.getMessage()]
-    assert messages == [
-        "legacy node_list skip_permission used; declared_callsite=cmdb.node_sync authorization_source=untrusted_payload"
-    ]
+    assert messages == ["legacy node_list skip_permission used; declared_callsite=cmdb.node_sync authorization_source=untrusted_payload"]
 
 
 def test_regular_node_list_keeps_behavior_without_legacy_observation(monkeypatch, caplog):
     expected_result = {"count": 0, "nodes": []}
     captured = {}
 
-    def fake_get_node_list(*args):
+    def fake_get_node_list(*args, **kwargs):
         captured["args"] = args
+        captured["kwargs"] = kwargs
         return expected_result
 
     monkeypatch.setattr(nats_node.NodeService, "get_node_list", fake_get_node_list)
@@ -112,6 +113,7 @@ def test_regular_node_list_keeps_behavior_without_legacy_observation(monkeypatch
 
     assert result is expected_result
     assert captured["args"][-1] is False
+    assert captured["kwargs"] == {"keyword": None, "sink_child_config": None}
     assert "legacy node_list skip_permission" not in caplog.text
     assert "forged\nlog-entry" not in caplog.text
 
@@ -135,9 +137,17 @@ def test_job_connection_payload_keeps_legacy_consumer_contract():
     query = node_mgmt.return_value.node_list.call_args.args[0]
     with patch.object(nats_node.NodeService, "get_node_list", return_value={"nodes": [{"id": "executor-1"}]}) as service:
         result = nats_node.NodeService.get_node_list(
-            query.get("organization_ids"), query.get("cloud_region_id"), query.get("name"), query.get("ip"),
-            query.get("os"), query.get("page", 1), query.get("page_size", 10), query.get("is_active"),
-            query.get("is_manual"), query.get("is_container"), query.get("permission_data", {}),
+            query.get("organization_ids"),
+            query.get("cloud_region_id"),
+            query.get("name"),
+            query.get("ip"),
+            query.get("os"),
+            query.get("page", 1),
+            query.get("page_size", 10),
+            query.get("is_active"),
+            query.get("is_manual"),
+            query.get("is_container"),
+            query.get("permission_data", {}),
             query.get("skip_permission", False),
         )
 

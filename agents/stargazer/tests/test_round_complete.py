@@ -127,6 +127,33 @@ def test_round_complete_skip_reason_distinguishes_contract_failures(
     assert round_complete_skip_reason(request, summary) == expected
 
 
+def test_round_complete_marker_carries_round_key_and_drops_attempt_id():
+    payload = build_round_complete_prometheus(
+        round_ts=1_700_000_111,
+        instance_id="cmdb_15",
+        model_id="mysql",
+        extra_labels={"round_key": "round-15", "run_attempt_id": "attempt-9"},
+    )
+
+    assert 'round_key="round-15"' in payload
+    assert "attempt-9" not in payload
+
+
+def test_build_round_complete_labels_keeps_round_key():
+    labels = build_round_complete_labels(
+        {
+            "collection_role": "device",
+            "channel_config_version": 3,
+            "collect_task_id": 15,
+            "round_key": "round-15",
+            "run_attempt_id": "attempt-9",
+        }
+    )
+
+    assert labels["round_key"] == "round-15"
+    assert "run_attempt_id" not in labels
+
+
 def test_build_round_complete_labels_excludes_per_run_attempt_identity():
     labels = build_round_complete_labels(
         {

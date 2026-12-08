@@ -266,3 +266,32 @@ class AlertModelViewSet(AuthViewSet):
             )
         else:
             return WebUtils.response_success(response_data=result_list, message="部分操作成功")
+
+    @HasPermission("Alarms-Edit")
+    @action(
+        methods=["post"],
+        detail=False,
+        url_path="source_close_preview",
+        url_name="source_close_preview",
+    )
+    def source_close_preview(self, request, *args, **kwargs):
+        """关闭前预览：所选告警是否关联 WeOpsX 监控 / 日志领域告警。
+
+        只做本地关联判断，不关单，也不查询源侧是否仍活跃。
+        """
+        from apps.alerts.service.source_close_preview import preview_source_close
+
+        alert_id_list = request.data.get("alert_id") if isinstance(request.data, dict) else None
+        if isinstance(alert_id_list, str):
+            alert_id_list = [alert_id_list]
+        if (
+            not isinstance(alert_id_list, list)
+            or not 1 <= len(alert_id_list) <= 100
+            or any(not isinstance(item, str) or not item.strip() or len(item) > 100 for item in alert_id_list)
+        ):
+            return WebUtils.response_error(error_message="Invalid alert_id list.", status_code=400)
+        allowed_alert_ids = list(
+            self._get_accessible_alert_queryset(request).filter(alert_id__in=[str(item) for item in alert_id_list]).values_list("alert_id", flat=True)
+        )
+        result = preview_source_close(allowed_alert_ids)
+        return WebUtils.response_success(result)

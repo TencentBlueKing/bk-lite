@@ -34,6 +34,7 @@ from apps.monitor.tasks.utils.policy_methods import (
     period_to_seconds,
     resolve_result_unit,
     span_value_message,
+    user_seconds_value,
 )
 from apps.monitor.utils.unit_converter import UnitConverter
 
@@ -49,6 +50,7 @@ _VALID_LABEL_METHODS = {"=", "!=", "=~", "!~"}
 _ENUM_THRESHOLD_METHODS = {"=", "!="}
 # label name 合法正则（Prometheus 规范）
 _LABEL_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+_SECOND_PERIOD_FIELDS = ("schedule", "period", "no_data_period", "no_data_recovery_period")
 
 
 class MonitorPolicySerializer(serializers.ModelSerializer):
@@ -61,6 +63,9 @@ class MonitorPolicySerializer(serializers.ModelSerializer):
     collect_type = serializers.CharField(max_length=50, allow_blank=True, required=False)
     created_by = serializers.CharField(max_length=32, allow_blank=True, required=False)
     updated_by = serializers.CharField(max_length=32, allow_blank=True, required=False)
+    last_scan_result = serializers.CharField(allow_null=True, read_only=True)
+    last_scan_at = serializers.DateTimeField(allow_null=True, read_only=True)
+    last_scan_detail = serializers.JSONField(read_only=True)
 
     def to_representation(self, instance):
         representation = super().to_representation(instance)
@@ -172,8 +177,25 @@ class MonitorPolicySerializer(serializers.ModelSerializer):
         threshold_unit = self._get_value(attrs, "threshold_unit", "") or calculation_unit
         return calculation_unit, threshold_unit
 
+    def _reject_second_periods_outside_range(self, attrs):
+        """单条策略只对出现的 sec 卡 10–59，不给分钟、小时、天加新上限。"""
+        errors = {}
+        for field in _SECOND_PERIOD_FIELDS:
+            if field not in attrs:
+                continue
+            period = attrs.get(field)
+            if not isinstance(period, dict) or period.get("type") != "sec":
+                continue
+            try:
+                user_seconds_value(period.get("value"))
+            except BaseAppException:
+                errors[field] = "秒必须在 10–59"
+        if errors:
+            raise serializers.ValidationError(errors)
+
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        self._reject_second_periods_outside_range(attrs)
         attrs = self._validate_policy_handlers(attrs)
         attrs = self._validate_calc_enrichment(attrs)
         relevant_fields = {

@@ -3,7 +3,7 @@ import json
 from rest_framework import viewsets
 from rest_framework.decorators import action
 
-from apps.core.exceptions.base_app_exception import BaseAppException, UnauthorizedException
+from apps.core.exceptions.base_app_exception import BaseAppException, ForbiddenException, UnauthorizedException, ValidationAppException
 from apps.core.utils.current_team_scope import (
     assert_unassigned_catalog_access,
     is_persisted_superuser,
@@ -419,6 +419,7 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
             ordering=request.GET.get("ordering"),
             order=request.GET.get("order", "asc"),
             script_attach_candidates=str(request.GET.get("script_attach_candidates", "")).lower() in {"1", "true", "yes"},
+            chain_problem=str(request.GET.get("chain_problem", "")).lower() in {"1", "true", "yes"},
         )
         # 如果有权限规则，则添加到数据中
         inst_permission_map = {i["id"]: i["permission"] for i in permission.get("instance", [])}
@@ -469,6 +470,89 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
         rows = MonitorObjectService.fill_display_metrics_for_instance_ids(int(monitor_object_id), ordered_ids)
         MetricsService.convert_instance_list_metrics(int(monitor_object_id), rows)
         return WebUtils.response_success({"results": rows})
+
+    @action(methods=["post"], detail=False, url_path="(?P<monitor_object_id>[^/.]+)/chain_status")
+    @with_user_query_slot()
+    def chain_status(self, request, monitor_object_id):
+        """当前页卡点。instance_ids 超过 200 直接拒绝，不截断。"""
+        raw_ids = request.data.get("instance_ids") if isinstance(getattr(request, "data", None), dict) else None
+        if not isinstance(raw_ids, list):
+            raise ValidationAppException("instance_ids is required")
+        if len(raw_ids) > _MAX_INSTANCE_ID_IN:
+            raise ValidationAppException("instance_ids 最多 200 个")
+        keys = _normalize_storage_instance_keys(raw_ids)
+        if not keys:
+            return WebUtils.response_success({"results": []})
+
+        scope = resolve_current_team_data_scope(request)
+        permission = (
+            {"team": list(scope.data_team_ids), "instance": []}
+            if request.user.is_superuser
+            else get_permission_rules(
+                request.user,
+                scope.current_team,
+                "monitor",
+                f"{PermissionConstants.INSTANCE_MODULE}.{monitor_object_id}",
+                include_children=scope.include_children,
+            )
+        )
+        qs = _monitor_catalog_queryset(request, permission, scope)
+        found = {
+            instance.id: instance
+            for instance in qs.filter(
+                monitor_object_id=int(monitor_object_id),
+                is_deleted=False,
+                is_active=True,
+                id__in=keys,
+            ).select_related("monitor_object")
+        }
+        instances = [found[key] for key in keys if key in found]
+        from apps.monitor.services.chain_status import load_chain_statuses
+
+        rows = load_chain_statuses(instances)
+        return WebUtils.response_success({"results": [rows[instance.id] for instance in instances]})
+
+    def _authorized_chain_instance(self, request, monitor_object_id, raw_instance_id):
+        keys = _normalize_storage_instance_keys([raw_instance_id])
+        if not keys:
+            raise ValidationAppException("instance_id is required")
+        scope = resolve_current_team_data_scope(request)
+        permission = (
+            {"team": list(scope.data_team_ids), "instance": []}
+            if request.user.is_superuser
+            else get_permission_rules(
+                request.user,
+                scope.current_team,
+                "monitor",
+                f"{PermissionConstants.INSTANCE_MODULE}.{monitor_object_id}",
+                include_children=scope.include_children,
+            )
+        )
+        instance = (
+            _monitor_catalog_queryset(request, permission, scope)
+            .filter(monitor_object_id=int(monitor_object_id), is_deleted=False, is_active=True, id__in=keys)
+            .select_related("monitor_object")
+            .first()
+        )
+        if instance is None:
+            raise ForbiddenException("无权限访问该实例")
+        return instance
+
+    @action(methods=["get"], detail=False, url_path="(?P<monitor_object_id>[^/.]+)/chain")
+    def chain(self, request, monitor_object_id):
+        instance = self._authorized_chain_instance(request, monitor_object_id, request.GET.get("instance_id"))
+        from apps.monitor.services.chain_diagnose import chain_payload
+
+        return WebUtils.response_success(chain_payload(instance, diagnose=False, focus=request.GET.get("focus")))
+
+    @action(methods=["post"], detail=False, url_path="(?P<monitor_object_id>[^/.]+)/chain/diagnose")
+    @with_user_query_slot()
+    def chain_diagnose(self, request, monitor_object_id):
+        raw = request.data.get("instance_id") if isinstance(getattr(request, "data", None), dict) else None
+        instance = self._authorized_chain_instance(request, monitor_object_id, raw)
+        from apps.monitor.services.chain_diagnose import chain_payload
+
+        return WebUtils.response_success(chain_payload(instance, diagnose=True))
 
     @action(methods=["post"], detail=False, url_path="(?P<monitor_object_id>[^/.]+)/search")
     @with_user_query_slot()

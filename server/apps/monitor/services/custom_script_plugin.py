@@ -91,8 +91,8 @@ def is_script_self_monitor_metric_name(name, collect_type=None) -> bool:
 # run_as 仅在 Linux 填写了执行用户时渲染。留空不写该键，按采集进程用户（当前为 root）运行。
 # 平台不创建账号。用户不存在或无权只让该条脚本失败，不在下发前拒绝整份配置。
 # run_dir 未手写时按 config_id 生成各自目录。采集端已有该字段，重新下发后多份脚本不再共用同一把文件锁。
-SCRIPT_MIN_INTERVAL_SECONDS = 60
-SCRIPT_INTERVAL_MIN_ERROR = "脚本采集间隔不能小于 60 秒"
+SCRIPT_MIN_INTERVAL_SECONDS = 10
+SCRIPT_INTERVAL_MIN_ERROR = "脚本采集间隔不能小于 10 秒"
 SCRIPT_DETECT_TIMEOUT_MARGIN = 10
 DEFAULT_SCRIPT_CHILD_TEMPLATE = """[[inputs.bklite_script]]
     interval = "{{ interval }}s"
@@ -291,10 +291,10 @@ DEFAULT_SCRIPT_UI_TEMPLATE = {
             "type": "inputNumber",
             "required": True,
             "default_value": 60,
-            "description": "监控数据的采集时间间隔（单位：秒，最低 60 秒）",
-            "description_en": "Collection interval in seconds (min 60s)",
+            "description": "监控数据的采集时间间隔（单位：秒，最低 10 秒）",
+            "description_en": "Collection interval in seconds (min 10s)",
             "widget_props": {
-                "min": 60,
+                "min": 10,
                 "precision": 0,
                 "placeholder": "间隔",
                 "placeholder_en": "Interval",

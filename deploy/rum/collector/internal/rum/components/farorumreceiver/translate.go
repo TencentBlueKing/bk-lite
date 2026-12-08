@@ -48,6 +48,7 @@ type ingestMetadata struct {
 	batchID             string
 	geoCountry          string
 	geoCity             string
+	clientIP            string
 	observedAt          time.Time
 	identityHMACSecret  string
 	identityHMACVersion string
@@ -180,6 +181,11 @@ func classifyEvent(event faro.Event) string {
 		return "custom"
 	case "faro.performance.resource":
 		return "network"
+	case "faro.tracing.fetch", "faro.tracing.xml-http-request":
+		if _, marked := event.Attributes["bklite.trace.propagated"]; marked {
+			return "network"
+		}
+		return "custom"
 	default:
 		return "custom"
 	}
@@ -219,7 +225,9 @@ func populateCommon(
 	putString(attrs, "rum.view.name", viewName, 256)
 	putString(attrs, "rum.context.route", viewName, 2048)
 	putString(attrs, "rum.page.url", sanitizeURL(meta.Page.URL), 2048)
+	putString(attrs, "rum.user.login", authority.LoginIdentityMaterial(meta.User.ID), 128)
 	putString(attrs, "rum.user.id", pseudonymousUserID(metadata, meta.User.ID), 64)
+	putString(attrs, "rum.client.ip", metadata.clientIP, 64)
 	putErasureAttributes(attrs, metadata, meta.User.ID, meta.Session.ID)
 	putString(attrs, "rum.sdk.name", sanitizeDeveloperLabel(meta.SDK.Name, 128), 128)
 	putString(attrs, "rum.sdk.version", sanitizeDeveloperLabel(meta.SDK.Version, 64), 64)
@@ -249,7 +257,7 @@ func populateEvent(record plog.LogRecord, event faro.Event, eventType string, cf
 	if event.Action.ID != "" || event.Action.Name != "" || event.Action.ParentID != "" {
 		action := map[string]string{
 			"id":        safeStableID(event.Action.ID),
-			"name":      sanitizeDeveloperLabel(event.Action.Name, 256),
+			"name":      sanitizeActionLabel(event.Action.Name, 256),
 			"parent_id": safeStableID(event.Action.ParentID),
 		}
 		body["action"] = compactStringMap(action)
@@ -262,7 +270,7 @@ func populateEvent(record plog.LogRecord, event faro.Event, eventType string, cf
 		}
 	}
 	if eventType == "network" {
-		promoteNetworkAttributes(attrs, context)
+		promoteNetworkAttributes(record, event.Name, context)
 	}
 	setBody(record, body)
 }
@@ -379,7 +387,12 @@ func putContextAttrs(attrs pcommon.Map, context map[string]string) {
 	}
 }
 
-func promoteNetworkAttributes(attrs pcommon.Map, context map[string]string) {
+func promoteNetworkAttributes(record plog.LogRecord, eventName string, context map[string]string) {
+	attrs := record.Attributes()
+	if eventName == "faro.tracing.fetch" || eventName == "faro.tracing.xml-http-request" {
+		promoteTracingNetwork(record, eventName, context)
+		return
+	}
 	for source, target := range map[string]string{
 		"name":           "url",
 		"initiatorType":  "initiator",
@@ -395,6 +408,46 @@ func promoteNetworkAttributes(attrs pcommon.Map, context map[string]string) {
 		}
 		putString(attrs, "rum.network."+target, value, 2048)
 	}
+}
+
+func promoteTracingNetwork(record plog.LogRecord, eventName string, context map[string]string) {
+	attrs := record.Attributes()
+	urlValue := context["http.url"]
+	if urlValue == "" {
+		urlValue = context["url.full"]
+	}
+	putString(attrs, "rum.network.url", urlValue, 2048)
+	status := context["http.status_code"]
+	if status == "" {
+		status = context["http.response.status_code"]
+	}
+	putString(attrs, "rum.network.status", status, 2048)
+	initiator := "fetch"
+	if eventName == "faro.tracing.xml-http-request" {
+		initiator = "xmlhttprequest"
+	}
+	putString(attrs, "rum.network.initiator", initiator, 2048)
+	if nanoseconds, milliseconds, ok := tracingDuration(context["duration_ns"]); ok {
+		putString(attrs, "rum.network.duration", milliseconds, 2048)
+		end := record.Timestamp().AsTime()
+		record.SetTimestamp(pcommon.NewTimestampFromTime(end.Add(-time.Duration(nanoseconds))))
+	}
+	attrs.PutBool("rum.network.trace_propagated", context["bklite.trace.propagated"] == "1")
+}
+
+func tracingDuration(raw string) (int64, string, bool) {
+	value, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > float64(math.MaxInt64) {
+		return 0, "", false
+	}
+	nanoseconds := int64(value)
+	// Match Faro toFaroPerformanceTimingString: Math.round to whole milliseconds.
+	// The returned nanosecond count is unchanged so the record time still rewinds to the request start.
+	milliseconds := nanoseconds / 1_000_000
+	if nanoseconds%1_000_000 >= 500_000 {
+		milliseconds++
+	}
+	return nanoseconds, strconv.FormatInt(milliseconds, 10), true
 }
 
 func promoteViewAttributes(attrs pcommon.Map, eventName string, context map[string]string, pageURL string) {
@@ -441,6 +494,12 @@ const (
 	contextSelector
 	contextStableID
 )
+
+var tracingNetworkContextFields = map[string]contextValueKind{
+	"bklite.trace.propagated": contextToken, "duration_ns": contextNumber,
+	"http.status_code": contextNumber, "http.response.status_code": contextNumber,
+	"http.url": contextURL, "url.full": contextURL,
+}
 
 var resourceContextFields = map[string]contextValueKind{
 	"cacheHitStatus": contextToken, "decodedBodySize": contextNumber, "dnsLookupTime": contextNumber,
@@ -501,6 +560,11 @@ func sanitizeEventContext(eventName string, context map[string]string, cfg *Conf
 			"userActionImportance": contextToken, "userActionName": contextRoute,
 			"userActionStartTime": contextNumber, "userActionTrigger": contextToken,
 		}
+	case "faro.tracing.fetch", "faro.tracing.xml-http-request":
+		if _, marked := context["bklite.trace.propagated"]; !marked {
+			return map[string]string{}
+		}
+		allowed = tracingNetworkContextFields
 	case "securitypolicyviolation":
 		allowed = map[string]contextValueKind{
 			"blockedURI": contextURL, "columnNumber": contextNumber, "disposition": contextToken,
@@ -773,6 +837,17 @@ func privacyLabel(prefix, value string) string {
 	return prefix + ":" + hex.EncodeToString(digest[:8])
 }
 
+func sanitizeActionLabel(raw string, limit int) string {
+	value := strings.Join(strings.Fields(raw), " ")
+	if value == "" {
+		return ""
+	}
+	value = emailPattern.ReplaceAllString(value, "[redacted]")
+	value = secretTextPattern.ReplaceAllString(value, "$1=[redacted]")
+	value = jwtPattern.ReplaceAllString(value, "[redacted]")
+	return truncateUTF8(value, limit)
+}
+
 func sanitizeText(value string, limit int) string {
 	value = emailPattern.ReplaceAllString(value, "[redacted]")
 	value = secretTextPattern.ReplaceAllString(value, "$1=[redacted]")
@@ -841,6 +916,7 @@ func overrideTraceMetadata(traces ptrace.Traces, metadata ingestMetadata, meta f
 		putString(attrs, "service.version", safeTechnicalLabel(release, 256), 256)
 		putString(attrs, "rum.session.id", safeStableID(meta.Session.ID), 128)
 		putString(attrs, "rum.page.url", sanitizeTraceURL(meta.Page.URL), 2048)
+		putString(attrs, "rum.user.login", authority.LoginIdentityMaterial(meta.User.ID), 128)
 		putString(attrs, "rum.user.id", pseudonymousUserID(metadata, meta.User.ID), 64)
 		scopeSpans := resourceSpans.At(index).ScopeSpans()
 		for scopeIndex := 0; scopeIndex < scopeSpans.Len(); scopeIndex++ {
@@ -891,7 +967,7 @@ func putErasureAttributes(attrs pcommon.Map, metadata ingestMetadata, rawUserID,
 			metadata.identityHMACSecret,
 			"user",
 			metadata.tenantID,
-			authority.UserIdentityMaterial(safeStableID(rawUserID), safeStableID(rawSessionID)),
+			authority.UserIdentityMaterial(authority.LoginIdentityMaterial(rawUserID), safeStableID(rawSessionID)),
 		),
 		64,
 	)
@@ -908,7 +984,7 @@ func pseudonymousUserID(metadata ingestMetadata, rawUserID string) string {
 		metadata.identityHMACSecret,
 		"user",
 		metadata.tenantID,
-		safeStableID(rawUserID),
+		authority.LoginIdentityMaterial(rawUserID),
 	)
 }
 

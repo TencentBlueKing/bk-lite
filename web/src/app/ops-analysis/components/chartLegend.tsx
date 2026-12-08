@@ -11,6 +11,8 @@ interface LegendItem {
   name: string;
   label?: string;
   value?: number;
+  /** Absent keeps the square used by pie, line, and bar. */
+  mark?: 'line' | 'bar';
 }
 
 interface ChartLegendProps {
@@ -44,6 +46,32 @@ const ChartLegend: React.FC<ChartLegendProps> = ({
   onSelectionChangeRef.current = onSelectionChange;
 
   const legendText = (item: LegendItem) => item.label || item.name;
+
+  const legendMark = (item: LegendItem, index: number) => {
+    const backgroundColor = chartColors[index % chartColors.length];
+    if (item.mark === 'line') {
+      return (
+        <span
+          className="inline-block shrink-0 rounded-full"
+          style={{ backgroundColor, height: 2 * scale, width: 14 * scale }}
+        />
+      );
+    }
+    if (item.mark === 'bar') {
+      return (
+        <span
+          className="inline-block shrink-0 rounded-sm"
+          style={{ backgroundColor, height: 10 * scale, width: 6 * scale }}
+        />
+      );
+    }
+    return (
+      <span
+        className="inline-block shrink-0 rounded-sm"
+        style={{ backgroundColor, height: 10 * scale, width: 10 * scale }}
+      />
+    );
+  };
 
   const legendData = useMemo(
     () => data.filter((item) => (item.label || item.name) != null && (item.label || item.name) !== ''),
@@ -110,14 +138,7 @@ const ChartLegend: React.FC<ChartLegendProps> = ({
             onClick={() => handleClick(item.name)}
             style={{ gap: 6 * scale, opacity: isActive(item.name) ? 1 : 0.4 }}
           >
-            <span
-              className="inline-block shrink-0 rounded-sm"
-              style={{
-                backgroundColor: chartColors[index % chartColors.length],
-                height: 10 * scale,
-                width: 10 * scale,
-              }}
-            />
+            {legendMark(item, index)}
             <span
               className="min-w-0 max-w-40"
               style={{ color: textColor, fontSize: 12 * scale }}
@@ -168,14 +189,7 @@ const ChartLegend: React.FC<ChartLegendProps> = ({
                 padding: `${4 * scale}px ${8 * scale}px`,
               }}
             >
-              <span
-                className="inline-block shrink-0 rounded-sm"
-                style={{
-                  backgroundColor: chartColors[index % chartColors.length],
-                  height: 10 * scale,
-                  width: 10 * scale,
-                }}
-              />
+              {legendMark(item, index)}
               <span
                 className="min-w-0 flex-1"
                 style={{ color: textColor, fontSize: 12 * scale }}

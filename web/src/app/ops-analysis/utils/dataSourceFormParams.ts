@@ -1,7 +1,7 @@
 import dayjs, { type Dayjs } from 'dayjs';
 
 import type { DateRangeValue } from '@/app/ops-analysis/types/dateRange';
-import type { ConditionFilterValue, ParamItem } from '@/app/ops-analysis/types/dataSource';
+import type { ConditionFilterValue, ParamItem, PromqlQueryRows } from '@/app/ops-analysis/types/dataSource';
 import { parseConditionGroup } from '@/app/ops-analysis/utils/conditionFilter';
 import { isDataVariableRef } from '@/app/ops-analysis/utils/dataVariable';
 import { formatOpsRequestTime } from '@/app/ops-analysis/utils/dateTime';
@@ -12,6 +12,7 @@ export type DataSourceFormParamValue =
   | boolean
   | Dayjs
   | Array<string | number>
+  | PromqlQueryRows
   | [number, number]
   | DateRangeValue
   | ConditionFilterValue

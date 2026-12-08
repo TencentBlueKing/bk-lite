@@ -34,6 +34,10 @@ def _label_replace_instance_to_name(expr: str) -> str:
     return f'label_replace({expr}, "name", "$1", "instance", "(.*)")'
 
 
+def _clamp_percent(expr: str) -> str:
+    return f"clamp_max(clamp_min({expr}, 0), 100)"
+
+
 def windows_logicaldisk_idle_query(*, labels: bool = False) -> str:
     return f"win_logicaldisk_idle_percent{_sel(OS, WIN_DRIVE, labels=labels)}"
 
@@ -44,7 +48,8 @@ def windows_diskio_io_util_query(*, labels: bool = False) -> str:
 
 
 def linux_diskio_io_util_query(*, labels: bool = False) -> str:
-    return f"(rate(diskio_io_time{_sel(OS, labels=labels)}[5m]) / 10)"
+    # /10 stays: io_time is milliseconds, 1000 ms/s = 100%. Clamp sits outside that conversion.
+    return _clamp_percent(f"(rate(diskio_io_time{_sel(OS, labels=labels)}[5m]) / 10)")
 
 
 def windows_read_latency_query(*, labels: bool = False) -> str:
@@ -56,17 +61,11 @@ def windows_write_latency_query(*, labels: bool = False) -> str:
 
 
 def linux_read_latency_query(*, labels: bool = False) -> str:
-    return (
-        f"(rate(diskio_read_time{_sel(OS, labels=labels)}[5m])"
-        f" / rate(diskio_reads{_sel(OS, labels=labels)}[5m]))"
-    )
+    return f"(rate(diskio_read_time{_sel(OS, labels=labels)}[5m])" f" / rate(diskio_reads{_sel(OS, labels=labels)}[5m]))"
 
 
 def linux_write_latency_query(*, labels: bool = False) -> str:
-    return (
-        f"(rate(diskio_write_time{_sel(OS, labels=labels)}[5m])"
-        f" / rate(diskio_writes{_sel(OS, labels=labels)}[5m]))"
-    )
+    return f"(rate(diskio_write_time{_sel(OS, labels=labels)}[5m])" f" / rate(diskio_writes{_sel(OS, labels=labels)}[5m]))"
 
 
 def _prefer_windows_unless_linux(windows_expr: str, linux_expr: str) -> str:
@@ -129,14 +128,15 @@ def diskio_io_util_query(*, labels: bool = False) -> str:
     windows = windows_diskio_io_util_query(labels=labels)
     idle_named = _label_replace_instance_to_name(windows_logicaldisk_idle_query(labels=labels))
     linux = linux_diskio_io_util_query(labels=labels)
+    # unless stays outside the cap so a Windows idle series still drops the Linux zero line.
     return (
         f"{windows}"
         f" or ({linux} unless on(instance_id, name) {idle_named})"
-        f" or (rate(diskio_io_time_ms_gauge{_sel(OS, labels=labels)}[5m]) / 10)"
-        f" or diskio_io_util{_sel(OS, labels=labels)}"
-        f" or diskio_io_util_gauge{_sel(OS, labels=labels)}"
-        f" or diskio_io_util_gauge_value{_sel(OS, WMI, labels=labels)}"
-        f" or disk_tm_act_gauge{_sel(OS, UNIX_REMOTE, labels=labels)}"
+        f" or {_clamp_percent(f'(rate(diskio_io_time_ms_gauge{_sel(OS, labels=labels)}[5m]) / 10)')}"
+        f" or {_clamp_percent(f'diskio_io_util{_sel(OS, labels=labels)}')}"
+        f" or {_clamp_percent(f'diskio_io_util_gauge{_sel(OS, labels=labels)}')}"
+        f" or {_clamp_percent(f'diskio_io_util_gauge_value{_sel(OS, WMI, labels=labels)}')}"
+        f" or {_clamp_percent(f'disk_tm_act_gauge{_sel(OS, UNIX_REMOTE, labels=labels)}')}"
     )
 
 

@@ -24,6 +24,7 @@ import { FileSampleLinks } from './file-sample-links';
 import { FileDistributeForm } from './file-distribute-form';
 import { JobExecuteForm } from './job-execute-form';
 import { JobTargetSelectionDialog } from './job-target-selection-dialog';
+import type { JsonValueInputHandle } from './json-value-input';
 import { WORKFLOW_OVERLAY_MODAL_Z_INDEX } from './workflow-launch-dialog';
 import { normalizeScheduleConfig, ScheduleTriggerEditor, type SchedulePreview } from './schedule-trigger-editor';
 import { WebhookTriggerPanel, type WebhookTestSession } from './webhook-trigger-panel';
@@ -471,7 +472,15 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
   const references = useMemo(() => selectedTask && definition ? buildDataReferenceOptions(definition, selectedTask.taskReferenceName, localizedAtoms, commonTriggerInputSchema(metadata), referenceLabels, visibleEdges, metadata.node_titles, triggerGroupLabel) : [], [definition, localizedAtoms, metadata, referenceLabels, selectedTask, triggerGroupLabel, visibleEdges]);
   const inspectorTriggers = useMemo(() => workflowTriggerNodes(metadata), [metadata]);
   const inspectorTestTrigger = inspectorTriggers.find((item) => item.id === nodeTestTriggerId) || inspectorTriggers.find((item) => item.trigger_type === 'FORM') || inspectorTriggers[0];
-  const nodeTestInputContract = useMemo(() => buildNodeTestInputContract(selectedTask, selectedAtom?.input_schema, inspectorTestTrigger?.input_schema), [inspectorTestTrigger, selectedAtom?.input_schema, selectedTask]);
+  const nodeTestInputContract = useMemo(() => buildNodeTestInputContract(
+    selectedTask, selectedAtom?.input_schema, inspectorTestTrigger?.input_schema, references,
+  ), [inspectorTestTrigger, references, selectedAtom?.input_schema, selectedTask]);
+  const jobParameterFields = nodeTestInputContract.jobParameters?.triggerFields;
+  const jobParameterJsonEditors = useRef(new Map<string, JsonValueInputHandle>());
+  const registerJobParameterJsonEditor = (key: string, editor: JsonValueInputHandle | null) => {
+    if (editor) jobParameterJsonEditors.current.set(key, editor);
+    else jobParameterJsonEditors.current.delete(key);
+  };
   const jobHostOperatingSystems = useMemo(() => jobTargetOperatingSystems({
     targets: selectedTask?.inputParameters?.targets,
     triggers: workflowTriggerNodes(metadata),
@@ -867,7 +876,10 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     }
     setNodeTestBusy(true);
     setNodeTestError('');
-    cacheInspectorTestData(triggerId, inputs);
+    const cachedTrigger = metadata.node_test_data?.[triggerId];
+    cacheInspectorTestData(triggerId, task.name === 'bklite_job_execute' && cachedTrigger && typeof cachedTrigger === 'object' && !Array.isArray(cachedTrigger)
+      ? { ...cachedTrigger, ...inputs }
+      : inputs);
     try {
       // 单步 / 配置内「执行节点」只回填 Inspector 输出，不进入全流程调试会话（不改底钮、不锁编辑、不刷画布态）。
       let execution = await post<ExecutionRecord>(`${API}/workflows/${persistedWorkflowId}/debug/`, {
@@ -909,7 +921,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     setNodeTestTriggerId(trigger?.id || '');
     setNodeTestError('');
     const atom = localizedAtoms.find((item) => item.key === task?.name);
-    const testContract = buildNodeTestInputContract(task, atom?.input_schema, trigger?.input_schema);
+    const testContract = buildNodeTestInputContract(task, atom?.input_schema, trigger?.input_schema, references);
     const seededInputs = { ...defaultTriggerRuntimeInputs(testContract.schema), ...inspectorTestInputs };
     const targetsField = Object.entries(testContract.nodeOverrides).find(([, field]) => field === 'targets')?.[0] || '';
     setJobTestTargetsField(targetsField);
@@ -1059,7 +1071,15 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
 
   const runConfiguredNodeTest = () => {
     if (!selectedTask || !inspectorTestTrigger) return;
-    const missing = missingRequiredFields(nodeTestInputContract.schema, nodeTestInputs);
+    const testInputs = { ...nodeTestInputs };
+    for (const [key, editor] of jobParameterJsonEditors.current) {
+      const result = editor.validate();
+      if (!result.valid) return;
+      testInputs[key] = result.value;
+    }
+    const missing = missingRequiredFields(nodeTestInputContract.schema, testInputs).filter(
+      (key) => !jobParameterFields?.has(key) || testInputs[key] == null,
+    );
     if (missing.length) {
       message.warning(t('workflowOrchestration.form.completeRequired', '请完成必填字段：{fields}', {
         fields: missing.map((key) => nodeTestInputContract.schema.properties?.[key]?.title || key).join('、'),
@@ -1069,7 +1089,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     const materialized = materializeNodeTestInputs(
       nodeTestInputContract,
       selectedTask.inputParameters || {},
-      nodeTestInputs,
+      testInputs,
       inspectorTestData,
       selectedAtom?.input_schema,
     );
@@ -2021,7 +2041,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
               const trigger = inspectorTriggers.find((item) => item.id === id);
               setNodeTestTriggerId(id);
               const cached = inspectorTestData[id];
-              const contract = buildNodeTestInputContract(selectedTask, selectedAtom?.input_schema, trigger?.input_schema);
+              const contract = buildNodeTestInputContract(selectedTask, selectedAtom?.input_schema, trigger?.input_schema, references);
               setNodeTestInputs({
                 ...defaultTriggerRuntimeInputs(contract.schema),
                 ...(cached && typeof cached === 'object' && !Array.isArray(cached) ? cached as Record<string, unknown> : {}),
@@ -2033,7 +2053,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
       {inspectorTestTrigger
         ? Object.keys(nodeTestInputContract.schema.properties || {}).length
           ? (selectedTask?.name === 'bklite_job_execute' || selectedTask?.name === 'bklite_file_distribute') && jobTestTargetsField
-            ? <Form layout="vertical" className="flex flex-col gap-4">
+            ? <Form component="div" layout="vertical" className="flex flex-col gap-4">
               <Form.Item className="mb-0" label={t('workflowOrchestration.editor.targetHosts', '目标主机')} required>
                 <WorkflowPermission operation="Execute" instancePermissions={workflow.permission} className="block w-full"><button
                   type="button"
@@ -2068,10 +2088,19 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
                   }}
                   value={nodeTestInputs}
                   onChange={setNodeTestInputs}
+                  jobParameterFields={jobParameterFields}
+                  onJobParameterJsonEditor={registerJobParameterJsonEditor}
                 />
                 : null}
             </Form>
-            : workflow.id ? <WorkflowTriggerRuntimeForm workflowId={workflow.id} schema={nodeTestInputContract.schema} value={nodeTestInputs} onChange={setNodeTestInputs} /> : null
+            : workflow.id ? <WorkflowTriggerRuntimeForm
+              workflowId={workflow.id}
+              schema={nodeTestInputContract.schema}
+              value={nodeTestInputs}
+              onChange={setNodeTestInputs}
+              jobParameterFields={jobParameterFields}
+              onJobParameterJsonEditor={registerJobParameterJsonEditor}
+            /> : null
           : <Empty description={t('workflowOrchestration.editor.noAdditionalNodeTestInput', '当前节点无需额外测试输入')} />
         : <Empty description={t('workflowOrchestration.editor.noTriggers', '当前流程没有触发器')} />}
       </>}

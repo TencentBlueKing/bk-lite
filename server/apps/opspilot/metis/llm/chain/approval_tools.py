@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import time
 import uuid
-from typing import Literal
 
 from langchain_core.callbacks import dispatch_custom_event
 from langchain_core.runnables import RunnableConfig
@@ -13,6 +12,7 @@ from pydantic import Field as PydanticField
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_user_choice, guard_rejection
+from apps.opspilot.metis.llm.tools.common.user_choice_guard import AskUserInput
 from apps.opspilot.services.approval import wait_for_approval
 
 
@@ -84,22 +84,12 @@ class ApprovalToolsMixin:
     def _build_choice_tool(self):
         """构建 request_user_choice 工具，供 LLM 需要向用户提问时调用"""
 
-        class AskUserInput(PydanticBaseModel):
-            question: str = PydanticField(description="完整的一句问句，具体、引用用户原话或当前上下文里的关键词。脱离上下文用户也能看懂。")
-            question_type: Literal["single_select", "multi_select", "confirm", "text"] = PydanticField(
-                description="single_select=N选1; multi_select=N选若干; confirm=是/否; text=开放式输入"
-            )
-            options: list[str] | None = PydanticField(
-                default=None,
-                description="single_select/multi_select 必填，选项必须来自真实查询结果，至少 2 项；类型很多时也要全部放入，前端会显示下拉框。confirm/text 必须为 None。禁止用纯文本列出选项。",
-            )
-
         async def _ask_user(
             question: str,
             question_type: str,
             options: list[str] | None = None,
             config: RunnableConfig = None,
-        ) -> str:
+        ) -> tuple[str, dict | None]:
             configurable = {}
             if isinstance(config, dict):
                 configurable = dict(config.get("configurable") or {})
@@ -111,10 +101,10 @@ class ApprovalToolsMixin:
             )
             if rejection:
                 logger.warning("[choice_tool] 已阻止不可信的用户选择请求: %s", rejection)
-                return rejection
+                return rejection, None
 
             # middleware 已在 after_model 结束本轮时不会走到这里。直接调用时同样发出即结束。
-            question_text, _tool_message = finalize_user_choice(
+            question_text, tool_message = finalize_user_choice(
                 question=question,
                 question_type=question_type,
                 options=options,
@@ -122,11 +112,12 @@ class ApprovalToolsMixin:
                 messages=[],
                 tool_call_id=str(uuid.uuid4()),
             )
-            return question_text
+            return question_text, tool_message.artifact
 
         choice_tool = StructuredTool.from_function(
             coroutine=_ask_user,
             name="request_user_choice",
+            response_format="content_and_artifact",
             description=(
                 "向用户提一个澄清问题或让用户从选项中做出选择。\n"
                 "【强制】任何需要用户做选择的场景都必须调用此工具，严禁用纯文本列出选项让用户打字回复。\n"

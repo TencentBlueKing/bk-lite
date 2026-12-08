@@ -9,6 +9,7 @@ from apps.cmdb.models.config_file_version import *  # noqa
 from apps.cmdb.models.custom_collect_plugin import *  # noqa
 from apps.cmdb.models.field_group import *  # noqa
 from apps.cmdb.models.first_collection_run import *  # noqa
+from apps.cmdb.models.immediate_collection_run import ImmediateCollectionRun  # noqa
 from apps.cmdb.models.ipam_models import IPAMReconcileRun, IPAMReconcileSource  # noqa
 from apps.cmdb.models.node_mgmt_sync import *  # noqa
 from apps.cmdb.models.operation import *  # noqa

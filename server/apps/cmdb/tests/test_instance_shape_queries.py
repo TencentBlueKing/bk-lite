@@ -6,6 +6,7 @@ from apps.cmdb.services.instance_shape_queries import organization_repair_statem
 def test_falkordb_organization_statement_uses_typeof_and_keeps_strings_for_scalar_stage():
     statement, params = organization_repair_statement(driver="falkordb", after_id=15, limit=500)
 
+    assert "MATCH (n:instance)" in statement
     assert "typeof(n.organization) = 'integer'" in statement
     assert "typeof(n.organization) = 'Integer'" in statement
     assert "size(n.organization) = 0" in statement

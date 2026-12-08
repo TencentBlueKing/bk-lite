@@ -18,9 +18,12 @@ import type {
   ParamItem,
 } from '@/app/ops-analysis/types/dataSource';
 import CompactEmptyState from '@/components/compact-empty-state';
+import { FilterTokenInput } from '@/app/ops-analysis/components/filterTokenInput';
+import { PromqlQueryInput } from '@/app/ops-analysis/components/promqlQueryInput';
 import { ParamInputControl } from '@/app/ops-analysis/components/paramInputControl';
 import { normalizeInputConfig } from '@/app/ops-analysis/utils/paramInputConfigUtils';
 import { getDataSourceFormParamInitialValue } from '@/app/ops-analysis/utils/dataSourceFormParams';
+import { appendPromqlQuery } from '@/app/ops-analysis/utils/promqlRows';
 import { useDataVariableRuntime } from '@/app/ops-analysis/context/dataVariableRuntime';
 import {
   isDataVariableRef,
@@ -42,6 +45,9 @@ import {
   getTimeSelectorKey,
   type TimeValue,
 } from './paramsConfigTimeRange';
+
+const isPrometheusQueryParam = (param: ParamItem, sourceType?: string) =>
+  param.name === 'query' && sourceType === 'prometheus';
 
 const FormTimeSelector: React.FC<{
   value?: TimeValue | null;
@@ -105,7 +111,7 @@ interface DataSourceParamsConfigProps {
   selectedDataSource?: DatasourceItem;
   readonly?: boolean;
   includeFilterTypes?: string[];
-  fieldPrefix?: string;
+  fieldPrefix?: string | Array<string | number>;
   form?: FormInstance;
   preserveValues?: boolean;
   /** 传入后按组件配置表单解析选项查询引用；缺省则保持原请求。 */
@@ -215,8 +221,11 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
   const dataVariableColumns = useDataVariableRuntime()?.columns;
   const form = Form.useFormInstance();
   // useWatch 负责在未注册字段变化时重渲染；当次渲染读 store，避免订阅值晚一拍。
-  const watchedParams = Form.useWatch(fieldPrefix, { form, preserve: true }) as Record<string, unknown> | undefined;
-  const storedParams = form.getFieldsValue(true)?.[fieldPrefix] as Record<string, unknown> | undefined;
+  const prefixPath: Array<string | number> = Array.isArray(fieldPrefix) ? fieldPrefix : [fieldPrefix];
+  const watchedParams = Form.useWatch(prefixPath, { form, preserve: true }) as Record<string, unknown> | undefined;
+  const storedParams = prefixPath.reduce<unknown>((cursor, key) => (
+    cursor && typeof cursor === 'object' ? (cursor as Record<string, unknown>)[String(key)] : undefined
+  ), form.getFieldsValue(true)) as Record<string, unknown> | undefined;
   const formParams = storedParams ?? watchedParams;
   const resolveOptionsQuery = globalFilters !== undefined;
 
@@ -295,9 +304,19 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
           );
         case 'string':
         default:
+          if (isPrometheusQueryParam(param, selectedDataSource?.source_type)) {
+            return (
+              <PromqlQueryInput
+                t={t}
+                disabled={isDisabled}
+              />
+            );
+          }
           if (param.name === 'query') {
             return (
-              <Input.TextArea
+              <FilterTokenInput
+                t={t}
+                multiline
                 rows={4}
                 placeholder={t('common.inputTip')}
                 className="w-full"
@@ -384,18 +403,28 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
   return (
     <>
       {configParams.map((param: ParamItem) => {
-        const fieldName = [fieldPrefix, param.name];
+        const fieldName = [...prefixPath, param.name];
         const initialValue = getDataSourceFormParamInitialValue(param);
         const labelText = param.alias_name || param.name;
         const isVeryLongText = labelText.length > 30;
         const isConditionFilter = param.type === 'conditionFilter'
           || param.inputConfig?.control === 'conditionFilter';
+        const variableValue = isDataVariableRef(formParams?.[param.name]);
+        const isPromqlQuery = isPrometheusQueryParam(param, selectedDataSource?.source_type)
+          && !variableValue;
+        const promqlHelp = isPromqlQuery
+          ? t(
+            'dashboard.promqlHelp',
+            "用 $name$ 引用已声明参数或全局筛选。\n图例用 '{{标签名}}' 显示该序列的标签，例如 '{{instance}}'。",
+          )
+          : '';
+        const helpText = [promqlHelp, param.desc].filter(Boolean).join('\n');
         const showInputConfigButton =
+          !isPromqlQuery &&
           onEditInputConfig &&
           ((param.type || 'string') === 'string' || isConditionFilter) &&
           param.filterType !== 'fixed' &&
           !readonly;
-        const variableValue = isDataVariableRef(formParams?.[param.name]);
 
         return (
           <Form.Item
@@ -412,12 +441,30 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
                   >
                     {labelText}
                   </span>
-                  {param.desc ? (
-                    <Tooltip title={param.desc}>
-                      <QuestionCircleOutlined className="shrink-0 cursor-help text-sm text-(--color-text-3)" />
+                  {helpText ? (
+                    <Tooltip title={<span className="whitespace-pre-line">{helpText}</span>}>
+                      <QuestionCircleOutlined
+                        aria-label={isPromqlQuery
+                          ? t('dashboard.promqlHelpLabel', 'PromQL 说明')
+                          : param.desc}
+                        className="shrink-0 cursor-help text-sm text-(--color-text-3)"
+                      />
                     </Tooltip>
                   ) : null}
                 </span>
+                {isPromqlQuery && !readonly ? (
+                  <button
+                    type="button"
+                    className="shrink-0 cursor-pointer border-0 bg-transparent p-0 text-sm leading-5 text-(--color-primary)"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      form.setFieldValue(fieldName, appendPromqlQuery(form.getFieldValue(fieldName)));
+                    }}
+                  >
+                    {t('dashboard.promqlAdd', '添加一条')}
+                  </button>
+                ) : null}
                 {showInputConfigButton && (
                   <button
                     type="button"

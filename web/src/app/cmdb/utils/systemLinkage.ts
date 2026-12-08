@@ -30,9 +30,77 @@ export const MONITOR_SYNC_MODEL_IDS = new Set([
   'docker',
 ]);
 
+/**
+ * 监控中心确有对端对象的 CMDB 模型（可联动目录）。
+ * 与后端 `apps/cmdb/constants/monitor_link.py::CMDB_MODEL_WITH_MONITOR_OBJECT` 一一对应，
+ * 改一处必须同步另一处。
+ */
+export const MONITOR_LINKABLE_MODEL_IDS = new Set([
+  'activemq',
+  'ad_domain',
+  'apache',
+  'bes',
+  'consul',
+  'dameng',
+  'db2',
+  'docker',
+  'docker_container',
+  'elasticsearch',
+  'es',
+  'etcd',
+  'exchange_server',
+  'firewall',
+  'gbase8a',
+  'greenplum',
+  'haproxy',
+  'hard_server',
+  'host',
+  'ibmmq',
+  'iis',
+  'influxdb',
+  'iris',
+  'jboss',
+  'jetty',
+  'kafka',
+  'kingbase',
+  'loadbalance',
+  'minio',
+  'mongodb',
+  'mssql',
+  'mysql',
+  'nacos',
+  'nginx',
+  'oceanbase',
+  'opengauss',
+  'oracle',
+  'physcial_server',
+  'physical_server',
+  'postgresql',
+  'rabbitmq',
+  'redis',
+  'rocketmq',
+  'router',
+  'sap_hana',
+  'storage',
+  'switch',
+  'sybase',
+  'tidb',
+  'tomcat',
+  'tonglinkq',
+  'tongrds',
+  'tongweb',
+  'vastbase',
+  'weblogic',
+  'websphere',
+  'zookeeper',
+]);
+
 export const showNodeId = (modelId: string) => modelId === 'host';
 
 export const canSyncMonitor = (modelId: string) => MONITOR_SYNC_MODEL_IDS.has(modelId);
+
+/** 该 CMDB 模型在监控中心是否有对端对象（应用系统/应用/模块等台账类模型没有）。 */
+export const hasMonitorObject = (modelId: string) => MONITOR_LINKABLE_MODEL_IDS.has(modelId);
 
 const PLATFORM_MODEL_IDS = new Set([
   'k8s_cluster',
@@ -64,14 +132,26 @@ export const isPlatformTreeModel = (modelId: string) => {
   return PLATFORM_MODEL_PREFIXES.some((prefix) => text.startsWith(prefix));
 };
 
+export interface MonitorLinkCapability {
+  /**
+   * 后端模型列表下发的联动能力位（含本团队已配置的模型→监控对象映射）。
+   * 缺省时按内置「监控中心有对端对象」目录判断。
+   */
+  monitorSyncable?: boolean;
+}
+
 export const canOpenMonitorLink = (
   clientData: ClientData[] | undefined | null,
   clientLoading: boolean,
   modelId: string,
+  capability?: MonitorLinkCapability,
 ) => {
   if (clientLoading) return false;
   if (!hasAppAccess(clientData, 'cmdb')) return false;
   if (!hasAppAccess(clientData, 'monitor')) return false;
+  // 监控中心没有对端对象的模型（应用系统/应用/模块/机柜…）不参与联动
+  const linkable = capability?.monitorSyncable ?? hasMonitorObject(modelId);
+  if (!linkable) return false;
   return !isPlatformTreeModel(modelId);
 };
 
@@ -124,6 +204,26 @@ export const canOpenCmdbLink = (
 
 export const LINK_FOLLOW_UP_LIMIT = 100;
 
+export type LinkFollowUpSource = 'selection' | 'created';
+
+export const cmdbToMonitorFollowUpTitleKey = (
+  source: LinkFollowUpSource,
+  overflow: boolean,
+) => {
+  if (source === 'created' && overflow) return 'Model.systemLinkageFollowUpOverflow';
+  if (source === 'created') return 'Model.systemLinkageFollowUpConfirm';
+  return 'Model.systemLinkageBatchConfirm';
+};
+
+export const monitorToCmdbFollowUpTitleKey = (
+  source: LinkFollowUpSource,
+  overflow: boolean,
+) => {
+  if (source === 'created' && overflow) return 'monitor.integrations.syncToCmdbFollowUpOverflow';
+  if (source === 'created') return 'monitor.integrations.syncToCmdbFollowUpConfirm';
+  return 'monitor.integrations.syncToCmdbConfirm';
+};
+
 export interface LinkFollowUpOffer {
   ids: string[];
   overflow: number;
@@ -160,8 +260,9 @@ export const buildCmdbToMonitorFollowUp = (
   modelId: string,
   rawIds: unknown[] | undefined | null,
   createdCount?: number,
+  capability?: MonitorLinkCapability,
 ) => {
-  if (!canOpenMonitorLink(clientData, clientLoading, modelId)) return null;
+  if (!canOpenMonitorLink(clientData, clientLoading, modelId, capability)) return null;
   return buildLinkFollowUpOffer(rawIds, createdCount);
 };
 
@@ -192,6 +293,7 @@ export const resolveImportFollowUpOffer = ({
   currentModelId,
   clientData,
   clientLoading,
+  monitorSyncable,
 }: {
   task: {
     type?: string;
@@ -202,6 +304,7 @@ export const resolveImportFollowUpOffer = ({
   currentModelId: string;
   clientData: ClientData[] | undefined | null;
   clientLoading: boolean;
+  monitorSyncable?: boolean;
 }) => {
   if (task.type !== 'import') return null;
   if (task.model_id !== currentModelId) return null;
@@ -212,6 +315,7 @@ export const resolveImportFollowUpOffer = ({
     currentModelId,
     createdInstUuidsFromTransferSummary(task.summary),
     createdCountFromTransferSummary(task.summary),
+    { monitorSyncable },
   );
 };
 

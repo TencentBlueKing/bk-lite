@@ -8,11 +8,11 @@ from django.db import models, transaction
 from django.db.models import JSONField, Q
 
 from apps.core.models.group_info import Groups
-from apps.core.models.maintainer_info import MaintainerInfo
 from apps.core.models.time_info import TimeInfo
 from apps.core.utils.crypto.password_crypto import PasswordCrypto
 from apps.operation_analysis.constants.constants import SECRET_KEY
 from apps.operation_analysis.constants.nats_namespace import resolve_nats_namespace
+from apps.operation_analysis.models.maintainer import OperationAnalysisMaintainerInfo
 from apps.operation_analysis.services.credential_write_policy import validate_credential_write_key
 from apps.operation_analysis.services.user_messages import oa_message
 
@@ -21,7 +21,7 @@ class NamespacePasswordDecryptionError(ValueError):
     pass
 
 
-class NameSpace(MaintainerInfo, TimeInfo):
+class NameSpace(OperationAnalysisMaintainerInfo, TimeInfo):
     name = models.CharField(max_length=128, verbose_name="命名空间名称", unique=True)
     namespace = models.CharField(
         max_length=64,
@@ -87,7 +87,7 @@ class NameSpace(MaintainerInfo, TimeInfo):
         super().save(*args, **kwargs)
 
 
-class DataSourceTag(MaintainerInfo, TimeInfo):
+class DataSourceTag(OperationAnalysisMaintainerInfo, TimeInfo):
     tag_id = models.CharField(max_length=64, verbose_name="标签id", unique=True)
     name = models.CharField(max_length=64, verbose_name="标签名称", unique=True)
     desc = models.TextField(verbose_name="描述", blank=True, null=True)
@@ -101,7 +101,7 @@ class DataSourceTag(MaintainerInfo, TimeInfo):
         return f"{self.name}({self.tag_id})"
 
 
-class DataConnection(MaintainerInfo, TimeInfo, Groups):
+class DataConnection(OperationAnalysisMaintainerInfo, TimeInfo, Groups):
     TYPE_MYSQL = "mysql"
     TYPE_POSTGRESQL = "postgresql"
     TYPE_REST_API = "rest_api"
@@ -129,7 +129,7 @@ class DataConnection(MaintainerInfo, TimeInfo, Groups):
         return f"{self.name}({self.connection_type})"
 
 
-class DataSourceAPIModel(MaintainerInfo, TimeInfo, Groups):
+class DataSourceAPIModel(OperationAnalysisMaintainerInfo, TimeInfo, Groups):
     SOURCE_TYPE_NATS = "nats"
     SOURCE_TYPE_MYSQL = "mysql"
     SOURCE_TYPE_POSTGRESQL = "postgresql"

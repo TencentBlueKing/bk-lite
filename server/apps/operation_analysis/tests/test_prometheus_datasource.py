@@ -4,7 +4,7 @@ import pytest
 import requests
 
 from apps.core.utils import safe_requests
-from apps.core.utils.ssrf_validator import SSRFError
+from apps.core.utils.ssrf_validator import SSRFError, ValidatedTarget
 from apps.operation_analysis.models.datasource_models import DataSourceAPIModel
 from apps.operation_analysis.services.datasource_preview import prometheus_client
 from apps.operation_analysis.services.datasource_preview.base import ConnectorError, PreviewResult
@@ -14,14 +14,17 @@ from apps.operation_analysis.services.datasource_preview.prometheus_client impor
     build_auth_headers,
     normalize_prometheus_origin,
 )
-from apps.operation_analysis.services.datasource_preview.prometheus_transform import (
-    clamp_max_series,
-    format_series_legend,
-    transform_instant_result,
-    transform_range_result,
-)
+from apps.operation_analysis.services.datasource_preview.prometheus_transform import apply_legend, clamp_max_series, format_series_legend
 from apps.operation_analysis.services.datasource_preview.registry import get_preview_executor
 from apps.operation_analysis.services.datasource_preview.rest_api import MAX_RESPONSE_BYTES
+
+
+class _TimeoutGateway:
+    def __init__(self, message):
+        self.message = message
+
+    def send(self, *args, **kwargs):
+        raise requests.Timeout(self.message)
 
 
 def test_prometheus_source_type_constant():
@@ -291,13 +294,13 @@ def test_request_json_maps_prometheus_error_status():
 def test_request_json_maps_safe_request_wrapped_timeout_to_502(monkeypatch):
     monkeypatch.setattr(
         safe_requests.SSRFValidator,
-        "validate",
-        lambda url, allowlist=None: url,
+        "validate_target",
+        lambda url, allowlist=None: ValidatedTarget(url, "prom.example.com", "https", ("192.0.2.1",)),
     )
     monkeypatch.setattr(
-        safe_requests.requests,
-        "request",
-        lambda *args, **kwargs: (_ for _ in ()).throw(requests.Timeout("read timed out")),
+        safe_requests,
+        "get_egress_gateway",
+        lambda: _TimeoutGateway("read timed out"),
     )
 
     client = PrometheusHttpClient()
@@ -310,13 +313,13 @@ def test_request_json_maps_safe_request_wrapped_timeout_to_502(monkeypatch):
 def test_health_check_maps_safe_request_wrapped_timeout_to_502(monkeypatch):
     monkeypatch.setattr(
         safe_requests.SSRFValidator,
-        "validate",
-        lambda url, allowlist=None: url,
+        "validate_target",
+        lambda url, allowlist=None: ValidatedTarget(url, "prom.example.com", "https", ("192.0.2.1",)),
     )
     monkeypatch.setattr(
-        safe_requests.requests,
-        "request",
-        lambda *args, **kwargs: (_ for _ in ()).throw(requests.Timeout("connect timed out")),
+        safe_requests,
+        "get_egress_gateway",
+        lambda: _TimeoutGateway("connect timed out"),
     )
 
     client = PrometheusHttpClient()
@@ -402,79 +405,22 @@ def test_format_series_legend():
     assert format_series_legend({"job": "x"}) == '{job="x"}'
 
 
-def test_transform_range_empty_result():
-    data, warnings = transform_range_result({"result": []})
-    assert data == []
-    assert warnings is None
-
-
-def test_transform_instant_empty_result():
-    data, warnings = transform_instant_result({"result": []})
-    assert data == []
-    assert warnings is None
-
-
-def test_transform_range_single_and_multi():
-    matrix = {
-        "result": [
-            {"metric": {"__name__": "up", "instance": "a"}, "values": [[1700, "1"], [1701, "0"]]},
-            {"metric": {"__name__": "up", "instance": "b"}, "values": [[1700, "1"]]},
-        ]
-    }
-    data, warnings = transform_range_result(matrix, max_series=10)
-    assert isinstance(data, dict)
-    assert 'up{instance="a"}' in data
-    assert data['up{instance="a"}'][0] == {"name": 1700, "value": "1"}
-    assert warnings is None
-
-    data2, warnings2 = transform_range_result(matrix, max_series=1)
-    assert isinstance(data2, list)  # single series after truncate -> LIST not dict
-    assert warnings2 == ["结果共 2 条序列，已截断为 1 条"]
-
-
-def test_transform_range_single_series_returns_list():
-    matrix = {
-        "result": [
-            {"metric": {"__name__": "up", "instance": "a"}, "values": [[1700, "1"], [1701, "0"]]},
-        ]
-    }
-    data, warnings = transform_range_result(matrix, max_series=10)
-    assert isinstance(data, list)
-    assert data == [{"name": 1700, "value": "1"}, {"name": 1701, "value": "0"}]
-    assert warnings is None
-
-
-def test_transform_instant_multi_to_rows():
-    vector = {
-        "result": [
-            {"metric": {"__name__": "up", "instance": "a"}, "value": [1700, "1"]},
-            {"metric": {"__name__": "up", "instance": "b"}, "value": [1700, "0"]},
-        ]
-    }
-    data, warnings = transform_instant_result(vector, max_series=10)
-    assert data == [
-        {"name": 'up{instance="a"}', "value": "1"},
-        {"name": 'up{instance="b"}', "value": "0"},
-    ]
-
-
-def test_transform_instant_truncation_warning():
-    vector = {
-        "result": [
-            {"metric": {"__name__": "up", "instance": "a"}, "value": [1700, "1"]},
-            {"metric": {"__name__": "up", "instance": "b"}, "value": [1700, "0"]},
-        ]
-    }
-    data, warnings = transform_instant_result(vector, max_series=1)
-    assert len(data) == 1
-    assert warnings == ["结果共 2 条序列，已截断为 1 条"]
-
-
 def test_clamp_max_series():
     assert clamp_max_series(None) == 20
-    assert clamp_max_series(100) == 50
+    assert clamp_max_series(100) == 100
+    assert clamp_max_series(600) == 500
     assert clamp_max_series(0) == 1
     assert clamp_max_series("abc") == 20
+
+
+def test_apply_legend_uses_series_labels():
+    metric = {"__name__": "node_network_receive_bytes_total", "device": "eth0", "instance": "a"}
+    assert apply_legend("{{device}}_in下载", metric, 2) == "eth0_in下载"
+    assert apply_legend("{{ __name__ }}", metric, 2) == "node_network_receive_bytes_total"
+    assert apply_legend("{{missing}}", metric, 2) == 'node_network_receive_bytes_total{device="eth0",instance="a"}'
+    assert apply_legend("已用", metric, 1) == "已用"
+    assert apply_legend("已用", metric, 2) == '已用 node_network_receive_bytes_total{device="eth0",instance="a"}'
+    assert apply_legend("", metric, 2) == 'node_network_receive_bytes_total{device="eth0",instance="a"}'
 
 
 class FakeClientUnused:
@@ -517,7 +463,9 @@ def test_executor_execute_instant_uses_time_range_end():
             "time_range": ["2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"],
         },
     )
-    assert result.data == [{"name": "up", "value": "1"}]
+    assert result.data == [
+        {"name": 1700, "value": "1", "series": "up"},
+    ]
     assert result.warnings is None
 
 
@@ -542,7 +490,9 @@ def test_executor_execute_instant_without_time_range_omits_time():
         {"url": "https://prom.example.com", "auth_type": "none"},
         {"query": "up", "query_type": "instant"},
     )
-    assert result.data == [{"name": "up", "value": "1"}]
+    assert result.data == [
+        {"name": 1700, "value": "1", "series": "up"},
+    ]
     assert result.warnings is None
 
 
@@ -573,8 +523,46 @@ def test_executor_execute_range_passes_params():
             "max_series": 20,
         },
     )
-    assert result.data == [{"name": 1700, "value": "1"}]
+    assert result.data == [
+        {"name": 1700, "value": "1", "series": "up"},
+    ]
     assert result.warnings is None
+
+
+def test_executor_truncates_series_across_queries():
+    class FakeClient:
+        def query_range(self, connection_config, query, start, end, step):
+            return {
+                "status": "success",
+                "data": {
+                    "resultType": "matrix",
+                    "result": [
+                        {"metric": {"instance": "a"}, "values": [[1700, "1"]]},
+                        {"metric": {"instance": "b"}, "values": [[1700, "2"]]},
+                    ],
+                },
+            }
+
+    result = PrometheusConnectorExecutor(client=FakeClient()).execute(
+        {"url": "https://prom.example.com", "auth_type": "none"},
+        {
+            "query": [
+                {"legend": "已用", "query": "used"},
+                {"legend": "总量", "query": "total"},
+            ],
+            "query_type": "range",
+            "time_range": ["2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"],
+            "max_series": 1,
+        },
+    )
+    assert result.data == [
+        {"name": 1700, "value": "1", "series": '已用 {instance="a"}', "instance": "a"},
+        {"name": 1700, "value": "1", "series": '总量 {instance="a"}', "instance": "a"},
+    ]
+    assert result.warnings == [
+        "已用：结果共 2 条序列，已截断为 1 条",
+        "总量：结果共 2 条序列，已截断为 1 条",
+    ]
 
 
 def test_executor_rejects_range_over_31_days():
@@ -650,4 +638,14 @@ def test_executor_preview_flattens_multi_series():
     assert all({"series", "name", "value"} <= set(item.keys()) for item in result.items)
     assert result.fields
     field_keys = {field["key"] for field in result.fields}
-    assert {"series", "name", "value"} <= field_keys
+    assert {"series", "name", "value", "instance"} <= field_keys
+    executed = executor.execute(
+        {"url": "https://prom.example.com", "auth_type": "none"},
+        {
+            "query": "up",
+            "query_type": "range",
+            "time_range": ["2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"],
+            "step": "1m",
+        },
+    )
+    assert executed.data == result.items

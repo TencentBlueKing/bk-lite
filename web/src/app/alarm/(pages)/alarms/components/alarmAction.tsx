@@ -1,12 +1,12 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import AlarmAssignModal from './assignModal';
 import PermissionWrapper from '@/components/permission';
 import OperateModal from '@/components/operate-modal';
-import { Button, Dropdown, Input, Menu, Modal, Tag, message } from 'antd';
+import { Button, Dropdown, Input, Menu, Modal, Tag, Tooltip, message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
-import { DownOutlined } from '@ant-design/icons';
+import { DownOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import { AlarmActionProps, ActionType } from '@/app/alarm/types/alarms';
 import { ActionRuleListItem } from '@/app/alarm/types/settings';
 import { useAlarmApi } from '@/app/alarm/api/alarms';
@@ -35,13 +35,18 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
   const { data: session } = useSession();
   const { isSuperUser, loading: userInfoLoading } = useUserInfoContext();
   const allowSuperuserReassign = isSuperUser && !userInfoLoading;
-  const { alertActionOperate } = useAlarmApi();
+  const { alertActionOperate, previewSourceClose } = useAlarmApi();
   const { incidentActionOperate } = useIncidentsApi();
   const { getActionRuleList, manualTriggerAction } = useSettingApi();
   const [assignVisible, setAssignVisible] = useState(false);
   const [closeVisible, setCloseVisible] = useState(false);
   const [closeReason, setCloseReason] = useState('');
   const [closeLoading, setCloseLoading] = useState(false);
+  const [sourcePreview, setSourcePreview] = useState<{
+    monitor_involved?: boolean;
+    log_involved?: boolean;
+  } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [actionType, setActionType] = useState<ActionType>('assign');
   const [jobRules, setJobRules] = useState<ActionRuleListItem[]>([]);
   const [rulesLoading, setRulesLoading] = useState(false);
@@ -126,6 +131,70 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
     return !allStatusValid || (needMine && !isMine());
   };
 
+  const hasPusher = (pusher: string) =>
+    rowData.some((item) =>
+      (item.push_source_ids || []).map(String).includes(pusher)
+    );
+  const monitorFromRows = hasPusher('lite-monitor');
+  const logFromRows = hasPusher('lite-log');
+  const monitorInvolved = Boolean(sourcePreview?.monitor_involved) || monitorFromRows;
+  const logInvolved = Boolean(sourcePreview?.log_involved) || logFromRows;
+  const sourceInvolved = monitorInvolved || logInvolved;
+
+  useEffect(() => {
+    if (!closeVisible || from !== 'alarm' || !idList.length) {
+      return;
+    }
+    // 列表已带 lite-monitor / lite-log 时直接展示三选一，不再等预览接口。
+    // 环境上预览若走源侧查询会转很久，失败还会把按钮收成只剩「确定」。
+    if (monitorFromRows || logFromRows) {
+      setPreviewLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setSourcePreview(null);
+    setPreviewLoading(true);
+    previewSourceClose(idList.map(String))
+      .then((data) => {
+        if (!cancelled) {
+          setSourcePreview(data || {});
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSourcePreview({});
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setPreviewLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [closeVisible, from, idList.join(','), monitorFromRows, logFromRows]);
+
+  const resetCloseModal = () => {
+    setCloseReason('');
+    setCloseVisible(false);
+    setSourcePreview(null);
+    setPreviewLoading(false);
+  };
+
+  const sourceClosePrompt = (() => {
+    if (monitorInvolved && logInvolved) {
+      return t('alarms.sourceClosePromptBoth');
+    }
+    if (monitorInvolved) {
+      return t('alarms.sourceClosePromptMonitor');
+    }
+    if (logInvolved) {
+      return t('alarms.sourceClosePromptLog');
+    }
+    return '';
+  })();
+
   const maybeRunCloseActions = async () => {
     if (from !== 'alarm' || idList.length !== 1) return;
     const alert = rowData[0];
@@ -177,8 +246,8 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
     }
   };
 
-  const handleCloseConfirm = async () => {
-    if (closeLoading) return;
+  const handleCloseConfirm = async (closeSource = true) => {
+    if (closeLoading || previewLoading) return;
     setCloseLoading(true);
     const fallback = `${t('alarms.close')}${t('alarms.alert')}${t('alarmCommon.partialFailure')}`;
     const reason = closeReason.trim();
@@ -188,14 +257,14 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
         alert_id: idList,
         assignee: [],
         ...(reason ? { reason } : {}),
+        ...(closeSource ? {} : { close_source: false }),
       });
       if (Object.values(data).some((res: any) => !res.result)) {
         showOperatorFailureMessages(data, fallback);
         return;
       }
       message.success(t('alarms.close') + t('alarmCommon.success'));
-      setCloseReason('');
-      setCloseVisible(false);
+      resetCloseModal();
       onAction();
     } catch (err) {
       console.error(err);
@@ -213,6 +282,8 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
     }
     if (type === 'close' && from === 'alarm') {
       setCloseReason('');
+      setSourcePreview(null);
+      setPreviewLoading(!(monitorFromRows || logFromRows));
       setCloseVisible(true);
       return;
     }
@@ -414,17 +485,63 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
         zIndex={9999}
         title={`${t('alarms.close')}${t('alarms.alert')}`}
         open={closeVisible}
-        confirmLoading={closeLoading}
+        confirmLoading={closeLoading || previewLoading}
+        okButtonProps={{ disabled: previewLoading }}
         okText={t('common.confirm')}
         cancelText={t('common.cancel')}
-        onOk={handleCloseConfirm}
+        onOk={() => handleCloseConfirm(true)}
         onCancel={() => {
           if (closeLoading) return;
-          setCloseReason('');
-          setCloseVisible(false);
+          resetCloseModal();
         }}
+        footer={
+          sourceInvolved
+            ? (
+              <div className="flex justify-end gap-2">
+                <Button
+                  disabled={closeLoading || previewLoading}
+                  onClick={() => {
+                    if (closeLoading || previewLoading) return;
+                    resetCloseModal();
+                  }}
+                >
+                  {t('common.cancel')}
+                </Button>
+                <Button
+                  disabled={closeLoading || previewLoading}
+                  loading={closeLoading}
+                  onClick={() => handleCloseConfirm(false)}
+                >
+                  {t('alarms.sourceCloseAlertOnly')}
+                </Button>
+                <Button
+                  type="primary"
+                  disabled={closeLoading || previewLoading}
+                  loading={closeLoading}
+                  onClick={() => handleCloseConfirm(true)}
+                >
+                  {t('alarms.sourceCloseTogether')}
+                </Button>
+              </div>
+            )
+            : undefined
+        }
       >
         <div className="mb-4 mt-2">
+          {sourceInvolved ? (
+            <div
+              role="alert"
+              className="mb-3 flex items-start gap-1 text-[var(--color-warning)]"
+            >
+              <span>{sourceClosePrompt}</span>
+              <Tooltip title={t('alarms.sourceCloseTooltip')}>
+                <QuestionCircleOutlined
+                  className="mt-0.5 cursor-help text-[var(--color-text-3)]"
+                  aria-label={t('alarms.sourceCloseTooltip')}
+                />
+              </Tooltip>
+            </div>
+          ) : null}
           <label className="mb-2 block">{t('alarms.closeReasonLabel')}</label>
           <Input.TextArea
             rows={4}

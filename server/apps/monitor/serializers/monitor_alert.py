@@ -18,6 +18,9 @@ class AssignHandlersSerializer(serializers.Serializer):
 
 
 class MonitorAlertSerializer(serializers.ModelSerializer):
+    notice_state = serializers.CharField(allow_null=True, read_only=True)
+    notice_result = serializers.SerializerMethodField()
+
     class Meta:
         model = MonitorAlert
         fields = [
@@ -43,12 +46,27 @@ class MonitorAlertSerializer(serializers.ModelSerializer):
             "notice_users",
             "handlers",
             "notice_logs",
+            "notice_state",
+            "notice_result",
             "alert_center_notified",
             "alert_center_retry_count",
             "organizations",
         ]
         # 告警中心补偿状态机的内部簿记字段，仅由服务端维护，禁止客户端写入
-        read_only_fields = ["alert_center_notified", "alert_center_retry_count"]
+        read_only_fields = ["alert_center_notified", "alert_center_retry_count", "notice_state", "notice_result"]
+
+    def get_notice_result(self, obj):
+        from apps.monitor.models.monitor_policy import MonitorPolicy
+        from apps.monitor.services.notice_state import notice_result_for_alert
+
+        policies = self.context.setdefault("_notice_policies", {})
+        if obj.policy_id and obj.policy_id not in policies:
+            policies[obj.policy_id] = MonitorPolicy.objects.filter(id=obj.policy_id).only("id", "notice").first()
+        return notice_result_for_alert(
+            obj,
+            include_channels=bool(self.context.get("include_notice_channels")),
+            policy=policies.get(obj.policy_id),
+        )
 
 
 class MonitorAlertUpdateSerializer(MonitorAlertSerializer):

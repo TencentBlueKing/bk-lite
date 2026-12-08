@@ -13,6 +13,7 @@ from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.constants.package import PackageConstants
 from apps.node_mgmt.models import Node, PackageVersion, SidecarEnv
 from apps.node_mgmt.models.installer import CollectorTask, CollectorTaskNode, ControllerTask, ControllerTaskNode
+from apps.node_mgmt.models.node_version import NodeComponentVersion
 from apps.node_mgmt.services.install_token import InstallTokenService
 from apps.node_mgmt.services.installer_session import InstallerSessionService
 from apps.node_mgmt.services.node_identity import assert_cloud_ips_available
@@ -21,6 +22,35 @@ from apps.node_mgmt.utils.architecture import normalize_cpu_architecture
 from apps.node_mgmt.utils.permission import normalize_orgs
 from apps.node_mgmt.utils.s3 import download_file_by_s3
 from apps.node_mgmt.utils.task_result_schema import normalize_task_result_for_read
+
+_UNKNOWN_CONTROLLER_VERSION = "unknown"
+_CONTROLLER_VERSION_LIMIT = 500
+
+
+def _fit_controller_versions(versions: list[str]) -> str:
+    chosen: list[str] = []
+    for version in versions:
+        candidate = ",".join([*chosen, version])
+        if len(candidate) > _CONTROLLER_VERSION_LIMIT:
+            break
+        chosen.append(version)
+    return ",".join(chosen)
+
+
+def _controller_versions_for_nodes(node_ids: list[str]) -> dict[str, str]:
+    wanted = [node_id for node_id in dict.fromkeys(node_ids) if node_id]
+    if not wanted:
+        return {}
+    grouped: dict[str, list[str]] = {}
+    rows = NodeComponentVersion.objects.filter(node_id__in=wanted, component_type="controller").order_by("id").values_list("node_id", "version")
+    for node_id, version in rows:
+        text = str(version or "").strip()
+        if not text or text == _UNKNOWN_CONTROLLER_VERSION:
+            continue
+        bucket = grouped.setdefault(str(node_id), [])
+        if text not in bucket:
+            bucket.append(text)
+    return {node_id: _fit_controller_versions(versions) for node_id, versions in grouped.items()}
 
 
 class InstallerService:
@@ -262,6 +292,7 @@ class InstallerService:
         cpu_architecture: str,
         created_by: str = "",
         domain: str = "domain.com",
+        organization_id: int | None = None,
     ):
         """安装控制器"""
         node_operating_systems = {node.get("os") or NodeConstants.LINUX_OS for node in nodes}
@@ -275,6 +306,7 @@ class InstallerService:
             package_version_id=package_version_id,
             type="install",
             status="waiting",
+            organization_id=organization_id,
             created_by=created_by,
             updated_by=created_by,
             domain=domain,
@@ -342,6 +374,7 @@ class InstallerService:
         nodes,
         created_by: str = "",
         domain: str = "domain.com",
+        organization_id: int | None = None,
     ):
         """卸载控制器"""
         task_obj = ControllerTask.objects.create(
@@ -349,6 +382,7 @@ class InstallerService:
             work_node=work_node,
             type="uninstall",
             status="waiting",
+            organization_id=organization_id,
             created_by=created_by,
             updated_by=created_by,
             domain=domain,
@@ -356,6 +390,7 @@ class InstallerService:
         )
         creates = []
         aes_obj = AESCryptor()
+        versions = _controller_versions_for_nodes([str(node.get("node_id") or "") for node in nodes])
         for node in nodes:
             # 加密密码（如果有）
             password = aes_obj.encode(node["password"]) if node.get("password") else ""
@@ -363,11 +398,12 @@ class InstallerService:
             private_key = aes_obj.encode(node["private_key"]) if node.get("private_key") else ""
             # 加密密码短语（如果有）
             passphrase = aes_obj.encode(node["passphrase"]) if node.get("passphrase") else ""
+            node_id = str(node.get("node_id") or "")
 
             creates.append(
                 ControllerTaskNode(
                     task_id=task_obj.id,
-                    node_id=node.get("node_id", ""),
+                    node_id=node_id,
                     ip=node["ip"],
                     node_name=node.get("node_name", ""),
                     os=node["os"],
@@ -381,6 +417,7 @@ class InstallerService:
                     winrm_scheme=node.get("winrm_scheme", "https"),
                     winrm_transport=node.get("winrm_transport", "ntlm"),
                     winrm_cert_validation=node.get("winrm_cert_validation", False),
+                    controller_version=versions.get(node_id, ""),
                     status="waiting",
                 )
             )
@@ -514,6 +551,26 @@ class InstallerService:
                 )
             )
         CollectorTaskNode.objects.bulk_create(creates, batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE)
+        return task_obj.id
+
+    @staticmethod
+    def uninstall_collector(collector_id, node_ids):
+        """创建采集器卸载任务。节点必须已经存在。"""
+        requested = [str(node_id) for node_id in node_ids if node_id]
+        nodes = list(Node.objects.filter(id__in=requested))
+        found = {node.id for node in nodes}
+        if not requested or any(node_id not in found for node_id in requested):
+            raise BaseAppException("node does not exist")
+        task_obj = CollectorTask.objects.create(
+            type="uninstall",
+            status="waiting",
+            package_version_id=0,
+            collector_id=collector_id,
+        )
+        CollectorTaskNode.objects.bulk_create(
+            [CollectorTaskNode(task_id=task_obj.id, node_id=node_id, status="waiting") for node_id in requested],
+            batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE,
+        )
         return task_obj.id
 
     @staticmethod

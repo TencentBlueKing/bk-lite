@@ -39,6 +39,12 @@ from apps.opspilot.services.job_output_text import model_visible_text
 from apps.opspilot.services.ppt_master_runtime import remove_conversation_workspace
 from apps.opspilot.services.skill_channel_aibot import append_short_connection_file_links
 from apps.opspilot.services.skill_channel_service import channel_allows_team, resolve_ops_pilot_guest_id
+from apps.opspilot.services.skill_channel_tool_organization import (
+    OrganizationChoiceRequired,
+    append_binding_notice,
+    attach_server_tool_actor,
+    begin_im_turn,
+)
 from apps.opspilot.services.skill_memory_service import (
     annotate_pending_memory_rounds,
     inject_skill_memory_prompt,
@@ -62,6 +68,7 @@ from apps.opspilot.utils.auto_mode import parse_auto_command
 from apps.opspilot.utils.prompt_utils import merge_skill_params
 from apps.opspilot.utils.skill_execution_params import resolve_request_tools
 from apps.opspilot.utils.sse_chat import create_error_stream_response
+from apps.opspilot.utils.stream_common import OpspilotEventStream
 from apps.system_mgmt.models import User as SystemUser
 
 PAGE_CONTEXT_TEXT_BUDGET = 8000
@@ -185,6 +192,20 @@ def saas_external_user_id(user) -> str:
     if owner.domain:
         return f"{owner.username}@{owner.domain}"
     return owner.username or ""
+
+
+def owned_conversation(channel, external_user_id: str, conversation_id: int | None) -> SkillConversation | None:
+    """重跑只读同一渠道、同一外部用户的会话。"""
+    if type(conversation_id) is not int or conversation_id <= 0:
+        return None
+    channel_id = getattr(channel, "id", None)
+    if not channel_id:
+        return None
+    return SkillConversation.objects.filter(
+        pk=conversation_id,
+        channel_id=channel_id,
+        external_user_id=external_user_id or "",
+    ).first()
 
 
 def get_or_create_conversation(channel: SkillChannel, external_user_id: str, session_id: str | None = None) -> SkillConversation:
@@ -1089,6 +1110,57 @@ def refresh_history_message_media(content: str) -> str:
     return json.dumps(events, ensure_ascii=False)
 
 
+_JOB_RECEIPT_REFERENCE = "job_receipt_reference"
+
+
+def _history_job_receipts(rows: list[SkillConversationMessage]) -> tuple[dict[int, str], set[int]]:
+    """同一页内按作业号还原回执，定时检查仍更新原作业记录。"""
+    from apps.opspilot.services.job_tool_service import JOB_OUTPUT_NAME, JOB_RECORD_NAME, _parse_note_content
+
+    notes: dict[int, tuple[int, dict]] = {}
+    references: dict[int, list] = {}
+    for row in rows:
+        if row.role != SkillConversationMessage.ROLE_ASSISTANT:
+            continue
+        content = row.content or ""
+        if JOB_RECORD_NAME in content:
+            parsed = _parse_note_content(content)
+            if parsed:
+                record, output = parsed
+                task_id = record.get("task_id")
+                if type(task_id) is int and output and output.get("task_id") == task_id:
+                    notes[task_id] = (row.id, output)
+        if _JOB_RECEIPT_REFERENCE in content:
+            try:
+                events = json.loads(content)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(events, list):
+                references[row.id] = events
+
+    rendered: dict[int, str] = {}
+    represented_notes: set[int] = set()
+    for row_id, events in references.items():
+        for index, event in enumerate(events):
+            if not isinstance(event, dict) or event.get("type") != "CUSTOM" or event.get("name") != _JOB_RECEIPT_REFERENCE:
+                continue
+            reference = event.get("value")
+            if not isinstance(reference, dict) or type(reference.get("task_id")) is not int:
+                continue
+            tool_call_id = reference.get("tool_call_id")
+            if not isinstance(tool_call_id, str) or not tool_call_id:
+                continue
+            note = notes.get(reference["task_id"])
+            value = reference
+            if note is not None:
+                note_id, output = note
+                value = {**reference, **output, "tool_call_id": tool_call_id}
+                represented_notes.add(note_id)
+            events[index] = {**event, "name": JOB_OUTPUT_NAME, "value": value}
+        rendered[row_id] = json.dumps(events, ensure_ascii=False)
+    return rendered, represented_notes
+
+
 def serialize_skill_session_messages(conv: SkillConversation, *, from_message_id: int | None = None) -> list[dict]:
     messages = conv.messages.order_by("created_at", "id")
     if from_message_id is not None:
@@ -1098,6 +1170,7 @@ def serialize_skill_session_messages(conv: SkillConversation, *, from_message_id
         created = anchor["created_at"]
         messages = messages.filter(Q(created_at__gt=created) | Q(created_at=created, pk__gte=from_message_id))
     rows = list(messages[:ADMIN_MESSAGE_FETCH_MAX])
+    receipt_content, represented_notes = _history_job_receipts(rows)
     grouped: dict[int, list[dict]] = {}
     if rows:
         attachments = ChatAttachment.objects.filter(message_id__in=[row.id for row in rows]).order_by("id")
@@ -1113,6 +1186,8 @@ def serialize_skill_session_messages(conv: SkillConversation, *, from_message_id
             )
     messages = []
     for msg in rows:
+        if msg.id in represented_notes:
+            continue
         messages.append(
             {
                 "id": msg.id,
@@ -1129,7 +1204,9 @@ def serialize_skill_session_messages(conv: SkillConversation, *, from_message_id
                     if msg.feedback and (msg.feedback_reasons or msg.feedback_comment)
                     else {}
                 ),
-                "conversation_content": refresh_attachment_download_urls(refresh_history_message_media(msg.content or "")),
+                "conversation_content": refresh_attachment_download_urls(
+                    refresh_history_message_media(receipt_content.get(msg.id, msg.content or ""))
+                ),
                 "conversation_time": msg.created_at.isoformat() if msg.created_at else None,
                 "session_id": conv.session_id,
                 "channel_type": conv.channel.channel_type if conv.channel_id else "",
@@ -1268,13 +1345,20 @@ def parse_sse_json_payloads(text: str) -> list[dict]:
 
 def assemble_assistant_persist_content(events: list[dict]) -> str:
     """助手落库：有 AG-UI type 时存事件数组，供前端分步回放；否则拼 OpenAI 正文。"""
-    typed = [
-        item
-        for item in events
-        if item.get("type")
-        and not is_ephemeral_agui_custom_event(item)
-        and not (item.get("type") == "CUSTOM" and item.get("name") in {"job_script_output", "job_record"})
-    ]
+    typed = []
+    for item in events:
+        if not item.get("type") or is_ephemeral_agui_custom_event(item):
+            continue
+        if item.get("type") == "CUSTOM" and item.get("name") in {"job_script_output", "job_record"}:
+            value = item.get("value")
+            if item.get("name") == "job_script_output" and isinstance(value, dict):
+                task_id, tool_call_id = value.get("task_id"), value.get("tool_call_id")
+                if type(task_id) is int and task_id > 0 and isinstance(tool_call_id, str) and tool_call_id:
+                    fields = ("task_id", "tool_call_id", "status", "result_url", "job_name", "kind", "waited_seconds")
+                    reference = {key: value[key] for key in fields if key in value}
+                    typed.append({**item, "name": _JOB_RECEIPT_REFERENCE, "value": reference})
+            continue
+        typed.append(item)
     if typed:
         return json.dumps(typed, ensure_ascii=False)
     parts = []
@@ -1299,7 +1383,7 @@ def _looks_like_planned_execution_delta(delta: str) -> bool:
     if not isinstance(payload, dict):
         return False
     phase = payload.get("phase")
-    return phase in {"planning", "planned", "replanning", "idle", "start", "end"}
+    return isinstance(phase, str) and phase in {"planning", "planned", "replanning", "idle", "start", "end"}
 
 
 _ATTACHMENT_RESULT_FILENAME_RE = re.compile(r"""['"]filename['"]\s*:\s*['"]([^'"]+)['"]""")
@@ -1461,6 +1545,31 @@ def split_user_message_and_history(user_message, history: list[dict]) -> tuple:
     raise SkillChannelChatError("user_message 或对话历史中的用户消息必填", status=400)
 
 
+def history_before_last_user_message(conversation: SkillConversation, window: int) -> tuple[str, list[dict]]:
+    """被打断那一轮的用户原文，以及它之前的历史。当前这句不再写入一遍。"""
+    items = list(conversation.messages.all().order_by("created_at", "id"))
+    last_index = None
+    for index, message in enumerate(items):
+        if message.role == SkillConversationMessage.ROLE_USER and isinstance(message.content, str) and message.content.strip():
+            last_index = index
+    if last_index is None:
+        return "", []
+    try:
+        size = int(window)
+    except (TypeError, ValueError):
+        size = 10
+    prior = items[:last_index]
+    if size > 0:
+        prior = prior[-(size * 2) :]
+    else:
+        prior = []
+    raw = []
+    for message in prior:
+        content = visible_assistant_text(message.content) if message.role == SkillConversationMessage.ROLE_ASSISTANT else message.content
+        raw.append({"role": message.role, "content": content})
+    return items[last_index].content, normalize_client_chat_history(raw)
+
+
 def truncate_chat_history(history: list[dict], window_size: int) -> list[dict]:
     """只保留最近 window_size 条，超出的不进入后续对话服务。"""
     try:
@@ -1472,6 +1581,12 @@ def truncate_chat_history(history: list[dict], window_size: int) -> list[dict]:
     return list(history[-window:])
 
 
+def _store_im_assistant(conversation: SkillConversation, content: str) -> str:
+    append_message(conversation, SkillConversationMessage.ROLE_ASSISTANT, content)
+    maybe_schedule_skill_memory_write(conversation)
+    return content
+
+
 def execute_skill_channel_im_sync(
     *,
     channel: SkillChannel,
@@ -1479,6 +1594,7 @@ def execute_skill_channel_im_sync(
     external_user_id: str,
     session_id: str | None = None,
     download_origin: str = "",
+    feishu_text_choice: bool = False,
 ) -> str:
     """IM 异步任务内同步执行单 Agent，落库后返回纯文本回复。"""
     from apps.opspilot.services.chat_service import chat_service
@@ -1497,23 +1613,47 @@ def execute_skill_channel_im_sync(
 
     skill = channel.skill
     conversation = get_or_create_conversation(channel, external_user_id, session_id)
-    append_message(conversation, SkillConversationMessage.ROLE_USER, user_message)
+    decision = begin_im_turn(channel, actor, user_message)
+    if decision.action == "reply":
+        return _store_im_assistant(conversation, decision.reply)
+
+    prompt = user_message
+    history = None
+    target = conversation
+    if decision.action == "replay":
+        found = owned_conversation(channel, external_user_id, decision.replay_conversation_id)
+        if found is not None:
+            target = found
+        prompt, history = history_before_last_user_message(target, skill.conversation_window_size or 10)
+        if not str(prompt).strip():
+            return _store_im_assistant(conversation, decision.reply)
+    else:
+        append_message(conversation, SkillConversationMessage.ROLE_USER, user_message)
 
     request_user = actor or type("IMUser", (), {"username": external_user_id or "", "id": None, "locale": "en"})()
-    params = build_skill_chat_params(skill, user_message, request_user, wiki_sender_id=external_user_id or "")
+    params = build_skill_chat_params(skill, prompt, request_user, wiki_sender_id=external_user_id or "")
     execution_id = ""
     if getattr(channel, "channel_type", "") == "enterprise_wechat_aibot":
         params["reply_language"] = "match_user"
         execution_id = str(uuid.uuid4())
         params["execution_id"] = execution_id
-    inject_skill_memory_prompt(params, skill, external_user_id, user_message)
-    params["chat_history"] = _history_from_conversation(conversation, skill.conversation_window_size or 10)
-    params["skill_session_id"] = conversation.session_id
+    inject_skill_memory_prompt(params, skill, external_user_id, prompt)
+    if history is None:
+        history = _history_from_conversation(target, skill.conversation_window_size or 10)
+    params["chat_history"] = history
+    params["skill_session_id"] = target.session_id
+    if feishu_text_choice:
+        params["feishu_text_choice"] = True
+    if actor is not None:
+        attach_server_tool_actor(params, channel_id=channel.id, user_id=actor.id, conversation_id=target.id)
     from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY, issue_attachment_grant
 
-    params[ATTACHMENT_GRANT_KEY] = issue_attachment_grant(owner_key=external_user_id, team_id="", conversation=conversation)
+    params[ATTACHMENT_GRANT_KEY] = issue_attachment_grant(owner_key=external_user_id, team_id="", conversation=target)
 
-    result = chat_service.chat(params)
+    try:
+        result = chat_service.chat(params)
+    except OrganizationChoiceRequired as exc:
+        return _store_im_assistant(target, exc.reply)
     content = ""
     if isinstance(result, dict):
         content = str(result.get("content") or result.get("message") or "").strip()
@@ -1523,9 +1663,9 @@ def execute_skill_channel_im_sync(
         content = "处理完成，但未产生可展示内容"
     if execution_id:
         content = append_short_connection_file_links(content, execution_id, channel.id, origin=download_origin)
-    append_message(conversation, SkillConversationMessage.ROLE_ASSISTANT, content)
-    maybe_schedule_skill_memory_write(conversation)
-    return content
+    if actor is not None:
+        content = append_binding_notice(content, channel, actor)
+    return _store_im_assistant(target, content)
 
 
 def stream_skill_channel_chat(
@@ -1542,6 +1682,7 @@ def stream_skill_channel_chat(
     include_message_receipt: bool = False,
     choice_id: str | None = None,
     choice_option: str | None = None,
+    choice_options: list[str] | None = None,
     reply_to_choice_id: str | None = None,
 ) -> StreamingHttpResponse:
     skill = channel.skill
@@ -1576,6 +1717,7 @@ def stream_skill_channel_chat(
             conversation.save(update_fields=["title", "updated_at"])
 
     params = build_skill_chat_params(skill, persist_text, user)
+    params["choice_reply_text"] = persist_text
     if parse_auto_command(persist_text)[0]:
         params["unattended"] = True
     page_loader = getattr(request, "opspilot_language_loader", None)
@@ -1659,11 +1801,8 @@ def stream_skill_channel_chat(
         session_key=conversation.session_id,
     )
 
-    current_ip = request.META.get("HTTP_X_FORWARDED_FOR")
-    if current_ip:
-        current_ip = current_ip.split(",")[0].strip()
-    else:
-        current_ip = request.META.get("REMOTE_ADDR", "")
+    forwarded_ip = request.META.get("HTTP_X_FORWARDED_FOR")
+    current_ip = forwarded_ip.split(",")[0].strip() if forwarded_ip else request.META.get("REMOTE_ADDR", "")
 
     if channel.channel_type in PLATFORM_OR_WEB:
         params[AUTHORING_EXTRA_KEY] = authoring_context(user, channel.channel_type)
@@ -1671,6 +1810,8 @@ def stream_skill_channel_chat(
         params["choice_id"] = str(choice_id)
     if choice_option:
         params["choice_option"] = str(choice_option)
+    if choice_options is not None:
+        params["choice_options"] = choice_options
     if reply_to_choice_id is not None:
         params["reply_to_choice_id"] = reply_to_choice_id
     base_response = stream_agui_chat(params, skill.name, ingest_kwargs, current_ip, persist_text, skill_id=skill.id)
@@ -1739,7 +1880,7 @@ def _wrap_stream_persist_assistant(
         for frame in terminal_frames:
             yield frame
 
-    wrapped = StreamingHttpResponse(generator(), content_type=response["Content-Type"])
+    wrapped = OpspilotEventStream(generator(), content_type=response["Content-Type"])
     for key, value in response.items():
         wrapped[key] = value
     return wrapped

@@ -1,4 +1,4 @@
-{% set iv = (interval | default(60, true) | string).rstrip('s') %}
+{% set v = (interval | default(60, true)) ~ '' %}{% set iv = v[:-1] if v[-1:] == 's' else v %}
 [[inputs.prometheus]]
     startup_error_behavior = "retry"
     urls = ["${STARGAZER_URL}/api/monitor/oceanbase/metrics"]

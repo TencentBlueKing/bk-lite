@@ -44,7 +44,7 @@ def test_collect_model_decrypt_credentials_supports_credential_pool(monkeypatch)
 
     monkeypatch.setattr(
         "apps.cmdb.models.collect_model.get_collect_model_passwords",
-        lambda collect_model_id, driver_type=None: ["password"],
+        lambda collect_model_id, driver_type=None, task_type=None: ["password"],
     )
     monkeypatch.setattr(CollectModels, "decrypt_password", staticmethod(lambda value: f"plain:{value}"))
 
@@ -58,19 +58,21 @@ def test_collect_model_decrypt_credentials_supports_credential_pool(monkeypatch)
 
 @pytest.mark.django_db
 def test_collect_model_serializer_masks_each_credential_password(monkeypatch):
-    instance = CollectModels(
+    instance = CollectModels.objects.create(
+        name="凭据池遮蔽测试",
+        task_type="host",
         model_id="host",
         driver_type="job",
         execution_claim_token="must-not-leak",
-        credential=[
-            {"credential_id": "cred-1", "password": "enc:first", "username": "admin"},
-            {"credential_id": "cred-2", "password": "enc:second", "username": "ops"},
-        ],
     )
+    instance.credential = [
+        {"credential_id": "cred-1", "password": "enc:first", "username": "admin"},
+        {"credential_id": "cred-2", "password": "enc:second", "username": "ops"},
+    ]
 
     monkeypatch.setattr(
         "apps.cmdb.serializers.collect_serializer.get_collect_model_passwords",
-        lambda collect_model_id, driver_type=None: ["password"],
+        lambda collect_model_id, driver_type=None, task_type=None: ["password"],
     )
     monkeypatch.setattr(
         "apps.core.utils.serializers.get_permission_rules",
@@ -442,7 +444,7 @@ def test_collect_model_serializer_normalizes_legacy_dict_to_pool(monkeypatch):
 
     monkeypatch.setattr(
         "apps.cmdb.serializers.collect_serializer.get_collect_model_passwords",
-        lambda collect_model_id, driver_type=None: ["password"],
+        lambda collect_model_id, driver_type=None, task_type=None: ["password"],
     )
     monkeypatch.setattr(
         "apps.core.utils.serializers.get_permission_rules",

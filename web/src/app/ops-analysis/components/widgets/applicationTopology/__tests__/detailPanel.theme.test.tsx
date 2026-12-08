@@ -34,6 +34,7 @@ const node: ApplicationTopologyBandNode = {
   id: 'node-1',
   name: 'bj-pay-worker-01',
   modelId: 'host',
+  modelName: '主机',
   layer: 'host',
   tone: 'normal',
   alertCount: 0,

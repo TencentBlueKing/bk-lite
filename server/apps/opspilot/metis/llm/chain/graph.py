@@ -59,6 +59,7 @@ from apps.opspilot.metis.llm.common.llm_error_diagnostics import (
     summarize_llm_endpoint,
 )
 from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
+from apps.opspilot.services.skill_channel_tool_organization import OrganizationChoiceRequired
 from apps.opspilot.utils.execution_interrupt import InterruptWatch, is_interrupt_requested_async
 
 # deepagents 引擎内置工具（规划/虚拟文件系统/子代理）。这些是 agent 的内部
@@ -177,7 +178,7 @@ def encode_stream_keepalive(encoder: EventEncoder, phase: str) -> str:
     )
 
 
-def encode_job_script_output(encoder: EventEncoder, tool_name: str, content: Any):
+def encode_job_script_output(encoder: EventEncoder, tool_name: str, content: Any, *, tool_call_id: str = ""):
     """脚本工具结束后，把展示块推给界面；模型从工具返回值读取状态和输出。"""
 
     if not str(tool_name or "").startswith("job_mgmt_"):
@@ -198,6 +199,8 @@ def encode_job_script_output(encoder: EventEncoder, tool_name: str, content: Any
     value = latest_display_payload(payload["task_id"])
     if not value:
         return None
+    if tool_call_id:
+        value = {**value, "tool_call_id": tool_call_id}
     return encoder.encode(
         CustomEvent(
             type=EventType.CUSTOM,
@@ -1307,7 +1310,7 @@ class BasicGraph(ABC):
             )
             # 标记已回填，避免后续 on_chain_end 用同一 ToolMessage 再发一遍 RESULT
             current_tool_calls[tool_call_id]["result_sent"] = True
-            output_event = encode_job_script_output(encoder, tool_name, tool_output)
+            output_event = encode_job_script_output(encoder, tool_name, tool_output, tool_call_id=tool_call_id)
             if output_event:
                 events.append(output_event)
         return events
@@ -1475,6 +1478,7 @@ class BasicGraph(ABC):
                 encoder,
                 str(getattr(message, "name", "") or ""),
                 message,
+                tool_call_id=display_id,
             )
             if output_event:
                 events.append(output_event)
@@ -2232,6 +2236,8 @@ class BasicGraph(ABC):
                 )
             )
 
+        except OrganizationChoiceRequired:
+            raise
         except Exception as e:
             classification = classify_llm_error(e)
             logger.exception(
@@ -2383,6 +2389,8 @@ class BasicGraph(ABC):
                 output_truncated=output_truncated,
                 browser_steps=browser_steps_collector,
             )
+        except OrganizationChoiceRequired:
+            raise
         except Exception as e:
             # 处理常规异常，包括 TaskGroup 异常；
             # CancelledError / KeyboardInterrupt 不在此捕获，保持向上传播。

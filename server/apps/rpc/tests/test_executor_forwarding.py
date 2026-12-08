@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pydantic.root_model  # noqa
 import pytest
 
-from apps.rpc.executor import RPC_TIMEOUT_GRACE_SECONDS, Executor, _resolve_rpc_timeout
+from apps.rpc.executor import EXECUTE_LOCAL_RPC_TIMEOUT_GRACE_SECONDS, RPC_TIMEOUT_GRACE_SECONDS, Executor, _resolve_rpc_timeout
 
 pytestmark = pytest.mark.unit
 
@@ -17,6 +17,8 @@ pytestmark = pytest.mark.unit
 def test_resolve_rpc_timeout_加grace():
     assert _resolve_rpc_timeout(60) == 60 + RPC_TIMEOUT_GRACE_SECONDS
     assert _resolve_rpc_timeout(0) == RPC_TIMEOUT_GRACE_SECONDS
+    assert 5 <= EXECUTE_LOCAL_RPC_TIMEOUT_GRACE_SECONDS <= 10
+    assert _resolve_rpc_timeout(60, EXECUTE_LOCAL_RPC_TIMEOUT_GRACE_SECONDS) == 60 + EXECUTE_LOCAL_RPC_TIMEOUT_GRACE_SECONDS
 
 
 def test_health_check_默认5秒超时():
@@ -30,13 +32,30 @@ def test_health_check_默认5秒超时():
     assert kwargs["_timeout"] == 5
 
 
+def test_read_probe_log_reads_raw_response_with_fifteen_second_timeout():
+    ex = Executor("node-1")
+    assert ex.read_probe_log_client.namespace == "local.read_probe_log"
+    with patch.object(ex.read_probe_log_client, "run", return_value={"success": False, "code": "no_file"}) as run:
+        out = ex.read_probe_log("Telegraf", ["abc123"], 15)
+    assert out == {"success": False, "code": "no_file"}
+    assert run.call_args.args[0] == "node-1"
+    assert run.call_args.args[1] == {
+        "collector": "Telegraf",
+        "configuration_ids": ["abc123"],
+        "minutes": 15,
+    }
+    assert run.call_args.kwargs["_timeout"] == 15
+    assert run.call_args.kwargs["_raw"] is True
+
+
 def test_execute_local_带shell():
     ex = Executor("inst-1")
     with patch.object(ex.local_client, "run", return_value={"stdout": "x"}) as run:
         ex.execute_local("ls", timeout=30, shell="bash")
     args, kwargs = run.call_args
     assert args[1] == {"command": "ls", "execute_timeout": 30, "shell": "bash"}
-    assert kwargs["_timeout"] == 30
+    assert kwargs["_timeout"] == _resolve_rpc_timeout(30, EXECUTE_LOCAL_RPC_TIMEOUT_GRACE_SECONDS)
+    assert kwargs["_timeout"] - args[1]["execute_timeout"] == EXECUTE_LOCAL_RPC_TIMEOUT_GRACE_SECONDS
 
 
 def test_execute_local_无shell不带shell字段():

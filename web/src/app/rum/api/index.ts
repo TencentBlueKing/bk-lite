@@ -10,6 +10,12 @@ import {
 } from '@/app/rum/lib/degradation';
 import { metricOrZero } from '@/app/rum/lib/metrics';
 
+function nullableMetric(value: unknown): number | null {
+  if (value == null || value === '') return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 export interface RumApplicationView {
   application: string;
   resourceId?: string;
@@ -26,6 +32,8 @@ export interface RumApplicationView {
   controlUnavailable?: boolean;
 }
 
+export type RumTraceLinkState = 'linked' | 'unlinked' | 'no_traffic' | 'unknown';
+
 export interface RumApplicationStatus {
   application: string;
   enabled: boolean;
@@ -34,6 +42,7 @@ export interface RumApplicationStatus {
   store: { state: 'ok' | 'waiting'; at?: number };
   controllerUnreachable?: boolean;
   checkedAt: number;
+  traceLink?: { state: RumTraceLinkState; window: '1h' };
 }
 
 export interface RumSnippetInput {
@@ -47,6 +56,7 @@ export interface RumSnippetInput {
   sdkPackageUrl?: string;
   replay: { enabled: boolean; samplingRate?: number };
   sessionSamplingRate?: number;
+  tracing?: { enabled: boolean; propagateTraceHeaderCorsUrls?: string[] };
 }
 
 export interface RumSnippetStack {
@@ -145,6 +155,7 @@ export interface RumSessionRow {
   geoCountry?: string;
   geoCity?: string;
   userId?: string;
+  clientIp?: string;
   environment?: string;
   release?: string;
 }
@@ -163,6 +174,8 @@ export type RumSessionJourney = PipelineDegradation & {
   vitals: Array<Record<string, unknown>>;
   network: Array<Record<string, unknown>>;
   console: Array<Record<string, unknown>>;
+  truncated?: boolean;
+  eventLimit?: number;
 };
 
 export interface RumReplaySegment {
@@ -205,12 +218,15 @@ export interface RumViewAggregateRow {
   errors?: number | null;
   sessions: number | null;
   lcpP75: number | null;
+  lcpSamples?: number | null;
   lcpTarget?: string;
   lcpAttribution?: string;
   inpP75: number | null;
+  inpSamples?: number | null;
   inpTarget?: string;
   inpAttribution?: string;
   clsP75: number | null;
+  clsSamples?: number | null;
   loadingP75: number | null;
   dist: RumViewDist;
   impact: number;
@@ -220,7 +236,14 @@ export interface RumViewAggregateRow {
 
 export type RumViewListPage = PipelineDegradation & {
   mode: string;
-  summary: { lcpP75: number | null; inpP75: number | null; clsP75: number | null };
+  summary: {
+    lcpP75: number | null;
+    inpP75: number | null;
+    clsP75: number | null;
+    lcpSamples?: number;
+    inpSamples?: number;
+    clsSamples?: number;
+  };
   releases: string[];
   rows: RumViewAggregateRow[];
 };
@@ -241,6 +264,8 @@ export interface RumErrorIssueItem {
   status: string;
   sparkline: number[];
   signals: string[];
+  page?: string;
+  otherPages?: number;
 }
 
 export type RumErrorIssuePage = PipelineDegradation & {
@@ -710,6 +735,8 @@ export function useRumQueries() {
         vitals: Array.isArray(data?.vitals) ? data.vitals : [],
         network: Array.isArray(data?.network) ? data.network : [],
         console: Array.isArray(data?.console) ? data.console : [],
+        truncated: Boolean(data?.truncated),
+        eventLimit: Number(data?.eventLimit) || undefined,
         controlUnavailable: data?.controlUnavailable,
         analyticsUnavailable: data?.analyticsUnavailable,
       });
@@ -747,9 +774,12 @@ export function useRumQueries() {
       return withDegradation({
         mode: data?.mode || 'route',
         summary: {
-          lcpP75: metricOrZero(data?.summary?.lcpP75),
-          inpP75: metricOrZero(data?.summary?.inpP75),
-          clsP75: metricOrZero(data?.summary?.clsP75),
+          lcpP75: nullableMetric(data?.summary?.lcpP75),
+          inpP75: nullableMetric(data?.summary?.inpP75),
+          clsP75: nullableMetric(data?.summary?.clsP75),
+          lcpSamples: nullableMetric(data?.summary?.lcpSamples) ?? 0,
+          inpSamples: nullableMetric(data?.summary?.inpSamples) ?? 0,
+          clsSamples: nullableMetric(data?.summary?.clsSamples) ?? 0,
         },
         releases: Array.isArray(data?.releases) ? data.releases : [],
         rows: Array.isArray(data?.rows)
@@ -758,9 +788,12 @@ export function useRumQueries() {
             views: metricOrZero(row.views),
             errors: Object.prototype.hasOwnProperty.call(row, 'errors') ? metricOrZero(row.errors) : undefined,
             sessions: metricOrZero(row.sessions),
-            lcpP75: metricOrZero(row.lcpP75),
-            inpP75: metricOrZero(row.inpP75),
-            clsP75: metricOrZero(row.clsP75),
+            lcpP75: nullableMetric(row.lcpP75),
+            lcpSamples: nullableMetric(row.lcpSamples),
+            inpP75: nullableMetric(row.inpP75),
+            inpSamples: nullableMetric(row.inpSamples),
+            clsP75: nullableMetric(row.clsP75),
+            clsSamples: nullableMetric(row.clsSamples),
             loadingP75: metricOrZero(row.loadingP75),
             impact: Number(row.impact) || 0,
             dist: row.dist || { good: 0, needsImprove: 0, poor: 0, missing: 0 },

@@ -121,6 +121,9 @@ type sessionSnapshot struct {
 	Route          string
 	Version        string
 	User           string
+	UserLogin      string
+	UserAgent      string
+	ClientIP       string
 	Environment    string
 	ErasureUser    string
 	ErasureSession string
@@ -143,6 +146,9 @@ type sessionEndRecord struct {
 	ViewName       string `json:"rum.view.name,omitempty"`
 	Release        string `json:"rum.release,omitempty"`
 	UserID         string `json:"rum.user.id,omitempty"`
+	UserLogin      string `json:"rum.user.login,omitempty"`
+	UserAgent      string `json:"user_agent.original,omitempty"`
+	ClientIP       string `json:"rum.client.ip,omitempty"`
 	TrafficClass   string `json:"rum.traffic.class,omitempty"`
 	ErasureUser    string `json:"rum.erasure.user_key,omitempty"`
 	ErasureSession string `json:"rum.erasure.session_key,omitempty"`
@@ -176,6 +182,9 @@ func sessionEndBatchBody(snaps []sessionSnapshot) ([]byte, error) {
 			ViewName:       snap.Route,
 			Release:        snap.Version,
 			UserID:         snap.User,
+			UserLogin:      snap.UserLogin,
+			UserAgent:      snap.UserAgent,
+			ClientIP:       snap.ClientIP,
 			TrafficClass:   snap.Traffic,
 			ErasureUser:    snap.ErasureUser,
 			ErasureSession: snap.ErasureSession,
@@ -472,6 +481,9 @@ func parseSnapshot(member string, values map[string]string) (sessionSnapshot, er
 		Route:          values["route"],
 		Version:        values["version"],
 		User:           values["user"],
+		UserLogin:      values["login"],
+		UserAgent:      values["ua"],
+		ClientIP:       values["ip"],
 		Environment:    values["env"],
 		ErasureUser:    values["erasure_user"],
 		ErasureSession: values["erasure_session"],

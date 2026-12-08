@@ -22,6 +22,7 @@ from apps.monitor.serializers.monitor_metrics import (
     METRIC_BATCH_UPDATE_FIELDS,
     MetricBatchDeleteSerializer,
     MetricBatchUpdateSerializer,
+    MetricCatalogImportSerializer,
     MetricGroupSerializer,
     MetricSerializer,
     merge_batch_dimensions,
@@ -32,6 +33,7 @@ from apps.monitor.services.custom_script_plugin import (
     is_script_collect_type,
     is_script_self_monitor_metric_name,
 )
+from apps.monitor.services.metric_catalog_import import export_metric_catalog, import_metric_catalog
 from apps.monitor.services.user_query_slots import with_user_query_slot
 from apps.monitor.utils.metric_enum_locale import localize_metric_enum_unit
 from apps.monitor.utils.metric_keyword import apply_metric_keyword_filter
@@ -686,6 +688,53 @@ class MetricViewSet(viewsets.ModelViewSet):
             len(prepared),
         )
         return WebUtils.response_success({"updated": len(prepared)})
+
+    @staticmethod
+    def _user_can_edit_metrics(request):
+        if getattr(request.user, "is_superuser", False):
+            return True
+        permissions = getattr(request.user, "permission", {})
+        if isinstance(permissions, dict):
+            app_permissions = permissions.get("monitor", set())
+        else:
+            app_permissions = permissions or set()
+        return "integration_metric-Edit Metric" in app_permissions
+
+    @action(detail=False, methods=["post"], url_path="import")
+    @HasPermission("integration_metric-Add Metric")
+    def import_catalog(self, request, *args, **kwargs):
+        serializer = MetricCatalogImportSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        payload = serializer.validated_data
+        result = import_metric_catalog(
+            plugin_id=payload["monitor_plugin"],
+            object_id=payload["monitor_object"],
+            items=payload["metrics"],
+            on_conflict=payload.get("on_conflict") or "update_custom",
+            dry_run=bool(payload.get("dry_run")),
+            can_update=self._user_can_edit_metrics(request),
+        )
+        logger.info(
+            "metric catalog import completed monitor_plugin_id=%s created=%s updated=%s skipped=%s dry_run=%s",
+            payload["monitor_plugin"],
+            len(result["created"]),
+            len(result["updated"]),
+            len(result["skipped"]),
+            result["dry_run"],
+        )
+        return WebUtils.response_success(result)
+
+    @action(detail=False, methods=["get"], url_path="export")
+    def export_catalog(self, request, *args, **kwargs):
+        plugin_id = get_required_query_param_id(request, "monitor_plugin_id")
+        object_id = get_required_query_param_id(request, "monitor_object_id")
+        include_self_monitor = str(request.query_params.get("include_self_monitor", "false")).lower() in {"1", "true"}
+        result = export_metric_catalog(
+            plugin_id=plugin_id,
+            object_id=object_id,
+            include_self_monitor=include_self_monitor,
+        )
+        return WebUtils.response_success(result)
 
     @with_user_query_slot()
     def list(self, request, *args, **kwargs):

@@ -2,19 +2,21 @@
 
 from rest_framework import serializers
 
+from apps.core.utils.serializers import TeamNameSerializerMixin
 from apps.job_mgmt.models import JobExecution, Playbook, Script
 from apps.job_mgmt.services.script_normalize import normalize_script_line_endings
 from apps.job_mgmt.services.script_params_service import ScriptParamsService
 from apps.job_mgmt.utils.i18n import choice_message, localize_execution_name, serializer_message
 
 
-class JobExecutionListSerializer(serializers.ModelSerializer):
+class JobExecutionListSerializer(TeamNameSerializerMixin, serializers.ModelSerializer):
     """作业执行列表序列化器"""
 
     job_type_display = serializers.SerializerMethodField()
     trigger_source_display = serializers.SerializerMethodField()
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     duration = serializers.SerializerMethodField(help_text="耗时（秒）")
+    team_name = serializers.SerializerMethodField()
 
     class Meta:
         model = JobExecution
@@ -34,6 +36,8 @@ class JobExecutionListSerializer(serializers.ModelSerializer):
             "finished_at",
             "duration",
             "executor_user",
+            "team",
+            "team_name",
             "created_by",
             "created_at",
         ]
@@ -57,7 +61,7 @@ class JobExecutionListSerializer(serializers.ModelSerializer):
         return data
 
 
-class JobExecutionDetailSerializer(serializers.ModelSerializer):
+class JobExecutionDetailSerializer(TeamNameSerializerMixin, serializers.ModelSerializer):
     """作业执行详情序列化器"""
 
     job_type_display = serializers.SerializerMethodField()
@@ -65,6 +69,7 @@ class JobExecutionDetailSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     script_type_display = serializers.CharField(source="get_script_type_display", read_only=True)
     duration = serializers.SerializerMethodField(help_text="耗时（秒）")
+    team_name = serializers.SerializerMethodField()
 
     class Meta:
         model = JobExecution
@@ -95,6 +100,7 @@ class JobExecutionDetailSerializer(serializers.ModelSerializer):
             "failed_count",
             "executor_user",
             "team",
+            "team_name",
             "target_source",
             "target_list",
             "execution_results",
@@ -185,10 +191,14 @@ class QuickExecuteSerializer(serializers.Serializer):
         mode_count = sum(modes)
 
         if mode_count == 0:
-            raise serializers.ValidationError({"script_id": serializer_message(self, "error.execution_source_required", "必须提供 script_id、playbook_id 或 script_content 其中之一")})
+            raise serializers.ValidationError(
+                {"script_id": serializer_message(self, "error.execution_source_required", "必须提供 script_id、playbook_id 或 script_content 其中之一")}
+            )
 
         if mode_count > 1:
-            raise serializers.ValidationError({"script_id": serializer_message(self, "error.execution_source_exclusive", "script_id、playbook_id、script_content 只能提供其中之一")})
+            raise serializers.ValidationError(
+                {"script_id": serializer_message(self, "error.execution_source_exclusive", "script_id、playbook_id、script_content 只能提供其中之一")}
+            )
 
         # 验证临时输入模式必须指定脚本类型
         if script_content and not attrs.get("script_type"):
@@ -242,7 +252,14 @@ class FileDistributionSerializer(serializers.Serializer):
     """
 
     name = serializers.CharField(max_length=256, help_text="作业名称")
-    file_ids = serializers.ListField(child=serializers.IntegerField(), min_length=1, help_text="已上传文件ID列表")
+    file_source = serializers.ChoiceField(
+        choices=["upload", "target"], required=False, default="upload", help_text="文件来源: upload=本地上传, target=已有目标上的文件"
+    )
+    file_ids = serializers.ListField(child=serializers.IntegerField(), required=False, default=list, help_text="已上传文件ID列表。本地上传时必填")
+    source_target_id = serializers.IntegerField(required=False, help_text="源目标 ID。来源为已有目标时必填")
+    source_target_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False, allow_empty=False)
+    group_by_source = serializers.BooleanField(required=False)
+    source_file_path = serializers.CharField(required=False, allow_blank=True, max_length=512, help_text="源文件绝对路径。来源为已有目标时必填")
     target_source = serializers.ChoiceField(choices=["node_mgmt", "manual", "sync"], help_text="目标来源: node_mgmt=节点管理, manual=手动添加, sync=同步")
     target_list = serializers.ListField(
         child=serializers.DictField(),
@@ -253,3 +270,23 @@ class FileDistributionSerializer(serializers.Serializer):
     overwrite_strategy = serializers.ChoiceField(choices=["overwrite", "skip"], default="overwrite", help_text="覆盖策略：overwrite=覆盖已存在文件, skip=跳过已存在文件")
     timeout = serializers.IntegerField(required=False, default=600, min_value=1, max_value=86400, help_text="超时时间（秒）")
     team = serializers.ListField(child=serializers.IntegerField(), required=False, default=list, help_text="团队ID列表")
+
+    def validate(self, attrs):
+        file_source = attrs.get("file_source") or "upload"
+        attrs["file_source"] = file_source
+        if file_source == "target":
+            if attrs.get("file_ids"):
+                raise serializers.ValidationError({"file_ids": serializer_message(self, "error.source_and_upload_exclusive", "源目标和本地上传只能选一种")})
+            ids = attrs.get("source_target_ids", [attrs["source_target_id"]] if attrs.get("source_target_id") else [])
+            if not ids:
+                raise serializers.ValidationError({"source_target_id": serializer_message(self, "error.source_target_required", "请选择一台已有目标作为源")})
+            source_path = str(attrs.get("source_file_path") or "").strip()
+            if not source_path:
+                raise serializers.ValidationError({"source_file_path": serializer_message(self, "error.source_file_path_required", "请填写源文件路径")})
+            attrs["source_file_path"] = source_path
+            attrs["source_target_ids"] = list(dict.fromkeys(ids))
+            attrs.setdefault("group_by_source", len(attrs["source_target_ids"]) > 1)
+            return attrs
+        if not attrs.get("file_ids"):
+            raise serializers.ValidationError({"file_ids": serializer_message(self, "error.upload_files_required", "请先上传文件")})
+        return attrs

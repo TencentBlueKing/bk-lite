@@ -97,12 +97,14 @@ def test_tree_returns_actual_builtin_credential_key_and_category(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_all_tree_entries_publish_their_credential_binding():
+def test_all_tree_entries_publish_their_credential_binding(monkeypatch):
+    _patch_collect_extension(monkeypatch, [])
     tree = get_collect_obj_tree(with_credential_types=True)
     entries = [child for group in tree for child in group.get("children", [])]
-    assert len(entries) == 120
+    assert entries
+    assert all("credential_binding" in child for child in entries)
     assert {child["id"] for child in entries if not child["credential_binding"]} == {"k8s_cluster", "ip_discovery", "ssl_cer"}
-    assert sum(bool(child["credential_binding"]) for child in entries) == 117
+    assert sum(bool(child["credential_binding"]) for child in entries) == len(entries) - 3
 
 
 def test_get_collect_obj_tree_host_group_uses_logical_host_name(monkeypatch):
@@ -269,7 +271,7 @@ def test_simple_collect_objects_expose_real_credential_protocol(monkeypatch):
     ]
 
 
-def test_all_builtin_job_collect_objects_declare_ssh_credential_semantics(monkeypatch):
+def test_builtin_job_collect_objects_declare_matching_credential_semantics(monkeypatch):
     _patch_collect_extension(monkeypatch, [])
     job_objects = [child for group in get_collect_obj_tree() for child in group.get("children", []) if child.get("type") == CollectDriverTypes.JOB]
 
@@ -283,7 +285,13 @@ def test_all_builtin_job_collect_objects_declare_ssh_credential_semantics(monkey
             child.get("credential_default_port"),
         )
         != ("ssh", "host_account", 22)
-    } == set()
+    } == {"hyperv_host"}
+    hyperv = next(child for child in job_objects if child["model_id"] == "hyperv_host")
+    assert (
+        hyperv["credential_protocol"],
+        hyperv["credential_kind"],
+        hyperv["credential_default_port"],
+    ) == ("winrm", "host_account", 5985)
 
 
 def test_get_collect_obj_tree_merge_enterprise(monkeypatch):

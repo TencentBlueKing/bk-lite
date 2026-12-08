@@ -12,11 +12,12 @@ from apps.cmdb.models import EXECUTE
 from apps.cmdb.models.change_record import COLLECT_AUTOMATION_CHANGE
 from apps.cmdb.models.collect_access_check import CollectAccessCheck, CollectAccessCheckRow
 from apps.cmdb.models.collect_model import CollectModels
+from apps.cmdb.models.immediate_collection_run import ImmediateCollectionRun
 from apps.cmdb.node_configs.config_factory import NodeParamsFactory
-from apps.cmdb.services.stargazer_collect_trigger import AccessCheckRemoteError, StargazerCollectTriggerClient
 from apps.cmdb.utils.change_record import create_change_record
 from apps.core.logger import cmdb_logger as logger
 from apps.core.utils.web_utils import WebUtils
+from apps.rpc.node_mgmt import NodeMgmt
 
 ACCESS_CHECK_MODEL_IDS = frozenset(
     {
@@ -70,6 +71,12 @@ _ADMISSION_HTTP = {
 _ROW_FIELDS = ("target", "credential_id", "credential_name", "conclusion", "detail_code", "attempted")
 
 
+def _node_id(task) -> str:
+    access_point = getattr(task, "access_point", None) or []
+    item = access_point[0] if access_point and isinstance(access_point[0], dict) else {}
+    return str(item.get("id") or "")
+
+
 def _expand_host_token(token: str) -> list[str]:
     """把 192.168.0.1-192.168.0.3 拆成单个地址。非法网段保持原样。"""
     text = token.strip()
@@ -100,6 +107,64 @@ def _expand_targets(raw_hosts) -> list[str]:
             seen.add(host)
             expanded.append(host)
     return expanded
+
+
+def _snapshot_access_check(task):
+    check = CollectAccessCheck.objects.filter(task=task).first()
+    if check is None:
+        return None
+    return {
+        "status": check.status,
+        "total_count": check.total_count,
+        "finished_count": check.finished_count,
+        "started_at": check.started_at,
+        "finished_at": check.finished_at,
+        "operator": check.operator,
+        "error_code": check.error_code,
+        "rows": list(
+            check.rows.order_by("position").values(
+                "position",
+                "target",
+                "credential_id",
+                "credential_name",
+                "conclusion",
+                "detail_code",
+                "attempted",
+            )
+        ),
+    }
+
+
+def _restore_access_check(task, snapshot):
+    CollectAccessCheck.objects.filter(task=task).delete()
+    if not snapshot:
+        return None
+    check = CollectAccessCheck.objects.create(
+        task=task,
+        status=snapshot["status"],
+        total_count=snapshot["total_count"],
+        finished_count=snapshot["finished_count"],
+        started_at=snapshot["started_at"],
+        finished_at=snapshot["finished_at"],
+        operator=snapshot["operator"],
+        error_code=snapshot["error_code"],
+    )
+    CollectAccessCheckRow.objects.bulk_create(
+        [
+            CollectAccessCheckRow(
+                access_check=check,
+                position=item["position"],
+                target=item["target"],
+                credential_id=item["credential_id"],
+                credential_name=item["credential_name"],
+                conclusion=item["conclusion"],
+                detail_code=item["detail_code"],
+                attempted=item["attempted"],
+            )
+            for item in snapshot["rows"]
+        ]
+    )
+    return check
 
 
 class CollectAccessCheckService:
@@ -155,7 +220,13 @@ class CollectAccessCheckService:
             if current is not None:
                 cls._expire_if_stale(current, locked)
                 current.refresh_from_db()
-            if locked.exec_status in _ACTIVE_COLLECT:
+            if (
+                locked.exec_status in _ACTIVE_COLLECT
+                or ImmediateCollectionRun.objects.filter(
+                    collect_task=locked,
+                    finished_at__isnull=True,
+                ).exists()
+            ):
                 return WebUtils.response_error(
                     {"error_code": "collect_running"},
                     error_message="任务正在采集",
@@ -169,6 +240,7 @@ class CollectAccessCheckService:
                     error_message="连通性测试繁忙",
                     status_code=429,
                 )
+            previous_check = _snapshot_access_check(locked)
             check = cls._replace_check(locked, operator, pending)
             if not any(item["conclusion"] == "pending" for item in pending):
                 cls._finish_locally(check)
@@ -176,23 +248,54 @@ class CollectAccessCheckService:
                     {"data": cls.serialize(check), "result": True, "message": ""},
                     status=202,
                 )
+        config_id = f"cmdb_{task.id}_test"
         try:
-            StargazerCollectTriggerClient().admit_access_check(task, check.id)
-        except AccessCheckRemoteError as exc:
-            cls.fail(check, exc.error_code)
+            result = NodeMgmt().run_telegraf_child_configs_once(
+                request_id=f"access-check-{check.id}",
+                config_ids=[config_id],
+                expected_node_id=_node_id(task),
+                organization_ids=list(task.team or []),
+            )
+        except Exception as exc:  # noqa: BLE001 - 节点 RPC 是外部边界
+            cls.fail(check, "stargazer_unavailable")
             logger.error(
                 "event=access_check_failed check_id=%s failed_stage=admit error_type=%s",
                 check.id,
                 type(exc).__name__,
             )
             return WebUtils.response_error(
-                {"error_code": exc.error_code},
+                {"error_code": "stargazer_unavailable"},
                 error_message="连通性测试未能开始",
-                status_code=_ADMISSION_HTTP.get(exc.error_code, 503),
+                status_code=503,
             )
-        return JsonResponse(
-            {"data": cls.serialize(CollectAccessCheck.objects.get(pk=check.pk)), "result": True, "message": ""},
-            status=202,
+        channel = {}
+        if isinstance(result, dict):
+            channels = result.get("channels")
+            if isinstance(channels, dict):
+                channel = channels.get(config_id) or {}
+        if channel.get("error_type") == "periodic_in_progress":
+            _restore_access_check(task, previous_check)
+            return WebUtils.response_error(
+                {"error_code": "collect_running"},
+                error_message="任务正在采集",
+                status_code=409,
+            )
+        if str(channel.get("status") or "") in {"accepted", "duplicate_active"}:
+            return JsonResponse(
+                {"data": cls.serialize(CollectAccessCheck.objects.get(pk=check.pk)), "result": True, "message": ""},
+                status=202,
+            )
+        error_code = "node_busy" if channel.get("error_type") == "NodeBusy" else "stargazer_unavailable"
+        cls.fail(check, error_code)
+        logger.error(
+            "event=access_check_failed check_id=%s failed_stage=admit error_type=%s",
+            check.id,
+            error_code,
+        )
+        return WebUtils.response_error(
+            {"error_code": error_code},
+            error_message="连通性测试未能开始",
+            status_code=_ADMISSION_HTTP.get(error_code, 503),
         )
 
     @classmethod

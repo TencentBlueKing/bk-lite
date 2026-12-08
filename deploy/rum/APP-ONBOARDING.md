@@ -64,10 +64,40 @@
 | `NEXT_PUBLIC_RUM_APP` | 控制台里的应用名 |
 | `NEXT_PUBLIC_RUM_ENDPOINT` | `https://<控制台>/rum/v1` |
 | `NEXT_PUBLIC_RUM_API_KEY` | 该应用的 Browser Key |
+| `NEXT_PUBLIC_RUM_TRACING` | 设为 `1` 时加载 `bklite-rum-tracing.js`，给同源请求加 `traceparent`。缺省关闭 |
 
 `NEXT_PUBLIC_RUM_ENVIRONMENT` 可选，不写时是 `development`。SDK 由本机 `web/public/rum/bklite-rum-sdk.js` 提供，采集仍发到上面的 endpoint。
 
 本地 Next 开发服务器请用 `http://localhost:3000` 打开。用 `http://127.0.0.1:3000` 时，开发资源会被当成跨源拦住，页面停在加载中。
+
+### 关联 APM 调用链
+
+接入页第 3 步把两件事分开。上方「线上已关联 / 线上未关联」看的是最近 1 小时已经上报的网络请求里有没有调用链，和开关位置无关。下方「关联 APM 调用链」默认关闭，只决定即将复制的片段写不写 `traceparent`；刷新后回到关闭，也不会改已经部署的页面。打开并部署后，被抽中的 RUM 会话会在请求上带 `traceparent`，会话详情的网络行可以跳到 APM 里的同一条调用链。没有被抽中的会话不带头，后端按自己的采样率决定记不记。
+
+打开之后：
+
+- 同源请求总会带头。跨域只对列出的源带头。源写成 `协议://主机[:端口]`，不要带路径、查询或片段，最多 20 个。
+- 只有会话采样命中时才写 `traceparent`，标志位是 `01`。没有单独的浏览器追踪采样率。被抽中会话发出的请求，后端全部记录，APM 接入页上的采样率不作用于这些请求。
+- 浏览器 Span 不会上传，也不会出现在 APM 调用链里。调用链从后端的入口 Span 开始。
+- CDN 片段会多加载 `bklite-rum-tracing.js`。NPM / React 从 `bklite-rum-sdk/tracing` 引入，并设置 `trackResources: false`。fetch / XHR 的网络行改由追踪事件提供。SDK 初始化之前发出的请求，以及 `sendBeacon`，不再有网络行。
+
+跨域接口要允许 `traceparent` 和 `tracestate`，否则浏览器会在预检失败后取消请求。例如：
+
+```http
+Access-Control-Allow-Headers: traceparent, tracestate
+Access-Control-Allow-Origin: https://shop.example.com
+```
+
+`Access-Control-Allow-Origin` 不能是 `*`，否则浏览器不接受带凭证或自定义头的响应。先把源加进片段，再放行这两个头。
+
+哪些后端能接上这条链：
+
+| 接入方式 | 能否接上 |
+| --- | --- |
+| 零代码探针（Java、Python、Node.js、.NET、PHP、Ruby 等接入页自动探针） | 能。探针从请求头提取上下文 |
+| Go | 能，但要按接入页示例在 `otel.SetTracerProvider` 旁设置 `TraceContext` + `Baggage` 传播器，并用 `otelhttp` 包住入口 |
+| C++、Erlang、Swift | 示例不会自动接上。要在 HTTP 入口用该 SDK 的标准接口从请求头提取上下文 |
+| OBI eBPF | 不承诺能接续浏览器传来的 `traceparent` |
 
 ### 5. 打开页面并自检
 

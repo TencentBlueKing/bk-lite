@@ -17,6 +17,7 @@ ROUND_COMPLETE_EXTRA_LABELS = frozenset(
         "collection_role",
         "channel_config_version",
         "collect_task_id",
+        "round_key",
     }
 )
 
@@ -31,6 +32,7 @@ def build_round_complete_labels(params: Mapping[str, Any]) -> dict[str, Any]:
         "collection_role": params.get("collection_role") or "device",
         "channel_config_version": params.get("channel_config_version"),
         "collect_task_id": params.get("collect_task_id"),
+        "round_key": params.get("round_key"),
         SNAPSHOT_CONTRACT_LABEL: SNAPSHOT_CONTRACT_VERSION,
     }
     return {key: value for key, value in labels.items() if value not in (None, "")}
