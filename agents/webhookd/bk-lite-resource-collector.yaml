@@ -336,7 +336,6 @@ data:
       commands = ["/bin/sh /etc/telegraf/collect-resource.sh"]
       timeout = "45s"
       data_format = "prometheus"
-      prometheus_metric_version = 2
       prometheus_ignore_timestamp = false
       name_override = "prometheus"
       tagexclude = ["uid", "unit", "host_ip", "host_network", "priority_class", "system_uuid", "provider_id", "kubeproxy_version", "owner_is_controller", "url"]
