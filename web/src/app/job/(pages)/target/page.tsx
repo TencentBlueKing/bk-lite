@@ -14,8 +14,10 @@ import {
   Alert,
   Upload,
   InputNumber,
+  Modal,
+  Typography,
 } from 'antd';
-import { PlusOutlined, InboxOutlined, CloseOutlined, DownOutlined } from '@ant-design/icons';
+import { PlusOutlined, InboxOutlined, CloseOutlined, DownOutlined, CloudUploadOutlined, DownloadOutlined } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
 import useBatchSelection from '@/app/job/components/use-batch-selection';
 import OperateModal from '@/components/operate-modal';
@@ -36,9 +38,25 @@ import TopSection from '@/components/top-section';
 import Password from '@/components/password';
 import OrganizationTags, { getOrganizationColumnWidth } from '@/app/job/components/organization-tags';
 import Permission from '@/components/permission';
+import ImportFileModalShell from '@/components/import-file-modal-shell';
 
 const { Dragger } = Upload;
-const TARGET_DATA_COLUMN_COUNT = 7;
+const TARGET_DATA_COLUMN_COUNT = 8;
+const TARGET_IMPORT_HEADERS = [
+  '目标编号',
+  '目标名称',
+  '操作系统',
+  '云区域',
+  'IP',
+  '所属组织',
+  '执行驱动',
+  '凭据来源',
+  '凭据名称',
+  '协议',
+  '端口',
+  '用户名',
+  'SSH 凭据类型',
+];
 const MIN_TARGET_DATA_COLUMN_WIDTH = 120;
 const TARGET_ACTION_COLUMN_WIDTH = 120;
 const SAVED_SECRET = '********';
@@ -67,6 +85,8 @@ const TargetWorkspace = () => {
     batchDeleteTargets,
     testTargetConnection,
     testSavedTargetConnection,
+    downloadTargetImportTemplate,
+    importTargets,
   } = useJobApi();
   const { getCloudList } = useCloudRegionApi();
 
@@ -78,8 +98,10 @@ const TargetWorkspace = () => {
   const [batchAction, setBatchAction] = useState<{ kind: 'adjust' | 'confirmDelete' | 'deleting'; ids: number[] } | null>(null);
   const listVersion = useRef(0);
   const { hasPermission } = usePermissions();
+  const canAdd = hasPermission(['Add']);
   const canEdit = hasPermission(['Edit']);
   const canDelete = hasPermission(['Delete']);
+  const canImport = canAdd || canEdit;
   const canSelect = canEdit || canDelete;
   const [pagination, setPagination] = useState({
     current: 1,
@@ -98,6 +120,14 @@ const TargetWorkspace = () => {
   const batchDisabled = !canSelect || !selectedIds.length || loading || selectingAll;
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importLoading, setImportLoading] = useState(false);
+  const [importResult, setImportResult] = useState<{
+    created: Array<{ row: number; id: number; name: string }>;
+    updated: Array<{ row: number; id: number; name: string }>;
+    failed: Array<{ row: number; reason: string; values?: string[] }>;
+  } | null>(null);
   const [modalType, setModalType] = useState<'add' | 'edit'>('add');
   const [editingTarget, setEditingTarget] = useState<Target | null>(null);
   const [confirmLoading, setConfirmLoading] = useState(false);
@@ -246,6 +276,62 @@ const TargetWorkspace = () => {
 
   const handleTableChange = (pag: TablePaginationConfig) => {
     setPagination(prev => ({ ...prev, current: pag.current ?? 1, pageSize: pag.pageSize ?? prev.pageSize }));
+  };
+
+  const saveBlob = (blob: Blob, filename: string) => {
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadTemplate = async () => {
+    try {
+      const blob = await downloadTargetImportTemplate();
+      saveBlob(blob, '目标导入模板.xlsx');
+    } catch {
+      // error handled by interceptor
+    }
+  };
+
+  const handleImportTargets = async () => {
+    if (!importFile) return;
+    setImportLoading(true);
+    try {
+      const result = await importTargets(importFile);
+      setImportOpen(false);
+      setImportFile(null);
+      setImportResult(result);
+      if (result.created.length || result.updated.length) {
+        void fetchData();
+      }
+    } catch {
+      // error handled by interceptor
+    } finally {
+      setImportLoading(false);
+    }
+  };
+
+  const handleDownloadFailures = async () => {
+    if (!importResult?.failed.length) return;
+    const ExcelJS = await import('exceljs');
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('目标');
+    sheet.addRow([...TARGET_IMPORT_HEADERS, '失败原因']);
+    importResult.failed.forEach((item) => {
+      const values = [...(item.values || [])];
+      while (values.length < TARGET_IMPORT_HEADERS.length) values.push('');
+      sheet.addRow([...values.slice(0, TARGET_IMPORT_HEADERS.length), item.reason]);
+    });
+    const buffer = await workbook.xlsx.writeBuffer();
+    saveBlob(
+      new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+      '目标导入失败明细.xlsx',
+    );
   };
 
   const getDriverSelectOptions = () => {
@@ -441,6 +527,13 @@ const TargetWorkspace = () => {
 
   const columns: ColumnItem[] = [
     {
+      title: t('job.targetNumber'),
+      dataIndex: 'id',
+      key: 'id',
+      width: targetDataColumnWidth,
+      render: (value: number) => <Typography.Text copyable>{value}</Typography.Text>,
+    },
+    {
       title: t('job.targetName'),
       dataIndex: 'name',
       key: 'name',
@@ -585,6 +678,11 @@ const TargetWorkspace = () => {
                   {t('common.batchOperation')} <DownOutlined />
                 </Button>
               </Dropdown>
+              {canImport && (
+                <Button onClick={() => { setImportFile(null); setImportOpen(true); }}>
+                  {t('job.importTargets')}
+                </Button>
+              )}
               <Permission requiredPermissions={['Add']}>
                 <Button type="primary" icon={<PlusOutlined />} onClick={openAddModal}>
                   {t('common.new')}
@@ -928,6 +1026,89 @@ const TargetWorkspace = () => {
           )}
         </Form>
       </OperateModal>
+      {importOpen && (
+        <ImportFileModalShell
+          title={t('job.importTargetsTitle')}
+          open={importOpen}
+          width={600}
+          confirmLoading={importLoading}
+          confirmText={t('common.confirm')}
+          cancelText={t('job.cancel')}
+          confirmDisabled={!importFile}
+          onConfirm={handleImportTargets}
+          onCancel={() => { setImportOpen(false); setImportFile(null); }}
+          uploadProps={{
+            accept: '.xlsx',
+            maxCount: 1,
+            fileList: importFile
+              ? [{ uid: '-1', name: importFile.name, status: 'done' as const }]
+              : [],
+            beforeUpload: (file) => {
+              if (!file.name.toLowerCase().endsWith('.xlsx')) {
+                message.error(t('job.onlyXlsxAllowed'));
+                return Upload.LIST_IGNORE;
+              }
+              setImportFile(file);
+              return false;
+            },
+            onRemove: () => {
+              setImportFile(null);
+            },
+            icon: <CloudUploadOutlined />,
+            uploadText: (
+              <span className="inline-flex items-center justify-center">
+                {t('job.importTargetsUpload')}
+                <Button type="link">{t('job.importTargetsClickUpload')}</Button>
+              </span>
+            ),
+          }}
+          afterUploadPanel={(
+            <div className="mt-[16px]">
+              <p className="text-[12px] text-[var(--color-text-3)]">
+                {t('job.importTargetsLimitHint')}
+              </p>
+              <Button
+                type="link"
+                className="p-0"
+                icon={<DownloadOutlined />}
+                onClick={handleDownloadTemplate}
+              >
+                {t('job.downloadTargetTemplate')}
+              </Button>
+            </div>
+          )}
+        />
+      )}
+      <Modal
+        title={t('job.importTargetsTitle')}
+        open={importResult !== null}
+        onCancel={() => setImportResult(null)}
+        footer={[
+          importResult?.failed.length ? (
+            <Button key="download" onClick={handleDownloadFailures}>
+              {t('job.downloadFailureDetails')}
+            </Button>
+          ) : null,
+          <Button key="ok" type="primary" onClick={() => setImportResult(null)}>
+            {t('job.confirm')}
+          </Button>,
+        ]}
+      >
+        {importResult && (
+          <div className="space-y-2">
+            <div>
+              {t('job.importTargetsResult', undefined, {
+                created: importResult.created.length,
+                updated: importResult.updated.length,
+                failed: importResult.failed.length,
+              })}
+            </div>
+            {importResult.failed.map((item) => (
+              <div key={item.row}>{t('job.importTargetsRow', undefined, { row: item.row, reason: item.reason })}</div>
+            ))}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

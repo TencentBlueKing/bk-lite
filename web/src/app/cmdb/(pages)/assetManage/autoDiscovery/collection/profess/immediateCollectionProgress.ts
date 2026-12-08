@@ -39,13 +39,38 @@ export interface ImmediateTaskView {
 const ERROR_TEXT: Record<string, string> = {
   node_busy: '节点正在执行另一次采集',
   dispatch_failed: '指令没有下发到节点',
-  channel_upload_failed: '数据上报失败',
-  stage_timeout: '这一段超时',
+  channel_upload_failed: '这一通道的数据没有上报成功',
+  stage_timeout: '超过时限，没有收到完成回程',
   sync_failed: '写入 CMDB 失败',
   marker_not_paired: '完成标记没有配上这一轮',
-  acceptance_missing: '采集结果没有返回',
-  not_linux: '节点不是 Linux',
+  marker_not_published: '采集已结束，但完成标记没有写入',
+  acceptance_missing: '采集器没有返回接纳结果',
+  periodic_in_progress: '周期任务正在采集，本次手动执行已终止。',
+  missing_round_key: '采集器没有带回这一轮的身份',
+  not_linux: '采集节点不是 Linux',
+  collect_failed: '目标资源没有采集成功',
+  collection_failed: '目标资源没有采集成功',
+  snmp_no_response: '设备没有 SNMP 响应',
+  authentication_failed: '凭据没有通过认证',
+  target_unreachable: '目标不可达',
+  tls_validation_failed: '证书校验没有通过',
+  plugin_timeout: '采集超时',
+  empty_raw: '这一轮没有读到可写入的数据',
+  all_raw_failed: '这一轮采集结果全部失败',
+  partial: '有一部分数据没有写入',
 };
+
+const GENERIC_FAILURE = new Set([
+  '指令下发失败',
+  '资源采集失败',
+  '通道上报失败',
+  '落库失败',
+  '这一段超时',
+  '数据上报失败',
+  '采集结果没有返回',
+]);
+
+const STACK_TEXT = /Traceback|File ["'][^"']+["'], line \d+|\b[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)\b/;
 
 const TARGET_KEYS = ['ip', 'host', 'hostname', 'address', 'url', 'inst_name', 'instance_name'];
 
@@ -84,6 +109,12 @@ export function progressSteps(run: ImmediateRun | null) {
   if (!run) {
     return IMMEDIATE_STAGE_IDS.map((id) => ({ id, visual: 'pending' as const }));
   }
+  if (run.stage === 'failed' && run.error_code === 'periodic_in_progress') {
+    return IMMEDIATE_STAGE_IDS.map((id, index) => ({
+      id,
+      visual: (index === 0 ? 'done' : 'pending') as ImmediateStepVisual,
+    }));
+  }
   if (run.stage === 'failed') {
     const failedAt = stageIndex(run.error_stage || 'dispatch');
     return IMMEDIATE_STAGE_IDS.map((id, index) => ({
@@ -101,6 +132,7 @@ export function progressSteps(run: ImmediateRun | null) {
 
 export function progressNoteKey(run: ImmediateRun | null, taskType: string) {
   if (!run) return 'empty';
+  if (run.error_code === 'periodic_in_progress') return 'periodic';
   if (run.stage === 'failed') return 'failed';
   const configFile = taskType === 'config_file' || taskType === 'network_config_file';
   if (configFile && (run.stage === 'upload' || run.stage === 'finished')) return 'configUpload';
@@ -122,6 +154,7 @@ export function executionRecords(run: ImmediateRun | null) {
       id,
       visual,
       time: latest?.time || '',
+      errorCode: String(latest?.error_code || ''),
       detail: visual === 'pending' ? '' : String(latest?.result || ''),
     };
   });
@@ -135,8 +168,17 @@ export function progressStatus(run: ImmediateRun | null) {
 }
 
 export function errorCodeText(code: string) {
-  if (!code) return '';
-  return ERROR_TEXT[code] || code;
+  if (!code || STACK_TEXT.test(code)) return '';
+  return ERROR_TEXT[code] || '';
+}
+
+export function visibleFailureDetail(result: string, reason: string) {
+  const text = result.trim();
+  if (STACK_TEXT.test(text)) return reason || '这一步失败';
+  if (!text) return reason;
+  if (reason && GENERIC_FAILURE.has(text)) return reason;
+  if (reason && /^成功 \d+ 条，失败 \d+ 条$/.test(text)) return `${text}。${reason}`;
+  return text;
 }
 
 export function uploadChannels(run: ImmediateRun | null) {

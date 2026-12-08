@@ -274,6 +274,7 @@ class CollectionRuntime:
             raise ValueError("owner_id is required")
         self._active_runs = 0
         self._active_run_targets = 0
+        self._formal_collect_ids: set[str] = set()
         self._accepting = True
         self._admission_lock = asyncio.Lock()
         self._tasks: set[asyncio.Task] = set()
@@ -285,6 +286,31 @@ class CollectionRuntime:
     @property
     def active_run_targets(self) -> int:
         return self._active_run_targets
+
+    def formal_collect_active(self, collect_task_id: str) -> bool:
+        return str(collect_task_id or "") in self._formal_collect_ids
+
+    def _remember_formal(self, request: CollectionRequest) -> None:
+        collect_task_id = str(request.params.get("collect_task_id") or "")
+        if collect_task_id:
+            self._formal_collect_ids.add(collect_task_id)
+
+    def _forget_formal(self, request: CollectionRequest) -> None:
+        collect_task_id = str(request.params.get("collect_task_id") or "")
+        if collect_task_id:
+            self._formal_collect_ids.discard(collect_task_id)
+
+    async def _publish_manual_progress(self, request: CollectionRequest, lease: RunLease, summary: Mapping[str, Any], status: RunStatus) -> None:
+        try:
+            from core.collection.progress_callback import publish_manual_progress
+
+            await publish_manual_progress(request=request, round_key=lease.attempt_id, summary=summary, status=status.value)
+        except Exception as error:  # noqa: BLE001 - 进度回程失败不改变采集终态
+            logger.error(
+                "event=collection_progress_failed %s failed_stage=progress error_type=%s",
+                _run_log_identity(request),
+                type(error).__name__,
+            )
 
     async def submit(self, request: CollectionRequest) -> Submission:
         async with self._admission_lock:
@@ -338,6 +364,7 @@ class CollectionRuntime:
             raise
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        self._remember_formal(request)
         return Submission(
             task_id=request.task_id,
             status=SubmissionStatus.ACCEPTED,
@@ -405,6 +432,9 @@ class CollectionRuntime:
             except asyncio.CancelledError:
                 pass
             await self._state_store.finish(lease, status, summary)
+            if status != RunStatus.ABANDONED:
+                await self._publish_manual_progress(request, lease, summary, status)
+            self._forget_formal(request)
             duration_ms = round((time.monotonic() - run_started_at) * 1000, 2)
             logger.info(
                 "event=collection_run_terminal %s plugin_ref=%s status=%s duration_ms=%s",

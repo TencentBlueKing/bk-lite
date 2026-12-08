@@ -13,6 +13,7 @@ from apps.job_mgmt.models import JobExecution, Target
 from apps.job_mgmt.services.callback_service import send_callback
 from apps.job_mgmt.services.completion_outbox_service import enqueue_terminal_effects
 from apps.job_mgmt.services.execution_stream_service import build_stream_topic
+from apps.job_mgmt.services.manual_target_secret import is_unconfigured_manual_message, manual_unconfigured_message
 from apps.job_mgmt.services.script_normalize import normalize_script_line_endings
 from apps.job_mgmt.services.shell_utils import ANSIBLE_SHELL_EXECUTABLES, build_heredoc_command, parse_shebang
 from apps.job_mgmt.utils.team_authz import is_team_authorized, normalize_team
@@ -522,6 +523,7 @@ class ExecutionTaskBaseService(object):
             if target.credential_source == CredentialSource.CREDENTIAL:
                 credentials.append(cls._vault_host_credential(target, execution=execution, actor=actor))
                 continue
+            cls._reject_unconfigured_manual(target)
 
             cred = {
                 "host": target.ip,
@@ -533,10 +535,13 @@ class ExecutionTaskBaseService(object):
                 cred["connection"] = "ssh"
                 if target.ssh_credential_type == SSHCredentialType.PASSWORD:
                     cred["password"] = cls.decrypt_password(target.ssh_password)
+                    if not cred["password"]:
+                        raise ValueError(manual_unconfigured_message(target.name))
                 else:
                     private_key = cls._read_ssh_key_file(target)
-                    if private_key:
-                        cred["private_key_content"] = private_key
+                    if not private_key:
+                        raise ValueError(manual_unconfigured_message(target.name))
+                    cred["private_key_content"] = private_key
                     ssh_key_passphrase = cls.decrypt_password(target.ssh_key_passphrase)
                     if ssh_key_passphrase:
                         cred["private_key_passphrase"] = ssh_key_passphrase
@@ -544,6 +549,8 @@ class ExecutionTaskBaseService(object):
                 # Windows
                 cred["user"] = target.winrm_user
                 cred["password"] = cls.decrypt_password(target.winrm_password)
+                if not cred["password"]:
+                    raise ValueError(manual_unconfigured_message(target.name))
                 cred["connection"] = "winrm"
                 cred["winrm_scheme"] = target.winrm_scheme
                 cred["winrm_transport"] = target.winrm_transport
@@ -551,6 +558,20 @@ class ExecutionTaskBaseService(object):
 
             credentials.append(cred)
         return credentials
+
+    @staticmethod
+    def _reject_unconfigured_manual(target):
+        """手动缺密时直接失败，避免用空密码发起连接。密钥文件在读取后再判断。"""
+        if target.credential_source != CredentialSource.MANUAL:
+            return
+        if target.os_type == OSType.WINDOWS:
+            if not target.winrm_user or not target.winrm_password:
+                raise ValueError(manual_unconfigured_message(target.name))
+            return
+        if not target.ssh_user:
+            raise ValueError(manual_unconfigured_message(target.name))
+        if target.ssh_credential_type == SSHCredentialType.PASSWORD and not target.ssh_password:
+            raise ValueError(manual_unconfigured_message(target.name))
 
     @staticmethod
     def _read_ssh_key_file(target) -> Optional[str]:
@@ -572,6 +593,8 @@ class ExecutionTaskBaseService(object):
 
     @classmethod
     def _build_ssh_credentials(cls, target: Target, *, execution=None, actor=None) -> dict:
+        if target.credential_source != CredentialSource.CREDENTIAL:
+            cls._reject_unconfigured_manual(target)
         if target.credential_source == CredentialSource.CREDENTIAL:
             if target.os_type != OSType.LINUX:
                 raise ValueError("Windows 系统凭据只支持 Ansible/WinRM 连接")
@@ -586,11 +609,17 @@ class ExecutionTaskBaseService(object):
                 "port": target.ssh_port,
                 "node_id": target.node_id,
             }
+        private_key = cls._read_ssh_key_file(target) if target.ssh_credential_type == SSHCredentialType.KEY else None
+        password = cls.decrypt_password(target.ssh_password)
+        if target.os_type == OSType.LINUX and target.ssh_credential_type == SSHCredentialType.KEY and not private_key:
+            raise ValueError(manual_unconfigured_message(target.name))
+        if target.os_type == OSType.LINUX and target.ssh_credential_type == SSHCredentialType.PASSWORD and not password:
+            raise ValueError(manual_unconfigured_message(target.name))
         return {
             "host": target.ip,
             "username": target.ssh_user,
-            "password": cls.decrypt_password(target.ssh_password),
-            "private_key": cls._read_ssh_key_file(target),
+            "password": password,
+            "private_key": private_key,
             "passphrase": cls.decrypt_password(target.ssh_key_passphrase),
             "port": target.ssh_port,
             "node_id": target.node_id,
@@ -612,6 +641,8 @@ class ExecutionTaskBaseService(object):
     def format_error_message(e: Exception) -> str:
         """格式化异常信息，提取关键内容"""
         error_str = str(e)
+        if is_unconfigured_manual_message(error_str):
+            return error_str
         error_type = type(e).__name__
 
         # 提取常见关键字
