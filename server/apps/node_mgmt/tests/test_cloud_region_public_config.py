@@ -47,6 +47,7 @@ MIXED_CALLERS = {
 }
 SENSITIVE_RENDERERS = {
     "cmdb/services/infra.py": (0, 1),
+    "monitor/services/collect_detect.py": (1, 1),
     "monitor/services/infra.py": (0, 1),
 }
 REGISTERED_CONFIG_CALLERS = PUBLIC_CALLERS | MIXED_CALLERS | SENSITIVE_RENDERERS

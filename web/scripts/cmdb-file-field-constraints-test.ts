@@ -1,12 +1,5 @@
 import * as assert from 'node:assert/strict';
-
-let constraintsModule: Record<string, any> | undefined;
-
-try {
-  constraintsModule = await import('../src/app/cmdb/utils/fileFieldConstraints');
-} catch {
-  constraintsModule = undefined;
-}
+import * as constraintsModule from '../src/app/cmdb/utils/fileFieldConstraints';
 
 assert.equal(
   typeof constraintsModule?.isFileFieldType,
@@ -44,6 +37,8 @@ assert.equal(isFileFieldType('str'), false);
 assert.deepEqual(getFileFieldConstraintMeta('attachment'), {
   maxCount: 5,
   maxSizeMB: 50,
+  accept:
+    '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.md,.rtf,.zip,.rar,.7z,.gz,.tar,.jpg,.jpeg,.png,.gif,.webp,.bmp',
   supportedTypeKey: 'Model.fileFieldSupportedAttachmentTypes',
   behavior: {
     supportsRequired: false,
@@ -59,6 +54,7 @@ assert.deepEqual(getFileFieldConstraintMeta('attachment'), {
 assert.deepEqual(getFileFieldConstraintMeta('image'), {
   maxCount: 5,
   maxSizeMB: 10,
+  accept: '.jpg,.jpeg,.png,.gif,.webp,.bmp',
   supportedTypeKey: 'Model.fileFieldSupportedImageTypes',
   behavior: {
     supportsRequired: false,

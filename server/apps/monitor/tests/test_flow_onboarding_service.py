@@ -3,12 +3,7 @@ import pytest
 from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
 from apps.monitor.models.collect_config import CollectConfig
 from apps.monitor.models.monitor_metrics import Metric, MetricGroup
-from apps.monitor.models.monitor_object import (
-    MonitorInstance,
-    MonitorInstanceOrganization,
-    MonitorObject,
-    MonitorObjectOrganizationRule,
-)
+from apps.monitor.models.monitor_object import MonitorInstance, MonitorInstanceOrganization, MonitorObject, MonitorObjectOrganizationRule
 from apps.monitor.services.flow_onboarding import FlowOnboardingService
 from apps.monitor.services.manual_collect import ManualCollectService
 from apps.monitor.utils.dimension import build_safe_instance_id
@@ -108,9 +103,7 @@ def test_create_or_bind_flow_asset_creates_monitor_side_asset(db):
     assert instance.auto is False
     assert instance.created_by == "system"
     assert instance.updated_by == "system"
-    assert set(
-        MonitorInstanceOrganization.objects.filter(monitor_instance_id=instance.id).values_list("organization", flat=True)
-    ) == {1, 2}
+    assert set(MonitorInstanceOrganization.objects.filter(monitor_instance_id=instance.id).values_list("organization", flat=True)) == {1, 2}
 
 
 def test_create_or_bind_flow_asset_records_actor_as_maintainer(db):
@@ -214,9 +207,7 @@ def test_create_or_bind_flow_asset_restores_soft_deleted_asset(db, monkeypatch):
     monkeypatch.setattr(
         ManualCollectService,
         "create_organization_rule_by_child_object",
-        lambda monitor_object_id, instance_id, organization_ids: restored_rule_calls.append(
-            (monitor_object_id, instance_id, list(organization_ids))
-        ),
+        lambda monitor_object_id, instance_id, organization_ids: restored_rule_calls.append((monitor_object_id, instance_id, list(organization_ids))),
     )
 
     created = FlowOnboardingService.create_or_bind_asset(
@@ -252,15 +243,16 @@ def test_create_or_bind_flow_asset_restores_soft_deleted_asset(db, monkeypatch):
     assert restored.ip == "10.0.0.12"
     assert restored.fallback_sampling_rate == 2000
     assert set(restored.enabled_protocols) == {"netflow", "sflow"}
-    assert set(
-        MonitorInstanceOrganization.objects.filter(monitor_instance_id=restored.id).values_list("organization", flat=True)
-    ) == {2}
+    assert set(MonitorInstanceOrganization.objects.filter(monitor_instance_id=restored.id).values_list("organization", flat=True)) == {2}
     assert restored_rule_calls == [(switch_object.id, restored.id, [2])]
-    assert MonitorInstance.objects.filter(
-        monitor_object_id=switch_object.id,
-        cloud_region_id=1,
-        ip="10.0.0.12",
-    ).count() == 1
+    assert (
+        MonitorInstance.objects.filter(
+            monitor_object_id=switch_object.id,
+            cloud_region_id=1,
+            ip="10.0.0.12",
+        ).count()
+        == 1
+    )
 
 
 def test_create_or_bind_flow_asset_rejects_restoring_deleted_asset_with_duplicate_name(db):
@@ -332,7 +324,6 @@ def test_create_or_bind_flow_asset_rejects_duplicate_tuple_across_supported_moni
     assert not MonitorInstance.objects.filter(monitor_object_id=router_object.id, cloud_region_id=1, ip="10.0.0.12").exists()
 
 
-
 def test_update_flow_asset_updates_editable_fields(db):
     switch_object = MonitorObject.objects.create(name="Switch", display_name="Switch")
     instance = MonitorInstance.objects.create(
@@ -362,10 +353,7 @@ def test_update_flow_asset_updates_editable_fields(db):
     assert instance.ip == "10.0.0.13"
     assert instance.fallback_sampling_rate == 3000
     assert set(instance.enabled_protocols) == {"netflow", "sflow"}
-    assert set(
-        MonitorInstanceOrganization.objects.filter(monitor_instance_id=instance.id).values_list("organization", flat=True)
-    ) == {2}
-
+    assert set(MonitorInstanceOrganization.objects.filter(monitor_instance_id=instance.id).values_list("organization", flat=True)) == {2}
 
 
 def test_update_flow_asset_rejects_unsupported_monitor_object(db):
@@ -427,9 +415,7 @@ def test_update_flow_asset_refreshes_child_object_organization_rules_when_organi
     assert len(rules) == 1
     assert rules[0].monitor_object_id == child_object.id
     assert rules[0].organizations == [2, 3]
-    assert set(
-        MonitorInstanceOrganization.objects.filter(monitor_instance_id=instance.id).values_list("organization", flat=True)
-    ) == {2, 3}
+    assert set(MonitorInstanceOrganization.objects.filter(monitor_instance_id=instance.id).values_list("organization", flat=True)) == {2, 3}
 
 
 def test_update_flow_asset_name_only_change_does_not_refresh_flow_env_config(db, monkeypatch):
@@ -503,9 +489,7 @@ def test_create_or_bind_flow_asset_refreshes_child_object_organization_rules_whe
     assert len(rules) == 1
     assert rules[0].monitor_object_id == child_object.id
     assert rules[0].organizations == [2, 3]
-    assert set(
-        MonitorInstanceOrganization.objects.filter(monitor_instance_id=instance.id).values_list("organization", flat=True)
-    ) == {2, 3}
+    assert set(MonitorInstanceOrganization.objects.filter(monitor_instance_id=instance.id).values_list("organization", flat=True)) == {2, 3}
 
 
 def test_create_or_bind_flow_asset_preserves_zero_fallback_sampling_rate(db):
@@ -535,7 +519,7 @@ def test_create_or_bind_flow_asset_preserves_zero_fallback_sampling_rate(db):
     assert instance.fallback_sampling_rate == 0
 
 
-def test_create_or_bind_flow_asset_with_explicit_empty_organizations_clears_bindings(db):
+def test_create_or_bind_flow_asset_with_explicit_empty_organizations_preserves_bindings(db):
     switch_object = MonitorObject.objects.create(name="Switch", display_name="Switch")
     instance = MonitorInstance.objects.create(
         id="('flow-device-1',)",
@@ -549,20 +533,20 @@ def test_create_or_bind_flow_asset_with_explicit_empty_organizations_clears_bind
     MonitorInstanceOrganization.objects.create(monitor_instance_id=instance.id, organization=1)
     MonitorInstanceOrganization.objects.create(monitor_instance_id=instance.id, organization=2)
 
-    result = FlowOnboardingService.create_or_bind_asset(
-        monitor_object_id=switch_object.id,
-        protocol="sflow",
-        cloud_region_id=1,
-        ip="10.0.0.12",
-        name="Core Switch",
-        organizations=[],
-        instance_id=instance.id,
-    )
+    with pytest.raises(BaseAppException, match="至少保留一个组织"):
+        FlowOnboardingService.create_or_bind_asset(
+            monitor_object_id=switch_object.id,
+            protocol="sflow",
+            cloud_region_id=1,
+            ip="10.0.0.12",
+            name="Core Switch",
+            organizations=[],
+            instance_id=instance.id,
+        )
 
     instance.refresh_from_db()
-    assert result["instance_id"] == instance.id
-    assert set(instance.enabled_protocols) == {"netflow", "sflow"}
-    assert not MonitorInstanceOrganization.objects.filter(monitor_instance_id=instance.id).exists()
+    assert instance.enabled_protocols == ["netflow"]
+    assert set(MonitorInstanceOrganization.objects.filter(monitor_instance_id=instance.id).values_list("organization", flat=True)) == {1, 2}
 
 
 def test_create_or_bind_flow_asset_without_organizations_keeps_existing_bindings(db):
@@ -590,9 +574,7 @@ def test_create_or_bind_flow_asset_without_organizations_keeps_existing_bindings
     instance.refresh_from_db()
     assert result["instance_id"] == instance.id
     assert set(instance.enabled_protocols) == {"netflow", "sflow"}
-    assert set(
-        MonitorInstanceOrganization.objects.filter(monitor_instance_id=instance.id).values_list("organization", flat=True)
-    ) == {1}
+    assert set(MonitorInstanceOrganization.objects.filter(monitor_instance_id=instance.id).values_list("organization", flat=True)) == {1}
 
 
 def test_create_or_bind_flow_asset_rejects_duplicate_tuple_when_rebinding_specific_instance(db):

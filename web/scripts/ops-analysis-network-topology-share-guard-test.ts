@@ -61,8 +61,8 @@ assert.doesNotMatch(
   /rejectNetworkTopologyEditApiInShareMode\(shareAccess, ['"]getLinkRuntime['"]\)/,
 );
 
-assert.match(indexSource, /enabled: Boolean\(canvasId\) && !shareMode/);
-assert.match(indexSource, /!shareMode && !isFullscreen/);
+assert.match(indexSource, /enabled: Boolean\(canvasId\) && !shareMode && !playbackMode/);
+assert.match(indexSource, /!shareMode && !playbackMode && !isFullscreen/);
 assert.match(sessionPage, /ShareNetworkTopologyRuntimeProvider/);
 assert.match(sessionPage, /shareMode/);
 

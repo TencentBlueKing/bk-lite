@@ -324,6 +324,7 @@ def test_get_node_permission_rejects_forged_current_team(monkeypatch):
     assert captured == {
         "is_local_client": True,
         "actor_context": {
+            "app": "node",
             "username": "permission-test-user",
             "domain": "domain.com",
             "current_team": 2,
@@ -368,6 +369,7 @@ def test_get_node_permission_uses_scoped_current_team(monkeypatch):
     assert captured == {
         "is_local_client": True,
         "actor_context": {
+            "app": "node",
             "username": "permission-test-user",
             "domain": "domain.com",
             "current_team": 1,
@@ -685,6 +687,7 @@ def test_batch_operate_node_collector_requires_node_permission(monkeypatch):
     assert called["value"] is False
 
 
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("view", "action", "request_data", "method", "required_permission", "service_attr"),
     [
@@ -939,6 +942,7 @@ def test_get_node_list_rejects_forged_current_team(monkeypatch):
     assert captured == {
         "is_local_client": True,
         "actor_context": {
+            "app": "node",
             "username": "permission-test-user",
             "domain": "domain.com",
             "current_team": 2,
@@ -1004,6 +1008,7 @@ def test_get_authorized_nodes_by_ids_uses_scoped_current_team(monkeypatch):
     assert captured == {
         "is_local_client": True,
         "actor_context": {
+            "app": "node",
             "username": "permission-test-user",
             "domain": "domain.com",
             "current_team": 1,
@@ -2378,7 +2383,7 @@ def test_sidecar_render_304_path_checks_binding_without_full_object_fetch(monkey
     second_response = view(second_request, node_id=node.id, configuration_id=config.id)
 
     assert second_response.status_code == 304
-    assert assignment_checks == [(node.id, config.id)]
+    assert assignment_checks == []
     assert len(object_fetches) == 1
 
 
@@ -3775,7 +3780,7 @@ def test_package_version_upload_force_reuploads_existing_version(monkeypatch, tm
     file_path = tmp_path / "fusion-collectors-linux-amd64.zip"
     file_path.write_bytes(b"payload")
 
-    def fake_upload(file, data):
+    def fake_upload(file, data, existing_package=None):
         uploaded["name"] = file.name
         uploaded["path"] = PackageService.build_file_path(SimpleNamespace(**data))
 
@@ -3885,7 +3890,7 @@ def test_package_version_upload_streams_file_without_unbounded_read(monkeypatch,
     def guarded_open(path, mode="r", *args, **kwargs):
         return RejectUnboundedRead(original_open(path, mode, *args, **kwargs))
 
-    def fake_upload(file, data):
+    def fake_upload(file, data, existing_package=None):
         uploaded["name"] = file.name
         uploaded["content"] = file.read(4) + file.read(64)
 

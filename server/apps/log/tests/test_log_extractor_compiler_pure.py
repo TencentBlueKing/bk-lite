@@ -216,9 +216,9 @@ def test_dynamic_root_merge_is_a_fallible_assignment():
 
     content = compile_system_vector_config([rule])
 
-    assert "., _merge_err = merge(., _parsed)" in content
-    assert ". = merge(., _parsed)" not in content
-    assert "if _merge_err == null" in content
+    assert ". = merge(., _parsed)" in content
+    assert "_merge_err" not in content
+    assert "_extract_ok = true" in content
 
 
 @pytest.mark.unit

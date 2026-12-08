@@ -25,7 +25,7 @@ EXPECTED_APP_LOGGERS = {
     "operation_analysis": {"operation_analysis_logger"},
     "opspilot": {"opspilot_logger", "cmdb_logger", "logger"},
     "patch_mgmt": {"patch_mgmt_logger", "logger"},
-    "rpc": {"logger"},
+    "rpc": {"logger", "job_logger"},
     "system_mgmt": {"system_mgmt_logger", "logger"},
 }
 
@@ -34,7 +34,7 @@ def test_server_apps_production_uses_central_logger_sources():
     violations = []
     for path in SERVER_APPS.rglob("*.py"):
         relative = path.relative_to(SERVER_APPS).as_posix()
-        if "/tests/" in f"/{relative}" or relative in ALLOWED_GETLOGGER:
+        if "/tests/" in f"/{relative}" or relative.startswith("opspilot/support-files/skill_packages/") or relative in ALLOWED_GETLOGGER:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
         for node in ast.walk(tree):

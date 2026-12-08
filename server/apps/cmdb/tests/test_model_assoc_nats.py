@@ -84,7 +84,7 @@ def test_search_model_attrs_ok(mock_mm):
     mock_mm.search_model_attr.return_value = [{"attr_id": "ip"}]
 
     assert N.search_model_attrs({"model_id": "host"}) == [{"attr_id": "ip"}]
-    mock_mm.search_model_attr.assert_called_once_with("host")
+    mock_mm.search_model_attr.assert_called_once_with("host", "zh-Hans")
 
 
 @patch("apps.cmdb.nats.nats.ModelManage")

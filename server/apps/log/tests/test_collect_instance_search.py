@@ -69,6 +69,9 @@ def test_search_instance_orders_by_created_at_desc(monkeypatch):
             node_id="node-old",
             collect_type_id="ctype",
             collect_type=SimpleNamespace(name="file", collector="Vector"),
+            collector_node_removed=False,
+            removed_collector_node_id="",
+            removed_collector_node_name="",
             created_at=now - timedelta(days=2),
         ),
         SimpleNamespace(
@@ -77,6 +80,9 @@ def test_search_instance_orders_by_created_at_desc(monkeypatch):
             node_id="node-new",
             collect_type_id="ctype",
             collect_type=SimpleNamespace(name="file", collector="Vector"),
+            collector_node_removed=False,
+            removed_collector_node_id="",
+            removed_collector_node_name="",
             created_at=now,
         ),
         SimpleNamespace(
@@ -85,6 +91,9 @@ def test_search_instance_orders_by_created_at_desc(monkeypatch):
             node_id="node-mid",
             collect_type_id="ctype",
             collect_type=SimpleNamespace(name="file", collector="Vector"),
+            collector_node_removed=False,
+            removed_collector_node_id="",
+            removed_collector_node_name="",
             created_at=now - timedelta(days=1),
         ),
     ]
@@ -121,6 +130,9 @@ def test_search_instance_uses_current_page_node_lookup(monkeypatch):
             node_id=f"node-{idx}",
             collect_type_id="ctype",
             collect_type=SimpleNamespace(name="file", collector="Vector"),
+            collector_node_removed=False,
+            removed_collector_node_id="",
+            removed_collector_node_name="",
         )
         for idx in range(1, 6)
     ]
@@ -163,6 +175,9 @@ def test_search_instance_with_page_size_minus_one_returns_all_items(monkeypatch)
             node_id=f"node-{idx}",
             collect_type_id="ctype",
             collect_type=SimpleNamespace(name="file", collector="Vector"),
+            collector_node_removed=False,
+            removed_collector_node_id="",
+            removed_collector_node_name="",
         )
         for idx in range(1, 4)
     ]

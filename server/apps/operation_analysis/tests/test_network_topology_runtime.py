@@ -400,7 +400,7 @@ def test_build_runtime_aggregates_node_color_and_link_status_from_view_sets():
                         },
                     },
                 ],
-                "node_interface_summary": {"bk_switch:00000000-0000-4000-8000-000000010001": {"total": 1, "up": 0, "down": 1, "unknown": 0}},
+                "node_interface_summary": {f"bk_switch:{INST_ID_10001}": {"total": 1, "up": 0, "down": 1, "unknown": 0}},
             }
 
     response = NetworkTopologyRuntimeService.build_runtime(topology, FakeAdapter())

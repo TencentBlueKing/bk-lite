@@ -987,9 +987,7 @@ def test_k8s_generate_install_command_allows_authorized_instance(monkeypatch):
     generate_install_command.assert_called_once_with(
         instance.id,
         1,
-        "standard",
-        "/var/log/pods",
-        "/var/lib/docker/containers",
+        None,
     )
 
 

@@ -10,7 +10,6 @@ from rest_framework import status
 
 from apps.log.models.log_group import LogGroup, LogGroupOrganization
 
-
 pytestmark = pytest.mark.integration
 
 
@@ -207,6 +206,7 @@ def test_patch_default_group_keeps_star_rule_when_ui_sends_null_mode(api_client,
     LogGroup.objects.create(id="default", name="Default", rule={})
     LogGroupOrganization.objects.create(log_group_id="default", organization=1)
     _mock_permission(mocker, teams=[1, 2])
+    mocker.patch("apps.core.utils.current_team_scope.SystemMgmt.get_assignable_groups", return_value={"result": True, "data": [1, 2]})
 
     api_client.cookies["current_team"] = "1"
     response = api_client.patch(
@@ -217,9 +217,7 @@ def test_patch_default_group_keeps_star_rule_when_ui_sends_null_mode(api_client,
 
     assert response.status_code == status.HTTP_200_OK
     assert LogGroup.objects.get(id="default").rule == {}
-    assert set(
-        LogGroupOrganization.objects.filter(log_group_id="default").values_list("organization", flat=True)
-    ) == {1, 2}
+    assert set(LogGroupOrganization.objects.filter(log_group_id="default").values_list("organization", flat=True)) == {1, 2}
 
 
 @pytest.mark.django_db
@@ -255,6 +253,7 @@ def test_patch_default_group_organizations_without_rule_keeps_star(api_client, a
     LogGroup.objects.create(id="default", name="Default", rule={})
     LogGroupOrganization.objects.create(log_group_id="default", organization=1)
     _mock_permission(mocker, teams=[1, 2])
+    mocker.patch("apps.core.utils.current_team_scope.SystemMgmt.get_assignable_groups", return_value={"result": True, "data": [1, 2]})
 
     api_client.cookies["current_team"] = "1"
     response = api_client.patch(
@@ -265,9 +264,7 @@ def test_patch_default_group_organizations_without_rule_keeps_star(api_client, a
 
     assert response.status_code == status.HTTP_200_OK
     assert LogGroup.objects.get(id="default").rule == {}
-    assert set(
-        LogGroupOrganization.objects.filter(log_group_id="default").values_list("organization", flat=True)
-    ) == {1, 2}
+    assert set(LogGroupOrganization.objects.filter(log_group_id="default").values_list("organization", flat=True)) == {1, 2}
 
 
 @pytest.mark.django_db

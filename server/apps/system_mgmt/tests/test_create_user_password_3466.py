@@ -94,44 +94,33 @@ def test_create_user_password_is_not_empty_string():
     assert user.password != "", "create_user 创建的用户 password 不得为空字符串（安全缺陷 #3466）"
 
     # password 字段必须是不可用密码标记（! 开头），禁止任何字符串通过 check_password 验证
-    assert not is_password_usable(user.password), (
-        "create_user 创建的用户密码应标记为不可用（make_password(None)），"
-        "而非存储明文或空字符串（安全缺陷 #3466）"
-    )
+    assert not is_password_usable(user.password), "create_user 创建的用户密码应标记为不可用（make_password(None)），" "而非存储明文或空字符串（安全缺陷 #3466）"
 
     # 空字符串不得通过密码验证
-    assert not check_password("", user.password), (
-        "以空字符串作为密码不得通过 check_password 验证（安全缺陷 #3466）"
-    )
+    assert not check_password("", user.password), "以空字符串作为密码不得通过 check_password 验证（安全缺陷 #3466）"
 
     # 任意字符串均不得通过密码验证（不可用密码标记保证）
-    assert not check_password("anypassword", user.password), (
-        "新创建用户的密码标记为不可用，check_password 对任意输入均应返回 False（安全缺陷 #3466）"
-    )
+    assert not check_password("anypassword", user.password), "新创建用户的密码标记为不可用，check_password 对任意输入均应返回 False（安全缺陷 #3466）"
 
 
 @pytest.mark.django_db
-def test_create_local_user_uses_enabled_initial_password_and_forces_change():
-    SystemSettings.objects.update_or_create(
-        key="user_create_initial_password_enabled", defaults={"value": "1"}
-    )
-    SystemSettings.objects.update_or_create(
-        key="user_create_initial_password_hash", defaults={"value": make_password("InitialPwd1!")}
-    )
+def test_create_local_user_ignores_retired_initial_password_toggle():
+    SystemSettings.objects.update_or_create(key="user_create_initial_password_enabled", defaults={"value": "1"})
+    SystemSettings.objects.update_or_create(key="user_create_initial_password_hash", defaults={"value": make_password("InitialPwd1!")})
 
     response = _create_local_user("initial-password-user")
 
     assert response.status_code == 200
     user = User.objects.get(username="initial-password-user")
-    assert check_password("InitialPwd1!", user.password)
-    assert user.temporary_pwd is True
+    # 当前创建入口由 mode=none/fixed/random 决定；旧 enabled 标记不能意外启用固定密码。
+    assert not check_password("InitialPwd1!", user.password)
+    assert not is_password_usable(user.password)
+    assert user.temporary_pwd is False
 
 
 @pytest.mark.django_db
 def test_create_local_user_without_enabled_initial_password_keeps_unusable_password():
-    SystemSettings.objects.update_or_create(
-        key="user_create_initial_password_enabled", defaults={"value": "0"}
-    )
+    SystemSettings.objects.update_or_create(key="user_create_initial_password_enabled", defaults={"value": "0"})
 
     response = _create_local_user("no-initial-password-user")
 
