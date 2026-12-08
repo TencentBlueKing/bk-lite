@@ -415,7 +415,7 @@ def test_create_edge_persists_uuid_endpoints_and_strips_numeric_ids():
     dst_uuid = "123e4567-e89b-42d3-a456-426614174002"
     edge = FakeRelEdge(
         9,
-        "connects",
+        "instance_association",
         {
             "model_asst_id": "conn",
             "src_inst_uuid": src_uuid,
@@ -430,7 +430,7 @@ def test_create_edge_persists_uuid_endpoints_and_strips_numeric_ids():
 
     c = _client(result)
     c.create_edge(
-        label="connects",
+        label="instance_association",
         a_id=1,
         a_label="instance",
         b_id=2,

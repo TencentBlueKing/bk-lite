@@ -21,9 +21,16 @@ class Command(BaseCommand):
             action="store_true",
             help="强制重新创建分组（会删除已存在的分组记录）",
         )
+        parser.add_argument(
+            "--missing-only",
+            action="store_true",
+            help="只补缺失分组和未入组字段，不改已有分组顺序",
+        )
 
     def handle(self, *args, **options):
         force = options.get("force", False)
+        missing_only = options.get("missing_only", False)
+        error_count = 0
 
         self.stdout.write(self.style.SUCCESS("开始初始化字段分组..."))
         model_count = 0
@@ -96,9 +103,18 @@ class Command(BaseCommand):
                     group_attr_orders = [attr.get("attr_id") for attr in attrs if attr.get("attr_group") == group_name and attr.get("attr_id")]
 
                     if group_name in existing_groups_dict:
-                        # 内容和顺序都没变时不写库
                         group = existing_groups_dict[group_name]
                         current_orders = group.attr_orders or []
+                        if missing_only:
+                            append_ids = [attr_id for attr_id in group_attr_orders if attr_id not in current_orders]
+                            if not append_ids:
+                                continue
+                            group.attr_orders = [*current_orders, *append_ids]
+                            group.save(update_fields=["attr_orders"])
+                            updated_count += 1
+                            self.stdout.write(self.style.SUCCESS(f"  ✓ 追加分组 '{group_name}' 字段 {len(append_ids)} 个"))
+                            continue
+                        # 内容和顺序都没变时不写库
                         if group.order == idx and current_orders == group_attr_orders:
                             continue
                         group.attr_orders = group_attr_orders
@@ -151,10 +167,18 @@ class Command(BaseCommand):
                         # 更新目标分组的attr_orders，补充未分组的字段
                         target_group_obj = FieldGroup.objects.get(model_id=model_id, group_name=target_group)
                         ungrouped_attr_ids = [attr.get("attr_id") for attr in attrs if attr.get("attr_group") == target_group and attr.get("attr_id")]
-                        target_group_obj.attr_orders = ungrouped_attr_ids
-                        target_group_obj.save(update_fields=["attr_orders"])
+                        if missing_only:
+                            current_orders = target_group_obj.attr_orders or []
+                            append_ids = [attr_id for attr_id in ungrouped_attr_ids if attr_id not in current_orders]
+                            if append_ids:
+                                target_group_obj.attr_orders = [*current_orders, *append_ids]
+                                target_group_obj.save(update_fields=["attr_orders"])
+                        else:
+                            target_group_obj.attr_orders = ungrouped_attr_ids
+                            target_group_obj.save(update_fields=["attr_orders"])
 
             except Exception as e:
+                error_count += 1
                 self.stdout.write(self.style.ERROR(f"  ✗ 为模型 {model_id} 创建分组失败: {str(e)}"))
 
             model_count += 1
@@ -167,3 +191,6 @@ class Command(BaseCommand):
         self.stdout.write(f"  - 更新分组数: {total_updated}")
         self.stdout.write(f"  - 跳过模型数: {total_skipped}")
         self.stdout.write("=" * 60)
+        if error_count:
+            return False
+        return None

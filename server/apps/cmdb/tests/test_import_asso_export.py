@@ -118,10 +118,15 @@ def test_format_import_asso_data_ok(fake_graph):
     }
     fake_graph(
         "apps.cmdb.utils.Import",
-        query_entity=([{"_id": 1, "inst_name": "h1"}, {"_id": 2, "inst_name": "s1"}], 2),
+        query_entity_by_inst_names=lambda names, model_id: [
+            row
+            for row in ({"_id": 1, "inst_name": "h1", "model_id": "host"}, {"_id": 2, "inst_name": "s1", "model_id": "sw"})
+            if row["model_id"] == model_id and row["inst_name"] in names
+        ],
     )
     obj.format_import_asso_data({"host_conn_sw": {"h1": ["s1"]}})
     assert obj.inst_name_id_map["host"]["h1"] == 1
+    assert obj.inst_name_id_map["sw"]["s1"] == 2
 
 
 # --------------------------------------------------------------------------

@@ -366,6 +366,8 @@ class AgentNode(BaseNodeExecutor):
         if flow_input.get("choice_id"):
             params["choice_id"] = flow_input["choice_id"]
             params["choice_option"] = flow_input.get("choice_option") or ""
+        if "choice_options" in flow_input:
+            params["choice_options"] = flow_input["choice_options"]
         return params
 
     @staticmethod

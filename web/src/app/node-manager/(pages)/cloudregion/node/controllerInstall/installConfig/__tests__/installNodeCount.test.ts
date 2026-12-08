@@ -1,7 +1,10 @@
 // @vitest-environment node
 
 import { describe, expect, it } from 'vitest';
-import { countAccessAssets } from '../installNodeCount';
+import {
+  countAccessAssets,
+  rowsAfterExcelImport
+} from '../installNodeCount';
 import en from '@/app/node-manager/locales/en.json';
 import zh from '@/app/node-manager/locales/zh.json';
 
@@ -106,5 +109,59 @@ describe('remote install node count', () => {
         placeholder
       )
     ).toBe(2);
+  });
+});
+
+describe('excel import rows', () => {
+  const windowsColumns = [
+    { name: 'ip', required: true, is_only: true },
+    { name: 'node_name', required: true },
+    { name: 'organizations', required: true },
+    { name: 'port', required: true },
+    { name: 'username', required: true },
+    { name: 'password', required: true }
+  ];
+
+  const httpPlaceholder = {
+    key: 'blank',
+    ip: null,
+    node_name: null,
+    organizations: ['default-org'],
+    port: 5985,
+    username: 'Administrator',
+    password: null
+  };
+
+  const imported = {
+    key: 'imported',
+    ip: '10.1.1.8',
+    node_name: 'win-host',
+    organizations: ['default-org'],
+    port: 5985,
+    username: 'Administrator',
+    password: 'secret'
+  };
+
+  it('drops the untouched windows http placeholder and keeps imported rows', () => {
+    expect(
+      rowsAfterExcelImport(
+        [httpPlaceholder],
+        [imported],
+        windowsColumns,
+        httpPlaceholder
+      )
+    ).toEqual([imported]);
+  });
+
+  it('keeps a row the user already edited', () => {
+    const edited = { ...httpPlaceholder, key: 'edited', port: 5986 };
+    expect(
+      rowsAfterExcelImport(
+        [edited],
+        [imported],
+        windowsColumns,
+        httpPlaceholder
+      )
+    ).toEqual([edited, imported]);
   });
 });

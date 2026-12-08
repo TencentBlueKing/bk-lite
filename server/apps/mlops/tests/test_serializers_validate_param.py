@@ -91,9 +91,14 @@ def test_train_job_validate_allows_matching_scope(monkeypatch, mlops_user, suffi
     from apps.mlops.constants import DatasetReleaseStatus
 
     dv = Release.objects.create(
-        name="r", description="", dataset=ds, version="v1",
-        dataset_file="path/file.zip", status=DatasetReleaseStatus.PUBLISHED,
-        metadata={}, file_size=10,
+        name="r",
+        description="",
+        dataset=ds,
+        version="v1",
+        dataset_file="path/file.zip",
+        status=DatasetReleaseStatus.PUBLISHED,
+        metadata={},
+        file_size=10,
     )
     sm = _ser_module(suffix)
     serializer = _serializer(sm, basename, "TrainJob")(context=context)
@@ -111,9 +116,14 @@ def test_train_job_validate_rejects_team_mismatch(monkeypatch, mlops_user, suffi
     from apps.mlops.constants import DatasetReleaseStatus
 
     dv = Release.objects.create(
-        name="r", description="", dataset=ds, version="v1",
-        dataset_file="path/file.zip", status=DatasetReleaseStatus.PUBLISHED,
-        metadata={}, file_size=10,
+        name="r",
+        description="",
+        dataset=ds,
+        version="v1",
+        dataset_file="path/file.zip",
+        status=DatasetReleaseStatus.PUBLISHED,
+        metadata={},
+        file_size=10,
     )
     sm = _ser_module(suffix)
     serializer = _serializer(sm, basename, "TrainJob")(context=context)
@@ -145,8 +155,13 @@ def test_serving_validate_train_job_ownership(monkeypatch, mlops_user, suffix, m
     from apps.mlops.constants import TrainJobStatus
 
     tj = TrainJob.objects.create(
-        name="job", description="", team=[1], status=TrainJobStatus.COMPLETED,
-        algorithm="algo", dataset_version=None, hyperopt_config={},
+        name="job",
+        description="",
+        team=[1],
+        status=TrainJobStatus.COMPLETED,
+        algorithm="algo",
+        dataset_version=None,
+        hyperopt_config={},
     )
     sm = _ser_module(suffix)
     serializer = _serializer(sm, basename, "Serving")(context=context)
@@ -160,8 +175,13 @@ def test_serving_validate_parent_team_match(monkeypatch, mlops_user, suffix, mod
     from apps.mlops.constants import TrainJobStatus
 
     tj = TrainJob.objects.create(
-        name="job", description="", team=[1], status=TrainJobStatus.COMPLETED,
-        algorithm="algo", dataset_version=None, hyperopt_config={},
+        name="job",
+        description="",
+        team=[1],
+        status=TrainJobStatus.COMPLETED,
+        algorithm="algo",
+        dataset_version=None,
+        hyperopt_config={},
     )
     sm = _ser_module(suffix)
     serializer = _serializer(sm, basename, "Serving")(context=context)
@@ -177,8 +197,13 @@ def test_serving_validate_parent_team_mismatch(monkeypatch, mlops_user, suffix, 
     from apps.mlops.constants import TrainJobStatus
 
     tj = TrainJob.objects.create(
-        name="job", description="", team=[1], status=TrainJobStatus.COMPLETED,
-        algorithm="algo", dataset_version=None, hyperopt_config={},
+        name="job",
+        description="",
+        team=[1],
+        status=TrainJobStatus.COMPLETED,
+        algorithm="algo",
+        dataset_version=None,
+        hyperopt_config={},
     )
     sm = _ser_module(suffix)
     serializer = _serializer(sm, basename, "Serving")(context=context)
@@ -190,12 +215,9 @@ def test_serving_validate_parent_team_mismatch(monkeypatch, mlops_user, suffix, 
 
 # (suffix, model_module, basename, required_columns, numeric_null_col)
 CSV_ALGOS = [
-    ("anomaly_detection", "anomaly_detection", "AnomalyDetection",
-     ["timestamp", "value", "label"], "value"),
-    ("classification", "classification", "Classification",
-     ["text", "label"], None),
-    ("timeseries_predict", "timeseries_predict", "TimeSeriesPredict",
-     ["timestamp", "value"], "value"),
+    ("anomaly_detection", "anomaly_detection", "AnomalyDetection", ["timestamp", "value", "label"], "value"),
+    ("classification", "classification", "Classification", ["text", "label"], None),
+    ("timeseries_predict", "timeseries_predict", "TimeSeriesPredict", ["timestamp", "value"], "value"),
 ]
 CSV_IDS = [a[0] for a in CSV_ALGOS]
 
@@ -286,14 +308,12 @@ def test_create_from_files_missing_train_data_raises(monkeypatch, mlops_user, su
     context = make_serializer_context(monkeypatch, mlops_user)
     Dataset = _model(model_module, basename, "Dataset")
     dataset = Dataset.objects.create(name="ds", description="", team=[1])
-    monkeypatch.setattr(
-        f"apps.mlops.tasks.{task_module}.publish_dataset_release_async.delay", Mock()
-    )
+    monkeypatch.setattr(f"apps.mlops.tasks.{task_module}.publish_dataset_release_async.delay", Mock())
     sm = _ser_module(suffix)
     serializer = _serializer(sm, basename, "DatasetRelease")(context=context)
     with pytest.raises(drf_serializers.ValidationError) as exc:
         serializer._create_from_files({"dataset": dataset, "version": "v9"}, 9991, 9992, 9993)
-    assert "训练数据文件不存在" in str(exc.value)
+    assert "Training data file was not found" in str(exc.value)
 
 
 @pytest.mark.parametrize("suffix,model_module,basename,task_module", RELEASE_ALGOS, ids=RELEASE_IDS)
@@ -306,14 +326,10 @@ def test_create_from_files_success_creates_pending(monkeypatch, mlops_user, suff
     val = TrainData.objects.create(name="v", dataset=dataset, is_val_data=True)
     test = TrainData.objects.create(name="te", dataset=dataset, is_test_data=True)
     delay_mock = Mock(return_value=SimpleNamespace(id="task-1"))
-    monkeypatch.setattr(
-        f"apps.mlops.tasks.{task_module}.publish_dataset_release_async.delay", delay_mock
-    )
+    monkeypatch.setattr(f"apps.mlops.tasks.{task_module}.publish_dataset_release_async.delay", delay_mock)
     sm = _ser_module(suffix)
     serializer = _serializer(sm, basename, "DatasetRelease")(context=context)
-    release = serializer._create_from_files(
-        {"dataset": dataset, "version": "v3"}, train.id, val.id, test.id
-    )
+    release = serializer._create_from_files({"dataset": dataset, "version": "v3"}, train.id, val.id, test.id)
     assert release.status == "pending"
     assert release.file_size == 0
     delay_mock.assert_called_once_with(release.id, train.id, val.id, test.id)
@@ -332,16 +348,12 @@ def test_create_from_files_dispatch_failure_marks_failed(monkeypatch, mlops_user
     def boom(*a, **k):
         raise RuntimeError("broker down")
 
-    monkeypatch.setattr(
-        f"apps.mlops.tasks.{task_module}.publish_dataset_release_async.delay", boom
-    )
+    monkeypatch.setattr(f"apps.mlops.tasks.{task_module}.publish_dataset_release_async.delay", boom)
     sm = _ser_module(suffix)
     serializer = _serializer(sm, basename, "DatasetRelease")(context=context)
     with pytest.raises(drf_serializers.ValidationError) as exc:
-        serializer._create_from_files(
-            {"dataset": dataset, "version": "v4"}, train.id, val.id, test.id
-        )
-    assert "投递异步任务失败" in str(exc.value)
+        serializer._create_from_files({"dataset": dataset, "version": "v4"}, train.id, val.id, test.id)
+    assert "Failed to enqueue dataset release task" in str(exc.value)
     # the created release was marked failed
     Release = _model(model_module, basename, "DatasetRelease")
     rel = Release.objects.get(dataset=dataset, version="v4")

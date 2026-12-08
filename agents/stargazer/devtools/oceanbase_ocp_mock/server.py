@@ -70,6 +70,8 @@ VALUES.update(
         "transaction_total": 31.0,
         "error_response": 0.0,
         "current_session_client": 14.0,
+        "standby_tenant_delay_seconds": 12.0,
+        "standby_tenant_restore_status_code": 0.0,
     }
 )
 
@@ -111,6 +113,18 @@ ACTIVE_ALARMS = (
         "alarmType": "obproxy_cannot_connected",
         "alarmTarget": {"scope": "Host", "includeTargets": [{"hosts": [{"hostIp": "10.0.0.12"}]}]},
         "labels": {"obproxy_cluster": "obproxy-1", "svr_ip": "10.0.0.12"},
+    },
+    {
+        "alarmType": "inc_backup_delay",
+        "alarmTarget": {"scope": "Backup", "includeTargets": [{}]},
+        "labels": {
+            "ob_cluster_name": "ob-cluster-1",
+            "ob_cluster": "ob-cluster-1",
+            "tenant_name": "biz",
+            "ob_tenant": "biz",
+            "alarm_scope": "Backup",
+        },
+        "targetLabels": {"tenant_name": "biz", "ob_cluster": "ob-cluster-1"},
     },
 )
 

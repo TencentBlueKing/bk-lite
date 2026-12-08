@@ -292,6 +292,7 @@ def test_agent_reply_language_at_model_boundary(scheduled_workflow, mocker, entr
     assert instruction in formatted["system_message_prompt"]
 
 
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.skipif(not django_apps.is_installed("apps.opspilot"), reason="需要 OpsPilot 工具与记忆引擎")
 def test_scheduled_agent_and_memory_use_recorded_account_and_selected_team(scheduled_workflow, mocker):
     from apps.opspilot.memory.engines.base import MemoryReadResult, MemoryWriteResult
@@ -336,7 +337,7 @@ def test_scheduled_agent_and_memory_use_recorded_account_and_selected_team(sched
     rpc = mocker.patch("apps.opspilot.services.job_tool_service._call", return_value={"success": True, "data": {"items": []}})
     mocker.patch("apps.opspilot.services.chat_service.consume_pending_question", return_value=None)
 
-    def invoke(params):
+    def invoke(params, **_kwargs):
         formatted, _, _ = ChatService.format_chat_server_kwargs(params, model)
         job_mgmt_list_executions.invoke({}, config={"configurable": formatted["extra_config"]})
         return {"success": True, "message": "done"}, None, None

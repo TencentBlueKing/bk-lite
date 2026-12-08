@@ -104,9 +104,9 @@ def get_uninstall_command(os):
 
 
 # 执行本地命令
-def exec_command_to_local(instance_id, command):
+def exec_command_to_local(instance_id, command, shell=None):
     exe_obj = Executor(instance_id)
-    result = exe_obj.execute_local(command, timeout=InstallerConstants.COMMAND_EXECUTE_TIMEOUT)
+    result = exe_obj.execute_local(command, timeout=InstallerConstants.COMMAND_EXECUTE_TIMEOUT, shell=shell)
     return result
 
 

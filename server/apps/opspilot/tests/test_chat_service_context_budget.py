@@ -7,7 +7,7 @@ from apps.opspilot.models.model_provider_mgmt import LLMModel, ModelVendor
 from apps.opspilot.services.chat_attachment_service import attachment_token_budget, render_document
 from apps.opspilot.services.chat_service import ChatService
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("deterministic_tokenizer")]
 
 
 def _vendor():

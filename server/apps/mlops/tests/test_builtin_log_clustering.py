@@ -17,7 +17,7 @@ from apps.mlops.services.builtin_timeseries import PRESET_BASE_URL_ENV
 from apps.mlops.views.log_clustering import LogClusteringServingViewSet, LogClusteringTrainJobViewSet, execute_log_clustering_predict
 from apps.system_mgmt.models import Group
 
-pytestmark = [pytest.mark.django_db, pytest.mark.integration]
+pytestmark = [pytest.mark.django_db, pytest.mark.integration, pytest.mark.usefixtures("builtin_default_group")]
 
 factory = APIRequestFactory()
 PRESET_URL = "http://mlops-preset:3000"

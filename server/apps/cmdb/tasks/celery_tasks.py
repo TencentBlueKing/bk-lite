@@ -519,6 +519,13 @@ def trigger_first_collection(task_id, _expected_fingerprint, reason):
     return {"status": "retired", "task_id": task_id, "reason": reason}
 
 
+@shared_task(name="apps.cmdb.tasks.celery_tasks.expire_immediate_collection_runs")
+def expire_immediate_collection_runs():
+    from apps.cmdb.services.immediate_collection import expire_stale_open_runs
+
+    return expire_stale_open_runs()
+
+
 @shared_task(name="apps.cmdb.tasks.celery_tasks.recover_first_collection_runs")
 def recover_first_collection_runs():
     from apps.cmdb.services.first_collection_orchestrator import FirstCollectionOrchestrator
@@ -838,6 +845,16 @@ def sync_collect_task(  # noqa: C901
         _bounded_collect_count(collect_digest.get("collect_success")),
         _bounded_collect_count(collect_digest.get("collect_failed")),
     )
+    try:
+        from apps.cmdb.services.immediate_collection import settle_synced_run
+
+        settle_synced_run(instance_id, terminal_status, collect_digest)
+    except Exception as err:  # noqa: BLE001 - 进度收口失败不改变已经落库的采集结果
+        logger.error(
+            "event=immediate_collection_settle_failed task_id=%s error_type=%s",
+            instance_id,
+            type(err).__name__,
+        )
 
 
 def _apply_last_synced_round(
@@ -1073,6 +1090,13 @@ def sync_collect_tasks_gate():  # noqa: C901
                 continue
             last_synced = get_last_synced_round(row.get("collect_digest"))
             completed_round = completed_rounds.get(instance_id)
+            marker_round_key = str((getattr(completed_round, "labels", None) or {}).get("round_key") or "")
+            if marker_round_key:
+                from apps.cmdb.services.immediate_collection import ImmediateCollectionService
+
+                open_task = CollectModels.objects.filter(id=task_id).first()
+                if open_task is not None:
+                    ImmediateCollectionService.apply_marker(open_task, {"round_key": marker_round_key, "channel": "device"})
             round_ts = completed_round.started_at if completed_round is not None else None
             has_data = instance_id in compat_data_instance_ids
             action = decide_gate_action(

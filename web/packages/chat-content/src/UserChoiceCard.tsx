@@ -133,12 +133,15 @@ const UserChoiceCard: React.FC<UserChoiceCardProps> = ({ request, onSubmit, onSe
   const isPending = request.status === 'pending' && (!request.timeout_seconds || remainingSeconds > 0);
   const isCompleted = isUserChoiceRequestClosed(request.status);
   const selectedKeysOnCard = request.selected || [];
+  const isStandaloneAction = (option: UserChoiceOption) => request.purpose === 'job_target' &&
+    (option.key === '取消' || option.key === '指定其他主机');
 
   const renderOptionCard = (option: UserChoiceOption, isSelected: boolean, onClick: () => void) => (
     <button
       key={option.key}
       type="button"
-        disabled={option.disabled || submitting || readOnly || locked || confirmed || isCompleted}
+      aria-pressed={request.multiple && !isStandaloneAction(option) ? isSelected : undefined}
+      disabled={option.disabled || submitting || readOnly || locked || confirmed || isCompleted}
       onClick={onClick}
       className={[
         'flex w-full items-center gap-2 rounded-lg px-3.5 py-2 text-left text-[13px] text-[var(--color-text-1)] transition-all duration-150',
@@ -148,7 +151,7 @@ const UserChoiceCard: React.FC<UserChoiceCardProps> = ({ request, onSubmit, onSe
         option.disabled || submitting || readOnly || locked || confirmed || isCompleted ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
       ].join(' ')}
     >
-      {request.multiple && (
+      {request.multiple && !isStandaloneAction(option) && (
         <span className={[
           'flex h-4 w-4 shrink-0 items-center justify-center rounded transition-all duration-150',
           isSelected
@@ -192,7 +195,7 @@ const UserChoiceCard: React.FC<UserChoiceCardProps> = ({ request, onSubmit, onSe
     const confirmDisabled = !canConfirm || submitting || locked || confirmed;
     return (
       <div className="flex flex-col gap-1.5">
-        {choiceOptions.map(option =>
+        {choiceOptions.filter(option => !isStandaloneAction(option)).map(option =>
           renderOptionCard(
             option,
             selectedKeys.includes(option.key),
@@ -219,6 +222,9 @@ const UserChoiceCard: React.FC<UserChoiceCardProps> = ({ request, onSubmit, onSe
             t('chat.choiceConfirm')
           )}
         </button>
+        {choiceOptions.filter(isStandaloneAction).map(option =>
+          renderOptionCard(option, false, () => handleButtonClick(option.key))
+        )}
       </div>
     );
   };

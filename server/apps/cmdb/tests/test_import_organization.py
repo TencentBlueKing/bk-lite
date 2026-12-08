@@ -5,7 +5,6 @@
 """
 
 import io
-import json
 
 import openpyxl
 import pytest
@@ -51,7 +50,10 @@ def test_resolve_org_ids_by_name():
     g = Group.objects.create(name="__test_org_default")
     obj = _make()
     out, err, provided = obj._resolve_organization_ids(
-        ["__test_org_default"], allowed_org_set={g.id}, row_index=1, field_display_name="组织",
+        ["__test_org_default"],
+        allowed_org_set={g.id},
+        row_index=1,
+        field_display_name="组织",
     )
     assert out == [g.id]
     assert err is None
@@ -62,17 +64,23 @@ def test_resolve_org_ids_by_name():
 def test_resolve_org_ids_invalid_name():
     obj = _make()
     out, err, _ = obj._resolve_organization_ids(
-        ["NoSuch"], allowed_org_set={1}, row_index=1, field_display_name="组织",
+        ["NoSuch"],
+        allowed_org_set={1},
+        row_index=1,
+        field_display_name="组织",
     )
     assert out == [] and "无效" in err
 
 
 @pytest.mark.django_db
 def test_resolve_org_ids_out_of_scope():
-    g = Group.objects.create(name="__test_org_default")
+    Group.objects.create(name="__test_org_default")
     obj = _make()
     out, err, _ = obj._resolve_organization_ids(
-        ["__test_org_default"], allowed_org_set=set(), row_index=1, field_display_name="组织",
+        ["__test_org_default"],
+        allowed_org_set=set(),
+        row_index=1,
+        field_display_name="组织",
     )
     assert out == [] and "范围" in err
 
@@ -83,7 +91,10 @@ def test_resolve_org_ids_by_path():
     child = Group.objects.create(name="__test_org_tech", parent_id=parent.id)
     obj = _make()
     out, err, _ = obj._resolve_organization_ids(
-        ["__test_org_default/__test_org_tech"], allowed_org_set={child.id}, row_index=1, field_display_name="组织",
+        ["__test_org_default/__test_org_tech"],
+        allowed_org_set={child.id},
+        row_index=1,
+        field_display_name="组织",
     )
     assert out == [child.id]
 
@@ -92,7 +103,10 @@ def test_resolve_org_ids_by_path():
 def test_resolve_org_ids_path_invalid():
     obj = _make()
     out, err, _ = obj._resolve_organization_ids(
-        ["/"], allowed_org_set={1}, row_index=1, field_display_name="组织",
+        ["/"],
+        allowed_org_set={1},
+        row_index=1,
+        field_display_name="组织",
     )
     assert out == [] and "无效" in err
 
@@ -100,10 +114,13 @@ def test_resolve_org_ids_path_invalid():
 @pytest.mark.django_db
 def test_resolve_org_ids_no_allowed_set_returns_context_error():
     g = Group.objects.create(name="__test_org_default")
-    child = Group.objects.create(name="__test_org_tech", parent_id=g.id)
+    Group.objects.create(name="__test_org_tech", parent_id=g.id)
     obj = _make()
     out, err, _ = obj._resolve_organization_ids(
-        ["__test_org_default/__test_org_tech"], allowed_org_set=None, row_index=1, field_display_name="组织",
+        ["__test_org_default/__test_org_tech"],
+        allowed_org_set=None,
+        row_index=1,
+        field_display_name="组织",
     )
     assert out == [] and ("范围上下文" in err or "组织范围" in err)
 
@@ -113,7 +130,10 @@ def test_resolve_org_ids_no_allowed_set_unique_name_ok():
     g = Group.objects.create(name="UniqueOrg")
     obj = _make()
     out, err, _ = obj._resolve_organization_ids(
-        ["UniqueOrg"], allowed_org_set=None, row_index=1, field_display_name="组织",
+        ["UniqueOrg"],
+        allowed_org_set=None,
+        row_index=1,
+        field_display_name="组织",
     )
     assert out == [g.id] and err is None
 
@@ -188,8 +208,12 @@ def test_process_cell_value_unknown_returns_unhandled():
     obj = _make()
     item = {}
     fm = {
-        "need_update_type": {}, "table_fields": set(), "tag_fields": set(),
-        "need_val_to_id": {}, "org_user": {}, "attr_name_map": {},
+        "need_update_type": {},
+        "table_fields": set(),
+        "tag_fields": set(),
+        "need_val_to_id": {},
+        "org_user": {},
+        "attr_name_map": {},
     }
     handled, err, _ = obj._process_cell_value("x", "v", 1, fm, set(), item)
     assert handled is False and err is None
@@ -202,9 +226,11 @@ def test_process_cell_value_unknown_returns_unhandled():
 
 @pytest.mark.django_db
 def test_format_excel_data_with_asso_column():
-    obj = _make([
-        {"attr_id": "inst_name", "attr_type": "str", "attr_name": "名称"},
-    ])
+    obj = _make(
+        [
+            {"attr_id": "inst_name", "attr_type": "str", "attr_name": "名称"},
+        ]
+    )
     # 模拟当前模型有一条关联，sheet 第 2 行将列类型标记为"关联"
     obj.model_asso_map = {"host_conn_sw": {"asst_id": "conn", "src_model_id": "host", "dst_model_id": "sw"}}
 
@@ -235,10 +261,11 @@ def test_get_check_attr_map(monkeypatch):
         "apps.cmdb.utils.Import.build_unique_rule_context",
         lambda mid: type("Ctx", (), {"unique_rules": [], "attrs_by_id": {}})(),
     )
-    obj = _make([
-        {"attr_id": "name", "attr_name": "名称", "attr_type": "str",
-         "is_only": True, "is_required": True, "editable": True},
-    ])
+    obj = _make(
+        [
+            {"attr_id": "name", "attr_name": "名称", "attr_type": "str", "is_only": True, "is_required": True, "editable": True},
+        ]
+    )
     out = obj.get_check_attr_map()
     assert "name" in out["is_only"]
     assert "name" in out["is_required"]
@@ -253,6 +280,8 @@ def test_get_check_attr_map(monkeypatch):
 @pytest.mark.django_db
 def test_import_inst_list_support_edit(monkeypatch):
     obj = _make([{"attr_id": "inst_name", "attr_type": "str", "attr_name": "名称"}])
+    monkeypatch.setattr(obj, "_load_import_exist_items", lambda inst_list: None)
+    monkeypatch.setattr(obj, "_reject_unauthorized_matched_updates", lambda inst_list, asso_map, check: (inst_list, []))
     monkeypatch.setattr(
         "apps.cmdb.utils.Import.Import.inst_list_update",
         lambda self, lst: ([], []),
@@ -265,8 +294,6 @@ def test_import_inst_list_support_edit(monkeypatch):
         "apps.cmdb.utils.Import.Import.format_import_asso_data",
         lambda self, asso_map: None,
     )
-    monkeypatch.setattr(
-        "apps.cmdb.utils.Import.Import.add_asso_data", lambda self, asso_map: []
-    )
+    monkeypatch.setattr("apps.cmdb.utils.Import.Import.add_asso_data", lambda self, asso_map: [])
     add_r, update_r, asso_r = obj.import_inst_list_support_edit(b"data")
     assert add_r == [] and update_r == [] and asso_r == []

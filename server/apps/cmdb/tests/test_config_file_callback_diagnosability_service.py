@@ -4,7 +4,7 @@ import pytest
 
 from apps.cmdb.nats import nats as cmdb_nats
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.django_db]
 
 
 def test_config_file_callback_business_failure_has_correlated_terminal_summary(monkeypatch, caplog):

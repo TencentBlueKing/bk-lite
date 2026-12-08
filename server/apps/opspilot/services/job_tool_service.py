@@ -28,7 +28,13 @@ from django.utils import timezone
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.chain.entity import JOB_SUBMITTED_EVENT
 from apps.opspilot.metis.llm.chain.nested_stream import publish_owned_custom_event_from_worker
-from apps.opspilot.metis.llm.common.job_target_choice import OTHER_JOB_TARGET, target_label
+from apps.opspilot.metis.llm.common.job_target_choice import (
+    OTHER_JOB_TARGET,
+    selected_job_target_args,
+    selected_job_target_label,
+    selected_job_targets,
+    target_label,
+)
 from apps.opspilot.metis.llm.tools.rpc_identity import configurable_from_config, resolve_rpc_user_info
 from apps.opspilot.metis.llm.tools.search_terms import user_message_from_config
 from apps.opspilot.models import ChatAttachment, SkillConversation, SkillConversationMessage
@@ -857,23 +863,43 @@ class _JobTargetChoiceRequired(JobToolError):
 
 
 def _script_target_description(binding, selected):
-    targets = binding.get("targets") or ([selected] if selected else [])
+    targets = binding.get("targets") or selected_job_targets(selected)
     names = "、".join(
         f"{t['name']}（{t['ip']}）" if t.get("name") and t.get("ip") else t.get("name") or t.get("ip") for t in targets if t.get("name") or t.get("ip")
     )
     if not names and selected:
-        names = target_label(selected)
+        names = selected_job_target_label(selected)
     return f"已选目标：{names}\n" if names else ""
 
 
-def _selected_target_source(configurable, target_source, target_ids):
+def _selected_target_scope(configurable, user_info, target_source, target_ids):
     source = TARGET_SOURCE_ALIASES.get(target_source, target_source)
     selected = configurable.get("_selected_job_target")
-    if not selected and configurable.get("_unselected_job_targets"):
-        raise _JobTargetChoiceRequired(configurable["_unselected_job_targets"])
-    if selected and (source != selected["source"] or str(target_ids) != selected["id"]):
-        raise JobToolError(f"本次作业的已选目标为 {selected['source']}:{selected['id']}（{selected['ip']}）。请使用该来源和主键。")
-    return source
+    if not selected:
+        if configurable.get("_unselected_job_targets"):
+            raise _JobTargetChoiceRequired(configurable["_unselected_job_targets"])
+        return source, target_ids
+
+    owner = {"username": user_info["user"], "domain": user_info["domain"], "team_id": user_info["team"]}
+    if selected.get("owner") != owner:
+        raise JobToolError("目标选择已失效，请重新选择本次作业目标。")
+    bound = selected_job_target_args(selected)
+    if not bound:
+        raise JobToolError("无法核实本次作业的已选目标。")
+    if isinstance(target_ids, str):
+        requested = target_ids.split(",")
+    else:
+        requested = target_ids if isinstance(target_ids, list) else [target_ids]
+    expected = bound["target_ids"].split(",")
+    if (
+        source != bound["target_source"]
+        or len(requested) != len(expected)
+        or any(type(item) not in (int, str) for item in requested)
+        or {str(item).strip() for item in requested} != set(expected)
+    ):
+        raise JobToolError(f"本次作业的已选目标为 {selected_job_target_label(selected)}。请使用同一来源和全部已选目标主键。")
+    # 同一批目标使用卡片上的顺序，避免模型调整输入顺序后改变脚本确认或重放指纹。
+    return source, bound["target_ids"] if len(expected) > 1 else target_ids
 
 
 def _recovery_target_ids(configurable, source, target_ids):
@@ -1086,6 +1112,7 @@ def _danger_confirmed(flag, user_text, clicked_question):
 
 
 _DECLINE_LIBRARY_SCRIPT = "不使用这个脚本"
+LIBRARY_SELECTION_OWNER = "job_library_selection_owner"
 
 
 def is_library_selection_request(request):
@@ -1093,15 +1120,19 @@ def is_library_selection_request(request):
     return len(options) == 2 and options[0].startswith("使用脚本 ") and options[1] == _DECLINE_LIBRARY_SCRIPT
 
 
-def _library_script_id_for_question(pending):
+def _library_script_for_question(pending):
     call_id = pending.get("tool_input_call_id")
     if not call_id:
-        return None
-    for message in reversed(deserialize_evidence(pending.get("evidence_messages"))):
+        return None, None
+    evidence = deserialize_evidence(pending.get("evidence_messages"))
+    owner = None
+    for message in reversed(evidence):
+        if getattr(message, "tool_call_id", None) == call_id and isinstance(getattr(message, "artifact", None), dict):
+            owner = message.artifact.get(LIBRARY_SELECTION_OWNER)
         for call in getattr(message, "tool_calls", ()):
-            if call["id"] == call_id:
-                return call["args"].get("script_id") if call["name"] == "job_mgmt_run_library" else None
-    return None
+            if call["id"] == call_id and call["name"] == "job_mgmt_run_library":
+                return call["args"].get("script_id"), owner
+    return None, None
 
 
 def _library_script_name_confirmed(script_name: str, user_text: str) -> bool:
@@ -1123,10 +1154,17 @@ def run_library_script(config, *, script_id, target_source, target_ids, params=N
         listed = list_job_scripts(config, name)
         return listed
     clicked = _clicked_tool_question(configurable)
+    pending = configurable.get("pending_question") or {}
+    offered_id, selection_owner = _library_script_for_question(pending)
+    choosing_script = offered_id is not None and any(opt["key"] == _DECLINE_LIBRARY_SCRIPT for opt in pending.get("options", ()))
+    feishu_turn = configurable.get("feishu_text_choice") is True
+    if clicked and choosing_script and (feishu_turn or selection_owner is not None) and selection_owner != user_info:
+        return {"result": False, "message": "脚本选择已失效，请重新发起作业并回答新的确认消息。"}
+    source, target_ids = _selected_target_scope(configurable, user_info, target_source, target_ids)
     body = {
         "mode": "library",
         "script_id": script_id,
-        "target_source": _selected_target_source(configurable, target_source, target_ids),
+        "target_source": source,
         "target_ids": target_ids,
         "params": params or [],
         "name": name or "",
@@ -1139,9 +1177,6 @@ def run_library_script(config, *, script_id, target_source, target_ids, params=N
     script_type = str(described["data"].get("script_type") or "")
     fingerprint = _fingerprint("script", body)
     anchor = _find_note(user_info, session_key, kind=KIND_SCRIPT, fingerprint=fingerprint)
-    pending = configurable.get("pending_question") or {}
-    offered_id = _library_script_id_for_question(pending)
-    choosing_script = offered_id is not None and any(opt["key"] == _DECLINE_LIBRARY_SCRIPT for opt in pending.get("options", ()))
     if clicked is None and not choosing_script:
         selected = anchor is not None or _library_script_name_confirmed(script_name, user_text)
     else:
@@ -1155,11 +1190,14 @@ def run_library_script(config, *, script_id, target_source, target_ids, params=N
         selected = (offered and option == f"使用脚本 {script_name}") or (rerun and anchor is not None)
         user_text = option or ""
     if not selected:
-        return {
+        question = {
             "ask": True,
             "question": f"是否使用脚本「{script_name}」（{script_type}）？",
             "options": [f"使用脚本 {script_name}", _DECLINE_LIBRARY_SCRIPT],
         }
+        if feishu_turn:
+            question[LIBRARY_SELECTION_OWNER] = user_info
+        return question
     return _submit_script(user_info, session_key, body, user_text, confirmed_rerun)
 
 
@@ -1537,7 +1575,7 @@ def run_custom_script(
     include_process_tree=None,
 ):
     user_info, session_key, configurable = session_context(config)
-    source = _selected_target_source(configurable, target_source, target_ids)
+    source, target_ids = _selected_target_scope(configurable, user_info, target_source, target_ids)
     target_ids = _recovery_target_ids(configurable, source, target_ids)
     user_text = current_user_text(config, session_key).strip()
     operation = str(script_content or "").strip()
@@ -1968,7 +2006,7 @@ def distribute_staged_files(
 ):
     user_info, session_key, configurable = session_context(config)
     user_text = current_user_text(config, session_key)
-    source = _selected_target_source(configurable, target_source, target_ids)
+    source, target_ids = _selected_target_scope(configurable, user_info, target_source, target_ids)
     statements = user_statement_texts(config, session_key)
     server_ids = _parse_file_ids(configurable.get("distribute_file_ids") or [])
     if server_ids:

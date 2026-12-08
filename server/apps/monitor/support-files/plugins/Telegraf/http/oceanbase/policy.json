@@ -463,6 +463,106 @@
       ]
     },
     {
+      "name": "数据备份任务失败",
+      "object": "OceanBase Tenant",
+      "alert_name": "OceanBase 租户 ${resource_name} 数据备份任务失败",
+      "description": "XCE 告警 base_backup_fail。OCP Scope=Backup、includeTargets 为空对象；按 labels 的 tenant_name/ob_cluster_name 挂到租户。该对象存在活动告警则触发。",
+      "metric_name": "oceanbase_alarm_base_backup_fail_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "error",
+          "value": 0,
+          "method": ">"
+        }
+      ],
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
+    },
+    {
+      "name": "日志备份延迟",
+      "object": "OceanBase Tenant",
+      "alert_name": "OceanBase 租户 ${resource_name} 日志备份延迟",
+      "description": "XCE 告警 inc_backup_delay。OCP Scope=Backup 事件中继到租户。该对象存在活动告警则触发。",
+      "metric_name": "oceanbase_alarm_inc_backup_delay_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "error",
+          "value": 0,
+          "method": ">"
+        }
+      ],
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
+    },
+    {
+      "name": "数据备份较长时间没有成功的备份",
+      "object": "OceanBase Tenant",
+      "alert_name": "OceanBase 租户 ${resource_name} 数据备份较长时间没有成功的备份",
+      "description": "XCE 告警 base_backup_too_long_time_no_one_success_task。OCP Scope=Backup 事件中继到租户。该对象存在活动告警则触发。",
+      "metric_name": "oceanbase_alarm_base_backup_too_long_time_no_one_success_task_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "error",
+          "value": 0,
+          "method": ">"
+        }
+      ],
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
+    },
+    {
+      "name": "备租户同步延迟超出配置",
+      "object": "OceanBase Tenant",
+      "alert_name": "OceanBase 租户 ${resource_name} 备租户同步延迟超出配置",
+      "description": "XCE 告警 standby_tenant_sync_delay_too_long，Scope=Tenant。该对象存在活动告警则触发。同步秒数另采集 standby_tenant_delay_seconds。",
+      "metric_name": "oceanbase_alarm_standby_tenant_sync_delay_too_long_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "warning",
+          "value": 0,
+          "method": ">"
+        }
+      ],
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
+    },
+    {
+      "name": "备租户同步状态异常",
+      "object": "OceanBase Tenant",
+      "alert_name": "OceanBase 租户 ${resource_name} 备租户同步状态异常",
+      "description": "XCE 告警 standby_tenant_sync_status_error，Scope=Tenant。该对象存在活动告警则触发。状态码另采集 standby_tenant_restore_status_code。",
+      "metric_name": "oceanbase_alarm_standby_tenant_sync_status_error_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "warning",
+          "value": 0,
+          "method": ">"
+        }
+      ],
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
+    },
+    {
       "name": "服务器磁盘只读",
       "object": "OceanBase Host",
       "alert_name": "OceanBase 主机 ${resource_name} 服务器磁盘只读",

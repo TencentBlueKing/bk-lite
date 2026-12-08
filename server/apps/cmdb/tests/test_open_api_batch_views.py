@@ -143,11 +143,7 @@ def _install_precheck_counters(monkeypatch, instances, *, classification_id=None
 
         def has_object_permission(*args, **kwargs):
             current = slot["state"]
-            if (
-                not current["frozen"]
-                and kwargs.get("obj_type") == PERMISSION_INSTANCES
-                and kwargs.get("operator") == OPERATE
-            ):
+            if not current["frozen"] and kwargs.get("obj_type") == PERMISSION_INSTANCES and kwargs.get("operator") == OPERATE:
                 instance = kwargs.get("instance") or {}
                 current["permissions"].append(str(instance.get("inst_uuid")))
             return original_permission(*args, **kwargs)
@@ -275,6 +271,7 @@ def test_batch_create_forces_bound_team_for_every_item(
         ],
         "api-user",
         [7],
+        audit_source="OpenAPI",
     )
 
 
@@ -383,10 +380,7 @@ def test_batch_precheck_reads_model_once_and_instances_once(monkeypatch, api_cli
                     )
                 )
 
-    assert observed == expected, (
-        "columns: action, classification, size, status, reads, single, batch, permissions, domain; "
-        f"observed={observed}"
-    )
+    assert observed == expected, "columns: action, classification, size, status, reads, single, batch, permissions, domain; " f"observed={observed}"
 
 
 @patch("apps.cmdb.open_api.views.CMDBOpenAPIContext.from_request")
@@ -462,6 +456,7 @@ def test_batch_update_calls_domain_once_after_all_members_are_authorized(
         {"status": "active"},
         "api-user",
         [7],
+        audit_source="OpenAPI",
     )
 
 
@@ -601,6 +596,7 @@ def test_batch_delete_calls_domain_once_after_all_members_are_authorized(
         context.user.roles,
         [UUID_1, UUID_2],
         "api-user",
+        audit_source="OpenAPI",
     )
 
 

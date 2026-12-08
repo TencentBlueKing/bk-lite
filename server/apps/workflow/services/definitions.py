@@ -8,6 +8,15 @@ from typing import Any
 from jsonschema import Draft202012Validator, SchemaError
 
 from apps.workflow.services.health_summary_sql import health_transform_input
+from apps.workflow.services.job_execution_inputs import (
+    JOB_EXECUTE_ATOM,
+    MAX_PARAM_LENGTH,
+    PARAM_BINDINGS_FIELD,
+    decode_job_literal,
+    encode_job_literal,
+    job_bound_params,
+    job_script_content,
+)
 
 MAX_DEFINITION_BYTES = 256 * 1024
 SUPPORTED_SYSTEM_TASKS = {"FORK_JOIN", "JOIN", "SWITCH", "HUMAN"}
@@ -20,6 +29,7 @@ SUPPORTED_ATOMS = {
 }
 CONDUCTOR_REFERENCE = re.compile(r"^\$\{[^{}]+\}$")
 ANY_CONDUCTOR_REFERENCE = re.compile(r"\$\{([^{}]+)}")
+JOB_INPUT_FIELDS_WITHOUT_INLINE_REFERENCES = frozenset(("script_content", "execution_params", PARAM_BINDINGS_FIELD))
 CONDITION_PART = (
     r"(?:\$\.left_\d+ (?:==|!=|>=|<=|>|<) \$\.right_\d+"
     r"|\$\.left_\d+\.indexOf\(\$\.right_\d+\) (?:>=|<|==) 0"
@@ -47,6 +57,21 @@ class DefinitionValidationError(ValueError):
         super().__init__(message)
         self.code = code
         self.params = params
+
+
+def _reference_scan_mapping(inputs: dict[str, Any], job_input_ids: set[int]) -> dict[str, Any]:
+    if id(inputs) not in job_input_ids:
+        return inputs
+    raw_bindings = inputs.get(PARAM_BINDINGS_FIELD)
+    references = (
+        [binding.get("expression") for binding in raw_bindings if isinstance(binding, dict) and binding.get("kind") == "reference"]
+        if isinstance(raw_bindings, list)
+        else []
+    )
+    return {
+        **{key: value for key, value in inputs.items() if key not in JOB_INPUT_FIELDS_WITHOUT_INLINE_REFERENCES},
+        PARAM_BINDINGS_FIELD: references,
+    }
 
 
 def compile_disabled_nodes(definition: Any, canvas_metadata: Any) -> dict[str, Any]:
@@ -98,6 +123,11 @@ def compile_disabled_nodes(definition: Any, canvas_metadata: Any) -> dict[str, A
 
     compiled = copy.deepcopy(definition)
     compiled["tasks"] = prune(compiled.get("tasks") or [])
+    job_input_ids = {
+        id(task.get("inputParameters"))
+        for task in _walk_tasks(compiled["tasks"])
+        if task.get("name") == JOB_EXECUTE_ATOM and task.get("type") == "SIMPLE"
+    }
 
     def referenced_disabled(value: Any, *, field_name: str = "") -> str | None:
         if isinstance(value, str):
@@ -110,8 +140,9 @@ def compile_disabled_nodes(definition: Any, canvas_metadata: Any) -> dict[str, A
         if isinstance(value, list):
             return next((found for item in value if (found := referenced_disabled(item, field_name=field_name))), None)
         if isinstance(value, dict):
+            inputs = _reference_scan_mapping(value, job_input_ids)
             return next(
-                (found for key, item in value.items() if (found := referenced_disabled(item, field_name=key))),
+                (found for key, item in inputs.items() if (found := referenced_disabled(item, field_name=key))),
                 None,
             )
         return None
@@ -277,6 +308,22 @@ def _validate_approval_branches(tasks: list[dict[str, Any]]) -> None:
                 _validate_approval_branches(nested)
 
 
+def _invalid_job_input(task: dict[str, Any], field: str, detail: str) -> DefinitionValidationError:
+    return DefinitionValidationError(
+        f"节点 {task['taskReferenceName']} 输入 {field} 不符合原子 Schema: {detail}",
+        code="node_input_invalid",
+        node_reference=task["taskReferenceName"],
+        atom_key=task["name"],
+        field_key=field,
+        detail=detail,
+    )
+
+
+def validate_job_input_field(task: dict[str, Any], field: str, value: Any, schema: dict[str, Any] | bool) -> None:
+    if not Draft202012Validator(schema).is_valid(value):
+        raise _invalid_job_input(task, field, "格式非法")
+
+
 def _validate_atom_inputs(task: dict[str, Any], atom_catalog: dict[str, dict[str, Any]]) -> None:
     from apps.workflow.services.capability_profiles import CapabilityProfileError, resolve_capability_input_schema
 
@@ -304,6 +351,9 @@ def _validate_atom_inputs(task: dict[str, Any], atom_catalog: dict[str, dict[str
     for field, value in inputs.items():
         field_schema = (schema.get("properties") or {}).get(field)
         if not isinstance(field_schema, dict):
+            continue
+        if task["name"] == JOB_EXECUTE_ATOM and field in JOB_INPUT_FIELDS_WITHOUT_INLINE_REFERENCES:
+            validate_job_input_field(task, field, value, field_schema)
             continue
         if isinstance(value, str) and CONDUCTOR_REFERENCE.fullmatch(value.strip()):
             continue
@@ -490,6 +540,7 @@ def prepare_definition_for_publish(
     published["schemaVersion"] = 2
     published["ownerEmail"] = "bklite@weops.com"
     _escape_literal_conductor_expressions(published)
+    _compile_job_execution_inputs(published)
     return published
 
 
@@ -522,9 +573,73 @@ def _escape_literal_conductor_expressions(definition: dict[str, Any]) -> None:
         if not isinstance(inputs, dict):
             continue
         for key in _LITERAL_INPUT_KEYS:
+            if task.get("name") == JOB_EXECUTE_ATOM and key == "script_content":
+                continue
             raw = inputs.get(key)
             if isinstance(raw, str) and "${" in raw:
                 inputs[key] = escape_conductor_literal_text(raw)
+
+
+def _compile_job_execution_inputs(definition: dict[str, Any]) -> None:
+    for task in _walk_tasks(definition.get("tasks") or []):
+        if task.get("name") != JOB_EXECUTE_ATOM or task.get("type") != "SIMPLE":
+            continue
+        inputs = task["inputParameters"]
+        if "${" in inputs["script_content"]:
+            try:
+                inputs["script_content"] = {"encoded": encode_job_literal(inputs["script_content"])}
+            except ValueError:
+                raise _invalid_job_input(task, "script_content", "脚本无法编码") from None
+        if PARAM_BINDINGS_FIELD in inputs:
+            inputs[PARAM_BINDINGS_FIELD] = _compile_job_param_bindings(task, inputs[PARAM_BINDINGS_FIELD])
+
+
+def _compile_job_param_bindings(task: dict[str, Any], bindings: list[dict[str, Any]]) -> list[dict[str, str]]:
+    compiled = []
+    for position, binding in enumerate(bindings, 1):
+        if binding["kind"] == "literal":
+            try:
+                encoded = encode_job_literal(binding["value"])
+            except (TypeError, ValueError, RecursionError):
+                raise _invalid_job_input(task, PARAM_BINDINGS_FIELD, f"执行参数 {position} 的字面量无法编码") from None
+            compiled.append({"kind": "literal", "encoded": encoded})
+        else:
+            expression = re.sub(r"\$\{system\.([a-z_]+)}", r"${workflow.input.__system.\1}", binding["expression"])
+            compiled.append({"kind": "reference", "value": expression})
+    try:
+        job_bound_params([binding if binding["kind"] == "literal" else {"kind": "reference", "value": ""} for binding in compiled])
+    except ValueError as error:
+        raise _invalid_job_input(task, PARAM_BINDINGS_FIELD, str(error)) from None
+    return compiled
+
+
+def restore_job_execution_inputs(definition: dict[str, Any]) -> dict[str, Any]:
+    restored = copy.deepcopy(definition)
+    for task in _walk_tasks(restored.get("tasks") or []):
+        inputs = task.get("inputParameters")
+        if task.get("name") != JOB_EXECUTE_ATOM or task.get("type") != "SIMPLE" or not isinstance(inputs, dict):
+            continue
+        try:
+            script = inputs.get("script_content")
+            if isinstance(script, dict):
+                inputs["script_content"] = job_script_content(script)
+            elif isinstance(script, str):
+                inputs["script_content"] = script.replace("$${", "${")
+            if PARAM_BINDINGS_FIELD in inputs:
+                inputs[PARAM_BINDINGS_FIELD] = [_restore_job_param_binding(binding) for binding in inputs[PARAM_BINDINGS_FIELD]]
+        except (KeyError, TypeError, ValueError):
+            raise DefinitionValidationError(f"节点 {task['taskReferenceName']} 的已发布作业脚本或执行参数无效") from None
+    return restored
+
+
+def _restore_job_param_binding(binding: dict[str, Any]) -> dict[str, Any]:
+    if binding["kind"] == "literal":
+        value = decode_job_literal(binding["encoded"], MAX_PARAM_LENGTH, "执行参数字面量无效")
+        return {"kind": "literal", "value": value}
+    if binding["kind"] == "reference":
+        expression = re.sub(r"\$\{workflow\.input\.__system\.([a-z_]+)}", r"${system.\1}", binding["value"])
+        return {"kind": "reference", "expression": expression}
+    raise ValueError("执行参数绑定无效")
 
 
 def build_blank_definition() -> dict[str, Any]:

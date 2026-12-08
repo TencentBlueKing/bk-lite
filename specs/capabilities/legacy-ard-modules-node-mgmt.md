@@ -45,6 +45,7 @@ NATS handlers（`@nats_client.register`，`nats/node.py`）：
 - `install_collector(data)` / `install_managed_component(data)`：经 NATS 触发采集器 / 受管组件安装，二者复用同一安装流程。
 - `install_controller(data, organization_ids)`：经 NATS 触发控制器远程安装，契约对齐 REST `controller/install`；不含卸载、重试、手动安装或任务查询。调用方须单独传入已授权 `organization_ids`，不得把身份或组织范围写进 `data`。
 - `get_cloud_region_proxy_address(cloud_region_id, organization_ids)`：返回云区域代理地址，支持按组织过滤；优先读 `CloudRegion.proxy_address`，为空时回退环境变量 `PROXY_ADDRESS`。
+- `get_config_updated_at_by_ids` / `get_collector_process_fact` / `get_collector_process_facts`：给日志接收状态用的窄读取。时间只返回配置 id 与 `updated_at`。进程按节点一次返回展示状态和心跳是否过期，不返回配置正文或环境变量。
 
 ## 4. 通信机制【已实现/已存在】
 - NATS：`nats/{node,permission}.py` 节点数据同步与权限。安装日志事件流走 NATS core 订阅：`installer.py` 通过 `subscribe_lines_sync` 订阅普通 subject `executor.stream.{execution_id}`，并未使用 JetStream 持久消费者（`tasks/installer.py:591-604`）。`subscribe_lines_sync` 定义在服务端顶层包 `server/nats_client/clients.py:256-285`（用 `nc.subscribe(subject, cb=...)` 即 core 订阅）；同文件另有 JetStream 原语 `ensure_stream`/`iter_jetstream_subject`（`server/nats_client/clients.py:304,332`），但 node_mgmt installer 未引用。
@@ -55,7 +56,7 @@ NATS handlers（`@nats_client.register`，`nats/node.py`）：
 - WinRM：Windows 控制器远程安装由云区域内健康的 Ansible Executor 连接目标主机，固定使用 HTTPS/5986、NTLM 和服务端证书校验；Executor 将原生 `bklite-controller-bootstrap.exe` 分发到目标主机并执行，不新增独立 WinRM 服务。远程安装成功后尽力登记到 Windows「程序和功能」，失败不阻断安装。本机卸载不回写节点管理。页面远程卸载会清理该程序记录。
 - Celery：
   - 控制器：`install/uninstall_controller`。
-  - 采集器：`install_collector`（实际执行安装）；`uninstall_collector` 当前为占位任务，函数体仅 `pass`、未实现卸载逻辑（`tasks/installer.py:1148-1150`）。
+  - 采集器：`install_collector` 执行安装；`uninstall_collector` 先暂不下发并停止，再删除下发目录内的那一个包路径。成功后清理只属于该节点的配置、当前安装状态、组件版本和暂不下发。NATS Executor 拒绝卸载。进程操作 `start` / `stop` / `restart` 只入队一次 sidecar 动作，不写暂不下发；已暂不下发时这三项失败，原因是请先启动组件。停止组件 `stop_component` 写入暂不下发并入队停止；启动组件 `start_component` 删掉暂不下发，缺配置则补默认配置，再入队启动。下发属性仍只有 start/stop/restart。补停只针对暂不下发。卸载成功后，节点名单不再包含该采集器，即使心跳还报着它，直到之后有一次成功安装。
   - 收敛 / 超时（两组）：控制器安装侧 `converge_controller_install_connectivity_for_node`（`tasks/installer.py:722`）/ `timeout_controller_install_task`（`tasks/installer.py:766`）；采集器动作侧 `converge_collector_action_task_for_node`（`tasks/action_task.py:153`）/ `timeout_collector_action_task`（`tasks/action_task.py:217`）。
   - 其他：`discover_node_versions`、`sync_node_properties_to_sidecar`（推送配置到 sidecar.yaml）、`check_all_region_services`（健康检查 nats-executor/stargazer）。
 - 管理命令【已实现/已存在】：`node_init` 初始化内置节点数据；`collector_package_init` / `controller_package_init` 上传 collector/controller 包；`installer_init` 上传 latest 安装器对象，其中 Windows GUI 安装器使用默认 `installer` variant，Windows 远程安装产物使用 `--variant bootstrap` 上传到 `installer/windows/x86_64/bklite-controller-bootstrap.exe`；`node_token_init` / `reset_node_token` 生成或重置节点 token；`backfill_node_cpu_architecture`、`backfill_package_storage_paths`、`verify_architecture_rollout` 分别用于 CPU 架构回填、包对象路径回填与架构发布校验。
@@ -78,6 +79,6 @@ NATS handlers（`@nats_client.register`，`nats/node.py`）：
 - 模型：`models/sidecar.py:44-49`（Node.node_type/install_method）、`models/sidecar.py:162-168`（SidecarApiToken）、`models/cloud_region.py:9`（CloudRegion.proxy_address）、`models/cloud_region.py:30-42`（CloudRegionService）。
 - NATS handlers：`nats/node.py` 的 `get_cloud_region_proxy_address`、`install_collector` / `install_managed_component`、`install_controller`。
 - 安装事件流（NATS core）：`tasks/installer.py:591-604`、`server/nats_client/clients.py:256-285`。
-- Celery 收敛/超时与卸载：`tasks/installer.py:722,766`、采集器卸载占位任务 `tasks/installer.py:1148-1150`、`tasks/action_task.py:153,217`。
+- Celery 收敛/超时与卸载：`tasks/installer.py` 的 `uninstall_collector`、控制器安装收敛与超时；采集器动作侧 `tasks/action_task.py` 的收敛与超时。
 - migration：`migrations/0027_cloudregion_proxy_address.py`、`migrations/0035_backfill_container_node_cpu_architecture.py`。
 - 管理命令与安装令牌：`management/commands/{node_init.py:8,collector_package_init.py:7,controller_package_init.py:7,installer_init.py:10,node_token_init.py:8,reset_node_token.py:8,backfill_node_cpu_architecture.py:11,backfill_package_storage_paths.py:12,verify_architecture_rollout.py:10}`、`views/sidecar.py:338,395,532,564,583`、`services/install_token.py:11,103`、`services/installer_session.py:51`。

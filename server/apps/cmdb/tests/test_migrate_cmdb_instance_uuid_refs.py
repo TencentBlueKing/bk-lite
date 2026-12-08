@@ -315,7 +315,7 @@ def test_rewrite_subscription_snapshot_dual_writes_uuid_keys():
 
 
 @pytest.mark.django_db
-def test_clean_subscription_snapshots_fills_uuid_and_keeps_digits():
+def test_clean_subscription_snapshots_fills_uuid_and_keeps_digits(monkeypatch):
     from apps.cmdb.models.subscription_rule import SubscriptionRule
 
     host_uuid = "63e4a531-b6bb-43cc-9eae-8eb8a09f795e"
@@ -334,6 +334,7 @@ def test_clean_subscription_snapshots_fills_uuid_and_keeps_digits():
     )
     command = Command()
     command._graph_uuid_by_id = {1: host_uuid}
+    monkeypatch.setattr("apps.cmdb.management.commands.migrate_cmdb_instance_uuid_refs.InstanceManage.query_entity_by_ids", lambda ids: [])
     command._dry_run = False
     command._stage_cursor = lambda stage: (0, False)
     command._save_stage = lambda *args, **kwargs: None
@@ -382,7 +383,7 @@ def test_clean_collect_instances_fills_list_and_subnet_uuids():
 
 
 @pytest.mark.django_db
-def test_clean_collect_instances_reports_unmapped_active_reference():
+def test_clean_collect_instances_reports_unmapped_active_reference(monkeypatch):
     from apps.cmdb.constants.constants import CollectPluginTypes
     from apps.cmdb.models.collect_model import CollectModels
 
@@ -396,6 +397,7 @@ def test_clean_collect_instances_reports_unmapped_active_reference():
     )
     command = Command()
     command._graph_uuid_by_id = {}
+    monkeypatch.setattr("apps.cmdb.management.commands.migrate_cmdb_instance_uuid_refs.InstanceManage.query_entity_by_ids", lambda ids: [])
     command._dry_run = True
     command._stage_cursor = lambda stage: (0, False)
     command._save_stage = lambda *args, **kwargs: None

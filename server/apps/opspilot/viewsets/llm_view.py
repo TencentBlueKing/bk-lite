@@ -46,6 +46,7 @@ from apps.opspilot.serializers.llm_serializer import (
     SkillTemplateSerializer,
     SkillToolsSerializer,
 )
+from apps.opspilot.serializers.request_serializers import read_chat_choice_options
 from apps.opspilot.services.agent_transfer import (
     AgentArchiveError,
     build_agent_zip,
@@ -525,6 +526,10 @@ class LLMViewSet(PinMixin, AuthViewSet):
         }
         """
         params = request.data
+        try:
+            read_chat_choice_options(params)
+        except ValueError as e:
+            return self.create_error_stream_response(str(e))
         discard_client_tool_actor(params)
         params.pop("cluster_attachment_ids", None)
         params["username"] = request.user.username
@@ -615,6 +620,10 @@ class LLMViewSet(PinMixin, AuthViewSet):
         返回AGUI协议格式的流式响应
         """
         params = request.data
+        try:
+            read_chat_choice_options(params)
+        except ValueError as e:
+            return self.create_error_stream_response(str(e))
         discard_client_tool_actor(params)
         params.pop("cluster_attachment_ids", None)
         params["username"] = request.user.username

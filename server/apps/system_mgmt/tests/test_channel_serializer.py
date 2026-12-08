@@ -21,7 +21,11 @@ def _request_with_locale(locale):
         ("zh-Hans", "通知主题标识已被使用"),
     ],
 )
-def test_event_publish_channel_rejects_duplicate_subject_key(locale, expected):
+def test_event_publish_channel_rejects_duplicate_subject_key(monkeypatch, locale, expected):
+    monkeypatch.setattr(
+        "apps.system_mgmt.serializers.channel_serializer.nats_notifications",
+        SimpleNamespace(handles_config=lambda config: True, validate_config=lambda config: config),
+    )
     Channel.objects.create(
         name="existing-event-publish",
         channel_type=ChannelChoices.NATS,
@@ -46,7 +50,11 @@ def test_event_publish_channel_rejects_duplicate_subject_key(locale, expected):
 
 
 @pytest.mark.django_db
-def test_event_publish_channel_allows_its_own_subject_key_when_editing():
+def test_event_publish_channel_allows_its_own_subject_key_when_editing(monkeypatch):
+    monkeypatch.setattr(
+        "apps.system_mgmt.serializers.channel_serializer.nats_notifications",
+        SimpleNamespace(handles_config=lambda config: True, validate_config=lambda config: config),
+    )
     channel = Channel.objects.create(
         name="existing-event-publish",
         channel_type=ChannelChoices.NATS,

@@ -3,6 +3,20 @@
 import pytest
 
 
+@pytest.fixture
+def deterministic_tokenizer(monkeypatch):
+    """附件预算用例使用稳定的字符编码，避免测试时下载远端词表。"""
+
+    class CharacterEncoding:
+        def encode(self, value):
+            return [ord(char) for char in value]
+
+        def decode(self, values):
+            return "".join(chr(value) for value in values)
+
+    monkeypatch.setattr("tiktoken.encoding_for_model", lambda model: CharacterEncoding())
+
+
 @pytest.fixture(autouse=True)
 def _inject_required_apps(settings):
     """补齐 opspilot 测试所需的依赖 app。

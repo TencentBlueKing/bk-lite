@@ -19,6 +19,7 @@ from apps.opspilot.metis.llm.common.job_target_choice import (
     OTHER_JOB_TARGET,
     inventory_targets,
     job_target_node_type,
+    selected_job_targets,
     target_choice,
     target_label,
     targets_of_node_type,
@@ -90,8 +91,8 @@ def guard_rejection(call: Any, configurable: dict[str, Any], messages=None) -> s
         owner
         and isinstance(selected_target, dict)
         and selected_target.get("owner") == owner
-        and question_type in {"single_select", "confirm"}
-        and target_choice(question, question_type, options, [selected_target])
+        and question_type in {"single_select", "multi_select", "confirm"}
+        and target_choice(question, question_type, options, selected_job_targets(selected_target))
     ):
         return "用户已选定本次作业目标。请使用已选目标继续准备作业。"
     node_type = job_target_node_type(configurable)
@@ -146,6 +147,15 @@ def _remove_job_followup_state(evidence):
             artifact = message.artifact.copy()
             artifact.pop("job_followup_state")
             evidence[index] = message.model_copy(update={"artifact": artifact})
+
+
+def _format_job_target_choice(question: str, question_type: str, target_options: dict) -> tuple[str, str]:
+    if question_type == "confirm":
+        return question, question_type
+    sources = [target["source"] for target in target_options.values()]
+    if len(set(sources)) < len(sources):
+        return question + " 可选同一来源的多个节点，也可回复序号（如 1、2）。", "multi_select"
+    return question, "single_select"
 
 
 def finalize_user_choice(
@@ -211,6 +221,7 @@ def finalize_user_choice(
         if selection:
             question, question_type, options, target_options = selection
             visible_text = ""
+            question, question_type = _format_job_target_choice(question, question_type, target_options)
     request_payload = build_choice_request(
         question=question,
         question_type=question_type,
@@ -252,7 +263,12 @@ def finalize_user_choice(
     if isinstance(skill_package_draft, dict):
         pending_payload["skill_package_draft"] = {**skill_package_draft, "choice_id": request_payload["choice_id"]}
     if selection:
-        pending_payload["job_target_choice"] = {"owner": owner, "options": target_options, "free_text": free_text}
+        pending_payload["job_target_choice"] = {
+            "owner": owner,
+            "options": target_options,
+            "free_text": free_text,
+            "multiple": request_payload["multiple"],
+        }
     elif other_job_target:
         pending_payload["job_target_choice"] = {"owner": owner, "options": {}, "free_text": True}
     elif configurable.get("_selected_job_target"):

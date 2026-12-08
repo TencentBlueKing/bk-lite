@@ -144,6 +144,10 @@ def test_alert_update_rejects_policy_reassignment_before_notification(scoped_sup
 
 
 def test_snapshot_policy_mismatch_is_hidden_before_s3_read(scoped_superuser, mocker):
+    mocker.patch(
+        "apps.core.fields.s3_json_field.S3JSONField._upload_to_s3",
+        return_value="snapshot-mismatch.json.gz",
+    )
     current_policy = _policy("snapshot-current-policy", [1])
     sibling_policy = _policy("snapshot-sibling-policy", [2])
     alert = MonitorAlert.objects.create(
@@ -190,6 +194,10 @@ def test_event_policy_mismatch_is_hidden(scoped_superuser):
 
 
 def test_raw_data_mismatch_is_hidden_before_s3_read(scoped_superuser, mocker):
+    mocker.patch(
+        "apps.core.fields.s3_json_field.S3JSONField._upload_to_s3",
+        return_value="raw-mismatch.json.gz",
+    )
     current_policy = _policy("raw-current-policy", [1])
     sibling_policy = _policy("raw-sibling-policy", [2])
     sibling_alert = MonitorAlert.objects.create(

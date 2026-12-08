@@ -6,16 +6,24 @@ import { useTranslation } from '@/utils/i18n';
 import CompactEmptyState from '@/components/compact-empty-state';
 import useMonitorApi from '@/app/monitor/api';
 import MonitorAlarm from '@/app/monitor/(pages)/view/monitorAlarm';
+import { buildEmbeddedAlarmHref } from '@/app/monitor/utils/embeddedObjectLink';
 import { resolveMonitorPublicContext } from './resolveMonitorPublicContext';
 import type { MonitorPublicContext } from './resolveMonitorPublicContext';
 import type { MetricItem } from '@/app/monitor/types';
 import { publicWidgetErrorMessage } from './publicWidgetError';
+import { useEmbeddedOpenAction } from './useEmbeddedOpenLink';
 
 export interface AlertListWidgetProps {
   monitorId: string;
+  onHeaderAction?: (action: React.ReactNode) => void;
+  hideOpenLink?: boolean;
 }
 
-const AlertListWidget = ({ monitorId }: AlertListWidgetProps) => {
+const AlertListWidget = ({
+  monitorId,
+  onHeaderAction,
+  hideOpenLink,
+}: AlertListWidgetProps) => {
   const { t } = useTranslation();
   const {
     lookupInstance,
@@ -75,26 +83,43 @@ const AlertListWidget = ({ monitorId }: AlertListWidgetProps) => {
     };
   }, [monitorId, reloadKey]);
 
+  const objectId = context ? String(context.monitorObject ?? '').trim() : '';
+  const openHref = hideOpenLink
+    ? ''
+    : buildEmbeddedAlarmHref(monitorId, objectId || undefined);
+  const openLink = useEmbeddedOpenAction({
+    href: openHref,
+    label: t('monitor.views.openInAlerts'),
+    hide: hideOpenLink,
+    onHeaderAction,
+  });
+  const frame = (body: React.ReactNode) => (
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
+      {openLink}
+      {body}
+    </div>
+  );
+
   if (loading) {
-    return (
-      <div className="flex min-h-[280px] items-center justify-center">
+    return frame(
+      <div className="flex min-h-[280px] flex-1 items-center justify-center">
         <Spin />
-      </div>
+      </div>,
     );
   }
   if (error || !context) {
-    return (
-      <div className="flex min-h-[280px] flex-col items-center justify-center gap-3">
+    return frame(
+      <div className="flex min-h-[280px] flex-1 flex-col items-center justify-center gap-3">
         <CompactEmptyState description={error || t('common.loadFailed')} />
         <Button onClick={() => setReloadKey((current) => current + 1)}>
           {t('common.retry')}
         </Button>
-      </div>
+      </div>,
     );
   }
 
-  return (
-    <div className="h-full min-h-[280px] min-w-0">
+  return frame(
+    <div className="h-full min-h-[280px] min-w-0 flex-1">
       <MonitorAlarm
         monitorObject={context.monitorObject}
         monitorName={context.monitorName}
@@ -105,7 +130,7 @@ const AlertListWidget = ({ monitorId }: AlertListWidgetProps) => {
         readOnly
         fillContainer
       />
-    </div>
+    </div>,
   );
 };
 

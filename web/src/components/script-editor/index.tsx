@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import ReactAce from 'react-ace';
 import { Button, Table, Tooltip, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -43,6 +43,13 @@ export interface ScriptEditorProps {
   readOnly?: boolean;
   variablePanel?: ScriptVariablePanelOptions;
   onVariablePanelExpandedChange?: (expanded: boolean) => void;
+  textDrop?: {
+    mimeType: string;
+    resolve: (data: string) => {
+      text: string;
+      onInsert: (value: Record<ScriptLang, string>) => void;
+    } | undefined;
+  };
 }
 
 interface LangConfig {
@@ -54,19 +61,6 @@ interface VariableRow {
   key: string;
   token: string;
   description: string;
-}
-
-interface AceSelection {
-  getRange: () => { start: TextPoint; end: TextPoint };
-}
-
-interface AceEditorHandle {
-  editor: {
-    selection: AceSelection;
-    moveCursorTo: (row: number, column: number) => void;
-    clearSelection: () => void;
-    focus: () => void;
-  };
 }
 
 const LANG_CONFIG: Record<ScriptLang, LangConfig> = {
@@ -101,6 +95,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
   readOnly = false,
   variablePanel,
   onVariablePanelExpandedChange,
+  textDrop,
 }) => {
   const { t } = useTranslation();
   const [internalLang, setInternalLang] = useState<ScriptLang>('shell');
@@ -113,7 +108,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
   ));
   const [isFullscreen, setIsFullscreen] = useState(false);
   const fullscreenRef = useRef<HTMLDivElement>(null);
-  const aceRef = useRef<AceEditorHandle>(null);
+  const aceRef = useRef<ReactAce>(null);
   const selectionRef = useRef<TextRange | null>(null);
   const hasCursorRef = useRef(false);
   const pendingCursorRef = useRef<TextPoint | null>(null);
@@ -228,14 +223,39 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
     onChange?.(updated);
   };
 
-  const handleInsert = (token: string) => {
-    if (readOnly || !token) return;
-    const range = hasCursorRef.current ? selectionRef.current : null;
+  const insertToken = (token: string, range: TextRange | null) => {
     const inserted = insertTextAtRange(scripts[activeLang] || '', range, token);
     pendingCursorRef.current = inserted.cursor;
     selectionRef.current = { start: inserted.cursor, end: inserted.cursor };
     hasCursorRef.current = true;
-    handleEditorChange(inserted.value);
+    const updated = { ...scripts, [activeLang]: inserted.value };
+    setScripts(updated);
+    return updated;
+  };
+
+  const handleInsert = (token: string) => {
+    if (readOnly || !token) return;
+    const updated = insertToken(token, hasCursorRef.current ? selectionRef.current : null);
+    onChange?.(updated);
+  };
+
+  const captureTextDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!textDrop || !Array.from(event.dataTransfer.types).includes(textDrop.mimeType)) return false;
+    if (!(event.target instanceof Node) || !aceRef.current?.refEditor?.contains(event.target)) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = readOnly ? 'none' : 'copy';
+    return !readOnly;
+  };
+
+  const handleTextDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!textDrop || !captureTextDrop(event)) return;
+    const editor = aceRef.current?.editor;
+    if (!editor) return;
+    const drop = textDrop.resolve(event.dataTransfer.getData(textDrop.mimeType));
+    if (!drop?.text) return;
+    const point = editor.renderer.screenToTextCoordinates(event.clientX, event.clientY);
+    drop.onInsert(insertToken(drop.text, { start: point, end: point }));
   };
 
   const rows = useMemo<VariableRow[]>(() => (
@@ -291,6 +311,9 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
     <div
       ref={followFullscreen ? undefined : fullscreenRef}
       className={`min-w-0 flex-1 overflow-hidden rounded-md border border-(--color-border-1) ${isFullscreen && !followFullscreen ? 'flex h-full flex-col' : ''}`}
+      onDragEnterCapture={textDrop ? captureTextDrop : undefined}
+      onDragOverCapture={textDrop ? captureTextDrop : undefined}
+      onDropCapture={textDrop ? handleTextDrop : undefined}
     >
       <div
         className="flex h-10 items-center justify-between border-b border-[#1e1e1e] px-2"
@@ -361,7 +384,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
         </div>
       </div>
       <ReactAce
-        ref={aceRef as React.Ref<ReactAce>}
+        ref={aceRef}
         mode={LANG_CONFIG[activeLang].mode}
         theme="monokai"
         value={scripts[activeLang]}

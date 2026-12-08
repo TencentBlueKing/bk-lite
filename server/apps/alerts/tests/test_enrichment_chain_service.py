@@ -196,7 +196,7 @@ def test_persisted_ingestion_to_alert_full_chain(mock_cmdb_cls):
             "last_event_time": now,
         },
         strategy,
-        [event.event_id],
+        [[event.pk]],
         "enrichment.cmdb.owner",
     )
 

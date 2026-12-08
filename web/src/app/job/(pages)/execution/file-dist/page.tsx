@@ -412,7 +412,6 @@ const FileDistPage = () => {
               <Form.Item label={t('job.sourceTarget')} required>
                 <div className="flex items-center gap-2">
                   <AddTargetHostButton sourceHosts count={sourceHosts.length} onClick={() => setSourceModalOpen(true)} />
-                  {!!sourceHosts.length && <Button type="link" onClick={() => setSourceHosts([])}>{t('job.clearSources')}</Button>}
                 </div>
               </Form.Item>
               <Form.Item label={t('job.sourceFilePath')} required validateStatus={badPath ? 'error' : undefined}

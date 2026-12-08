@@ -22,7 +22,12 @@ describe('buildNodeSearchFieldConfigs', () => {
       'cpu_architecture'
     ]);
     expect(names).toEqual(
-      expect.arrayContaining(['active', 'collector_status', 'collector_name'])
+      expect.arrayContaining([
+        'active',
+        'collector_status',
+        'collector_name',
+        'dispatch_stopped'
+      ])
     );
     const active = fields.find((item) => item.name === 'active');
     expect(active?.lookup_expr).toBe('in');
@@ -36,6 +41,11 @@ describe('buildNodeSearchFieldConfigs', () => {
       'not_started',
       '10',
       '12'
+    ]);
+    const dispatchStopped = fields.find((item) => item.name === 'dispatch_stopped');
+    expect(dispatchStopped?.options?.map((item) => item.id)).toEqual([
+      'true',
+      'false'
     ]);
   });
 });

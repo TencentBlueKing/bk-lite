@@ -38,6 +38,13 @@ def test_alarm_resource_uses_excel_scope_identity():
     assert alarm_resource(tenant_alarm, "OceanBase Tenant", "ocp-1") == ("c1:biz", "oceanbase_tenant")
     ssl_alarm = {"alarmType": "ssl_certificate_is_expired", "labels": {}}
     assert alarm_resource(ssl_alarm, "OceanBase OCP", "ocp-1") == ("ocp-1", "oceanbase_ocp")
+    backup_alarm = {
+        "alarmType": "inc_backup_delay",
+        "alarmTarget": {"scope": "Backup", "includeTargets": [{}]},
+        "labels": {"ob_cluster_name": "cr200_db", "tenant_name": "dcms", "ob_tenant": "dcms"},
+        "targetLabels": {"tenant_name": "dcms", "ob_cluster": "cr200_db"},
+    }
+    assert alarm_resource(backup_alarm, "OceanBase Tenant", "ocp-1") == ("cr200_db:dcms", "oceanbase_tenant")
 
 
 def test_gauge_name_strips_ingest_suffix():
@@ -64,7 +71,7 @@ def test_ocp_client_collects_official_keys_from_mock():
     assert "sql_all_count" in catalog["CLUSTER"]
     ocp = metrics[("ocp-mock-1", "oceanbase_ocp")]
     assert ocp["oceanbase_cluster_count"] == [(None, 1.0)]
-    assert ocp["oceanbase_active_alarm_count"] == [(None, 6.0)]
+    assert ocp["oceanbase_active_alarm_count"] == [(None, 7.0)]
     assert alarm_metric_key("ob_cluster_exists_inactive_server") not in ocp
     assert alarm_metric_key("os_kernel_ntp_delay") not in ocp
     cluster = metrics[("ob-cluster-1", "oceanbase_cluster")]
@@ -75,6 +82,15 @@ def test_ocp_client_collects_official_keys_from_mock():
     assert host[alarm_metric_key("obagent_dead")] == [(None, 0.0)]
     tenant = metrics[("ob-cluster-1:biz", "oceanbase_tenant")]
     assert tenant[alarm_metric_key("ob_tenant_log_stream_degraded")] == [(None, 1.0)]
+    assert tenant[alarm_metric_key("inc_backup_delay")] == [(None, 1.0)]
+    assert tenant[alarm_metric_key("base_backup_fail")] == [(None, 0.0)]
+    assert tenant[alarm_metric_key("standby_tenant_sync_delay_too_long")] == [(None, 0.0)]
+    sys_tenant = metrics[("ob-cluster-1:sys", "oceanbase_tenant")]
+    assert sys_tenant[alarm_metric_key("inc_backup_delay")] == [(None, 0.0)]
+    delay = tenant["standby_tenant_delay_seconds"]
+    assert isinstance(delay, dict)
+    assert next(iter(delay.values()))[0][1] == VALUES["standby_tenant_delay_seconds"]
+    assert next(iter(tenant["standby_tenant_restore_status_code"].values()))[0][1] == 0.0
     proxy = metrics[("obproxy-1:10.0.0.12", "oceanbase_proxy")]
     assert proxy[alarm_metric_key("obproxy_cannot_connected")] == [(None, 1.0)]
     assert "ocp_disk_percent" not in ocp
@@ -107,6 +123,9 @@ async def test_oceanbase_collector_emits_prometheus_from_mock():
     assert "ocp_jvm_heap_memory_used_percent{" in text
     assert "oceanbase_cluster_count{" in text
     assert "oceanbase_alarm_ob_cluster_exists_inactive_server{" in text
+    assert "oceanbase_alarm_inc_backup_delay{" in text
+    assert "standby_tenant_delay_seconds{" in text
+    assert "standby_tenant_restore_status_code{" in text
     assert 'oceanbase_alarm_ob_host_invalid_disk_exists{resource_id="10.0.0.11", resource_type="oceanbase_host"}' in text
     assert 'oceanbase_alarm_ob_cluster_exists_inactive_server{resource_id="ob-cluster-1", resource_type="oceanbase_cluster"}' in text
     assert "ocp_disk_percent{" not in text
@@ -124,7 +143,7 @@ def test_priority_catalog_drops_low_value_and_keeps_recommended_keys():
     assert filtered["CLUSTER"] == {"sql_all_count"}
     assert "BINLOG" not in filtered
     assert filtered["OCP"] == {"ocp_jvm_heap_memory_used_percent"}
-    assert len(RECOMMENDED_ALARM_TYPES) == 33
+    assert len(RECOMMENDED_ALARM_TYPES) == 38
 
 
 def test_collect_ocp_metrics_helper_matches_convert_shape():
@@ -165,7 +184,7 @@ def test_plugin_pack_matches_recommended_and_priority_set():
     all_declared = set().union(*declared.values())
     assert policy_metrics <= all_declared
     assert relay_gauges <= all_declared
-    assert sum(len(names) for names in declared.values()) == 98
+    assert sum(len(names) for names in declared.values()) == 105
     ntp = policy_by_name["服务器NTP不同步"]
     assert ntp["object"] == "OceanBase Host"
     assert ntp["metric_name"] == "ntp_offset_milliseconds_gauge"
@@ -179,6 +198,14 @@ def test_plugin_pack_matches_recommended_and_priority_set():
     assert tenant_ls["alert_name"] == "OceanBase 租户 ${resource_name} 租户日志流已降级"
     tenant_replica = policy_by_name["租户日志流缺副本"]
     assert tenant_replica["group_by"] == ["instance_id", "resource_id"]
+    backup_delay = policy_by_name["日志备份延迟"]
+    assert backup_delay["object"] == "OceanBase Tenant"
+    assert backup_delay["metric_name"] == "oceanbase_alarm_inc_backup_delay_gauge"
+    assert backup_delay["group_by"] == ["instance_id", "resource_id"]
+    assert backup_delay["alert_name"] == "OceanBase 租户 ${resource_name} 日志备份延迟"
+    standby_delay = policy_by_name["备租户同步延迟超出配置"]
+    assert standby_delay["object"] == "OceanBase Tenant"
+    assert standby_delay["metric_name"] == "oceanbase_alarm_standby_tenant_sync_delay_too_long_gauge"
     for item in policy["templates"]:
         if item["object"] == "OceanBase OCP":
             assert item.get("group_by") in (None, ["instance_id"])

@@ -1,7 +1,11 @@
 """调和落库走 MetricsCannula → Management，图用假客户端。"""
 
+import pytest
+
 from apps.cmdb.collection.common import Management
 from apps.cmdb.collection.metrics_cannula import MetricsCannula
+
+pytestmark = pytest.mark.django_db
 
 
 class FakeGraph:
@@ -15,7 +19,7 @@ class FakeGraph:
     def __exit__(self, *args):
         return False
 
-    def query_entity(self, label, conds):
+    def query_entity(self, label, conds, **kwargs):
         names = None
         task_id = None
         for cond in conds:
@@ -139,7 +143,7 @@ def test_network_reconcile_keeps_switch_field_when_custom_is_lower(monkeypatch):
             "model_id": "network",
             "member_order": ["14", "15"],
             "field_orders": {"sys_desc": ["14", "15"]},
-            "stale_days": 7,
+            "stale_days": 0,
         },
     )
 
@@ -181,7 +185,7 @@ def test_second_task_fills_fields_without_conflict_and_outsider_still_conflicts(
         ]
     )
     _patch(monkeypatch, graph)
-    context = {"model_id": "mysql", "member_order": ["11", "12"], "field_orders": {"port": ["11", "12"], "version": ["12"]}, "stale_days": 7}
+    context = {"model_id": "mysql", "member_order": ["11", "12"], "field_orders": {"port": ["11", "12"], "version": ["12"]}, "stale_days": 0}
     monkeypatch.setattr(
         "apps.cmdb.services.collect_reconcile.load_write_context", lambda task_id: context if str(task_id) in {"11", "12", "13"} else None
     )

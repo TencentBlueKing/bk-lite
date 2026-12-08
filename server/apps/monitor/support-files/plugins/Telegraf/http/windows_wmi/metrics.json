@@ -470,7 +470,7 @@
     {
       "metric_group": "Disk IO",
       "name": "diskio_io_util",
-      "query": "diskio_io_util_gauge_value{instance_type=\"os\", config_type=\"windows_wmi\", __$labels__}",
+      "query": "clamp_max(clamp_min(diskio_io_util_gauge_value{instance_type=\"os\", config_type=\"windows_wmi\", __$labels__}, 0), 100)",
       "display_name": "Disk IO Utilization",
       "data_type": "Number",
       "unit": "percent",

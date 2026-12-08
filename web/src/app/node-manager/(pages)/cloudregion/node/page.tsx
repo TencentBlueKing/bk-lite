@@ -670,6 +670,10 @@ const Node = () => {
               );
             }
           );
+          const dispatchStoppedCount = allCollectors.filter(
+            (collector: { dispatch_stopped?: boolean }) =>
+              collector.dispatch_stopped === true
+          ).length;
           const upgradeableCollectors = listNodeUpgradeableCollectors(record);
           const upgradeableIds = new Set(
             upgradeableCollectors.map((item) => item.componentId)
@@ -713,10 +717,22 @@ const Node = () => {
               );
             })
             .filter(Boolean);
+          const dispatchStoppedTag =
+            dispatchStoppedCount > 0 ? (
+              <Tag
+                key="dispatch-stopped"
+                className="cursor-pointer py-1 px-2"
+                onClick={() => handleCollectorTagClick(record, allCollectors)}
+              >
+                {t('node-manager.cloudregion.node.dispatchStopped')}:{' '}
+                {dispatchStoppedCount}
+              </Tag>
+            ) : null;
           if (
             statusTags.length === 0 &&
             upgradeableTags.length === 0 &&
-            focusTags.length === 0
+            focusTags.length === 0 &&
+            dispatchStoppedTag === null
           ) {
             return <span>--</span>;
           }
@@ -725,6 +741,7 @@ const Node = () => {
               {upgradeableTags}
               {focusTags}
               {statusTags}
+              {dispatchStoppedTag}
             </div>
           );
         }
@@ -757,9 +774,12 @@ const Node = () => {
     // 安装组件、启动组件、重启组件、停止组件、卸载控制器 - 进入步骤页面
     const collectorOperationTypes = [
       'installCollector',
-      'startCollector',
-      'restartCollector',
-      'stopCollector',
+      'startProcess',
+      'pauseProcess',
+      'restartProcess',
+      'startComponent',
+      'stopComponent',
+      'uninstallCollector',
       'uninstallController'
     ];
     if (collectorOperationTypes.includes(config.type)) {
@@ -965,6 +985,7 @@ const Node = () => {
                 />
                 <CollectorDetailDrawer
                   ref={collectorDetailRef}
+                  nodes={nodeList}
                   nodeStateEnum={nodeStateEnum}
                   onSuccess={() => getNodes(searchFilters)}
                 />
