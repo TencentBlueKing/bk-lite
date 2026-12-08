@@ -25,6 +25,7 @@ def _make_target(team, **kwargs):
         "os_type": OSType.LINUX,
         "credential_source": CredentialSource.MANUAL,
         "ssh_user": "root",
+        "ssh_password": "local-test-password",
         "team": team,
     }
     defaults.update(kwargs)
