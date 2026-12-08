@@ -4,7 +4,7 @@ import pytest
 import requests
 
 from apps.core.utils import safe_requests
-from apps.core.utils.ssrf_validator import SSRFError
+from apps.core.utils.ssrf_validator import SSRFError, ValidatedTarget
 from apps.operation_analysis.models.datasource_models import DataSourceAPIModel
 from apps.operation_analysis.services.datasource_preview import prometheus_client
 from apps.operation_analysis.services.datasource_preview.base import ConnectorError, PreviewResult
@@ -17,6 +17,14 @@ from apps.operation_analysis.services.datasource_preview.prometheus_client impor
 from apps.operation_analysis.services.datasource_preview.prometheus_transform import apply_legend, clamp_max_series, format_series_legend
 from apps.operation_analysis.services.datasource_preview.registry import get_preview_executor
 from apps.operation_analysis.services.datasource_preview.rest_api import MAX_RESPONSE_BYTES
+
+
+class _TimeoutGateway:
+    def __init__(self, message):
+        self.message = message
+
+    def send(self, *args, **kwargs):
+        raise requests.Timeout(self.message)
 
 
 def test_prometheus_source_type_constant():
@@ -286,13 +294,13 @@ def test_request_json_maps_prometheus_error_status():
 def test_request_json_maps_safe_request_wrapped_timeout_to_502(monkeypatch):
     monkeypatch.setattr(
         safe_requests.SSRFValidator,
-        "validate",
-        lambda url, allowlist=None: url,
+        "validate_target",
+        lambda url, allowlist=None: ValidatedTarget(url, "prom.example.com", "https", ("192.0.2.1",)),
     )
     monkeypatch.setattr(
-        safe_requests.requests,
-        "request",
-        lambda *args, **kwargs: (_ for _ in ()).throw(requests.Timeout("read timed out")),
+        safe_requests,
+        "get_egress_gateway",
+        lambda: _TimeoutGateway("read timed out"),
     )
 
     client = PrometheusHttpClient()
@@ -305,13 +313,13 @@ def test_request_json_maps_safe_request_wrapped_timeout_to_502(monkeypatch):
 def test_health_check_maps_safe_request_wrapped_timeout_to_502(monkeypatch):
     monkeypatch.setattr(
         safe_requests.SSRFValidator,
-        "validate",
-        lambda url, allowlist=None: url,
+        "validate_target",
+        lambda url, allowlist=None: ValidatedTarget(url, "prom.example.com", "https", ("192.0.2.1",)),
     )
     monkeypatch.setattr(
-        safe_requests.requests,
-        "request",
-        lambda *args, **kwargs: (_ for _ in ()).throw(requests.Timeout("connect timed out")),
+        safe_requests,
+        "get_egress_gateway",
+        lambda: _TimeoutGateway("connect timed out"),
     )
 
     client = PrometheusHttpClient()

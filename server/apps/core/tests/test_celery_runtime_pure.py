@@ -20,7 +20,7 @@ def runtime_env(**overrides):
 def test_four_consumers_have_independent_bounded_capacity():
     config = RuntimeConfig.from_env(runtime_env())
     commands = [config.worker_args(pool.name) for pool in config.pools]
-    assert [c[c.index("-Q") + 1] for c in commands] == ["critical", "notification", "state", "background,celery"]
+    assert [c[c.index("-Q") + 1] for c in commands] == ["critical", "notification", "state", "background,celery,job"]
     assert all("--autoscale=2,1" in c for c in commands[:3])
     assert "--autoscale=4,1" in commands[3]
     assert config.maximum_concurrency == 15

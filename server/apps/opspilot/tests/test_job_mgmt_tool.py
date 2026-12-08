@@ -40,6 +40,8 @@ class _Request:
 @pytest.fixture(autouse=True)
 def _quiet_job_side_effects(monkeypatch, settings):
     settings.CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "job-tool-tests"}}
+    # 工具包装器会清理连接；本文件的用例共享 pytest-django 事务连接，不能在工具调用之间关闭它。
+    monkeypatch.setattr("apps.opspilot.utils.db_cleanup.close_old_connections", lambda: None)
     monkeypatch.setenv("JOB_TOOL_POLL_SECONDS", "0")
     monkeypatch.setenv("JOB_TOOL_POLL_INTERVAL", "0")
     monkeypatch.setattr(
@@ -87,7 +89,7 @@ def _config(message="", session="sess-job"):
 
 
 def _target():
-    return Target.objects.create(name="web-1", ip="10.0.0.8", os_type=OSType.LINUX, team=[1])
+    return Target.objects.create(name="web-1", ip="10.0.0.8", os_type=OSType.LINUX, team=[1], ssh_user="test-user", ssh_password="test-password")
 
 
 def _script(name="库脚本"):

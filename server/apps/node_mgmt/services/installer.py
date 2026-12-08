@@ -554,6 +554,26 @@ class InstallerService:
         return task_obj.id
 
     @staticmethod
+    def uninstall_collector(collector_id, node_ids):
+        """创建采集器卸载任务。节点必须已经存在。"""
+        requested = [str(node_id) for node_id in node_ids if node_id]
+        nodes = list(Node.objects.filter(id__in=requested))
+        found = {node.id for node in nodes}
+        if not requested or any(node_id not in found for node_id in requested):
+            raise BaseAppException("node does not exist")
+        task_obj = CollectorTask.objects.create(
+            type="uninstall",
+            status="waiting",
+            package_version_id=0,
+            collector_id=collector_id,
+        )
+        CollectorTaskNode.objects.bulk_create(
+            [CollectorTaskNode(task_id=task_obj.id, node_id=node_id, status="waiting") for node_id in requested],
+            batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE,
+        )
+        return task_obj.id
+
+    @staticmethod
     def install_collector_nodes(task_id):
         """获取采集器安装节点信息"""
         task_nodes = CollectorTaskNode.objects.filter(task_id=task_id).select_related("node")

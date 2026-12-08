@@ -393,7 +393,6 @@
     "noTransferPairs": "源目标与接收目标完全重合，没有可传输的主机组合",
     "overlapInfo": "已自动排除 {count} 台源与目标相同的主机，不执行同机拷贝",
     "badSourcePath": "路径不支持 .. 或递归通配符 **",
-    "clearSources": "清空",
     "selectedSources": "已选 {count} 台",
     "sourceHost": "源主机",
     "groupBySource": "按源主机建子目录",

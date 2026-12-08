@@ -68,6 +68,9 @@ COLLECT_PLUGIN:
   aliyun_account:
     name: 阿里云
     desc: 采集阿里云账户下ECS、VPC、RDS等资产清单
+  volcengine_account:
+    name: 火山引擎
+    desc: 采集火山引擎账户下云服务器、公网IP、负载均衡、数据库和对象存储
   qcloud:
     name: 腾讯云
     desc: 采集腾讯云账户下CVM、VPC、云数据库等资产清单

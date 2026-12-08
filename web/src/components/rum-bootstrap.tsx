@@ -18,6 +18,7 @@ declare global {
       endpoint: string;
       apiKey: string;
       replay?: false | { samplingRate?: number };
+      tracing?: { propagateTraceHeaderCorsUrls?: string[] };
     }) => RumFaro;
     __bkliteRum?: RumFaro;
   }
@@ -44,6 +45,7 @@ const ensureRum = () => {
         endpoint: config.endpoint,
         apiKey: config.apiKey,
         replay: config.replay ? { samplingRate: config.replaySamplingRate } : false,
+        ...(config.tracing ? { tracing: {} } : {}),
       });
       resolve(window.__bkliteRum);
     };
@@ -60,7 +62,11 @@ const ensureRum = () => {
       start();
       return;
     }
-    const assets = config.replay ? ['/rum/bklite-rum-replay.js', '/rum/bklite-rum-sdk.js'] : ['/rum/bklite-rum-sdk.js'];
+    const assets = [
+      ...(config.replay ? ['/rum/bklite-rum-replay.js'] : []),
+      '/rum/bklite-rum-sdk.js',
+      ...(config.tracing ? ['/rum/bklite-rum-tracing.js'] : []),
+    ];
     void assets
       .reduce((chain, src) => chain.then(() => load(src)), Promise.resolve())
       .then(start)

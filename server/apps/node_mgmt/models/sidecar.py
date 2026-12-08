@@ -199,6 +199,18 @@ class Action(TimeInfo, MaintainerInfo):
         verbose_name_plural = "操作信息"
 
 
+class CollectorDispatchHold(TimeInfo):
+    """节点上的某个采集器暂不下发。没有这行表示照常下发。"""
+
+    node = models.ForeignKey(Node, on_delete=models.CASCADE, verbose_name="节点")
+    collector = models.ForeignKey(Collector, on_delete=models.CASCADE, verbose_name="采集器")
+
+    class Meta:
+        verbose_name = "采集器暂不下发"
+        verbose_name_plural = "采集器暂不下发"
+        unique_together = ("node", "collector")
+
+
 class SidecarApiToken(TimeInfo, MaintainerInfo):
     node_id = models.CharField(max_length=100, default="", verbose_name="节点ID")
     token = models.CharField(max_length=250, verbose_name="Token")

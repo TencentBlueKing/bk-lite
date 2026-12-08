@@ -9,8 +9,15 @@ from apps.monitor.models.monitor_metrics import Metric, MetricGroup
 from apps.monitor.models.monitor_object import MonitorInstance, MonitorInstanceOrganization, MonitorObject
 from apps.monitor.models.monitor_policy import MonitorPolicy, PolicyOrganization
 from apps.monitor.models.plugin import MonitorPlugin
+from apps.system_mgmt.models import Group
 
 pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def active_second_group(db):
+    Group.objects.get_or_create(id=2, defaults={"name": "Team 2", "parent_id": 0})
+
 
 BASE = "/api/v1/monitor"
 

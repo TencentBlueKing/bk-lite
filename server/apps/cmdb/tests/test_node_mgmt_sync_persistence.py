@@ -47,6 +47,7 @@ def desired_host():
 def _mute_persist_side_effects(mocker):
     mocker.patch.object(NodeMgmtSyncService, "_ensure_host_node_id_attr")
     mocker.patch.object(NodeMgmtSyncService, "_backfill_node_cmdb_id")
+    mocker.patch.object(NodeMgmtSyncService, "_backfill_node_cmdb_ids")
 
 
 def test_existing_host_diff_calls_instance_update(mocker, existing_host, desired_host):

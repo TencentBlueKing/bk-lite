@@ -57,15 +57,9 @@ def _create_local_user(username, email=None, admin_locale="en"):
 
 
 def _set_mode(mode, email_channel_id=""):
-    SystemSettings.objects.update_or_create(
-        key="user_create_initial_password_mode", defaults={"value": mode}
-    )
-    SystemSettings.objects.update_or_create(
-        key="user_create_initial_password_enabled", defaults={"value": "0"}
-    )
-    SystemSettings.objects.update_or_create(
-        key="user_create_initial_password_hash", defaults={"value": ""}
-    )
+    SystemSettings.objects.update_or_create(key="user_create_initial_password_mode", defaults={"value": mode})
+    SystemSettings.objects.update_or_create(key="user_create_initial_password_enabled", defaults={"value": "0"})
+    SystemSettings.objects.update_or_create(key="user_create_initial_password_hash", defaults={"value": ""})
     SystemSettings.objects.update_or_create(
         key="user_create_initial_password_random_email_channel_id",
         defaults={"value": str(email_channel_id or "")},
@@ -150,7 +144,7 @@ def test_create_user_email_failure_without_message_follows_admin_locale(admin_lo
 def test_create_user_mode_random_without_channel_returns_400():
     """mode=random:未配置邮件通道时,create_user 必须返回 400,不能创建用户。"""
     _set_mode("random", email_channel_id="")
-    response = _create_local_user("random-mode-no-channel")
+    response = _create_local_user("random-mode-no-channel", admin_locale="zh-Hans")
     assert response.status_code == 400
     payload = json.loads(response.content)
     assert payload["result"] is False
@@ -168,7 +162,7 @@ def test_create_user_mode_random_without_email_returns_400():
     with patch("apps.system_mgmt.viewset.user_viewset.secrets.token_urlsafe", return_value=raw), patch(
         "apps.system_mgmt.services.password_init_email.send_local_user_initial_password_email"
     ) as email_mock:
-        response = _create_local_user("random-no-email", email="")
+        response = _create_local_user("random-no-email", email="", admin_locale="zh-Hans")
 
     assert response.status_code == 400
     payload = json.loads(response.content)
@@ -184,9 +178,7 @@ def test_create_user_mode_random_retries_until_password_matches_current_policy()
     _set_mode("random", email_channel_id=channel.id)
     SystemSettings.objects.update_or_create(key="pwd_set_min_length", defaults={"value": "18"})
     SystemSettings.objects.update_or_create(key="pwd_set_max_length", defaults={"value": "20"})
-    SystemSettings.objects.update_or_create(
-        key="pwd_set_required_char_types", defaults={"value": "uppercase,lowercase,digit,special"}
-    )
+    SystemSettings.objects.update_or_create(key="pwd_set_required_char_types", defaults={"value": "uppercase,lowercase,digit,special"})
     valid_password = "StrongInitialPwd1!XY"
 
     with patch(
@@ -220,12 +212,8 @@ def test_create_user_mode_none_keeps_unusable_password():
 def test_create_user_mode_fixed_default_still_uses_initial_hash():
     """mode=fixed(默认) + enabled=1:create_user 必须继续使用 user_create_initial_password_hash,与历史行为一致。"""
     channel = _make_email_channel()
-    SystemSettings.objects.update_or_create(
-        key="user_create_initial_password_mode", defaults={"value": "fixed"}
-    )
-    SystemSettings.objects.update_or_create(
-        key="user_create_initial_password_enabled", defaults={"value": "1"}
-    )
+    SystemSettings.objects.update_or_create(key="user_create_initial_password_mode", defaults={"value": "fixed"})
+    SystemSettings.objects.update_or_create(key="user_create_initial_password_enabled", defaults={"value": "1"})
     SystemSettings.objects.update_or_create(
         key="user_create_initial_password_hash",
         defaults={"value": make_password("InitialPwd1!")},
@@ -255,12 +243,8 @@ def test_create_user_mode_fixed_ignores_legacy_enabled_flag():
     """fixed 模式本身启用统一初始密码，不再依赖旧 enabled 字段。"""
     channel = _make_email_channel()
     _set_mode("fixed", email_channel_id=channel.id)
-    SystemSettings.objects.update_or_create(
-        key="user_create_initial_password_hash", defaults={"value": make_password("InitialPwd1!")}
-    )
-    SystemSettings.objects.update_or_create(
-        key="user_create_initial_password_encrypted", defaults={"value": encrypt_for_vault("InitialPwd1!")}
-    )
+    SystemSettings.objects.update_or_create(key="user_create_initial_password_hash", defaults={"value": make_password("InitialPwd1!")})
+    SystemSettings.objects.update_or_create(key="user_create_initial_password_encrypted", defaults={"value": encrypt_for_vault("InitialPwd1!")})
 
     with patch(
         "apps.system_mgmt.services.password_init_email.send_local_user_initial_password_email",
@@ -276,12 +260,8 @@ def test_create_user_mode_fixed_ignores_legacy_enabled_flag():
 def test_create_user_mode_fixed_sends_email_when_channel_is_configured():
     """mode=fixed + email_channel_id:create_user 使用统一初始密码并发送邮件。"""
     channel = _make_email_channel()
-    SystemSettings.objects.update_or_create(
-        key="user_create_initial_password_mode", defaults={"value": "fixed"}
-    )
-    SystemSettings.objects.update_or_create(
-        key="user_create_initial_password_enabled", defaults={"value": "1"}
-    )
+    SystemSettings.objects.update_or_create(key="user_create_initial_password_mode", defaults={"value": "fixed"})
+    SystemSettings.objects.update_or_create(key="user_create_initial_password_enabled", defaults={"value": "1"})
     SystemSettings.objects.update_or_create(
         key="user_create_initial_password_hash",
         defaults={"value": make_password("InitialPwd1!")},
@@ -316,12 +296,8 @@ def test_create_user_mode_fixed_sends_email_when_channel_is_configured():
 @pytest.mark.django_db
 def test_create_user_mode_fixed_without_channel_returns_400():
     """启用统一初始密码但未配置邮件通道时不能创建用户。"""
-    SystemSettings.objects.update_or_create(
-        key="user_create_initial_password_mode", defaults={"value": "fixed"}
-    )
-    SystemSettings.objects.update_or_create(
-        key="user_create_initial_password_enabled", defaults={"value": "1"}
-    )
+    SystemSettings.objects.update_or_create(key="user_create_initial_password_mode", defaults={"value": "fixed"})
+    SystemSettings.objects.update_or_create(key="user_create_initial_password_enabled", defaults={"value": "1"})
     SystemSettings.objects.update_or_create(
         key="user_create_initial_password_hash",
         defaults={"value": make_password("InitialPwd1!")},
@@ -331,7 +307,7 @@ def test_create_user_mode_fixed_without_channel_returns_400():
         defaults={"value": encrypt_for_vault("InitialPwd1!")},
     )
 
-    response = _create_local_user("fixed-mode-no-channel-user")
+    response = _create_local_user("fixed-mode-no-channel-user", admin_locale="zh-Hans")
 
     assert response.status_code == 400
     payload = json.loads(response.content)
@@ -347,9 +323,7 @@ def test_create_user_blocks_when_configured_email_channel_was_deleted(mode):
     channel = _make_email_channel()
     _set_mode(mode, email_channel_id=channel.id)
     if mode == "fixed":
-        SystemSettings.objects.update_or_create(
-            key="user_create_initial_password_enabled", defaults={"value": "1"}
-        )
+        SystemSettings.objects.update_or_create(key="user_create_initial_password_enabled", defaults={"value": "1"})
         SystemSettings.objects.update_or_create(
             key="user_create_initial_password_hash",
             defaults={"value": make_password("InitialPwd1!")},
@@ -361,7 +335,7 @@ def test_create_user_blocks_when_configured_email_channel_was_deleted(mode):
     channel.delete()
 
     username = f"{mode}-deleted-channel-user"
-    response = _create_local_user(username)
+    response = _create_local_user(username, admin_locale="zh-Hans")
 
     assert response.status_code == 400
     payload = json.loads(response.content)
