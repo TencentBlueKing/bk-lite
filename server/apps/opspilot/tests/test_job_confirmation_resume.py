@@ -363,7 +363,9 @@ async def test_registered_library_tool_consumes_selected_card_without_model_reco
         if reply_mode == "switched":
             identity = {**identity, "team_id": 2}
         params = {**_execute_style(context.get("caller_identity"), None), **incoming}
-        chat, _, _ = ChatService.format_chat_server_kwargs(params, _llm_model())
+        llm_model = _llm_model()
+        llm_model.context_window_tokens = 16000
+        chat, _, _ = ChatService.format_chat_server_kwargs(params, llm_model)
         req = _request(user_message=chat["user_message"], extra_config=chat["extra_config"])
         result = await graph.nodes[name](
             {"messages": [*evidence, HumanMessage(content=chat["user_message"])]},
