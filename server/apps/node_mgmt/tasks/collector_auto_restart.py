@@ -117,6 +117,7 @@ def _collect_restart_candidates():
                 continue
             potential_hits.append((node.id, collector_id))
 
+    potential_hits = _drop_dispatch_holds(potential_hits)
     in_flight = _in_flight_restart_pairs(potential_hits)
     hits = []
     for node_id, collector_id in potential_hits:
@@ -126,6 +127,23 @@ def _collect_restart_candidates():
             continue
         hits.append((node_id, collector_id))
     return scanned_nodes, hits, skip_counts
+
+
+def _drop_dispatch_holds(pairs):
+    if not pairs:
+        return pairs
+    from apps.node_mgmt.models.sidecar import CollectorDispatchHold
+
+    node_ids = {node_id for node_id, _collector_id in pairs}
+    collector_ids = {collector_id for _node_id, collector_id in pairs}
+    held = set(CollectorDispatchHold.objects.filter(node_id__in=node_ids, collector_id__in=collector_ids).values_list("node_id", "collector_id"))
+    kept = []
+    for node_id, collector_id in pairs:
+        if (node_id, collector_id) in held:
+            logger.debug(SKIPPED_LOG, safe_log_value(node_id), safe_log_value(collector_id), "dispatch_hold")
+            continue
+        kept.append((node_id, collector_id))
+    return kept
 
 
 def _group_hits_by_collector(hits):

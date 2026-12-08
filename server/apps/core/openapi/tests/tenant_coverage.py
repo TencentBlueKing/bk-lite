@@ -291,6 +291,11 @@ TENANT_ISOLATION_COVERAGE = {
     ],
     "node/collectors/operate": [
         "apps.node_mgmt.tests.test_openapi_gateway::test_api_tenant_cannot_operate_other_org_collector",
+        "apps.node_mgmt.tests.test_openapi_gateway::test_api_tenant_process_stop_does_not_hold_and_component_stop_does",
+    ],
+    "node/collectors/uninstall": [
+        "apps.node_mgmt.tests.test_openapi_gateway::test_api_tenant_can_uninstall_collector_on_own_node",
+        "apps.node_mgmt.tests.test_openapi_gateway::test_api_tenant_cannot_uninstall_collector_on_other_org_node",
     ],
     "node/configurations/bind": [
         "apps.node_mgmt.tests.test_openapi_gateway::test_api_tenant_can_bind_configuration_on_own_node",
