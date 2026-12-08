@@ -98,6 +98,9 @@ def test_entry_from_alert_or_policy_shows_the_source_hop_before_diagnose(monkeyp
     assert notice_open["hops"][4]["summary"] == "近 24 小时无告警"
     assert [hop["state"] for hop in scan_open["hops"]][2:] == ["pending", "stop", "pending"]
     assert scan_open["hops"][3]["summary"] == "没有策略覆盖"
+    assert scan_open["hops"][3]["advice_kind"] == "action"
+    assert scan_open["hops"][3]["advice_items"] == ["把实例加入已有策略组，或新建一条覆盖它的策略"]
+    assert scan_open["hops"][3]["next_step"] == "把实例加入已有策略组，或新建一条覆盖它的策略"
     assert [hop["state"] for hop in plain_open["hops"]][2:] == ["pending", "pending", "pending"]
 
 
@@ -173,6 +176,8 @@ def test_identity_mismatch_beats_an_empty_plugin_and_uses_agent_id(monkeypatch):
 
     assert hop["state"] == "stop"
     assert hop["summary"] == "身份不一致：节点上报的是 ('10.9.9.9',)，本实例是 ('10.0.0.8',)"
+    assert hop["advice_kind"] == "action"
+    assert hop["advice_items"] == ["把采集配置里的实例标识改成和上报一致"]
     assert seen
     assert all('agent_id="10.1.1.8-7"' in query and query.startswith("count by (instance_id) (") for query in seen)
 
@@ -218,6 +223,8 @@ def test_identity_found_on_the_node_is_not_reported_as_missing_data(monkeypatch)
 
     assert hop["state"] == "warn"
     assert hop["summary"] == "节点近 10 分钟有本实例数据，上报状态可能刚恢复"
+    assert hop["advice_kind"] == "wait"
+    assert hop["next_step"] == "稍后再排查"
 
     cache_key_instance = _instance(monitor_object, "10.0.0.10")
     CollectConfig.objects.create(
@@ -245,6 +252,9 @@ def test_identity_found_on_the_node_is_not_reported_as_missing_data(monkeypatch)
 
     assert empty_hop["state"] == "stop"
     assert empty_hop["summary"] == "节点 node-a 近 10 分钟没有CPU的数据"
+    assert empty_hop["advice_kind"] == "check"
+    assert empty_hop["advice_items"] == ["看采集器日志里的报错", "查采集目标是否通", "核对账号和凭据"]
+    assert empty_hop["next_step"] == ""
 
 
 def test_data_hop_is_cached_for_five_minutes(monkeypatch):
@@ -298,7 +308,9 @@ def test_lost_instance_without_a_node_stops_at_no_data(monkeypatch):
     )
     hop = next(item for item in chain_payload(instance, diagnose=True)["hops"] if item["key"] == "data")
     assert hop["summary"] == "近 10 分钟无本实例数据"
-    assert hop["next_step"] == "检查推送方和实例标识"
+    assert hop["advice_kind"] == "check"
+    assert hop["advice_items"] == ["确认推送方还在上报", "核对推送里的实例标识和本实例一致"]
+    assert hop["next_step"] == ""
 
 
 def test_scan_and_notice_hops_follow_the_latest_records():
@@ -341,6 +353,8 @@ def test_scan_and_notice_hops_follow_the_latest_records():
 
     assert {policy.id for policy in covering_policies(instance)} == {failed.id, org_policy.id, rule_policy.id}
     assert hops["scan"]["state"] == "warn"
+    assert hops["scan"]["advice_kind"] == "action"
+    assert hops["scan"]["advice_items"] == ["看该策略最近一次扫描的失败原因"]
     assert "磁盘：失败" in hops["scan"]["summary"]
     assert "组规则：被锁跳过，已连续跳过 2 轮" in hops["scan"]["summary"]
     assert hops["notice"]["state"] == "warn"
@@ -439,3 +453,105 @@ def test_scan_instances_lists_blockers_for_a_group_rule(monkeypatch):
     assert payload["results"][0]["instance_id"] == visible.id
     assert payload["results"][0]["instance_name"] == "visible"
     assert payload["results"][0]["blocker"]["code"] != "ok"
+
+
+def test_partial_plugin_loss_asks_for_two_checks(monkeypatch):
+    monitor_object = _object()
+    instance = _instance(monitor_object, "partial")
+    monkeypatch.setattr(
+        "apps.monitor.services.chain_diagnose._metric_facts",
+        lambda instances: {
+            "available": True,
+            "by_instance": {
+                instance.id: {
+                    "report_status": "normal",
+                    "collect_status": "lost",
+                    "lost_plugins": ["CPU", "内存"],
+                    "last_sample_at": "2026-12-02T07:15:00+00:00",
+                }
+            },
+        },
+    )
+
+    hop = next(item for item in chain_payload(instance, diagnose=True)["hops"] if item["key"] == "data")
+
+    assert hop["state"] == "warn"
+    assert hop["advice_kind"] == "check"
+    assert hop["advice_items"] == ["在 Telegraf 日志里搜这些插件的报错", "核对它们的目标和凭据"]
+    assert hop["next_step"] == ""
+
+
+@pytest.mark.parametrize(
+    "result, kind, items",
+    [
+        ("failed", "action", ["看该策略最近一次扫描的失败原因"]),
+        ("locked", "wait", ["等占用的那轮结束"]),
+        ("zero_hit", "action", ["核对策略实例范围是否包含本实例"]),
+    ],
+)
+def test_scan_warn_advice_follows_the_heaviest_result(result, kind, items):
+    monitor_object = _object()
+    instance = _instance(monitor_object, f"scan-{result}")
+    _policy(monitor_object, "磁盘", {"type": "instance", "values": [instance.id]}, last_scan_result=result)
+
+    hop = next(item for item in chain_payload(instance, diagnose=True)["hops"] if item["key"] == "scan")
+
+    assert hop["state"] == "warn"
+    assert hop["advice_kind"] == kind
+    assert hop["advice_items"] == items
+    assert hop["next_step"] == items[0]
+
+
+def test_access_and_collector_stops_carry_one_next_step(monkeypatch):
+    from apps.monitor.services.chain_diagnose import _access_hops
+
+    instance = type("Instance", (), {"id": "inst"})()
+
+    def install(facts):
+        monkeypatch.setattr(
+            "apps.monitor.services.chain_diagnose._config_facts",
+            lambda instance_ids, bound=facts: bound,
+        )
+
+    def base(**updates):
+        facts = {
+            "configured": {"inst"},
+            "removed": set(),
+            "missing": set(),
+            "node_lost": set(),
+            "abnormal": {},
+            "node_ids": {},
+        }
+        facts.update(updates)
+        return facts
+
+    cases = [
+        (base(removed={"inst"}), "access", "action", ["重新指定采集节点并下发"]),
+        (base(missing={"inst"}), "access", "action", ["重新下发这份采集配置"]),
+        (base(node_lost={"inst"}), "collector", "action", ["先恢复节点心跳"]),
+        (base(abnormal={"inst": "异常"}), "collector", "action", ["打开该节点的 Telegraf 日志，看最近的错误"]),
+        (base(abnormal={"inst": "停止"}), "collector", "action", ["到节点管理启动 Telegraf"]),
+        (base(abnormal={"inst": "未启动"}), "collector", "action", ["到节点管理启动 Telegraf"]),
+        (base(abnormal={"inst": "安装失败"}), "collector", "action", ["到节点管理重装 Telegraf"]),
+        (base(abnormal={"inst": "安装中"}), "collector", "wait", ["等安装完成后再看"]),
+        (base(abnormal={"inst": "未知的"}), "collector", "check", ["刷新节点状态", "仍是未知就看采集器日志"]),
+        (base(abnormal={"inst": "其他"}), "collector", "action", ["到节点管理查看该采集器状态"]),
+    ]
+    for facts, key, kind, items in cases:
+        install(facts)
+        access, collector, stopped = _access_hops(instance)
+        hop = access if key == "access" else collector
+        assert stopped is True
+        assert hop["key"] == key
+        assert hop["state"] == "stop"
+        assert hop["advice_kind"] == kind
+        assert hop["advice_items"] == items
+        assert hop["next_step"] == (items[0] if len(items) == 1 else "")
+
+    install(base())
+    access, collector, stopped = _access_hops(instance)
+    assert stopped is False
+    assert access["next_step"] == ""
+    assert access["advice_items"] == []
+    assert collector["next_step"] == ""
+    assert collector["advice_items"] == []

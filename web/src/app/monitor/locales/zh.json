@@ -639,6 +639,12 @@
       },
       "chainDiagnose": "排查",
       "chainIntro": "先看接入和采集器。点排查后才会核对数据、扫描和通知。",
+      "chainIntroBlocked": "先处理停住的这一步。恢复后再核对数据、扫描和通知。",
+      "chainAdviceAction": "先做",
+      "chainAdviceCheck": "按顺序核对",
+      "chainAdviceWait": "先等",
+      "chainLoadFailed": "链路暂时无法加载",
+      "chainRetry": "重试",
       "chainCachedAt": "数据核对缓存于",
       "chainDiagnosedAt": "排查于",
       "chainState": {

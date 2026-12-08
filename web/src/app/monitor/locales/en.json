@@ -639,6 +639,12 @@
       },
       "chainDiagnose": "Check",
       "chainIntro": "Access and collector are shown first. Data, scan, and notification are checked after you run a check.",
+      "chainIntroBlocked": "Handle the stopped step first. Check data, scan, and notification after it recovers.",
+      "chainAdviceAction": "Do this",
+      "chainAdviceCheck": "Check in order",
+      "chainAdviceWait": "Wait",
+      "chainLoadFailed": "The chain could not be loaded",
+      "chainRetry": "Retry",
       "chainCachedAt": "Data check cached at",
       "chainDiagnosedAt": "Diagnosed at",
       "chainState": {
