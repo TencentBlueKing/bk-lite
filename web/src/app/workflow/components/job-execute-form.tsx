@@ -1,7 +1,7 @@
 'use client';
 
-import { ClearOutlined, CloseOutlined, LinkOutlined, PlusOutlined } from '@ant-design/icons';
-import { App, Button, Form, Input, InputNumber, Select } from 'antd';
+import { ClearOutlined, CloseOutlined, CopyOutlined, LinkOutlined, PlusOutlined } from '@ant-design/icons';
+import { App, Button, Form, Input, InputNumber, Select, Tooltip } from 'antd';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 
 import ScriptEditor, { type ScriptLang } from '@/components/script-editor';
@@ -42,18 +42,24 @@ function fixedTargetIds(value: unknown): string[] {
   return value.map(String).filter((item) => Boolean(targetSourceOf(item)));
 }
 
-function scriptParamToken(lang: ScriptLang, position: number): string | undefined {
+function scriptParamReference(lang: ScriptLang, position: number): string | undefined {
   switch (lang) {
-    case 'shell': return position < 10 ? `"$${position}"` : `"\${${position}}"`;
-    case 'bat': return position < 10 ? `"%~${position}"` : undefined;
+    case 'shell': return position < 10 ? `$${position}` : `\${${position}}`;
+    case 'bat': return position < 10 ? `%~${position}` : undefined;
     case 'python': return `__import__('sys').argv[${position}]`;
     case 'powershell': return `$args[${position - 1}]`;
   }
 }
 
+function scriptParamToken(lang: ScriptLang, position: number): string | undefined {
+  const reference = scriptParamReference(lang, position);
+  return reference && (lang === 'shell' || lang === 'bat') ? `"${reference}"` : reference;
+}
+
 function ExecutionParamsField({
   bindings,
   references,
+  lang,
   disabled,
   canRemove,
   onChange,
@@ -61,15 +67,25 @@ function ExecutionParamsField({
 }: {
   bindings: JobExecutionParamBinding[];
   references: DataReferenceOption[];
+  lang: ScriptLang;
   disabled: boolean;
   canRemove: (index: number) => boolean;
   onChange: (next: JobExecutionParamBinding[]) => void;
   onAddReference: (expression: string) => void;
 }) {
   const { t } = useTranslation();
+  const { message } = App.useApp();
   const [draggedOver, setDraggedOver] = useState(false);
   const full = bindings.length >= MAX_JOB_EXECUTION_PARAMS;
   const emptyParam: JobExecutionParamBinding = { kind: 'literal', value: '' };
+  const copyParam = async (reference: string) => {
+    try {
+      await navigator.clipboard.writeText(reference);
+      message.success(t('common.copySuccess'));
+    } catch {
+      message.error(t('common.copyFailed'));
+    }
+  };
   const updateParam = (index: number, binding: JobExecutionParamBinding) => {
     onChange(bindings.map((current, position) => position === index ? binding : current));
   };
@@ -102,6 +118,8 @@ function ExecutionParamsField({
       {bindings.map((binding, index) => {
         const position = index + 1;
         const label = t('workflowOrchestration.editor.executionParamPosition', '参数 {position}', { position });
+        const reference = scriptParamReference(lang, position);
+        const copyLabel = t('workflowOrchestration.editor.copyExecutionParam', '复制参数 {position} 的取值表达式', { position });
         const remove = canRemove(index);
         const actionLabel = remove
           ? t('workflowOrchestration.editor.removeExecutionParam', '删除参数 {position}', { position })
@@ -123,6 +141,16 @@ function ExecutionParamsField({
               title={references.find((reference) => reference.value === binding.expression)?.label || binding.expression}
             />}
           </div>
+          <Tooltip title={reference ?? t('workflowOrchestration.editor.batCopyPositionLimit', 'Bat 从第 10 个参数起需用 SHIFT 读取。')}>
+            <Button
+              type="text"
+              className="shrink-0"
+              aria-label={copyLabel}
+              icon={<CopyOutlined aria-hidden="true" />}
+              disabled={!reference}
+              onClick={() => { if (reference) void copyParam(reference); }}
+            />
+          </Tooltip>
           {!disabled && <Button
             type="text"
             className="shrink-0"
@@ -349,6 +377,7 @@ export function JobExecuteForm({
       <ExecutionParamsField
         bindings={bindings}
         references={parameterReferences}
+        lang={lang}
         disabled={readOnly}
         canRemove={canRemoveParam}
         onChange={saveBindings}

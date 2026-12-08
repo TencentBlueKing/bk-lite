@@ -1,7 +1,7 @@
 import './test-mocks';
 
 import { App } from 'antd';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'react-intl';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -258,6 +258,61 @@ describe('作业执行脚本本地暂存', () => {
       script_content: prefix + token,
       execution_param_bindings: [{ kind: 'reference', expression: messageReference.value }],
     });
+  });
+
+  it('随脚本语言切换复制当前位置的取值表达式，复制不会修改配置', async () => {
+    userEvent.setup();
+    const { getValue, onChange } = renderWithBindings({
+      script_type: 'shell',
+      script_content: 'echo ok',
+      execution_param_bindings: [{ kind: 'reference', expression: messageReference.value }],
+    });
+    const expressions = [
+      ['shell', '$1'],
+      ['powershell', '$args[0]'],
+      ['python', "__import__('sys').argv[1]"],
+      ['bat', '%~1'],
+    ];
+
+    for (const [lang, expression] of expressions) {
+      if (getValue().script_type !== lang) fireEvent.click(screen.getByRole('button', { name: lang }));
+      const saved = getValue();
+      onChange.mockClear();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '复制参数 1 的取值表达式' }));
+      });
+      expect(await navigator.clipboard.readText()).toBe(expression);
+      expect(onChange).not.toHaveBeenCalled();
+      expect(getValue()).toBe(saved);
+    }
+  });
+
+  it('只读时可复制 Shell 的第十项，Bat 的第十项禁用复制', async () => {
+    userEvent.setup();
+    const onChange = vi.fn();
+    const stored = 'one two three four five six seven eight nine ten';
+    const form = (lang: 'shell' | 'bat') => (
+      <IntlProvider locale="zh-CN" messages={{}}><App><JobExecuteForm
+        value={{ script_type: lang, script_content: 'echo ok', execution_params: stored }}
+        references={[]}
+        readOnly
+        onChange={onChange}
+      /></App></IntlProvider>
+    );
+    const { rerender } = render(form('shell'));
+    const buttonOptions = { name: '复制参数 10 的取值表达式' };
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', buttonOptions));
+    });
+    expect(await navigator.clipboard.readText()).toBe('${10}');
+    expect(onChange).not.toHaveBeenCalled();
+
+    rerender(form('bat'));
+    const unsupported = screen.getByRole('button', buttonOptions);
+    expect(unsupported).toHaveProperty('disabled', true);
+    fireEvent.click(unsupported);
+    expect(await navigator.clipboard.readText()).toBe('${10}');
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('已有字面数据维持 JSON 类型，其他参数可继续追加', () => {
