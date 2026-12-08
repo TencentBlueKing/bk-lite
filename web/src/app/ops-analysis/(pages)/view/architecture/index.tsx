@@ -1166,6 +1166,7 @@ const Architecture = forwardRef<ArchitectureRef, ArchitectureProps>(
       description: t('opsAnalysis.architecture.editor.description'),
       labelHeight: t('opsAnalysis.architecture.editor.labelHeight'),
       descriptionPlaceholder: t('opsAnalysis.architecture.editor.descriptionPlaceholder'),
+      descriptionFormatWarning: t('opsAnalysis.architecture.editor.descriptionFormatWarning'),
       delete: t('opsAnalysis.architecture.editor.delete'),
       untitledNode: t('opsAnalysis.architecture.unnamedIcon'),
       width: t('opsAnalysis.architecture.editor.width'),
