@@ -8,7 +8,8 @@ import type { NamedSeries } from './samples';
 import {
   applyContainerTrendClick,
   emptyContainerTrendSession,
-  toggleTrendVisibility
+  toggleTrendVisibility,
+  visibleTrendNames
 } from './trend-session';
 import type { CardPhase, RankRow } from './view';
 
@@ -52,12 +53,13 @@ export default function DockerResourcePair({
 }) {
   const [session, setSession] = useState(emptyContainerTrendSession);
   const plotted = chartPhase === 'loading' ? [] : selectNames(session.pinned);
-  const lines = plotted.map((name, index) => ({
+  const focusName = session.highlight && plotted.includes(session.highlight) ? session.highlight : null;
+  const shown = visibleTrendNames(plotted, focusName);
+  const lines = shown.map((name) => ({
     id: name,
     label: name,
-    color: dockerSeriesColor(index),
-    points: series.find((item) => item.name === name)?.points ?? [],
-    muted: session.highlight != null && session.highlight !== name
+    color: dockerSeriesColor(Math.max(0, plotted.indexOf(name))),
+    points: series.find((item) => item.name === name)?.points ?? []
   }));
   const pick = (name: string) => {
     const ranked = rankNames();
@@ -82,6 +84,7 @@ export default function DockerResourcePair({
           onRetry={onRetry}
           percent={percent}
           baselineEvenAxis
+          focusName={focusName}
           hiddenNames={session.hidden}
           onToggleSeries={(name) => setSession((current) => toggleTrendVisibility(current, name))}
           onRestoreDefault={() => setSession(emptyContainerTrendSession())}

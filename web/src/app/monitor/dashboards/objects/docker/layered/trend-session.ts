@@ -4,6 +4,9 @@ export const DOCKER_TREND_TOP = 5;
 export const DOCKER_TREND_CAP = 8;
 export const DOCKER_TREND_CAP_TOAST = '最多同时对比 8 个容器';
 
+/** 单击聚焦后的系列指示。不再写「N 个容器」，避免看起来仍是多线等权。 */
+export const trendFocusCaption = (name: string): string => `聚焦：${name}`;
+
 export interface ContainerTrendSession {
   pinned: ReadonlySet<string>;
   highlight: string | null;
@@ -45,6 +48,16 @@ export const plottedWithPins = (
   const keep = new Set(chosen);
   return ranked.filter((name) => keep.has(name));
 };
+
+/**
+ * 单击聚焦时趋势只留该容器。高亮不在当前已选集合里时，仍画钉选或默认 Top。
+ */
+export const visibleTrendNames = (
+  plotted: readonly string[],
+  highlight: string | null
+): string[] => (
+  highlight && plotted.includes(highlight) ? [highlight] : [...plotted]
+);
 
 export const applyContainerTrendClick = (
   session: ContainerTrendSession,

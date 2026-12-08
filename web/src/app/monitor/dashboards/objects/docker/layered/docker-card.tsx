@@ -19,6 +19,7 @@ import ThinTimeSeries, { baselineEvenAxisBounds } from '../../host/layered/thin-
 import type { CardPhase, RankRow } from './view';
 import { lastFinite } from './view';
 import type { NamedPoint } from './samples';
+import { trendFocusCaption } from './trend-session';
 
 const CARD = 'flex h-full w-full min-w-0 flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2';
 const LINE_AREA = 0.12;
@@ -28,7 +29,7 @@ export interface DockerSeriesItem {
   label: string;
   color: string;
   points: readonly NamedPoint[];
-  /** 高亮其它容器时，这条线降透明。 */
+  /** 调用方显式淡出。排行单击聚焦不走淡出，而是不把其它容器放进这张图。 */
   muted?: boolean;
 }
 
@@ -332,6 +333,7 @@ export function DockerChartCard({
   baselineEvenAxis = false,
   unfoldLegend = false,
   percent = false,
+  focusName = null,
   hiddenNames,
   onToggleSeries,
   onRestoreDefault
@@ -349,13 +351,18 @@ export function DockerChartCard({
   baselineEvenAxis?: boolean;
   unfoldLegend?: boolean;
   percent?: boolean;
+  /** 单击排行后的唯一可见容器。有值时系列指示写成「聚焦：容器名」。 */
+  focusName?: string | null;
   hiddenNames?: ReadonlySet<string>;
   onToggleSeries?: (id: string) => void;
   onRestoreDefault?: () => void;
 }) {
-  const finite = items.some((item) => item.points.some((point) => typeof point.value === 'number'));
+  const visibleItems = focusName
+    ? items.filter((item) => item.id === focusName || item.label === focusName)
+    : items;
+  const finite = visibleItems.some((item) => item.points.some((point) => typeof point.value === 'number'));
   const chartPhase: CardPhase | 'loading' = phase === 'ready' && !finite ? 'empty' : phase;
-  const drawn = items.filter((item) => !hiddenNames?.has(item.id));
+  const drawn = visibleItems.filter((item) => !hiddenNames?.has(item.id));
   const unit: MetricUnit = countAxis ? 'counts' : percent ? 'percent' : 'none';
   return (
     <section
@@ -364,7 +371,7 @@ export function DockerChartCard({
       data-docker-chart={title}
       data-docker-baseline={baselineEvenAxis ? '' : undefined}
       data-docker-kind={kind}
-      data-docker-plotted={items.map((item) => item.label).join(',')}
+      data-docker-plotted={visibleItems.map((item) => item.label).join(',')}
     >
       <div className="flex items-center gap-1">
         <div className="flex min-w-0 items-center gap-1 text-[14px] font-semibold text-[var(--color-text-1)]" data-docker-title="">
@@ -382,13 +389,19 @@ export function DockerChartCard({
           </button>
         ) : null}
       </div>
-      <LegendRow
-        items={chartPhase === 'ready' ? items : []}
-        unfold={unfoldLegend}
-        formatReading={formatReading}
-        hiddenNames={hiddenNames}
-        onToggleSeries={onToggleSeries}
-      />
+      {focusName ? (
+        <div className="flex items-center justify-end text-[12px] font-normal text-[var(--color-text-1)]" data-docker-series-caption="">
+          <span className="max-w-[240px] truncate" title={focusName}>{trendFocusCaption(focusName)}</span>
+        </div>
+      ) : (
+        <LegendRow
+          items={chartPhase === 'ready' ? items : []}
+          unfold={unfoldLegend}
+          formatReading={formatReading}
+          hiddenNames={hiddenNames}
+          onToggleSeries={onToggleSeries}
+        />
+      )}
       <div className="min-h-0 flex-1">
         {chartPhase === 'ready' && kind === 'line' ? (
           drawn.length ? (
@@ -411,7 +424,7 @@ export function DockerChartCard({
             <div className="flex h-full items-center justify-center text-[14px] text-[var(--color-text-3)]">系列已全部隐藏</div>
           )
         ) : chartPhase === 'ready' ? (
-          <StepLines items={items} baselineEvenAxis={baselineEvenAxis} formatReading={formatReading} />
+          <StepLines items={visibleItems} baselineEvenAxis={baselineEvenAxis} formatReading={formatReading} />
         ) : (
           <CardStatus phase={chartPhase} emptyText={emptyText} onRetry={onRetry} />
         )}

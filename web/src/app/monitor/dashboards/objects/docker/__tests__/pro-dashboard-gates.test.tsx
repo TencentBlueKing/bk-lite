@@ -32,7 +32,9 @@ import {
   DOCKER_TREND_CAP_TOAST,
   applyContainerTrendClick,
   emptyContainerTrendSession,
-  plottedWithPins
+  plottedWithPins,
+  trendFocusCaption,
+  visibleTrendNames
 } from '../layered/trend-session';
 import { buildSearchParams } from '../../../shared/utils';
 import { connectWithinQueryStep, readInstantSamples, readNamedSeries, readPoints, readStatusSeries, statusSeriesFromInstant } from '../layered/samples';
@@ -1978,6 +1980,13 @@ describe('docker pro dashboard gates', () => {
     expect(plottedWithPins(ranked, new Set(['c03', 'c06', 'c07', 'c08', 'c09', 'c10']))).toEqual([
       'c01', 'c02', 'c03', 'c06', 'c07', 'c08', 'c09', 'c10'
     ]);
+    expect(visibleTrendNames(['c01', 'c02', 'c03', 'c04', 'c05'], 'c01')).toEqual(['c01']);
+    expect(visibleTrendNames(['c01', 'c02', 'c03', 'c04', 'c05', 'c06'], null)).toEqual([
+      'c01', 'c02', 'c03', 'c04', 'c05', 'c06'
+    ]);
+    expect(visibleTrendNames(['c01', 'c02'], 'missing')).toEqual(['c01', 'c02']);
+    expect(trendFocusCaption('bklite-local-nats')).toBe('聚焦：bklite-local-nats');
+    expect(trendFocusCaption('bklite-local-nats')).not.toMatch(/\d+\s*个容器/);
     const session = emptyContainerTrendSession();
     const highlighted = applyContainerTrendClick(session, 'c01', ranked);
     expect(highlighted.toast).toBeNull();
@@ -1987,6 +1996,13 @@ describe('docker pro dashboard gates', () => {
     expect(cleared.session.highlight).toBeNull();
     const pinned = applyContainerTrendClick(session, 'c06', ranked);
     expect(pinned.session.pinned.has('c06')).toBe(true);
+    const focusedOverPins = applyContainerTrendClick(pinned.session, 'c01', ranked);
+    expect(focusedOverPins.session.highlight).toBe('c01');
+    expect(focusedOverPins.session.pinned.has('c06')).toBe(true);
+    expect(visibleTrendNames(plottedWithPins(ranked, focusedOverPins.session.pinned), focusedOverPins.session.highlight)).toEqual(['c01']);
+    const pinsAgain = applyContainerTrendClick(focusedOverPins.session, 'c01', ranked);
+    expect(pinsAgain.session.highlight).toBeNull();
+    expect(plottedWithPins(ranked, pinsAgain.session.pinned)).toEqual(['c01', 'c02', 'c03', 'c04', 'c05', 'c06']);
     const unpinned = applyContainerTrendClick(pinned.session, 'c06', ranked);
     expect(unpinned.session.pinned.has('c06')).toBe(false);
     let full = emptyContainerTrendSession();
@@ -2033,7 +2049,8 @@ describe('docker pro dashboard gates', () => {
       cpuChart: { kind: 'ok', series: crowd },
       memPercentValue: emptyProbe(),
       memPercentTime: emptyProbe(),
-      memPercentChart: { kind: 'ok', series: [{ name: 'minio', points: [{ time: now, value: 40 }] }] }
+      memPercentChart: { kind: 'ok', series: crowd },
+      memBytesChart: { kind: 'ok', series: crowd }
     });
     expect(rankedCpuNames(view.cpuSeries).slice(0, 5)).toEqual(['c01', 'c02', 'c03', 'c04', 'c05']);
     expect(plottedCpuNames(view.cpuSeries, new Set(['c06']))).toEqual(['c01', 'c02', 'c03', 'c04', 'c05', 'c06']);
@@ -2043,21 +2060,48 @@ describe('docker pro dashboard gates', () => {
     expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
     expect(cpuChart().querySelector('[data-docker-legend-roster]')?.textContent).toBe('5 个容器');
     expect(cpuChart().querySelector('[data-docker-restore]')?.textContent).toBe('恢复默认 Top5');
-    expect(pane.container.querySelector('[data-docker-chart="容器内存使用率趋势"] [data-docker-legend]')).toBeNull();
+    const memChart = () => pane.container.querySelector('[data-docker-chart="容器内存使用率趋势"]') as HTMLElement;
+    const byteChart = () => pane.container.querySelector('[data-docker-chart="容器内存使用量趋势"]') as HTMLElement;
+    expect(memChart().querySelector('[data-docker-legend-roster]')?.textContent).toBe('5 个容器');
+    expect(byteChart().querySelector('[data-docker-legend-roster]')?.textContent).toBe('5 个容器');
 
     fireEvent.click(cpuRow('c01'));
     expect(cpuRow('c01').getAttribute('data-docker-rank-selected')).toBe('highlight');
-    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01');
+    expect(cpuChart().querySelector('[data-docker-series-caption]')?.textContent).toBe('聚焦：c01');
+    expect(cpuChart().textContent).not.toMatch(/\d+\s*个容器/);
+    expect(cpuChart().querySelector('[data-docker-legend-roster]')).toBeNull();
     const highlightedOption = [...seen.options].reverse().find((option) => (
       (option.series ?? []).some((series: { name?: string }) => series.name === 'c01')
-        && (option.series ?? []).length === 5
+        && (option.series ?? []).length === 1
     ));
     const highlightedSeries = highlightedOption?.series as Array<{ name?: string; lineStyle?: { opacity?: number }; showSymbol?: boolean }>;
-    expect(highlightedSeries.find((series) => series.name === 'c01')?.lineStyle?.opacity ?? 1).toBe(1);
-    expect(highlightedSeries.filter((series) => series.name !== 'c01').every((series) => series.lineStyle?.opacity === 0.22)).toBe(true);
+    expect(highlightedSeries.map((series) => series.name)).toEqual(['c01']);
+    expect(highlightedSeries[0]?.lineStyle?.opacity ?? 1).toBeGreaterThan(0.08);
     expect(highlightedSeries.every((series) => series.showSymbol === false)).toBe(true);
+    expect(memChart().querySelector('[data-docker-legend-roster]')?.textContent).toBe('5 个容器');
+    fireEvent.click(cpuChart().querySelector('[data-docker-restore]') as Element);
+    expect(cpuRow('c01').getAttribute('data-docker-rank-selected')).toBeNull();
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
+    expect(cpuChart().querySelector('[data-docker-series-caption]')).toBeNull();
+    expect(cpuChart().querySelector('[data-docker-legend-roster]')?.textContent).toBe('5 个容器');
+    fireEvent.click(cpuRow('c01'));
     fireEvent.click(cpuRow('c01'));
     expect(cpuRow('c01').getAttribute('data-docker-rank-selected')).toBeNull();
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
+
+    fireEvent.click(pane.container.querySelector('[data-docker-rank="内存使用率排行"] [data-docker-rank-row="c02"]') as Element);
+    expect(memChart().getAttribute('data-docker-plotted')).toBe('c02');
+    expect(memChart().querySelector('[data-docker-series-caption]')?.textContent).toBe('聚焦：c02');
+    expect(memChart().textContent).not.toMatch(/\d+\s*个容器/);
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
+    fireEvent.click(memChart().querySelector('[data-docker-restore]') as Element);
+    fireEvent.click(pane.container.querySelector('[data-docker-rank="内存使用量排行"] [data-docker-rank-row="c03"]') as Element);
+    expect(byteChart().getAttribute('data-docker-plotted')).toBe('c03');
+    expect(byteChart().querySelector('[data-docker-series-caption]')?.textContent).toBe('聚焦：c03');
+    expect(byteChart().textContent).not.toMatch(/\d+\s*个容器/);
+    expect(memChart().querySelector('[data-docker-legend-roster]')?.textContent).toBe('5 个容器');
+    fireEvent.click(byteChart().querySelector('[data-docker-restore]') as Element);
 
     fireEvent.click(cpuRow('c06'));
     expect(cpuRow('c06').getAttribute('data-docker-rank-selected')).toBe('pinned');
@@ -2086,6 +2130,9 @@ describe('docker pro dashboard gates', () => {
       fireEvent.click(cpuRow(name));
     });
     expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c06,c07,c08,c09,c10,c11,c12,c13');
+    expect(cpuChart().querySelector('[data-docker-legend-roster]')?.textContent).toBe('8 个容器');
+    expect(cpuChart().querySelector('[data-docker-series-caption]')).toBeNull();
+    expect(cpuChart().textContent).not.toMatch(/\+\d/);
     const warn = vi.spyOn(message, 'warning').mockImplementation(() => ({}) as ReturnType<typeof message.warning>);
     fireEvent.click(cpuRow('c05'));
     expect(warn).toHaveBeenCalledWith(DOCKER_TREND_CAP_TOAST);
@@ -2117,6 +2164,11 @@ describe('docker pro dashboard gates', () => {
       netTxSeries: {
         kind: 'ok',
         series: netSeries.map((item) => ({ name: item.name, points: [{ time: now, value: 0 }] }))
+      },
+      diskReadSeries: { kind: 'ok', series: netSeries },
+      diskWriteSeries: {
+        kind: 'ok',
+        series: netSeries.map((item) => ({ name: item.name, points: [{ time: now, value: 0 }] }))
       }
     });
     expect(rankedRateNames(netView.netRank, netView.netTotalSeries).slice(0, 5)).toEqual(['c01', 'c02', 'c03', 'c04', 'c05']);
@@ -2131,6 +2183,25 @@ describe('docker pro dashboard gates', () => {
     expect(netPane.container.querySelector('[data-docker-rank="磁盘读写排行"] [data-docker-rank-selected]')).toBeNull();
     fireEvent.click(netChart.querySelector('[data-docker-restore]') as Element);
     expect(netChart.getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
+    fireEvent.click(netPane.container.querySelector('[data-docker-rank="网络收发排行"] [data-docker-rank-row="c01"]') as Element);
+    expect(netChart.getAttribute('data-docker-plotted')).toBe('c01');
+    expect(netChart.querySelector('[data-docker-series-caption]')?.textContent).toBe('聚焦：c01');
+    expect(netChart.textContent).not.toMatch(/\d+\s*个容器/);
+    const netFocus = [...seen.options].reverse().find((option) => (
+      (option.series ?? []).length === 1 && (option.series ?? [])[0]?.name === 'c01'
+    ));
+    expect((netFocus?.series ?? []).map((series: { name?: string }) => series.name)).toEqual(['c01']);
+    fireEvent.click(netPane.container.querySelector('[data-docker-rank="网络收发排行"] [data-docker-rank-row="c01"]') as Element);
+    expect(netChart.getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
+    const diskChart = netPane.container.querySelector('[data-docker-chart="容器磁盘读写趋势"]') as HTMLElement;
+    expect(diskChart.querySelector('[data-docker-legend-roster]')?.textContent).toBe('5 个容器');
+    fireEvent.click(netPane.container.querySelector('[data-docker-rank="磁盘读写排行"] [data-docker-rank-row="c02"]') as Element);
+    expect(diskChart.getAttribute('data-docker-plotted')).toBe('c02');
+    expect(diskChart.querySelector('[data-docker-series-caption]')?.textContent).toBe('聚焦：c02');
+    expect(diskChart.textContent).not.toMatch(/\d+\s*个容器/);
+    expect(netChart.getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
+    fireEvent.click(diskChart.querySelector('[data-docker-restore]') as Element);
+    expect(diskChart.getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
     netPane.unmount();
 
     dockerHarness.phase = 'ready';
