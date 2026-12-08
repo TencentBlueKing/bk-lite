@@ -90,7 +90,7 @@ export interface CanvasEdge {
   sourceHandle?: string | null;
   targetHandle?: string | null;
   selected?: boolean;
-  data?: { name?: string; condition?: ConditionGroup; isDefault?: boolean; routeOffsetX?: number; routeOffsetY?: number; branchName?: string; isBranch?: boolean; isGatewayRoute?: boolean; manualHandles?: boolean; feedbackLaneY?: number };
+  data?: { name?: string; condition?: ConditionGroup; isDefault?: boolean; routeOffsetX?: number; routeOffsetY?: number; branchName?: string; isBranch?: boolean; isGatewayRoute?: boolean; routeLeg?: boolean; manualHandles?: boolean; feedbackLaneY?: number };
 }
 
 export const DEMO_FLOW: FlowDesign = {
