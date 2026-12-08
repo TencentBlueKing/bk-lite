@@ -1,24 +1,31 @@
 'use client';
 
-import { Form, InputNumber, Select } from 'antd';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ClearOutlined, CloseOutlined, LinkOutlined, PlusOutlined } from '@ant-design/icons';
+import { App, Button, Form, Input, InputNumber, Select } from 'antd';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 
-import ScriptEditor from '@/components/script-editor';
+import ScriptEditor, { type ScriptLang } from '@/components/script-editor';
 import { useTranslation } from '@/utils/i18n';
 import type { DataReferenceOption } from '../lib/data-references';
+import {
+  isJobExecutionParamExpression,
+  isJobExecutionParamReference,
+  MAX_JOB_EXECUTION_PARAMS,
+  readJobExecutionParamBindings,
+  type JobExecutionParamBinding,
+} from '../lib/job-execution-params';
 import type { JsonSchema, NodeTarget } from '../lib/types';
 import { fallbackTargetLabel, targetSourceOf, useResolvedTargets } from './job-selected-targets';
-import { ReferenceDropGuard } from './reference-drop-guard';
+import { isWorkflowReferenceDrag, ReferenceDropGuard } from './reference-drop-guard';
 import { ReportContractGuideDrawer } from './report-contract-guide-drawer';
 import { SchemaNodeField } from './schema-node-form';
 import { WorkflowNodeTitleField } from './workflow-node-title-field';
-
-type ScriptLang = 'shell' | 'bat' | 'python' | 'powershell';
+import { WORKFLOW_REFERENCE_MIME } from './workflow-template-text-field';
 
 const SCRIPT_LANGS: ScriptLang[] = ['shell', 'bat', 'python', 'powershell'];
 
 function scriptLang(value: unknown): ScriptLang {
-  return SCRIPT_LANGS.includes(value as ScriptLang) ? value as ScriptLang : 'shell';
+  return SCRIPT_LANGS.find((lang) => lang === value) ?? 'shell';
 }
 
 function scriptTemplates(t: (id: string, defaultMessage?: string) => string): Record<ScriptLang, string> {
@@ -35,42 +42,116 @@ function fixedTargetIds(value: unknown): string[] {
   return value.map(String).filter((item) => Boolean(targetSourceOf(item)));
 }
 
-function splitParams(raw: unknown): string[] {
-  if (Array.isArray(raw)) return raw.map(String).filter((item) => item.trim());
-  const text = String(raw ?? '').trim();
-  return text ? text.split(/\s+/).filter(Boolean) : [];
-}
-
-function joinParams(values: string[]): string {
-  return values.map((item) => item.trim()).filter(Boolean).join(' ');
+function scriptParamToken(lang: ScriptLang, position: number): string | undefined {
+  switch (lang) {
+    case 'shell': return position < 10 ? `"$${position}"` : `"\${${position}}"`;
+    case 'bat': return position < 10 ? `"%~${position}"` : undefined;
+    case 'python': return `__import__('sys').argv[${position}]`;
+    case 'powershell': return `$args[${position - 1}]`;
+  }
 }
 
 function ExecutionParamsField({
-  value,
+  bindings,
+  references,
   disabled,
+  canRemove,
   onChange,
+  onAddReference,
 }: {
-  value: unknown;
+  bindings: JobExecutionParamBinding[];
+  references: DataReferenceOption[];
   disabled: boolean;
-  onChange: (next: string) => void;
+  canRemove: (index: number) => boolean;
+  onChange: (next: JobExecutionParamBinding[]) => void;
+  onAddReference: (expression: string) => void;
 }) {
   const { t } = useTranslation();
-  const tags = splitParams(value);
+  const [draggedOver, setDraggedOver] = useState(false);
+  const full = bindings.length >= MAX_JOB_EXECUTION_PARAMS;
+  const emptyParam: JobExecutionParamBinding = { kind: 'literal', value: '' };
+  const updateParam = (index: number, binding: JobExecutionParamBinding) => {
+    onChange(bindings.map((current, position) => position === index ? binding : current));
+  };
+  const allowDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!isWorkflowReferenceDrag(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = disabled || full ? 'none' : 'copy';
+    setDraggedOver(!disabled && !full);
+  };
+  const dropReference = (event: DragEvent<HTMLDivElement>) => {
+    setDraggedOver(false);
+    if (!isWorkflowReferenceDrag(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!disabled) onAddReference(event.dataTransfer.getData(WORKFLOW_REFERENCE_MIME));
+  };
 
   return (
-    <ReferenceDropGuard>
-      <Select
-        mode="tags"
-        className="w-full"
-        disabled={disabled}
-        open={false}
-        suffixIcon={null}
-        tokenSeparators={[' ']}
-        value={tags}
-        placeholder={t('workflowOrchestration.editor.enterAndPressReturn', '输入后按回车添加')}
-        onChange={(next) => onChange(joinParams(next.map(String)))}
-      />
-    </ReferenceDropGuard>
+    <div
+      role="group"
+      aria-label={t('workflowOrchestration.editor.executionParams', '执行参数')}
+      className={`flex flex-col gap-2 rounded-md ${draggedOver ? 'ring-2 ring-[var(--color-primary)]/35' : ''}`}
+      onDragOverCapture={allowDrop}
+      onDragLeave={(event) => {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDraggedOver(false);
+      }}
+      onDropCapture={dropReference}
+    >
+      {bindings.map((binding, index) => {
+        const position = index + 1;
+        const label = t('workflowOrchestration.editor.executionParamPosition', '参数 {position}', { position });
+        const remove = canRemove(index);
+        const actionLabel = remove
+          ? t('workflowOrchestration.editor.removeExecutionParam', '删除参数 {position}', { position })
+          : t('workflowOrchestration.editor.clearExecutionParam', '清空参数 {position}，保留位置', { position });
+        return <div key={position} className="flex min-w-0 items-start gap-2">
+          <span className="min-w-5 pt-1.5 text-right text-xs tabular-nums text-[var(--color-text-2)]" aria-hidden="true">{position}</span>
+          <div className="min-w-0 flex-1">
+            {binding.kind === 'literal' ? <Input.TextArea
+              aria-label={label}
+              autoSize={{ minRows: 1, maxRows: 4 }}
+              readOnly={disabled}
+              value={typeof binding.value === 'string' ? binding.value : JSON.stringify(binding.value)}
+              onChange={(event) => updateParam(index, { kind: 'literal', value: event.target.value })}
+            /> : <Input
+              aria-label={label}
+              prefix={<LinkOutlined aria-hidden="true" />}
+              readOnly
+              value={binding.expression}
+              title={references.find((reference) => reference.value === binding.expression)?.label || binding.expression}
+            />}
+          </div>
+          {!disabled && <Button
+            type="text"
+            className="shrink-0"
+            aria-label={actionLabel}
+            title={actionLabel}
+            icon={remove ? <CloseOutlined /> : <ClearOutlined />}
+            disabled={!remove && binding.kind === 'literal' && binding.value === ''}
+            onClick={() => remove ? onChange(bindings.slice(0, -1)) : updateParam(index, emptyParam)}
+          />}
+        </div>;
+      })}
+      {!disabled && <div className="flex flex-wrap items-center gap-2">
+        <Button icon={<PlusOutlined aria-hidden="true" />} disabled={full} onClick={() => onChange([...bindings, emptyParam])}>
+          {t('workflowOrchestration.editor.addExecutionParam', '添加参数')}
+        </Button>
+        {references.length > 0 && <Select<string | null>
+          className="min-w-40 max-w-full flex-1"
+          disabled={full}
+          showSearch
+          optionFilterProp="label"
+          aria-label={t('workflowOrchestration.editor.addExecutionParamReference', '添加上游字段')}
+          placeholder={t('workflowOrchestration.editor.addExecutionParamReference', '添加上游字段')}
+          value={null}
+          options={references.map((reference) => ({ value: reference.value, label: reference.label }))}
+          onChange={(expression) => { if (expression) onAddReference(expression); }}
+        />}
+      </div>}
+      {disabled && bindings.length === 0 && <span className="text-[var(--color-text-2)]">—</span>}
+    </div>
   );
 }
 
@@ -96,6 +177,7 @@ export function JobExecuteForm({
   onNodeTitleChange?: (value: string) => void;
 }) {
   const { t } = useTranslation();
+  const { message } = App.useApp();
   const lang = scriptLang(value.script_type);
   const templates = useMemo(() => scriptTemplates(t), [t]);
   const [drafts, setDrafts] = useState<Record<ScriptLang, string>>(() => {
@@ -131,6 +213,73 @@ export function JobExecuteForm({
   })), [records, t, targetIds, targetRecords]);
 
   const setField = (key: string, next: unknown) => onChange({ ...value, [key]: next });
+  const bindings = readJobExecutionParamBindings(value);
+  const parameterReferences = references.filter(isJobExecutionParamReference);
+  const saveBindings = (next: JobExecutionParamBinding[], nextScript?: string) => {
+    if (next.length > MAX_JOB_EXECUTION_PARAMS) {
+      const legacy = value.execution_params;
+      const removingLast = next.length === bindings.length - 1 && next.every((binding, index) => binding === bindings[index]);
+      if (typeof legacy === 'string' && removingLast) {
+        setField('execution_params', legacy.trim().split(/\s+/).slice(0, -1).join(' '));
+      } else {
+        message.warning(t('workflowOrchestration.editor.reduceExecutionParams', '请先从末尾删除参数，保留最多 {max} 项后再编辑。', { max: MAX_JOB_EXECUTION_PARAMS }));
+      }
+      return;
+    }
+    const updated: Record<string, unknown> = { ...value, execution_param_bindings: next };
+    delete updated.execution_params;
+    if (nextScript !== undefined) {
+      updated.script_type = lang;
+      updated.script_content = nextScript;
+    }
+    onChange(updated);
+  };
+
+  const bindingFromReference = (expression: string): JobExecutionParamBinding | undefined => {
+    const reference = references.find((item) => item.value === expression);
+    if (!reference) {
+      message.warning(t('workflowOrchestration.editor.unknownReferenceDrop', '无法识别拖入的上游字段'));
+    } else if (!isJobExecutionParamExpression(reference.value)) {
+      message.warning(t('workflowOrchestration.editor.unsupportedExecutionParamPath', '执行参数只接受用点分隔的字段路径'));
+    } else if (!isJobExecutionParamReference(reference)) {
+      message.warning(t('workflowOrchestration.editor.incompatibleExecutionParamReference', '执行参数只支持类型已声明的非敏感上游字段'));
+    } else {
+      return { kind: 'reference', expression };
+    }
+  };
+  const canAddParam = () => {
+    if (bindings.length < MAX_JOB_EXECUTION_PARAMS) return true;
+    message.warning(t('workflowOrchestration.editor.executionParamsLimit', '最多添加 {max} 个执行参数', { max: MAX_JOB_EXECUTION_PARAMS }));
+    return false;
+  };
+  const addReference = (expression: string) => {
+    const binding = bindingFromReference(expression);
+    if (binding && canAddParam()) saveBindings([...bindings, binding]);
+  };
+  const resolveScriptDrop = (expression: string) => {
+    const binding = bindingFromReference(expression);
+    if (!binding) return;
+    const index = bindings.findIndex((item) => item.kind === 'reference' && item.expression === expression);
+    if (index === -1 && !canAddParam()) return;
+    const position = index === -1 ? bindings.length + 1 : index + 1;
+    const token = scriptParamToken(lang, position);
+    if (!token) {
+      message.warning(t('workflowOrchestration.editor.batDropPositionLimit', 'Bat 只能自动插入前 9 个位置参数。可在执行参数区绑定，再在脚本中使用 SHIFT 读取。'));
+      return;
+    }
+    return {
+      text: token,
+      onInsert: (next: Record<ScriptLang, string>) => {
+        setDrafts(next);
+        saveBindings(index === -1 ? [...bindings, binding] : bindings, next[lang]);
+      },
+    };
+  };
+  const canRemoveParam = (index: number) => index === bindings.length - 1 && SCRIPT_LANGS.every((script) => {
+    const token = scriptParamToken(script, index + 1);
+    return !token || drafts[script] === templates[script] || !drafts[script].includes(token);
+  });
+
   const targetSchema = schema?.properties?.targets || {
     type: 'array',
     title: t('workflowOrchestration.editor.targetHosts', '目标主机'),
@@ -168,6 +317,7 @@ export function JobExecuteForm({
     <Form.Item
       className="mb-0"
       label={t('workflowOrchestration.editor.scriptContent', '脚本内容')}
+      tooltip={t('workflowOrchestration.editor.scriptReferenceDropHint', '将上游字段拖到脚本的表达式位置，可添加执行参数并插入取参表达式。请避开已有的引号。')}
       required
     >
       <div className="flex flex-col gap-1.5">
@@ -175,6 +325,7 @@ export function JobExecuteForm({
           readOnly={readOnly}
           activeLang={lang}
           value={drafts}
+          textDrop={{ mimeType: WORKFLOW_REFERENCE_MIME, resolve: resolveScriptDrop }}
           onLangChange={(next) => onChange({ ...value, script_type: next, script_content: drafts[next] || templates[next] })}
           onChange={(next) => {
             setDrafts(next);
@@ -193,12 +344,15 @@ export function JobExecuteForm({
     <Form.Item
       className="mb-0"
       label={t('workflowOrchestration.editor.executionParams', '执行参数')}
-      tooltip={t('workflowOrchestration.editor.executionParamsManualHint', '回车添加参数；不支持从左侧拖入上游字段')}
+      tooltip={t('workflowOrchestration.editor.executionParamsHint', '参数按顺序传给脚本。可手填或拖入上游字段。对象和数组按一项 JSON 文本传入，空字符串保留位置。')}
     >
       <ExecutionParamsField
-        value={value.execution_params}
+        bindings={bindings}
+        references={parameterReferences}
         disabled={readOnly}
-        onChange={(next) => setField('execution_params', next)}
+        canRemove={canRemoveParam}
+        onChange={saveBindings}
+        onAddReference={addReference}
       />
     </Form.Item>
     <Form.Item className="mb-0" label={t('workflowOrchestration.editor.timeoutSeconds', '超时（秒）')}>
