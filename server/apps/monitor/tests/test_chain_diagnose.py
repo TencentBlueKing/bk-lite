@@ -7,7 +7,7 @@ from django.core.cache.backends.locmem import LocMemCache
 
 from apps.core.exceptions.base_app_exception import ForbiddenException
 from apps.core.utils.current_team_scope import CurrentTeamDataScope
-from apps.monitor.models.monitor_object import MonitorInstance, MonitorInstanceOrganization, MonitorObject
+from apps.monitor.models.monitor_object import MonitorInstance, MonitorInstanceOrganization, MonitorObject, MonitorObjectType
 from apps.monitor.models.monitor_policy import MonitorAlert, MonitorPolicy, PolicyGroup, PolicyGroupRule, PolicyOrganization
 from apps.monitor.models.plugin import MonitorPlugin
 from apps.monitor.services.chain_diagnose import agent_instance_count_query, chain_payload, covering_policies
@@ -102,6 +102,8 @@ def test_entry_from_alert_or_policy_shows_the_source_hop_before_diagnose(monkeyp
     assert scan_open["hops"][3]["advice_items"] == ["把实例加入已有策略组，或新建一条覆盖它的策略"]
     assert scan_open["hops"][3]["next_step"] == "把实例加入已有策略组，或新建一条覆盖它的策略"
     assert [hop["state"] for hop in plain_open["hops"]][2:] == ["pending", "pending", "pending"]
+    assert plain_open["hops"][0]["summary"] == "没有采集配置"
+    assert plain_open["hops"][1]["summary"] == "没有采集配置"
 
 
 def test_identity_mismatch_beats_an_empty_plugin_and_uses_agent_id(monkeypatch):
@@ -172,10 +174,14 @@ def test_identity_mismatch_beats_an_empty_plugin_and_uses_agent_id(monkeypatch):
         is_child=False,
     )
 
-    hop = next(item for item in chain_payload(instance, diagnose=True)["hops"] if item["key"] == "data")
+    payload = chain_payload(instance, diagnose=True)
+    hops = {item["key"]: item for item in payload["hops"]}
+    hop = hops["data"]
 
     assert hop["state"] == "stop"
     assert hop["summary"] == "身份不一致：节点上报的是 ('10.9.9.9',)，本实例是 ('10.0.0.8',)"
+    assert hops["scan"]["state"] == "unchecked"
+    assert hops["notice"]["state"] == "unchecked"
     assert hop["advice_kind"] == "action"
     assert hop["advice_items"] == ["把采集配置里的实例标识改成和上报一致"]
     assert seen
@@ -219,10 +225,13 @@ def test_identity_found_on_the_node_is_not_reported_as_missing_data(monkeypatch)
         lambda promql, timeout=None: {"data": {"result": [{"metric": {"instance_id": "10.0.0.9"}}]}},
     )
 
-    hop = next(item for item in chain_payload(instance, diagnose=True)["hops"] if item["key"] == "data")
+    found_hops = {item["key"]: item for item in chain_payload(instance, diagnose=True)["hops"]}
+    hop = found_hops["data"]
 
     assert hop["state"] == "warn"
     assert hop["summary"] == "节点近 10 分钟有本实例数据，上报状态可能刚恢复"
+    assert found_hops["scan"]["state"] == "stop"
+    assert found_hops["scan"]["summary"] == "没有策略覆盖"
     assert hop["advice_kind"] == "wait"
     assert hop["next_step"] == "稍后再排查"
 
@@ -306,16 +315,38 @@ def test_lost_instance_without_a_node_stops_at_no_data(monkeypatch):
             },
         },
     )
-    hop = next(item for item in chain_payload(instance, diagnose=True)["hops"] if item["key"] == "data")
+    payload = chain_payload(instance, diagnose=True)
+    hops = {item["key"]: item for item in payload["hops"]}
+    hop = hops["data"]
     assert hop["summary"] == "近 10 分钟无本实例数据"
     assert hop["advice_kind"] == "check"
     assert hop["advice_items"] == ["确认推送方还在上报", "核对推送里的实例标识和本实例一致"]
     assert hop["next_step"] == ""
+    assert hops["scan"]["state"] == "unchecked"
+    assert hops["notice"]["state"] == "unchecked"
 
 
-def test_scan_and_notice_hops_follow_the_latest_records():
+def _metrics_present(monkeypatch, instance):
+    monkeypatch.setattr(
+        "apps.monitor.services.chain_diagnose._metric_facts",
+        lambda instances: {
+            "available": True,
+            "by_instance": {
+                instance.id: {
+                    "report_status": "normal",
+                    "collect_status": "normal",
+                    "lost_plugins": [],
+                    "last_sample_at": "2026-12-08T07:34:00+00:00",
+                }
+            },
+        },
+    )
+
+
+def test_scan_and_notice_hops_follow_the_latest_records(monkeypatch):
     monitor_object = _object()
     instance = _instance(monitor_object, "covered")
+    _metrics_present(monkeypatch, instance)
     MonitorInstanceOrganization.objects.create(monitor_instance=instance, organization=8)
     failed = _policy(
         monitor_object,
@@ -473,12 +504,14 @@ def test_partial_plugin_loss_asks_for_two_checks(monkeypatch):
         },
     )
 
-    hop = next(item for item in chain_payload(instance, diagnose=True)["hops"] if item["key"] == "data")
+    hops = {item["key"]: item for item in chain_payload(instance, diagnose=True)["hops"]}
+    hop = hops["data"]
 
     assert hop["state"] == "warn"
     assert hop["advice_kind"] == "check"
     assert hop["advice_items"] == ["在 Telegraf 日志里搜这些插件的报错", "核对它们的目标和凭据"]
     assert hop["next_step"] == ""
+    assert hops["scan"]["summary"] == "没有策略覆盖"
 
 
 @pytest.mark.parametrize(
@@ -489,9 +522,10 @@ def test_partial_plugin_loss_asks_for_two_checks(monkeypatch):
         ("zero_hit", "action", ["核对策略实例范围是否包含本实例"]),
     ],
 )
-def test_scan_warn_advice_follows_the_heaviest_result(result, kind, items):
+def test_scan_warn_advice_follows_the_heaviest_result(monkeypatch, result, kind, items):
     monitor_object = _object()
     instance = _instance(monitor_object, f"scan-{result}")
+    _metrics_present(monkeypatch, instance)
     _policy(monitor_object, "磁盘", {"type": "instance", "values": [instance.id]}, last_scan_result=result)
 
     hop = next(item for item in chain_payload(instance, diagnose=True)["hops"] if item["key"] == "scan")
@@ -500,6 +534,53 @@ def test_scan_warn_advice_follows_the_heaviest_result(result, kind, items):
     assert hop["advice_kind"] == kind
     assert hop["advice_items"] == items
     assert hop["next_step"] == items[0]
+
+
+def test_k8s_without_node_config_describes_cluster_collection(monkeypatch):
+    object_type = MonitorObjectType.objects.create(id="K8S", name="K8S")
+    cluster = MonitorObject.objects.create(
+        name="Cluster",
+        type=object_type,
+        instance_id_keys=["instance_id"],
+        default_metric="up",
+    )
+    pod = MonitorObject.objects.create(
+        name="Pod",
+        type=object_type,
+        level="derivative",
+        parent=cluster,
+        instance_id_keys=["instance_id", "pod"],
+        default_metric="up",
+    )
+    instance = _instance(cluster, "local-cluster")
+    derived = _instance(pod, "pod-a")
+    monkeypatch.setattr(
+        "apps.monitor.services.chain_diagnose._metric_facts",
+        lambda instances: {
+            "available": True,
+            "by_instance": {
+                instance.id: {
+                    "report_status": "lost",
+                    "collect_status": "lost",
+                    "lost_plugins": [],
+                    "last_sample_at": None,
+                }
+            },
+        },
+    )
+
+    hops = {item["key"]: item for item in chain_payload(instance, diagnose=True)["hops"]}
+    opened = chain_payload(derived, diagnose=False)
+
+    assert hops["access"]["state"] == "na"
+    assert hops["access"]["summary"] == "采集器装在集群里，不经过节点采集配置"
+    assert hops["collector"]["state"] == "na"
+    assert hops["collector"]["summary"] == "平台看不到集群内采集器是否在跑"
+    assert hops["data"]["advice_items"] == ["看集群里的采集器是否在运行", "看它能否连上该云区域的 NATS"]
+    assert hops["scan"]["state"] == "unchecked"
+    assert hops["notice"]["state"] == "unchecked"
+    assert opened["hops"][0]["summary"] == "采集器装在集群里，不经过节点采集配置"
+    assert opened["hops"][1]["summary"] == "平台看不到集群内采集器是否在跑"
 
 
 def test_access_and_collector_stops_carry_one_next_step(monkeypatch):

@@ -43,6 +43,11 @@ _SCAN_ADVICE = {
     "zero_hit": ("action", "核对策略实例范围是否包含本实例"),
 }
 _SCAN_ADVICE_ORDER = ("failed", "locked", "zero_hit")
+_K8S_OBJECT_TYPE = "K8S"
+_K8S_ACCESS_SUMMARY = "采集器装在集群里，不经过节点采集配置"
+_K8S_COLLECTOR_SUMMARY = "平台看不到集群内采集器是否在跑"
+_K8S_NO_DATA_ADVICE = ("check", "看集群里的采集器是否在运行", "看它能否连上该云区域的 NATS")
+_NO_NODE_DATA_ADVICE = ("check", "确认推送方还在上报", "核对推送里的实例标识和本实例一致")
 _SELECTOR_RE = re.compile(r"\{([^{}]*)\}")
 _TRAILING_BY_RE = re.compile(r"\s+by\s*\([^)]*\)\s*$", re.IGNORECASE)
 
@@ -67,6 +72,13 @@ def chain_payload(instance, *, diagnose, focus=None):
             data_cached_at=None,
         )
     data_hop, data_cached_at = _cached_data_hop(instance)
+    if data_hop["state"] == "stop":
+        return _payload(
+            instance,
+            [access, collector, data_hop, _unchecked("scan"), _unchecked("notice")],
+            diagnosed_at=_now(),
+            data_cached_at=data_cached_at,
+        )
     return _payload(
         instance,
         [access, collector, data_hop, _scan_hop(instance), _notice_hop(instance)],
@@ -140,9 +152,20 @@ def _instance_source_keys(values):
     return list(keys)
 
 
+def _is_k8s_instance(instance):
+    monitor_object = getattr(instance, "monitor_object", None)
+    return getattr(monitor_object, "type_id", None) == _K8S_OBJECT_TYPE
+
+
 def _access_hops(instance):
     facts = _config_facts([instance.id])
     if instance.id not in facts["configured"]:
+        if _is_k8s_instance(instance):
+            return (
+                _hop("access", "na", _K8S_ACCESS_SUMMARY),
+                _hop("collector", "na", _K8S_COLLECTOR_SUMMARY),
+                False,
+            )
         return (
             _hop("access", "na", "没有采集配置"),
             _hop("collector", "na", "没有采集配置"),
@@ -227,12 +250,13 @@ def _data_hop(instance):
         )
     nodes = _bound_nodes(instance)
     if not nodes:
+        advice = _K8S_NO_DATA_ADVICE if _is_k8s_instance(instance) else _NO_NODE_DATA_ADVICE
         return (
             _hop(
                 "data",
                 "stop",
                 "近 10 分钟无本实例数据",
-                advice=("check", "确认推送方还在上报", "核对推送里的实例标识和本实例一致"),
+                advice=advice,
             ),
             True,
         )

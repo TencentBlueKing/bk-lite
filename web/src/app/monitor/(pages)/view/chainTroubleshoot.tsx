@@ -329,7 +329,7 @@ function ChainTrack({ hops, label }: { hops: ChainHop[]; label: string }) {
               {t(`monitor.views.chainHop.${hop.key}`)}
             </span>
             {caption ? (
-              <span className={`mt-0.5 line-clamp-2 text-[11px] leading-4 ${captionTone}`}>{caption}</span>
+              <span className={`mt-0.5 line-clamp-3 text-[11px] leading-4 ${captionTone}`}>{caption}</span>
             ) : (
               <span className="sr-only">{t(`monitor.views.chainState.${hop.state}`)}</span>
             )}
