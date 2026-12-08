@@ -819,3 +819,4 @@ def test_one_shot_accepts_periodic_offset_but_does_not_wait_for_it(mocker, offse
     assert "collection_offset" not in source
     assert "interval" not in source
     assert source["timeout"] == "30s"
+    assert source["headers"]["cmdbprogress_subject"] == "receive_collection_progress"

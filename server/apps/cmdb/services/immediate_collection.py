@@ -1,7 +1,10 @@
+import ipaddress
 import re
 from datetime import timedelta
 
 from django.db import transaction
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.utils.timezone import now
 
 from apps.cmdb.collection.round_identity import same_collection_round
@@ -56,6 +59,17 @@ _DECISION_TEXT = {
 _CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _STACK_RE = re.compile(r"Traceback \(most recent call last\)|File [\"'].+[\"'], line \d+|\b[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)\b")
 _MAX_LOGS = 50
+# 表单 timeout 是单目标预算。配置采集默认 80 路并行，整轮按波次加上报收口。
+_TARGETS_PER_WAVE = 80
+_PUBLISH_SLACK_SECONDS = 120
+_MAX_STAGE_BUDGET_SECONDS = 2 * 60 * 60
+_MAX_BUDGET_TARGETS = 10_000
+_ACTIVE_STAGES = (
+    ImmediateCollectionRun.STAGE_DISPATCH,
+    ImmediateCollectionRun.STAGE_COLLECT,
+    ImmediateCollectionRun.STAGE_UPLOAD,
+    ImmediateCollectionRun.STAGE_SYNC,
+)
 
 
 def latest_run_payload(task):
@@ -69,17 +83,9 @@ def expire_open_run(task):
     run = _open_run(task)
     if run is None:
         return None
-    error_stage = (
-        run.stage
-        if run.stage
-        in {
-            ImmediateCollectionRun.STAGE_DISPATCH,
-            ImmediateCollectionRun.STAGE_COLLECT,
-            ImmediateCollectionRun.STAGE_UPLOAD,
-            ImmediateCollectionRun.STAGE_SYNC,
-        }
-        else ImmediateCollectionRun.STAGE_DISPATCH
-    )
+    if _timeout_is_parked(run):
+        return _payload(run)
+    error_stage = run.stage if run.stage in _ACTIVE_STAGES else ImmediateCollectionRun.STAGE_DISPATCH
     run.stage = ImmediateCollectionRun.STAGE_FAILED
     run.error_stage = error_stage
     run.error_code = "stage_timeout"
@@ -93,8 +99,11 @@ def expire_stale_open_runs():
     runs = ImmediateCollectionRun.objects.filter(finished_at__isnull=True).select_related("collect_task")
     current = now()
     for run in runs:
-        timeout = int(getattr(run.collect_task, "timeout", None) or 300)
-        if run.started_at and run.started_at <= current - timedelta(seconds=timeout + 120):
+        if _timeout_is_parked(run):
+            continue
+        budget = _stage_budget_seconds(run.collect_task)
+        anchor = _last_activity_at(run)
+        if anchor and anchor <= current - timedelta(seconds=budget):
             expire_open_run(run.collect_task)
             expired += 1
     return expired
@@ -252,6 +261,7 @@ class ImmediateCollectionService:
         round_key = str(message.get("round_key") or "")
         if run is None or not round_key or run.round_key != round_key:
             return None
+        _resume_after_timeout(run)
         stage = str(message.get("stage") or "")
         result = str(message.get("result") or "")
         channel = str(message.get("channel") or "")[:32]
@@ -312,6 +322,7 @@ class ImmediateCollectionService:
         run = _open_run(task)
         if run is None or not same_collection_round({"round_key": run.round_key}, marker or {}):
             return None
+        _resume_after_timeout(run)
         if any(item.get("result") == "完成标记已写入" for item in run.logs or []):
             return _payload(run)
         marker = marker or {}
@@ -342,6 +353,7 @@ class ImmediateCollectionService:
         run = _open_run(task)
         if run is None:
             return None
+        _resume_after_timeout(run)
         _append_log(run, ImmediateCollectionRun.STAGE_UPLOAD, "结果已送达 CMDB", "")
         if written:
             run.stage = ImmediateCollectionRun.STAGE_FINISHED
@@ -399,6 +411,73 @@ def _expects_topology(task) -> bool:
 
 def _open_run(task):
     return ImmediateCollectionRun.objects.filter(collect_task=task, finished_at__isnull=True).order_by("-id").first()
+
+
+def _timeout_is_parked(run) -> bool:
+    return run.error_code == "stage_timeout" and run.stage == ImmediateCollectionRun.STAGE_FAILED and run.finished_at is None
+
+
+def _resume_after_timeout(run) -> None:
+    """超时只表示这段还没收到回程。同一轮回程到达后继续，不再停在失败上。"""
+    if not _timeout_is_parked(run):
+        return
+    run.stage = run.error_stage if run.error_stage in _ACTIVE_STAGES else ImmediateCollectionRun.STAGE_COLLECT
+    run.error_stage = ""
+    run.error_code = ""
+    run.save(update_fields=["stage", "error_stage", "error_code"])
+
+
+def _stage_budget_seconds(task) -> int:
+    per_target = int(getattr(task, "timeout", None) or 300)
+    if per_target < 1:
+        per_target = 300
+    targets = _target_count(task)
+    waves = (targets + _TARGETS_PER_WAVE - 1) // _TARGETS_PER_WAVE
+    return min(_MAX_STAGE_BUDGET_SECONDS, per_target * max(1, waves) + _PUBLISH_SLACK_SECONDS)
+
+
+def _target_count(task) -> int:
+    instances = getattr(task, "instances", None) or []
+    if isinstance(instances, list) and instances:
+        return min(_MAX_BUDGET_TARGETS, len(instances))
+    return _count_ip_range(getattr(task, "ip_range", None))
+
+
+def _count_ip_range(value) -> int:
+    text = str(value or "").strip()
+    if not text:
+        return 1
+    total = 0
+    for segment in text.split(","):
+        segment = segment.strip()
+        if not segment:
+            continue
+        total += _segment_count(segment)
+        if total >= _MAX_BUDGET_TARGETS:
+            return _MAX_BUDGET_TARGETS
+    return max(1, total)
+
+
+def _segment_count(segment: str) -> int:
+    if "-" in segment and segment.count(".") >= 3:
+        start, _, end = segment.partition("-")
+        try:
+            count = int(ipaddress.IPv4Address(end.strip())) - int(ipaddress.IPv4Address(start.strip())) + 1
+        except ValueError:
+            return 1
+        return count if count > 0 else 1
+    return 1
+
+
+def _last_activity_at(run):
+    for item in reversed(run.logs or []):
+        parsed = parse_datetime(str(item.get("time") or ""))
+        if parsed is None:
+            continue
+        if timezone.is_naive(parsed):
+            parsed = timezone.make_aware(parsed, timezone.get_current_timezone())
+        return parsed
+    return run.started_at
 
 
 def _node_id(task) -> str:
