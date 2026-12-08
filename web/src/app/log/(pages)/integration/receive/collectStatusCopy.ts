@@ -20,6 +20,31 @@ export interface CollectStatusLine {
   value: string;
 }
 
+export interface ListCollectStatusCells {
+  publishText: string;
+  processTag: { text: string; color: ListProcessTagColor } | null;
+  processStaleText: string | null;
+  lastLogText: string;
+}
+
+type ListProcessTagColor =
+  | 'success'
+  | 'error'
+  | 'warning'
+  | 'processing'
+  | 'default';
+
+const PROCESS_TAG_COLOR: Record<string, ListProcessTagColor> = {
+  '0': 'success',
+  '1': 'default',
+  '2': 'error',
+  '3': 'warning',
+  '4': 'default',
+  '10': 'processing',
+  '11': 'default',
+  '12': 'warning'
+};
+
 type Translate = (
   key: string,
   defaultMessage?: string,
@@ -36,6 +61,61 @@ const PROCESS_STATUS_KEYS: Record<string, string> = {
   '11': 'log.integration.collectStatus.notStarted',
   '12': 'log.integration.collectStatus.installFailed'
 };
+
+export function formatListCollectStatus(
+  status: CollectInstanceStatus,
+  t: Translate,
+  formatTime: (value: string) => string = (value) => value
+): ListCollectStatusCells {
+  return {
+    publishText: formatConfigPublish(status, t, formatTime),
+    processTag: formatListProcessTag(status, t),
+    processStaleText: formatListProcessStale(status, t),
+    lastLogText: formatLastLog(status, t, formatTime)
+  };
+}
+
+export function unavailableListCollectStatus(t: Translate): ListCollectStatusCells {
+  const text = t('log.integration.collectStatus.temporarilyUnavailable');
+  return {
+    publishText: text,
+    processTag: { text, color: 'default' },
+    processStaleText: null,
+    lastLogText: text
+  };
+}
+
+function formatListProcessTag(status: CollectInstanceStatus, t: Translate) {
+  const process = status.collector_process;
+  if (process.state === 'node_removed') {
+    return null;
+  }
+  if (process.state === 'not_applicable') {
+    return {
+      text: t('log.integration.collectStatus.notApplicable'),
+      color: 'default' as const
+    };
+  }
+  if (process.state === 'unknown') {
+    return {
+      text: t('log.integration.collectStatus.unknown'),
+      color: 'default' as const
+    };
+  }
+  const statusKey = PROCESS_STATUS_KEYS[String(process.status ?? '')];
+  return {
+    text: t(statusKey || 'log.integration.collectStatus.unknown'),
+    color: PROCESS_TAG_COLOR[String(process.status ?? '')] || 'default'
+  };
+}
+
+function formatListProcessStale(status: CollectInstanceStatus, t: Translate) {
+  const process = status.collector_process;
+  if (process.state !== 'reported' || !process.report_stale) {
+    return null;
+  }
+  return t('log.integration.collectStatus.reportStale');
+}
 
 export function formatCollectStatusLines(
   status: CollectInstanceStatus,

@@ -145,6 +145,12 @@ def test_get_collector_process_fact_转发(node):
     assert _last(node.client) == ("get_collector_process_fact", ("node-1", "Vector"), {})
 
 
+def test_get_collector_process_facts_转发(node):
+    pairs = [{"node_id": "node-1", "collector_name": "Vector"}]
+    node.get_collector_process_facts(pairs)
+    assert _last(node.client) == ("get_collector_process_facts", (pairs,), {})
+
+
 def test_get_authorized_nodes_by_ids_默认permission_data为空字典(node):
     node.get_authorized_nodes_by_ids(["n1"])
     assert _last(node.client) == ("get_authorized_nodes_by_ids", (["n1"], {}), {})

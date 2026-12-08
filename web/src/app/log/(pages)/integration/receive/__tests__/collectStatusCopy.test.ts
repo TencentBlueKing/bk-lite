@@ -3,7 +3,9 @@ import en from '@/app/log/locales/en.json';
 import zh from '@/app/log/locales/zh.json';
 import {
   CollectInstanceStatus,
-  formatCollectStatusLines
+  formatCollectStatusLines,
+  formatListCollectStatus,
+  unavailableListCollectStatus
 } from '../collectStatusCopy';
 
 type Nested = Record<string, unknown>;
@@ -110,6 +112,73 @@ describe('collect status copy', () => {
     expect(
       formatCollectStatusLines(removed, zhT).map((line) => line.value)
     ).toEqual(['未发布', '节点已删除：edge-a', '暂时查不到']);
+  });
+
+  it('renders list cells with the process tag beside the collector', () => {
+    const published = formatListCollectStatus(
+      {
+        config_publish: {
+          state: 'published',
+          published_at: '2026-12-01T03:00:00.000Z'
+        },
+        collector_process: {
+          state: 'reported',
+          status: 0,
+          report_stale: true,
+          removed_node_name: ''
+        },
+        last_log: { state: 'found', ingested_at: '2026-12-06T01:02:03.000Z' }
+      },
+      zhT,
+      (value) => `local:${value}`
+    );
+    expect(published).toEqual({
+      publishText: 'local:2026-12-01T03:00:00.000Z',
+      processTag: { text: '正常', color: 'success' },
+      processStaleText: '上报已过期',
+      lastLogText: 'local:2026-12-06T01:02:03.000Z'
+    });
+
+    const removed = baseStatus();
+    removed.collector_process = {
+      state: 'node_removed',
+      status: null,
+      report_stale: false,
+      removed_node_name: 'edge-a'
+    };
+    const removedCells = formatListCollectStatus(removed, zhT);
+    expect(removedCells.processTag).toBeNull();
+    expect(removedCells.processStaleText).toBeNull();
+    expect(JSON.stringify(removedCells)).not.toContain('节点已删除');
+
+    const kubernetes = baseStatus();
+    kubernetes.config_publish = { state: 'not_applicable', published_at: null };
+    kubernetes.collector_process = {
+      state: 'not_applicable',
+      status: null,
+      report_stale: false,
+      removed_node_name: ''
+    };
+    kubernetes.last_log = { state: 'unsupported', ingested_at: null };
+    expect(formatListCollectStatus(kubernetes, zhT)).toMatchObject({
+      publishText: '不适用',
+      processTag: { text: '不适用', color: 'default' },
+      lastLogText: '看不了最后一条'
+    });
+
+    const failed = baseStatus();
+    failed.collector_process = {
+      state: 'reported',
+      status: 2,
+      report_stale: false,
+      removed_node_name: ''
+    };
+    expect(formatListCollectStatus(failed, zhT).processTag).toEqual({
+      text: '异常',
+      color: 'error'
+    });
+    expect(unavailableListCollectStatus(zhT).publishText).toBe('暂时查不到');
+    expect(unavailableListCollectStatus(zhT).lastLogText).toBe('暂时查不到');
   });
 
   it('uses the same process words as the node list', () => {

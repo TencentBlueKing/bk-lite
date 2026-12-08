@@ -341,6 +341,7 @@
         "configPublishTime": "Config publish time",
         "collectorProcess": "Collector process",
         "lastIngestedTime": "Last ingested log",
+        "lastIngestedColumn": "Last ingested time",
         "unpublished": "Unpublished",
         "notApplicable": "Not applicable",
         "nodeRemoved": "Node removed: {name}",

@@ -199,6 +199,10 @@ class NodeMgmt(object):
         """读取某个节点上指定采集器的展示状态，以及心跳是否超出在线窗口。"""
         return self.client.run("get_collector_process_fact", node_id, collector_name)
 
+    def get_collector_process_facts(self, pairs):
+        """按节点一次读取本页采集器的展示状态，不返回配置正文。"""
+        return self.client.run("get_collector_process_facts", pairs)
+
     def get_authorized_nodes_by_ids(self, node_ids, permission_data=None):
         return_data = self.client.run(
             "get_authorized_nodes_by_ids",

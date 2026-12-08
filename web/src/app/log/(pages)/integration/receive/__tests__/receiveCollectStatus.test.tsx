@@ -7,6 +7,7 @@ import zh from '@/app/log/locales/zh.json';
 const api = vi.hoisted(() => ({
   getInstanceList: vi.fn(),
   getCollectInstanceStatus: vi.fn(),
+  getCollectInstanceStatusPage: vi.fn(),
   getCollectTypes: vi.fn(),
   getDisplayCategoryEnum: vi.fn(),
   getLogExtractors: vi.fn(),
@@ -89,7 +90,8 @@ vi.mock('../reassignCollectorModal', () => ({ default: () => null }));
 vi.mock('@/components/custom-table', () => ({
   default: ({
     columns,
-    dataSource
+    dataSource,
+    loading
   }: {
     columns: Array<{
       key: string;
@@ -98,8 +100,10 @@ vi.mock('@/components/custom-table', () => ({
       render?: (value: unknown, record: Record<string, unknown>) => React.ReactNode;
     }>;
     dataSource: Array<Record<string, unknown>>;
+    loading?: boolean;
   }) => (
     <table>
+      {loading ? <caption>table-loading</caption> : null}
       <thead>
         <tr>
           {columns.map((column) => (
@@ -132,12 +136,12 @@ afterEach(() => {
 });
 
 describe('receive instance collect status', () => {
-  it('opens the status drawer from the instance name and does not load it on list refresh', async () => {
+  it('shows the current page status and still opens the drawer from the name', async () => {
     api.getCollectTypes.mockResolvedValue([]);
     api.getDisplayCategoryEnum.mockResolvedValue([]);
     api.getLogExtractors.mockResolvedValue({ can_operate: false });
     api.getInstanceList.mockResolvedValue({
-      count: 1,
+      count: 2,
       items: [
         {
           id: 'inst-1',
@@ -147,6 +151,46 @@ describe('receive instance collect status', () => {
           collect_type__collector: 'Vector',
           organization: [],
           permission: ['View']
+        },
+        {
+          id: 'inst-2',
+          name: '边缘文件',
+          collect_type_id: 3,
+          collect_type__name: 'file',
+          collect_type__collector: 'Vector',
+          collector_node_removed: true,
+          removed_collector_node_name: 'edge-a',
+          organization: [],
+          permission: ['View']
+        }
+      ]
+    });
+    api.getCollectInstanceStatusPage.mockResolvedValue({
+      items: [
+        {
+          instance_id: 'inst-1',
+          config_publish: { state: 'unpublished', published_at: null },
+          collector_process: {
+            state: 'reported',
+            status: 0,
+            report_stale: true,
+            removed_node_name: ''
+          },
+          last_log: { state: 'empty', ingested_at: null }
+        },
+        {
+          instance_id: 'inst-2',
+          config_publish: {
+            state: 'published',
+            published_at: '2026-10-10T10:10:00.000Z'
+          },
+          collector_process: {
+            state: 'node_removed',
+            status: null,
+            report_stale: false,
+            removed_node_name: 'edge-a'
+          },
+          last_log: { state: 'unsupported', ingested_at: null }
         }
       ]
     });
@@ -164,28 +208,131 @@ describe('receive instance collect status', () => {
     const user = userEvent.setup();
     render(<ReceivePage />);
 
-    expect(await screen.findByRole('button', { name: '接入文件' })).toBeTruthy();
-    expect(screen.queryByRole('columnheader', { name: '配置发布时间' })).toBeNull();
+    expect(await screen.findByRole('columnheader', { name: '配置发布时间' })).toBeTruthy();
+    expect(
+      screen.getAllByRole('columnheader').map((header) => header.textContent)
+    ).toEqual([
+      '名称',
+      '采集节点',
+      '采集方法',
+      '采集器',
+      '配置发布时间',
+      '最后入库时间',
+      '所属组织',
+      '操作'
+    ]);
+    expect(screen.getByRole('columnheader', { name: '最后入库时间' })).toBeTruthy();
     expect(screen.queryByRole('columnheader', { name: '采集器进程状态' })).toBeNull();
-    expect(screen.queryByRole('columnheader', { name: '最后一条入库时间' })).toBeNull();
+    await waitFor(() =>
+      expect(api.getCollectInstanceStatusPage).toHaveBeenCalledWith(
+        { instance_ids: ['inst-1', 'inst-2'] },
+        expect.anything()
+      )
+    );
+    expect(await screen.findByText('未发布')).toBeTruthy();
+    expect(screen.getByText('没有日志')).toBeTruthy();
+    const statusRow = screen.getByRole('button', { name: '接入文件' }).closest('tr');
+    const statusCollectorCell = statusRow?.querySelectorAll('td')[3];
+    const statusTag = statusCollectorCell?.querySelector('.ant-tag');
+    expect(statusTag?.textContent).toBe('Vector');
+    expect(statusTag?.className).toContain('ant-tag-success');
+    expect(statusTag?.getAttribute('aria-label')).toBe('正常（上报已过期）');
+    const removedRow = screen.getByRole('button', { name: '边缘文件' }).closest('tr');
+    expect(removedRow?.textContent).toContain('节点已删除');
+    expect(removedRow?.textContent).toContain('Vector');
+    const collectorCell = removedRow?.querySelectorAll('td')[3];
+    expect(collectorCell?.textContent).toBe('Vector');
+    expect(collectorCell?.textContent).not.toContain('节点已删除');
     expect(api.getCollectInstanceStatus).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole('button', { name: '刷新' }));
     await waitFor(() => expect(api.getInstanceList.mock.calls.length).toBeGreaterThan(1));
+    await waitFor(() => expect(api.getCollectInstanceStatusPage).toHaveBeenCalledTimes(2));
     expect(api.getCollectInstanceStatus).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole('button', { name: '接入文件' }));
-    expect(await screen.findByText('配置发布时间')).toBeTruthy();
-    expect(screen.getByText('未发布')).toBeTruthy();
-    expect(screen.getByText('采集器进程状态')).toBeTruthy();
+    expect(await screen.findByText('采集器进程状态')).toBeTruthy();
     expect(screen.getByText('正常（上报已过期）')).toBeTruthy();
     expect(screen.getByText('最后一条入库时间')).toBeTruthy();
-    expect(screen.getByText('没有日志')).toBeTruthy();
     expect(api.getCollectInstanceStatus).toHaveBeenCalledTimes(1);
     expect(api.getCollectInstanceStatus).toHaveBeenCalledWith({ instance_id: 'inst-1' });
+  });
 
-    await user.click(screen.getByRole('button', { name: '刷新' }));
-    await waitFor(() => expect(api.getInstanceList.mock.calls.length).toBeGreaterThan(2));
-    expect(api.getCollectInstanceStatus).toHaveBeenCalledTimes(1);
+  it('shows the searched rows before the page status returns', async () => {
+    api.getCollectTypes.mockResolvedValue([]);
+    api.getDisplayCategoryEnum.mockResolvedValue([]);
+    api.getLogExtractors.mockResolvedValue({ can_operate: false });
+    api.getInstanceList.mockResolvedValue({
+      count: 1,
+      items: [
+        {
+          id: 'inst-1',
+          name: '接入文件',
+          collect_type__collector: 'Vector',
+          organization: []
+        }
+      ]
+    });
+    let resolveStatus: (value: unknown) => void = () => undefined;
+    api.getCollectInstanceStatusPage.mockReturnValue(
+      new Promise((resolve) => {
+        resolveStatus = resolve;
+      })
+    );
+
+    render(<ReceivePage />);
+
+    expect(await screen.findByRole('button', { name: '接入文件' })).toBeTruthy();
+    expect(screen.queryByText('table-loading')).toBeNull();
+    expect(screen.queryByText('未发布')).toBeNull();
+
+    resolveStatus({
+      items: [
+        {
+          instance_id: 'inst-1',
+          config_publish: { state: 'unpublished', published_at: null },
+          collector_process: {
+            state: 'reported',
+            status: 0,
+            report_stale: false,
+            removed_node_name: ''
+          },
+          last_log: { state: 'empty', ingested_at: null }
+        }
+      ]
+    });
+
+    expect(await screen.findByText('未发布')).toBeTruthy();
+    expect(screen.queryByText('table-loading')).toBeNull();
+  });
+
+  it('keeps the list when the page status request fails', async () => {
+    api.getCollectTypes.mockResolvedValue([]);
+    api.getDisplayCategoryEnum.mockResolvedValue([]);
+    api.getLogExtractors.mockResolvedValue({ can_operate: false });
+    api.getInstanceList.mockResolvedValue({
+      count: 1,
+      items: [
+        {
+          id: 'inst-1',
+          name: '接入文件',
+          collect_type__collector: 'Vector',
+          organization: []
+        }
+      ]
+    });
+    api.getCollectInstanceStatusPage.mockRejectedValue(new Error('down'));
+
+    render(<ReceivePage />);
+
+    expect(await screen.findByRole('button', { name: '接入文件' })).toBeTruthy();
+    expect(await screen.findAllByText('暂时查不到')).toHaveLength(2);
+    const failedCollector = screen
+      .getByRole('button', { name: '接入文件' })
+      .closest('tr')
+      ?.querySelectorAll('td')[3]
+      ?.querySelector('.ant-tag');
+    expect(failedCollector?.textContent).toBe('Vector');
+    expect(failedCollector?.getAttribute('aria-label')).toBe('暂时查不到');
   });
 });

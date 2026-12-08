@@ -7,7 +7,9 @@ import {
   Dropdown,
   Popconfirm,
   Space,
-  Modal
+  Modal,
+  Tag,
+  Tooltip
 } from 'antd';
 import CatalogScopeSegmented from '@/components/catalog-scope-segmented';
 import ToolbarSplitShell from '@/components/toolbar-split-shell';
@@ -44,6 +46,12 @@ import {
 } from './logExtractorLogic';
 import { buildReceiveTree, ReceiveCollectType } from './receiveTree';
 import CollectStatusDrawer from './collectStatusDrawer';
+import {
+  CollectInstanceStatus,
+  formatListCollectStatus,
+  unavailableListCollectStatus
+} from './collectStatusCopy';
+import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 const { confirm } = Modal;
 
 type TableRowSelection<T extends object = object> =
@@ -59,9 +67,11 @@ const Asset = () => {
     getCollectTypes,
     getDisplayCategoryEnum,
     getLogExtractors,
-    getCollectInstanceStatus
+    getCollectInstanceStatus,
+    getCollectInstanceStatusPage
   } = useLogApi();
   const { t } = useTranslation();
+  const { convertToLocalizedTime } = useLocalizedTime();
   const router = useRouter();
   const searchParams = useSearchParams();
   const commonContext = useCommon();
@@ -83,6 +93,10 @@ const Asset = () => {
   });
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
+  const [statusById, setStatusById] = useState<
+    Record<string, CollectInstanceStatus>
+  >({});
+  const [statusFailed, setStatusFailed] = useState(false);
   const [searchText, setSearchText] = useState<string>('');
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [frequence, setFrequence] = useState<number>(0);
@@ -128,6 +142,22 @@ const Asset = () => {
     onClick: handleAssetMenuClick
   };
 
+  const cellsFor = (record: TableDataItem) => {
+    if (statusFailed) {
+      return unavailableListCollectStatus(t);
+    }
+    const status = statusById[String(record.id)];
+    if (!status) {
+      return {
+        publishText: '',
+        processTag: null,
+        processStaleText: null,
+        lastLogText: ''
+      };
+    }
+    return formatListCollectStatus(status, t, convertToLocalizedTime);
+  };
+
   const columns: ColumnItem[] = [
     {
       title: t('common.name'),
@@ -148,38 +178,6 @@ const Asset = () => {
           {name}
         </Button>
       )
-    },
-    {
-      title: t('common.belongingGroup'),
-      dataIndex: 'organization',
-      key: 'organization',
-      render: (_, { organization }) => (
-        <EllipsisWithTooltip
-          className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
-          text={
-            organization?.length
-              ? showGroupName(organization, organizationList)
-              : t('common.unassigned')
-          }
-        />
-      )
-    },
-    {
-      title: t('log.integration.collectionMethod'),
-      dataIndex: 'collect_type__name',
-      key: 'collect_type__name',
-      render: (_: string, record: TableDataItem) => {
-        return (
-          collectTypeMap[record.collect_type_id] ||
-          record.collect_type__name ||
-          '--'
-        );
-      }
-    },
-    {
-      title: t('log.integration.collector'),
-      dataIndex: 'collect_type__collector',
-      key: 'collect_type__collector'
     },
     {
       title: t('log.integration.collectionNode'),
@@ -226,6 +224,76 @@ const Asset = () => {
           </div>
         );
       }
+    },
+    {
+      title: t('log.integration.collectionMethod'),
+      dataIndex: 'collect_type__name',
+      key: 'collect_type__name',
+      render: (_: string, record: TableDataItem) => {
+        return (
+          collectTypeMap[record.collect_type_id] ||
+          record.collect_type__name ||
+          '--'
+        );
+      }
+    },
+    {
+      title: t('log.integration.collector'),
+      dataIndex: 'collect_type__collector',
+      key: 'collect_type__collector',
+      render: (collector: string, record: TableDataItem) => {
+        const name = collector || '--';
+        const cells = cellsFor(record);
+        if (!cells.processTag) {
+          return name;
+        }
+        const detail = cells.processStaleText
+          ? t('log.integration.collectStatus.reportedWithStale', undefined, {
+            status: cells.processTag.text,
+            stale: cells.processStaleText
+          })
+          : cells.processTag.text;
+        return (
+          <div className="flex flex-nowrap gap-1">
+            <Tooltip title={detail}>
+              <Tag
+                aria-label={detail}
+                color={cells.processTag.color}
+                className="py-1 px-2"
+              >
+                {name}
+              </Tag>
+            </Tooltip>
+          </div>
+        );
+      }
+    },
+    {
+      title: t('log.integration.collectStatus.configPublishTime'),
+      dataIndex: 'config_publish',
+      key: 'config_publish',
+      render: (_: unknown, record: TableDataItem) => cellsFor(record).publishText
+    },
+    {
+      title: t('log.integration.collectStatus.lastIngestedColumn'),
+      dataIndex: 'last_log',
+      key: 'last_log',
+      render: (_: unknown, record: TableDataItem) => cellsFor(record).lastLogText
+    },
+    {
+      title: t('common.belongingGroup'),
+      dataIndex: 'organization',
+      key: 'organization',
+      render: (_, { organization }) => (
+        <EllipsisWithTooltip
+          className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
+          text={
+            organization?.length
+              ? showGroupName(organization, organizationList)
+              : t('common.unassigned')
+          }
+        />
+      )
     },
     {
       title: t('common.action'),
@@ -534,6 +602,8 @@ const Asset = () => {
     const currentRequestId = ++instanceRequestIdRef.current;
     try {
       setTableLoading(type !== 'timer');
+      setStatusById({});
+      setStatusFailed(false);
       const params = {
         page: pagination.current,
         page_size: pagination.pageSize,
@@ -546,11 +616,45 @@ const Asset = () => {
       });
       // 只有最新请求才处理数据
       if (currentRequestId !== instanceRequestIdRef.current) return;
-      setTableData(data?.items || []);
+      const items = data?.items || [];
+      setTableData(items);
       setPagination((prev: Pagination) => ({
         ...prev,
         total: data?.count || 0
       }));
+      setTableLoading(false);
+      const instanceIds = items
+        .map((item: TableDataItem) => String(item.id || ''))
+        .filter(Boolean);
+      if (!instanceIds.length) {
+        setStatusById({});
+        setStatusFailed(false);
+        return;
+      }
+      try {
+        const statusPage = await getCollectInstanceStatusPage(
+          { instance_ids: instanceIds },
+          { signal: abortController.signal }
+        );
+        if (currentRequestId !== instanceRequestIdRef.current) return;
+        const nextStatus: Record<string, CollectInstanceStatus> = {};
+        for (const item of statusPage?.items || []) {
+          if (item?.instance_id) {
+            nextStatus[String(item.instance_id)] = item;
+          }
+        }
+        setStatusById(nextStatus);
+        setStatusFailed(false);
+      } catch {
+        if (
+          abortController.signal.aborted ||
+          currentRequestId !== instanceRequestIdRef.current
+        ) {
+          return;
+        }
+        setStatusById({});
+        setStatusFailed(true);
+      }
     } finally {
       // 只有最新请求才控制 loading
       if (currentRequestId === instanceRequestIdRef.current) {

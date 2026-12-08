@@ -16,6 +16,7 @@ LOG_BODY = "LOG_BODY_SENTINEL_do_not_return"
 CONFIG_BODY = "CONFIG_BODY_SENTINEL_do_not_return"
 ENV_BODY = "ENV_CONFIG_SENTINEL_do_not_return"
 FAILURE_LOG = "event=collect_instance_last_log_failed instance_id=%s failed_stage=%s error_type=%s"
+PAGE_FAILURE_LOG = "event=collect_instance_last_log_failed instance_ids=%s failed_stage=%s error_type=%s"
 
 
 def make_request(data):
@@ -23,6 +24,17 @@ def make_request(data):
         user=SimpleNamespace(username="alice", domain="default", is_superuser=False),
         data=data,
         COOKIES={"current_team": "1", "include_children": "0"},
+    )
+
+
+def allow_many(monkeypatch, instances, permissions):
+    data = {}
+    for instance in instances:
+        bucket = data.setdefault(str(instance.collect_type_id), {"instance": []})
+        bucket["instance"].append({"id": instance.id, "permission": permissions})
+    monkeypatch.setattr(
+        "apps.log.views.collect_config.get_permissions_rules",
+        lambda *args, **kwargs: {"data": data, "team": [1]},
     )
 
 
@@ -332,4 +344,216 @@ def test_instance_search_does_not_add_last_log_fields(monkeypatch):
     assert "ingested_at" not in item
     assert "config_publish" not in item
     assert "collector_process" not in item
+    query.assert_not_called()
+
+    everything = CollectInstanceViewSet().search(make_request({"page": 1, "page_size": -1}))
+    assert everything.status_code == 200
+    assert "config_publish" not in payload(everything)["items"][0]
+    query.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_status_page_reads_the_current_page_once(monkeypatch):
+    file_instance = create_instance("file", "Vector", instance_id="inst-file", node_id="node-1")
+    nginx = create_instance("nginx", "Filebeat", instance_id="inst-nginx", node_id="node-1")
+    syslog = create_instance("syslog", "Vector", instance_id="inst-syslog", node_id="node-2")
+    kubernetes = create_instance("kubernetes", "Vector", instance_id="inst-k8s", node_id="node-k8s")
+    removed = CollectInstance.objects.create(
+        id="inst-removed",
+        name="inst-removed",
+        collect_type=file_instance.collect_type,
+        node_id="node-removed",
+        collector_node_removed=True,
+        removed_collector_node_name="edge-a",
+    )
+    CollectInstanceOrganization.objects.create(collect_instance=removed, organization=1)
+    allow_many(monkeypatch, [file_instance, nginx, syslog, kubernetes, removed], ["View"])
+    early = datetime(2026, 12, 1, 3, 0, tzinfo=timezone.utc)
+    late = datetime(2026, 12, 2, 4, 0, tzinfo=timezone.utc)
+    nginx_time = datetime(2026, 11, 1, 1, 0, tzinfo=timezone.utc)
+    removed_time = datetime(2026, 10, 10, 10, 10, tzinfo=timezone.utc)
+    CollectConfig.objects.create(id="cfg-early", collect_instance=file_instance, file_type="toml", is_child=True)
+    CollectConfig.objects.create(id="cfg-late", collect_instance=file_instance, file_type="toml", is_child=False)
+    CollectConfig.objects.create(id="cfg-nginx", collect_instance=nginx, file_type="yaml", is_child=True)
+    CollectConfig.objects.create(id="cfg-k8s", collect_instance=kubernetes, file_type="yaml", is_child=False)
+    CollectConfig.objects.create(id="cfg-kept", collect_instance=removed, file_type="toml", is_child=True)
+    node = Mock()
+    node.get_config_updated_at_by_ids.return_value = [
+        {"id": "cfg-early", "updated_at": format_rfc3339_utc(early), "content": CONFIG_BODY},
+        {"id": "cfg-late", "updated_at": format_rfc3339_utc(late), "env_config": {"token": ENV_BODY}},
+        {"id": "cfg-nginx", "updated_at": format_rfc3339_utc(nginx_time)},
+        {"id": "cfg-kept", "updated_at": format_rfc3339_utc(removed_time)},
+    ]
+    node.get_collector_process_facts.return_value = [
+        {"node_id": "node-1", "collector_name": "Vector", "node_exists": True, "collector_found": True, "status": 0, "report_stale": False},
+        {"node_id": "node-1", "collector_name": "Filebeat", "node_exists": True, "collector_found": True, "status": 2, "report_stale": True},
+        {"node_id": "node-2", "collector_name": "Vector", "node_exists": True, "collector_found": True, "status": 0, "report_stale": False},
+    ]
+    monkeypatch.setattr("apps.log.services.collect_instance_status.NodeMgmt", lambda: node)
+
+    def query_rows(sent_query, start, end, limit=1):
+        assert limit == 1
+        assert "stats by (" not in sent_query
+        span = datetime.fromisoformat(end.replace("Z", "+00:00")) - datetime.fromisoformat(start.replace("Z", "+00:00"))
+        assert span == timedelta(minutes=VictoriaLogsConstants.QUERY_MAX_WINDOW_MINUTES)
+        if quote_logsql_value(file_instance.id) in sent_query:
+            return [{"ingested_at": "2026-12-06T01:02:03.000Z", "_msg": LOG_BODY}]
+        if quote_logsql_value(kubernetes.id) in sent_query:
+            return [{"ingested_at": "2026-12-05T00:00:00.000Z", "_msg": LOG_BODY}]
+        return []
+
+    query = Mock(side_effect=query_rows)
+    monkeypatch.setattr("apps.log.services.collect_instance_status._query_rows", query)
+
+    response = CollectInstanceViewSet().collect_status_page(
+        make_request({"instance_ids": [file_instance.id, nginx.id, syslog.id, kubernetes.id, removed.id], "query": LOG_BODY})
+    )
+
+    assert response.status_code == 200
+    body = payload(response)
+    assert [item["instance_id"] for item in body["items"]] == [
+        file_instance.id,
+        nginx.id,
+        syslog.id,
+        kubernetes.id,
+        removed.id,
+    ]
+    assert body["items"][0]["config_publish"] == {"state": "published", "published_at": format_rfc3339_utc(late)}
+    assert body["items"][0]["collector_process"]["status"] == 0
+    assert body["items"][0]["last_log"] == {"state": "found", "ingested_at": "2026-12-06T01:02:03.000Z"}
+    assert body["items"][1]["config_publish"]["published_at"] == format_rfc3339_utc(nginx_time)
+    assert body["items"][1]["collector_process"] == {
+        "state": "reported",
+        "status": 2,
+        "report_stale": True,
+        "removed_node_name": "",
+    }
+    assert body["items"][1]["last_log"] == {"state": "empty", "ingested_at": None}
+    assert body["items"][2]["config_publish"] == {"state": "unpublished", "published_at": None}
+    assert body["items"][2]["last_log"] == {"state": "unsupported", "ingested_at": None}
+    assert body["items"][3]["config_publish"]["state"] == "not_applicable"
+    assert body["items"][3]["collector_process"]["state"] == "not_applicable"
+    assert body["items"][3]["last_log"] == {"state": "found", "ingested_at": "2026-12-05T00:00:00.000Z"}
+    assert body["items"][4]["config_publish"]["published_at"] == format_rfc3339_utc(removed_time)
+    assert body["items"][4]["collector_process"] == {
+        "state": "node_removed",
+        "status": None,
+        "report_stale": False,
+        "removed_node_name": "edge-a",
+    }
+    assert CONFIG_BODY not in response_text(response)
+    assert ENV_BODY not in response_text(response)
+    assert LOG_BODY not in response_text(response)
+    assert set(node.get_config_updated_at_by_ids.call_args.args[0]) == {"cfg-early", "cfg-late", "cfg-nginx", "cfg-kept"}
+    node.get_config_updated_at_by_ids.assert_called_once()
+    node.get_collector_process_fact.assert_not_called()
+    pairs = node.get_collector_process_facts.call_args.args[0]
+    assert {(item["node_id"], item["collector_name"]) for item in pairs} == {
+        ("node-1", "Vector"),
+        ("node-1", "Filebeat"),
+        ("node-2", "Vector"),
+    }
+    assert query.call_count == 4
+    sent_queries = [call.args[0] for call in query.call_args_list]
+    assert sent_queries == [
+        f"instance_id:{quote_logsql_value(instance_id)} | stats max(_time) as ingested_at"
+        for instance_id in (file_instance.id, nginx.id, kubernetes.id, removed.id)
+    ]
+    assert all(quote_logsql_value(syslog.id) not in sent_query for sent_query in sent_queries)
+    assert all(call.kwargs["limit"] == 1 for call in query.call_args_list)
+
+
+@pytest.mark.django_db
+def test_status_page_keeps_publish_and_process_when_log_query_fails(monkeypatch, caplog):
+    first = create_instance("file", "Vector", instance_id="inst-a", node_id="node-a")
+    second = create_instance("docker", "Vector", instance_id="inst-b", node_id="node-a")
+    allow_many(monkeypatch, [first, second], ["View"])
+    node = Mock()
+    node.get_config_updated_at_by_ids.return_value = []
+    node.get_collector_process_facts.return_value = [
+        {"node_id": "node-a", "collector_name": "Vector", "node_exists": True, "collector_found": True, "status": 0, "report_stale": False}
+    ]
+    monkeypatch.setattr("apps.log.services.collect_instance_status.NodeMgmt", lambda: node)
+    original = RuntimeError(LOG_BODY)
+    query = Mock(side_effect=original)
+    monkeypatch.setattr("apps.log.services.collect_instance_status._query_rows", query)
+    caplog.set_level(logging.ERROR, logger="log")
+
+    response = CollectInstanceViewSet().collect_status_page(make_request({"instance_ids": [first.id, second.id]}))
+
+    assert response.status_code == 200
+    items = payload(response)["items"]
+    assert items[0]["config_publish"]["state"] == "unpublished"
+    assert items[0]["collector_process"]["status"] == 0
+    assert items[0]["last_log"] == {"state": "unavailable", "ingested_at": None}
+    assert items[1]["last_log"] == {"state": "unavailable", "ingested_at": None}
+    assert query.call_count == 1
+    records = [record for record in caplog.records if record.name == "log" and record.msg == PAGE_FAILURE_LOG]
+    assert len(records) == 1
+    record = records[0]
+    assert record.levelno == logging.ERROR
+    assert record.args == ("inst-a,inst-b", "query", "RuntimeError")
+    assert record.getMessage() == ("event=collect_instance_last_log_failed instance_ids=inst-a,inst-b failed_stage=query error_type=RuntimeError")
+    exc_type, exc_value, exc_tb = record.exc_info
+    assert exc_type is RuntimeError
+    assert exc_value is not original
+    assert str(exc_value) == "collect instance last log query failed"
+    assert original.args == (LOG_BODY,)
+    assert exc_tb is original.__traceback__
+    frame_names = []
+    cursor = exc_tb
+    while cursor is not None:
+        frame_names.append(cursor.tb_frame.f_code.co_name)
+        cursor = cursor.tb_next
+    assert "_page_last_logs" in frame_names
+    formatted = logging.Formatter().format(record)
+    assert LOG_BODY not in record.getMessage()
+    assert LOG_BODY not in str(exc_value)
+    assert LOG_BODY not in formatted
+    assert LOG_BODY not in caplog.text
+    assert formatted.count("Traceback (most recent call last)") == 1
+
+
+@pytest.mark.django_db
+def test_status_page_over_limit_does_not_query_logs(monkeypatch):
+    node = Mock()
+    monkeypatch.setattr("apps.log.services.collect_instance_status.NodeMgmt", lambda: node)
+    query = Mock()
+    monkeypatch.setattr("apps.log.services.collect_instance_status._query_rows", query)
+
+    response = CollectInstanceViewSet().collect_status_page(make_request({"instance_ids": [f"inst-{index}" for index in range(101)]}))
+
+    assert response.status_code == 400
+    query.assert_not_called()
+    node.get_config_updated_at_by_ids.assert_not_called()
+    node.get_collector_process_facts.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_status_page_requires_view_permission(monkeypatch):
+    instance = create_instance("file", "Vector", instance_id="inst-page-denied")
+    allow(monkeypatch, instance, ["Operate"])
+    node = Mock()
+    monkeypatch.setattr("apps.log.services.collect_instance_status.NodeMgmt", lambda: node)
+    query = Mock()
+    monkeypatch.setattr("apps.log.services.collect_instance_status._query_rows", query)
+
+    response = CollectInstanceViewSet().collect_status_page(make_request({"instance_ids": [instance.id]}))
+
+    assert response.status_code == 403
+    query.assert_not_called()
+    node.get_collector_process_facts.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_status_page_missing_instance_uses_existing_absence_response(monkeypatch):
+    instance = create_instance("file", "Vector", instance_id="inst-page-present")
+    allow(monkeypatch, instance, ["View"])
+    query = Mock()
+    monkeypatch.setattr("apps.log.services.collect_instance_status._query_rows", query)
+
+    response = CollectInstanceViewSet().collect_status_page(make_request({"instance_ids": [instance.id, "missing-instance"]}))
+
+    assert response.status_code == 400
+    assert json.loads(response.content)["message"] == "collect instance does not exist"
     query.assert_not_called()

@@ -45,6 +45,7 @@ NATS handlers（`@nats_client.register`，`nats/node.py`）：
 - `install_collector(data)` / `install_managed_component(data)`：经 NATS 触发采集器 / 受管组件安装，二者复用同一安装流程。
 - `install_controller(data, organization_ids)`：经 NATS 触发控制器远程安装，契约对齐 REST `controller/install`；不含卸载、重试、手动安装或任务查询。调用方须单独传入已授权 `organization_ids`，不得把身份或组织范围写进 `data`。
 - `get_cloud_region_proxy_address(cloud_region_id, organization_ids)`：返回云区域代理地址，支持按组织过滤；优先读 `CloudRegion.proxy_address`，为空时回退环境变量 `PROXY_ADDRESS`。
+- `get_config_updated_at_by_ids` / `get_collector_process_fact` / `get_collector_process_facts`：给日志接收状态用的窄读取。时间只返回配置 id 与 `updated_at`。进程按节点一次返回展示状态和心跳是否过期，不返回配置正文或环境变量。
 
 ## 4. 通信机制【已实现/已存在】
 - NATS：`nats/{node,permission}.py` 节点数据同步与权限。安装日志事件流走 NATS core 订阅：`installer.py` 通过 `subscribe_lines_sync` 订阅普通 subject `executor.stream.{execution_id}`，并未使用 JetStream 持久消费者（`tasks/installer.py:591-604`）。`subscribe_lines_sync` 定义在服务端顶层包 `server/nats_client/clients.py:256-285`（用 `nc.subscribe(subject, cb=...)` 即 core 订阅）；同文件另有 JetStream 原语 `ensure_stream`/`iter_jetstream_subject`（`server/nats_client/clients.py:304,332`），但 node_mgmt installer 未引用。

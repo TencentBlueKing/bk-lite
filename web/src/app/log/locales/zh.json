@@ -341,6 +341,7 @@
         "configPublishTime": "配置发布时间",
         "collectorProcess": "采集器进程状态",
         "lastIngestedTime": "最后一条入库时间",
+        "lastIngestedColumn": "最后入库时间",
         "unpublished": "未发布",
         "notApplicable": "不适用",
         "nodeRemoved": "节点已删除：{name}",

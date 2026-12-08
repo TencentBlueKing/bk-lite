@@ -119,6 +119,17 @@ const useIntegrationApi = () => {
     return await post('/log/collect_instances/collect_status/', data);
   };
 
+  const getCollectInstanceStatusPage = async (
+    data: { instance_ids: string[] },
+    config?: AxiosRequestConfig
+  ) => {
+    return await post(
+      '/log/collect_instances/collect_status_page/',
+      data,
+      config
+    );
+  };
+
   const getInstanceList = async (
     data: {
       collect_type_id?: React.Key;
@@ -375,6 +386,7 @@ const useIntegrationApi = () => {
     batchCreateInstances,
     getInstanceList,
     getCollectInstanceStatus,
+    getCollectInstanceStatusPage,
     getCloudRegionList,
     createK8sInstance,
     getK8sCommand,

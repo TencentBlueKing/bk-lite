@@ -150,3 +150,42 @@ def test_install_only_collector_maps_installing_and_not_started():
     assert unknown["collector_found"] is False
     assert unknown["status"] is None
     assert unknown["report_stale"] is False
+
+
+def test_process_facts_return_each_requested_collector_without_config_body():
+    region = _region("collect-status-page-facts")
+    filebeat = _collector("page-filebeat", "Filebeat")
+    vector = _collector("page-vector", "Vector")
+    node = _node(region, "node-page")
+    other = _node(region, "node-other", name="node-b")
+    node.status = {
+        "collectors": [
+            {"collector_id": filebeat.id, "status": 0, "verbose_message": LOG_SENTINEL},
+            {"collector_id": vector.id, "status": 3, "message": LOG_SENTINEL},
+        ]
+    }
+    node.save(update_fields=["status"])
+    Node.objects.filter(id=node.id).update(updated_at=timezone.now())
+
+    rows = NatsService().get_collector_process_facts(
+        [
+            {"node_id": node.id, "collector_name": "Filebeat"},
+            {"node_id": node.id, "collector_name": "Vector"},
+            {"node_id": other.id, "collector_name": "Filebeat"},
+            {"node_id": "missing-node", "collector_name": "Vector"},
+        ]
+    )
+
+    by_pair = {(row["node_id"], row["collector_name"]): row for row in rows}
+    assert by_pair[(node.id, "Filebeat")]["status"] == 0
+    assert by_pair[(node.id, "Filebeat")]["collector_found"] is True
+    assert by_pair[(node.id, "Vector")]["status"] == 3
+    assert by_pair[(other.id, "Filebeat")]["collector_found"] is False
+    assert by_pair[(other.id, "Filebeat")]["node_exists"] is True
+    assert by_pair[("missing-node", "Vector")]["node_exists"] is False
+    rendered = json.dumps(rows, ensure_ascii=False)
+    assert CONTENT_SENTINEL not in rendered
+    assert ENV_SENTINEL not in rendered
+    assert LOG_SENTINEL not in rendered
+    for row in rows:
+        assert set(row) == {"node_id", "collector_name", "node_exists", "collector_found", "status", "report_stale"}

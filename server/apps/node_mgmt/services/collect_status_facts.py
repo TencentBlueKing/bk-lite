@@ -34,11 +34,59 @@ def get_config_updated_at_by_ids(ids):
 
 def get_collector_process_fact(node_id, collector_name):
     """返回某个节点上指定采集器的展示状态，以及心跳是否超出在线窗口。"""
-    node_key = str(node_id or "").strip()
-    if not node_key:
+    rows = get_collector_process_facts([{"node_id": node_id, "collector_name": collector_name}])
+    if not rows:
         return _absent_process()
+    row = rows[0]
+    return {
+        "node_exists": row["node_exists"],
+        "collector_found": row["collector_found"],
+        "status": row["status"],
+        "report_stale": row["report_stale"],
+    }
 
-    node = Node.objects.filter(id=node_key).only("id", "updated_at", "status").first()
+
+def get_collector_process_facts(pairs):
+    """按节点一次读取本页要看的采集器展示状态，不返回配置正文。"""
+    normalized = _normalize_pairs(pairs)
+    if not normalized:
+        return []
+
+    node_ids = list({node_id for node_id, _collector_name in normalized})
+    nodes = {node.id: node for node in Node.objects.filter(id__in=node_ids).only("id", "updated_at", "status")}
+    install_by_node = {}
+    for row in NodeCollectorInstallStatus.objects.filter(node_id__in=node_ids).select_related("collector"):
+        install_by_node.setdefault(row.node_id, []).append(row)
+
+    reported_by_node = {}
+    all_reported = []
+    for node_id, node in nodes.items():
+        status_payload = node.status if isinstance(node.status, dict) else {}
+        reported = status_payload.get("collectors") or []
+        if not isinstance(reported, list):
+            reported = []
+        reported_by_node[node_id] = reported
+        all_reported.extend(item for item in reported if isinstance(item, dict))
+    all_installs = [row for rows in install_by_node.values() for row in rows]
+    names = _collector_names(all_reported, all_installs)
+
+    return [
+        {
+            "node_id": node_id,
+            "collector_name": collector_name,
+            **_fact_for_loaded_node(
+                nodes.get(node_id),
+                collector_name,
+                reported_by_node.get(node_id, []),
+                install_by_node.get(node_id, []),
+                names,
+            ),
+        }
+        for node_id, collector_name in normalized
+    ]
+
+
+def _fact_for_loaded_node(node, collector_name, reported, install_rows, names):
     if node is None:
         return _absent_process()
 
@@ -51,13 +99,6 @@ def get_collector_process_fact(node_id, collector_name):
             "status": None,
             "report_stale": report_stale,
         }
-
-    status_payload = node.status if isinstance(node.status, dict) else {}
-    reported = status_payload.get("collectors") or []
-    if not isinstance(reported, list):
-        reported = []
-    install_rows = list(NodeCollectorInstallStatus.objects.filter(node_id=node.id).select_related("collector"))
-    names = _collector_names(reported, install_rows)
 
     seen_ids = set()
     for item in reported:
@@ -98,6 +139,26 @@ def get_collector_process_fact(node_id, collector_name):
         "status": None,
         "report_stale": report_stale,
     }
+
+
+def _normalize_pairs(pairs):
+    if not isinstance(pairs, (list, tuple)):
+        return []
+    normalized = []
+    seen = set()
+    for item in pairs:
+        if not isinstance(item, dict):
+            continue
+        node_id = str(item.get("node_id") or "").strip()
+        if not node_id:
+            continue
+        collector_name = str(item.get("collector_name") or "").strip()
+        key = (node_id, collector_name)
+        if key in seen:
+            continue
+        seen.add(key)
+        normalized.append(key)
+    return normalized
 
 
 def _normalize_ids(ids):

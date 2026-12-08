@@ -719,6 +719,12 @@ class NatsService:
 
         return get_collector_process_fact(node_id, collector_name)
 
+    def get_collector_process_facts(self, pairs: list):
+        """按节点一次返回本页采集器的展示状态，不返回配置正文。"""
+        from apps.node_mgmt.services.collect_status_facts import get_collector_process_facts
+
+        return get_collector_process_facts(pairs)
+
     def update_child_config_content(self, id, content, env_config=None, replace_env=False):
         """更新子配置内容"""
 
@@ -1160,6 +1166,12 @@ def get_config_updated_at_by_ids(ids: list):
 def get_collector_process_fact(node_id, collector_name):
     """返回节点上指定采集器的展示状态，以及心跳是否超出在线窗口。"""
     return NatsService().get_collector_process_fact(node_id, collector_name)
+
+
+@nats_client.register
+def get_collector_process_facts(pairs: list):
+    """按节点一次返回本页采集器的展示状态，不返回配置正文。"""
+    return NatsService().get_collector_process_facts(pairs)
 
 
 @nats_client.register
