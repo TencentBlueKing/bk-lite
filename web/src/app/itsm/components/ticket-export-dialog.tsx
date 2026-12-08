@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Alert, Button, Checkbox, Radio, Select } from 'antd';
+import { FieldTip } from './field-row';
 import { ItsmModal } from './interaction-surfaces';
 import { useItsmApi } from '../api/useItsmApi';
 import type { TicketCenterFilters, TicketExportCatalog } from '../types';
@@ -107,7 +108,7 @@ export function TicketExportDialog({ filters, selected, total, onClose, onSubmit
         </div>
       </section>}
       <section aria-label="表单字段" className="flex flex-col gap-2 border-t border-[var(--color-border)] pt-3">
-        <h3 className="m-0 text-sm font-semibold">表单字段</h3>
+        <h3 className="m-0 inline-flex items-center text-sm font-semibold">表单字段{!filters.workflow_id && workflowId ? <FieldTip tip="其他流程的工单在这些表单列留空。" /> : null}</h3>
         {!filters.workflow_id && <Select aria-label="导出表单流程" showSearch allowClear filterOption={false} value={workflowId || undefined}
           placeholder="搜索流程以选择对应表单字段" loading={searching}
           options={workflowOptions.map(item => ({ value: String(item.id), label: item.name }))}
@@ -118,7 +119,6 @@ export function TicketExportDialog({ filters, selected, total, onClose, onSubmit
           loading={!currentForm} value={formColumns} options={formFields.map(field => ({ value: field.key, label: field.label }))}
           placeholder="选择要导出的表单字段" notFoundContent="暂无可导出的表单字段" onChange={setFormColumns} />}
         {currentForm?.error && <Alert type="warning" showIcon message={currentForm.error} />}
-        {!filters.workflow_id && workflowId && <p className="m-0 text-xs text-[var(--color-text-3)]">其他流程的工单在这些表单列留空。</p>}
       </section>
     </div>
   </ItsmModal>;

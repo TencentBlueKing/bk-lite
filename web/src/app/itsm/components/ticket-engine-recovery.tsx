@@ -2,6 +2,7 @@
 
 import { Alert, App, Button, Input } from 'antd';
 import { showItsmError, useItsmErrorText } from '@/app/itsm/components/error-feedback';
+import { HandledRequestError } from '@/utils/request';
 import { useState } from 'react';
 import { useItsmApi } from '../api/useItsmApi';
 import { ticketActionLabel } from '../constants/node-catalog';
@@ -35,7 +36,11 @@ export function TicketEngineRecovery({ ticket, refresh }: { ticket: TicketDetail
       setOpen(false);
       await refresh();
     } catch (error) {
-      showItsmError(error, t('itsm.common.operationFailed', '操作失败，请重试'), message.error, true);
+      if (error instanceof HandledRequestError && error.status === 409) {
+        message.info('引擎尚未确认，请稍后再核对。');
+      } else {
+        showItsmError(error, t('itsm.common.operationFailed', '操作失败，请重试'), message.error, true);
+      }
     } finally {
       setBusy(false);
     }

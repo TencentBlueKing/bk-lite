@@ -97,7 +97,7 @@ export default function WorkflowListPage() {
         ? <Tag color="warning">V{row.draft_version_no} 草稿</Tag>
         : <Tag color={row.current_version_id || row.published_version_no?'processing':'default'}>{row.current_version_id
           ? `V${row.current_version_no} 已启用` : row.published_version_no ? `V${row.published_version_no} 已发布` : '无设计版本'}</Tag>},
-      {title:'操作',key:'action',fixed:'right',width:120,render:(_,row:WorkflowListItem)=><ItsmRowActions items={[
+      {title:'操作',key:'action',fixed:'right',width:200,render:(_,row:WorkflowListItem)=><ItsmRowActions items={[
         {key:'design',label:'设计',kind:'edit',hidden:!data.can_edit,onClick:()=>router.push(`/itsp/workflow/designer/${row.id}`)},
         {key:'versions',label:'版本管理',kind:'history',onClick:()=>void loadVersions(row)},
         {key:'export',label:'导出',kind:'export',more:true,onClick:()=>void exportFile(row)},

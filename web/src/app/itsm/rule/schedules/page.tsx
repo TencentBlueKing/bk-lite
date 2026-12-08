@@ -208,11 +208,8 @@ export default function Page() {
             <FieldRow label={t('itsm.ticket.flow')} required error={fieldErrors.workflow}>
               <Select aria-label="目标流程" status={fieldErrors.workflow ? 'error' : undefined} showSearch optionFilterProp="label" className="w-full" placeholder={t('itsm.rule.pickWorkflow')} value={workflowId} options={workflows.map((item) => ({ value: item.id, label: item.name }))} onChange={value => { setFieldErrors(current => ({ ...current, workflow: undefined })); setWorkflowId(value); }} />
             </FieldRow>
-            <FieldRow label="提单参数" required align="start" error={fieldErrors.form}>
-              <div className="flex flex-col gap-2">
-                <Input.TextArea aria-label="提单参数" status={fieldErrors.form ? 'error' : undefined} rows={4} value={formData} onChange={event => { setFieldErrors(current => ({ ...current, form: undefined })); setFormData(event.target.value); }} />
-                <span className="text-xs text-[var(--color-text-3)]">使用字段标识填写 JSON，例如 {'{"title":"例行巡检","priority":"normal"}'}。需填写目标流程的必填字段，未填写标题时使用任务名称。</span>
-              </div>
+            <FieldRow label="提单参数" required error={fieldErrors.form} tip={'使用字段标识填写 JSON，例如 {"title":"例行巡检","priority":"normal"}。需填写目标流程的必填字段，未填写标题时使用任务名称。'}>
+              <Input.TextArea aria-label="提单参数" status={fieldErrors.form ? 'error' : undefined} rows={4} value={formData} onChange={event => { setFieldErrors(current => ({ ...current, form: undefined })); setFormData(event.target.value); }} />
             </FieldRow>
             <FieldRow label={t('itsm.rule.notifyCol')}>
               <Switch checked={notify} onChange={setNotify} />

@@ -177,7 +177,8 @@ export function ScopedFetchControl({ field, context, children, value, onChange, 
         const merged = { ...next, options, fills: { ...prior?.fills, ...next.fills } };
         resultRef.current = merged; setResult(merged);
         const receipts = (form.getFieldValue('_field_receipts') || {}) as Record<string, string[]>;
-        if (next.receipt) form.setFieldValue('_field_receipts', { ...receipts, [field.key]: [...(dependenciesChanged ? [] : receipts[field.key] || []), next.receipt].slice(-20) });
+        // 预览不落回执。回写会让 antd 比较字段 meta，errors 与 warnings 是同一个空数组，开发态被当成循环引用报错。
+        if (next.receipt && !context.preview) form.setFieldValue('_field_receipts', { ...receipts, [field.key]: [...(dependenciesChanged ? [] : receipts[field.key] || []), next.receipt].slice(-20) });
         const current = form.getFieldValue(field.key);
         const option = next.options[0];
         if (defaultFirst && cfg.mode === 'options' && !query && (page === 1 || dependenciesChanged) && (current == null || current === '') && option) {
@@ -194,7 +195,7 @@ export function ScopedFetchControl({ field, context, children, value, onChange, 
     }, 300);
     return () => { clearTimeout(timer); sequence.current++; };
     // 配置和上下文以稳定序列化值参与依赖，避免表单重绘触发重复请求。
-  }, [api.ready, api.fetchField, binding, contextKey, depKey, query, page, refresh, path, field.key, defaultFirst, sharedFetches]);
+  }, [api.ready, api.fetchField, binding, context.preview, contextKey, depKey, query, page, refresh, path, field.key, defaultFirst, sharedFetches]);
   const refreshCurrent = (nextPage: number) => {
     manualRequest.current = { depKey, contextKey, binding, query, page: nextPage, values: currentStore.current.requestValues() };
     setPage(nextPage);

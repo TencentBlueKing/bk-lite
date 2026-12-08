@@ -318,3 +318,60 @@ html:not(.dark) .header-bg-scrolled {
   transform: translateY(-50%);
   margin-inline-start: 4px;
 }
+
+/* 轻提示和页内 Alert 保持单行密度：图标与文字对齐，堆叠只留一条窄缝。 */
+.ant-message .ant-message-notice {
+  padding: 2px 8px;
+}
+
+.ant-message .ant-message-notice-content {
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.ant-message .ant-message-custom-content > .anticon {
+  font-size: 14px;
+  margin-inline-end: 6px;
+}
+
+.ant-alert {
+  align-items: center;
+}
+
+.ant-alert-with-description {
+  align-items: flex-start;
+}
+
+.ant-alert-with-description .ant-alert-icon {
+  margin-top: 2px;
+}
+
+.ant-alert .ant-alert-message {
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.ant-alert-with-description .ant-alert-description {
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.ant-notification-notice {
+  padding: 12px 14px;
+}
+
+.ant-notification-notice-icon {
+  font-size: 16px;
+}
+
+.ant-notification-notice-message {
+  margin-bottom: 2px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.ant-notification-notice-description {
+  font-size: 13px;
+  line-height: 20px;
+}

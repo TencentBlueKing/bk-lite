@@ -3,6 +3,7 @@
 import { DeleteOutlined } from '@ant-design/icons';
 import { showItsmError } from '@/app/itsm/components/error-feedback';
 import { Alert, App, Button, Checkbox, Input, Tag } from 'antd';
+import { FieldTip } from '@/app/itsm/components/field-row';
 import { useCallback, useEffect, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { useItsmApi } from '../../api/useItsmApi';
@@ -87,8 +88,8 @@ export default function SurveyTemplatesPage() {
 
   return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
     <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: '搜索模板名称' }}
+      filters={<FieldTip tip="工单使用完结时的最新模板。评分和评价意见随问卷一同收集。" />}
       actions={data.can_add && <ItsmCreateButton onClick={() => open()} />} />
-    <p className="mb-3 mt-2 text-xs text-[var(--color-text-3)]">工单使用完结时的最新模板。评分和评价意见随问卷一同收集。</p>
     {loadError && <Alert className="mb-3" type="error" showIcon message={loadError} action={<Button onClick={() => void load()}>重试</Button>} />}
     <CustomTable<Template> fill rowKey="id" queryKey={keyword} loading={!loaded}
       dataSource={data.items.filter(template => template.name.toLowerCase().includes(keyword.trim().toLowerCase()))}
@@ -119,7 +120,7 @@ export default function SurveyTemplatesPage() {
         </div>
         <div className="flex flex-col gap-3">
           {editor.questions.map((question, index) => <div key={question.id}
-            className="flex flex-wrap items-center gap-3 rounded border border-[var(--color-border)] p-3">
+            className="flex flex-wrap items-center gap-3 rounded-lg bg-[var(--color-fill-1)] p-3">
             <label className="flex min-w-48 flex-1 flex-col gap-2">
               <span>
                 <span className="mr-1 text-[var(--color-fail)]" aria-hidden="true">*</span>

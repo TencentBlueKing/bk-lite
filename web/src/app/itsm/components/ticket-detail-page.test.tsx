@@ -30,19 +30,27 @@ const detail = (id: number) => ({
   fields: [{ key: 'node' + id, type: 'input', label: '节点字段' + id, required: true }], form_data: { ['node' + id]: '原值' },
   tasks: [1, 2].map(key => ({ id: key, node_id: 'node' + key, node_name: '处理' + key, can_operate: true, allowed_actions: ['save'] })),
 });
-it('展开流程图时只占左侧，协作栏仍与表单并排', async () => {
+it('展开流程图时占满一行，拖拽只改当次高度', async () => {
   api.getTicket.mockResolvedValue({ ...detail(1), nodes: [{ id: 'a', name: '处理', type: 'manual', state: 'current' }] });
   render(<App><TicketDetailPage /></App>);
-  fireEvent.click(await screen.findByRole('button', { name: '展开流程图' }));
+  fireEvent.click(await screen.findByRole('button', { name: '流程图' }));
   const board = screen.getByTestId('flow-board');
   const form = screen.getByRole('region', { name: '工单表单' });
   const aside = screen.getByRole('complementary', { name: '工单协作' });
-  expect(board.parentElement?.parentElement).toBe(form.parentElement);
-  expect(form.parentElement?.parentElement).toBe(aside.parentElement);
+  const separator = screen.getByRole('separator', { name: '调整流程图高度' });
+  expect(form.parentElement).toBe(aside.parentElement);
+  expect(form.parentElement?.contains(board)).toBe(false);
+  expect(board.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(form.parentElement?.className).toContain('gap-3');
   expect(form.className).toContain('rounded-md');
   expect(aside.className).toContain('rounded-md');
   expect(aside.className).not.toContain('border-l');
+  expect(separator.getAttribute('aria-valuenow')).toBe('320');
+  fireEvent.mouseDown(separator, { clientY: 400 });
+  fireEvent.mouseMove(document, { clientY: 460 });
+  fireEvent.mouseUp(document);
+  expect(separator.getAttribute('aria-valuenow')).toBe('380');
+  expect(window.localStorage.getItem('itsm-ticket-flow-height')).toBeNull();
 });
 
 it('读取无权工单后可返回或重试，切换并行任务后仅提交对应表单', async () => {

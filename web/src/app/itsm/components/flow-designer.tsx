@@ -43,6 +43,7 @@ import {
   type FlowDesign,
 } from '../constants/demo-flow';
 import { NODE_GROUPS, NODE_PALETTE, nodeLabelId } from '../constants/node-catalog';
+import { FieldTip } from './field-row';
 import { NodeSettings, flattenNodeFields } from './node-settings';
 import type { ConditionGroup, ConditionItem, FormFieldSchema } from '../types';
 import { ConditionBuilder } from './condition-builder';
@@ -1448,7 +1449,10 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
         {selected ? (
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-[var(--color-text-2)]">节点类型</span>
+              <span className="inline-flex items-center text-xs font-medium text-[var(--color-text-2)]">
+                节点类型
+                {selected.data.nodeType === 'parallel_condition' ? <FieldTip tip="并行条件可同时命中。" /> : null}
+              </span>
               <Tag className="m-0 w-fit">{selected.data.nodeType === 'placeholder' ? '待选择节点' : t(nodeLabelId(selected.data.nodeType))}</Tag>
             </div>
             <div className="flex flex-col gap-2">
@@ -1456,10 +1460,12 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
               <Input value={selected.data.label} onChange={(event) => patchSelected({ label: event.target.value })} />
             </div>
             {['auto', 'manual_trigger', 'rule_trigger', 'notice', 'cc', 'decision', 'knowledge', 'subprocess', 'subprocess_submit', 'call'].includes(selected.data.nodeType) && (
-              <div className="flex flex-col gap-2 rounded border border-[var(--color-border)] p-3">
+              <div className="flex flex-col gap-2 rounded-lg bg-[var(--color-fill-1)] p-3">
                 {['auto', 'manual_trigger', 'rule_trigger'].includes(selected.data.nodeType) && <>
-                  <span className="text-xs">执行动作</span>
-                  {selected.data.nodeType === 'manual_trigger' && <span className="text-xs text-[var(--color-text-3)]">处理人提交确认后执行动作；保存不会执行。</span>}
+                  <span className="inline-flex items-center text-xs">
+                    执行动作
+                    {selected.data.nodeType === 'manual_trigger' ? <FieldTip tip="处理人提交确认后执行动作；保存不会执行。" /> : null}
+                  </span>
                   {selected.data.nodeType === 'rule_trigger' && <><span className="text-xs">触发条件（不设置则始终执行）</span><ConditionBuilder fields={fields} fieldTypes={fieldTypes} value={selected.data.auto?.when as ConditionGroup | ConditionItem | undefined} onChange={when => patchSelected({ auto: { ...selected.data.auto, when } })} /></>}
                   <Select aria-label="执行动作" value={String(selected.data.auto?.kind || 'table')} options={[
                     { value: 'table', label: '写入数据表' }, { value: 'http', label: 'HTTP 请求' },
@@ -1488,7 +1494,6 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
                 {['subprocess', 'subprocess_submit', 'call'].includes(selected.data.nodeType) && <Input placeholder="子流程标识" value={String(selected.data.auto?.process_key || '')} onChange={(event) => patchSelected({ auto: { ...selected.data.auto, process_key: event.target.value } })} />}
               </div>
             )}
-            {selected.data.nodeType === 'parallel_condition' && <p className="text-xs text-[var(--color-text-3)]">并行条件可同时命中。</p>}
             {BRANCH_TYPES.has(selected.data.nodeType) ? <div className="flex flex-col gap-2">
               <div className="flex items-center">
                 <span className="text-xs font-semibold text-[var(--color-text-2)]">分支优先级</span>

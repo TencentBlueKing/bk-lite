@@ -2,6 +2,7 @@ import { Input, Switch, Tooltip } from 'antd';
 import type { CanvasEdge } from '../constants/demo-flow';
 import type { ConditionGroup, FormFieldSchema } from '../types';
 import { ConditionBuilder } from './condition-builder';
+import { FieldTip } from './field-row';
 
 interface Props {
   edge: CanvasEdge;
@@ -33,9 +34,11 @@ export function BranchEdgeSettings({ edge, parallel, index, total, fields, formF
       {handoff && !isDefault ? <span role="status" className="text-xs text-[var(--color-text-3)]">{handoff}</span> : null}
     </div>
     <div className="flex flex-col gap-2">
-      <span className="text-xs font-medium text-[var(--color-text-2)]">条件</span>
-      {isDefault ? <span className="text-xs text-[var(--color-text-3)]">其他条件都不满足时走这里</span> : <>
-        {parallel ? <span className="text-xs text-[var(--color-text-3)]">可与其他条件同时命中。</span> : null}
+      <span className="inline-flex items-center text-xs font-medium text-[var(--color-text-2)]">
+        条件
+        {isDefault ? <FieldTip tip="其他条件都不满足时走这里" /> : parallel ? <FieldTip tip="可与其他条件同时命中。" /> : null}
+      </span>
+      {isDefault ? null : <>
         <ConditionBuilder compact fields={fields} fieldTypes={fieldTypes} formFields={formFields} value={edge.data?.condition}
           onChange={(condition: ConditionGroup) => onChange({ condition })} />
       </>}

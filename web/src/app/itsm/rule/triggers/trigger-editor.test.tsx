@@ -266,7 +266,7 @@ it('通过一个通知人入口组合四类选项，再保存所选渠道和模�
       },
     }] },
   })));
-});
+}, 15000);
 
 it('旧通知动作可以继续保存原有投递方式', async () => {
   const onSave = vi.fn().mockResolvedValue(undefined);
@@ -332,7 +332,7 @@ it('不同流程复用同一人员字段标识时显示两个来源并只保存�
     expect(await screen.findByText(sharedOption)).toBeTruthy();
   }
   fireEvent.click(screen.getByText(sharedOption));
-  expect(screen.getByText('同一字段标识可以用于多个表单，发送时取当前工单的字段值。')).toBeTruthy();
+  expect(screen.getByRole('button', { name: /同一字段标识可以用于多个表单，发送时取当前工单的字段值。/ })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
 
   await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({

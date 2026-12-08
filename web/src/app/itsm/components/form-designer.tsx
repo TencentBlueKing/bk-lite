@@ -869,7 +869,7 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
             ) : null}
             <div className="flex flex-col gap-2">
               <span className="text-xs font-semibold text-[var(--color-text-2)]">校验</span>
-              <div className="flex items-center justify-between rounded-lg border border-[var(--color-border)] bg-[var(--color-fill-1)] px-3 py-2">
+              <div className="flex items-center justify-between rounded-lg bg-[var(--color-fill-1)] px-3 py-2">
                 <span className="text-xs font-medium text-[var(--color-text-1)]">必填</span>
                 <Switch checked={Boolean(selected.required)} onChange={(required) => patch(selected.key, { required })} />
               </div>

@@ -55,10 +55,9 @@ export function ConditionBuilder({ fields, fieldTypes = {}, formFields = [], val
   const addCondition = () => update([...items, emptyItem(fields[0] || '')]);
   const addGroup = () => update([...items, { logic: 'and', items: [emptyItem(fields[0] || '')] }]);
 
+  const surface = `flex min-w-0 flex-col gap-3 rounded-lg p-3 ${depth % 2 === 0 ? 'bg-[var(--color-fill-1)]' : 'bg-[var(--color-bg)]'}`;
   return (
-    <div className={!compact
-      ? 'flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-fill-1)] p-2.5'
-      : `flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--color-border)] p-3 ${depth === 0 ? 'bg-[var(--color-fill-1)]' : depth % 2 === 1 ? 'bg-[var(--color-bg)]' : 'bg-[var(--color-fill-2)]'}`}>
+    <div className={surface}>
       {compact ? <div className="flex items-center justify-between gap-2">
         <Select size="small" aria-label="条件关系" className="w-32" value={group.logic}
           options={[{ value: 'and', label: '并且 (AND)' }, { value: 'or', label: '或者 (OR)' }]}
@@ -71,15 +70,19 @@ export function ConditionBuilder({ fields, fieldTypes = {}, formFields = [], val
             <PlusOutlined />
           </button>
         </Dropdown>
-      </div> : <div className="flex items-center justify-between gap-2">
+      </div> : <div className="flex flex-wrap items-center justify-between gap-2">
         <Select size="small" aria-label="条件关系" className="w-32" value={group.logic}
           options={[{ value: 'and', label: '并且 (AND)' }, { value: 'or', label: '或者 (OR)' }]}
           onChange={(logic) => update(items, logic)} />
+        <div className="flex items-center gap-1">
+          <Button size="small" type="text" className="px-1" onClick={addCondition}>添加条件</Button>
+          <Button size="small" type="text" className="px-1" onClick={addGroup}>添加条件组</Button>
+        </div>
       </div>}
       {items.map((item, index) => 'logic' in item ? (
-        <div key={index} className={compact ? 'group/set relative' : 'rounded-md border border-[var(--color-border)] p-2'}>
-        <div className={compact ? 'min-w-0' : undefined}>
-        <ConditionBuilder compact={compact} depth={compact ? depth + 1 : 0} fields={fields} fieldTypes={fieldTypes} formFields={formFields} value={item}
+        <div key={index} className={compact ? 'group/set relative' : undefined}>
+        <div className="min-w-0">
+        <ConditionBuilder compact={compact} depth={depth + 1} fields={fields} fieldTypes={fieldTypes} formFields={formFields} value={item}
           onChange={next => update(items.map((row, i) => i === index ? next : row))} />
         </div>
         {compact
@@ -123,7 +126,7 @@ export function ConditionBuilder({ fields, fieldTypes = {}, formFields = [], val
           {items.length > 1 ? <QuietRemove label="删除条件" className="absolute top-1/2 right-0 -translate-y-1/2 group-hover/row:opacity-100" onClick={() => update(items.filter((_, i) => i !== index))} /> : null}
         </div>
       ) : (
-        <div key={`${item.field}-${index}`} className="flex min-w-0 flex-col gap-2 rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5">
+        <div key={`${item.field}-${index}`} className="flex min-w-0 flex-col gap-2">
           <div className="flex min-w-0 items-center gap-1">
             <Select
               aria-label="条件字段"
@@ -181,10 +184,6 @@ export function ConditionBuilder({ fields, fieldTypes = {}, formFields = [], val
           {findField(formFields, item.field)?.fetch?.mode === 'options' ? <span className="text-[11px] text-[var(--color-text-3)]">动态选项在设计时不加载，请填写实际值。</span> : null}
         </div>
       ))}
-      {compact ? null : <div className="grid grid-cols-2 gap-2">
-        <Button size="small" type="dashed" onClick={addCondition}>添加条件</Button>
-        <Button size="small" type="dashed" onClick={addGroup}>添加条件组</Button>
-      </div>}
     </div>
   );
 }

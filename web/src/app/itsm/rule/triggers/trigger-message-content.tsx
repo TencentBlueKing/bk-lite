@@ -1,7 +1,7 @@
 'use client';
 
 import { Mentions } from 'antd';
-import { useId, useRef } from 'react';
+import { useRef } from 'react';
 import { useTranslation } from '@/utils/i18n';
 
 const VARIABLE_POPUP_CLASS = 'itsm-trigger-notice-variables';
@@ -24,7 +24,6 @@ interface TriggerMessageContentProps {
 
 export function TriggerMessageContent({ ariaLabel, value, onChange, disabled }: TriggerMessageContentProps) {
   const { t } = useTranslation();
-  const hintId = useId();
   const editor = useRef<HTMLDivElement>(null);
   const popupContainer = () => editor.current?.closest<HTMLElement>('[role="dialog"]') ?? document.body;
   const variables = Object.entries(MESSAGE_VARIABLES).map(([key, name]) => ({
@@ -32,11 +31,10 @@ export function TriggerMessageContent({ ariaLabel, value, onChange, disabled }: 
   }));
   const namesByKey = new Map(variables.map(variable => [variable.key, variable.name]));
 
-  return <div ref={editor} className="space-y-1">
+  return <div ref={editor}>
     <Mentions
       className="w-full"
       aria-label={ariaLabel}
-      aria-describedby={hintId}
       getPopupContainer={popupContainer}
       popupClassName={VARIABLE_POPUP_CLASS}
       onKeyDown={event => {
@@ -62,6 +60,5 @@ export function TriggerMessageContent({ ariaLabel, value, onChange, disabled }: 
         </span>,
       }))}
     />
-    <p id={hintId} className="m-0 text-xs text-[var(--color-text-3)]">{t('itsm.rule.triggerNotifyVariableHint')}</p>
   </div>;
 }

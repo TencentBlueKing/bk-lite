@@ -169,11 +169,11 @@ function FlowCanvasTools({ fullscreen, onToggle }: { fullscreen: boolean; onTogg
 function FlowNavigation({ nodes, focusIds }: { nodes: TicketProgressNode[]; focusIds: string[] }) {
   const { fitView } = useReactFlow();
   const focus = (ids: string[]) => { void fitView({ ...focusOptions(ids), duration: 250 }); };
-  return <div className="flex w-full shrink-0 flex-wrap items-center gap-x-3 gap-y-2">
+  return <div className="flex w-full shrink-0 flex-wrap items-center gap-x-3 gap-y-1">
     <Select aria-label="定位流程节点" placeholder="搜索并定位节点" className="w-64 shrink-0" showSearch optionFilterProp="label" value={null}
       options={nodes.map(node => ({ value: node.id, label: node.name }))} onChange={id => focus([id])} />
-    <Button size="small" className="shrink-0" aria-label="定位当前节点" disabled={!focusIds.length} onClick={() => focus(focusIds)} icon={<AimOutlined />}>定位当前</Button>
-    <div className="ml-3 flex shrink-0 flex-wrap gap-x-3 gap-y-1 text-xs text-[var(--color-text-3)]" aria-label="节点状态图例">
+    <Button size="small" className="shrink-0 !text-[var(--color-text-2)] disabled:!text-[var(--color-text-3)]" aria-label="定位当前节点" disabled={!focusIds.length} onClick={() => focus(focusIds)} icon={<AimOutlined />}>定位当前</Button>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--color-text-3)]" aria-label="节点状态图例">
       {(['waiting', 'passed', 'accepted', 'rejected', 'current', 'failed'] as const).map((state) => <span key={state} className="flex items-center gap-1"><span className={`h-3 w-4 rounded-sm border-solid ${NODE_STATE_CLASS[state]}`} />{STATE_LABEL[state]}</span>)}
     </div>
   </div>;
@@ -198,7 +198,7 @@ export function TicketFlowBoard({ nodes, edges, open: openProp, onOpenChange }: 
       style: { stroke: taken ? 'var(--color-primary)' : 'var(--color-border)' },
     };
   });
-  const canvas = <ReactFlowProvider><div className="flex h-full min-h-0 flex-col"><div className="flex min-h-12 shrink-0 items-center border-b border-[var(--color-border)] px-4"><FlowNavigation nodes={prepared} focusIds={focusIds} /></div><div className="min-h-0 flex-1"><ReactFlow key={focusIds.join(',')}
+  const canvas = <ReactFlowProvider><div className="flex h-full min-h-0 flex-col"><div className="flex h-12 shrink-0 items-center border-b border-[var(--color-border)] px-4"><FlowNavigation nodes={prepared} focusIds={focusIds} /></div><div className="min-h-0 flex-1"><ReactFlow key={focusIds.join(',')}
     nodes={flowNodes} edges={flowEdges} nodeTypes={NODE_TYPES}
     minZoom={OVERVIEW.minZoom} fitView fitViewOptions={focusIds.length ? focusOptions(focusIds) : OVERVIEW}
     nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} proOptions={{ hideAttribution: true }}

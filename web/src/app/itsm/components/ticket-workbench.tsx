@@ -62,7 +62,7 @@ function TicketCenterSkeleton() {
   </div>;
 }
 
-export function TicketWorkbench({ initialTab = 'all', restoreView = false }: { initialTab?: string; restoreView?: boolean }) {
+export function TicketWorkbench({ initialTab = 'all', initialStatus = '', restoreView = false }: { initialTab?: string; initialStatus?: string; restoreView?: boolean }) {
   const api = useItsmApi();
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -72,8 +72,8 @@ export function TicketWorkbench({ initialTab = 'all', restoreView = false }: { i
   const [settingsReady, setSettingsReady] = useState(false);
   const [settingsError, setSettingsError] = useState('');
   const [tab, setTab] = useState(initialTab);
-  const [query, setQuery] = useState<Filters>({ ...EMPTY, tab: initialTab });
-  const [draft, setDraft] = useState<Filters>({ ...EMPTY, tab: initialTab });
+  const [query, setQuery] = useState<Filters>({ ...EMPTY, tab: initialTab, status: initialStatus });
+  const [draft, setDraft] = useState<Filters>({ ...EMPTY, tab: initialTab, status: initialStatus });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [viewReady, setViewReady] = useState(false);

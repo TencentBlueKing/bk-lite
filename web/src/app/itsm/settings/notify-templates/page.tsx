@@ -127,10 +127,9 @@ export default function NotifyTemplatesPage() {
           <FieldRow label={t('itsm.admin.noticeTitle')} required error={titleError}>
             <Input aria-label="通知标题" status={titleError ? 'error' : undefined} placeholder={t('itsm.admin.titleTpl')} value={title} onChange={(input) => { setTitle(input.target.value); setTitleError(''); }} />
           </FieldRow>
-          <FieldRow label={t('itsm.admin.content')} align="start">
+          <FieldRow label={t('itsm.admin.content')} tip="用 {{ title }}、{{ content }} 或 {{ url }} 引用事件提供的内容。">
             <Input.TextArea aria-label="通知内容" rows={4} placeholder={t('itsm.admin.contentTpl')} value={content} onChange={(input) => setContent(input.target.value)} />
           </FieldRow>
-          <p className="text-xs text-[var(--color-text-3)]">用 {'{{ title }}'}、{'{{ content }}'} 或 {'{{ url }}'} 引用事件提供的内容。</p>
         </div>
       </OperateModal>
     </div>

@@ -20,7 +20,10 @@ it('已结束的长流程默认展示全图，定位当前节点不可用',()=>{
   expect(locate.disabled).toBe(true);
   const legend = screen.getByLabelText('节点状态图例');
   expect(locate.parentElement).toBe(legend.parentElement);
-  expect(legend.parentElement?.parentElement?.className).toContain('border-b');
+  const bar = legend.parentElement?.parentElement;
+  expect(bar?.className).toContain('border-b');
+  expect(bar?.className).toContain('h-12');
+  expect(bar?.className).toContain('px-4');
   expect(screen.queryByRole('button',{name:'查看全图'})).toBeNull();
   fireEvent.click(screen.getByRole('button',{name:'适应画面'}));
   expect(fitView).toHaveBeenCalledWith(expect.objectContaining({ padding: 0.2, maxZoom: 1 }));

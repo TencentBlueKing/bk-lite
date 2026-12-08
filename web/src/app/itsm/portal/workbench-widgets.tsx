@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertOutlined, AppstoreOutlined, CheckCircleOutlined, ClockCircleOutlined, ClusterOutlined, FileAddOutlined, FileTextOutlined, StarFilled, StarOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { AlertOutlined, AppstoreOutlined, CheckCircleOutlined, ClockCircleOutlined, ClusterOutlined, FileAddOutlined, FileTextOutlined, StarFilled, StarOutlined, ThunderboltOutlined, UserOutlined } from '@ant-design/icons';
 import { Button, Empty, Pagination, TreeSelect } from 'antd';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import Link from 'next/link';
@@ -237,29 +237,39 @@ export function ServiceBrowser({ portal, search, onFavorite, pending, fromTicket
 
 export function PortalStatsGrid({ stats, half }: { stats: PortalDashboard['stats']; half?: boolean }) {
   const cells = [
-    { key: 'total', label: '可见工单', value: stats.total, icon: <FileTextOutlined />, ink: '#17243C', wash: '#EAF0FF' },
-    { key: 'todo', label: '我的待办', value: stats.todo, icon: <ClockCircleOutlined />, ink: '#E69500', wash: '#FFF4DE' },
-    { key: 'active', label: '进行中', value: stats.active, icon: <ThunderboltOutlined />, ink: '#2563EB', wash: '#EAF0FF' },
-    { key: 'finished', label: '已完成', value: stats.finished, icon: <CheckCircleOutlined />, ink: '#16A36A', wash: '#E5F5ED' },
+    { key: 'total', label: '可见工单', value: stats.total, href: '/itsp/tickets', icon: <FileTextOutlined />, ink: '#17243C', wash: '#EAF0FF' },
+    { key: 'todo', label: '我的待办', value: stats.todo, href: '/itsp/tickets?tab=mine', icon: <ClockCircleOutlined />, ink: '#E69500', wash: '#FFF4DE' },
+    { key: 'active', label: '进行中', value: stats.active, href: '/itsp/tickets?status=new,processing,suspended', icon: <ThunderboltOutlined />, ink: '#2563EB', wash: '#EAF0FF' },
+    { key: 'finished', label: '已完成', value: stats.finished, href: '/itsp/tickets?status=finished', icon: <CheckCircleOutlined />, ink: '#16A36A', wash: '#E5F5ED' },
   ];
-  return <div aria-label="工单统计" className={`grid gap-4 ${half ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-4'}`}>{cells.map(cell => <div key={cell.key} data-tone={cell.key} className="portal-card portal-stat flex min-h-[92px] min-w-0 cursor-default items-center gap-3 px-4">
+  return <div aria-label="工单统计" className={`grid gap-4 ${half ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-4'}`}>{cells.map(cell => <Link key={cell.key} href={cell.href} data-tone={cell.key} className="portal-card portal-stat flex min-h-[92px] min-w-0 items-center gap-3 px-4 no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
     <span aria-hidden className="portal-glyph portal-stat-glyph" style={{ color: cell.ink, background: cell.wash }}>{cell.icon}</span>
     <div className="min-w-0">
       <div className="portal-stat-label truncate">{cell.label}</div>
       <div className="portal-stat-value tabular-nums" style={{ color: cell.ink }}>{cell.value}</div>
     </div>
-  </div>)}</div>;
+  </Link>)}</div>;
 }
 
 export function TicketRows({ items, allowed }: { items: PortalTicket[]; allowed?: boolean }) {
   if (!items.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={allowed === false ? '暂无工单查看权限' : '暂无工单'} />;
-  return <div className="flex min-w-0 flex-col">{items.map(item => <Link key={item.id} href={`/itsp/tickets/${item.id}`} className="portal-row group flex min-w-0 items-center gap-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
-    <span className="min-w-0 flex-1">
-      <EllipsisWithTooltip text={item.title} className="portal-name truncate group-hover:text-[var(--color-primary)]" />
-      <span className="portal-meta mt-1 block tabular-nums">{item.sn}</span>
-    </span>
-    <StatusPill status={item.status} />
-  </Link>)}</div>;
+  return <div className="flex min-w-0 flex-col">{items.map(item => {
+    const people = item.assignees?.filter(Boolean) ?? [];
+    return <Link key={item.id} href={`/itsp/tickets/${item.id}`} className="portal-row group flex min-w-0 flex-col gap-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+      <span className="flex min-w-0 items-center gap-3">
+        <EllipsisWithTooltip text={item.title} className="portal-name min-w-0 flex-1 truncate group-hover:text-[var(--color-primary)]" />
+        <StatusPill status={item.status} />
+      </span>
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="portal-meta min-w-0 truncate tabular-nums">{item.sn}</span>
+        {item.node ? <span className="portal-node">{item.node}</span> : null}
+        {people.length ? <span className="inline-flex min-w-0 items-center gap-1 text-xs leading-4 text-[var(--color-text-2)]">
+          <UserOutlined className="portal-avatar" aria-hidden />
+          <span className="truncate">{people.join('、')}</span>
+        </span> : null}
+      </span>
+    </Link>;
+  })}</div>;
 }
 
 function trendLabels(length: number) {

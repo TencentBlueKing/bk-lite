@@ -15,20 +15,74 @@ import { useTranslation } from '@/utils/i18n';
 import { PortalStatsGrid, QuickEntries, ServiceBrowser, ServiceListRows, TicketRows, TrendChart } from './workbench-widgets';
 import './portal.css';
 
-const pulse = 'animate-neutral-pulse motion-reduce:animate-none rounded-md bg-[var(--color-fill-1)]';
+const bone = 'animate-neutral-pulse motion-reduce:animate-none bg-[var(--color-fill-2)]';
+const heroBone = 'portal-hero-bone animate-neutral-pulse motion-reduce:animate-none';
 const titleIcons: Record<WidgetType, ReactNode> = { stats: <AppstoreOutlined />, services: <AppstoreOutlined />, todo: <ClockCircleOutlined />, tickets: <FileTextOutlined />, trend: <CheckCircleOutlined />, announcements: <BellOutlined />, quick: <ThunderboltOutlined />, recents: <ClockCircleOutlined />, favorites: <StarOutlined /> };
 
-function PortalSkeleton() {
-  return <div role="status" aria-busy="true" aria-label="门户加载中…" className="itsm-portal is-plain flex flex-col gap-4">
-    <div aria-hidden="true" className="portal-hero">
-      <div className={`h-8 w-40 ${pulse}`} />
-      <div className={`mt-3 h-4 w-72 ${pulse}`} />
-      <div className={`mt-5 h-11 w-[58%] max-w-[720px] ${pulse}`} />
+function Bone({ className, hero = false }: { className: string; hero?: boolean }) {
+  return <div className={`${hero ? heroBone : bone} ${className}`} />;
+}
+
+function PortalWidgetSkeleton({ kind }: { kind: 'rows' | 'tiles' }) {
+  return <section className="portal-card portal-widget col-span-12 flex min-w-0 flex-col gap-3 overflow-hidden p-4 lg:col-span-6">
+    <div className="portal-head flex h-8 shrink-0 items-center justify-between gap-3">
+      <div className="flex min-w-0 items-center">
+        <Bone className="mr-2 size-4 rounded-sm" />
+        <Bone className="h-4 w-20 rounded-md" />
+      </div>
+      <Bone className="h-3.5 w-14 rounded-md" />
     </div>
-    <div aria-hidden="true" className="grid grid-cols-2 gap-4 md:grid-cols-4">{Array.from({ length: 4 }, (_, index) => <div key={index} className={`portal-card h-[92px] ${pulse}`} />)}</div>
-    <div aria-hidden="true" className="grid grid-cols-12 gap-4">
-      <div className={`portal-card col-span-12 h-36 lg:col-span-6 ${pulse}`} />
-      <div className={`portal-card col-span-12 h-36 lg:col-span-6 ${pulse}`} />
+    {kind === 'rows' ? <div className="flex min-h-0 flex-col">
+      {Array.from({ length: 3 }, (_, index) => <div key={index} className="portal-row flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-3">
+          <Bone className="h-4 w-2/5 rounded-md" />
+          <Bone className="h-5 w-12 rounded-full" />
+        </div>
+        <div className="flex items-center gap-2">
+          <Bone className="h-3 w-24 rounded-md" />
+          <Bone className="h-3 w-14 rounded-md" />
+          <Bone className="size-3.5 rounded-full" />
+          <Bone className="h-3 w-16 rounded-md" />
+        </div>
+      </div>)}
+    </div> : <div className="portal-quick-grid">
+      {Array.from({ length: 4 }, (_, index) => <div key={index} className="portal-tile portal-quick">
+        <Bone className="size-9 shrink-0 rounded-[10px]" />
+        <div className="min-w-0 flex-1 space-y-2">
+          <Bone className="h-4 w-2/3 rounded-md" />
+          <Bone className="h-3 w-4/5 rounded-md" />
+        </div>
+      </div>)}
+    </div>}
+  </section>;
+}
+
+function PortalSkeleton() {
+  return <div role="status" aria-busy="true" aria-label="门户加载中…" className="itsm-portal is-blue flex flex-col gap-4">
+    <div aria-hidden="true" className="portal-hero">
+      <Bone hero className="h-3 w-36 rounded-md" />
+      <Bone hero className="mt-3 h-8 w-48 rounded-md" />
+      <Bone hero className="mt-3 h-4 w-72 max-w-full rounded-md" />
+      <Bone hero className="portal-hero-search mt-4 h-10 w-full max-w-[560px] rounded-[10px]" />
+    </div>
+    <div aria-hidden="true" className="grid grid-cols-2 gap-4 md:grid-cols-4">
+      {Array.from({ length: 4 }, (_, index) => <div key={index} className="portal-card portal-stat flex min-h-[92px] items-center gap-3 px-4">
+        <Bone className="size-10 shrink-0 rounded-[10px]" />
+        <div className="min-w-0">
+          <Bone className="h-3.5 w-16 rounded-md" />
+          <Bone className="mt-2 h-7 w-10 rounded-md" />
+        </div>
+      </div>)}
+    </div>
+    <div aria-hidden="true" className="portal-grid flex flex-col gap-4">
+      <div className="portal-row-line">
+        <PortalWidgetSkeleton kind="rows" />
+        <PortalWidgetSkeleton kind="tiles" />
+      </div>
+      <div className="portal-row-line">
+        <PortalWidgetSkeleton kind="rows" />
+        <PortalWidgetSkeleton kind="tiles" />
+      </div>
     </div>
   </div>;
 }
