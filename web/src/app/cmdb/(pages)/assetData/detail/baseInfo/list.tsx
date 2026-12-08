@@ -47,6 +47,7 @@ import {
 import MonitorBindModal from './MonitorBindModal';
 import InstUuidCopy from '../../instUuidCopy';
 import { HandledRequestError } from '@/utils/request';
+import { DESCRIPTION_COLUMN, layoutDescriptionItems } from './descriptionLayout';
 
 const InfoList: React.FC<AssetDataFieldProps> = ({
   propertyList,
@@ -351,9 +352,9 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
           >
             <div
               key={item.key}
-              className={`flex items-center ${informationList.formItem}`}
+              className={`flex w-full ${item.attr_type === 'table' ? 'items-start' : 'items-center'} ${informationList.formItem}`}
             >
-              <div className="flex items-center flex-1 min-w-0">
+              <div className={`flex min-w-0 flex-1 ${item.attr_type === 'table' ? 'items-start' : 'items-center'}`}>
                 {item.isEdit ? (
                   <Form.Item
                     name={item.key}
@@ -402,7 +403,7 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
                 )}
               </div>
               <div
-                className={`flex flex-shrink-0 ${informationList.operateBtn} ${item.isEdit && item.attr_type === 'table' ? 'items-start self-start' : 'items-center'}`}
+                className={`flex flex-shrink-0 ${informationList.operateBtn} ${item.attr_type === 'table' ? 'items-start self-start' : 'items-center'}`}
               >
                 {item.isEdit ? (
                   <>
@@ -456,9 +457,6 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
             </div>
           </Form>
         );
-        if (item.attr_type === 'table') {
-          item.span = 2;
-        }
       });
     })
 
@@ -765,8 +763,8 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
             children: (
               <Descriptions
                 bordered
-                items={group.attrs || []}
-                column={2}
+                items={layoutDescriptionItems(group.attrs || [], DESCRIPTION_COLUMN)}
+                column={DESCRIPTION_COLUMN}
               />
             ),
           }))}

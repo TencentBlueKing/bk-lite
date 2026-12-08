@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeftOutlined, CheckCircleFilled, CloseCircleFilled, LoadingOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Button, Spin, Steps } from 'antd';
+import { Button, Spin, Steps, message } from 'antd';
 import dayjs from 'dayjs';
 import { useParams } from 'next/navigation';
 import { useCollectApi } from '@/app/cmdb/api';
@@ -15,6 +15,7 @@ import {
   collectTargetLabel,
   errorCodeText,
   executionRecords,
+  visibleFailureDetail,
   isKubernetesTask,
   progressNoteKey,
   progressStatus,
@@ -71,6 +72,8 @@ const ImmediateCollectionRunPage: React.FC = () => {
   const collectApi = useCollectApi();
   const collectApiRef = useRef(collectApi);
   collectApiRef.current = collectApi;
+  const tRef = useRef(t);
+  tRef.current = t;
   const [loading, setLoading] = useState(true);
   const [task, setTask] = useState<ImmediateTaskView | null>(null);
   const [pluginName, setPluginName] = useState('');
@@ -88,47 +91,68 @@ const ImmediateCollectionRunPage: React.FC = () => {
     let stopped = false;
     let pluginLoaded = false;
 
-    const load = async () => {
+    const load = async (manual: boolean): Promise<boolean> => {
       const api = collectApiRef.current;
+      const quiet = { suppressErrorNotification: true };
       const requests: Array<Promise<unknown>> = [
-        api.getCollectDetail(taskId),
-        api.getCollectRun(taskId),
+        manual ? api.getCollectDetail(taskId, quiet) : api.getCollectDetail(taskId),
+        manual ? api.getCollectRun(taskId, quiet) : api.getCollectRun(taskId),
       ];
-      if (!pluginLoaded) requests.push(api.getCollectModelTree());
+      if (!pluginLoaded) {
+        requests.push(manual ? api.getCollectModelTree(quiet) : api.getCollectModelTree());
+      }
       const [detailResult, runResult, treeResult] = await Promise.allSettled(requests);
-      if (stopped) return;
+      if (stopped) return false;
       if (detailResult.status === 'rejected') {
-        setMissing(true);
-        setLoading(false);
-        return;
+        if (!manual) {
+          setMissing(true);
+          setLoading(false);
+        }
+        return false;
       }
       const detail = detailResult.value as ImmediateTaskView;
-      setTask(detail);
-      setMissing(false);
-      if (!pluginLoaded && treeResult?.status === 'fulfilled' && Array.isArray(treeResult.value)) {
-        const plugin = resolveCollectPlugin(withPluginTabs(treeResult.value as TreeNode[]), detail);
-        setPluginName(cleanPluginName(plugin?.name).cleanName || detail.model_id || '');
-        pluginLoaded = true;
-      } else if (!pluginLoaded) {
-        setPluginName(detail.model_id || '');
-        pluginLoaded = true;
+      const runFailed = runResult.status === 'rejected';
+      if (!manual || !runFailed) {
+        setTask(detail);
+        setMissing(false);
+        if (!pluginLoaded && treeResult?.status === 'fulfilled' && Array.isArray(treeResult.value)) {
+          const plugin = resolveCollectPlugin(withPluginTabs(treeResult.value as TreeNode[]), detail);
+          setPluginName(cleanPluginName(plugin?.name).cleanName || detail.model_id || '');
+          pluginLoaded = true;
+        } else if (!pluginLoaded) {
+          setPluginName(detail.model_id || '');
+          pluginLoaded = true;
+        }
       }
-      const nextRun = runResult.status === 'fulfilled' ? unwrapImmediateRun(runResult.value) : null;
-      setRun(nextRun);
+      if (runFailed) {
+        if (!manual) setRun(null);
+        setLoading(false);
+        return false;
+      }
+      setRun(unwrapImmediateRun(runResult.value));
       setLoading(false);
+      return true;
     };
 
     refreshRef.current = async () => {
       if (stopped) return;
       setRefreshing(true);
       try {
-        await load();
+        const ok = await load(true);
+        if (stopped) return;
+        const text = tRef.current(
+          ok ? 'Collection.immediateRun.refreshSuccess' : 'Collection.immediateRun.refreshFailed',
+        );
+        if (ok) message.success(text);
+        else message.error(text);
+      } catch {
+        if (!stopped) message.error(tRef.current('Collection.immediateRun.refreshFailed'));
       } finally {
         if (!stopped) setRefreshing(false);
       }
     };
 
-    void load();
+    void load(false);
 
     return () => {
       stopped = true;
@@ -251,9 +275,9 @@ const ImmediateCollectionRunPage: React.FC = () => {
               </div>
               <ul className="m-0 flex list-none flex-col p-2">
                 {records.map((record) => {
-                  const failedDetail = record.visual === 'failed' ? errorCodeText(run?.error_code || '') : '';
-                  const detail = record.detail
-                    || failedDetail
+                  const reason = record.visual === 'failed' ? errorCodeText(record.errorCode || run?.error_code || '') : '';
+                  const stated = record.visual === 'failed' ? visibleFailureDetail(record.detail, reason) : record.detail;
+                  const detail = stated
                     || (record.visual === 'current'
                       ? t(`Collection.immediateRun.timeline.current.${record.id}`)
                       : t('Collection.immediateRun.timeline.waiting'));

@@ -315,7 +315,7 @@ async def probe(request):
     return response.raw(
         metric,
         content_type="text/plain; version=0.0.4; charset=utf-8",
-        status=202 if status_name == "accepted" else 429,
+        status=202 if status_name in {"accepted", "periodic_in_progress"} else 429,
     )
 
 

@@ -297,6 +297,8 @@ class TelegrafOneShotService:
         tags["oneshot_channel_id"] = config_id
         headers = dict(raw_headers)
         target_url = cls._COLLECT_URL
+        if not config_id.endswith("_test"):
+            headers["cmdbprogress_subject"] = "receive_collection_progress"
         if config_id.endswith("_test"):
             target_url = cls._PROBE_URL
             check_id = re.fullmatch(r"access-check-([1-9][0-9]*)", str(request_id or ""))
@@ -462,6 +464,14 @@ class TelegrafOneShotService:
             channel_id = tags.get("oneshot_channel_id")
             status = tags.get("status")
             task_id = (tags.get("task_id") or "")[:128]
+            if channel_id in channels and status == "periodic_in_progress":
+                channels[channel_id] = {
+                    "status": "failed",
+                    "task_id": task_id,
+                    "retryable": False,
+                    "error_type": "periodic_in_progress",
+                }
+                continue
             if channel_id in channels and accepted and status in cls.ACCEPTED_STATUSES and task_id:
                 parsed = {
                     "status": status,
