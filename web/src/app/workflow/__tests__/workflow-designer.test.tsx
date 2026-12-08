@@ -1516,6 +1516,80 @@ describe('编排中心正式设计器', { timeout: 30000 }, () => {
     });
   });
 
+  it('单节点作业调试将表单和上游测试值按类型提交给执行入口', async () => {
+    const script = 'printf "%s\\n" "$1" "${HOME}"';
+    const items = [{ name: '告警\n${fetch.output.body}' }];
+    const jobWorkflow = {
+      ...workflow,
+      definition: {
+        ...workflow.definition,
+        tasks: [
+          { name: 'bklite_http_request', taskReferenceName: 'fetch', type: 'SIMPLE', inputParameters: {} },
+          { name: 'bklite_job_execute', taskReferenceName: 'job_execute', type: 'SIMPLE', inputParameters: {
+            targets: ['manual:11'],
+            script_type: 'shell',
+            script_content: script,
+            execution_param_bindings: [
+              { kind: 'reference', expression: '${workflow.input.items}' },
+              { kind: 'reference', expression: '${fetch.output.status_code}' },
+              { kind: 'reference', expression: '${workflow.input.message}' },
+            ],
+          } },
+        ],
+      },
+      canvas_metadata: {
+        trigger_nodes: [{
+          id: 'trigger_form', name: '表单触发器', trigger_type: 'FORM', config: {},
+          input_schema: { type: 'object', properties: {
+            items: { type: 'array', title: '告警列表', items: { type: 'object' } },
+            message: { type: 'string', title: '备注', default: '' },
+          } },
+        }],
+        edges: [
+          { id: 'edge-1', source: 'trigger_form', target: 'fetch' },
+          { id: 'edge-2', source: 'fetch', target: 'job_execute' },
+        ],
+        node_titles: { fetch: '请求状态', job_execute: '作业执行' },
+        node_test_data: { fetch: { status_code: 200 } },
+      },
+    };
+    mocks.get.mockImplementation((url: string) => {
+      if (url.endsWith('/workflows/1/')) return Promise.resolve(jobWorkflow);
+      if (url.includes('/workflows/atoms/')) return Promise.resolve(atoms);
+      return Promise.resolve([]);
+    });
+    mocks.post.mockResolvedValue({ id: 'debug-job', status: 'SUCCEEDED', output: { result: {} } });
+
+    const { container } = render(<App><WorkflowOrchestrationConsole workflowId={1} /></App>);
+    await waitFor(() => expect(container.querySelector('[data-workflow-node="atom"] button[aria-label="作业执行"]')).not.toBeNull());
+    fireEvent.doubleClick(container.querySelector('[data-workflow-node="atom"] button[aria-label="作业执行"]')!);
+    fireEvent.click(await screen.findByRole('button', { name: /执行节点/ }));
+
+    const dialog = (await screen.findByText('测试当前节点')).closest<HTMLElement>('.ant-modal-content');
+    if (!dialog) throw new Error('未打开节点测试');
+    const itemsInput = within(dialog).getByRole('textbox', { name: '告警列表' });
+    const submit = within(dialog).getByRole('button', { name: '执行节点' });
+    fireEvent.change(itemsInput, { target: { value: '[' } });
+    fireEvent.click(submit);
+    expect(await within(dialog).findByText('请输入有效的 JSON')).not.toBeNull();
+    expect(mocks.post).not.toHaveBeenCalledWith('/workflow/api/workflows/1/debug/', expect.anything());
+
+    fireEvent.change(itemsInput, { target: { value: JSON.stringify(items) } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/workflow/api/workflows/1/debug/', expect.objectContaining({
+      task_reference: 'job_execute',
+      inputs: { items, message: '' },
+      node_inputs: expect.objectContaining({
+        script_content: script,
+        execution_param_bindings: [
+          { kind: 'reference', expression: '${workflow.input.items}' },
+          { kind: 'literal', value: 200 },
+          { kind: 'reference', expression: '${workflow.input.message}' },
+        ],
+      }),
+    })));
+  });
+
   it('对外通知在真实发送前明确确认，并支持修改节点名称', async () => {
     mocks.post.mockResolvedValue({
       id: 'execution-notification-1',

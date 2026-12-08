@@ -301,12 +301,21 @@ def test_library_only_replays_receipts_for_choosing_a_script(options, can_replay
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("accept", [True, False])
-async def test_registered_library_tool_consumes_selected_card_without_model_reconstructing_arguments(accept, graph_job_inventory):
+@pytest.mark.parametrize(
+    ("reply_mode", "accept"),
+    [("card", True), ("card", False), ("label", True), ("number", True), ("number", False), ("paste", True), ("switched", True)],
+)
+async def test_registered_library_tool_consumes_selected_card_without_model_reconstructing_arguments(
+    accept, reply_mode, graph_job_inventory, monkeypatch
+):
     from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_library
+    from apps.opspilot.services.chat_service import ChatService
+    from apps.opspilot.services.skill_channel_feishu import speaker_session_id
+    from apps.opspilot.services.skill_channel_tool_organization import TOOL_ACTOR_KEY, attach_server_tool_actor, server_tool_actor_payload
     from apps.opspilot.tests.test_deepagent_engine_service import _FakeGraphBuilder, _request
+    from apps.opspilot.tests.test_skill_channel_tool_organization import _execute_style, _llm_model
 
-    thread = f"native-library-{accept}"
+    thread = speaker_session_id(f"native-library-{reply_mode}-{accept}", "ou_sender")
     args = {
         "script_id": 11,
         "target_ids": "machine-a",
@@ -314,7 +323,17 @@ async def test_registered_library_tool_consumes_selected_card_without_model_reco
         "params_json": '[{"name":"sample","value":"kept"}]',
         "danger_confirmed": True,
     }
-    context = {"thread_id": thread, "skill_session_id": thread, "caller_identity": {**OWNER, "include_children": False}, "user_message": "在选中的机器上处理"}
+    identity = {**OWNER, "include_children": False}
+    context = {"thread_id": thread, "skill_session_id": thread, "user_message": "在选中的机器上处理"}
+    transport_params = {}
+    if reply_mode == "card":
+        context["caller_identity"] = identity
+    else:
+        attach_server_tool_actor(transport_params, channel_id=10, user_id=20, conversation_id=30)
+        transport_params["feishu_text_choice"] = True
+        context[TOOL_ACTOR_KEY] = server_tool_actor_payload(transport_params[TOOL_ACTOR_KEY])
+        context["feishu_text_choice"] = True
+        monkeypatch.setattr("apps.opspilot.metis.llm.tools.rpc_identity.resolve_skill_channel_tool_caller", lambda config: identity)
     call = {"id": "offer", "name": job_mgmt_run_library.name, "args": args}
     nodes = ToolsNodes()
     nodes.all_tools = [job_mgmt_run_library]
@@ -332,14 +351,30 @@ async def test_registered_library_tool_consumes_selected_card_without_model_reco
         evidence = [AIMessage(content="", tool_calls=[call]), receipt]
         finalize_tool_question(messages=evidence, config={"configurable": context})
         card = peek_pending_question(f"skill:{thread}")
-        choice = card["options"][0 if accept else 1]["key"]
-        chat = {}
-        _attach_pending_question(chat, {"skill_session_id": thread, "choice_id": card["choice_id"], "choice_option": choice})
-        req = _request(user_message=choice, extra_config=chat["extra_config"])
+        option = card["options"][0 if accept else 1]
+        reply = option["label"]
+        if reply_mode in {"number", "switched"}:
+            reply = "1" if accept else "２"
+        elif reply_mode == "paste":
+            reply = reply.replace(" ", "\u00a0")
+        incoming = {**transport_params, "skill_session_id": thread, "user_message": reply}
+        if reply_mode == "card":
+            incoming.update(choice_id=card["choice_id"], choice_option=option["key"])
+        if reply_mode == "switched":
+            identity = {**identity, "team_id": 2}
+        params = {**_execute_style(context.get("caller_identity"), None), **incoming}
+        llm_model = _llm_model()
+        llm_model.context_window_tokens = 16000
+        chat, _, _ = ChatService.format_chat_server_kwargs(params, llm_model)
+        req = _request(user_message=chat["user_message"], extra_config=chat["extra_config"])
         result = await graph.nodes[name](
-            {"messages": [*evidence, HumanMessage(content=choice)]}, {"configurable": {**context, "user_message": choice, "graph_request": req}}
+            {"messages": [*evidence, HumanMessage(content=chat["user_message"])]},
+            {"configurable": {**context, "user_message": chat["user_message"], "graph_request": req}},
         )
-    if accept:
+    if reply_mode == "switched":
+        submit.assert_not_called()
+        assert any(isinstance(message, ToolMessage) and "脚本选择已失效" in message.content for message in result["messages"])
+    elif accept:
         submit.assert_called_once()
         bound = submit.call_args.args[2]
         assert (bound["script_id"], bound["target_source"], bound["target_ids"]) == (11, "node_mgmt", "machine-a")
@@ -1892,6 +1927,105 @@ async def test_clicking_inventory_target_binds_subsequent_script(proposed_source
     else:
         assert script_card is None
         assert any("已选目标" in str(message.content) for message in result["messages"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply_mode", ["card", "text"])
+async def test_job_target_picker_binds_a_batch_until_execution_confirmation(reply_mode, graph_job_inventory):
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, ToolExecutionStep
+    from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_job_target_choice
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_custom
+    from apps.opspilot.tests.test_deepagent_engine_service import _FakeGraphBuilder, _request
+
+    scope = {"skill_session_id": uuid4().hex, "caller_identity": {**OWNER, "include_children": False}}
+    conversation = "skill:" + scope["skill_session_id"]
+    original = "检查所选节点的磁盘"
+    targets = [
+        {"source": "node_mgmt", "id": "A", "name": "节点A", "ip": "192.0.2.1"},
+        {"source": "node_mgmt", "id": "B", "name": "节点B", "ip": "192.0.2.2"},
+    ]
+    with patch("apps.opspilot.metis.llm.middleware.terminal_user_choice.emit_choice_request") as emit:
+        finalize_job_target_choice(targets, [], {"configurable": {**scope, "user_requests": [original]}})
+    assert emit.call_args.args[1]["multiple"] is True
+    card = peek_pending_question(conversation)
+    keys = [option["key"] for option in card["options"][:2]]
+    if reply_mode == "card":
+        keys.reverse()
+        reply = {"choice_id": card["choice_id"], "choice_option": keys[0], "choice_options": keys, "user_message": ", ".join(keys)}
+    else:
+        reply = {"user_message": "1、2"}
+    chat = {"extra_config": dict(scope)}
+    _attach_pending_question(chat, {**scope, **reply})
+    req = _request(user_message=chat["user_message"], extra_config=chat["extra_config"])
+
+    nodes = ToolsNodes()
+    nodes.all_tools = [job_mgmt_run_custom]
+    graph = _FakeGraphBuilder()
+    node = await nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+    plan = ToolExecutionPlan(goal=original, steps=[ToolExecutionStep(objective=original, tools=[JOB_TOOL])])
+    script = "df -h"
+    args = {"script_type": "shell", "script_content": script, "target_source": "node_mgmt", "target_ids": "B,A"}
+    proposal = AIMessage(content="", tool_calls=[{"name": JOB_TOOL, "id": "draft", "args": args}])
+    with (
+        patch.object(nodes, "get_llm_client", return_value=Model(responses=[proposal, AIMessage(content="已处理。")])),
+        patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
+        patch("apps.opspilot.metis.llm.agent.tool_execution_planner.ToolExecutionPlanner.plan", new=AsyncMock(return_value=plan)),
+        patch("apps.opspilot.services.job_tool_service._submit_script") as submit,
+    ):
+        draft_result = await graph.nodes[node](
+            {"messages": [HumanMessage(content=chat["user_message"])]}, {"configurable": {**scope, "graph_request": req}}
+        )
+        submit.assert_not_called()
+
+    approval = peek_pending_question(conversation)
+    assert approval and approval.get("job_confirmation"), draft_result["messages"]
+    assert all(target["ip"] in approval["question"] for target in targets)
+    assert script in approval["question"]
+    execute = approval["options"][0]
+    approved = {"extra_config": dict(scope)}
+    _attach_pending_question(
+        approved, {**scope, "user_message": execute["label"], "choice_id": approval["choice_id"], "choice_option": execute["key"]}
+    )
+    request = _request(user_message=execute["label"], extra_config=approved["extra_config"])
+    with (
+        patch.object(nodes, "get_llm_client", return_value=Model(responses=[AIMessage(content="已完成。")])),
+        patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
+        patch("apps.opspilot.services.job_tool_service._submit_script", return_value={"result": True}) as submit,
+    ):
+        await graph.nodes[node]({"messages": [HumanMessage(content=execute["label"])]}, {"configurable": {**scope, "graph_request": request}})
+    submit.assert_called_once()
+    payload = submit.call_args.args[2]
+    assert payload["target_source"] == "node_mgmt" and payload["target_ids"] == "A,B"
+
+
+@pytest.mark.parametrize(
+    "invalid", ["unknown", "duplicate", "mixed_source", "cancel_with_target", "different_owner", "wrong_first_key", "stale_client"]
+)
+def test_job_target_picker_keeps_card_pending_when_a_batch_reply_is_invalid(invalid):
+    from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_job_target_choice
+
+    scope = {"skill_session_id": uuid4().hex, "caller_identity": OWNER}
+    conversation = "skill:" + scope["skill_session_id"]
+    targets = [
+        {"source": source, "id": target_id, "name": f"节点{target_id}", "ip": f"192.0.2.{index}"}
+        for index, (source, target_id) in enumerate((("node_mgmt", "A"), ("node_mgmt", "B"), ("manual", "7")), 1)
+    ]
+    finalize_job_target_choice(targets, [], {"configurable": scope})
+    card = peek_pending_question(conversation)
+    first, second, manual = [option["key"] for option in card["options"][:3]]
+    if invalid == "different_owner":
+        scope = {**scope, "caller_identity": {**OWNER, "team_id": 2}}
+    last = {"unknown": "伪造目标", "duplicate": first, "mixed_source": manual, "cancel_with_target": "取消"}.get(invalid, second)
+    chat = {"extra_config": dict(scope)}
+    reply = {**scope, "choice_id": card["choice_id"], "choice_option": second if invalid == "wrong_first_key" else first}
+    if invalid == "stale_client":
+        reply["user_message"] = f"{first}, {second}"
+    else:
+        reply["choice_options"] = [first, last]
+    _attach_pending_question(chat, reply)
+    assert not chat["extra_config"].get("pending_question")
+    assert chat["extra_config"].get("target_choice_hint") or chat["extra_config"].get("stale_choice")
+    assert peek_pending_question(conversation)["choice_id"] == card["choice_id"]
 
 
 @pytest.mark.asyncio

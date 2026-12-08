@@ -12,6 +12,7 @@ from apps.base.models import User
 from apps.opspilot.enum import SkillChannelChoices
 from apps.opspilot.models import LLMModel, LLMSkill, ModelVendor, SkillChannel, SkillConversation, SkillConversationMessage
 from apps.opspilot.services import skill_channel_chat_service as chat_svc
+from apps.opspilot.views.skill_channel import execute_skill_channel_chat
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("deterministic_tokenizer")]
 
@@ -458,6 +459,20 @@ class TestInjectPageContext:
 
 
 class TestStreamPageContext:
+    def test_platform_chat_forwards_all_selected_target_keys(self):
+        channel = _channel(_skill())
+        transport_choices = {"choice_id": "target-card", "choice_option": "目标 A", "choice_options": ["目标 A", "目标 B"]}
+        request = APIRequestFactory().post("/", {"message": "目标 A、目标 B", **transport_choices}, format="json")
+        request.user = _superuser()
+        request.COOKIES["current_team"] = "1"
+
+        with _patched_stream() as stream:
+            response = execute_skill_channel_chat(request, channel.id)
+
+        assert response.status_code == 200
+        params = stream.call_args.args[0]
+        assert {key: params[key] for key in transport_choices} == transport_choices
+
     def test_auto_mode_is_preserved_when_page_context_prefixes_the_message(self):
         skill = _skill()
         channel = _channel(skill)

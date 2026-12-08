@@ -13,6 +13,23 @@
     },
     "script_content": {"type": "string", "title": "脚本内容", "maxLength": 100000, "x-widget": "textarea", "x-binding": "literal-only"},
     "execution_params": {"type": "string", "title": "执行参数", "maxLength": 4000, "x-binding": "literal-only"},
+    "execution_param_bindings": {
+      "type": "array", "title": "执行参数", "maxItems": 50,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {"kind": {"const": "literal"}, "value": {"type": ["string", "number", "boolean", "array", "object"]}},
+            "required": ["kind", "value"], "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {"kind": {"const": "reference"}, "expression": {"type": "string", "pattern": "^\\$\\{[\\w-]+(?:\\.[\\w-]+)+\\}$"}},
+            "required": ["kind", "expression"], "additionalProperties": false
+          }
+        ]
+      }
+    },
     "timeout_seconds": {"type": "integer", "title": "超时（秒）", "minimum": 30, "maximum": 3600, "default": 600, "x-binding": "literal-only"}
   },
   "required": ["targets", "script_type", "script_content"],

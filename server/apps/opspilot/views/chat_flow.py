@@ -20,7 +20,7 @@ from apps.core.utils.team_utils import get_current_team
 from apps.opspilot.enum import WorkFlowTaskStatus
 from apps.opspilot.metis.llm.common.llm_client_factory import DEFAULT_CHAT_TEMPERATURE
 from apps.opspilot.models import Bot, BotChannel, BotWebChatSession, BotWorkFlow, LLMSkill, WorkFlowTaskResult
-from apps.opspilot.serializers.request_serializers import InterruptChatFlowRequestSerializer
+from apps.opspilot.serializers.request_serializers import InterruptChatFlowRequestSerializer, read_chat_choice_options
 from apps.opspilot.services.caller_identity import CALLER_IDENTITY_CONFIG_KEY, CallerIdentityError, capture_caller_identity, mark_api_secret_identity
 from apps.opspilot.services.chat_completion_service import ChatCompletionService
 from apps.opspilot.services.chat_service import ChatService
@@ -420,6 +420,22 @@ def _parse_chat_flow_test_flag(value: object) -> bool | None:
     return None
 
 
+def _chat_flow_bot_query(bot_id, user, current_team: int, is_test: bool):
+    # 管理页测试只允许管理组织。正式对话沿用使用组织及顶级访客组。
+    if is_test:
+        return Bot.objects.filter(Q(id=bot_id) & Q(team__contains=[current_team]))
+
+    team_filter = Q(usage_team__contains=[current_team])
+    guest_group_ids = {
+        int(group["id"])
+        for group in getattr(user, "group_list", [])
+        if isinstance(group, dict) and group.get("name") == "OpsPilotGuest" and group.get("id") is not None
+    }
+    for group_id in guest_group_ids:
+        team_filter |= Q(team__contains=[group_id])
+    return Bot.objects.filter(Q(id=bot_id) & team_filter).filter(online=True)
+
+
 @api_exempt
 async def execute_chat_flow(request, bot_id, node_id):  # pragma: no cover
     """执行ChatFlow流程（支持流式响应）"""
@@ -431,6 +447,10 @@ async def execute_chat_flow(request, bot_id, node_id):  # pragma: no cover
     kwargs, parse_error = parse_json_body(request)
     if parse_error:
         return JsonResponse({"result": False, "message": parse_error}, status=400)
+    try:
+        choice_options = read_chat_choice_options(kwargs)
+    except ValueError as e:
+        return JsonResponse({"result": False, "message": str(e)}, status=400)
     message = kwargs.get("message", "") or kwargs.get("user_message", "")
     session_id = kwargs.get("session_id", "")
     is_test = _parse_chat_flow_test_flag(kwargs.get("is_test", False))
@@ -450,27 +470,7 @@ async def execute_chat_flow(request, bot_id, node_id):  # pragma: no cover
         caller_snapshot = capture_caller_identity(request, user)
     except CallerIdentityError as e:
         return JsonResponse({"result": False, "message": str(e)}, status=e.status_code)
-    current_team = caller_snapshot["team_id"]
-    # 构建 team 过滤：
-    # - 测试(is_test=True，管理页测试)：仅【管理组织】可发起。测试会回填管理画布、占用"同 bot
-    #   同时仅一个测试"的槽位，属管理活动，使用组织不得触发(即便经 API)。
-    # - 正常对话(is_test=False)：【使用组织】即可对话(管理组织因 team ⊆ usage_team 已被包含)，
-    #   外加 OpsPilotGuest 顶级组(嵌入/访客对话，维持原行为)。
-    if is_test:
-        team_filter = Q(team__contains=[current_team])
-    else:
-        guest_group_ids = {
-            int(group["id"])
-            for group in getattr(user, "group_list", [])
-            if isinstance(group, dict) and group.get("name") == "OpsPilotGuest" and group.get("id") is not None
-        }
-        team_filter = Q(usage_team__contains=[current_team])
-        for gid in guest_group_ids:
-            team_filter |= Q(team__contains=[gid])
-
-    bot_query = Bot.objects.filter(Q(id=bot_id) & team_filter)
-    if not is_test:
-        bot_query = bot_query.filter(online=True)
+    bot_query = _chat_flow_bot_query(bot_id, user, caller_snapshot["team_id"], is_test)
     bot_obj = await sync_to_async(bot_query.first, thread_sensitive=False)()
     if not bot_obj:
         return JsonResponse({"result": False, "message": loader.get("error.bot_not_online", "No bot online")})
@@ -528,6 +528,8 @@ async def execute_chat_flow(request, bot_id, node_id):  # pragma: no cover
         if kwargs.get("choice_id"):
             input_data["choice_id"] = kwargs["choice_id"]
             input_data["choice_option"] = kwargs.get("choice_option") or ""
+        if choice_options is not None:
+            input_data["choice_options"] = choice_options
         if isinstance(pending_question, dict):
             input_data["pending_question"] = pending_question
 
