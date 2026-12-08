@@ -2,6 +2,7 @@
 
 TASK_ROUTES = {
     "apps.alerts.tasks.action_tasks.process_alert_actions": "notification",
+    "apps.alerts.tasks.action_tasks.retry_alert_job_result": "state",
     "apps.alerts.tasks.itsm_tasks.scan_itsm_tickets": "background",
     "apps.alerts.tasks.tasks.async_auto_assignment_for_alerts": "critical",
     "apps.alerts.tasks.tasks.beat_close_alert": "critical",
@@ -35,6 +36,7 @@ TASK_ROUTES = {
     "apps.cmdb.tasks.celery_tasks.consume_cmdb_operation_outbox": "background",
     "apps.cmdb.tasks.celery_tasks.daily_data_cleanup_task": "background",
     "apps.cmdb.tasks.celery_tasks.enrich_scan_middleware_snapshots": "background",
+    "apps.cmdb.tasks.celery_tasks.expire_immediate_collection_runs": "background",
     "apps.cmdb.tasks.celery_tasks.execute_collect_tool_debug_task": "background",
     "apps.cmdb.tasks.celery_tasks.execute_first_collection_run": "background",
     "apps.cmdb.tasks.celery_tasks.execute_ipam_reconcile_task": "background",
@@ -82,6 +84,8 @@ TASK_ROUTES = {
     "apps.itsm.tasks.send_notify": "notification",
     "apps.itsm.tasks.sla_tick": "state",
     "apps.itsm.tasks.trigger_notice_tick": "notification",
+    "apps.job_mgmt.tasks.advance_source_pull": "job",
+    "apps.job_mgmt.tasks.advance_windows_ansible_file_distribution": "job",
     "apps.job_mgmt.tasks.cleanup_expired_distribution_files_task": "job",
     "apps.job_mgmt.tasks.deliver_job_completion_outbox": "job",
     "apps.job_mgmt.tasks.dispatch_pending_job_completion_outbox": "job",
