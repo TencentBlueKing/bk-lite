@@ -242,3 +242,56 @@ def test_switch_keeps_a_branch_that_finishes_directly_at_webhook_return_node():
     condition = compiled["tasks"][0]
     assert [task["taskReferenceName"] for task in condition["decisionCases"]["true"]] == ["notify"]
     assert condition["decisionCases"]["false"] == []
+
+
+def _join_ons(tasks):
+    found = []
+    for task in tasks:
+        if task.get("type") == "JOIN":
+            found.append((task["taskReferenceName"], task.get("joinOn")))
+        for branch in task.get("forkTasks") or []:
+            found.extend(_join_ons(branch))
+        for branch in (task.get("decisionCases") or {}).values():
+            found.extend(_join_ons(branch))
+        found.extend(_join_ons(task.get("defaultCase") or []))
+    return found
+
+
+def test_explicit_join_on_one_exit_waits_only_for_tasks_that_can_reach_it():
+    definition = _definition("condition", "splitter", "approval", "backup", "gate", "publish", "notify")
+    definition["tasks"][0].update(
+        name="condition",
+        type="SWITCH",
+        inputParameters={"left_0": "${workflow.input.env}", "right_0": "prod"},
+        evaluatorType="javascript",
+        expression="($.left_0 == $.right_0) ? 'prod' : 'false'",
+        decisionCases={"prod": []},
+        defaultCase=[],
+    )
+    definition["tasks"][4].update(
+        name="join",
+        type="JOIN",
+        joinOn=[],
+        timeoutSeconds=1800,
+        timeoutPolicy="TIME_OUT_WF",
+        inputParameters={"timeoutSeconds": 1800},
+    )
+    metadata = _metadata(
+        [
+            {"source": "trigger_form", "target": "condition"},
+            {"source": "condition", "sourceHandle": "prod", "target": "splitter"},
+            {"source": "splitter", "target": "approval"},
+            {"source": "splitter", "target": "backup"},
+            {"source": "approval", "target": "gate"},
+            {"source": "backup", "target": "gate"},
+            {"source": "gate", "target": "publish"},
+            {"source": "condition", "sourceHandle": "false", "target": "notify"},
+        ]
+    )
+
+    compiled = compile_canvas_graph(definition, metadata)
+
+    assert _join_ons(compiled["tasks"]) == [("gate", ["approval", "backup"])]
+    condition = compiled["tasks"][0]
+    assert [task["taskReferenceName"] for task in condition["defaultCase"]] == ["notify"]
+    assert all(task["type"] != "JOIN" or task["name"] == "join" for task in compiled["tasks"])

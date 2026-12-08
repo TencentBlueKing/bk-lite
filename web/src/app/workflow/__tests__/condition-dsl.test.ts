@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   conditionExitPreview,
+  conditionSaveIssues,
   configureConditionTask,
   normalizeConditionConfiguration,
   persistConditionConfiguration,
@@ -169,5 +170,53 @@ describe('结构化条件节点', () => {
     const restored = presentCondition(simple, 'grouped');
     expect(restored.exits).toEqual(grouped.exits);
     expect(restored.presentation).toBe('grouped');
+    const persisted = persistConditionConfiguration(grouped, simple);
+    expect(persisted.presentation).toBe('simple');
+    expect(persisted.exits).toEqual(grouped.exits);
+    expect(configureConditionTask(definition, 'condition', persisted).tasks[0].expression).toBe(
+      configureConditionTask(definition, 'condition', grouped).tasks[0].expression,
+    );
+  });
+
+  it('多个命名出口按配置顺序首条命中，调序后外层条件跟着换', () => {
+    const success = {
+      id: 'success',
+      name: '成功',
+      order: 0,
+      groupsRelation: 'AND' as const,
+      groups: [{ id: 'group_1', logic: 'AND' as const, rules: [{ left: '${workflow.input.code}', operator: 'EQ' as const, rightKind: 'literal' as const, right: 0 }] }],
+    };
+    const fail = {
+      id: 'fail',
+      name: '失败',
+      order: 1,
+      groupsRelation: 'AND' as const,
+      groups: [{ id: 'group_2', logic: 'AND' as const, rules: [{ left: '${workflow.input.code}', operator: 'NEQ' as const, rightKind: 'literal' as const, right: 0 }] }],
+    };
+    const config: ConditionConfiguration = { presentation: 'grouped', exits: [success, fail] };
+    expect(configureConditionTask(definition, 'condition', config).tasks[0].expression).toBe(
+      "($.left_0 == $.right_0) ? 'success' : ($.left_1 != $.right_1) ? 'fail' : 'false'",
+    );
+    expect(configureConditionTask(definition, 'condition', config).tasks[0].decisionCases).toEqual({ success: [], fail: [] });
+    const moved = persistConditionConfiguration(config, { presentation: 'grouped', exits: [fail, success] });
+    expect(configureConditionTask(definition, 'condition', moved).tasks[0].expression).toBe(
+      "($.left_0 != $.right_0) ? 'fail' : ($.left_1 == $.right_1) ? 'success' : 'false'",
+    );
+  });
+
+  it('空组、空规则、无兜底和重名都不能保存', () => {
+    const exit = {
+      id: 'success',
+      name: '成功',
+      order: 0,
+      groupsRelation: 'AND' as const,
+      groups: [{ id: 'group_1', logic: 'AND' as const, rules: [{ left: '${workflow.input.code}', operator: 'EQ' as const, rightKind: 'literal' as const, right: 0 }] }],
+    };
+    expect(conditionSaveIssues({ fallback: false, exits: [exit] }).join('\n')).toContain('不匹配');
+    expect(conditionSaveIssues({ exits: [{ ...exit, groups: [] }] }).join('\n')).toContain('空规则组');
+    expect(conditionSaveIssues({
+      exits: [{ ...exit, groups: [{ id: 'group_1', logic: 'AND', rules: [{ left: '', operator: 'EQ', rightKind: 'literal', right: 0 }] }] }],
+    }).join('\n')).toContain('不能为空');
+    expect(conditionSaveIssues({ exits: [exit, { ...exit, id: 'other', name: '成功' }] }).join('\n')).toContain('重复');
   });
 });

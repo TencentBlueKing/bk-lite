@@ -13,6 +13,7 @@ from apps.workflow.services.definitions import (
     escape_conductor_literal_text,
     prepare_definition_for_publish,
     restore_job_execution_inputs,
+    validate_condition_nodes,
     validate_conductor_definition,
     validate_user_facing_node_titles,
 )
@@ -417,6 +418,92 @@ def test_grouped_condition_expression_keeps_group_parentheses():
     }
 
     assert validate_conductor_definition(definition)["tasks"][0]["decisionCases"] == {"publish": []}
+
+
+def test_named_exits_keep_first_match_order():
+    definition = {
+        "tasks": [
+            {
+                "name": "condition",
+                "taskReferenceName": "condition_1",
+                "type": "SWITCH",
+                "inputParameters": {
+                    "left_0": "${workflow.input.code}",
+                    "right_0": 0,
+                    "left_1": "${workflow.input.code}",
+                    "right_1": 0,
+                },
+                "evaluatorType": "javascript",
+                "expression": "($.left_0 == $.right_0) ? 'success' : ($.left_1 != $.right_1) ? 'fail' : 'false'",
+                "decisionCases": {"success": [], "fail": []},
+                "defaultCase": [],
+            }
+        ]
+    }
+
+    published = validate_conductor_definition(definition)
+    assert published["tasks"][0]["expression"].startswith("($.left_0 == $.right_0) ? 'success'")
+    assert set(published["tasks"][0]["decisionCases"]) == {"success", "fail"}
+    assert published["tasks"][0]["defaultCase"] == []
+
+
+def test_condition_nodes_reject_empty_group_empty_rule_duplicate_name_and_missing_fallback():
+    exit_config = {
+        "id": "success",
+        "name": "成功",
+        "order": 0,
+        "groupsRelation": "AND",
+        "groups": [
+            {
+                "id": "group_1",
+                "logic": "AND",
+                "rules": [{"left": "${workflow.input.code}", "operator": "EQ", "rightKind": "literal", "right": 0}],
+            }
+        ],
+    }
+    with pytest.raises(DefinitionValidationError, match="不匹配"):
+        validate_condition_nodes({"condition_nodes": {"condition_1": {"fallback": False, "exits": [exit_config]}}})
+    with pytest.raises(DefinitionValidationError, match="规则组"):
+        validate_condition_nodes({"condition_nodes": {"condition_1": {"exits": [{**exit_config, "groups": []}]}}})
+    with pytest.raises(DefinitionValidationError, match="空规则组"):
+        validate_condition_nodes(
+            {
+                "condition_nodes": {
+                    "condition_1": {
+                        "exits": [{**exit_config, "groups": [{"id": "group_1", "logic": "AND", "rules": []}]}],
+                    }
+                }
+            }
+        )
+    with pytest.raises(DefinitionValidationError, match="空规则"):
+        validate_condition_nodes(
+            {
+                "condition_nodes": {
+                    "condition_1": {
+                        "exits": [
+                            {
+                                **exit_config,
+                                "groups": [
+                                    {
+                                        "id": "group_1",
+                                        "logic": "AND",
+                                        "rules": [{"left": "", "operator": "EQ", "rightKind": "literal", "right": 0}],
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                }
+            }
+        )
+    with pytest.raises(DefinitionValidationError, match="重复"):
+        validate_condition_nodes(
+            {
+                "condition_nodes": {
+                    "condition_1": {"exits": [exit_config, {**exit_config, "id": "other"}]},
+                }
+            }
+        )
 
 
 def test_condition_rejects_unparenthesized_mixed_and_or():

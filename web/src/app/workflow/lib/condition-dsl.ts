@@ -170,7 +170,10 @@ export function createInitialCondition(): ConditionConfiguration {
  * 避免打开后保存把 ALL/ANY 拆成多组。
  */
 export function persistConditionConfiguration(previous: ConditionConfiguration, draft: ConditionConfiguration): ConditionConfiguration {
-  const normalized = normalizeConditionConfiguration(draft);
+  const sequenced = Array.isArray(draft.exits)
+    ? { ...draft, exits: draft.exits.map((exit, index) => ({ ...exit, order: index })) }
+    : draft;
+  const normalized = normalizeConditionConfiguration(sequenced);
   const [exit] = normalized.exits;
   const stillLegacy = isLegacyBooleanCondition(previous)
     && normalized.exits.length === 1
@@ -318,10 +321,11 @@ function compileExpression(config: ConditionConfiguration): { expression: string
   if (legacy) {
     return { expression: `${exitTexts[0]} ? 'true' : 'false'`, inputParameters, legacy: true };
   }
+  // 三元从外往内求值，所以从最后一条出口往外包，第一出口才是首条命中。
   let expression = "'false'";
-  normalized.exits.forEach((exit, exitIndex) => {
-    expression = `${exitTexts[exitIndex]} ? '${exit.id}' : ${expression}`;
-  });
+  for (let exitIndex = normalized.exits.length - 1; exitIndex >= 0; exitIndex -= 1) {
+    expression = `${exitTexts[exitIndex]} ? '${normalized.exits[exitIndex].id}' : ${expression}`;
+  }
   return { expression, inputParameters, legacy: false };
 }
 
