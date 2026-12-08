@@ -149,11 +149,11 @@ def _actor_fields(request, *, include_created: bool):
     username = getattr(user, "username", "") or ""
     domain = getattr(user, "domain", "") or "domain.com"
     fields = {
-        "updated_by": username[:32],
+        "updated_by": username,
         "updated_by_domain": domain[:100],
     }
     if include_created:
-        fields["created_by"] = username[:32]
+        fields["created_by"] = username
         fields["domain"] = domain[:100]
     return fields
 

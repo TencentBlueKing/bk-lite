@@ -4,6 +4,7 @@ from django.db import models
 from django.utils import timezone
 
 from apps.core.utils.conditional_unique import ConditionalUniqueGuardQuerySet
+from apps.operation_analysis.models.maintainer import OPERATOR_USERNAME_MAX_LENGTH
 
 
 class DashboardShareLinkQuerySet(ConditionalUniqueGuardQuerySet):
@@ -40,7 +41,7 @@ class DashboardShareLink(models.Model):
     dashboard_instance_id = models.PositiveBigIntegerField(db_index=True)
     tenant_domain = models.CharField(max_length=100, db_index=True)
     space_id = models.PositiveBigIntegerField(db_index=True)
-    sharer_username = models.CharField(max_length=100)
+    sharer_username = models.CharField(max_length=OPERATOR_USERNAME_MAX_LENGTH)
     sharer_domain = models.CharField(max_length=100)
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     status = models.CharField(max_length=32, choices=Status.choices, default=Status.ACTIVE)
@@ -122,7 +123,7 @@ class ScreenDisplayGrant(models.Model):
     expires_at = models.DateTimeField()
     tenant_domain = models.CharField(max_length=100)
     space_id = models.PositiveBigIntegerField()
-    sharer_username = models.CharField(max_length=100)
+    sharer_username = models.CharField(max_length=OPERATOR_USERNAME_MAX_LENGTH)
     sharer_domain = models.CharField(max_length=100)
     last_access_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -148,7 +149,7 @@ class ScreenDisplaySession(models.Model):
 class DashboardShareSession(models.Model):
     session_id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     share_link = models.ForeignKey(DashboardShareLink, on_delete=models.CASCADE, related_name="sessions")
-    visitor_username = models.CharField(max_length=100)
+    visitor_username = models.CharField(max_length=OPERATOR_USERNAME_MAX_LENGTH)
     visitor_domain = models.CharField(max_length=100)
     expires_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)
