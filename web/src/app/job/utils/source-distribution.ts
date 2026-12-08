@@ -38,3 +38,11 @@ export function previewPath(root: string, path: string, sources: HostItem[], gro
   const separator = root.includes('\\') ? '\\' : '/';
   return [(root || '/data/reports').replace(/[/\\]+$/, ''), ...(grouped ? [dir + suffix] : []), file].join(separator);
 }
+
+/** 图上只在多源且按源分组时画出新建目录，目录名与路径预览同一套规则。 */
+export function flowCreatedDirectory(sources: HostItem[], grouped: boolean) {
+  if (!grouped || sources.length < 2) return '';
+  const sample = previewPath('/data/reports', '/tmp/file.log', sources, true);
+  const parts = sample.split('/').filter(Boolean);
+  return parts.length >= 3 ? parts[parts.length - 2] : '';
+}
