@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type ReactNode } from 'react';
 import dayjs from 'dayjs';
-import { ExclamationCircleOutlined } from '@ant-design/icons';
+import { ExclamationCircleOutlined, PushpinFilled, PushpinOutlined } from '@ant-design/icons';
 import { CHART_COLORS } from '@/app/monitor/constants';
 import type { ChartData } from '@/app/monitor/types';
 import type { MetricUnit } from '../../../shared/types';
@@ -629,6 +629,8 @@ export function DockerRankCard({
   onRetry,
   dual = false,
   onPick,
+  onPin,
+  isPinned,
   rowState
 }: {
   title: string;
@@ -640,6 +642,8 @@ export function DockerRankCard({
   onRetry?: () => void;
   dual?: boolean;
   onPick?: (name: string) => void;
+  onPin?: (name: string) => void;
+  isPinned?: (name: string) => boolean;
   rowState?: (name: string) => 'pinned' | 'highlight' | undefined;
 }) {
   const live = rows.filter((row) => !row.stale);
@@ -663,6 +667,7 @@ export function DockerRankCard({
               const leftShare = amount > 0 ? (primary / amount) * 100 : 0;
               const rightShare = amount > 0 ? (secondary / amount) * 100 : 0;
               const state = rowState?.(row.name);
+              const pinned = isPinned?.(row.name) ?? state === 'pinned';
               return (
                 <li
                   key={row.name}
@@ -670,7 +675,6 @@ export function DockerRankCard({
                   title={row.name}
                   data-docker-rank-row={row.name}
                   data-docker-rank-selected={state}
-                  role={onPick ? 'button' : undefined}
                   tabIndex={onPick ? 0 : undefined}
                   onClick={() => onPick?.(row.name)}
                   onKeyDown={(event) => {
@@ -692,6 +696,23 @@ export function DockerRankCard({
                     )}
                   </span>
                   <span className="shrink-0 tabular-nums text-[var(--color-text-2)]">{row.text}</span>
+                  {onPin ? (
+                    <button
+                      type="button"
+                      className={`inline-flex h-5 w-5 shrink-0 items-center justify-center text-[12px] ${pinned ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-3)]'}`}
+                      data-docker-rank-pin={row.name}
+                      aria-pressed={pinned}
+                      aria-label={pinned ? `取消钉选 ${row.name}` : `钉选 ${row.name}`}
+                      title={pinned ? '取消钉选' : '钉选到趋势'}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onPin(row.name);
+                      }}
+                      onKeyDown={(event) => event.stopPropagation()}
+                    >
+                      {pinned ? <PushpinFilled /> : <PushpinOutlined />}
+                    </button>
+                  ) : null}
                 </li>
               );
             })}

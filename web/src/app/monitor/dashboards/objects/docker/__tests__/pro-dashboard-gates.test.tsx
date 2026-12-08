@@ -32,6 +32,7 @@ import {
   DOCKER_TREND_CAP_TOAST,
   applyContainerTrendClick,
   emptyContainerTrendSession,
+  pinContainerTrend,
   plottedWithPins,
   trendFocusCaption,
   visibleTrendNames
@@ -1984,36 +1985,59 @@ describe('docker pro dashboard gates', () => {
     expect(visibleTrendNames(['c01', 'c02', 'c03', 'c04', 'c05', 'c06'], null)).toEqual([
       'c01', 'c02', 'c03', 'c04', 'c05', 'c06'
     ]);
-    expect(visibleTrendNames(['c01', 'c02'], 'missing')).toEqual(['c01', 'c02']);
+    expect(visibleTrendNames(['c01', 'c02', 'c03', 'c04', 'c05'], 'c06')).toEqual(['c06']);
+    expect(visibleTrendNames(['c01', 'c02'], 'missing')).toEqual(['missing']);
     expect(trendFocusCaption('bklite-local-nats')).toBe('聚焦：bklite-local-nats');
     expect(trendFocusCaption('bklite-local-nats')).not.toMatch(/\d+\s*个容器/);
     const session = emptyContainerTrendSession();
-    const highlighted = applyContainerTrendClick(session, 'c01', ranked);
+    const highlighted = applyContainerTrendClick(session, 'c01');
     expect(highlighted.toast).toBeNull();
     expect(highlighted.session.highlight).toBe('c01');
     expect(highlighted.session.pinned.size).toBe(0);
-    const cleared = applyContainerTrendClick(highlighted.session, 'c01', ranked);
+    const cleared = applyContainerTrendClick(highlighted.session, 'c01');
     expect(cleared.session.highlight).toBeNull();
-    const pinned = applyContainerTrendClick(session, 'c06', ranked);
+    expect(cleared.session.pinned.size).toBe(0);
+    const outside = applyContainerTrendClick(session, 'c06');
+    expect(outside.toast).toBeNull();
+    expect(outside.session.highlight).toBe('c06');
+    expect(outside.session.pinned.size).toBe(0);
+    expect(visibleTrendNames(plottedWithPins(ranked, outside.session.pinned), outside.session.highlight)).toEqual(['c06']);
+    expect(trendFocusCaption('c06')).toBe('聚焦：c06');
+    expect(trendFocusCaption('c06')).not.toMatch(/\d+\s*个容器/);
+    const pinned = pinContainerTrend(session, 'c06', ranked);
+    expect(pinned.toast).toBeNull();
     expect(pinned.session.pinned.has('c06')).toBe(true);
-    const focusedOverPins = applyContainerTrendClick(pinned.session, 'c01', ranked);
+    expect(pinned.session.highlight).toBeNull();
+    expect(plottedWithPins(ranked, pinned.session.pinned)).toEqual(['c01', 'c02', 'c03', 'c04', 'c05', 'c06']);
+    const focusedOverPins = applyContainerTrendClick(pinned.session, 'c01');
     expect(focusedOverPins.session.highlight).toBe('c01');
     expect(focusedOverPins.session.pinned.has('c06')).toBe(true);
     expect(visibleTrendNames(plottedWithPins(ranked, focusedOverPins.session.pinned), focusedOverPins.session.highlight)).toEqual(['c01']);
-    const pinsAgain = applyContainerTrendClick(focusedOverPins.session, 'c01', ranked);
+    const stillOne = applyContainerTrendClick(pinned.session, 'c06');
+    expect(stillOne.session.highlight).toBe('c06');
+    expect(stillOne.session.pinned.has('c06')).toBe(true);
+    expect(visibleTrendNames(plottedWithPins(ranked, stillOne.session.pinned), stillOne.session.highlight)).toEqual(['c06']);
+    const pinsAgain = applyContainerTrendClick(focusedOverPins.session, 'c01');
     expect(pinsAgain.session.highlight).toBeNull();
     expect(plottedWithPins(ranked, pinsAgain.session.pinned)).toEqual(['c01', 'c02', 'c03', 'c04', 'c05', 'c06']);
-    const unpinned = applyContainerTrendClick(pinned.session, 'c06', ranked);
+    const unpinned = pinContainerTrend(pinned.session, 'c06', ranked);
     expect(unpinned.session.pinned.has('c06')).toBe(false);
+    const clickDoesNotPin = applyContainerTrendClick(session, 'c06');
+    expect(clickDoesNotPin.session.pinned.size).toBe(0);
     let full = emptyContainerTrendSession();
     ['c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13'].forEach((name) => {
-      const next = applyContainerTrendClick(full, name, [...ranked, 'c11', 'c12', 'c13']);
+      const next = pinContainerTrend(full, name, [...ranked, 'c11', 'c12', 'c13']);
       expect(next.toast).toBeNull();
       full = next.session;
     });
-    const blocked = applyContainerTrendClick(full, 'c05', [...ranked, 'c11', 'c12', 'c13']);
+    const blocked = pinContainerTrend(full, 'c05', [...ranked, 'c11', 'c12', 'c13']);
     expect(blocked.toast).toBe(DOCKER_TREND_CAP_TOAST);
     expect(blocked.session).toBe(full);
+    const focusedWhenFull = applyContainerTrendClick(full, 'c05');
+    expect(focusedWhenFull.toast).toBeNull();
+    expect(focusedWhenFull.session.highlight).toBe('c05');
+    expect(focusedWhenFull.session.pinned).toBe(full.pinned);
+    expect(visibleTrendNames(plottedWithPins([...ranked, 'c11', 'c12', 'c13'], full.pinned), 'c05')).toEqual(['c05']);
     expect(DOCKER_TREND_CAP_TOAST).toBe('最多同时对比 8 个容器');
 
     expect(dockerLegendLayout(5, { unfold: true, hideSingle: true })).toMatchObject({
@@ -2104,10 +2128,42 @@ describe('docker pro dashboard gates', () => {
     fireEvent.click(byteChart().querySelector('[data-docker-restore]') as Element);
 
     fireEvent.click(cpuRow('c06'));
-    expect(cpuRow('c06').getAttribute('data-docker-rank-selected')).toBe('pinned');
-    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05,c06');
+    expect(cpuRow('c06').getAttribute('data-docker-rank-selected')).toBe('highlight');
+    expect(cpuRow('c06').querySelector('[data-docker-rank-pin]')?.getAttribute('aria-pressed')).toBe('false');
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c06');
+    expect(cpuChart().querySelector('[data-docker-series-caption]')?.textContent).toBe('聚焦：c06');
+    expect(cpuChart().textContent).not.toMatch(/\d+\s*个容器/);
+    expect(cpuChart().querySelector('[data-docker-legend-roster]')).toBeNull();
+    const sixthFocus = [...seen.options].reverse().find((option) => (
+      (option.series ?? []).length === 1 && (option.series ?? [])[0]?.name === 'c06'
+    ));
+    expect((sixthFocus?.series ?? []).map((series: { name?: string }) => series.name)).toEqual(['c06']);
     expect(pane.container.querySelector('[data-docker-rank="内存使用率排行"] [data-docker-rank-row="c06"]')?.getAttribute('data-docker-rank-selected')).toBeNull();
     fireEvent.click(cpuRow('c06'));
+    expect(cpuRow('c06').getAttribute('data-docker-rank-selected')).toBeNull();
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
+    expect(cpuChart().querySelector('[data-docker-series-caption]')).toBeNull();
+    const pinCpu = (name: string) => {
+      fireEvent.click(cpuRow(name).querySelector('[data-docker-rank-pin]') as Element);
+    };
+    pinCpu('c06');
+    expect(cpuRow('c06').getAttribute('data-docker-rank-selected')).toBe('pinned');
+    expect(cpuRow('c06').querySelector('[data-docker-rank-pin]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05,c06');
+    expect(cpuChart().querySelector('[data-docker-series-caption]')).toBeNull();
+    expect(cpuChart().querySelector('[data-docker-legend-roster]')?.textContent).toBe('6 个容器');
+    pinCpu('c07');
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05,c06,c07');
+    expect(cpuChart().querySelector('[data-docker-legend-roster]')?.textContent).toBe('7 个容器');
+    fireEvent.click(cpuRow('c06'));
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c06');
+    expect(cpuChart().querySelector('[data-docker-series-caption]')?.textContent).toBe('聚焦：c06');
+    expect(cpuChart().textContent).not.toMatch(/\d+\s*个容器/);
+    expect(cpuRow('c06').querySelector('[data-docker-rank-pin]')?.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(cpuRow('c06'));
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05,c06,c07');
+    pinCpu('c06');
+    pinCpu('c07');
     expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
 
     fireEvent.click(cpuChart().querySelector('[data-docker-legend-roster]') as Element);
@@ -2127,17 +2183,24 @@ describe('docker pro dashboard gates', () => {
     expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
 
     ['c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13'].forEach((name) => {
-      fireEvent.click(cpuRow(name));
+      fireEvent.click(cpuRow(name).querySelector('[data-docker-rank-pin]') as Element);
     });
     expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c06,c07,c08,c09,c10,c11,c12,c13');
     expect(cpuChart().querySelector('[data-docker-legend-roster]')?.textContent).toBe('8 个容器');
     expect(cpuChart().querySelector('[data-docker-series-caption]')).toBeNull();
     expect(cpuChart().textContent).not.toMatch(/\+\d/);
-    const warn = vi.spyOn(message, 'warning').mockImplementation(() => ({}) as ReturnType<typeof message.warning>);
     fireEvent.click(cpuRow('c05'));
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c05');
+    expect(cpuChart().querySelector('[data-docker-series-caption]')?.textContent).toBe('聚焦：c05');
+    expect(cpuChart().textContent).not.toMatch(/\d+\s*个容器/);
+    expect(cpuRow('c05').querySelector('[data-docker-rank-pin]')?.getAttribute('aria-pressed')).toBe('false');
+    const warn = vi.spyOn(message, 'warning').mockImplementation(() => ({}) as ReturnType<typeof message.warning>);
+    fireEvent.click(cpuRow('c05').querySelector('[data-docker-rank-pin]') as Element);
     expect(warn).toHaveBeenCalledWith(DOCKER_TREND_CAP_TOAST);
     warn.mockRestore();
-    expect(cpuRow('c05').getAttribute('data-docker-rank-selected')).toBeNull();
+    expect(cpuRow('c05').querySelector('[data-docker-rank-pin]')?.getAttribute('aria-pressed')).toBe('false');
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c05');
+    fireEvent.click(cpuRow('c05'));
     expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c06,c07,c08,c09,c10,c11,c12,c13');
     fireEvent.click(cpuChart().querySelector('[data-docker-restore]') as Element);
     expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
@@ -2179,7 +2242,21 @@ describe('docker pro dashboard gates', () => {
     const netChart = netPane.container.querySelector('[data-docker-chart="容器网络收发趋势"]') as HTMLElement;
     expect(netChart.getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
     fireEvent.click(netPane.container.querySelector('[data-docker-rank="网络收发排行"] [data-docker-rank-row="c06"]') as Element);
+    expect(netChart.getAttribute('data-docker-plotted')).toBe('c06');
+    expect(netChart.querySelector('[data-docker-series-caption]')?.textContent).toBe('聚焦：c06');
+    expect(netChart.textContent).not.toMatch(/\d+\s*个容器/);
+    const netSixth = [...seen.options].reverse().find((option) => (
+      (option.series ?? []).length === 1 && (option.series ?? [])[0]?.name === 'c06'
+    ));
+    expect((netSixth?.series ?? []).map((series: { name?: string }) => series.name)).toEqual(['c06']);
+    expect(netPane.container.querySelector('[data-docker-rank="磁盘读写排行"] [data-docker-rank-selected]')).toBeNull();
+    fireEvent.click(netPane.container.querySelector('[data-docker-rank="网络收发排行"] [data-docker-rank-row="c06"] [data-docker-rank-pin]') as Element);
+    expect(netChart.getAttribute('data-docker-plotted')).toBe('c06');
+    expect(netChart.querySelector('[data-docker-series-caption]')?.textContent).toBe('聚焦：c06');
+    fireEvent.click(netPane.container.querySelector('[data-docker-rank="网络收发排行"] [data-docker-rank-row="c06"]') as Element);
     expect(netChart.getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05,c06');
+    expect(netChart.querySelector('[data-docker-series-caption]')).toBeNull();
+    expect(netChart.querySelector('[data-docker-legend-roster]')?.textContent).toBe('6 个容器');
     expect(netPane.container.querySelector('[data-docker-rank="磁盘读写排行"] [data-docker-rank-selected]')).toBeNull();
     fireEvent.click(netChart.querySelector('[data-docker-restore]') as Element);
     expect(netChart.getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
@@ -2219,7 +2296,9 @@ describe('docker pro dashboard gates', () => {
     fireEvent.click(layout.container.querySelector('[data-docker-tab="cpu-memory"]') as Element);
     const laidChart = () => layout.container.querySelector('[data-docker-chart="容器 CPU 占用率趋势"]') as HTMLElement;
     fireEvent.click(layout.container.querySelector('[data-docker-rank="CPU 占用率排行"] [data-docker-rank-row="c06"]') as Element);
-    expect(laidChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05,c06');
+    expect(laidChart().getAttribute('data-docker-plotted')).toBe('c06');
+    expect(laidChart().querySelector('[data-docker-series-caption]')?.textContent).toBe('聚焦：c06');
+    expect(laidChart().textContent).not.toMatch(/\d+\s*个容器/);
     fireEvent.click(layout.container.querySelector('[data-docker-tab="network-disk"]') as Element);
     expect(layout.container.querySelector('[data-docker-cpu-memory]')).toBeNull();
     fireEvent.click(layout.container.querySelector('[data-docker-tab="cpu-memory"]') as Element);

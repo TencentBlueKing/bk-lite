@@ -50,16 +50,30 @@ export const plottedWithPins = (
 };
 
 /**
- * 单击聚焦时趋势只留该容器。高亮不在当前已选集合里时，仍画钉选或默认 Top。
+ * 单击聚焦时趋势只留该容器。高亮不在默认 Top / 钉选集合里时也只画这一条，
+ * 禁止退回 Top5∪选中。
  */
 export const visibleTrendNames = (
   plotted: readonly string[],
   highlight: string | null
-): string[] => (
-  highlight && plotted.includes(highlight) ? [highlight] : [...plotted]
-);
+): string[] => (highlight ? [highlight] : [...plotted]);
 
+/** 单击排行只切换聚焦，不改钉选。再点同一行退出聚焦。 */
 export const applyContainerTrendClick = (
+  session: ContainerTrendSession,
+  name: string
+): { session: ContainerTrendSession; toast: string | null } => {
+  const highlight = session.highlight === name ? null : name;
+  const hidden = new Set(session.hidden);
+  if (highlight) hidden.delete(name);
+  return {
+    session: { ...session, highlight, hidden },
+    toast: null
+  };
+};
+
+/** 行内图钉加入或取消对比。硬顶 8，超额只提示，不改当前聚焦。 */
+export const pinContainerTrend = (
   session: ContainerTrendSession,
   name: string,
   ranked: readonly string[]
@@ -67,27 +81,7 @@ export const applyContainerTrendClick = (
   if (session.pinned.has(name)) {
     const pinned = new Set(session.pinned);
     pinned.delete(name);
-    const plotted = plottedWithPins(ranked, pinned);
-    return {
-      session: {
-        ...session,
-        pinned,
-        highlight: session.highlight && plotted.includes(session.highlight) && session.highlight !== name
-          ? session.highlight
-          : null
-      },
-      toast: null
-    };
-  }
-  const plotted = plottedWithPins(ranked, session.pinned);
-  if (plotted.includes(name)) {
-    const hidden = new Set(session.hidden);
-    const highlight = session.highlight === name ? null : name;
-    if (highlight === name) hidden.delete(name);
-    return {
-      session: { ...session, highlight, hidden },
-      toast: null
-    };
+    return { session: { ...session, pinned }, toast: null };
   }
   const livePins = ranked.filter((item) => session.pinned.has(item)).length;
   if (livePins >= DOCKER_TREND_CAP) {
@@ -97,13 +91,8 @@ export const applyContainerTrendClick = (
   pinned.add(name);
   const hidden = new Set(session.hidden);
   hidden.delete(name);
-  const nextPlotted = plottedWithPins(ranked, pinned);
   return {
-    session: {
-      pinned,
-      hidden,
-      highlight: session.highlight && nextPlotted.includes(session.highlight) ? session.highlight : null
-    },
+    session: { ...session, pinned, hidden },
     toast: null
   };
 };

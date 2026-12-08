@@ -8,6 +8,7 @@ import type { NamedSeries } from './samples';
 import {
   applyContainerTrendClick,
   emptyContainerTrendSession,
+  pinContainerTrend,
   toggleTrendVisibility,
   visibleTrendNames
 } from './trend-session';
@@ -53,7 +54,7 @@ export default function DockerResourcePair({
 }) {
   const [session, setSession] = useState(emptyContainerTrendSession);
   const plotted = chartPhase === 'loading' ? [] : selectNames(session.pinned);
-  const focusName = session.highlight && plotted.includes(session.highlight) ? session.highlight : null;
+  const focusName = chartPhase === 'loading' ? null : session.highlight;
   const shown = visibleTrendNames(plotted, focusName);
   const lines = shown.map((name) => ({
     id: name,
@@ -61,10 +62,19 @@ export default function DockerResourcePair({
     color: dockerSeriesColor(Math.max(0, plotted.indexOf(name))),
     points: series.find((item) => item.name === name)?.points ?? []
   }));
-  const pick = (name: string) => {
+  const rankedFor = (name: string) => {
     const ranked = rankNames();
-    if (!ranked.includes(name) && !session.pinned.has(name)) return;
-    const next = applyContainerTrendClick(session, name, ranked);
+    if (!ranked.includes(name) && !session.pinned.has(name)) return null;
+    return ranked;
+  };
+  const pick = (name: string) => {
+    if (!rankedFor(name)) return;
+    setSession(applyContainerTrendClick(session, name).session);
+  };
+  const pin = (name: string) => {
+    const ranked = rankedFor(name);
+    if (!ranked) return;
+    const next = pinContainerTrend(session, name, ranked);
     if (next.toast) {
       message.warning(next.toast);
       return;
@@ -100,9 +110,11 @@ export default function DockerResourcePair({
           dual={dual}
           onRetry={onRetry}
           onPick={pick}
+          onPin={pin}
+          isPinned={(name) => session.pinned.has(name)}
           rowState={(name) => {
-            if (session.pinned.has(name)) return 'pinned';
             if (session.highlight === name) return 'highlight';
+            if (session.pinned.has(name)) return 'pinned';
             return undefined;
           }}
         />
