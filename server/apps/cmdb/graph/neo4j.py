@@ -367,6 +367,7 @@ class Neo4jClient:
         case_sensitive: bool = True,
         include_count: bool = True,
         fields: list[str] | None = None,
+        order_clause: str | None = None,
     ):
         """
         查询实体
@@ -429,7 +430,10 @@ class Neo4jClient:
         sql_str = f"MATCH (n{label_str}) {params_str} RETURN {projection}"
 
         # order by
-        sql_str += f" ORDER BY n.{order} {order_type}" if order else f" ORDER BY ID(n) {order_type}"
+        if order_clause:
+            sql_str += order_clause
+        else:
+            sql_str += f" ORDER BY n.{order} {order_type}" if order else f" ORDER BY ID(n) {order_type}"
 
         count_str = f"MATCH (n{label_str}) {params_str} RETURN COUNT(n) AS count"
         count = None
@@ -457,6 +461,7 @@ class Neo4jClient:
         order_type="ASC",
         fields=None,
         include_count=True,
+        order_clause=None,
     ):
         from apps.cmdb.graph.advanced_filter import ADVANCED_FILTER_TIMEOUT_SECONDS, AdvancedFilterTimeout, data_and_count_statements
         from apps.cmdb.graph.export_query import entity_projection
@@ -464,7 +469,7 @@ class Neo4jClient:
         validated_order = CQLValidator.validate_field(order) if order else None
         validated_order_type = CQLValidator.validate_order_type(order_type)
         projection = "n" if fields is None else entity_projection(fields)
-        data_sql, count_sql = data_and_count_statements(match, projection, validated_order, validated_order_type, page)
+        data_sql, count_sql = data_and_count_statements(match, projection, validated_order, validated_order_type, page, order_clause=order_clause)
         try:
             count = None
             if page and include_count:

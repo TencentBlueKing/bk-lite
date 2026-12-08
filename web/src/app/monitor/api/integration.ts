@@ -186,6 +186,24 @@ const useIntegrationApi = () => {
       importMonitorPlugin: async (data: any) => {
         return await post(`/monitor/api/monitor_plugin/import/`, data);
       },
+      importMonitorMetrics: async (data: {
+        monitor_plugin: number;
+        monitor_object: number;
+        metrics: unknown[];
+        on_conflict?: 'update_custom' | 'skip';
+        dry_run?: boolean;
+      }) => {
+        return await post('/monitor/api/metrics/import/', data, {
+          suppressErrorNotification: true,
+        });
+      },
+      exportMonitorMetrics: async (params: {
+        monitor_plugin_id: number;
+        monitor_object_id: number;
+        include_self_monitor?: boolean;
+      }) => {
+        return await get('/monitor/api/metrics/export/', { params });
+      },
       updateMetricsGroup: async (data: OrderParam[]) => {
         return await post('/monitor/api/metrics_group/set_order/', data);
       },

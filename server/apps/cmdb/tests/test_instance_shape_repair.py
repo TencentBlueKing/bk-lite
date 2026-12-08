@@ -478,7 +478,8 @@ def test_new_display_field_marks_backfill_incomplete(monkeypatch):
         }
     )
 
-    assert CmdbRepairState.objects.get(stage=STAGE_DISPLAY_BACKFILL).completed is False
+    assert CmdbRepairState.objects.get(stage=STAGE_DISPLAY_BACKFILL).completed is True
+    assert CmdbRepairState.objects.get(stage="display_backfill:host").completed is False
 
 
 def test_manual_display_backfill_marks_stage_complete(monkeypatch):

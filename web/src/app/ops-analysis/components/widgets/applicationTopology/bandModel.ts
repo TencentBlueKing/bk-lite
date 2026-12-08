@@ -42,6 +42,7 @@ export interface ApplicationTopologySourceNode {
   id: string;
   name: string;
   model_id: string;
+  model_name?: string;
   hop?: number;
   category?: string;
   app_topo_layer?: string;
@@ -61,6 +62,7 @@ export interface ApplicationTopologyBandNode {
   id: string;
   name: string;
   modelId: string;
+  modelName: string;
   layer: LayerKey;
   tone: ApplicationTopologyTone;
   alertCount: number | null;
@@ -336,6 +338,7 @@ const toResourceNode = (node: ApplicationTopologySourceNode): ApplicationResourc
   id: node.id,
   name: node.name,
   model_id: node.model_id,
+  model_name: node.model_name,
   hop: node.hop ?? 0,
   category: node.category || '',
   app_topo_layer: node.app_topo_layer,
@@ -415,6 +418,7 @@ export function buildApplicationTopologyLayout(input: {
         id: node.id,
         name: node.name || node.id,
         modelId: node.model_id,
+        modelName: node.model_name || node.model_id,
         layer: key,
         tone: resolveApplicationTopologyTone(alertCount, node.max_level),
         alertCount,

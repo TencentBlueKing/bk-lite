@@ -5,6 +5,7 @@ import {
   collectTargetLabel,
   errorCodeText,
   executionRecords,
+  visibleFailureDetail,
   progressNoteKey,
   progressSteps,
   progressStatus,
@@ -85,7 +86,43 @@ describe('immediate collection progress', () => {
     expect(uploadChannels(failed)).toEqual([
       { channel: 'device', result: '通道上报失败', errorCode: 'channel_upload_failed' },
     ]);
-    expect(errorCodeText('channel_upload_failed')).toBe('数据上报失败');
+    expect(errorCodeText('channel_upload_failed')).toBe('这一通道的数据没有上报成功');
+    expect(errorCodeText('TelegrafOneShotError')).toBe('');
+    expect(visibleFailureDetail('指令下发失败', '节点正在执行另一次采集')).toBe('节点正在执行另一次采集');
+    expect(visibleFailureDetail('成功 0 条，失败 1 条', '写入 CMDB 失败')).toBe('成功 0 条，失败 1 条。写入 CMDB 失败');
+    expect(visibleFailureDetail('Traceback (most recent call last): File "x.py", line 3, in run ValueError: boom', '写入 CMDB 失败')).toBe(
+      '写入 CMDB 失败',
+    );
+    expect(visibleFailureDetail('成功 0 条，失败 30 条。已有资产属于其他采集任务，无法自动接管', '写入 CMDB 失败')).toBe(
+      '成功 0 条，失败 30 条。已有资产属于其他采集任务，无法自动接管',
+    );
+  });
+
+  it('shows a stopped manual run when a scheduled collection is already running', () => {
+    const stopped = {
+      ...run,
+      stage: 'failed',
+      finished_at: '2026-12-04T19:00:00+08:00',
+      error_code: 'periodic_in_progress',
+      logs: [
+        {
+          time: '2026-12-04T19:00:00+08:00',
+          stage: 'dispatch',
+          result: '周期任务正在采集，本次手动执行已终止。',
+          error_code: 'periodic_in_progress',
+        },
+      ],
+    };
+
+    expect(progressSteps(stopped).map((step) => step.visual)).toEqual([
+      'done',
+      'pending',
+      'pending',
+      'pending',
+      'pending',
+    ]);
+    expect(progressNoteKey(stopped, 'snmp')).toBe('periodic');
+    expect(progressStatus(stopped)).toBe('failed');
   });
 
   it('reads the target and node without credential fields', () => {

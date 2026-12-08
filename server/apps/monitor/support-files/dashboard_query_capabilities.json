@@ -5358,6 +5358,13 @@
       "template": "processes_running{instance_type=\"os\", __$labels__} or processes_running_gauge{instance_type=\"os\", __$labels__} or processes_running_gauge_value{instance_type=\"os\", config_type=\"windows_wmi\", __$labels__}"
     },
     {
+      "id": "dashboard:v1:ada39344",
+      "object_names": [
+        "Host"
+      ],
+      "template": "mem_free{instance_type=\"os\", __$labels__} or mem_free_gauge{instance_type=\"os\", __$labels__}"
+    },
+    {
       "id": "dashboard:v1:add70628",
       "object_names": [
         "Mysql"

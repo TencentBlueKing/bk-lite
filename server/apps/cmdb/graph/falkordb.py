@@ -734,6 +734,7 @@ class FalkorDBClient:
         fields: list[str] | None = None,
         condition_params: list = None,
         condition_logic: str = "AND",
+        order_clause: str | None = None,
     ):
         """
         查询实体（参数化版本）
@@ -841,8 +842,10 @@ class FalkorDBClient:
         logger.debug(f"[query_entity] Params: {query_params}")
         logger.debug(f"[query_entity] format_permission_dict: {format_permission_dict}")
 
-        # 排序
-        if order:
+        # 排序。order_clause 只由属性排序构造，调用方不得传入原始请求文本。
+        if order_clause:
+            sql_str += order_clause
+        elif order:
             validated_order = CQLValidator.validate_field(order)
             sql_str += f" ORDER BY n.{validated_order} {validated_order_type}"
         else:
@@ -887,6 +890,7 @@ class FalkorDBClient:
         order_type="ASC",
         fields=None,
         include_count=True,
+        order_clause=None,
     ):
         from apps.cmdb.graph.advanced_filter import ADVANCED_FILTER_TIMEOUT_MS, AdvancedFilterTimeout, data_and_count_statements
         from apps.cmdb.graph.export_query import entity_projection
@@ -894,7 +898,7 @@ class FalkorDBClient:
         validated_order = CQLValidator.validate_field(order) if order else None
         validated_order_type = CQLValidator.validate_order_type(order_type)
         projection = "n" if fields is None else entity_projection(fields)
-        data_sql, count_sql = data_and_count_statements(match, projection, validated_order, validated_order_type, page)
+        data_sql, count_sql = data_and_count_statements(match, projection, validated_order, validated_order_type, page, order_clause=order_clause)
         try:
             count = None
             if page and include_count:

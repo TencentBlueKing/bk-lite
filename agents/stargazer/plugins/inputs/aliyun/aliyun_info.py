@@ -254,6 +254,23 @@ def _put_aliyun_tag(payload, data):
     return payload
 
 
+def _kafka_first(*values, default=0):
+    for value in values:
+        if value is not None and value != "":
+            return value
+    return default
+
+
+def _kafka_is_serverless(data):
+    return data.get("PaidType") in (3, "3")
+
+
+def _kafka_instance_class(data):
+    if _kafka_is_serverless(data):
+        return "serverless"
+    return _kafka_first(data.get("IoMaxSpec"), data.get("SpecType"), default="")
+
+
 class CwAliyun(object):
     """
     阿里云组件类,通过该类创建阿里云的Client实例，调用阿里云api接口
@@ -2214,6 +2231,7 @@ serverless"""
                 if created_at is not None
                 else ""
             )
+            serverless = _kafka_is_serverless(data)
             result.append(
                 {
                     "resource_name": data.get("Name") or data.get("InstanceId"),
@@ -2222,14 +2240,20 @@ serverless"""
                     "zone": data.get("ZoneId"),
                     "vpc": data.get("VpcId"),
                     "status": data.get("ViewInstanceStatusCode", data.get("ServiceStatus")),
-                    "class": data.get("IoMaxSpec", ""),
-                    "storage_gb": data.get("DiskSize", ""),
+                    "class": _kafka_instance_class(data),
+                    "storage_gb": _kafka_first(data.get("DiskSize")),
                     "storage_type": data.get("DiskType", ""),
-                    "msg_retain": data.get("MsgRetain"),
-                    "topoc_num": data.get("TopicNumLimit", ""),
-                    "io_max_read": data.get("IoMaxRead", ""),
-                    "io_max_write": data.get("IoMaxWrite", ""),
-                    "charge_type": data.get("PaidType", ""),
+                    "msg_retain": _kafka_first(data.get("MsgRetain")),
+                    "topoc_num": _kafka_first(data.get("TopicNumLimit")),
+                    "io_max_read": _kafka_first(
+                        data.get("ReservedSubscribeCapacity") if serverless else None,
+                        data.get("IoMaxRead"),
+                    ),
+                    "io_max_write": _kafka_first(
+                        data.get("ReservedPublishCapacity") if serverless else None,
+                        data.get("IoMaxWrite"),
+                    ),
+                    "charge_type": _kafka_first(data.get("PaidType"), default=""),
                     "create_time": create_time,
                 }
             )

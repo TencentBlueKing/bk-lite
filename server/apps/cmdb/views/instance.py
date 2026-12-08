@@ -349,13 +349,17 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request, model_id)
         advanced_filter = request.data.get("advanced_filter") or None
         relation_filters = request.data.get("relation_filters") or None
+        from apps.cmdb.graph.attr_sort import list_order_args
+
+        order, order_clause = list_order_args(model_id, request.data.get("order") or "")
         try:
             instance_list, count = InstanceManage.instance_list(
                 model_id=model_id,
                 params=query_list,
                 page=page,
                 page_size=page_size,
-                order=request.data.get("order", ""),
+                order=order,
+                order_clause=order_clause,
                 permission_map=permissions_map,
                 creator=request.user.username,
                 case_sensitive=case_sensitive,
@@ -1743,6 +1747,7 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
             depth=depth,
             permission_map=permissions_map,
             user=request.user,
+            language=request.user.locale,
         )
         return WebUtils.response_success(result)
 
