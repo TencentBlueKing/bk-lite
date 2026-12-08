@@ -9,6 +9,7 @@ from pydantic import Field, model_validator
 
 from apps.opspilot.metis.llm.common.tool_input import register_input_replay, user_input_artifact
 from apps.opspilot.services.job_tool_service import (
+    LIBRARY_SELECTION_OWNER,
     TARGET_SOURCE_ALIASES,
     JobToolError,
     describe_job_script,
@@ -76,9 +77,12 @@ def _run_with_job_artifact(func, *, include_task_id=False):
     if isinstance(result, dict) and result.get("ask") is True:
         visible = dict(result)
         targets = visible.pop("job_target_options", None)
+        selection_owner = visible.pop(LIBRARY_SELECTION_OWNER, None)
         artifact = user_input_artifact(visible["question"], visible["options"])
         if targets:
             artifact["job_target_options"] = targets
+        if selection_owner is not None:
+            artifact[LIBRARY_SELECTION_OWNER] = selection_owner
         return visible, artifact
     if not include_task_id:
         return result, None

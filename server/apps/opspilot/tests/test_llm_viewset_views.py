@@ -233,6 +233,34 @@ def test_skill_execution_overwrites_forged_caller_identity(action_name, downstre
 
 
 @pytest.mark.parametrize(
+    ("options", "valid"),
+    [(["目标 A", "目标 B"], True), (["目标 A", 2], False), ("目标 A,目标 B", False), ([], False), (None, False)],
+)
+def test_skill_debug_chat_requires_an_array_of_option_keys(options, valid, mocker):
+    viewset = LLMViewSet()
+    viewset.loader = None
+    request = _execution_request(current_team="7", group_list=[{"id": 7}])
+    request.data.update({"choice_id": "target-card", "choice_option": "目标 A", "choice_options": options})
+    mocker.patch.object(LLMViewSet, "get_has_permission", return_value=True)
+    mocker.patch.object(LLMViewSet, "_apply_skill_packages_to_params")
+    mocker.patch("apps.opspilot.viewsets.llm_view.merge_skill_params", return_value=[])
+    mocker.patch("apps.opspilot.viewsets.llm_view.LLMSkill.objects.get", return_value=_execution_skill())
+    downstream = mocker.patch("apps.opspilot.viewsets.llm_view.stream_agui_chat")
+
+    response = LLMViewSet.execute_agui.__wrapped__(viewset, request)
+
+    if valid:
+        assert response is downstream.return_value
+        forwarded = downstream.call_args.args[0]
+        assert forwarded["choice_id"] == "target-card"
+        assert forwarded["choice_option"] == "目标 A"
+        assert forwarded["choice_options"] == options
+    else:
+        assert response["Content-Type"].startswith("text/event-stream")
+        downstream.assert_not_called()
+
+
+@pytest.mark.parametrize(
     ("action_name", "downstream_name"),
     [
         ("execute", "stream_chat"),

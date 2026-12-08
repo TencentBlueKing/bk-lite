@@ -404,6 +404,56 @@ def test_exact_job_target_search_uses_current_task_scope_instead_of_older_messag
     assert query.call_args.args[2] == {"keyword": "应用节点", "exact_keyword": True, "source": "node_mgmt", "node_type": "container"}
 
 
+@pytest.mark.parametrize(
+    ("source", "ids", "owner_team", "valid"),
+    [
+        ("node_mgmt", "node-B,node-a", 1, True),
+        ("node_mgmt", "node-a", 1, False),
+        ("node_mgmt", "node-a,node-B,node-a", 1, False),
+        ("node_mgmt", "node-a,node-b", 1, False),
+        ("manual", "node-a,node-B", 1, False),
+        ("node_mgmt", "node-a,node-B", 2, False),
+    ],
+)
+def test_batch_job_draft_rechecks_the_complete_bound_target_set(monkeypatch, source, ids, owner_team, valid):
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_custom
+
+    task = "核验已选节点上的文件"
+    nodes = [
+        {"source": "node_mgmt", "id": "node-a", "name": "节点甲", "ip": "192.0.2.10"},
+        {"source": "node_mgmt", "id": "node-B", "name": "节点乙", "ip": "192.0.2.20"},
+    ]
+    cfg = _config(task)
+    cfg["configurable"]["_selected_job_target"] = {
+        "owner": {"username": "alice", "domain": "domain.com", "team_id": owner_team},
+        "source": "node_mgmt",
+        "targets": nodes,
+    }
+    query = Mock(return_value={"result": True, "data": {"ids": {node["id"]: node["id"] for node in nodes}, "targets": nodes}})
+    submit = Mock()
+    monkeypatch.setattr("apps.opspilot.services.job_tool_service._call", query)
+    monkeypatch.setattr("apps.opspilot.services.job_tool_service._submit_script", submit)
+    result = job_mgmt_run_custom.invoke(
+        {
+            "type": "tool_call",
+            "name": job_mgmt_run_custom.name,
+            "id": "prepare-batch",
+            "args": {"script_type": "shell", "script_content": "test -f /tmp/example", "target_source": source, "target_ids": ids},
+        },
+        config=cfg,
+    )
+    submit.assert_not_called()
+    if valid:
+        assert query.call_args.args[2] == {"source": "node_mgmt", "exact_refs": ["node-a", "node-B"], "primary_only": True}
+        proposal = result.artifact["job_confirmation"]
+        assert proposal["target_ids"] == "node-a,node-B"
+        assert "节点甲" in proposal["question"] and "节点乙" in proposal["question"]
+    else:
+        query.assert_not_called()
+        assert json.loads(result.content)["result"] is False
+        assert not result.artifact or "job_confirmation" not in result.artifact
+
+
 def test_job_target_selection_lists_candidates_and_pagination_per_source(monkeypatch):
     from apps.opspilot.services.job_tool_service import list_job_targets
 

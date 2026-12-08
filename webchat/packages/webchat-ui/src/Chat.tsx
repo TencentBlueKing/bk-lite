@@ -950,9 +950,11 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
           ...(pageContext ? { page_context: pageContext } : {}),
         };
         delete requestBody.reply_to_choice_id;
+        delete requestBody.choice_options;
         if (choice?.choiceId) {
           requestBody.choice_id = choice.choiceId;
           requestBody.choice_option = choice.optionKey || '';
+          if (choice.selectedKeys?.length) requestBody.choice_options = choice.selectedKeys;
         } else {
           delete requestBody.choice_id;
           delete requestBody.choice_option;

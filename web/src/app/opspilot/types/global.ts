@@ -66,9 +66,10 @@ export interface CustomChatMessage {
   browserStepsHistory?: BrowserStepsHistory | null;
   approvalRequests?: ApprovalRequest[];
   userChoiceRequests?: UserChoiceRequest[];
-  /** 点选确认卡时带上，手打的下一条消息没有这两项。 */
+  /** 点选确认卡时带上，手打的下一条消息通过 replyToChoiceId 关联。 */
   choiceId?: string;
   choiceOption?: string;
+  choiceOptions?: string[];
   replyToChoiceId?: string;
   configDiffReports?: ConfigDiffReport[];
   configAnalysisReports?: ConfigAnalysisReport[];
