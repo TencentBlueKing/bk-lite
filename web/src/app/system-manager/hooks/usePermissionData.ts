@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useRoleApi } from '@/app/system-manager/api/application';
 import type {
   PermissionsState,
@@ -28,30 +28,57 @@ interface UseModuleConfigResult {
   fetchModuleConfig: () => Promise<void>;
 }
 
-export function useModuleConfig(clientId: string | null): UseModuleConfigResult {
+function applyModuleConfig(config: ModuleItem[]) {
+  return {
+    moduleConfig: config,
+    subModuleMap: buildSubModulesMap(config),
+    editableModules: buildEditableModules(config),
+    moduleTree: buildModuleTree(config),
+  };
+}
+
+export function useModuleConfig(clientId: string | null, provided?: ModuleItem[]): UseModuleConfigResult {
   const { getAppModules } = useRoleApi();
-  const [moduleConfig, setModuleConfig] = useState<ModuleItem[]>([]);
-  const [subModuleMap, setSubModuleMap] = useState<Record<string, string[]>>({});
-  const [editableModules, setEditableModules] = useState<string[]>([]);
-  const [moduleTree, setModuleTree] = useState<Record<string, ModuleItem>>({});
+  const seeded = provided && provided.length > 0;
+  const [moduleConfig, setModuleConfig] = useState<ModuleItem[]>(() => provided ?? []);
+  const [subModuleMap, setSubModuleMap] = useState<Record<string, string[]>>(
+    () => (seeded ? buildSubModulesMap(provided) : {}),
+  );
+  const [editableModules, setEditableModules] = useState<string[]>(
+    () => (seeded ? buildEditableModules(provided) : []),
+  );
+  const [moduleTree, setModuleTree] = useState<Record<string, ModuleItem>>(
+    () => (seeded ? buildModuleTree(provided) : {}),
+  );
   const [moduleConfigLoading, setModuleConfigLoading] = useState(false);
 
   const getAppModulesRef = useRef(getAppModules);
   getAppModulesRef.current = getAppModules;
-  const loadingRef = useRef(moduleConfigLoading);
-  loadingRef.current = moduleConfigLoading;
+  const requestedForRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!provided || provided.length === 0) {
+      return;
+    }
+    const next = applyModuleConfig(provided);
+    setModuleConfig(next.moduleConfig);
+    setSubModuleMap(next.subModuleMap);
+    setEditableModules(next.editableModules);
+    setModuleTree(next.moduleTree);
+  }, [provided]);
 
   const fetchModuleConfig = useCallback(async () => {
-    if (!clientId || loadingRef.current) return;
+    if (!clientId || requestedForRef.current === clientId) return;
+    requestedForRef.current = clientId;
 
     try {
       setModuleConfigLoading(true);
       const config = await getAppModulesRef.current({ params: { app: clientId } });
-
-      setModuleConfig(config);
-      setSubModuleMap(buildSubModulesMap(config));
-      setEditableModules(buildEditableModules(config));
-      setModuleTree(buildModuleTree(config));
+      const next = applyModuleConfig(Array.isArray(config) ? config : []);
+      setModuleConfig(next.moduleConfig);
+      setSubModuleMap(next.subModuleMap);
+      setEditableModules(next.editableModules);
+      setModuleTree(next.moduleTree);
     } catch (error) {
       console.error('Failed to fetch module config:', error);
       setModuleConfig([]);

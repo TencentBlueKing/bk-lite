@@ -72,7 +72,7 @@ class RoleViewSet(LanguageViewSet, ViewSetUtils):
         client_id = request.data.get("client_id", [])
         if not isinstance(client_id, list):
             client_id = [client_id]
-        data = list(Role.objects.filter(app__in=client_id).values("id", "name"))
+        data = list(Role.objects.filter(app__in=client_id).values("id", "name", "description"))
         data.sort(key=lambda row: role_sort_key(row["name"]))
         return JsonResponse({"result": True, "data": data})
 
@@ -82,13 +82,14 @@ class RoleViewSet(LanguageViewSet, ViewSetUtils):
         client_list = list(request.data.get("client_list", []))
         return_data = []
         client_ids = [i["name"] for i in client_list]
-        roles = Role.objects.filter(app__in=client_ids).values("id", "name", "app")
+        roles = Role.objects.filter(app__in=client_ids).values("id", "name", "app", "description")
         role_map = {}
         for i in roles:
             role_map.setdefault(i["app"], []).append(
                 {
                     "id": i["id"],
                     "name": i["name"],
+                    "description": i["description"],
                     "builtin": "module" if is_module_builtin_role(i["name"]) else "",
                 }
             )
@@ -142,6 +143,7 @@ class RoleViewSet(LanguageViewSet, ViewSetUtils):
         role_obj = Role.objects.create(
             app=request.data.get("client_id"),
             name=request.data["name"],
+            description=request.data.get("description"),
         )
 
         # 记录操作日志
@@ -156,7 +158,7 @@ class RoleViewSet(LanguageViewSet, ViewSetUtils):
             outcome="success",
         )
 
-        return_data = {"id": role_obj.id, "name": role_obj.name}
+        return_data = {"id": role_obj.id, "name": role_obj.name, "description": role_obj.description}
         return JsonResponse({"result": True, "data": return_data})
 
     @action(detail=False, methods=["POST"])
@@ -211,8 +213,12 @@ class RoleViewSet(LanguageViewSet, ViewSetUtils):
         if current is not None and is_module_builtin_role(current.name):
             return JsonResponse({"result": False, "message": self._loader(request).get("error.module_role_locked")}, status=400)
         affected_user_info = list(self._get_users_affected_by_role(role_id).values("username", "domain"))
+        fields = {"name": role_name}
+        # Absent description keeps the stored value so name-only rename still works.
+        if "description" in request.data:
+            fields["description"] = request.data.get("description")
         with transaction.atomic():
-            Role.objects.filter(id=role_id).update(name=role_name)
+            Role.objects.filter(id=role_id).update(**fields)
             if affected_user_info:
                 clear_users_permission_cache(affected_user_info)
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Form, Input, Select } from 'antd';
+import { Button, Form, Input, Select } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { useClientData } from '@/context/client';
 import OperateModal from '@/components/operate-modal';
@@ -7,22 +7,18 @@ import CustomTable from '@/components/custom-table';
 import { useRoleApi } from '@/app/system-manager/api/application';
 import {
   AppPermission,
+  GroupDataRuleOption,
   PermissionModalProps,
   PermissionFormValues,
-  DataPermission as PermissionDataType
 } from '@/app/system-manager/types/permission';
 
-interface PermissionModalStoryProps {
-  clientModules?: string[];
-  fetchGroupDataRule?: (params: { params: { group_id: string } }) => Promise<PermissionDataType[]>;
-}
-
-const PermissionModal: React.FC<PermissionModalProps & PermissionModalStoryProps> = ({
+const PermissionModal: React.FC<PermissionModalProps> = ({
   visible,
   rules = {},
   node,
   onOk,
   onCancel,
+  onCreateRule,
   clientModules: injectedClientModules,
   fetchGroupDataRule: injectedFetchGroupDataRule,
 }) => {
@@ -31,7 +27,7 @@ const PermissionModal: React.FC<PermissionModalProps & PermissionModalStoryProps
   const { clientData } = useClientData();
   const { getGroupDataRule } = useRoleApi();
 
-  const [appDataPermissions, setAppDataPermissions] = useState<{ [key: string]: PermissionDataType[] }>({});
+  const [appDataPermissions, setAppDataPermissions] = useState<{ [key: string]: GroupDataRuleOption[] }>({});
   const [appData, setAppData] = useState<AppPermission[]>([]);
   const [appLoadingStates, setAppLoadingStates] = useState<{ [key: string]: boolean }>({});
 
@@ -89,14 +85,14 @@ const PermissionModal: React.FC<PermissionModalProps & PermissionModalStoryProps
         }
       });
 
-      const groupedPermissions: { [key: string]: PermissionDataType[] } = {};
+      const groupedPermissions: { [key: string]: GroupDataRuleOption[] } = {};
       
       clientModules.forEach(app => {
         groupedPermissions[app] = [];
       });
 
       if (allData && Array.isArray(allData)) {
-        allData.forEach((permission: PermissionDataType) => {
+        allData.forEach((permission: GroupDataRuleOption) => {
           if (permission.app && groupedPermissions[permission.app]) {
             groupedPermissions[permission.app].push(permission);
           }
@@ -109,7 +105,7 @@ const PermissionModal: React.FC<PermissionModalProps & PermissionModalStoryProps
       const emptyPermissions = clientModules.reduce((acc, app) => {
         acc[app] = [];
         return acc;
-      }, {} as { [key: string]: PermissionDataType[] });
+      }, {} as { [key: string]: GroupDataRuleOption[] });
       setAppDataPermissions(emptyPermissions);
     } finally {
       const clearedLoadingStates = clientModules.reduce((acc, app) => {
@@ -180,19 +176,40 @@ const PermissionModal: React.FC<PermissionModalProps & PermissionModalStoryProps
     });
   };
 
+  const handleCancel = () => {
+    form.resetFields();
+    setAppData([]);
+    setAppDataPermissions({});
+    setAppLoadingStates({});
+    onCancel();
+  };
+
   return (
     <OperateModal
       title={t('system.permission.setDataPermission')}
       open={visible}
       onOk={handleOk}
-      onCancel={() => {
-        form.resetFields();
-        setAppData([]);
-        setAppDataPermissions({});
-        setAppLoadingStates({});
-        onCancel();
-      }}
+      onCancel={handleCancel}
+      destroyOnClose
       confirmLoading={isAnyAppLoading}
+      footer={onCreateRule ? (
+        <div className="flex items-center justify-between gap-2">
+          <Button
+            type="link"
+            className="h-auto p-0 text-[13px]"
+            data-testid="pick-modal-create-rule"
+            onClick={onCreateRule}
+          >
+            {t('system.user.form.createRule')}
+          </Button>
+          <div className="flex gap-2">
+            <Button onClick={handleCancel}>{t('common.cancel')}</Button>
+            <Button type="primary" loading={isAnyAppLoading} onClick={handleOk}>
+              {t('common.confirm')}
+            </Button>
+          </div>
+        </div>
+      ) : undefined}
     >
       <Form
         form={form}

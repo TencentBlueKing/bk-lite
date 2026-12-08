@@ -84,6 +84,7 @@ export interface SubModuleTabsProps {
   handleTableChange: (pagination: PaginationInfo, filters: any, sorter: any, module?: string, subModule?: string) => void;
   subModuleMap: { [key: string]: string[] }; // 动态子模块配置
   moduleTree?: { [key: string]: ModuleItem }; // 新增：模块树用于获取 display_name
+  readOnly?: boolean;
 }
 
 // ModuleContent component props interface
@@ -100,6 +101,7 @@ export interface ModuleContentProps {
   handleAllPermissionChange: (e: CheckboxChangeEvent, module: string, type: 'view' | 'operate', subModule?: string) => void;
   handleSpecificDataChange: (record: DataPermission, module: string, type: 'view' | 'operate', subModule?: string) => void;
   handleTableChange: (pagination: PaginationInfo, filters: any, sorter: any, module?: string, subModule?: string) => void;
+  readOnly?: boolean;
 }
 
 // PermissionTypeSelector component props interface
@@ -127,6 +129,7 @@ export interface PermissionTableColumnsProps {
   activeSubModule: string;
   module: string;
   subModule?: string;
+  isEditable: boolean;
 }
 
 // SpecificDataTable component props interface
@@ -135,6 +138,7 @@ export interface SpecificDataTableProps {
   isModuleLoading: boolean;
   dataKey: string;
   moduleData: { [key: string]: DataPermission[] };
+  fallbackSpecificData?: DataPermission[];
   columns: any[];
   pagination: PaginationInfo;
   handleTableChange: (pagination: PaginationInfo, filters: any, sorter: any, module?: string, subModule?: string) => void;
@@ -148,8 +152,11 @@ export interface SpecificDataTableProps {
 export interface PermissionRuleProps {
   value?: any;
   modules: string[];
+  moduleConfigs?: ModuleItem[];
   onChange?: (value: any) => void;
   formGroupId?: string;
+  clientId?: string | null;
+  preview?: boolean;
 }
 
 // Permission modal related interfaces
@@ -159,12 +166,21 @@ export interface AppPermission {
   permission: number;
 }
 
+export interface GroupDataRuleOption {
+  id: string | number;
+  name: string;
+  app?: string;
+}
+
 export interface PermissionModalProps {
   visible: boolean;
   rules: { [app: string]: number };
   node: TreeDataNode | null;
   onOk: (values: PermissionFormValues) => void;
   onCancel: () => void;
+  onCreateRule?: () => void;
+  clientModules?: string[];
+  fetchGroupDataRule?: (params: { params: { group_id: string } }) => Promise<GroupDataRuleOption[]>;
 }
 
 export interface PermissionFormValues {
