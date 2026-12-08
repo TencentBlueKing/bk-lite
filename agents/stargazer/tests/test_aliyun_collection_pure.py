@@ -47,6 +47,123 @@ def test_kafka_real_sdk_identity_and_status():
     assert actual["resource_name"] == "test-kafka"
     assert actual["status"] == 5
     assert actual["class"] == "alikafka.hw.2xlarge"
+    assert actual["storage_gb"] == 100
+    assert actual["io_max_read"] == 100
+    assert actual["io_max_write"] == 50
+    assert actual["charge_type"] == 0
+
+
+def test_kafka_serverless_uses_reserved_capacity_instead_of_exclusive_spec():
+    actual = Aliyun.format_aliyun_kafka_inst(
+        [
+            {
+                "InstanceId": "alikafka_serverless-cn-test",
+                "Name": "serverless-kafka",
+                "RegionId": "cn-hangzhou",
+                "ZoneId": "cn-hangzhou-k",
+                "VpcId": "vpc-test",
+                "ViewInstanceStatusCode": 2,
+                "PaidType": 3,
+                "ReservedPublishCapacity": 60,
+                "ReservedSubscribeCapacity": 80,
+                "CreateTime": 1704067200000,
+            }
+        ]
+    )[0]
+    assert actual["resource_id"] == "alikafka_serverless-cn-test"
+    assert actual["class"] == "serverless"
+    assert actual["charge_type"] == 3
+    assert actual["status"] == 2
+    assert actual["io_max_write"] == 60
+    assert actual["io_max_read"] == 80
+    assert actual["storage_gb"] == 0
+    assert actual["storage_type"] == ""
+    assert actual["msg_retain"] == 0
+    assert actual["topoc_num"] == 0
+
+
+def test_kafka_serverless_paid_type_wins_over_spec_type_and_zero_exclusive_io():
+    actual = Aliyun.format_aliyun_kafka_inst(
+        [
+            {
+                "InstanceId": "alikafka_serverless-cn-spec",
+                "SpecType": "normal",
+                "PaidType": 3,
+                "IoMaxRead": 0,
+                "IoMaxWrite": 0,
+                "ReservedPublishCapacity": 60,
+                "ReservedSubscribeCapacity": 80,
+            }
+        ]
+    )[0]
+    assert actual["class"] == "serverless"
+    assert actual["io_max_write"] == 60
+    assert actual["io_max_read"] == 80
+
+
+def test_kafka_serverless_sdk_zero_exclusive_fields_use_reserved_capacity():
+    raw = kafka.GetInstanceListResponseBodyInstanceListInstanceVO(
+        instance_id="alikafka_serverless-cn-sdk",
+        name="serverless-kafka",
+        paid_type=3,
+        spec_type="normal",
+        io_max_read=0,
+        io_max_write=0,
+        disk_size=0,
+        reserved_publish_capacity=60,
+        reserved_subscribe_capacity=80,
+        view_instance_status_code=2,
+    ).to_map()
+    actual = Aliyun.format_aliyun_kafka_inst([raw])[0]
+    assert "IoMaxRead" in raw and raw["IoMaxRead"] == 0
+    assert actual["class"] == "serverless"
+    assert actual["charge_type"] == 3
+    assert actual["status"] == 2
+    assert actual["io_max_write"] == 60
+    assert actual["io_max_read"] == 80
+    text = convert_to_prometheus_format({"aliyun_kafka_inst": [actual]})
+    assert 'class="serverless"' in text
+    assert 'io_max_read="80"' in text
+    assert 'io_max_write="60"' in text
+
+
+def test_kafka_exclusive_spec_type_fills_class_when_io_max_spec_missing():
+    actual = Aliyun.format_aliyun_kafka_inst(
+        [
+            {
+                "InstanceId": "alikafka-pre-cn-spec",
+                "SpecType": "normal",
+                "PaidType": 1,
+                "IoMaxRead": 100,
+                "IoMaxWrite": 50,
+            }
+        ]
+    )[0]
+    assert actual["class"] == "normal"
+    assert actual["io_max_read"] == 100
+    assert actual["io_max_write"] == 50
+
+
+def test_kafka_exclusive_spec_wins_over_reserved_capacity():
+    actual = Aliyun.format_aliyun_kafka_inst(
+        [
+            {
+                "InstanceId": "alikafka-pre-cn-test",
+                "IoMaxSpec": "alikafka.hw.2xlarge",
+                "IoMaxRead": 100,
+                "IoMaxWrite": 50,
+                "ReservedPublishCapacity": 60,
+                "ReservedSubscribeCapacity": 80,
+                "DiskSize": 0,
+                "PaidType": 1,
+            }
+        ]
+    )[0]
+    assert actual["class"] == "alikafka.hw.2xlarge"
+    assert actual["io_max_read"] == 100
+    assert actual["io_max_write"] == 50
+    assert actual["storage_gb"] == 0
+    assert actual["charge_type"] == 1
 
 
 def test_oss_sdk_response_formats_without_unsupported_field():

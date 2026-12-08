@@ -165,16 +165,31 @@ def apply_collect_tree_translations(tree: list, language: str | None = None) -> 
     return tree
 
 
+def present_collect_digest(digest):
+    """页面只看错误说明。源码堆栈留在日志里，不进入接口响应。"""
+    if not isinstance(digest, dict):
+        return digest
+    presented = dict(digest)
+    presented.pop("traceback", None)
+    message = presented.get("message")
+    if isinstance(message, str):
+        location = message.find(' @ File "')
+        if location != -1:
+            presented["message"] = message[:location]
+    return presented
+
+
 def overlay_collect_digest_message(digest, language: str | None = None):
     """覆盖系统摘要文案；存储值仍是中文身份。"""
     if not isinstance(digest, dict):
         return digest
-    message = digest.get("message")
+    presented = present_collect_digest(digest)
+    message = presented.get("message")
     if not isinstance(message, str) or not message:
-        return digest
+        return presented
     translated = SettingLanguage(language).loader.get(f"COLLECT_MESSAGE.{message}")
     if not translated:
-        return digest
-    overlayed = dict(digest)
+        return presented
+    overlayed = dict(presented)
     overlayed["message"] = translated
     return overlayed

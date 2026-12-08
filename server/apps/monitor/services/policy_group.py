@@ -27,7 +27,7 @@ from apps.monitor.models import (
     PolicyTemplate,
 )
 from apps.monitor.services.policy import PolicyService
-from apps.monitor.tasks.utils.policy_methods import period_to_seconds, source_has_dispatch_targets
+from apps.monitor.tasks.utils.policy_methods import USER_PERIOD_SEC_MAX, USER_PERIOD_SEC_MIN, period_to_seconds, source_has_dispatch_targets
 from apps.monitor.tasks.utils.policy_multi import query_metric_items
 from apps.monitor.utils.dimension import normalize_instance_identity, parse_instance_id
 
@@ -69,7 +69,7 @@ _POLICY_CLONE_FIELDS = (
     "enable_alerts",
 )
 
-_SCHEDULE_LIMITS = {"min": 59, "hour": 23, "day": 1}
+_SCHEDULE_LIMITS = {"min": 59, "hour": 23, "day": 1, "sec": USER_PERIOD_SEC_MAX}
 _DURATION_TYPES = frozenset(_SCHEDULE_LIMITS)
 _NO_DATA_LEVELS = frozenset({"critical", "error", "warning"})
 _EMPTY_NO_DATA = {
@@ -219,7 +219,10 @@ def _validate_duration(value, label, *, limit=False):
     if period_type not in _DURATION_TYPES:
         raise ValidationAppException(f"{label}不正确")
     number = _require_positive_int(value.get("value"), f"{label}必须是正整数")
-    if limit and number > _SCHEDULE_LIMITS[period_type]:
+    # 秒无论检测频率还是无数据窗口都是 10–59。分钟、小时、天只在 limit 时套上限，已有的分钟 120 仍能保存。
+    if period_type == "sec" and number < USER_PERIOD_SEC_MIN:
+        raise ValidationAppException(f"{label}超出范围")
+    if (limit or period_type == "sec") and number > _SCHEDULE_LIMITS[period_type]:
         raise ValidationAppException(f"{label}超出范围")
     return {"type": period_type, "value": number}
 
@@ -726,23 +729,30 @@ class PolicyGroupService:
 
         view = MonitorPolicyViewSet()
         crontabs = {}
+        intervals = {}
         tasks = []
         for policy in policies:
             schedule = PolicyService._default_duration(policy.schedule)
             schedule_key = (schedule.get("type"), schedule.get("value"))
-            crontab = crontabs.get(schedule_key)
-            if crontab is None:
-                crontab = view.format_crontab(schedule)
-                crontabs[schedule_key] = crontab
-            tasks.append(
-                PeriodicTask(
-                    name=f"scan_policy_task_{policy.id}",
-                    task="apps.monitor.tasks.monitor_policy.scan_policy_task",
-                    args=json.dumps([policy.id]),
-                    crontab=crontab,
-                    enabled=bool(policy.enable) and source_has_dispatch_targets(policy.source),
-                )
-            )
+            task_fields = {
+                "name": f"scan_policy_task_{policy.id}",
+                "task": "apps.monitor.tasks.monitor_policy.scan_policy_task",
+                "args": json.dumps([policy.id]),
+                "enabled": bool(policy.enable) and source_has_dispatch_targets(policy.source),
+            }
+            if schedule.get("type") == "sec":
+                interval = intervals.get(schedule_key)
+                if interval is None:
+                    interval = view.format_interval(schedule)
+                    intervals[schedule_key] = interval
+                task_fields["interval"] = interval
+            else:
+                crontab = crontabs.get(schedule_key)
+                if crontab is None:
+                    crontab = view.format_crontab(schedule)
+                    crontabs[schedule_key] = crontab
+                task_fields["crontab"] = crontab
+            tasks.append(PeriodicTask(**task_fields))
         PeriodicTask.objects.bulk_create(tasks, batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE)
         PeriodicTasks.update_changed()
 

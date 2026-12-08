@@ -7,7 +7,7 @@ from apps.cmdb.models.collect_access_check import CollectAccessCheck, CollectAcc
 from apps.cmdb.models.collect_model import CollectModels
 from apps.cmdb.services.collect_access_check_service import CollectAccessCheckService, apply_access_check_callback
 from apps.cmdb.services.collect_service import CollectModelService
-from apps.cmdb.services.stargazer_collect_trigger import AccessCheckRemoteError, StargazerCollectTriggerClient
+from apps.cmdb.services.stargazer_collect_trigger import StargazerCollectTriggerClient
 
 pytestmark = pytest.mark.django_db
 
@@ -74,10 +74,10 @@ def test_ip_range_is_one_row_per_address(mocker):
         "apps.cmdb.services.collect_access_check_service.NodeParamsFactory.get_node_params",
         return_value=_RangeHosts(),
     )
-    mocker.patch(
-        "apps.cmdb.services.collect_access_check_service.StargazerCollectTriggerClient.admit_access_check",
-        return_value="accepted",
-    )
+    node = mocker.patch("apps.cmdb.services.collect_access_check_service.NodeMgmt")
+    node.return_value.run_telegraf_child_configs_once.side_effect = lambda **kwargs: {
+        "channels": {kwargs["config_ids"][0]: {"status": "accepted", "task_id": "req-test", "round_key": "round-test"}}
+    }
     task = _task(
         ip_range="127.0.0.1-127.0.0.3,10.0.0.8",
         credential=[{"credential_id": "credential-1", "name": "凭据 1", "password": "secret-value"}],
@@ -102,10 +102,10 @@ def test_in_scope_start_keeps_task_status_and_hides_secrets(mocker):
         "apps.cmdb.services.collect_access_check_service.NodeParamsFactory.get_node_params",
         return_value=_Hosts(),
     )
-    admit = mocker.patch(
-        "apps.cmdb.services.collect_access_check_service.StargazerCollectTriggerClient.admit_access_check",
-        return_value="accepted",
-    )
+    node = mocker.patch("apps.cmdb.services.collect_access_check_service.NodeMgmt")
+    node.return_value.run_telegraf_child_configs_once.side_effect = lambda **kwargs: {
+        "channels": {kwargs["config_ids"][0]: {"status": "accepted", "task_id": "req-test", "round_key": "round-test"}}
+    }
     task = _task()
 
     response = CollectAccessCheckService.start(task, "admin")
@@ -119,7 +119,7 @@ def test_in_scope_start_keeps_task_status_and_hides_secrets(mocker):
     assert "secret-value" not in response.content.decode()
     assert "other-secret" not in response.content.decode()
     assert [row["conclusion"] for row in body["data"]["rows"]] == ["pending", "pending", "pending"]
-    admit.assert_called_once()
+    node.return_value.run_telegraf_child_configs_once.assert_called_once()
 
 
 def test_running_access_check_blocks_execute():
@@ -423,10 +423,8 @@ def test_admission_failure_marks_check_failed_and_returns_error(mocker):
         "apps.cmdb.services.collect_access_check_service.NodeParamsFactory.get_node_params",
         return_value=_Hosts(),
     )
-    mocker.patch(
-        "apps.cmdb.services.collect_access_check_service.StargazerCollectTriggerClient.admit_access_check",
-        side_effect=AccessCheckRemoteError("stargazer_unavailable"),
-    )
+    node = mocker.patch("apps.cmdb.services.collect_access_check_service.NodeMgmt")
+    node.return_value.run_telegraf_child_configs_once.side_effect = RuntimeError("node down")
     task = _task(name="admit-failed")
 
     response = CollectAccessCheckService.start(task, "admin")
@@ -535,3 +533,190 @@ def test_admit_targets_cloud_region_stargazer(mocker):
     assert sent["collect_task_id"] == str(task.id)
     assert "run_purpose" not in sent
     assert "password" not in sent
+
+
+def _http(method, user, data=None):
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    factory = APIRequestFactory()
+    call = getattr(factory, method)
+    request = call("/x/") if data is None else call("/x/", data=data, format="json")
+    request.COOKIES["current_team"] = "1"
+    force_authenticate(request, user=user)
+    return request
+
+
+def _json(response):
+    if hasattr(response, "render"):
+        response.render()
+        return json.loads(response.rendered_content)
+    return json.loads(response.content)
+
+
+@pytest.fixture
+def superuser(authenticated_user):
+    user = authenticated_user
+    user.is_superuser = True
+    user.group_list = [{"id": 1}]
+    user.roles = ["admin"]
+    user.domain = "domain.com"
+    return user
+
+
+def _open_access_check(superuser, monkeypatch, mocker, task):
+    from apps.cmdb.views.collect import CollectModelViewSet
+
+    monkeypatch.setattr(
+        CollectModelViewSet,
+        "get_queryset_by_permission",
+        lambda self, request, queryset, permission_key=None: queryset,
+    )
+    node = mocker.patch("apps.cmdb.services.collect_access_check_service.NodeMgmt")
+
+    def run_once(**kwargs):
+        config_id = kwargs["config_ids"][0]
+        return {"channels": {config_id: {"status": "accepted", "task_id": "req-test", "round_key": "round-test"}}}
+
+    node.return_value.run_telegraf_child_configs_once.side_effect = run_once
+    return node, CollectModelViewSet
+
+
+def test_access_check_once_uses_a_temporary_config_and_keeps_the_formal_one(superuser, monkeypatch, mocker):
+    from apps.node_mgmt.models import ChildConfig
+
+    task = _task(name="once-test", access_point=[{"id": "node-1"}])
+    mocker.patch(
+        "apps.cmdb.services.collect_access_check_service.NodeParamsFactory.get_node_params",
+        return_value=_Hosts(),
+    )
+    node, view = _open_access_check(superuser, monkeypatch, mocker, task)
+    before = list(ChildConfig.objects.order_by("id").values_list("id", "content"))
+
+    started = view.as_view({"post": "access_check"})(_http("post", superuser), pk=task.id)
+    looked = view.as_view({"get": "access_check"})(_http("get", superuser), pk=task.id)
+    body = _json(looked)
+
+    assert started.status_code == 202
+    assert body["data"]["status"] == "running"
+    assert node.return_value.run_telegraf_child_configs_once.call_args.kwargs["config_ids"] == [f"cmdb_{task.id}_test"]
+    assert list(ChildConfig.objects.order_by("id").values_list("id", "content")) == before
+
+
+def test_node_busy_access_check_is_a_channel_failure_without_a_credential_result(superuser, monkeypatch, mocker):
+    task = _task(name="busy-test", access_point=[{"id": "node-1"}])
+    mocker.patch(
+        "apps.cmdb.services.collect_access_check_service.NodeParamsFactory.get_node_params",
+        return_value=_Hosts(),
+    )
+    node, view = _open_access_check(superuser, monkeypatch, mocker, task)
+    node.return_value.run_telegraf_child_configs_once.side_effect = None
+    node.return_value.run_telegraf_child_configs_once.return_value = {
+        "channels": {f"cmdb_{task.id}_test": {"status": "failed", "error_type": "NodeBusy"}}
+    }
+
+    view.as_view({"post": "access_check"})(_http("post", superuser), pk=task.id)
+    looked = view.as_view({"get": "access_check"})(_http("get", superuser), pk=task.id)
+    raw = looked.rendered_content.decode() if hasattr(looked, "rendered_content") else looked.content.decode()
+    body = _json(looked)
+
+    assert body["data"]["status"] == "failed"
+    assert body["data"]["error_code"] == "node_busy"
+    assert "凭据可用" not in raw
+    assert "credential_ok" not in raw
+
+
+def test_probe_callback_writes_credential_rows_without_new_tasks(superuser, monkeypatch, mocker):
+    task = _task(name="probe-rows", access_point=[{"id": "node-1"}])
+    mocker.patch(
+        "apps.cmdb.services.collect_access_check_service.NodeParamsFactory.get_node_params",
+        return_value=_Hosts(),
+    )
+    _node, view = _open_access_check(superuser, monkeypatch, mocker, task)
+    view.as_view({"post": "access_check"})(_http("post", superuser), pk=task.id)
+    check = CollectAccessCheck.objects.get(task=task)
+    task_count = CollectModels.objects.count()
+
+    apply_access_check_callback(
+        {
+            "collect_task_id": str(task.id),
+            "check_id": str(check.id),
+            "status": "finished",
+            "error_code": "",
+            "rows": [
+                {
+                    "target": "10.0.0.8",
+                    "credential_id": "credential-1",
+                    "credential_name": "凭据 1",
+                    "conclusion": "credential_ok",
+                    "detail_code": "",
+                    "attempted": True,
+                }
+            ],
+        }
+    )
+    looked = view.as_view({"get": "access_check"})(_http("get", superuser), pk=task.id)
+
+    assert CollectModels.objects.count() == task_count
+    assert _json(looked)["data"]["rows"][0]["conclusion"] == "credential_ok"
+
+
+def test_never_tested_lookup_does_not_call_the_node(superuser, monkeypatch, mocker):
+    from apps.cmdb.views.collect import CollectModelViewSet
+
+    monkeypatch.setattr(
+        CollectModelViewSet,
+        "get_queryset_by_permission",
+        lambda self, request, queryset, permission_key=None: queryset,
+    )
+    task = _task(name="never-tested")
+    node = mocker.patch("apps.cmdb.services.collect_access_check_service.NodeMgmt")
+
+    looked = CollectModelViewSet.as_view({"get": "access_check"})(_http("get", superuser), pk=task.id)
+
+    assert looked.status_code == 404
+    assert _json(looked)["message"] == "尚未测试"
+    node.return_value.run_telegraf_child_configs_once.assert_not_called()
+
+
+def test_immediate_collect_and_access_check_block_each_other_but_lookup_stays_open(superuser, monkeypatch, mocker):
+    from django.utils.timezone import now
+
+    from apps.cmdb.models.immediate_collection_run import ImmediateCollectionRun
+
+    task = _task(name="mutex", access_point=[{"id": "node-1"}])
+    mocker.patch(
+        "apps.cmdb.services.collect_access_check_service.NodeParamsFactory.get_node_params",
+        return_value=_Hosts(),
+    )
+    node, view = _open_access_check(superuser, monkeypatch, mocker, task)
+    started = view.as_view({"post": "access_check"})(_http("post", superuser), pk=task.id)
+    assert started.status_code == 202
+    collect = view.as_view({"post": "collect_now"})(_http("post", superuser), pk=task.id)
+    looked = view.as_view({"get": "access_check"})(_http("get", superuser), pk=task.id)
+
+    assert collect.status_code == 409
+    assert _json(looked)["data"]["status"] == "running"
+    assert node.return_value.run_telegraf_child_configs_once.call_count == 1
+
+    other = _task(name="mutex-collect", access_point=[{"id": "node-1"}])
+    CollectAccessCheck.objects.create(
+        task=other,
+        status="finished",
+        total_count=1,
+        finished_count=1,
+        started_at=now(),
+        operator="admin",
+        error_code="",
+    )
+    ImmediateCollectionRun.objects.create(
+        collect_task=other,
+        stage="collect",
+        operator="admin",
+        started_at=now(),
+    )
+    blocked = view.as_view({"post": "access_check"})(_http("post", superuser), pk=other.id)
+    still = view.as_view({"get": "access_check"})(_http("get", superuser), pk=other.id)
+
+    assert blocked.status_code == 409
+    assert _json(still)["data"]["status"] == "finished"
+    assert node.return_value.run_telegraf_child_configs_once.call_count == 1

@@ -88,7 +88,7 @@ def test_export_http_to_readable_file_and_owner_can_download_after_resource_chan
     assert task.status == "succeeded"
     assert task.summary == {"exported": 1}
     sheet = openpyxl.load_workbook(io.BytesIO(files.objects[task.artifacts["result"]["key"]])).active
-    assert sheet.cell(4, 2).value == "host-one"
+    assert sheet.cell(5, 2).value == "host-one"
     TransferExecution.validate_download(task, files)
     current[0]["organization"] = [99]
     current[0]["model_id"] = "moved"

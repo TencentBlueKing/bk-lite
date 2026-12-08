@@ -2,7 +2,7 @@ import { renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import zh from '@/app/monitor/locales/zh.json';
-import { useEventActionMap, useGroupMethodList } from '../event';
+import { useEventActionMap, useGroupMethodList, useScheduleList } from '../event';
 
 vi.mock('@/utils/i18n', () => ({
   useTranslation: () => ({
@@ -30,6 +30,14 @@ describe('useEventActionMap', () => {
       recovered: '自动恢复',
       closed: '关闭'
     });
+  });
+});
+
+describe('useScheduleList', () => {
+  it('秒排在分钟前面，文案走 events.seconds', () => {
+    const { result } = renderHook(() => useScheduleList());
+    expect(result.current.map((item) => item.value)).toEqual(['sec', 'min', 'hour', 'day']);
+    expect(result.current[0]).toEqual({ label: '秒', value: 'sec' });
   });
 });
 

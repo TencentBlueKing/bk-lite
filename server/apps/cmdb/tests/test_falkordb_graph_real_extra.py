@@ -14,7 +14,6 @@ import socket
 import uuid
 
 import pydantic.root_model  # noqa: F401  预热，避免延迟导入抖动
-
 import pytest
 
 from apps.cmdb.display_field.cache import ExcludeFieldsCache
@@ -269,10 +268,15 @@ def test_query_network_topo_real(client, label):
     def edge(a, b, masst, asst):
         client.create_edge(
             label="connect" if asst == "connect" else "belong",
-            a_id=a["_id"], a_label=label, b_id=b["_id"], b_label=label,
+            a_id=a["_id"],
+            a_label=label,
+            b_id=b["_id"],
+            b_label=label,
             properties={
-                "model_asst_id": masst, "asst_id": asst,
-                "src_inst_id": a["_id"], "dst_inst_id": b["_id"],
+                "model_asst_id": masst,
+                "asst_id": asst,
+                "src_inst_id": a["_id"],
+                "dst_inst_id": b["_id"],
             },
             check_asst_key="model_asst_id",
         )
@@ -382,16 +386,25 @@ def test_nonparam_create_query_set_delete_roundtrip(label):
 
 def test_nonparam_create_edge_and_topo(label):
     c = _nonparam_client()
-    a = c.create_entity(label=label, properties={"inst_name": "npe-a", "model_id": "host"},
-                        check_attr_map={"is_only": {}, "is_required": {}}, exist_items=[])
-    b = c.create_entity(label=label, properties={"inst_name": "npe-b", "model_id": "host"},
-                        check_attr_map={"is_only": {}, "is_required": {}}, exist_items=[])
+    a = c.create_entity(
+        label=label, properties={"inst_name": "npe-a", "model_id": "host"}, check_attr_map={"is_only": {}, "is_required": {}}, exist_items=[]
+    )
+    b = c.create_entity(
+        label=label, properties={"inst_name": "npe-b", "model_id": "host"}, check_attr_map={"is_only": {}, "is_required": {}}, exist_items=[]
+    )
     edge = c.create_edge(
-        label="belong", a_id=a["_id"], a_label=label, b_id=b["_id"], b_label=label,
+        label="belong",
+        a_id=a["_id"],
+        a_label=label,
+        b_id=b["_id"],
+        b_label=label,
         properties={
-            "model_asst_id": "npm", "asst_id": "belong",
-            "src_model_id": "host", "dst_model_id": "host",
-            "src_inst_id": a["_id"], "dst_inst_id": b["_id"],
+            "model_asst_id": "npm",
+            "asst_id": "belong",
+            "src_model_id": "host",
+            "dst_model_id": "host",
+            "src_inst_id": a["_id"],
+            "dst_inst_id": b["_id"],
         },
         check_asst_key="model_asst_id",
     )
@@ -463,7 +476,7 @@ def test_batch_save_entity_create_and_update(client, label):
         label=label,
         properties_list=[
             {"inst_name": "keep", "model_id": "host", "status": "new"},  # 命中已存在 -> 更新
-            {"inst_name": "fresh", "model_id": "host", "status": "x"},   # 新增
+            {"inst_name": "fresh", "model_id": "host", "status": "x"},  # 新增
         ],
         check_attr_map=check_attr_map,
         exist_items=exist_items,
@@ -507,7 +520,7 @@ def test_batch_save_entity_no_unique_key_all_create(client, label):
 def test_batch_delete_entity_real(client, label):
     e1 = _mk_entity(client, label, "del1")
     e2 = _mk_entity(client, label, "del2")
-    e3 = _mk_entity(client, label, "keep3")
+    _mk_entity(client, label, "keep3")
 
     client.batch_delete_entity(label, [e1["_id"], e2["_id"]])
 
@@ -578,9 +591,7 @@ def test_table_field_serialize_roundtrip(client):
         assert restored[0]["ports"] == table_value
 
         # 反序列化坏数据 -> 回退空列表
-        bad = client._deserialize_table_fields_in_result_list(
-            [{"ports": "not-json"}], attrs=attrs
-        )
+        bad = client._deserialize_table_fields_in_result_list([{"ports": "not-json"}], attrs=attrs)
         assert bad[0]["ports"] == []
     finally:
         client.detach_delete_entity("instance", created["_id"])
@@ -595,9 +606,12 @@ def test_full_text_with_created_and_inst_name_filter(client, ft_token, patched_e
     a = _mk_instance(client, ft_token + "-mine")
     # 改 _creator 让其归属特定用户
     client.set_entity_properties(
-        label="instance", entity_ids=[a["_id"]],
+        label="instance",
+        entity_ids=[a["_id"]],
         properties={"_creator": "owner-x"},
-        check_attr_map={}, exist_items=[], check=False,
+        check_attr_map={},
+        exist_items=[],
+        check=False,
     )
     _mk_instance(client, ft_token + "-other")
 
@@ -614,9 +628,12 @@ def test_full_text_with_created_and_inst_name_filter(client, ft_token, patched_e
 def test_full_text_stats_with_created_filter(client, ft_token, patched_exclude):
     a = _mk_instance(client, ft_token + "-s1", model_id="host")
     client.set_entity_properties(
-        label="instance", entity_ids=[a["_id"]],
+        label="instance",
+        entity_ids=[a["_id"]],
         properties={"_creator": "owner-y"},
-        check_attr_map={}, exist_items=[], check=False,
+        check_attr_map={},
+        exist_items=[],
+        check=False,
     )
     _mk_instance(client, ft_token + "-s2", model_id="switch")
 
@@ -675,10 +692,10 @@ def ft_token():
         pass
 
 
-def _mk_instance(client, name, model_id="host"):
+def _mk_instance(client, name, model_id="host", **extra):
     return client.create_entity(
         label="instance",
-        properties={"inst_name": name, "model_id": model_id},
+        properties={"inst_name": name, "model_id": model_id, **extra},
         check_attr_map={"is_only": {}, "is_required": {}},
         exist_items=[],
         operator="tester",
@@ -686,9 +703,7 @@ def _mk_instance(client, name, model_id="host"):
 
 
 def test_full_text_requires_exclude_cache(client, monkeypatch):
-    monkeypatch.setattr(
-        ExcludeFieldsCache, "get_exclude_fields", classmethod(lambda cls: [])
-    )
+    monkeypatch.setattr(ExcludeFieldsCache, "get_exclude_fields", classmethod(lambda cls: []))
     with pytest.raises(BaseAppException):
         client.full_text("anything")
 
@@ -738,3 +753,48 @@ def test_full_text_case_sensitive_exact(client, ft_token, patched_exclude):
     rows = client.full_text(ft_token, case_sensitive=True)
     names = {r.get("inst_name") for r in rows}
     assert ft_token in names
+
+
+def test_full_text_string_sn_survives_other_models_table_sn(ft_token, monkeypatch):
+    """网络设备表格字段 sn 只排除本模型，不能挡住其他模型的字符串 sn。
+
+    使用独立图，避免共享图上未纳入排除名单的列表属性让 toString 中断查询。
+    """
+    monkeypatch.setattr(
+        ExcludeFieldsCache,
+        "get_exclude_fields",
+        classmethod(lambda cls: ["switch|sn", "router|sn", "firewall|sn", "loadbalance|sn"]),
+    )
+    client = FalkorDBClient()
+    assert client.connect()
+    probe = client._client.select_graph("probe_fulltext_sn_scope")
+    previous_graph = client._graph
+    client._graph = probe
+    laptop_name = ft_token + "-laptop"
+    desktop_name = ft_token + "-desktop"
+    switch_name = ft_token + "-switch"
+    lower_value = ft_token + "-lower"
+    upper_value = ft_token + "-UPPER"
+    raw_value = ft_token + "-raw"
+    display_value = ft_token + "-display"
+    try:
+        _mk_instance(client, laptop_name, model_id="laptop", sn=lower_value)
+        _mk_instance(client, desktop_name, model_id="desktop", SN=upper_value)
+        _mk_instance(client, switch_name, model_id="switch", sn=raw_value, sn_display=display_value)
+
+        def names(term):
+            return {row.get("inst_name") for row in client.full_text(term)}
+
+        assert laptop_name in names(lower_value)
+        assert laptop_name in names(lower_value.upper())
+        assert desktop_name in names(upper_value)
+        assert switch_name in names(display_value)
+        assert switch_name not in names(raw_value)
+
+        stats = client.full_text_stats(lower_value)
+        assert any(item["model_id"] == "laptop" and item["count"] >= 1 for item in stats["model_stats"])
+        page = client.full_text_by_model(lower_value, model_id="laptop")
+        assert any(row.get("inst_name") == laptop_name for row in page["data"])
+    finally:
+        probe.delete()
+        client._graph = previous_graph

@@ -1,0 +1,978 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>监控链路排查</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: light-dark(#f3f5f8, #10151c);
+      --surface: light-dark(#fff, #18202b);
+      --line: light-dark(#e3e8ef, #2c3948);
+      --text: light-dark(#1c2430, #e7edf5);
+      --muted: light-dark(#5c6b7c, #a9b7c8);
+      --primary: light-dark(#1677ff, #3c89e8);
+      --on-primary: light-dark(#fff, #fff);
+      --soft: light-dark(#e8f1ff, #1d3350);
+      --ok: light-dark(#389e0d, #95de64);
+      --ok-bg: light-dark(#f6ffed, #1d3320);
+      --danger: light-dark(#cf1322, #ff7875);
+      --danger-bg: light-dark(#fff2f0, #3a201c);
+      --warn: light-dark(#ad6800, #ffc069);
+      --warn-bg: light-dark(#fff7e6, #3a2e16);
+      --neutral: light-dark(#5c6b7c, #a9b7c8);
+      --neutral-bg: light-dark(#eef1f5, #243140);
+      --toast-bg: light-dark(#1c2430, #e7edf5);
+      --toast-text: light-dark(#fff, #10151c);
+      --mask: light-dark(rgb(0 0 0 / .35), rgb(0 0 0 / .55));
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 ui-sans-serif, system-ui, sans-serif; }
+    button { font: inherit; color: inherit; cursor: pointer; }
+    button:disabled { cursor: not-allowed; opacity: .45; }
+    button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+    .top { min-height: 52px; display: flex; align-items: center; gap: 16px; padding: 8px 20px; background: var(--surface); border-bottom: 1px solid var(--line); }
+    .top nav { display: flex; gap: 4px; }
+    .spacer { flex: 1; }
+    .tools { display: flex; align-items: center; gap: 8px; }
+    .btn, .top nav button { border: 1px solid var(--line); background: var(--surface); border-radius: 6px; padding: 6px 12px; }
+    .top nav button[aria-selected="true"] { background: var(--primary); color: var(--on-primary); border-color: transparent; }
+    .seg { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+    .seg button { border: 0; border-radius: 0; background: var(--surface); padding: 6px 12px; }
+    .seg button + button { border-left: 1px solid var(--line); }
+    .seg button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); }
+    .pop { position: relative; }
+    .menu { position: fixed; top: 60px; right: 16px; width: min(420px, calc(100vw - 32px)); max-height: min(70vh, 640px); overflow: auto; z-index: 20; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+    .menu .note { margin: 0; padding: 4px 8px 8px; color: var(--muted); font-size: 12px; }
+    .menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; border-radius: 6px; padding: 8px; }
+    .menu button.on { background: var(--soft); }
+    .menu button small { display: block; color: var(--muted); }
+    main { padding: 16px 20px 64px; }
+    .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+    h1, h2 { margin: 0; font-weight: 500; }
+    h1 { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 16px; }
+    h2 { font-size: 14px; margin: 16px 0 8px; }
+    .kicker { margin: 0 0 2px; color: var(--muted); font-size: 12px; }
+    .hint { margin: 0 0 12px; color: var(--muted); }
+    .muted { color: var(--muted); font-size: 12px; }
+    .wrap { overflow: auto; border: 1px solid var(--line); background: var(--surface); }
+    table { width: 100%; border-collapse: collapse; }
+    .wrap > table { min-width: 720px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-weight: 500; white-space: nowrap; }
+    tr.link { cursor: pointer; }
+    tr.link:hover td, tr.hit td { background: var(--soft); }
+    tr.hit td:first-child { box-shadow: inset 3px 0 var(--primary); }
+    .tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 12px; line-height: 20px; background: var(--neutral-bg); color: var(--neutral); }
+    .tag.ok { background: var(--ok-bg); color: var(--ok); }
+    .tag.danger { background: var(--danger-bg); color: var(--danger); }
+    .tag.warn { background: var(--warn-bg); color: var(--warn); }
+    .card { display: inline-flex; align-items: center; gap: 6px; }
+    .card i, .mark { width: 8px; height: 8px; border-radius: 99px; background: var(--neutral); flex: none; }
+    .card.ok i { background: var(--ok); }
+    .sw { display: inline-block; width: 32px; height: 18px; border-radius: 99px; border: 0; padding: 0; background: var(--neutral-bg); position: relative; }
+    .sw.on { background: var(--ok); }
+    .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 99px; background: var(--surface); }
+    .sw.on::after { left: 16px; }
+    .banner { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; background: var(--soft); }
+    .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+    .panel-b { padding: 16px; }
+    .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-width: 760px; }
+    .step { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+    .step.danger { border-color: var(--danger); }
+    .step.warn { border-color: var(--warn); }
+    .step.warn .mark { background: var(--warn); }
+    .step-h { width: 100%; display: flex; gap: 8px; align-items: center; text-align: left; border: 0; background: transparent; padding: 10px 12px; }
+    .step-h .muted { margin-left: auto; max-width: 52%; text-align: right; }
+    .step.ok .mark { background: var(--ok); }
+    .step.danger .mark { background: var(--danger); }
+    .step-b { padding: 0 12px 12px 30px; }
+    .kv { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 6px 12px; margin: 0; }
+    .kv dt { color: var(--muted); }
+    .kv dd { margin: 0; }
+    .lead { margin: 0; }
+    .scan { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 0; background: transparent; padding: 0; color: inherit; text-align: left; }
+    .linkish { border: 0; background: transparent; color: var(--primary); padding: 0; }
+    .drawer-mask { position: fixed; inset: 0; z-index: 25; background: var(--mask); display: flex; justify-content: flex-end; }
+    .drawer { width: min(480px, 100%); height: 100%; background: var(--surface); display: flex; flex-direction: column; }
+    .drawer header { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+    .drawer .body { padding: 16px; overflow: auto; }
+    .drawer .wrap > table { min-width: 0; }
+    .toast { position: fixed; left: 50%; bottom: 24px; z-index: 30; transform: translateX(-50%); background: var(--toast-bg); color: var(--toast-text); padding: 8px 14px; border-radius: 6px; }
+    .guide { margin: 0 0 16px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+    .guide h2 { margin: 12px 0 4px; }
+    .guide p { margin: 0; }
+    .guide ul, .guide ol { margin: 0; padding-left: 1.2em; }
+    .guide li + li { margin-top: 2px; }
+    .filter { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 12px; border: 0; background: transparent; padding: 0; }
+    .act { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: 440px; }
+    .act-row { display: flex; gap: 8px; }
+    .act .muted, .phases { text-align: right; }
+    .phases { margin: 0; color: var(--muted); font-size: 12px; }
+    .phases b { color: var(--primary); font-weight: 500; }
+    .phases .done { color: var(--ok); }
+    .stamp { margin: 0 0 8px; font-weight: 500; }
+    .btn.primary { background: var(--primary); color: var(--on-primary); border-color: transparent; }
+    @media (max-width: 800px) { .top { flex-wrap: wrap; } }
+  </style>
+</head>
+<body>
+  <header class="top" id="top">
+    <strong>监控</strong>
+    <nav>
+      <button type="button" data-page="instances" aria-selected="true">实例</button>
+      <button type="button" data-page="strategies" aria-selected="false">策略</button>
+      <button type="button" data-page="alerts" aria-selected="false">告警</button>
+    </nav>
+    <div class="spacer"></div>
+    <div class="tools">
+      <button type="button" class="btn" id="guide-btn" hidden>说明</button>
+      <div class="pop" id="scene-pop">
+        <button type="button" class="btn" id="scene-btn" aria-expanded="false" aria-haspopup="true">场景重放</button>
+        <div id="scene-menu" class="menu" hidden></div>
+      </div>
+      <div class="seg" role="group" aria-label="对比模式" title="相对时间以 2026-11-30 15:30 计算">
+        <button type="button" data-mode="now" aria-pressed="true">现状</button>
+        <button type="button" data-mode="next" aria-pressed="false">优化后</button>
+      </div>
+    </div>
+  </header>
+  <main id="app"></main>
+  <div id="layer"></div>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script>
+    const HOPS = ["接入", "采集器", "数据", "扫描", "通知"];
+    const SCAN = {
+      ok: { tone: "ok", label: "扫成" },
+      fail: { tone: "danger", label: "失败" },
+      locked: { tone: "warn", label: "被锁跳过" },
+      empty: { tone: "neutral", label: "无实例跳过" }
+    };
+
+    function scanMeta(policy) {
+      const meta = SCAN[policy.result];
+      return policy.result === "ok" && policy.hit === 0 ? { ...meta, tone: "warn" } : meta;
+    }
+    function P(at, stage, summary) {
+      return { st: "pass", at, stage, reason: "无", summary, next: "不用处理。" };
+    }
+    function S(at, stage, reason, summary, next, action, label, extra) {
+      return Object.assign({ st: "stop", at, stage, reason, summary, next, action, label }, extra);
+    }
+    function N(at, stage, reason, summary, next, action, label, extra) {
+      return Object.assign({ st: "na", at, stage, reason, summary, next, action, label }, extra);
+    }
+    function W(at, stage, reason, summary, next, action, label, extra) {
+      return Object.assign({ st: "partial", at, stage, reason, summary, next, action, label }, extra);
+    }
+    function access(at) {
+      return P(at || "2026-11-30 09:10", "写入节点", "配置已写到节点。");
+    }
+    function agent(at) {
+      return P(at, "采集上报", "采集器正常，指标已上报。");
+    }
+    function sample(at, summary) {
+      return P(at, "样本入库", summary);
+    }
+    function build(partial) {
+      let blocked = false;
+      return HOPS.map((name) => {
+        if (blocked) return { name, st: "unchecked", summary: "未检查：前一跳未通过。" };
+        const src = partial[name];
+        if (!src) throw new Error("缺少跳 " + name);
+        if (src.st === "stop") blocked = true;
+        return { name, ...src };
+      });
+    }
+
+    const alerts = [
+      { id: "a-disk", level: "严重", levelTone: "danger", time: "2026-11-30 15:22", title: "磁盘使用率超过 90%", type: "阈值", asset: "prod-disk-01", assetId: "disk", assetType: "主机", status: "未恢复", notice: true, channels: [{ name: "邮件", ok: true, at: "15:22" }, { name: "告警中心", ok: false, error: "未同步", retry: "已重试 3/10 次，5 分钟内自动重试" }], handler: "未分派" },
+      { id: "a-web", level: "警告", levelTone: "warn", time: "2026-11-30 15:18", title: "首页响应时间超过 2 秒", type: "阈值", asset: "prod-web-01", assetId: "web", assetType: "主机", status: "未恢复", notice: true, channels: [{ name: "企微", ok: true, at: "15:18" }], note: "这条策略只配了企微，没有配告警中心，属于正常配置。", handler: "未分派" },
+      { id: "a-cert", level: "警告", levelTone: "warn", time: "2026-11-30 15:04", title: "证书剩余不足 30 天", type: "阈值", asset: "prod-cert-01", assetId: "cert", assetType: "主机", status: "未恢复", notice: false, handler: "未分派", extra: true },
+      { id: "a-pay", level: "严重", levelTone: "danger", time: "2026-11-30 15:19", title: "支付接口错误率超过 5%", type: "阈值", asset: "prod-pay-01", assetId: "pay", assetType: "主机", status: "未恢复", notice: true, channels: [{ name: "邮件", ok: true, at: "15:19" }, { name: "企微", ok: false, error: "机器人地址失效", fix: "到通知渠道设置里更新机器人地址" }, { name: "告警中心", ok: false, error: "未同步", retry: "已重试 2/10 次，5 分钟内自动重试" }], handler: "未分派", extra: true },
+      { id: "a-cache", level: "警告", levelTone: "warn", time: "2026-11-30 15:16", title: "缓存命中率低于 80%", type: "阈值", asset: "prod-cache-01", assetId: "cache", assetType: "主机", status: "未恢复", notice: true, channels: [{ name: "邮件", ok: false, error: "邮件服务器拒绝", fix: "让管理员检查邮件服务器设置" }, { name: "告警中心", ok: false, error: "重试已用完 10/10" }], handler: "未分派", extra: true }
+    ];
+
+    const instances = [
+      {
+        id: "mem", name: "prod-mem-01", object: "主机", ip: "10.0.1.21", card: "ok", sample: "2026-11-30 15:28",
+        hops: build({
+          "接入": access(),
+          "采集器": agent("2026-11-30 15:27"),
+          "数据": sample("2026-11-30 15:28", "内存使用率有点，身份与本实例一致。"),
+          "扫描": S("2026-11-30 15:28", "查询指标", "查询超时", "最近一次扫描失败：查询指标超时。这一轮没有判定，所以没有新告警。", "到策略里看失败持续了多久。连续失败时联系管理员。", "go-strategy:pol-mem", "查看策略")
+        })
+      },
+      {
+        id: "batch", name: "prod-batch-02", object: "主机", ip: "10.0.1.34", card: "ok", sample: "2026-11-30 15:29",
+        hops: build({
+          "接入": access(),
+          "采集器": agent("2026-11-30 15:29"),
+          "数据": sample("2026-11-30 15:29", "负载指标有点，身份与本实例一致。"),
+          "扫描": S("2026-11-30 15:30", "扫描调度", "上一轮扫描仍在执行", "这一轮被跳过：上一轮扫描仍在执行，从 15:12 起已持续 18 分钟。", "等上一轮结束，不要重复触发。", "go-strategy:pol-lock", "查看策略", { short: "被锁跳过" })
+        })
+      },
+      {
+        id: "api", name: "prod-api-01", object: "主机", ip: "10.0.3.15", card: "neutral", sample: "无本实例样本",
+        hops: build({
+          "接入": access("2026-11-30 11:20"),
+          "采集器": agent("2026-11-30 15:20"),
+          "数据": S("2026-11-30 15:20", "身份核对", "身份不一致", "序列在，身份不一致。该插件下有 1,240 条序列，实例标识是 10.0.3.15:9100，本实例期望 prod-api-01。", "核对采集配置里的实例标识。", "toast:已打开采集配置", "去编辑采集配置")
+        })
+      },
+      {
+        id: "k8s", name: "k8s-worker-06", object: "节点", ip: "10.0.8.16", card: "neutral", sample: "—",
+        hops: build({
+          "接入": access("2026-11-30 09:40"),
+          "采集器": S("2026-11-30 15:16", "拉取镜像", "镜像未拉取", "采集器镜像没有拉下来。节点在线，但采集没有开始。", "确认离线镜像仓库有这个镜像，并且节点能访问仓库。", "toast:已打开节点管理", "去节点管理查看采集器")
+        })
+      },
+      {
+        id: "sw", name: "sw-core-01", object: "网络设备", ip: "10.0.2.8", card: "ok", sample: "2026-11-30 15:25",
+        hops: build({
+          "接入": access("2026-11-30 08:30"),
+          "采集器": W("2026-11-30 15:25", "插件检查", "插件已弃用", "流量输入已弃用。sflow 在当前采集器版本不再上报，其余输入正常。", "去掉这条已弃用的输入，或改成仍支持的采集方式。", "toast:已打开采集配置", "去编辑采集配置", { short: "插件已弃用" }),
+          "数据": W("2026-11-30 15:25", "样本入库", "流量指标无点", "流量指标没有点，其余指标有点，身份与本实例一致。", "修好采集器这一跳后，流量指标会恢复。"),
+          "扫描": W("2026-11-30 15:25", "阈值判定", "流量策略命中 0", "其余策略已扫成。「核心交换机流量」命中序列 0，不会告警。", "修好采集器这一跳后再看这条策略。"),
+          "通知": N("2026-11-30 15:25", "通知", "无告警", "不适用。这一轮没有新告警。", "不用处理。")
+        })
+      },
+      {
+        id: "db", name: "prod-db-07", object: "主机", ip: "10.0.4.12", card: "neutral", sample: "—",
+        hops: build({
+          "接入": S("2026-11-30 15:10", "写入节点", "配置未写到节点", "预检通过了，正式配置没有写到节点：写入节点超时。", "把采集配置重新写到节点。", "toast:已打开节点管理", "去节点管理查看采集器")
+        })
+      },
+      {
+        id: "free", name: "discovered-12", object: "主机", ip: "10.0.9.20", card: "ok", sample: "2026-11-30 15:24",
+        hops: build({
+          "接入": access("2026-11-30 13:02"),
+          "采集器": agent("2026-11-30 15:24"),
+          "数据": sample("2026-11-30 15:24", "自动发现的实例有点，身份一致。"),
+          "扫描": N("2026-11-30 15:25", "策略匹配", "未加入策略组", "不适用。自动发现的实例不会自动加入策略组。", "把这个实例加入策略组。", "toast:已打开加入策略组", "加入策略组", { list: "不适用 · 未入组" }),
+          "通知": N("2026-11-30 15:25", "通知", "无告警", "不适用。还没有策略，也没有告警。", "不用处理。")
+        })
+      },
+      {
+        id: "order", name: "prod-order-03", object: "主机", ip: "10.0.5.18", card: "ok", sample: "2026-11-30 15:26",
+        hops: build({
+          "接入": access(),
+          "采集器": agent("2026-11-30 15:26"),
+          "数据": sample("2026-11-30 15:26", "错误率有点，身份与本实例一致。"),
+          "扫描": { st: "pass", at: "2026-11-30 15:26", stage: "阈值判定", reason: "未过线", summary: "已判定，未过线。本实例有点，没有越过阈值。", next: "不用处理。" },
+          "通知": N("2026-11-30 15:26", "通知", "无告警", "不适用。这一轮没有新告警。", "不用处理。")
+        })
+      },
+      {
+        id: "disk", name: "prod-disk-01", object: "主机", ip: "10.0.6.9", card: "ok", sample: "2026-11-30 15:22",
+        hops: build({
+          "接入": access(),
+          "采集器": agent("2026-11-30 15:20"),
+          "数据": sample("2026-11-30 15:21", "磁盘使用率有点，身份与本实例一致。"),
+          "扫描": P("2026-11-30 15:21", "阈值判定", "最近一轮已扫成，告警已产生。"),
+          "通知": noticeHop(byId(alerts, "a-disk"), "2026-11-30 15:25")
+        })
+      },
+      {
+        id: "web", name: "prod-web-01", object: "主机", ip: "10.0.7.4", card: "ok", sample: "2026-11-30 15:18",
+        hops: build({
+          "接入": access(),
+          "采集器": agent("2026-11-30 15:17"),
+          "数据": sample("2026-11-30 15:17", "响应时间有点，身份与本实例一致。"),
+          "扫描": P("2026-11-30 15:17", "阈值判定", "最近一轮已扫成，告警已产生。"),
+          "通知": noticeHop(byId(alerts, "a-web"), "2026-11-30 15:18")
+        })
+      },
+      {
+        id: "cert", name: "prod-cert-01", object: "主机", ip: "10.0.7.40", card: "ok", sample: "2026-11-30 15:04", extra: true,
+        hops: build({
+          "接入": access(),
+          "采集器": agent("2026-11-30 15:04"),
+          "数据": sample("2026-11-30 15:04", "证书剩余天数有点，身份与本实例一致。"),
+          "扫描": P("2026-11-30 15:04", "阈值判定", "最近一轮已扫成，告警已产生。"),
+          "通知": noticeHop(byId(alerts, "a-cert"), "2026-11-30 15:04")
+        })
+      },
+      {
+        id: "pay", name: "prod-pay-01", object: "主机", ip: "10.0.7.51", card: "ok", sample: "2026-11-30 15:19", extra: true,
+        hops: build({
+          "接入": access(),
+          "采集器": agent("2026-11-30 15:18"),
+          "数据": sample("2026-11-30 15:19", "支付接口错误率有点，身份与本实例一致。"),
+          "扫描": P("2026-11-30 15:19", "阈值判定", "最近一轮已扫成，告警已产生。"),
+          "通知": noticeHop(byId(alerts, "a-pay"), "2026-11-30 15:20")
+        })
+      },
+      {
+        id: "cache", name: "prod-cache-01", object: "主机", ip: "10.0.7.62", card: "ok", sample: "2026-11-30 15:16", extra: true,
+        hops: build({
+          "接入": access(),
+          "采集器": agent("2026-11-30 15:15"),
+          "数据": sample("2026-11-30 15:16", "缓存命中率有点，身份与本实例一致。"),
+          "扫描": P("2026-11-30 15:16", "阈值判定", "最近一轮已扫成，告警已产生。"),
+          "通知": noticeHop(byId(alerts, "a-cache"), "2026-11-30 15:16")
+        })
+      }
+    ];
+
+    const policies = [
+      {
+        id: "pol-mem", name: "主机内存使用率", count: 1, enable: true, last: "2026-11-30 14:50", lastHint: "40 分钟前",
+        result: "fail", line: "查询指标 · 查询超时", at: "2026-11-30 15:28", stage: "查询指标", reason: "查询超时",
+        summary: "最近一次扫描失败，上次扫成至仍停在 40 分钟前。这段时间没有判定，所以没有新告警。",
+        next: "失败持续超过两轮时联系管理员。", links: [{ id: "mem", hop: "扫描" }]
+      },
+      {
+        id: "pol-lock", name: "主机负载", count: 1, enable: true, last: "2026-11-30 14:40", lastHint: "",
+        result: "locked", line: "上一轮扫描仍在执行", at: "2026-11-30 15:30", stage: "扫描调度", reason: "上一轮扫描仍在执行",
+        summary: "这一轮被跳过：上一轮扫描仍在执行，从 15:12 起已持续 18 分钟。",
+        next: "等上一轮结束，不要重复触发。", action: "go-instance:batch:扫描:pol-lock", label: "查看实例"
+      },
+      {
+        id: "pol-judge", name: "订单服务错误率", count: 12, enable: true, last: "2026-11-30 15:26", lastHint: "",
+        result: "ok", covered: 12, hit: 12, alerts: 0, line: "已判定，未过线。覆盖实例 12 · 命中序列 12 · 新告警 0",
+        at: "2026-11-30 15:26", stage: "阈值判定", reason: "未过线",
+        summary: "已判定，未过线。序列都命中了，没有越过阈值，所以新告警是 0。",
+        next: "不用处理。", action: "go-instance:order:扫描:pol-judge", label: "查看实例"
+      },
+      {
+        id: "pol-disk", name: "主机磁盘使用率", count: 1, enable: true, last: "2026-11-30 15:21", lastHint: "",
+        result: "ok", covered: 1, hit: 1, alerts: 1, line: "覆盖实例 1 · 命中序列 1 · 新告警 1",
+        at: "2026-11-30 15:21", stage: "阈值判定", reason: "无",
+        summary: "有没有通知出去看告警列表。",
+        next: "到告警列表看通知结果。", action: "go-alerts:a-disk", label: "查看告警"
+      },
+      {
+        id: "pol-web", name: "Web 可用性", count: 1, enable: true, last: "2026-11-30 15:17", lastHint: "",
+        result: "ok", covered: 1, hit: 1, alerts: 1, line: "覆盖实例 1 · 命中序列 1 · 新告警 1",
+        at: "2026-11-30 15:17", stage: "阈值判定", reason: "无",
+        summary: "最近一轮已扫成，新告警已通过企微发出。",
+        next: "不用处理。", action: "go-alerts:a-web", label: "查看告警"
+      },
+      {
+        id: "pol-api", name: "API 主机 CPU 使用率", count: 1, enable: true, last: "2026-11-30 15:20", lastHint: "", extra: true,
+        result: "ok", covered: 1, hit: 0, alerts: 0, line: "覆盖实例 1 · 命中序列 0 · 新告警 0",
+        at: "2026-11-30 15:20", stage: "查询指标", reason: "无",
+        summary: "扫成，但命中序列为 0：范围内实例没有这条指标的点，所以不会告警。",
+        next: "到实例看数据这一跳。", links: [{ id: "api", hop: "数据" }]
+      },
+      {
+        id: "pol-sw", name: "核心交换机流量", count: 1, enable: true, last: "2026-11-30 15:25", lastHint: "", extra: true,
+        result: "ok", covered: 1, hit: 0, alerts: 0, line: "覆盖实例 1 · 命中序列 0 · 新告警 0",
+        at: "2026-11-30 15:25", stage: "查询指标", reason: "无",
+        summary: "扫成，但命中序列为 0：流量指标没有点，所以不会告警。",
+        next: "到实例看采集器这一跳。", links: [{ id: "sw", hop: "采集器" }]
+      },
+      {
+        id: "pol-empty", name: "闲置端口探测", count: 0, enable: true, last: "—", lastHint: "", extra: true,
+        result: "empty", line: "策略范围内没有实例", at: "2026-11-30 15:05", stage: "策略匹配", reason: "无实例",
+        summary: "这一轮没有实例，扫描跳过。不是失败。", next: "不用处理。"
+      },
+      {
+        id: "pol-cert", name: "证书到期提醒", count: 1, enable: true, last: "2026-11-30 15:04", lastHint: "", extra: true,
+        result: "ok", covered: 1, hit: 1, alerts: 1, line: "覆盖实例 1 · 命中序列 1 · 新告警 1",
+        at: "2026-11-30 15:04", stage: "阈值判定", reason: "无",
+        summary: "扫描已扫成。策略没有开启通知，告警只在列表里可见。", next: "不用处理。"
+      },
+      {
+        id: "pol-pay", name: "支付接口错误率", count: 1, enable: true, last: "2026-11-30 15:19", lastHint: "", extra: true,
+        result: "ok", covered: 1, hit: 1, alerts: 1, line: "覆盖实例 1 · 命中序列 1 · 新告警 1",
+        at: "2026-11-30 15:19", stage: "阈值判定", reason: "无",
+        summary: "最近一轮已扫成，告警已产生。有没有通知出去看告警列表。",
+        next: "到告警列表看通知结果。", action: "go-alerts:a-pay", label: "查看告警"
+      },
+      {
+        id: "pol-cache", name: "缓存命中率", count: 1, enable: true, last: "2026-11-30 15:16", lastHint: "", extra: true,
+        result: "ok", covered: 1, hit: 1, alerts: 1, line: "覆盖实例 1 · 命中序列 1 · 新告警 1",
+        at: "2026-11-30 15:16", stage: "阈值判定", reason: "无",
+        summary: "最近一轮已扫成，告警已产生。有没有通知出去看告警列表。",
+        next: "到告警列表看通知结果。", action: "go-alerts:a-cache", label: "查看告警"
+      }
+    ];
+
+    const scenes = [
+      { id: "s1", date: "2026-10-28 14:19", title: "内存已超线却不告警", from: "策略", saw: "策略开着，执行时间停在 40 分钟前，看不出查询超时。", how: "策略列表「最近扫描」显示失败 → 点开看原因 → 定位到实例的扫描跳。", page: "strategies", row: "pol-mem" },
+      { id: "s2", date: "2026-11-17 19:52", title: "策略像没扫", from: "策略", saw: "策略开着，执行时间停在更早一次，看不出上一轮还在跑。", how: "策略列表「最近扫描」显示被锁跳过 → 点开看原因 → 查看实例的扫描跳。", page: "strategies", row: "pol-lock" },
+      { id: "s3", date: "2026-11-24 16:41", title: "Prometheus 接上了，指标是空的", from: "实例", saw: "对象卡是灰的。", how: "实例列表标出「无本实例数据」→ 进入实例 → 点「排查」看到身份不一致。", page: "instances", row: "api" },
+      { id: "s4", date: "2026-11-26 10:21", title: "K8s apply 成功但数据不上来", from: "实例", saw: "节点在线，采集器只显示「异常」。", how: "实例列表标出「停在 采集器」→ 进入实例看镜像未拉取，后面的跳不用排查。", page: "instances", row: "k8s" },
+      { id: "s5", date: "2026-11-03 19:38", title: "网络设备采集看起来正常", from: "实例", saw: "对象卡是绿的。", how: "实例列表标出「采集器部分异常」→ 进入实例 → 点「排查」看流量缺点和策略命中 0。", page: "instances", row: "sw" },
+      { id: "s6", date: "", title: "预检通过但正式采集为空", from: "实例", saw: "接入页显示预检通过。", how: "实例列表标出「停在 接入」→ 进入实例看配置未写到节点，后面的跳不用排查。", page: "instances", row: "db" },
+      { id: "s7", date: "", title: "未入组", from: "实例", saw: "对象卡有点，看不出它不在策略组里。", how: "实例列表标出「未入组」→ 进入实例，扫描跳直接显示不适用。", page: "instances", row: "free" },
+      { id: "s8", date: "", title: "已判定，未过线", from: "策略", saw: "执行时间是刚才，看不出新告警为什么是 0。", how: "策略列表「最近扫描」显示扫成 → 点开看未过线 → 查看实例的扫描跳。", page: "strategies", row: "pol-judge" },
+      { id: "s9", date: "", title: "告警中心渠道未同步", from: "告警", saw: "通知列显示「已通知」。", how: "告警列表「通知结果」显示 1/2 失败 → 点资产名看每个渠道的结果。", page: "alerts", row: "a-disk" },
+      { id: "s11", date: "", title: "多个通知渠道部分失败", from: "告警", saw: "通知列显示「已通知」，看不出企微和告警中心没发出去。", how: "告警列表「通知结果」显示 2/3 失败 → 点资产名看哪个渠道要等重试、哪个要改配置。", page: "alerts", row: "a-pay" },
+      { id: "s12", date: "", title: "通知全部失败", from: "告警", saw: "通知列显示「已通知」，实际没有人收到。", how: "告警列表「通知结果」显示全部失败 → 点资产名看每个渠道的失败原因。", page: "alerts", row: "a-cache" },
+      { id: "s10", date: "", title: "链路正常", from: "实例", saw: "对象卡是绿的。告警里的通知也显示「已通知」。", how: "实例列表「采集正常」→ 进入实例点「排查」→ 五跳都通过。", page: "instances", row: "web" }
+    ];
+
+    const OFFLINE = new Set(["api", "k8s", "db"]);
+    const PHASES = ["试采一次", "核对数据身份", "查询策略覆盖与扫描", "查看通知结果"];
+    const DIAG_AT = "2026-11-30 15:31";
+    const state = {
+      mode: "now", page: "instances", instanceId: "", openHop: "", highlight: "", sceneId: "",
+      menu: false, drawer: "", guide: true, entry: null, diagnosing: false, diagPhase: 0,
+      filter: { instances: false, strategies: false, alerts: false }
+    };
+    const diagnosed = {};
+    let pendingScroll = "";
+    let toastTimer = 0;
+    let diagTimer = 0;
+    let diagToken = 0;
+
+    function byId(list, id) { return list.find((item) => item.id === id); }
+    function esc(value) {
+      return String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+    }
+    function tag(tone, text) { return `<span class="tag ${tone}">${esc(text)}</span>`; }
+    function card(inst) {
+      const ok = inst.card === "ok";
+      return `<span class="card ${ok ? "ok" : "neutral"}"><i></i>${ok ? "有点" : "无点"}</span>`;
+    }
+    function hopNamed(inst, name) { return inst.hops.find((hop) => hop.name === name); }
+    function cheapStop(inst) {
+      return inst.hops.find((hop) => (hop.name === "接入" || hop.name === "采集器") && hop.st === "stop");
+    }
+    function discovery(inst) {
+      const accessHop = hopNamed(inst, "接入");
+      const agentHop = hopNamed(inst, "采集器");
+      if (accessHop.st === "stop") return { tone: "danger", text: `停在 接入 · ${accessHop.short || accessHop.reason}` };
+      if (agentHop.st === "stop") return { tone: "danger", text: `停在 采集器 · ${agentHop.short || agentHop.reason}` };
+      if (agentHop.st === "partial") return { tone: "warn", text: `采集器部分异常 · ${agentHop.short || agentHop.reason}` };
+      if (OFFLINE.has(inst.id)) return { tone: "danger", text: "无本实例数据 · 点排查看原因" };
+      const scanHop = hopNamed(inst, "扫描");
+      if (scanHop && String(scanHop.list || "").includes("未入组")) return { tone: "neutral", text: "未入组" };
+      return { tone: "ok", text: "采集正常" };
+    }
+    function isProblem(inst) {
+      const tone = discovery(inst).tone;
+      return tone === "danger" || tone === "warn";
+    }
+    function policyAbnormal(policy) {
+      return policy.result === "fail" || policy.result === "locked" || (policy.result === "ok" && policy.hit === 0);
+    }
+    function noticeResult(alert) {
+      const sentence = (ch) => ch.ok
+        ? `${ch.name}：成功（${ch.at}）`
+        : `${ch.name}：${[ch.error, ch.retry].filter(Boolean).join("，")}`;
+      const nextFor = (channels) => {
+        const failed = channels.filter((ch) => !ch.ok);
+        const okNames = channels.filter((ch) => ch.ok).map((ch) => ch.name);
+        const retryNames = failed.filter((ch) => ch.retry).map((ch) => ch.name);
+        const manual = failed.filter((ch) => !ch.retry).map((ch) => {
+          const fix = String(ch.fix || "联系管理员").replace(/。$/, "");
+          return `${ch.name}不会自动重试，${fix}。`;
+        });
+        const bits = [];
+        if (channels.length && failed.length === channels.length) bits.push("这条告警还没有通知到任何人。");
+        else if (okNames.length) bits.push(`${okNames.join("、")}已经通知到人。`);
+        bits.push(...manual);
+        if (retryNames.length) bits.push(`${retryNames.join("、")}先等自动重试，重试用完仍失败再联系管理员。`);
+        return bits.join("");
+      };
+      if (!alert.notice) {
+        return {
+          st: "na", tone: "neutral", text: "未开通知", short: "未开通知",
+          detail: "不适用。策略没有开启通知，告警只在列表里可见。", next: "不用处理。"
+        };
+      }
+      const channels = alert.channels || [];
+      const failed = channels.filter((ch) => !ch.ok);
+      const parts = channels.map(sentence);
+      if (alert.note) parts.push(String(alert.note).replace(/。$/, ""));
+      const detail = parts.length ? `${parts.join("。")}。` : "";
+      if (!failed.length) {
+        return { st: "pass", tone: "ok", text: `全部成功 ${channels.length}/${channels.length}`, short: "", detail, next: "不用处理。" };
+      }
+      const names = failed.map((ch) => ch.name).join("、");
+      const next = nextFor(channels);
+      if (failed.length === channels.length) {
+        return { st: "stop", tone: "danger", text: `全部失败 ${channels.length}/${channels.length}`, short: "全部失败", detail, next };
+      }
+      return {
+        st: "partial", tone: "warn", short: failed.map((ch) => `${ch.name}${ch.error || "失败"}`).join("、"),
+        text: `${failed.length}/${channels.length} 失败 · ${names}`, detail, next
+      };
+    }
+    function noticeHop(alert, at) {
+      const result = noticeResult(alert);
+      if (result.st === "pass") return P(at, "发送通知", result.detail);
+      if (result.st === "na") return N(at, "通知", result.short, result.detail, result.next, "", "", { short: result.short });
+      const make = result.st === "stop" ? S : W;
+      return make(at, "发送通知", result.short, result.detail, result.next, "go-alerts:" + alert.id, "查看告警");
+    }
+    function noticeFailed(alert) {
+      const st = noticeResult(alert).st;
+      return st === "partial" || st === "stop";
+    }
+    function verdict(inst) {
+      const stop = inst.hops.find((hop) => hop.st === "stop");
+      if (stop) return { tone: "danger", text: `停在 ${stop.name} · ${stop.short || stop.reason}` };
+      const part = inst.hops.find((hop) => hop.st === "partial");
+      if (part) return { tone: "warn", text: `${part.name}部分异常 · ${part.short || part.reason}` };
+      const listed = inst.hops.find((hop) => hop.list);
+      if (listed) return { tone: "neutral", text: listed.list };
+      return { tone: "ok", text: "链路正常" };
+    }
+    function toneOf(hop) {
+      if (hop.tone) return hop.tone;
+      if (hop.st === "pass") return "ok";
+      if (hop.st === "stop") return "danger";
+      if (hop.st === "partial") return "warn";
+      return "neutral";
+    }
+    function labelOf(hop) {
+      if (hop.tagText) return hop.tagText;
+      if (hop.st === "pending") return "待排查";
+      if (hop.st === "na" && hop.list) return hop.list;
+      return { pass: "通过", stop: "停在这里", partial: "部分异常", na: "不适用", unchecked: "未检查：前一跳未通过" }[hop.st];
+    }
+    function firstOpen(inst) {
+      const stop = inst.hops.find((hop) => hop.st === "stop");
+      if (stop) return stop.name;
+      const part = inst.hops.find((hop) => hop.st === "partial");
+      if (part) return part.name;
+      const listed = inst.hops.find((hop) => hop.list);
+      if (listed) return listed.name;
+      const na = inst.hops.find((hop) => hop.st === "na");
+      return (na || inst.hops[inst.hops.length - 1]).name;
+    }
+    function entryOpen(inst) {
+      return (cheapStop(inst)
+        || inst.hops.find((hop) => (hop.name === "接入" || hop.name === "采集器") && hop.st === "partial")
+        || inst.hops.find((hop) => hop.name === "扫描" && String(hop.list || "").includes("未入组"))
+        || {}).name || "";
+    }
+    function actionBtn(action, label) {
+      if (!label) return "";
+      return ` <button class="btn" type="button" data-action="${esc(action)}">${esc(label)}</button>`;
+    }
+    function bannerHtml() {
+      const scene = byId(scenes, state.sceneId);
+      if (!scene) return "";
+      const when = scene.date || "推演场景";
+      return `<div class="banner"><div><b>场景 ${scenes.indexOf(scene) + 1} · ${esc(scene.title)}</b><div class="muted">${esc(when)} · 从${esc(scene.from)}页开始查</div><div class="muted">现状：${esc(scene.saw)}</div><div class="muted">优化后怎么查：${esc(scene.how)}</div></div><button type="button" class="btn" data-action="clear-scene">退出场景</button></div>`;
+    }
+    function guideHtml() {
+      if (!state.guide) return "";
+      return `<section class="guide"><div class="bar"><strong>说明</strong><button type="button" class="btn" data-action="collapse-guide">收起</button></div>
+        <h2>演示什么</h2>
+        <p>监控从接入到告警要经过接入、采集器、数据、扫描、通知五步。现在页面只告诉用户某一步成功，原因只在日志里。优化后，列表负责发现问题，实例页的「排查」负责查原因。</p>
+        <h2>五步</h2>
+        <ul>
+          <li>接入：采集配置有没有写到节点。</li>
+          <li>采集器：节点上的采集程序有没有正常在跑。</li>
+          <li>数据：指标有没有进库并对得上这台实例。</li>
+          <li>扫描：策略有没有真正扫过这些数据。</li>
+          <li>通知：告警有没有从策略配置的渠道（邮件、企微、告警中心等）发出去。</li>
+        </ul>
+        <h2>怎么看</h2>
+        <ol>
+          <li>点「场景重放」选一条。</li>
+          <li>切「现状」看今天的页面。</li>
+          <li>切「优化后」看列表怎么标出问题。</li>
+          <li>进入实例点「排查」看原因。</li>
+        </ol>
+      </section>`;
+    }
+    function wrapPage(html) { return guideHtml() + html; }
+    function filterBar(key, label, count) {
+      const on = !!state.filter[key];
+      return `<button type="button" class="filter" data-action="filter:${key}" aria-pressed="${on ? "true" : "false"}"><span class="sw ${on ? "on" : ""}"></span><span>${esc(label)}（${count}）</span></button>`;
+    }
+    function pageHead(title, hint) {
+      return `<div class="bar"><h1>${esc(title)}</h1></div>${bannerHtml()}<p class="hint">${esc(hint)}</p>`;
+    }
+    function table(cols, rows) {
+      return `<div class="wrap"><table><thead><tr>${cols.map((col) => `<th>${esc(col)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    }
+    function sceneMenuHtml() {
+      const items = scenes.map((scene, index) => `<button type="button" class="${scene.id === state.sceneId ? "on" : ""}" data-scene="${esc(scene.id)}"><b>${index + 1}. ${esc(scene.title)}</b><small>${esc(scene.date || "推演场景")} · 从${esc(scene.from)}页开始查</small><small>现状：${esc(scene.saw)}</small><small>优化后怎么查：${esc(scene.how)}</small></button>`).join("");
+      return `<p class="note">点一条就切到优化后，并高亮起始页上的那一行。相对时间按 2026-11-30 15:30。</p>${items}`;
+    }
+    function hopBrief(hop) {
+      if (hop.st === "pending") return hop.summary || "";
+      if (hop.source) return [hop.source, hop.short].filter(Boolean).join(" · ");
+      if (hop.short) return hop.short;
+      if (hop.st === "pass" || hop.st === "unchecked") return "";
+      return hop.reason && hop.reason !== "无" ? hop.reason : "";
+    }
+    function hopBody(hop) {
+      if (hop.st === "unchecked" || hop.st === "pending") return `<p class="lead">${esc(hop.st === "pending" ? hop.note : hop.summary)}</p>`;
+      const reason = hop.reason && hop.reason !== "无" ? `<dt>原因</dt><dd>${esc(hop.reason)}</dd>` : "";
+      return `<dl class="kv"><dt>结论</dt><dd>${esc(hop.summary)}</dd><dt>最近一次尝试</dt><dd>${esc(hop.at)}</dd><dt>阶段</dt><dd>${esc(hop.stage)}</dd>${reason}<dt>下一步</dt><dd>${esc(hop.next)}${actionBtn(hop.action, hop.label)}</dd></dl>`;
+    }
+    function renderHop(hop) {
+      const open = hop.name === state.openHop;
+      const tone = toneOf(hop);
+      const brief = hopBrief(hop);
+      return `<li class="step ${tone}" id="hop-${esc(hop.name)}"><button type="button" class="step-h" data-hop="${esc(hop.name)}" aria-expanded="${open ? "true" : "false"}"><i class="mark"></i><b>${esc(hop.name)}</b>${tag(tone, labelOf(hop))}${brief ? `<span class="muted">${esc(brief)}</span>` : ""}</button>${open ? `<div class="step-b">${hopBody(hop)}</div>` : ""}</li>`;
+    }
+    function policyView(policy) {
+      let st = "pass";
+      let short = "";
+      if (policy.result === "fail") { st = "stop"; short = policy.reason; }
+      else if (policy.result === "locked") { st = "stop"; short = "被锁跳过"; }
+      else if (policy.result === "ok" && policy.hit === 0) { st = "partial"; short = "命中 0"; }
+      else if (policy.reason === "未过线") short = "已判定，未过线";
+      const source = `来自策略「${policy.name}」的最近一次扫描`;
+      return {
+        name: "扫描", st, short, source, at: policy.at, stage: policy.stage, reason: policy.reason,
+        summary: `${source}。${policy.summary}`, next: policy.next
+      };
+    }
+    function alertView(alert) {
+      const result = noticeResult(alert);
+      const source = `来自告警「${alert.title}」`;
+      return {
+        name: "通知", st: result.st, short: result.short, source,
+        summary: `${source}。${result.detail}`, at: alert.time, stage: "通知",
+        reason: result.short || "无", next: result.next
+      };
+    }
+    function pendingHop(name, inst) {
+      const fromApi = state.entry && state.entry.kind === "policy" && state.entry.id === "pol-api" && name === "数据";
+      return {
+        name, st: "pending", tone: "neutral", tagText: "待排查",
+        summary: name === "数据" ? `上报：${OFFLINE.has(inst.id) ? "失联" : "正常"}` : "",
+        note: fromApi ? "点「排查」核对数据身份" : "点「排查」后核对。"
+      };
+    }
+    function withProbe(inst, hop) {
+      if (!(diagnosed[inst.id] && inst.id === "api" && hop.name === "数据")) return hop;
+      return Object.assign({}, hop, { summary: "试采取到数据，实例标识是 10.0.3.15:9100，本实例期望 prod-api-01；该插件下共 1,240 条序列。" });
+    }
+    function hopViews(inst) {
+      if (cheapStop(inst) || diagnosed[inst.id]) return inst.hops.map((hop) => withProbe(inst, hop));
+      const entry = state.entry;
+      let blocked = false;
+      return inst.hops.map((hop) => {
+        if (hop.name === "接入" || hop.name === "采集器") return hop;
+        if (hop.name === "扫描" && String(hop.list || "").includes("未入组")) return hop;
+        if (entry && entry.kind === "policy" && hop.name === "扫描") return policyView(byId(policies, entry.id));
+        if (entry && entry.kind === "alert" && hop.name === "通知") return alertView(byId(alerts, entry.id));
+        return pendingHop(hop.name, inst);
+      }).map((view) => {
+        if (blocked) return { name: view.name, st: "unchecked", summary: "未检查：前一跳未通过。" };
+        if (view.st === "stop") blocked = true;
+        return view;
+      });
+    }
+    function headVerdict(inst) {
+      if (diagnosed[inst.id]) return verdict(inst);
+      const views = hopViews(inst);
+      const stop = views.find((hop) => hop.st === "stop");
+      if (stop) return { tone: "danger", text: `停在 ${stop.name} · ${stop.short || stop.reason}` };
+      const found = discovery(inst);
+      if (found.tone === "danger") return found;
+      const part = views.find((hop) => hop.st === "partial");
+      if (part) return { tone: "warn", text: `${part.name}部分异常 · ${part.short || part.reason}` };
+      return found;
+    }
+    function chainNote(inst) {
+      if (diagnosed[inst.id] || cheapStop(inst)) return "五跳只保留最近一次尝试。红是停在这里，后面的跳未检查；黄是部分异常，后面照常检查；灰是不适用或未检查，不是失败。";
+      if (state.entry) return "接入和采集器是已记下的状态。带来源的跳是策略或告警里已有的记录。其余灰的「待排查」要点「排查」。";
+      return "接入和采集器是已记下的状态。黄是部分异常，后面照常检查；灰的「待排查」要点「排查」才核对。";
+    }
+    function renderLegacy(inst) {
+      return `<section class="panel"><div class="panel-b"><p>对象卡状态 ${card(inst)}</p><p>原因需查看采集器与服务日志。</p></div></section>`;
+    }
+    function renderChain(inst) {
+      const stamp = diagnosed[inst.id] ? `<p class="stamp">排查于 ${DIAG_AT}</p>` : "";
+      return `${stamp}<p class="hint">${esc(chainNote(inst))}</p><ol class="steps">${hopViews(inst).map(renderHop).join("")}</ol>`;
+    }
+    function phaseLine() {
+      if (!state.diagnosing) return "";
+      const bits = PHASES.map((name, index) => {
+        if (index === state.diagPhase) return `<b>${esc(name)}</b>`;
+        if (index < state.diagPhase) return `<span class="done">${esc(name)}</span>`;
+        return esc(name);
+      });
+      return `<p class="phases" aria-live="polite">${bits.join(" → ")}</p>`;
+    }
+    function diagActions(inst) {
+      const blocked = cheapStop(inst);
+      const done = !!diagnosed[inst.id];
+      const busy = state.diagnosing && state.instanceId === inst.id;
+      const hint = blocked
+        ? `先处理「${blocked.name}」这一跳，后面的跳不需要排查。`
+        : "核对数据身份、策略覆盖与扫描、通知结果，并试采一次，约需数秒。";
+      const label = busy ? "排查中" : done ? "重新排查" : "排查";
+      return `<div class="act"><div class="act-row"><button type="button" class="btn primary" data-action="diagnose"${blocked || busy ? " disabled" : ""}${busy ? ' aria-busy="true"' : ""}>${label}</button><button type="button" class="btn" data-action="back">返回列表</button></div><p class="muted">${esc(hint)}</p>${phaseLine()}</div>`;
+    }
+    function renderInstances() {
+      const next = state.mode === "next";
+      const hint = next
+        ? "发现只看接入、采集器、上报和是否入组，都是已记录的状态。扫描看策略列表，通知看告警列表，原因进入实例点「排查」。"
+        : "评审注：对象卡只表示这个时间窗里有没有点，绿是有点，灰是无点。";
+      const cols = ["实例名", "监控对象", "IP", "对象卡状态"];
+      if (next) cols.push("上报状态", "采集状态", "最近样本时间", "发现");
+      const problems = instances.filter(isProblem);
+      const shown = next && state.filter.instances ? problems : instances;
+      const rows = shown.map((inst) => {
+        const tail = [`<td>${card(inst)}</td>`];
+        if (next) {
+          const found = discovery(inst);
+          const link = OFFLINE.has(inst.id) ? "失联" : "正常";
+          tail.push(`<td>${link}</td>`, `<td>${link}</td>`, `<td>${esc(inst.sample)}</td>`, `<td>${tag(found.tone, found.text)}</td>`);
+        }
+        return `<tr class="link ${state.highlight === inst.id ? "hit" : ""}" id="row-${esc(inst.id)}" data-action="go-instance:${esc(inst.id)}:"><td>${esc(inst.name)}${inst.extra ? '<div class="muted">补充</div>' : ""}</td><td>${esc(inst.object)}</td><td>${esc(inst.ip)}</td>${tail.join("")}</tr>`;
+      }).join("");
+      const filter = next ? filterBar("instances", "只看有问题", problems.length) : "";
+      document.getElementById("app").innerHTML = wrapPage(pageHead("实例", hint) + filter + table(cols, rows));
+    }
+    function renderStrategies() {
+      const next = state.mode === "next";
+      const hint = next
+        ? "上次扫成至只在扫成后前进。最近扫描是这一轮的结果，点开看最近一次尝试。"
+        : "评审注：执行时间是上次扫成到的时间，失败不会让它往前走。";
+      const cols = ["名称", "监控对象数量", next ? "上次扫成至" : "执行时间", "生效开关"];
+      if (next) cols.splice(3, 0, "最近扫描");
+      const problems = policies.filter(policyAbnormal);
+      const shown = next && state.filter.strategies ? problems : policies;
+      const rows = shown.map((policy) => {
+        const meta = scanMeta(policy);
+        const scan = next ? `<td><button type="button" class="scan" data-action="open-scan:${esc(policy.id)}">${tag(meta.tone, meta.label)}<span class="muted">${esc(policy.line)}</span></button></td>` : "";
+        const last = `${esc(policy.last)}${policy.lastHint ? `<div class="muted">${esc(policy.lastHint)}</div>` : ""}`;
+        return `<tr id="row-${esc(policy.id)}" class="${state.highlight === policy.id ? "hit" : ""}"><td>${esc(policy.name)}${policy.extra ? '<div class="muted">补充</div>' : ""}</td><td>${esc(policy.count)}</td><td>${last}</td>${scan}<td><button type="button" class="sw ${policy.enable ? "on" : ""}" aria-pressed="${policy.enable ? "true" : "false"}" aria-label="生效" data-action="toast:原型只展示生效状态"></button></td></tr>`;
+      }).join("");
+      const filter = next ? filterBar("strategies", "只看异常", problems.length) : "";
+      document.getElementById("app").innerHTML = wrapPage(pageHead("策略", hint) + filter + table(cols, rows));
+    }
+    function renderAlerts() {
+      const next = state.mode === "next";
+      const hint = next
+        ? "通知结果按渠道统计，告警中心只是渠道之一。点资产名看每个渠道的结果。"
+        : "评审注：「已通知」只表示策略打开了通知，看不出每个渠道有没有发出去。";
+      const cols = ["级别", "时间", "告警名称", "类型", "资产", "资产类型", "状态"];
+      cols.push(next ? "通知设置" : "通知", ...(next ? ["通知结果"] : []), "处理人");
+      const problems = alerts.filter(noticeFailed);
+      const shown = next && state.filter.alerts ? problems : alerts;
+      const rows = shown.map((alert) => {
+        const result = noticeResult(alert);
+        const asset = next
+          ? `<button type="button" class="linkish" data-action="go-instance:${esc(alert.assetId)}:通知:${esc(alert.id)}">${esc(alert.asset)}</button>`
+          : esc(alert.asset);
+        const notice = next
+          ? `<td>${alert.notice ? "策略已开启" : "策略未开启"}</td><td>${tag(result.tone, result.text)}</td>`
+          : `<td>${alert.notice ? "已通知" : "未通知"}</td>`;
+        return `<tr id="row-${esc(alert.id)}" class="${state.highlight === alert.id ? "hit" : ""}"><td>${tag(alert.levelTone, alert.level)}</td><td>${esc(alert.time)}</td><td>${esc(alert.title)}${alert.extra ? '<div class="muted">补充</div>' : ""}</td><td>${esc(alert.type)}</td><td>${asset}</td><td>${esc(alert.assetType)}</td><td>${esc(alert.status)}</td>${notice}<td>${esc(alert.handler)}</td></tr>`;
+      }).join("");
+      const filter = next ? filterBar("alerts", "只看通知失败", problems.length) : "";
+      document.getElementById("app").innerHTML = wrapPage(pageHead("告警", hint) + filter + table(cols, rows));
+    }
+    function renderInstance() {
+      const inst = byId(instances, state.instanceId);
+      if (!inst) { state.page = "instances"; renderInstances(); return; }
+      const next = state.mode === "next";
+      const found = headVerdict(inst);
+      const heading = next ? `<h1>${esc(inst.name)} ${tag(found.tone, found.text)}</h1>` : `<h1>${esc(inst.name)}</h1>`;
+      const actions = next ? diagActions(inst) : `<button type="button" class="btn" data-action="back">返回列表</button>`;
+      const meta = next
+        ? `<p class="hint">${esc(inst.object)} · ${esc(inst.ip)} · 对象卡 ${card(inst)}</p>`
+        : `<p class="hint">${esc(inst.object)} · ${esc(inst.ip)}</p>`;
+      document.getElementById("app").innerHTML = wrapPage(`<div class="bar"><div><p class="kicker">实例排查</p>${heading}</div>${actions}</div>${bannerHtml()}${meta}${next ? renderChain(inst) : renderLegacy(inst)}`);
+    }
+    function linkTable(policy) {
+      const rows = policy.links.map((link) => {
+        const inst = byId(instances, link.id);
+        return `<tr><td>${esc(inst.name)}</td><td>${esc(inst.object)} · ${esc(inst.ip)}</td><td><button type="button" class="btn" data-action="go-instance:${esc(inst.id)}:${esc(link.hop)}:${esc(policy.id)}">定位到${esc(link.hop)}</button></td></tr>`;
+      }).join("");
+      return `<div class="wrap"><table><thead><tr><th>实例</th><th>对象</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    }
+    function drawerHtml(policy) {
+      const meta = scanMeta(policy);
+      const last = `${esc(policy.last)}${policy.lastHint ? "（" + esc(policy.lastHint) + "）" : ""}`;
+      const counts = policy.result === "ok" ? `<dt>覆盖实例</dt><dd>${esc(policy.covered)}</dd><dt>命中序列</dt><dd>${esc(policy.hit)}</dd><dt>新告警</dt><dd>${esc(policy.alerts)}</dd>` : "";
+      const reason = policy.reason && policy.reason !== "无" ? `<dt>原因</dt><dd>${esc(policy.reason)}</dd>` : "";
+      const showLinks = (policy.result === "fail" || policy.hit === 0) && policy.links && policy.links.length;
+      return `<aside class="drawer"><header><div><h2>最近一次扫描</h2><div class="muted">${esc(policy.name)}</div></div><button type="button" class="btn" data-action="close-drawer">关闭</button></header><div class="body"><dl class="kv"><dt>结论</dt><dd>${esc(policy.summary)}</dd><dt>结果</dt><dd>${tag(meta.tone, meta.label)}</dd><dt>最近一次尝试</dt><dd>${esc(policy.at)}</dd><dt>阶段</dt><dd>${esc(policy.stage)}</dd>${reason}<dt>上次扫成至</dt><dd>${last}</dd>${counts}<dt>下一步</dt><dd>${esc(policy.next)}${actionBtn(policy.action, policy.label)}</dd></dl>${showLinks ? `<h2>范围内相关实例</h2>${linkTable(policy)}` : ""}</div></aside>`;
+    }
+    function renderLayer() {
+      const layer = document.getElementById("layer");
+      const policy = state.mode === "next" ? byId(policies, state.drawer) : null;
+      layer.innerHTML = policy ? `<div class="drawer-mask">${drawerHtml(policy)}</div>` : "";
+    }
+    function syncChrome() {
+      const pageKey = state.page === "instance" ? "instances" : state.page;
+      document.querySelectorAll("[data-page]").forEach((btn) => btn.setAttribute("aria-selected", btn.dataset.page === pageKey ? "true" : "false"));
+      document.querySelectorAll("[data-mode]").forEach((btn) => btn.setAttribute("aria-pressed", btn.dataset.mode === state.mode ? "true" : "false"));
+      const menu = document.getElementById("scene-menu");
+      menu.hidden = !state.menu;
+      document.getElementById("scene-btn").setAttribute("aria-expanded", state.menu ? "true" : "false");
+      document.getElementById("guide-btn").hidden = !!state.guide;
+      if (state.menu) menu.innerHTML = sceneMenuHtml();
+    }
+    function render() {
+      syncChrome();
+      if (state.page === "instance") renderInstance();
+      else if (state.page === "strategies") renderStrategies();
+      else if (state.page === "alerts") renderAlerts();
+      else renderInstances();
+      renderLayer();
+      if (pendingScroll) {
+        document.getElementById(pendingScroll)?.scrollIntoView({ block: "nearest" });
+        pendingScroll = "";
+      }
+    }
+    function toast(text) {
+      const el = document.getElementById("toast");
+      el.textContent = text;
+      el.hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.hidden = true; }, 2200);
+    }
+    function cancelDiagnose() {
+      diagToken += 1;
+      clearTimeout(diagTimer);
+      state.diagnosing = false;
+    }
+    function setMode(mode) {
+      if (mode !== state.mode) cancelDiagnose();
+      state.mode = mode;
+      if (mode !== "next") state.drawer = "";
+      render();
+    }
+    function setPage(page) {
+      cancelDiagnose();
+      state.page = page;
+      state.instanceId = "";
+      state.entry = null;
+      state.drawer = "";
+      render();
+    }
+    function openInstance(id, hop, ref) {
+      const inst = byId(instances, id);
+      if (!inst) return;
+      cancelDiagnose();
+      state.page = "instance";
+      state.instanceId = id;
+      state.drawer = "";
+      state.menu = false;
+      const policy = ref ? byId(policies, ref) : null;
+      const alert = ref ? byId(alerts, ref) : null;
+      const done = !!diagnosed[id];
+      state.entry = done ? null : policy ? { kind: "policy", id: policy.id } : alert ? { kind: "alert", id: alert.id } : null;
+      if (done) state.openHop = hop || firstOpen(inst);
+      else if (policy && policy.id === "pol-api") state.openHop = "数据";
+      else if (policy) state.openHop = "扫描";
+      else if (alert) state.openHop = "通知";
+      else state.openHop = entryOpen(inst);
+      pendingScroll = state.openHop ? "hop-" + state.openHop : "";
+      render();
+    }
+    function revealScene(scene) {
+      if (scene.page === "instances" && state.filter.instances && !isProblem(byId(instances, scene.row))) state.filter.instances = false;
+      if (scene.page === "strategies" && state.filter.strategies && !policyAbnormal(byId(policies, scene.row))) state.filter.strategies = false;
+      if (scene.page === "alerts" && state.filter.alerts && !noticeFailed(byId(alerts, scene.row))) state.filter.alerts = false;
+    }
+    function applyScene(id) {
+      const scene = byId(scenes, id);
+      cancelDiagnose();
+      revealScene(scene);
+      state.sceneId = id;
+      state.mode = "next";
+      state.page = scene.page;
+      state.instanceId = "";
+      state.entry = null;
+      state.highlight = scene.row;
+      state.drawer = "";
+      state.menu = false;
+      state.openHop = "";
+      pendingScroll = "row-" + scene.row;
+      render();
+    }
+    function startDiagnose() {
+      const id = state.instanceId;
+      const inst = byId(instances, id);
+      if (!inst || state.mode !== "next" || state.page !== "instance" || cheapStop(inst) || state.diagnosing) return;
+      if (diagnosed[id]) { toast("5 分钟内已排查，显示 15:31 的结果"); return; }
+      const token = ++diagToken;
+      state.diagnosing = true;
+      state.diagPhase = 0;
+      render();
+      const tick = () => {
+        if (token !== diagToken) return;
+        const nextPhase = state.diagPhase + 1;
+        if (nextPhase >= PHASES.length) {
+          diagnosed[id] = DIAG_AT;
+          state.diagnosing = false;
+          state.entry = null;
+          state.openHop = firstOpen(inst);
+          pendingScroll = "hop-" + state.openHop;
+          render();
+          return;
+        }
+        state.diagPhase = nextPhase;
+        render();
+        diagTimer = setTimeout(tick, 400);
+      };
+      diagTimer = setTimeout(tick, 400);
+    }
+    function runAction(raw) {
+      const splitAt = raw.indexOf(":");
+      const kind = splitAt < 0 ? raw : raw.slice(0, splitAt);
+      const rest = splitAt < 0 ? "" : raw.slice(splitAt + 1);
+      if (kind === "toast") return toast(rest);
+      if (kind === "clear-scene") { state.sceneId = ""; state.highlight = ""; render(); return; }
+      if (kind === "back") { cancelDiagnose(); state.page = "instances"; state.instanceId = ""; state.entry = null; render(); return; }
+      if (kind === "close-drawer") { state.drawer = ""; render(); return; }
+      if (kind === "collapse-guide") { state.guide = false; render(); return; }
+      if (kind === "open-scan") { state.drawer = rest; state.menu = false; render(); return; }
+      if (kind === "filter") { state.filter[rest] = !state.filter[rest]; render(); return; }
+      if (kind === "diagnose") { startDiagnose(); return; }
+      if (kind === "go-strategy") { cancelDiagnose(); state.page = "strategies"; state.instanceId = ""; state.entry = null; state.highlight = rest; state.drawer = ""; state.menu = false; render(); return; }
+      if (kind === "go-alerts") { cancelDiagnose(); state.page = "alerts"; state.instanceId = ""; state.entry = null; state.highlight = rest; state.drawer = ""; state.menu = false; render(); return; }
+      if (kind === "go-instance") {
+        const parts = rest.split(":");
+        openInstance(parts[0], parts[1] || "", parts[2] || "");
+      }
+    }
+    function closest(node, selector) {
+      return node && node.closest ? node.closest(selector) : null;
+    }
+    function onTopClick(event) {
+      if (closest(event.target, "#guide-btn")) { state.guide = true; render(); return; }
+      const page = closest(event.target, "[data-page]");
+      if (page) { setPage(page.dataset.page); return; }
+      const mode = closest(event.target, "[data-mode]");
+      if (mode) setMode(mode.dataset.mode);
+    }
+    function onSceneClick(event) {
+      const scene = closest(event.target, "[data-scene]");
+      if (scene) { applyScene(scene.dataset.scene); return; }
+      if (closest(event.target, "#scene-btn")) { state.menu = !state.menu; syncChrome(); }
+    }
+    function onAppClick(event) {
+      const action = closest(event.target, "[data-action]");
+      if (action) { runAction(action.dataset.action); return; }
+      const hop = closest(event.target, "[data-hop]");
+      if (hop) { state.openHop = state.openHop === hop.dataset.hop ? "" : hop.dataset.hop; render(); }
+    }
+    function onLayerClick(event) {
+      const action = closest(event.target, "[data-action]");
+      if (action) { runAction(action.dataset.action); return; }
+      if (event.target.classList && event.target.classList.contains("drawer-mask")) { state.drawer = ""; render(); }
+    }
+    function onDocClick(event) {
+      if (!state.menu) return;
+      if (document.getElementById("scene-pop").contains(event.target)) return;
+      state.menu = false;
+      syncChrome();
+    }
+    function onKey(event) {
+      if (event.key !== "Escape") return;
+      if (state.drawer) { state.drawer = ""; render(); return; }
+      if (state.menu) { state.menu = false; syncChrome(); }
+    }
+    document.getElementById("top").addEventListener("click", onTopClick);
+    document.getElementById("scene-pop").addEventListener("click", onSceneClick);
+    document.getElementById("app").addEventListener("click", onAppClick);
+    document.getElementById("layer").addEventListener("click", onLayerClick);
+    document.addEventListener("click", onDocClick);
+    document.addEventListener("keydown", onKey);
+    render();
+  </script>
+</body>
+</html>

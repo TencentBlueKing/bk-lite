@@ -123,8 +123,9 @@ CMDB 的全文检索排除字段、organization/user 字段映射和单模型 at
   全局快照，或添加 `--model-id <model_id>` 刷新单模型 attrs。刷新失败保留旧值并
   返回非零退出码。
 
-缓存键使用 v2 命名空间，与旧的 attrs 数据形状隔离；旧键只在相关失效或全量清理
-时定向删除，不需要在部署启动链中增加一次性清理步骤。
+缓存键使用 v3 命名空间。全文检索排除项按「模型 ID|属性 ID」保存，与 v2 的全局
+属性 ID 列表隔离；旧键只在相关失效或全量清理时定向删除，不需要在部署启动链中
+增加一次性清理步骤。
 多进程生产部署须配置现有的 `REDIS_CACHE_URL`，使失效通知作用于所有进程；默认
 LocMem 后端仅适合单进程开发与测试。
 
@@ -151,15 +152,25 @@ startup.sh
 增加重试、延长超时或捕获异常都不会消除这条循环依赖。正确处理方式是把对账
 操作移到运行期，或由启动期仅记录待处理状态，再由运行期任务幂等接管。
 
+## CMDB 启动种子与一次性修补
+
+`batch_init` 里的 CMDB 初始化按内容哈希和完成标记决定要不要再跑。哈希和完成标记都写在 PostgreSQL 表 `cmdb_cmdbrepairstate`（`CmdbRepairState`）。一行一个阶段：`stage` 区分种类，`fingerprint` 存 SHA-256，`completed=True` 表示已经做完。不写文件、图库或 Redis。
+
+- 种子：`seed:model_config` 是 `model_config.xlsx` 的字节哈希。`seed:oid` 是 `systemoid.json` 与 `systemoid.meta.json` 拼在一起的哈希。`seed:port_fingerprint`、`seed:process_fingerprint` 是内置目录的稳定 JSON 哈希。没有记录或内容和当前不一致就执行对应命令；记录匹配且阶段完成就跳过。
+- 模型种子的哈希只在 `model_init` 和 `init_display_fields --models-only` 都成功之后写入。展示定义失败不让启动失败，也不写哈希，下次启动两步都再跑。手动 `model_init` 成功后自己写哈希；`batch_init` 传 `--skip-seed-record`，由编排器在展示定义成功后写。
+- 一次性阶段：`field_groups_backfill`、`field_constraints`、`model_organization`、`collect_task_team`。没有记录或未完成才执行。字段分组启动只补缺失分组和缺失属性，不改已有 `order` 和 `attr_orders`。约束迁移出错不标完成、也不让启动失败。模型组织修补失败只记警告。采集任务补团队在命令成功返回后才标完成，命令抛错仍让启动失败。
+- 目录命令 `init_oid`、`init_port_fingerprint`、`init_process_fingerprint` 在非 dry-run 成功后写自己的哈希。节点同步对账和停用历史 UUID 周期任务每次启动仍执行。实例 UUID 迁移和腾讯云标签改列表仍是手工命令。
+- 命令在写完成标记之前抛错或退出，行保持缺失或旧哈希，下次启动再执行。已经写进图库的内容靠各命令自己的幂等再写一遍。多副本第一次同时启动可能各跑一次，不另加分布式锁。
+
 ## CMDB 显示字段回填（运行期收敛，非启动硬依赖）
 
-实例 `_display` 是由 organization、user、enum、tag 原值算出的派生字段。新建和修改实例时，保存逻辑已经写入这份文本。存量回填只补历史实例，失败不影响实例读写。
+实例 `_display` 是由 organization、user、enum、tag、table 原值算出的派生字段。新建和修改实例时，保存逻辑已经写入这份文本。存量回填只补历史实例，失败不影响实例读写。
 
-- 启动期：`batch_init` 只执行 `init_display_fields --models-only`，给模型补 `_display` 字段定义。只补定义时不加载用户表和组织表。某个模型真的写下了新的 `_display` 字段，才把该阶段改回未完成。
-- 启动期入队：停用历史周期任务 `cmdb_display_field_backfill`。阶段未完成或游标还在时，`backfill_cmdb_display_fields.delay(force=False)`。已完成且游标为空则不投递。不删除完成标记，也不强制重扫。Broker 不可达只记告警，不让 `startup.sh` 退出；下次启动看到未完成再投递。
-- 完成状态和游标记在 `CmdbRepairState` 的 `display_backfill` 阶段，不用会过期的缓存。阶段已完成且没有游标时，任务直接返回。
-- 运行期：Worker 起来后才扫描。新开的回填按实例 id 一条流扫过带展示字段的模型。游标里还带着模型 id 的旧断点，按模型走完。计算值和已有 `_display` 相同则不写；有差异时按字段批量写入。单次任务有实例数上限，未扫完则 1 秒后继续。查询失败、软超时或锁被占用时，停在游标上，60 秒后自己再投一次。
-- 手动补偿：`python manage.py init_display_fields` 仍可在运行期扫完全部实例，同样跳过未变化的值。扫完后把同一阶段标成完成。
+- 启动期：只有 `seed:model_config` 缺失或变化时才执行 `init_display_fields --models-only`，给模型补 `_display` 字段定义。只补定义时不加载用户表和组织表。新写下的 `_display` 定义只打开 `display_backfill:<model_id>`，不把全局 `display_backfill` 改回未完成。
+- 启动期入队：停用历史周期任务 `cmdb_display_field_backfill`。全局阶段未完成、游标还在，或任一模型阶段未完成时，`backfill_cmdb_display_fields.delay(force=False)`。全局已完成且没有未完成的模型阶段则不投递。Broker 不可达只记告警，不让 `startup.sh` 退出；下次启动看到未完成再投递。
+- 完成状态和游标记在 `CmdbRepairState`。全局阶段是 `display_backfill`。单模型阶段是 `display_backfill:<model_id>`。不用会过期的缓存。
+- 运行期：全局阶段未完成时按实例 id 扫全部带展示字段的模型。全局已完成时，一轮只处理一个未完成的模型，实例查询不包含其他模型。计算值和已有 `_display` 相同则不写。单次任务有实例数上限，未扫完则 1 秒后继续。一个模型做完后若还有其他模型未完成，继续预约；全部做完才停用周期任务。查询失败、软超时或锁被占用时，60 秒后自己再投一次。
+- 手动补偿：`python manage.py init_display_fields` 仍可在运行期扫完全部实例。无模型参数的强制请求仍会把全局阶段改回未完成。
 
 ## CMDB 实例形态清洗（运行期一次性，非启动硬依赖）
 
@@ -178,7 +189,7 @@ startup.sh
 
 `cmdb_ci_context` 是图关系的 PostgreSQL 投影。图写入后的增量重算走 pending + `*/5` drain；表刚创建或环境尚未摊过时需要一次全量。
 
-- 启动期：`batch_init` 只 `ensure_ci_context_rebuild_periodic_task()` 并 `rebuild_ci_context_runtime.delay()`。Broker 不可达只记告警，不让 `startup.sh` 退出。
+- 启动期：`batch_init` 只 `ensure_ci_context_rebuild_periodic_task()`。周期任务仍启用时才 `rebuild_ci_context_runtime.delay()`。任务已停用后，种子变化也不会再打开它。Broker 不可达只记告警，不让 `startup.sh` 退出。
 - 禁止在 `batch_init` / `startup.sh` 同步执行 `rebuild_ci_context`。
 - 运行期：Worker 按页重算应用，未完成则 1 秒后续跑，查询失败停在游标上，由 `*/5` 周期任务重试。完成后禁用周期任务，后续启动不再入队。
 - 手动补偿：`python manage.py rebuild_ci_context`。

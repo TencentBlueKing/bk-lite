@@ -29,7 +29,7 @@
 ## nats-executor —— 命令执行 agent【已实现/已存在】
 - 运行时：Go（`main.go` v3.0.0）。
 - 通信：NATS JetStream（KV 状态 + pub/sub 任务）。
-- 订阅（instance 维度，主题模式为 `{action}.{location}.{id}`）：`local.execute.{id}`、`download.local.{id}`、`unzip.local.{id}`、`health.check.{id}`、`ssh.execute.{id}`、`download.remote.{id}`、`upload.remote.{id}`（证据：`agents/nats-executor/{local/executor.go:858,880,896,912,ssh/executor.go:1125,1142,1159}`，与 `apps/rpc/executor.py` 命名空间一致）。
+- 订阅（instance 维度，主题模式为 `{action}.{location}.{id}`）：`local.execute.{id}`、`download.local.{id}`、`unzip.local.{id}`、`health.check.{id}`、`ssh.execute.{id}`、`download.remote.{id}`、`upload.remote.{id}`（证据：`agents/nats-executor/{local/executor.go:858,880,896,912,ssh/executor.go:1125,1142,1159}`，与 `apps/rpc/executor.py` 命名空间一致）。另有 `local.read_probe_log.{id}`：用标准库读取本机 Telegraf stderr，在节点上过滤合并后回传，不接受调用方传入的路径（证据：`agents/nats-executor/local/probe_log.go`，`apps/rpc/executor.py` 的 `read_probe_log`）。
 - 能力：本地/SSH 执行、文件下载上传、解压、健康检查；YAML 配置 + TLS。
 
 ## ansible-executor —— playbook 执行【已实现/已存在】

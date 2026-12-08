@@ -20,6 +20,7 @@ _MONITOR_TEMPLATE_ALLOWED_FILTERS = (
     "lower",
     "urlencode",
     "replace",
+    "trim",
     "to_toml_str_array",
 )
 _MONITOR_TEMPLATE_ALLOWED_VARIABLES = {
@@ -88,6 +89,8 @@ _MONITOR_TEMPLATE_ALLOWED_VARIABLES = {
     "plugin_id",
     "port",
     "ports",
+    # 进程端口探活按行地址。旧实例没有该字段时，模板 default 仍渲染 127.0.0.1。
+    "probe_address",
     "private_key_content",
     "private_key_passphrase",
     "priv_password",
@@ -167,6 +170,7 @@ _MONITOR_TEMPLATE_ALLOWED_VARIABLES = {
     "upsun_host",
     "user_domain_id",
     "verify_ssl",
+    "verify_tls",
     "warp10_host",
 }
 
@@ -353,6 +357,37 @@ def _normalize_template_context(context: dict) -> dict:
     elif _is_qcloud_plugin(plugin_types):
         normalized["region"] = _normalize_qcloud_region(normalized.get("region"))
     return normalized
+
+
+_ORACLE_EXPORTER_COLLECTOR = "Oracle-Exporter"
+
+
+def _is_blank_restart_interval(key, value) -> bool:
+    """探针把 RESTART_INTERVAL 是否存在当成要定时重启。空串会解析成 0，仍会 NewTicker。"""
+    if str(key).split("__", 1)[0] != "RESTART_INTERVAL":
+        return False
+    if value is None:
+        return True
+    return isinstance(value, str) and not value.strip()
+
+
+def _is_oracle_exporter_dispatch(*, collector=None, config_type=None) -> bool:
+    if str(collector or "") == _ORACLE_EXPORTER_COLLECTOR:
+        return True
+    return str(config_type or "").strip().lower() == "oracle"
+
+
+def drop_blank_restart_interval(env_config: dict) -> dict:
+    if not isinstance(env_config, dict):
+        return env_config
+    return {key: value for key, value in env_config.items() if not _is_blank_restart_interval(key, value)}
+
+
+def drop_blank_oracle_restart_interval(env_config, *, collector=None, config_type=None):
+    """空的重启间隔只在 Oracle 参数下发时省略，其它采集器原样保留。"""
+    if not _is_oracle_exporter_dispatch(collector=collector, config_type=config_type):
+        return env_config
+    return drop_blank_restart_interval(env_config)
 
 
 class Controller:
@@ -679,6 +714,7 @@ class Controller:
                 ensure_kafka_sasl_mechanism_defaults(config_info)
 
             env_config = {k[4:]: v for k, v in config_info.items() if k.startswith("ENV_")}
+            env_config = drop_blank_oracle_restart_interval(env_config, collector=collector, config_type=type_name)
 
             for template in templates:
                 is_child = template["config_type"] == "child"

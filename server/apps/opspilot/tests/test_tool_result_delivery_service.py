@@ -10,10 +10,12 @@ from deepagents.middleware.filesystem import FilesystemMiddleware
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.tools import tool
 
 from apps.opspilot.metis.llm.chain.deepagent_assembly import DeepAgentAssemblyMixin
 from apps.opspilot.metis.llm.chain.graph import encode_job_script_output
 from apps.opspilot.metis.llm.chain.planned_agent import create_planned_agent
+from apps.opspilot.metis.llm.middleware.job_confirmation import JOB_TOOL, ToolCallReplayMiddleware
 from apps.opspilot.metis.llm.middleware.tool_runtime import ToolResultCompactionMiddleware, ToolVisibilityMiddleware
 from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_query
 from apps.opspilot.services.job_tool_service import _model_script_json
@@ -86,6 +88,87 @@ def test_job_result_file_can_be_read_without_python_tool_after_compaction(worksp
     assert Path(workspace.files()[0]).read_text() == raw
 
 
+@pytest.mark.asyncio
+async def test_confirmed_job_analysis_reads_only_its_own_large_result(workspace):
+    goal = "获取容器节点的系统配置并分析是否有需要优化的"
+    arguments = {"target_ids": "7", "target_source": "manual", "script_type": "shell", "script_content": "free -m"}
+    backend = build_result_backend(workspace)
+    other_path = "/large_tool_results/unrelated-report"
+    backend.write(other_path, "UNRELATED_REPORT_SENTINEL")
+    stdout = "系统基本信息\n" + "x" * 6000 + "\n可用内存 945Mi"
+    raw = _model_script_json(
+        {"task_id": 136, "status": "成功", "targets": [{"name": "目标节点", "ip": "192.0.2.7", "stdout": stdout, "exit_code": 0}]},
+        execution_status="success",
+        job_name="采集容器节点系统配置",
+    )
+    executions = []
+
+    @tool(JOB_TOOL, response_format="content_and_artifact")
+    def run(target_ids: str, target_source: str, script_type: str, script_content: str):
+        """按已确认的参数执行。"""
+        executions.append((target_ids, target_source, script_type, script_content))
+        return raw, {"task_id": 136, "execution_status": "success"}
+
+    class AnalysisModel(FakeMessagesListChatModel):
+        def with_structured_output(self, schema, **kwargs):
+            raise NotImplementedError
+
+        def bind_tools(self, tools, **kwargs):
+            names = {item.name for item in tools}
+            assert names == {"read_file", "grep"}
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            assert any(goal in message.content for message in messages if isinstance(message.content, str))
+            results = {message.tool_call_id: message for message in messages if isinstance(message, ToolMessage)}
+            own = next(item for item in results.values() if item.name == JOB_TOOL and (item.artifact or {}).get("task_id") == 136)
+            own_path = f"/large_tool_results/{own.tool_call_id}"
+            assert own_path in own.content
+            assert "945Mi" not in own.content
+            if "own-read" not in results:
+                msg = AIMessage(
+                    content="",
+                    tool_calls=[
+                        {"name": "read_file", "args": {"file_path": other_path}, "id": "unrelated-read"},
+                        {"name": JOB_TOOL, "args": arguments, "id": "unapproved-job"},
+                        {"name": "grep", "args": {"path": own_path, "pattern": "945Mi", "output_mode": "content"}, "id": "own-read"},
+                    ],
+                )
+            else:
+                assert "945Mi" in results["own-read"].content
+                assert results["unrelated-read"].status == "error"
+                assert "UNRELATED_REPORT_SENTINEL" not in results["unrelated-read"].content
+                assert results["unapproved-job"].status == "error"
+                msg = AIMessage(content="可用内存实测为 945Mi。建议先跟踪持续压力，再决定是否调整。")
+            return ChatResult(generations=[ChatGeneration(message=msg)])
+
+    visible, hidden = DeepAgentAssemblyMixin._build_planned_execution_tool_visibility(
+        skill_sources=[], skills_only_plan=False, registered_tools=[run]
+    )
+    agent = create_planned_agent(
+        backend=backend,
+        result_token_limit=750,
+        model=AnalysisModel(responses=[]),
+        tools=[run],
+        middleware=[
+            ToolVisibilityMiddleware(
+                business_tools=[run],
+                active_tools=[run],
+                always_visible_tools=visible,
+                hidden_tools=hidden,
+                allow_unregistered_tools=False,
+            ),
+            ToolResultCompactionMiddleware(max_tool_chars=1500, preserve_tool_results=True),
+            ToolCallReplayMiddleware(JOB_TOOL, arguments, user_requests=(goal,)),
+        ],
+    )
+    result = await agent.ainvoke({"messages": [HumanMessage(content="确认执行")]})
+    assert executions == [("7", "manual", "shell", "free -m")]
+    answer = result["messages"][-1].content
+    assert "945Mi" in answer and "跟踪持续压力" in answer
+    assert "UNRELATED_REPORT_SENTINEL" not in answer
+
+
 @pytest.mark.django_db
 def test_offloaded_job_message_still_produces_display_event(workspace, monkeypatch):
     payload = {"task_id": 73, "status": "成功", "targets": [{"stdout": "x" * 6000}]}
@@ -95,9 +178,10 @@ def test_offloaded_job_message_still_produces_display_event(workspace, monkeypat
     result = FilesystemMiddleware(backend=build_result_backend(workspace), tool_token_limit_before_evict=1000).wrap_tool_call(
         SimpleNamespace(tool_call={"name": "job_mgmt_query"}, runtime=None), lambda _: message
     )
-    event = encode_job_script_output(EventEncoder(), "job_mgmt_query", result)
+    event = encode_job_script_output(EventEncoder(), "job_mgmt_query", result, tool_call_id="display-job")
     assert event is not None
-    assert json.loads(event.removeprefix("data: ").strip())["value"] == payload
+    assert json.loads(event.removeprefix("data: ").strip())["value"] == {**payload, "tool_call_id": "display-job"}
+    assert "tool_call_id" not in payload
 
 
 @pytest.mark.parametrize("async_call", [False, True])

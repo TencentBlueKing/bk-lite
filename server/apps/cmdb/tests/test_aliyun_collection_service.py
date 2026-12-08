@@ -132,6 +132,32 @@ def test_invalid_number_still_fails(storage_gb):
         runner.format_metrics()
 
 
+def test_kafka_serverless_missing_exclusive_numbers_still_ingests():
+    runner = _runner()
+    runner.format_data(
+        _vector(
+            "aliyun_kafka_inst",
+            {
+                "status": "2",
+                "class": "serverless",
+                "charge_type": "3",
+                "io_max_read": "80",
+                "io_max_write": "60",
+            },
+        )
+    )
+    runner.format_metrics()
+    resource = runner.result["aliyun_kafka_inst"][0]
+    assert resource["resource_id"] == "resource-test"
+    assert resource["class"] == "serverless"
+    assert resource["charge_type"] == "3"
+    assert resource["storage_gb"] == 0
+    assert resource["msg_retain"] == 0
+    assert resource["topoc_num"] == 0
+    assert resource["io_max_read"] == 80
+    assert resource["io_max_write"] == 60
+
+
 def test_real_django_task_id_consumes_matching_metric():
     from apps.cmdb.models import CollectModels
 

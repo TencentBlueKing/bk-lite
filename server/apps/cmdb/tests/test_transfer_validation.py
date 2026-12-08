@@ -31,6 +31,47 @@ def test_inspect_workbook_rejects_wrong_model_and_counts_actual_rows():
         inspect_workbook(workbook(), "host", allowed_fields={"organization"})
 
 
+def test_field_note_row_is_not_counted_as_import_data():
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "host"
+    sheet.append(["字段名(请勿编辑)", "实例名"])
+    sheet.append(["字段类型(请勿编辑)", "字符串"])
+    sheet.append(["字段标识(请勿编辑)", "inst_name"])
+    sheet.append(["字段说明(请勿编辑)", "用于区分不同实例的唯一名称"])
+    sheet.append([None, "web-01"])
+    stream = io.BytesIO()
+    book.save(stream)
+    assert inspect_workbook(stream, "host", allowed_fields={"inst_name"})["rows"] == 1
+
+    note_only = openpyxl.Workbook()
+    note_sheet = note_only.active
+    note_sheet.title = "host"
+    note_sheet.append(["字段名(请勿编辑)", "实例名"])
+    note_sheet.append(["字段类型(请勿编辑)", "字符串"])
+    note_sheet.append(["字段标识(请勿编辑)", "inst_name"])
+    note_sheet.append(["字段说明(请勿编辑)", "用于区分不同实例的唯一名称"])
+    empty = io.BytesIO()
+    note_only.save(empty)
+    with pytest.raises(TransferError) as error:
+        inspect_workbook(empty, "host", allowed_fields={"inst_name"})
+    assert str(error.value) == "文件没有可导入的数据"
+
+
+def test_formula_in_field_note_does_not_reject_the_workbook():
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "host"
+    sheet.append(["字段名(请勿编辑)", "实例名"])
+    sheet.append(["字段类型(请勿编辑)", "字符串"])
+    sheet.append(["字段标识(请勿编辑)", "inst_name"])
+    sheet.append(["字段说明(请勿编辑)", "=1+1"])
+    sheet.append([None, "web-01"])
+    stream = io.BytesIO()
+    book.save(stream)
+    assert inspect_workbook(stream, "host", allowed_fields={"inst_name"})["rows"] == 1
+
+
 def test_accepts_export_template_marker_column():
     book = openpyxl.Workbook()
     sheet = book.active

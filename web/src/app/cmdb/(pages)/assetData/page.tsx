@@ -55,7 +55,9 @@ import {
   canOpenMonitorLink,
   canSyncMonitor,
   buildCmdbToMonitorFollowUp,
+  cmdbToMonitorFollowUpTitleKey,
   resolveImportFollowUpOffer,
+  type LinkFollowUpSource,
   isSystemLinkAttr,
   resolveListDisplayFieldKeys,
   buildExternalIdLines,
@@ -112,6 +114,7 @@ import {
   writeCollapsedClassificationIds,
 } from './treeExpansionPreference';
 import { resetListPaginationToFirstPage } from './listPagination';
+import { columnSortOrder, readColumnSortOrder } from './listSort';
 import {
   planFirstVisitTreeScroll,
   queryAssetModelTreeNode,
@@ -311,6 +314,9 @@ const AssetDataContent = () => {
   const [organization, setOrganization] = useState<number[]>([]);
   const [selectedTreeKeys, setSelectedTreeKeys] = useState<string[]>([]);
   const [expandedTreeKeys, setExpandedTreeKeys] = useState<string[]>([]);
+  // 当前模型能否联动到监控：后端模型列表下发（台账类模型为 false）
+  const monitorSyncable = originModels.find((item) => item.model_id === modelId)?.monitor_syncable;
+  const monitorCapability = { monitorSyncable };
   const preferenceStateRef = useRef(createTreeExpansionPreferenceState());
   const [subscriptionDrawerOpen, setSubscriptionDrawerOpen] = useState(false);
   const [quickSubscribeModalOpen, setQuickSubscribeModalOpen] = useState(false);
@@ -332,6 +338,7 @@ const AssetDataContent = () => {
   const [proxyOptions, setProxyOptions] = useState<
     { proxy_id: string; proxy_name: string }[]
   >([]);
+  const [listOrder, setListOrder] = useState('');
   const [pagination, setPagination] = useState<TablePaginationConfig>({
     current: 1,
     total: 0,
@@ -613,7 +620,7 @@ const AssetDataContent = () => {
       setSelectedTreeKeys([modelId]);
       fetchData();
     }
-  }, [pagination?.current, pagination?.pageSize, queryList, organization, storeAdvancedFilter]);
+  }, [pagination?.current, pagination?.pageSize, queryList, organization, storeAdvancedFilter, listOrder]);
 
   useEffect(() => {
     const validClassificationIds = modelGroup.map((item) => item.classification_id);
@@ -733,7 +740,11 @@ const AssetDataContent = () => {
     router.replace(`/cmdb/assetData?${urlParams.toString()}`);
   };
 
-  const getTableParams = (overrideQueryList?: FilterItem | FilterItem[] | null, overridePage?: number) => {
+  const getTableParams = (
+    overrideQueryList?: FilterItem | FilterItem[] | null,
+    overridePage?: number,
+    overrideOrder?: string,
+  ) => {
     const activeQueryList = overrideQueryList !== undefined ? overrideQueryList : queryList;
     const orgCondition = organization?.length
       ? [{ field: 'organization', type: 'list[]', value: organization }]
@@ -754,7 +765,7 @@ const AssetDataContent = () => {
       query_list: finalQueryList,
       page: overridePage ?? pagination.current,
       page_size: pagination.pageSize,
-      order: '',
+      order: overrideOrder ?? listOrder,
       model_id: modelId,
       role: '',
       case_sensitive: caseSensitive,
@@ -763,8 +774,13 @@ const AssetDataContent = () => {
     };
   };
 
-  const getInitData = (id: string, overrideQueryList?: FilterItem[] | null, overridePage?: number) => {
-    const tableParams = getTableParams(overrideQueryList, overridePage);
+  const getInitData = (
+    id: string,
+    overrideQueryList?: FilterItem[] | null,
+    overridePage?: number,
+    overrideOrder?: string,
+  ) => {
+    const tableParams = getTableParams(overrideQueryList, overridePage, overrideOrder);
 
     getModelAttrGroupsFullInfo(id)
       .then((res) => setPropertyListGroups(res.groups))
@@ -845,22 +861,25 @@ const AssetDataContent = () => {
     handleDeleteWithConfirm(() => batchDeleteInstances(selectedRowKeys.map((k) => String(k))));
   };
 
-  const confirmMonitorFollowUp = (rawIds: unknown[], createdCount?: number) => {
+  const confirmMonitorFollowUp = (
+    rawIds: unknown[],
+    createdCount?: number,
+    source: LinkFollowUpSource = 'selection',
+  ) => {
     const offer = buildCmdbToMonitorFollowUp(
       clientData,
       clientLoading,
       modelId,
       rawIds,
       createdCount,
+      monitorCapability,
     );
     if (!offer) return false;
     confirm({
-      title: offer.overflow
-        ? t('Model.systemLinkageFollowUpOverflow', '', {
-          count: offer.ids.length,
-          total: offer.ids.length + offer.overflow,
-        })
-        : t('Model.systemLinkageBatchConfirm', '', { count: offer.ids.length }),
+      title: t(cmdbToMonitorFollowUpTitleKey(source, Boolean(offer.overflow)), '', {
+        count: offer.ids.length,
+        total: offer.ids.length + offer.overflow,
+      }),
       okText: t('common.confirm'),
       cancelText: t('common.cancel'),
       centered: true,
@@ -931,7 +950,7 @@ const AssetDataContent = () => {
       showInstanceModal({ inst_uuid: id });
       return;
     }
-    if (id) confirmMonitorFollowUp([id]);
+    if (id) confirmMonitorFollowUp([id], undefined, 'created');
   };
 
   const showAttrModal = (type: 'add' | 'edit' | 'batchEdit', row = {}) => {
@@ -969,8 +988,21 @@ const AssetDataContent = () => {
     });
   };
 
-  const handleTableChange = (pagination = {}) => {
-    setPagination(pagination);
+  const handleTableChange = (
+    nextPagination: TablePaginationConfig = {},
+    _filters?: unknown,
+    sorter?: Parameters<typeof readColumnSortOrder>[0],
+    extra?: { action?: string },
+  ) => {
+    if (extra?.action === 'sort') {
+      setListOrder(readColumnSortOrder(sorter));
+      setPagination((prev) => resetListPaginationToFirstPage({
+        ...prev,
+        pageSize: nextPagination.pageSize ?? prev.pageSize,
+      }));
+      return;
+    }
+    setPagination(nextPagination);
   };
 
   const handleSearch = (condition: FilterItem | null) => {
@@ -1247,13 +1279,14 @@ const AssetDataContent = () => {
     setSelectedTreeKeys([key]);
     setModelId(key);
     setSelectedRowKeys([]);
+    setListOrder('');
     setPagination((prev) => ({ ...prev, current: 1 }));
     setGroupId(targetGroup.classification_id);
     setModelList(targetGroup.list.map((item) => ({ key: item.model_id, label: item.model_name, icn: item.icn })));
     setPropertyListGroups([]);
     setPropertyList([]);
     router.push(`/cmdb/assetData?modelId=${key}&classificationId=${targetGroup.classification_id}`);
-    getInitData(key, null, 1);
+    getInitData(key, null, 1, '');
   };
 
   useEffect(() => {
@@ -1263,6 +1296,7 @@ const AssetDataContent = () => {
       attrList: propertyList.filter((item) => !isSystemLinkAttr(item)),
       userList,
       t,
+      sortable: true,
     });
     const columnsWithFollow = attrList.map((column) => {
       if (column.key !== 'inst_name') return column;
@@ -1395,11 +1429,16 @@ const AssetDataContent = () => {
 
     const orderedColumns = tableColumns
       .filter((col) => displayFieldKeys.includes(col.key as string))
-      .sort((a, b) => displayFieldKeys.indexOf(a.key as string) - displayFieldKeys.indexOf(b.key as string));
+      .sort((a, b) => displayFieldKeys.indexOf(a.key as string) - displayFieldKeys.indexOf(b.key as string))
+      .map((col) => (
+        'sorter' in col && col.sorter
+          ? { ...col, sortOrder: columnSortOrder(listOrder, String(col.key)) }
+          : col
+      ));
     setCurrentColumns([...orderedColumns, actionColumn]);
-  }, [propertyList, displayFieldKeys, propertyListGroups, modelId, followPendingKey, handleFollowToggle, isFollowed, t, userList]);
+  }, [propertyList, displayFieldKeys, propertyListGroups, modelId, followPendingKey, handleFollowToggle, isFollowed, t, userList, listOrder]);
 
-  const showBatchSyncMonitor = canOpenMonitorLink(clientData, clientLoading, modelId);
+  const showBatchSyncMonitor = canOpenMonitorLink(clientData, clientLoading, modelId, monitorCapability);
   const batchSyncMonitorItem: NonNullable<MenuProps['items']>[number] = {
     key: 'batchSyncMonitor',
     label: (
@@ -1447,8 +1486,9 @@ const AssetDataContent = () => {
       currentModelId: modelId,
       clientData,
       clientLoading,
+      monitorSyncable,
     });
-    if (offer) confirmMonitorFollowUp(offer.ids, offer.ids.length + offer.overflow);
+    if (offer) confirmMonitorFollowUp(offer.ids, offer.ids.length + offer.overflow, 'created');
   }, transferPageActive);
   const pendingTransfers = transfers.tasks.filter(task => ['queued', 'running'].includes(task.status)).length;
   const onTransferSubmitted = (task: TransferTask) => {

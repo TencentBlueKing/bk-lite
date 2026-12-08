@@ -156,7 +156,10 @@ def test_system_tenant_lists_own_external_channels_only(tenants, local_docs_cata
     assert items[1]["recipient_mode"] == "free_text"
     email_parameters = {item["name"]: item for item in items[0]["send_parameters"]}
     webhook_parameters = {item["name"]: item for item in items[1]["send_parameters"]}
-    assert list(email_parameters) == ["channel_id", "channel_type", "title", "content", "receivers"]
+    assert list(email_parameters) == ["channel_id", "channel_type", "title", "content", "receivers", "attachments"]
+    assert email_parameters["attachments"]["required"] is False
+    assert email_parameters["attachments"]["description"] == ("仅邮件渠道使用。最多 1 个对象的数组，每项只有 filename 和 content。content 为标准 base64，不超过 2.5 MiB。")
+    assert "attachments" not in webhook_parameters
     assert email_parameters["channel_type"]["required"] is True
     assert email_parameters["channel_type"]["description"] == "固定填写 email。"
     assert email_parameters["channel_id"]["description"].startswith(f"固定填写 {tenants.a.email.id}")
@@ -222,6 +225,11 @@ def test_send_parameter_descriptions_follow_acting_user_locale(tenants):
     assert email_parameters["title"] == "Email subject. Can be left empty."
     assert email_parameters["content"] == ("Email body, sent as HTML. Tags are not escaped, and line breaks are not converted to line-break tags.")
     assert email_parameters["receivers"].startswith("Platform user ID strings")
+    assert email_parameters["attachments"] == (
+        "Email channels only. An array of at most one object with filename and content. " "content is standard base64 and must not exceed 2.5 MiB."
+    )
+    assert "attachments" not in webhook_parameters
+    assert "attachments" not in im_parameters
     assert webhook_parameters["channel_id"] == f'Always set this to {tenants.a.webhook.id}, for the "{tenants.a.webhook.name}" channel.'
     assert webhook_parameters["channel_type"] == "Always set this to custom_webhook."
     assert webhook_parameters["title"] == "Custom webhooks do not use a title; pass an empty string."
@@ -303,18 +311,24 @@ def test_list_returns_selected_tags_and_filters_by_any_match(tenants):
 
 
 def _im_channel(*, name, team_id, instance, status="ready", enabled=True, channel_id=None):
-    from apps.system_mgmt.models import IMNotificationChannel
+    from apps.system_mgmt.models import IMAccountAssociation, IMNotificationChannel
 
+    association = IMAccountAssociation.objects.create(
+        name=name,
+        integration_instance=instance,
+        platform_match_field="email",
+        external_match_field="email",
+        external_receive_field="user_id",
+        status=status,
+    )
     return IMNotificationChannel.objects.create(
         id=channel_id,
         name=name,
         integration_instance=instance,
+        account_association=association,
         enabled=enabled,
         status=status,
         description=f"{name} 说明",
-        platform_match_field="email",
-        external_match_field="email",
-        external_receive_field="user_id",
         team=[team_id],
     )
 
@@ -511,10 +525,17 @@ def test_system_tenant_sends_through_own_channel(tenants, monkeypatch, local_doc
         "title",
         "content",
         "receivers",
+        "attachments",
+        "template_params",
         "group_id",
         "include_children",
     }
     assert "channel_type" in request_schema["required"]
+    attachments = request_schema["properties"]["attachments"]
+    assert attachments["type"] == ["array", "null"]
+    assert attachments["maxItems"] == 1
+    assert attachments["items"]["required"] == ["filename", "content"]
+    assert set(attachments["items"]["properties"]) == {"filename", "content"}
 
 
 def test_email_html_is_forwarded_without_escaping(tenants, monkeypatch):
@@ -749,3 +770,151 @@ def test_sms_channel_catalog_entry_uses_title_body_and_platform_user_ids():
     assert "腾讯云传字符串数组" in send.summary
     assert "没有登记变量时省略或传空" in send.summary
     assert "邮件等其他渠道可以不传" in send.summary
+    assert "最多 1 个对象的数组" in send.summary
+    assert "filename" in send.summary
+    assert "content" in send.summary
+
+
+def test_email_catalog_lists_optional_attachment_limit():
+    from apps.system_mgmt.openapi_api import _openapi_notification_channel
+
+    email = Channel.objects.create(
+        name="邮箱目录",
+        channel_type=ChannelChoices.EMAIL,
+        team=[1],
+        config={"smtp_pwd": "secret-sentinel"},
+    )
+    webhook = Channel.objects.create(
+        name="钩子目录",
+        channel_type=ChannelChoices.CUSTOM_WEBHOOK,
+        team=[1],
+        config={"webhook_url": "https://hooks.example.test/notify"},
+    )
+    zh = {item["name"]: item for item in _openapi_notification_channel(email, "zh-Hans")["send_parameters"]}
+    en = {item["name"]: item for item in _openapi_notification_channel(email, "en")["send_parameters"]}
+    webhook_names = [item["name"] for item in _openapi_notification_channel(webhook, "zh-Hans")["send_parameters"]]
+
+    assert list(zh) == ["channel_id", "channel_type", "title", "content", "receivers", "attachments"]
+    assert zh["attachments"]["required"] is False
+    assert zh["attachments"]["description"] == ("仅邮件渠道使用。最多 1 个对象的数组，每项只有 filename 和 content。content 为标准 base64，不超过 2.5 MiB。")
+    assert en["attachments"]["description"] == (
+        "Email channels only. An array of at most one object with filename and content. " "content is standard base64 and must not exceed 2.5 MiB."
+    )
+    assert "attachments" not in webhook_names
+    assert "secret-sentinel" not in json.dumps(zh, ensure_ascii=False)
+
+
+def _email_payload(tenants, **extra):
+    payload = {
+        "channel_id": tenants.a.email.id,
+        "channel_type": "email",
+        "title": "报告",
+        "content": "请查收",
+        "receivers": [str(tenants.a.system_user.id)],
+    }
+    payload.update(extra)
+    return payload
+
+
+def test_email_send_forwards_one_base64_attachment(tenants, monkeypatch):
+    calls = _capture_send(monkeypatch)
+    content = "aGVsbG8="
+    response = APIClient().post(
+        SEND_URL,
+        _email_payload(tenants, attachments=[{"filename": " report.PDF ", "content": content}]),
+        format="json",
+        **_acting(tenants.a),
+    )
+
+    assert response.status_code == 200, response.json()
+    assert calls[0][1]["attachments"] == [{"filename": "report.PDF", "content": content}]
+
+
+def test_email_send_without_attachments_does_not_forward_any(tenants, monkeypatch):
+    calls = _capture_send(monkeypatch)
+    omitted = APIClient().post(SEND_URL, _email_payload(tenants), format="json", **_acting(tenants.a))
+    empty = APIClient().post(SEND_URL, _email_payload(tenants, attachments=[]), format="json", **_acting(tenants.a))
+
+    assert omitted.status_code == 200, omitted.json()
+    assert empty.status_code == 200, empty.json()
+    assert "attachments" not in calls[0][1]
+    assert "attachments" not in calls[1][1]
+
+
+def test_email_send_accepts_empty_base64_attachment(tenants, monkeypatch):
+    calls = _capture_send(monkeypatch)
+    response = APIClient().post(
+        SEND_URL,
+        _email_payload(tenants, attachments=[{"filename": "empty.txt", "content": ""}]),
+        format="json",
+        **_acting(tenants.a),
+    )
+
+    assert response.status_code == 200, response.json()
+    assert calls[0][1]["attachments"] == [{"filename": "empty.txt", "content": ""}]
+
+
+@pytest.mark.parametrize(
+    "attachments",
+    [
+        [{"filename": "a.txt", "content": "YQ=="}, {"filename": "b.txt", "content": "Yg=="}],
+        [{"filename": "big.txt", "content": "A" * 2_621_444}],
+        [{"filename": "dir/report.pdf", "content": "YQ=="}],
+        [{"filename": "report", "content": "YQ=="}],
+        [{"filename": "report.exe", "content": "YQ=="}],
+        [{"filename": "report.txt", "content": "not base64"}],
+        [{"filename": "report.txt", "content": "data:text/plain;base64,YQ=="}],
+    ],
+)
+def test_email_send_rejects_invalid_attachment(tenants, monkeypatch, attachments):
+    calls = _capture_send(monkeypatch)
+    response = APIClient().post(
+        SEND_URL,
+        _email_payload(tenants, attachments=attachments),
+        format="json",
+        **_acting(tenants.a),
+    )
+
+    assert response.status_code == 400, response.json()
+    assert response.json()["code"] == "BUSINESS_REJECTED"
+    assert calls == []
+
+
+def test_non_email_send_ignores_malformed_attachments(tenants, monkeypatch):
+    calls = _capture_send(monkeypatch)
+    response = APIClient().post(
+        SEND_URL,
+        {
+            "channel_id": tenants.a.webhook.id,
+            "channel_type": "custom_webhook",
+            "content": "忽略附件",
+            "receivers": ["ops"],
+            "attachments": "not-a-file",
+        },
+        format="json",
+        **_acting(tenants.a),
+    )
+
+    assert response.status_code == 200, response.json()
+    assert calls[0][1]["channel_type"] == "custom_webhook"
+    assert "attachments" not in calls[0][1]
+
+
+def test_other_org_email_channel_rejects_attachment_without_sending(tenants, monkeypatch):
+    calls = _capture_send(monkeypatch)
+    response = APIClient().post(
+        SEND_URL,
+        {
+            "channel_id": tenants.b.email.id,
+            "channel_type": "email",
+            "content": "越权附件",
+            "receivers": [str(tenants.a.system_user.id)],
+            "attachments": [{"filename": "report.txt", "content": "YQ=="}],
+        },
+        format="json",
+        **_acting(tenants.a),
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "TEAM_OUT_OF_SCOPE"
+    assert calls == []

@@ -61,8 +61,12 @@ USER_DISPLAY_FORMAT = "{display_name}({username})"
 
 # ========== 缓存相关常量 ==========
 
-# 全文检索排除字段与模型字段映射使用同一份模型快照构建、一次发布
-CACHE_KEY_FIELD_METADATA = "cmdb:field_metadata:v2"
+# 全文检索排除字段与模型字段映射使用同一份模型快照构建、一次发布。
+# v3 起排除项是「模型 ID|属性 ID」，与 v2 的全局属性 ID 列表隔离。
+CACHE_KEY_FIELD_METADATA = "cmdb:field_metadata:v3"
+
+# 模型 ID、属性 ID 由标识符规则限制为字母、数字、下划线，不会包含该分隔符。
+FULLTEXT_EXCLUDE_SCOPE_SEPARATOR = "|"
 
 # 模型 attrs 缓存 key 前缀
 CACHE_KEY_MODEL_ATTRS_PREFIX = "cmdb:model_attrs:v2:"
@@ -70,7 +74,8 @@ CACHE_KEY_MODEL_ATTRS_PREFIX = "cmdb:model_attrs:v2:"
 # 已缓存 model_id 索引集合，用于 clear_cache 精准删除具体 model attrs key
 CACHE_KEY_MODEL_ATTRS_INDEX = "cmdb:model_attrs:v2:__index__"
 
-# v1 key 仅用于升级后的定向清理；新代码不读取旧格式缓存
+# v1/v2 key 仅用于升级后的定向清理；新代码不读取旧格式缓存
+LEGACY_CACHE_KEY_FIELD_METADATA_V2 = "cmdb:field_metadata:v2"
 LEGACY_CACHE_KEY_EXCLUDE_FIELDS = "cmdb:exclude_fields:all"
 LEGACY_CACHE_KEY_MODEL_FIELDS_MAPPING = "cmdb:model_fields_mapping"
 LEGACY_CACHE_KEY_MODEL_ATTRS_PREFIX = "cmdb:model_attrs:"

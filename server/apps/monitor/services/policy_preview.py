@@ -9,7 +9,7 @@ from apps.monitor.expression.query import build_formula_query
 from apps.monitor.expression.validators import validate_formula_condition, validate_multi_condition
 from apps.monitor.models.monitor_metrics import Metric
 from apps.monitor.services.chart_unit import convert_vm_result_copy, resolve_chart_unit
-from apps.monitor.tasks.utils.policy_methods import compile_policy_query, period_to_seconds, resolve_result_unit
+from apps.monitor.tasks.utils.policy_methods import compile_policy_query, period_to_seconds, resolve_result_unit, user_seconds_value
 from apps.monitor.tasks.utils.policy_multi import compile_condition_query, condition_policy_like
 from apps.monitor.utils.unit_converter import UnitConverter
 from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
@@ -303,6 +303,9 @@ class PolicyPreviewService:
         value = period.get("value")
         if not value:
             raise BaseAppException("period.value is required")
+        if period_type == "sec":
+            user_seconds_value(value)
+            return f"{value}s"
         unit_map = {
             "min": "m",
             "hour": "h",

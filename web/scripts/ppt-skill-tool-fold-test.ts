@@ -59,6 +59,13 @@ const alone = foldPptSkillToolCalls([
 assert.equal(alone.length, 1);
 assert.equal(alone[0].name, 'execute');
 
+const gifScript = foldPptSkillToolCalls([
+  { id: 'gif', name: 'execute', args: JSON.stringify({ command: 'python /ppt-workspace/roll.py' }), status: 'error' as const, result: 'TypeError' },
+], copy);
+assert.equal(gifScript.length, 1);
+assert.equal(gifScript[0].name, 'execute');
+assert.equal(gifScript[0].result, 'TypeError');
+
 const failed = foldPptSkillToolCalls([
   executes[0],
   { id: 'bad', name: 'execute', args: JSON.stringify({ command: 'ls projects/alarm-summary_20261123' }), status: 'error' as const, result: '页面没有写出来' },

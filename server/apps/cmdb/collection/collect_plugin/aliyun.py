@@ -37,6 +37,13 @@ class AliyunCollectMetrics(CollectBase):
         return datetime.fromisoformat(formatted).replace(tzinfo=timezone(timedelta(hours=8))).isoformat()
 
     @staticmethod
+    def optional_int(value):
+        # Kafka Serverless 没有 DiskSize/IoMax*，Prometheus 会丢掉空标签；缺失按 0 入库。
+        if value is None or value == "":
+            return 0
+        return int(value)
+
+    @staticmethod
     def set_instance_inst_name(data, *args, **kwargs):
         # {resource_name}（{resource_id}）
         inst_name = f"{data['resource_name']}({data['resource_id']})"

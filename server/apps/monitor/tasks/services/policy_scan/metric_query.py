@@ -125,11 +125,11 @@ class MetricQueryService:
         """格式化周期为VictoriaMetrics查询步长格式
 
         Args:
-            period: 周期配置 {"type": "min|hour|day", "value": int}
+            period: 周期配置 {"type": "sec|min|hour|day", "value": int}
             points: 兼容参数，不改变步长；连续触发只扩展查询范围
 
         Returns:
-            str: 格式化后的步长字符串,如 "5m", "1h", "1d"
+            str: 格式化后的步长字符串,如 "10s", "5m", "1h", "1d"
 
         Raises:
             BaseAppException: 周期为空或类型无效

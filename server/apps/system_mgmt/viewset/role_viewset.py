@@ -12,6 +12,7 @@ from apps.core.utils.permission_cache import clear_users_permission_cache
 from apps.core.utils.viewset_utils import LanguageViewSet
 from apps.system_mgmt.models import Group, Menu, Role, User
 from apps.system_mgmt.serializers.role_serializer import RoleSerializer
+from apps.system_mgmt.services.platform_roles import can_assign_platform_identities
 from apps.system_mgmt.services.role_manage import RoleManage
 from apps.system_mgmt.utils.group_filter_mixin import get_unauthorized_group_ids
 from apps.system_mgmt.utils.group_utils import GroupUtils
@@ -235,6 +236,11 @@ class RoleViewSet(LanguageViewSet, ViewSetUtils):
         user_ids = request.data.get("user_ids")
         is_superuser = request.data.get("is_superuser") or False
         if is_superuser:
+            if not can_assign_platform_identities(request.user):
+                return JsonResponse(
+                    {"result": False, "message": self._loader(request).get("error.platform_identity_grant_forbidden")},
+                    status=403,
+                )
             role_id = Role.objects.get(name="admin", app="").id
             role_name = "超级管理员"
         else:
@@ -301,6 +307,11 @@ class RoleViewSet(LanguageViewSet, ViewSetUtils):
         user_ids = request.data.get("user_ids")
         is_superuser = request.data.get("is_superuser") or False
         if is_superuser:
+            if not can_assign_platform_identities(request.user):
+                return JsonResponse(
+                    {"result": False, "message": self._loader(request).get("error.platform_identity_grant_forbidden")},
+                    status=403,
+                )
             pk = Role.objects.get(name="admin", app="").id
             role_name = "超级管理员"
         else:

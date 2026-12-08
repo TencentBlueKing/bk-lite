@@ -111,7 +111,7 @@ interface DataSourceParamsConfigProps {
   selectedDataSource?: DatasourceItem;
   readonly?: boolean;
   includeFilterTypes?: string[];
-  fieldPrefix?: string;
+  fieldPrefix?: string | Array<string | number>;
   form?: FormInstance;
   preserveValues?: boolean;
   /** 传入后按组件配置表单解析选项查询引用；缺省则保持原请求。 */
@@ -221,8 +221,11 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
   const dataVariableColumns = useDataVariableRuntime()?.columns;
   const form = Form.useFormInstance();
   // useWatch 负责在未注册字段变化时重渲染；当次渲染读 store，避免订阅值晚一拍。
-  const watchedParams = Form.useWatch(fieldPrefix, { form, preserve: true }) as Record<string, unknown> | undefined;
-  const storedParams = form.getFieldsValue(true)?.[fieldPrefix] as Record<string, unknown> | undefined;
+  const prefixPath: Array<string | number> = Array.isArray(fieldPrefix) ? fieldPrefix : [fieldPrefix];
+  const watchedParams = Form.useWatch(prefixPath, { form, preserve: true }) as Record<string, unknown> | undefined;
+  const storedParams = prefixPath.reduce<unknown>((cursor, key) => (
+    cursor && typeof cursor === 'object' ? (cursor as Record<string, unknown>)[String(key)] : undefined
+  ), form.getFieldsValue(true)) as Record<string, unknown> | undefined;
   const formParams = storedParams ?? watchedParams;
   const resolveOptionsQuery = globalFilters !== undefined;
 
@@ -400,7 +403,7 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
   return (
     <>
       {configParams.map((param: ParamItem) => {
-        const fieldName = [fieldPrefix, param.name];
+        const fieldName = [...prefixPath, param.name];
         const initialValue = getDataSourceFormParamInitialValue(param);
         const labelText = param.alias_name || param.name;
         const isVeryLongText = labelText.length > 30;

@@ -13,6 +13,7 @@ import {
   UnifiedFilterDefinition,
   FilterBindings,
   FilterValue,
+  ValueConfig,
   WidgetConfig,
 } from '@/app/ops-analysis/types/dashBoard';
 import {
@@ -101,6 +102,9 @@ import {
 } from './widgetConfig/utils/columnProbing';
 import { buildRoleFieldOptions } from './widgetConfig/utils/chartFieldOptions';
 import { ChartRoleFieldsSection, buildChartRoleFields } from './widgetConfig/sections/chartRoleFieldsSection';
+import { LineBarOverlayFields, numericSettingsLabelKey } from './widgetConfig/sections/lineBarOverlayFields';
+import { ComposedLineBarFields, ComposedSourceSwitch } from './widgetConfig/sections/composedLineBarFields';
+import { composedSlotRows } from '@/app/ops-analysis/composedLineBar/seriesKeys';
 import { PieScalarFieldsSection } from './widgetConfig/sections/pieScalarFieldsSection';
 import {
   buildDisplayColumnFieldOptions,
@@ -115,6 +119,8 @@ import {
 import {
   availableConfigSections,
   emptySectionErrorFlags,
+  hiddenComposedSourceErrorSlot,
+  planComposedSourceValidationFailure,
   planValidationFailure,
   sectionErrorFlagsFromNames,
   type ConfigSection,
@@ -123,6 +129,8 @@ import {
 import {
   NETWORK_STATUS_TOPOLOGY,
   applyOpenedValueConfigToFormValues,
+  completeComposedDraft,
+  rewriteComposedSourceParams,
   buildDataFetchSignature,
   buildDatasourceSwitchResetValues,
   buildOpenedSceneWidgetTopology,
@@ -214,6 +222,11 @@ interface ViewConfigPropsWithManager extends ViewConfigProps {
   dataVariables?: DataVariable[];
 }
 
+const COMPOSED_INTERACTION_PREFIX: Record<0 | 1, (string | number)[]> = {
+  0: ['sources', 0, 'interaction'],
+  1: ['sources', 1, 'interaction'],
+};
+
 const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
   open,
   item: widgetItem,
@@ -243,6 +256,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
   const canvasRawDataRegistry = useWidgetCsvExportRegistry();
   const guardClose = useUnsavedConfirm();
   const [form] = Form.useForm();
+  const overlayRightAxisOn = Form.useWatch('overlayRightAxis', form) === true;
   // 筛选联动、表格列、参数输入配置等不在 Form 里，isFieldsTouched 看不见。
   const unappliedConfigRef = useRef(false);
   const noteUnappliedConfigChange = useCallback(() => {
@@ -276,6 +290,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     };
   };
   const [chartType, setChartType] = useState<string>('');
+  const [composedSlot, setComposedSlot] = useState<0 | 1>(0);
   const [drawerSection, setDrawerSection] = useState<ConfigSection>('data');
   const activeSection = variant === 'panel' ? (configSection ?? 'data') : drawerSection;
   const [fieldSectionErrors, setFieldSectionErrors] = useState<SectionErrorFlags>(
@@ -332,6 +347,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
 
   const [filterBindings, setFilterBindings] = useState<FilterBindings>({});
   const [dataSourceSelectorVisible, setDataSourceSelectorVisible] = useState(false);
+  const [composedPickSlot, setComposedPickSlot] = useState<0 | 1 | null>(null);
   const [editingInputConfigParam, setEditingInputConfigParam] = useState<ParamItem | null>(null);
   const [widgetParamOverrides, setWidgetParamOverrides] = useState<ParamItem[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -381,6 +397,8 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
   const {
     selectedDataSource,
     setSelectedDataSource,
+    dataSources,
+    findDataSource,
     ensureDataSource,
     setDefaultParamValues,
     restoreUserParamValues,
@@ -522,6 +540,31 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
   const handleDataSourceChangeFromSelector = useCallback(
     async (item: DatasourceItem) => {
       const requestId = nextConfigRequestId();
+      if (composedPickSlot !== null && !isSceneWidgetSelection(item)) {
+        const slot = composedPickSlot;
+        setComposedPickSlot(null);
+        setDataSourceSelectorVisible(false);
+        const fullItem = normalizeDatasourceItemParams(
+          ((await ensureDataSource(item.id)) || item) as DatasourceItem,
+        );
+        if (!isCurrentConfigRequest(requestId)) return;
+        const current = (form.getFieldValue('sources') || []) as Array<Record<string, unknown>>;
+        const params: Record<string, unknown> = {};
+        setDefaultParamValues(fullItem.params || [], params);
+        const next = [...current];
+        next[slot] = {
+          ...(next[slot] || {}),
+          dataSource: fullItem.id,
+          params,
+          dataSourceParams: fullItem.params || [],
+          dimensionField: undefined,
+          valueField: undefined,
+          valueFields: undefined,
+          seriesField: undefined,
+        };
+        form.setFieldValue('sources', next);
+        return;
+      }
       resolvedParamOptionsRef.current.clear();
       setDataSourceSelectorVisible(false);
       abandonInteractionSample(readWidgetId(widgetItem));
@@ -618,6 +661,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     },
     [
       form,
+      composedPickSlot,
       ensureDataSource,
       setSelectedDataSource,
       setDefaultParamValues,
@@ -1311,6 +1355,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
 
   useEffect(() => {
     if (open) {
+      setComposedSlot(0);
       const currentItem = widgetItemRef.current;
       if (!currentItem) {
         return;
@@ -1349,6 +1394,26 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     ): WidgetConfigFormValues => {
       const persistReconcile = options?.persistReconcile !== false;
       const next: WidgetConfigFormValues = { ...values };
+
+      if (chartType === 'composedLineBar' || next.chartType === 'composedLineBar') {
+        const drafted = completeComposedDraft(next, 'composedLineBar', {
+          sources: form.getFieldValue('sources'),
+        });
+        next.chartType = drafted.chartType;
+        next.sources = drafted.sources;
+        next.sources = (next.sources || []).map((source) => {
+          if (!source || typeof source !== 'object') return source;
+          return rewriteComposedSourceParams(source as Record<string, unknown>, (dataSource, formParams) => {
+            const datasource = findDataSource(dataSource as string | number | undefined);
+            return datasource?.params?.length
+              ? processFormParamsForSubmit(
+                formParams as Parameters<typeof processFormParamsForSubmit>[0],
+                datasource.params,
+              )
+              : undefined;
+          });
+        });
+      }
 
       if (
         !isSceneWidgetType(next.sceneWidgetType) &&
@@ -1402,6 +1467,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     [
       chartType,
       effectiveDataSource,
+      findDataSource,
       form,
       processFormParamsForSubmit,
       widgetItem?.valueConfig?.networkStatusTopology,
@@ -1509,13 +1575,26 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     : formDrawerWidth;
 
   const handlePreview = useCallback(() => {
-    if (!isSceneWidget && !effectiveDataSource) {
+    const storedSources = form.getFieldValue('sources');
+    const composedSourcesReady = chartType === 'composedLineBar'
+      && Array.isArray(storedSources)
+      && storedSources.length >= 2
+      && storedSources.slice(0, 2).every((source) => {
+        if (!source || typeof source !== 'object') return false;
+        const id = (source as { dataSource?: unknown }).dataSource;
+        return id != null && id !== '';
+      });
+    if (!isSceneWidget && !effectiveDataSource && !composedSourcesReady) {
       message.warning(t('dashboard.configPreviewNeedDataSource'));
       return;
     }
     const draft = buildCurrentDraftConfig(true);
     if (!draft) {
-      message.warning(t('dashboard.configPreviewNeedDataSource'));
+      message.warning(t(
+        chartType === 'composedLineBar'
+          ? 'dashboard.composedConfigInvalid'
+          : 'dashboard.configPreviewNeedDataSource',
+      ));
       return;
     }
     setPreviewLoading(true);
@@ -1528,8 +1607,10 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     setPreviewOpen(true);
   }, [
     buildCurrentDraftConfig,
+    chartType,
     effectiveDataSource,
     effectiveNamespaceId,
+    form,
     isSceneWidget,
     previewFilterDefinitions,
     t,
@@ -1618,6 +1699,11 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
           message.error(t('dashboard.lineBarSeriesFieldConflict'));
           return;
         }
+        if (submitResult.error === 'composedLineBarInvalid') {
+          message.error(t('dashboard.composedConfigInvalid'));
+          revealConfigSection('data');
+          return;
+        }
         if (submitResult.error === 'relatedTopologyModelIdRequired') {
           message.error(t('dashboard.relatedTopologyModelIdRequired'));
           return;
@@ -1649,7 +1735,21 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
         clearUnappliedConfigChange();
       }
     } catch (error) {
-      const plan = planValidationFailure({
+      const switchedSlot = chartType === 'composedLineBar'
+        ? hiddenComposedSourceErrorSlot(error, composedSlot)
+        : null;
+      if (switchedSlot != null) setComposedSlot(switchedSlot);
+      const focusSlot = chartType === 'composedLineBar'
+        ? (switchedSlot ?? composedSlot)
+        : null;
+      const plan = (focusSlot == null
+        ? null
+        : planComposedSourceValidationFailure({
+          error,
+          slot: focusSlot,
+          current: activeSection,
+          available: sections,
+        })) ?? planValidationFailure({
         error,
         current: activeSection,
         available: sections,
@@ -1777,7 +1877,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
           surface={surface}
           filterTemplateTokens={filterTemplateTokens}
         >
-          {!isSceneWidget && (
+          {!isSceneWidget && chartType !== 'composedLineBar' && (
             <WidgetDatasourceChartTypeFields
               t={t}
               selectedDataSource={selectedDataSource}
@@ -1789,9 +1889,17 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
           )}
         </WidgetConfigBasicFields>
 
+        {chartType === 'composedLineBar' ? (
+          <ComposedSourceSwitch
+            t={t}
+            slot={composedSlot}
+            onChange={setComposedSlot}
+          />
+        ) : null}
+
         {variant === 'drawer' ? (
           <Tabs
-            className="-mt-3 [&_.ant-tabs-content-holder]:hidden [&_.ant-tabs-nav]:mb-4 [&_.ant-tabs-nav::before]:border-(--color-border-1) [&_.ant-tabs-tab-btn]:text-sm [&_.ant-tabs-tab-active_.ant-tabs-tab-btn]:text-(--color-primary) [&_.ant-tabs-ink-bar]:h-0.5 [&_.ant-tabs-ink-bar]:bg-(--color-primary)"
+            className={`${chartType === 'composedLineBar' ? '' : '-mt-3 '}[&_.ant-tabs-content-holder]:hidden [&_.ant-tabs-nav]:mb-4 [&_.ant-tabs-nav::before]:border-(--color-border-1) [&_.ant-tabs-tab-btn]:text-sm [&_.ant-tabs-tab-active_.ant-tabs-tab-btn]:text-(--color-primary) [&_.ant-tabs-ink-bar]:h-0.5 [&_.ant-tabs-ink-bar]:bg-(--color-primary)`}
             activeKey={activeSection}
             onChange={(key) => setDrawerSection(key as 'data' | 'interaction' | 'singleStyle')}
             items={[
@@ -2009,6 +2117,23 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
               />
             )}
 
+            {chartType === 'composedLineBar' && ([0, 1] as const).map((slot) => (
+              <div key={slot} className={slot === composedSlot ? undefined : 'hidden'}>
+                <ComposedLineBarFields
+                  t={t}
+                  slot={slot}
+                  dataSources={dataSources}
+                  filterDefinitions={filterDefinitions}
+                  globalFilterValues={unifiedFilterValues}
+                  ensureDataSource={ensureDataSource}
+                  onPickDataSource={(picked) => {
+                    setComposedPickSlot(picked);
+                    setDataSourceSelectorVisible(true);
+                  }}
+                />
+              </div>
+            ))}
+
             {chartRoleFields.length > 0 && (
               <ChartRoleFieldsSection
                 t={t}
@@ -2018,6 +2143,18 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
                 roles={chartRoleFields}
                 loadingFields={loadingRoleFields}
                 onRefreshFields={fetchRoleFields}
+              />
+            )}
+
+            {(chartType === 'line' || chartType === 'bar') && (
+              <LineBarOverlayFields
+                t={t}
+                chartType={chartType}
+                selectedDataSource={selectedDataSource}
+                options={lineBarValueOptions}
+                fieldOptions={roleFieldOptions}
+                loadingFields={loadingRoleFields}
+                resetToken={open ? configReloadKey : 'closed'}
               />
             )}
 
@@ -2032,7 +2169,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
             {showValueFormat && (
               <section className="mb-6 space-y-4">
                 <ConfigSectionTitle>
-                  {t('dashboard.numericSettings')}
+                  {t(numericSettingsLabelKey(chartType, overlayRightAxisOn))}
                 </ConfigSectionTitle>
                 <ValueFormatConfigSection t={t} />
                 {chartType === 'multiValue' && (
@@ -2124,14 +2261,28 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
         ) : null}
 
         <div className={activeSection === 'interaction' ? undefined : 'hidden'}>
-          <InteractionLinkSection
-            t={t}
-            chartType={watchedFormValues?.sceneWidgetType || chartType}
-            definitions={filterDefinitions}
-            rawData={previewRawData}
-            fieldConfig={watchedFormValues}
-            titleLinkUnavailable={surface === 'screen' && screenFrame === 'bare'}
-          />
+          {chartType === 'composedLineBar' ? ([0, 1] as const).map((slot) => (
+            <div key={slot} className={slot === composedSlot ? undefined : 'hidden'}>
+              <InteractionLinkSection
+                t={t}
+                chartType={(watchedFormValues?.sources?.[slot] as { chartType?: string } | undefined)?.chartType || 'line'}
+                definitions={filterDefinitions}
+                rawData={composedSlotRows(previewRawData, slot)}
+                fieldConfig={watchedFormValues?.sources?.[slot] as ValueConfig | undefined}
+                titleLinkUnavailable={surface === 'screen' && screenFrame === 'bare'}
+                namePrefix={COMPOSED_INTERACTION_PREFIX[slot]}
+              />
+            </div>
+          )) : (
+            <InteractionLinkSection
+              t={t}
+              chartType={watchedFormValues?.sceneWidgetType || chartType}
+              definitions={filterDefinitions}
+              rawData={previewRawData}
+              fieldConfig={watchedFormValues}
+              titleLinkUnavailable={surface === 'screen' && screenFrame === 'bare'}
+            />
+          )}
         </div>
 
       </Form>

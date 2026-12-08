@@ -48,5 +48,5 @@ export const useTranslation = () => {
     }
   }, [intl]);
 
-  return { t };
+  return { t, locale: intl.locale };
 };

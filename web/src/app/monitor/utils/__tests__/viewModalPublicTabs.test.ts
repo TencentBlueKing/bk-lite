@@ -12,7 +12,7 @@ describe('viewModal public tabs', () => {
 
   it('keeps local tab keys off the public stable keys', () => {
     const localKeys = buildViewModalLocalTabs(t).map((item) => item.key);
-    expect(localKeys).toEqual(['monitorView', 'alertList', 'monitorPolicy']);
+    expect(localKeys).toEqual(['monitorView', 'alertList', 'monitorPolicy', 'chainTroubleshoot']);
     expect(localKeys).not.toContain('monitor.monitorPolicy');
     expect(localKeys).not.toContain('monitor.monitorView');
   });

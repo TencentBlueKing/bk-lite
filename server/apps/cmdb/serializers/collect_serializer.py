@@ -8,7 +8,7 @@ from rest_framework import serializers
 
 from apps.cmdb.collection.physical_server_protocol import PHYSICAL_SERVER_PROTOCOLS, normalize_physical_server_protocol
 from apps.cmdb.constants.constants import PERMISSION_TASK, CollectDriverTypes, CollectPluginTypes
-from apps.cmdb.language.service import overlay_collect_digest_message
+from apps.cmdb.language.service import overlay_collect_digest_message, present_collect_digest
 from apps.cmdb.models.collect_model import (
     ALLOWED_TOPOLOGY_FALLBACK_STRATEGIES,
     ALLOWED_TOPOLOGY_PROTOCOLS,
@@ -1072,6 +1072,9 @@ class CollectModelSerializer(AuthSerializer):
         if self._should_validate_network_topology(instance.task_type, instance.model_id):
             raw_params = dict(representation.get("params") or {})
             representation["params"] = self._normalize_topology_params(raw_params)
+        digest = representation.get("collect_digest")
+        if isinstance(digest, dict):
+            representation["collect_digest"] = present_collect_digest(digest)
 
         return representation
 
@@ -1095,6 +1098,8 @@ class CollectModelIdStatusSerializer(AuthSerializer):
 class CollectModelLIstSerializer(AuthSerializer):
     permission_key = PERMISSION_TASK
     message = serializers.SerializerMethodField()
+    open_collect = serializers.SerializerMethodField()
+    access_check_running = serializers.SerializerMethodField()
     _should_validate_network_topology = staticmethod(CollectModelSerializer._should_validate_network_topology)
     _normalize_topology_params = staticmethod(CollectModelSerializer._normalize_topology_params)
 
@@ -1107,6 +1112,8 @@ class CollectModelLIstSerializer(AuthSerializer):
             "driver_type",
             "model_id",
             "exec_status",
+            "open_collect",
+            "access_check_running",
             "enabled",
             "updated_at",
             "message",
@@ -1119,6 +1126,20 @@ class CollectModelLIstSerializer(AuthSerializer):
             "data_cleanup_strategy",
             "expire_days",
         ]
+
+    def get_open_collect(self, instance):
+        annotated = getattr(instance, "open_collect", None)
+        if isinstance(annotated, bool):
+            return annotated
+        return instance.immediate_collection_runs.filter(finished_at__isnull=True).exists()
+
+    def get_access_check_running(self, instance):
+        annotated = getattr(instance, "access_check_running", None)
+        if isinstance(annotated, bool):
+            return annotated
+        from apps.cmdb.models.collect_access_check import CollectAccessCheck
+
+        return CollectAccessCheck.objects.filter(task_id=instance.pk, status="running").exists()
 
     def get_message(self, instance):
         if instance.collect_digest:

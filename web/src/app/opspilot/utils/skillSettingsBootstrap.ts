@@ -1,8 +1,44 @@
 import type { LlmModel, SkillPackage, SkillPackageListResponse } from '@/app/opspilot/types/skill';
 import type { WikiKnowledgeBase } from '@/app/opspilot/types/wiki';
 
+export const SKILL_PACKAGE_CATALOG_CHANGED = 'opspilot:skill-package-catalog-changed';
+
+export interface SkillPackageCatalogChange {
+  skill_id?: number | string;
+  package_id?: string;
+  attached?: boolean;
+  package?: SkillPackage;
+}
+
 export const getSkillPackageKey = (pkg: Pick<SkillPackage, 'id' | 'package_id' | 'version'>) =>
   String(pkg.id || `${pkg.package_id}:${pkg.version}`);
+
+export const applySkillPackageCatalogChange = (
+  available: SkillPackage[],
+  selectedKeys: string[],
+  detail: SkillPackageCatalogChange,
+  listed: SkillPackage[] = [],
+): { available: SkillPackage[]; selectedKeys: string[] } => {
+  const snapshot = detail.package ? [detail.package] : [];
+  const nextAvailable = listed.length
+    ? mergeSkillPackageCatalog(mergeSkillPackageCatalog(listed, snapshot), available)
+    : snapshot.length
+      ? mergeSkillPackageCatalog(available, snapshot)
+      : available;
+  if (!detail.attached) {
+    return { available: nextAvailable, selectedKeys };
+  }
+  const packageId = String(detail.package_id || detail.package?.package_id || '');
+  const match = nextAvailable.find((item) => item.package_id === packageId);
+  if (!match) {
+    return { available: nextAvailable, selectedKeys };
+  }
+  const key = getSkillPackageKey(match);
+  if (selectedKeys.includes(key)) {
+    return { available: nextAvailable, selectedKeys };
+  }
+  return { available: nextAvailable, selectedKeys: [...selectedKeys, key] };
+};
 
 export const mergeSkillPackageCatalog = (
   catalog: SkillPackage[],

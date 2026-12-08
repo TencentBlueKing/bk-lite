@@ -627,7 +627,7 @@ func intPtr(v int) *int {
 }
 
 func fatal(format string, args ...interface{}) {
-	emitBulkFailure("", 1)
+	emitBulkFailure("", 1, "")
 	message := fmt.Sprintf(format, args...)
 	if bulkStderrRedactor != nil {
 		message = bulkStderrRedactor(message)
@@ -643,7 +643,12 @@ func fatalStep(step, format string, err error) {
 func fatalStepWithOptions(step, format string, err error, options *EventOptions) {
 	msg := fmt.Sprintf(format, err)
 	emitEventWithOptions(step, "failed", msg, nil, 0, 0, msg, options)
-	emitBulkFailure(step, exitCodeOf(err))
+	errorType := ""
+	if options != nil {
+		errorType = options.ErrorType
+	}
+	writeBulkDiag(step, errorType)
+	emitBulkFailure(step, exitCodeOf(err), errorType)
 	fatal("%s", msg)
 }
 

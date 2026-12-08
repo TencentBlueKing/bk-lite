@@ -97,6 +97,43 @@ def test_cmdb_child_config_one_shot_returns_stargazer_acceptance(mocker):
     }
 
 
+def test_access_check_once_renders_a_temporary_probe_config_without_a_new_child(mocker):
+    from apps.node_mgmt.services.telegraf_oneshot import TelegrafOneShotService
+
+    node, child = create_cmdb_child_config()
+    original = child.content
+    executor = mocker.patch("apps.node_mgmt.services.telegraf_oneshot.Executor")
+    executor.return_value.execute_local.return_value = {
+        "success": True,
+        "exit_code": 0,
+        "stdout": (
+            "prometheus,oneshot_channel_id=cmdb_7_test,status=accepted,task_id=req-test,round_key=round-test "
+            "collection_request_accepted=1 1770000000000000000\n"
+        ),
+        "stderr": "",
+    }
+
+    result = TelegrafOneShotService.run_telegraf_child_configs_once(
+        request_id="access-check-15",
+        config_ids=["cmdb_7_test"],
+        expected_node_id=node.id,
+        organization_ids=[1],
+    )
+
+    child.refresh_from_db()
+    encoded = executor.return_value.execute_local.call_args.kwargs["env"]["BK_LITE_TELEGRAF_ONESHOT_CONFIG_B64"]
+    rendered = toml.loads(base64.b64decode(encoded).decode())
+    probe = rendered["inputs"]["http"][0]
+
+    assert result["channels"]["cmdb_7_test"]["status"] == "accepted"
+    assert result["channels"]["cmdb_7_test"]["round_key"] == "round-test"
+    assert child.content == original
+    assert ChildConfig.objects.filter(id="cmdb_7_test").count() == 0
+    assert probe["urls"] == ["${STARGAZER_URL}/api/collect/probe"]
+    assert probe["tags"]["oneshot_channel_id"] == "cmdb_7_test"
+    assert probe["headers"]["cmdbcheck_id"] == "15"
+
+
 def test_network_one_shot_reports_partial_channel_acceptance(mocker):
     from apps.node_mgmt.services.telegraf_oneshot import TelegrafOneShotService
 

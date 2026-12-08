@@ -449,9 +449,17 @@ class AlertSourceAdapter(ABC):
 
         event.source = self.alert_source
         event.push_source_id = alert.get("push_source_id") or getattr(event, "push_source_id", None) or alert.get("source_id") or "default"
-        event.raw_data = alert
+        event.raw_data = dict(alert)
+        event.raw_data.pop("_verified_source_close_pusher", None)
         event.event_id = f"EVENT-{uuid.uuid4().hex}"
         event.team = self._resolve_event_team(alert)
+        verified_pusher = getattr(self, "verified_source_close_pusher", None)
+        if verified_pusher == event.push_source_id and verified_pusher and event.external_id and alert.get("external_id"):
+            from django.core.signing import Signer
+
+            event.raw_data["_verified_source_close_pusher"] = Signer(salt="alerts.source-close").sign_object(
+                [event.event_id, verified_pusher, str(event.external_id), event.team]
+            )
 
         if not event.external_id or not str(event.external_id).strip():
             event.external_id = self.resolve_recovery_external_id(event) or self.generate_external_id(

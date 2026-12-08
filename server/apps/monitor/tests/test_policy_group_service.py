@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.utils import timezone
-from django_celery_beat.models import PeriodicTask
+from django_celery_beat.models import IntervalSchedule, PeriodicTask
 
 from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
 from apps.monitor.filters.monitor_policy import exclude_policy_group_rules
@@ -1836,6 +1836,139 @@ def test_group_schedule_rejects_illegal_values(schedule):
     policy = group.rules.get().policy
     policy.refresh_from_db()
     assert policy.schedule == {"type": "min", "value": 5}
+
+
+def test_group_schedule_saves_seconds_and_reads_existing_minutes_back():
+    monitor_object = _object()
+    wmi = _plugin(monitor_object, "WMI")
+    group = PolicyGroupService.create_from_templates(
+        organization=1,
+        monitor_object=monitor_object,
+        name="主机默认告警",
+        templates=[_template(monitor_object, wmi, "WMI CPU")],
+    )
+    policy = group.rules.get().policy
+    assert policy.schedule == {"type": "min", "value": 5}
+
+    PolicyGroupService.update_detection(group, schedule={"type": "sec", "value": 15})
+
+    policy.refresh_from_db()
+    task = PeriodicTask.objects.select_related("interval", "crontab").get(name=f"scan_policy_task_{policy.id}")
+    assert policy.schedule == {"type": "sec", "value": 15}
+    assert task.interval.every == 15
+    assert task.interval.period == IntervalSchedule.SECONDS
+    assert task.crontab_id is None
+    assert task.enabled is False
+
+    PolicyGroupService.update_detection(group, schedule={"type": "min", "value": 5})
+    policy.refresh_from_db()
+    task = PeriodicTask.objects.select_related("interval", "crontab").get(name=f"scan_policy_task_{policy.id}")
+    assert policy.schedule == {"type": "min", "value": 5}
+    assert task.interval_id is None
+    assert task.crontab.minute == "*/5"
+
+
+@pytest.mark.parametrize("schedule", [{"type": "sec", "value": 9}, {"type": "sec", "value": 1}, {"type": "sec", "value": 60}])
+def test_group_schedule_rejects_seconds_outside_10_59(schedule):
+    monitor_object = _object()
+    wmi = _plugin(monitor_object, "WMI")
+    group = PolicyGroupService.create_from_templates(
+        organization=1,
+        monitor_object=monitor_object,
+        name="主机默认告警",
+        templates=[_template(monitor_object, wmi, "WMI CPU")],
+    )
+    with pytest.raises(ValidationAppException):
+        PolicyGroupService.update_detection(group, schedule=schedule)
+    policy = group.rules.get().policy
+    policy.refresh_from_db()
+    assert policy.schedule == {"type": "min", "value": 5}
+
+
+def test_group_no_data_keeps_minutes_over_59_and_accepts_seconds():
+    monitor_object = _object()
+    wmi = _plugin(monitor_object, "WMI")
+    group = PolicyGroupService.create_from_templates(
+        organization=1,
+        monitor_object=monitor_object,
+        name="主机默认告警",
+        templates=[_template(monitor_object, wmi, "WMI CPU")],
+    )
+    with _existence_query("web-01"):
+        PolicyGroupService.update_detection(
+            group,
+            no_data=_no_data_payload(period={"type": "min", "value": 120}, recovery_period={"type": "min", "value": 5}),
+        )
+    policy = group.rules.get().policy
+    policy.refresh_from_db()
+    assert policy.no_data_period == {"type": "min", "value": 120}
+
+    with _existence_query("web-01"):
+        PolicyGroupService.update_detection(
+            group,
+            no_data=_no_data_payload(period={"type": "sec", "value": 30}, recovery_period={"type": "sec", "value": 10}),
+        )
+    policy.refresh_from_db()
+    assert policy.no_data_period == {"type": "sec", "value": 30}
+    assert policy.no_data_recovery_period == {"type": "sec", "value": 10}
+
+
+def test_group_no_data_rejects_seconds_outside_range_and_shorter_recovery():
+    monitor_object = _object()
+    wmi = _plugin(monitor_object, "WMI")
+    group = PolicyGroupService.create_from_templates(
+        organization=1,
+        monitor_object=monitor_object,
+        name="主机默认告警",
+        templates=[_template(monitor_object, wmi, "WMI CPU")],
+    )
+    with pytest.raises(ValidationAppException):
+        PolicyGroupService.update_detection(
+            group,
+            no_data=_no_data_payload(period={"type": "sec", "value": 9}, recovery_period={"type": "sec", "value": 10}),
+        )
+    with pytest.raises(ValidationAppException, match="不能小于"):
+        PolicyGroupService.update_detection(
+            group,
+            no_data=_no_data_payload(period={"type": "sec", "value": 20}, recovery_period={"type": "min", "value": 1}),
+        )
+    policy = group.rules.get().policy
+    policy.refresh_from_db()
+    assert "no_data" not in (policy.enable_alerts or [])
+
+
+def test_create_scan_tasks_uses_interval_only_for_seconds():
+    monitor_object = _object()
+    covered = MonitorPolicy.objects.create(
+        monitor_object=monitor_object,
+        name="有目标",
+        algorithm="max",
+        query_condition={},
+        source={"type": "instance", "values": ["h1"]},
+        group_by=[],
+        enable=True,
+        schedule={"type": "sec", "value": 12},
+    )
+    idle = MonitorPolicy.objects.create(
+        monitor_object=monitor_object,
+        name="停用",
+        algorithm="max",
+        query_condition={},
+        source={"type": "instance", "values": ["h1"]},
+        group_by=[],
+        enable=False,
+        schedule={"type": "sec", "value": 12},
+    )
+    PolicyGroupService._create_scan_tasks([covered, idle])
+    covered_task = PeriodicTask.objects.select_related("interval", "crontab").get(name=f"scan_policy_task_{covered.id}")
+    idle_task = PeriodicTask.objects.select_related("interval", "crontab").get(name=f"scan_policy_task_{idle.id}")
+    assert covered_task.interval.every == 12
+    assert covered_task.interval.period == IntervalSchedule.SECONDS
+    assert covered_task.crontab_id is None
+    assert covered_task.enabled is True
+    assert idle_task.interval_id == covered_task.interval_id
+    assert idle_task.crontab_id is None
+    assert idle_task.enabled is False
 
 
 def test_group_detection_requires_schedule_or_no_data():

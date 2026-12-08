@@ -145,19 +145,50 @@ class ApplicationResourceOverviewService:
         return str(inst_uuid)
 
     @staticmethod
+    def _model_record(model_id: str, cache: dict | None = None) -> dict:
+        key = str(model_id or "")
+        if not key:
+            return {}
+        if cache is not None and key in cache:
+            return cache[key]
+        model = ModelManage.search_model_info(key) or {}
+        if not isinstance(model, dict):
+            model = {}
+        if cache is not None:
+            cache[key] = model
+        return model
+
+    @staticmethod
     def _app_topo_layer_for_model(model_id: str, cache: dict | None = None) -> str:
         from apps.cmdb.services.app_topo_layer import resolve_app_topo_layer
 
-        if cache is not None and model_id in cache:
-            return cache[model_id]
-        model = ModelManage.search_model_info(model_id) or {}
-        layer = resolve_app_topo_layer(model_id, model.get("app_topo_layer"))
-        if cache is not None:
-            cache[model_id] = layer
-        return layer
+        model = ApplicationResourceOverviewService._model_record(model_id, cache)
+        return resolve_app_topo_layer(model_id, model.get("app_topo_layer"))
 
     @staticmethod
-    def _normalize_node(instance: dict, hop: int = 0, layer_cache: dict | None = None) -> dict | None:
+    def _display_name_for_model(model_id: str, cache: dict | None = None, language: str | None = None) -> str:
+        from apps.cmdb.language.service import catalog_display_name
+
+        key = str(model_id or "")
+        if not key:
+            return ""
+        model = ApplicationResourceOverviewService._model_record(key, cache)
+        display = catalog_display_name(
+            "MODEL",
+            key,
+            model.get("model_name"),
+            customized=model.get("model_name_customized"),
+            language=language,
+        )
+        return display or key
+
+    @staticmethod
+    def _normalize_node(
+        instance: dict,
+        hop: int = 0,
+        model_cache: dict | None = None,
+        language: str | None = None,
+    ) -> dict | None:
         external_id = ApplicationResourceOverviewService._external_id(instance)
         if not external_id:
             return None
@@ -166,9 +197,14 @@ class ApplicationResourceOverviewService:
             "id": external_id,
             "name": instance.get("inst_name") or external_id,
             "model_id": model_id,
+            "model_name": ApplicationResourceOverviewService._display_name_for_model(
+                model_id,
+                model_cache,
+                language,
+            ),
             "hop": hop,
             "category": ApplicationResourceOverviewService._category_for_model(model_id),
-            "app_topo_layer": ApplicationResourceOverviewService._app_topo_layer_for_model(model_id, layer_cache),
+            "app_topo_layer": ApplicationResourceOverviewService._app_topo_layer_for_model(model_id, model_cache),
         }
 
     @staticmethod
@@ -234,10 +270,16 @@ class ApplicationResourceOverviewService:
         depth: int = 1,
         permission_map: dict | None = None,
         user=None,
+        language: str | None = None,
     ) -> dict:
         center = InstanceManage.query_entity_by_id(int(inst_id)) or {}
-        layer_cache: dict[str, str] = {}
-        center_node = ApplicationResourceOverviewService._normalize_node(center, hop=0, layer_cache=layer_cache)
+        model_cache: dict[str, dict] = {}
+        center_node = ApplicationResourceOverviewService._normalize_node(
+            center,
+            hop=0,
+            model_cache=model_cache,
+            language=language,
+        )
         if not center_node:
             return {"center": {}, "nodes": [], "links": [], "truncated": False}
 
@@ -268,7 +310,12 @@ class ApplicationResourceOverviewService:
                         other_inst_id = int(instance.get("_id"))
                     except (TypeError, ValueError):
                         continue
-                    other_node = ApplicationResourceOverviewService._normalize_node(instance, hop=hop + 1, layer_cache=layer_cache)
+                    other_node = ApplicationResourceOverviewService._normalize_node(
+                        instance,
+                        hop=hop + 1,
+                        model_cache=model_cache,
+                        language=language,
+                    )
                     if not other_node:
                         continue
                     other_model_id = instance.get("model_id", "")
@@ -439,11 +486,8 @@ class ApplicationResourceOverviewService:
         return [str(item) for item in fields if item]
 
     @staticmethod
-    def _get_model_name(model_id: str) -> str:
-        info = ModelManage.search_model_info(model_id) or {}
-        if not isinstance(info, dict):
-            return model_id
-        return str(info.get("model_name") or model_id)
+    def _get_model_name(model_id: str, language: str | None = None) -> str:
+        return ApplicationResourceOverviewService._display_name_for_model(model_id, language=language)
 
     @staticmethod
     def _build_model_attr_map(model_id: str) -> dict[str, dict]:

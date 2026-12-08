@@ -54,6 +54,34 @@ export const useOpenInteractionLink = (config?: object | null) => {
   return { link, surface, open };
 };
 
+export const useOpenDataInteraction = () => {
+  const { t } = useTranslation();
+  const surface = useInteractionSurface();
+  const filters = useFilterTemplateSnapshot();
+  return useCallback((link: WidgetInteractionLink | undefined, point?: ChartLinkPoint) => {
+    if (!link || link.kind !== 'data' || !point || !shouldNavigateInteraction(surface)) return;
+    const resolved = resolveInteractionUrl(link.url, {
+      definitions: filters.definitions,
+      values: filters.values,
+      point,
+      now: new Date(),
+    });
+    const prepared = prepareInteractionNavigation(
+      resolved,
+      link.openMode,
+      typeof window === 'undefined' ? '' : window.location.search,
+    );
+    if (!prepared.ok) {
+      if (prepared.reason === 'blocked') {
+        message.warning(t('dashboard.interactionUrlBlocked', '链接协议不被允许'));
+      }
+      return;
+    }
+    if (typeof window === 'undefined') return;
+    openPreparedInteractionNavigation(prepared, window);
+  }, [filters.definitions, filters.values, surface, t]);
+};
+
 export const useWidgetDataLink = (config?: object | null) => {
   const { t } = useTranslation();
   const { link, surface, open } = useOpenInteractionLink(config);
