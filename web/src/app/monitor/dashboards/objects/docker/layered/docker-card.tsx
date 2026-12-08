@@ -28,6 +28,8 @@ export interface DockerSeriesItem {
   label: string;
   color: string;
   points: readonly NamedPoint[];
+  /** 高亮其它容器时，这条线降透明。 */
+  muted?: boolean;
 }
 
 export interface DockerLegendOptions {
@@ -35,17 +37,36 @@ export interface DockerLegendOptions {
   hideSingle?: boolean;
 }
 
-/** 单线不画图例。固定维度全部展开，不收成 +N。 */
+export interface DockerLegendLayout {
+  hidden: boolean;
+  showReadings: boolean;
+  visible: number;
+  /** 动态容器维不再使用。保留字段，固定为 0，避免再画出无名单的 +N。 */
+  more: number;
+  /** 已画容器放不进一行时，改可搜索名单，不收成 +N。 */
+  roster: boolean;
+}
+
+/** 单线不画图例。固定维度全部展开。动态容器维改为全具名或名单浮层。 */
 export const dockerLegendLayout = (
   count: number,
   options: DockerLegendOptions = {}
-) => {
+): DockerLegendLayout => {
   if (count <= 0 || (count === 1 && options.hideSingle !== false)) {
-    return { hidden: true, showReadings: false, visible: 0, more: 0 };
+    return { hidden: true, showReadings: false, visible: 0, more: 0, roster: false };
   }
   const showReadings = count <= 3;
-  const visible = options.unfold ? count : Math.min(count, 4);
-  return { hidden: false, showReadings, visible, more: Math.max(0, count - visible) };
+  if (options.unfold) {
+    return { hidden: false, showReadings, visible: count, more: 0, roster: false };
+  }
+  const roster = count > 3;
+  return {
+    hidden: false,
+    showReadings,
+    visible: roster ? 0 : count,
+    more: 0,
+    roster
+  };
 };
 
 export const dockerChartRows = (items: readonly DockerSeriesItem[]): ChartData[] => {
@@ -96,44 +117,97 @@ function CardStatus({
   );
 }
 
+function LegendName({
+  item,
+  reading
+}: {
+  item: DockerSeriesItem;
+  reading: string;
+}) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1 text-[var(--color-text-1)]">
+      <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: item.color }} />
+      <span className="max-w-[140px] truncate" title={item.label}>{item.label}</span>
+      {reading ? <span className="shrink-0 tabular-nums text-[var(--color-text-2)]" data-docker-legend-reading="">{reading}</span> : null}
+    </span>
+  );
+}
+
 function LegendRow({
   items,
   unfold,
-  formatReading
+  formatReading,
+  hiddenNames,
+  onToggleSeries
 }: {
   items: readonly DockerSeriesItem[];
   unfold: boolean;
   formatReading: (value: number) => string;
+  hiddenNames?: ReadonlySet<string>;
+  onToggleSeries?: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const signature = items.map((item) => item.id).join('\n');
+  const [tracked, setTracked] = useState(signature);
+  if (tracked !== signature) {
+    setTracked(signature);
+    setQuery('');
+  }
   const layout = dockerLegendLayout(items.length, { unfold, hideSingle: true });
   if (layout.hidden) return null;
   const visible = items.slice(0, layout.visible);
-  const rest = items.slice(layout.visible);
+  const needle = query.trim().toLowerCase();
+  const listed = items.filter((item) => item.label.toLowerCase().includes(needle));
   return (
-    <div className="flex items-center justify-end gap-2 text-[12px]" data-docker-legend="">
+    <div className="flex items-center justify-end gap-2 text-[12px]" data-docker-legend="" data-docker-legend-mode={layout.roster ? 'roster' : 'inline'}>
       {visible.map((item) => {
         const value = lastFinite(item.points);
         const reading = layout.showReadings && value != null ? formatReading(value) : '';
-        return (
-          <span key={item.id} className="inline-flex min-w-0 items-center gap-1 text-[var(--color-text-1)]">
-            <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: item.color }} />
-            <span className="max-w-[140px] truncate" title={item.label}>{item.label}</span>
-            {reading ? <span className="shrink-0 tabular-nums text-[var(--color-text-2)]" data-docker-legend-reading="">{reading}</span> : null}
-          </span>
-        );
+        return <LegendName key={item.id} item={item} reading={reading} />;
       })}
-      {rest.length ? (
+      {layout.roster ? (
         <span className="relative">
-          <button type="button" className="text-[var(--color-text-2)]" onClick={() => setOpen((value) => !value)}>+{rest.length}</button>
+          <button
+            type="button"
+            className="text-[var(--color-text-2)]"
+            data-docker-legend-roster=""
+            aria-expanded={open}
+            title={items.map((item) => item.label).join('、')}
+            onClick={() => setOpen((value) => !value)}
+          >
+            {items.length} 个容器
+          </button>
           {open ? (
-            <span className="absolute right-0 top-5 z-10 flex w-max max-w-[240px] flex-col gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-2 shadow-sm">
-              {rest.map((item) => (
-                <span key={item.id} className="inline-flex items-center gap-1">
-                  <span className="inline-block h-2 w-2 rounded-full" style={{ background: item.color }} />
-                  {item.label}
-                </span>
-              ))}
+            <span
+              className="absolute right-0 top-5 z-10 flex w-[240px] flex-col gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-2 shadow-sm"
+              data-docker-legend-panel=""
+            >
+              <input
+                className="h-7 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 text-[12px] text-[var(--color-text-1)]"
+                data-docker-legend-search=""
+                value={query}
+                placeholder="搜索容器"
+                aria-label="搜索容器"
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              <span className="flex max-h-[180px] flex-col gap-1 overflow-y-auto">
+                {listed.length ? listed.map((item) => {
+                  const shown = !hiddenNames?.has(item.id);
+                  return (
+                    <label key={item.id} className="inline-flex min-w-0 items-center gap-1 text-[var(--color-text-1)]" data-docker-legend-item={item.label}>
+                      <input
+                        type="checkbox"
+                        checked={shown}
+                        aria-label={item.label}
+                        onChange={() => onToggleSeries?.(item.id)}
+                      />
+                      <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: item.color }} />
+                      <span className="truncate" title={item.label}>{item.label}</span>
+                    </label>
+                  );
+                }) : <span className="text-[var(--color-text-3)]">没有匹配的容器</span>}
+              </span>
             </span>
           ) : null}
         </span>
@@ -257,7 +331,10 @@ export function DockerChartCard({
   countAxis = false,
   baselineEvenAxis = false,
   unfoldLegend = false,
-  percent = false
+  percent = false,
+  hiddenNames,
+  onToggleSeries,
+  onRestoreDefault
 }: {
   title: string;
   hint?: readonly ScopeHintLine[];
@@ -272,9 +349,13 @@ export function DockerChartCard({
   baselineEvenAxis?: boolean;
   unfoldLegend?: boolean;
   percent?: boolean;
+  hiddenNames?: ReadonlySet<string>;
+  onToggleSeries?: (id: string) => void;
+  onRestoreDefault?: () => void;
 }) {
   const finite = items.some((item) => item.points.some((point) => typeof point.value === 'number'));
   const chartPhase: CardPhase | 'loading' = phase === 'ready' && !finite ? 'empty' : phase;
+  const drawn = items.filter((item) => !hiddenNames?.has(item.id));
   const unit: MetricUnit = countAxis ? 'counts' : percent ? 'percent' : 'none';
   return (
     <section
@@ -283,29 +364,52 @@ export function DockerChartCard({
       data-docker-chart={title}
       data-docker-baseline={baselineEvenAxis ? '' : undefined}
       data-docker-kind={kind}
+      data-docker-plotted={items.map((item) => item.label).join(',')}
     >
-      <div className="flex items-center gap-1 text-[14px] font-semibold text-[var(--color-text-1)]" data-docker-title="">
-        {title}
-        <Hint kind={title} lines={hint} />
+      <div className="flex items-center gap-1">
+        <div className="flex min-w-0 items-center gap-1 text-[14px] font-semibold text-[var(--color-text-1)]" data-docker-title="">
+          {title}
+          <Hint kind={title} lines={hint} />
+        </div>
+        {onRestoreDefault ? (
+          <button
+            type="button"
+            className="ml-auto shrink-0 text-[12px] font-normal text-[var(--color-primary)]"
+            data-docker-restore=""
+            onClick={onRestoreDefault}
+          >
+            恢复默认 Top5
+          </button>
+        ) : null}
       </div>
-      <LegendRow items={chartPhase === 'ready' ? items : []} unfold={unfoldLegend} formatReading={formatReading} />
+      <LegendRow
+        items={chartPhase === 'ready' ? items : []}
+        unfold={unfoldLegend}
+        formatReading={formatReading}
+        hiddenNames={hiddenNames}
+        onToggleSeries={onToggleSeries}
+      />
       <div className="min-h-0 flex-1">
         {chartPhase === 'ready' && kind === 'line' ? (
-          <ThinTimeSeries
-            bare
-            hideLegend
-            axisNumbersOnly={countAxis || percent}
-            pinAxisZero
-            baselineEvenAxis={baselineEvenAxis}
-            areaOpacity={LINE_AREA}
-            unit={unit}
-            title=""
-            data={dockerChartRows(items)}
-            legends={items.map((item) => ({ label: item.label, color: item.color }))}
-            formatReading={formatReading}
-            plotHeight={Math.max(120, height - 72)}
-            className="flex h-full min-h-0 w-full flex-col"
-          />
+          drawn.length ? (
+            <ThinTimeSeries
+              bare
+              hideLegend
+              axisNumbersOnly={countAxis || percent}
+              pinAxisZero
+              baselineEvenAxis={baselineEvenAxis}
+              areaOpacity={LINE_AREA}
+              unit={unit}
+              title=""
+              data={dockerChartRows(drawn)}
+              legends={drawn.map((item) => ({ label: item.label, color: item.color, muted: item.muted }))}
+              formatReading={formatReading}
+              plotHeight={Math.max(120, height - 72)}
+              className="flex h-full min-h-0 w-full flex-col"
+            />
+          ) : (
+            <div className="flex h-full items-center justify-center text-[14px] text-[var(--color-text-3)]">系列已全部隐藏</div>
+          )
         ) : chartPhase === 'ready' ? (
           <StepLines items={items} baselineEvenAxis={baselineEvenAxis} formatReading={formatReading} />
         ) : (
@@ -510,7 +614,9 @@ export function DockerRankCard({
   emptyText = '暂无数据',
   scale,
   onRetry,
-  dual = false
+  dual = false,
+  onPick,
+  rowState
 }: {
   title: string;
   hint?: readonly ScopeHintLine[];
@@ -520,6 +626,8 @@ export function DockerRankCard({
   scale: number;
   onRetry?: () => void;
   dual?: boolean;
+  onPick?: (name: string) => void;
+  rowState?: (name: string) => 'pinned' | 'highlight' | undefined;
 }) {
   const live = rows.filter((row) => !row.stale);
   const allZero = live.length > 0 && live.every((row) => (row.primary ?? 0) === 0 && (row.secondary ?? 0) === 0);
@@ -541,8 +649,24 @@ export function DockerRankCard({
               const width = barWidth(amount, scale, rows.length === 1);
               const leftShare = amount > 0 ? (primary / amount) * 100 : 0;
               const rightShare = amount > 0 ? (secondary / amount) * 100 : 0;
+              const state = rowState?.(row.name);
               return (
-                <li key={row.name} className="flex h-7 items-center gap-2 text-[13px]" title={row.name}>
+                <li
+                  key={row.name}
+                  className={`flex h-7 items-center gap-2 text-[13px] ${onPick ? 'cursor-pointer' : ''} ${state ? 'rounded bg-[var(--color-fill-2)]' : ''}`}
+                  title={row.name}
+                  data-docker-rank-row={row.name}
+                  data-docker-rank-selected={state}
+                  role={onPick ? 'button' : undefined}
+                  tabIndex={onPick ? 0 : undefined}
+                  onClick={() => onPick?.(row.name)}
+                  onKeyDown={(event) => {
+                    if (!onPick) return;
+                    if (event.key !== 'Enter' && event.key !== ' ') return;
+                    event.preventDefault();
+                    onPick(row.name);
+                  }}
+                >
                   <span className="min-w-[200px] max-w-[40%] truncate text-[var(--color-text-1)]">{row.name}</span>
                   <span className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--color-fill-2)]">
                     {dual ? (

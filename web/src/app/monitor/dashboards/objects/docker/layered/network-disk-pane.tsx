@@ -1,13 +1,12 @@
 'use client';
 
-import type { ReactNode } from 'react';
 import { ProSection } from '../../host/layered/section-title';
 import { DOCKER_HINTS } from './copy';
-import { DockerChartCard, DockerRankCard, dockerSeriesColor } from './docker-card';
-import type { DockerSeriesItem } from './docker-card';
+import DockerResourcePair from './resource-pair';
 import type { NamedSeries } from './samples';
 import {
   rankTrendNames,
+  rankedRateNames,
   rateText,
   type CardPhase,
   type DockerProView,
@@ -16,15 +15,6 @@ import {
 
 const rankScale = (rows: readonly RankRow[]) => (
   rows.reduce((max, row) => Math.max(max, (row.primary ?? 0) + (row.secondary ?? 0)), 0)
-);
-
-const linesOf = (series: readonly NamedSeries[], names: readonly string[]): DockerSeriesItem[] => (
-  names.map((name, index) => ({
-    id: name,
-    label: name,
-    color: dockerSeriesColor(index),
-    points: series.find((item) => item.name === name)?.points ?? []
-  }))
 );
 
 const rankPhaseOf = (
@@ -37,10 +27,6 @@ const rankPhaseOf = (
   return chart === 'error' ? 'error' : 'empty';
 };
 
-const Half = ({ children }: { children: ReactNode }) => (
-  <div className="min-w-0" data-docker-width="1/2">{children}</div>
-);
-
 export default function DockerNetworkDiskPane({
   phase,
   view,
@@ -51,64 +37,48 @@ export default function DockerNetworkDiskPane({
   onRetry: () => void;
 }) {
   const loading = phase !== 'ready' || !view;
-  const netLines = loading ? [] : linesOf(view.netTotalSeries, rankTrendNames(view.netRank, view.netTotalSeries));
-  const diskLines = loading ? [] : linesOf(view.diskTotalSeries, rankTrendNames(view.diskRank, view.diskTotalSeries));
+  const netSeries: readonly NamedSeries[] = loading ? [] : view.netTotalSeries;
+  const diskSeries: readonly NamedSeries[] = loading ? [] : view.diskTotalSeries;
   const netRank = loading ? [] : view.netRank;
   const diskRank = loading ? [] : view.diskRank;
   return (
     <div className="flex flex-col gap-4" data-docker-network-disk="">
       <ProSection title="网络">
         <div className="grid grid-cols-1 items-stretch gap-3 min-[1280px]:grid-cols-2">
-          <Half>
-            <DockerChartCard
-              title="容器网络收发趋势"
-              hint={DOCKER_HINTS.netRank}
-              items={netLines}
-              formatReading={rateText}
-              phase={loading ? 'loading' : view.netTotalPhase}
-              emptyText="暂无数据"
-              onRetry={onRetry}
-              baselineEvenAxis
-            />
-          </Half>
-          <Half>
-            <DockerRankCard
-              title="网络收发排行"
-              hint={DOCKER_HINTS.netRank}
-              rows={netRank}
-              phase={rankPhaseOf(loading, view?.netTotalPhase ?? 'empty', netRank)}
-              scale={rankScale(netRank)}
-              dual
-              onRetry={onRetry}
-            />
-          </Half>
+          <DockerResourcePair
+            chartTitle="容器网络收发趋势"
+            rankTitle="网络收发排行"
+            hint={DOCKER_HINTS.netRank}
+            series={netSeries}
+            rows={netRank}
+            selectNames={(pinned) => rankTrendNames(netRank, netSeries, pinned)}
+            rankNames={() => rankedRateNames(netRank, netSeries)}
+            formatReading={rateText}
+            chartPhase={loading ? 'loading' : view.netTotalPhase}
+            rankPhase={rankPhaseOf(loading, view?.netTotalPhase ?? 'empty', netRank)}
+            scale={rankScale(netRank)}
+            onRetry={onRetry}
+            dual
+          />
         </div>
       </ProSection>
       <ProSection title="磁盘">
         <div className="grid grid-cols-1 items-stretch gap-3 min-[1280px]:grid-cols-2">
-          <Half>
-            <DockerChartCard
-              title="容器磁盘读写趋势"
-              hint={DOCKER_HINTS.diskRank}
-              items={diskLines}
-              formatReading={rateText}
-              phase={loading ? 'loading' : view.diskTotalPhase}
-              emptyText="暂无数据"
-              onRetry={onRetry}
-              baselineEvenAxis
-            />
-          </Half>
-          <Half>
-            <DockerRankCard
-              title="磁盘读写排行"
-              hint={DOCKER_HINTS.diskRank}
-              rows={diskRank}
-              phase={rankPhaseOf(loading, view?.diskTotalPhase ?? 'empty', diskRank)}
-              scale={rankScale(diskRank)}
-              dual
-              onRetry={onRetry}
-            />
-          </Half>
+          <DockerResourcePair
+            chartTitle="容器磁盘读写趋势"
+            rankTitle="磁盘读写排行"
+            hint={DOCKER_HINTS.diskRank}
+            series={diskSeries}
+            rows={diskRank}
+            selectNames={(pinned) => rankTrendNames(diskRank, diskSeries, pinned)}
+            rankNames={() => rankedRateNames(diskRank, diskSeries)}
+            formatReading={rateText}
+            chartPhase={loading ? 'loading' : view.diskTotalPhase}
+            rankPhase={rankPhaseOf(loading, view?.diskTotalPhase ?? 'empty', diskRank)}
+            scale={rankScale(diskRank)}
+            onRetry={onRetry}
+            dual
+          />
         </div>
       </ProSection>
     </div>

@@ -1,15 +1,14 @@
 'use client';
 
-import type { ReactNode } from 'react';
 import { ProSection } from '../../host/layered/section-title';
 import { DOCKER_HINTS } from './copy';
-import { DockerChartCard, DockerRankCard, dockerSeriesColor } from './docker-card';
-import type { DockerSeriesItem } from './docker-card';
+import DockerResourcePair from './resource-pair';
 import type { NamedSeries } from './samples';
 import {
   bytesText,
   percentText,
   plottedCpuNames,
+  rankedCpuNames,
   type CardPhase,
   type DockerProView,
   type RankRow
@@ -19,15 +18,6 @@ const rankScale = (rows: readonly RankRow[], percent: boolean) => {
   const peak = rows.reduce((max, row) => Math.max(max, row.primary ?? 0, row.secondary ?? 0), 0);
   return percent ? Math.max(100, peak) : peak;
 };
-
-const linesOf = (series: readonly NamedSeries[], names: readonly string[]): DockerSeriesItem[] => (
-  names.map((name, index) => ({
-    id: name,
-    label: name,
-    color: dockerSeriesColor(index),
-    points: series.find((item) => item.name === name)?.points ?? []
-  }))
-);
 
 const rankPhaseOf = (
   loading: boolean,
@@ -39,10 +29,6 @@ const rankPhaseOf = (
   return chart === 'error' ? 'error' : 'empty';
 };
 
-const Half = ({ children }: { children: ReactNode }) => (
-  <div className="min-w-0" data-docker-width="1/2">{children}</div>
-);
-
 export default function DockerCpuMemoryPane({
   phase,
   view,
@@ -53,9 +39,9 @@ export default function DockerCpuMemoryPane({
   onRetry: () => void;
 }) {
   const loading = phase !== 'ready' || !view;
-  const cpuLines = loading ? [] : linesOf(view.cpuSeries, plottedCpuNames(view.cpuSeries, new Set()));
-  const memLines = loading ? [] : linesOf(view.memPercentSeries, plottedCpuNames(view.memPercentSeries, new Set()));
-  const byteLines = loading ? [] : linesOf(view.memBytesSeries, plottedCpuNames(view.memBytesSeries, new Set()));
+  const cpuSeries: readonly NamedSeries[] = loading ? [] : view.cpuSeries;
+  const memSeries: readonly NamedSeries[] = loading ? [] : view.memPercentSeries;
+  const byteSeries: readonly NamedSeries[] = loading ? [] : view.memBytesSeries;
   const cpuRank = loading ? [] : view.cpuCandidates;
   const memRank = loading ? [] : view.memPercentRank;
   const byteRank = loading ? [] : view.memBytesRank;
@@ -63,81 +49,57 @@ export default function DockerCpuMemoryPane({
     <div className="flex flex-col gap-4" data-docker-cpu-memory="">
       <ProSection title="CPU">
         <div className="grid grid-cols-1 items-stretch gap-3 min-[1280px]:grid-cols-2">
-          <Half>
-            <DockerChartCard
-              title="容器 CPU 占用率趋势"
-              hint={DOCKER_HINTS.cpu}
-              items={cpuLines}
-              formatReading={percentText}
-              phase={loading ? 'loading' : view.cpuPhase}
-              emptyText="暂无数据"
-              onRetry={onRetry}
-              percent
-              baselineEvenAxis
-            />
-          </Half>
-          <Half>
-            <DockerRankCard
-              title="CPU 占用率排行"
-              hint={DOCKER_HINTS.cpu}
-              rows={cpuRank}
-              phase={rankPhaseOf(loading, view?.cpuPhase ?? 'empty', cpuRank)}
-              scale={rankScale(cpuRank, true)}
-              onRetry={onRetry}
-            />
-          </Half>
+          <DockerResourcePair
+            chartTitle="容器 CPU 占用率趋势"
+            rankTitle="CPU 占用率排行"
+            hint={DOCKER_HINTS.cpu}
+            series={cpuSeries}
+            rows={cpuRank}
+            selectNames={(pinned) => plottedCpuNames(cpuSeries, pinned)}
+            rankNames={() => rankedCpuNames(cpuSeries)}
+            formatReading={percentText}
+            chartPhase={loading ? 'loading' : view.cpuPhase}
+            rankPhase={rankPhaseOf(loading, view?.cpuPhase ?? 'empty', cpuRank)}
+            scale={rankScale(cpuRank, true)}
+            onRetry={onRetry}
+            percent
+          />
         </div>
       </ProSection>
       <ProSection title="内存">
         <div className="flex flex-col gap-3">
           <div className="grid grid-cols-1 items-stretch gap-3 min-[1280px]:grid-cols-2">
-            <Half>
-              <DockerChartCard
-                title="容器内存使用率趋势"
-                hint={DOCKER_HINTS.memPercent}
-                items={memLines}
-                formatReading={percentText}
-                phase={loading ? 'loading' : view.memPercentPhase}
-                emptyText="暂无数据"
-                onRetry={onRetry}
-                percent
-                baselineEvenAxis
-              />
-            </Half>
-            <Half>
-              <DockerRankCard
-                title="内存使用率排行"
-                hint={DOCKER_HINTS.memPercent}
-                rows={memRank}
-                phase={rankPhaseOf(loading, view?.memPercentPhase ?? 'empty', memRank)}
-                scale={rankScale(memRank, true)}
-                onRetry={onRetry}
-              />
-            </Half>
+            <DockerResourcePair
+              chartTitle="容器内存使用率趋势"
+              rankTitle="内存使用率排行"
+              hint={DOCKER_HINTS.memPercent}
+              series={memSeries}
+              rows={memRank}
+              selectNames={(pinned) => plottedCpuNames(memSeries, pinned)}
+              rankNames={() => rankedCpuNames(memSeries)}
+              formatReading={percentText}
+              chartPhase={loading ? 'loading' : view.memPercentPhase}
+              rankPhase={rankPhaseOf(loading, view?.memPercentPhase ?? 'empty', memRank)}
+              scale={rankScale(memRank, true)}
+              onRetry={onRetry}
+              percent
+            />
           </div>
           <div className="grid grid-cols-1 items-stretch gap-3 min-[1280px]:grid-cols-2">
-            <Half>
-              <DockerChartCard
-                title="容器内存使用量趋势"
-                hint={DOCKER_HINTS.memBytes}
-                items={byteLines}
-                formatReading={bytesText}
-                phase={loading ? 'loading' : view.memBytesPhase}
-                emptyText="暂无数据"
-                onRetry={onRetry}
-                baselineEvenAxis
-              />
-            </Half>
-            <Half>
-              <DockerRankCard
-                title="内存使用量排行"
-                hint={DOCKER_HINTS.memBytes}
-                rows={byteRank}
-                phase={rankPhaseOf(loading, view?.memBytesPhase ?? 'empty', byteRank)}
-                scale={rankScale(byteRank, false)}
-                onRetry={onRetry}
-              />
-            </Half>
+            <DockerResourcePair
+              chartTitle="容器内存使用量趋势"
+              rankTitle="内存使用量排行"
+              hint={DOCKER_HINTS.memBytes}
+              series={byteSeries}
+              rows={byteRank}
+              selectNames={(pinned) => plottedCpuNames(byteSeries, pinned)}
+              rankNames={() => rankedCpuNames(byteSeries)}
+              formatReading={bytesText}
+              chartPhase={loading ? 'loading' : view.memBytesPhase}
+              rankPhase={rankPhaseOf(loading, view?.memBytesPhase ?? 'empty', byteRank)}
+              scale={rankScale(byteRank, false)}
+              onRetry={onRetry}
+            />
           </div>
         </div>
       </ProSection>

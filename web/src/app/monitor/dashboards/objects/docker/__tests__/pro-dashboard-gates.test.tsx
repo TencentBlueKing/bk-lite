@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { message } from 'antd';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -27,6 +28,12 @@ import {
   dockerOverviewAlertParams
 } from '../layered/docker-alert';
 import { DOCKER_PRO_QUERY } from '../layered/queries';
+import {
+  DOCKER_TREND_CAP_TOAST,
+  applyContainerTrendClick,
+  emptyContainerTrendSession,
+  plottedWithPins
+} from '../layered/trend-session';
 import { buildSearchParams } from '../../../shared/utils';
 import { connectWithinQueryStep, readInstantSamples, readNamedSeries, readPoints, readStatusSeries, statusSeriesFromInstant } from '../layered/samples';
 import {
@@ -42,6 +49,8 @@ import {
   emptyStatus,
   lastFinite,
   plottedCpuNames,
+  rankedCpuNames,
+  rankedRateNames,
   readingClock,
   showDockerContainersTab,
   type DockerProInput,
@@ -1555,13 +1564,13 @@ describe('docker pro dashboard gates', () => {
     expect(diskBars[0]).toBe(100);
     expect(diskBars[1]).toBeLessThan(100);
     expect(diskBars[2]).toBeLessThan(diskBars[1]);
-    expect(netPane.container.querySelector('[data-docker-chart="容器网络收发趋势"] [data-docker-legend] button')?.textContent).toBe('+1');
+    expect(netPane.container.querySelector('[data-docker-chart="容器网络收发趋势"] [data-docker-legend-roster]')?.textContent).toBe('5 个容器');
     expect(netPane.container.querySelector('[data-docker-chart="容器磁盘读写趋势"] [data-docker-legend] button')).toBeNull();
     netPane.unmount();
     seen.options.length = 0;
 
     const cpuPane = render(<DockerCpuMemoryPane phase="ready" view={ranked} onRetry={() => undefined} />);
-    expect(cpuPane.container.querySelector('[data-docker-chart="容器 CPU 占用率趋势"] [data-docker-legend] button')?.textContent).toBe('+1');
+    expect(cpuPane.container.querySelector('[data-docker-chart="容器 CPU 占用率趋势"] [data-docker-legend-roster]')?.textContent).toBe('5 个容器');
     expect(cpuPane.container.querySelector('[data-docker-chart="容器内存使用率趋势"] [data-docker-legend]')).toBeNull();
     cpuPane.unmount();
 
@@ -1957,6 +1966,200 @@ describe('docker pro dashboard gates', () => {
     expect(stoppedRow?.textContent).toContain('—');
     expect(stoppedRow?.textContent).not.toContain('0.0');
     inventory.unmount();
+  });
+
+  it('keeps fixed legends unfolded and pins dynamic container series inside one tab', () => {
+    const ranked = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10'];
+    expect(plottedWithPins(ranked, new Set())).toEqual(['c01', 'c02', 'c03', 'c04', 'c05']);
+    expect(plottedWithPins(ranked, new Set(['c06']))).toEqual(['c01', 'c02', 'c03', 'c04', 'c05', 'c06']);
+    expect(plottedWithPins(ranked, new Set(['c06', 'c07', 'c08', 'c09']))).toEqual([
+      'c01', 'c02', 'c03', 'c04', 'c06', 'c07', 'c08', 'c09'
+    ]);
+    expect(plottedWithPins(ranked, new Set(['c03', 'c06', 'c07', 'c08', 'c09', 'c10']))).toEqual([
+      'c01', 'c02', 'c03', 'c06', 'c07', 'c08', 'c09', 'c10'
+    ]);
+    const session = emptyContainerTrendSession();
+    const highlighted = applyContainerTrendClick(session, 'c01', ranked);
+    expect(highlighted.toast).toBeNull();
+    expect(highlighted.session.highlight).toBe('c01');
+    expect(highlighted.session.pinned.size).toBe(0);
+    const cleared = applyContainerTrendClick(highlighted.session, 'c01', ranked);
+    expect(cleared.session.highlight).toBeNull();
+    const pinned = applyContainerTrendClick(session, 'c06', ranked);
+    expect(pinned.session.pinned.has('c06')).toBe(true);
+    const unpinned = applyContainerTrendClick(pinned.session, 'c06', ranked);
+    expect(unpinned.session.pinned.has('c06')).toBe(false);
+    let full = emptyContainerTrendSession();
+    ['c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13'].forEach((name) => {
+      const next = applyContainerTrendClick(full, name, [...ranked, 'c11', 'c12', 'c13']);
+      expect(next.toast).toBeNull();
+      full = next.session;
+    });
+    const blocked = applyContainerTrendClick(full, 'c05', [...ranked, 'c11', 'c12', 'c13']);
+    expect(blocked.toast).toBe(DOCKER_TREND_CAP_TOAST);
+    expect(blocked.session).toBe(full);
+    expect(DOCKER_TREND_CAP_TOAST).toBe('最多同时对比 8 个容器');
+
+    expect(dockerLegendLayout(5, { unfold: true, hideSingle: true })).toMatchObject({
+      hidden: false,
+      visible: 5,
+      more: 0,
+      roster: false
+    });
+    expect(dockerLegendLayout(6, { hideSingle: true })).toMatchObject({ more: 0, roster: true, visible: 0 });
+    expect(dockerLegendLayout(1, { hideSingle: true }).hidden).toBe(true);
+    const fixed = render(
+      <DockerChartCard
+        title="状态码分布"
+        unfoldLegend
+        items={['1xx', '2xx', '3xx', '4xx', '5xx'].map((label) => line(label, label, 1))}
+        formatReading={(value) => String(value)}
+      />
+    );
+    expect([...fixed.container.querySelectorAll('[data-docker-legend] [title]')].map((node) => node.getAttribute('title')))
+      .toEqual(['1xx', '2xx', '3xx', '4xx', '5xx']);
+    expect(fixed.container.querySelector('[data-docker-legend] button')).toBeNull();
+    expect(fixed.container.querySelector('[data-docker-legend-roster]')).toBeNull();
+    expect(fixed.container.textContent).not.toMatch(/\+\d/);
+    fixed.unmount();
+
+    const crowd = Array.from({ length: 13 }, (_, index) => ({
+      name: `c${String(index + 1).padStart(2, '0')}`,
+      points: [{ time: now, value: (13 - index) * 10 }]
+    }));
+    const view = viewOf({
+      cpuValue: emptyProbe(),
+      cpuTime: emptyProbe(),
+      cpuChart: { kind: 'ok', series: crowd },
+      memPercentValue: emptyProbe(),
+      memPercentTime: emptyProbe(),
+      memPercentChart: { kind: 'ok', series: [{ name: 'minio', points: [{ time: now, value: 40 }] }] }
+    });
+    expect(rankedCpuNames(view.cpuSeries).slice(0, 5)).toEqual(['c01', 'c02', 'c03', 'c04', 'c05']);
+    expect(plottedCpuNames(view.cpuSeries, new Set(['c06']))).toEqual(['c01', 'c02', 'c03', 'c04', 'c05', 'c06']);
+    const pane = render(<DockerCpuMemoryPane phase="ready" view={view} onRetry={() => undefined} />);
+    const cpuChart = () => pane.container.querySelector('[data-docker-chart="容器 CPU 占用率趋势"]') as HTMLElement;
+    const cpuRow = (name: string) => pane.container.querySelector(`[data-docker-rank="CPU 占用率排行"] [data-docker-rank-row="${name}"]`) as HTMLElement;
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
+    expect(cpuChart().querySelector('[data-docker-legend-roster]')?.textContent).toBe('5 个容器');
+    expect(cpuChart().querySelector('[data-docker-restore]')?.textContent).toBe('恢复默认 Top5');
+    expect(pane.container.querySelector('[data-docker-chart="容器内存使用率趋势"] [data-docker-legend]')).toBeNull();
+
+    fireEvent.click(cpuRow('c01'));
+    expect(cpuRow('c01').getAttribute('data-docker-rank-selected')).toBe('highlight');
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
+    const highlightedOption = [...seen.options].reverse().find((option) => (
+      (option.series ?? []).some((series: { name?: string }) => series.name === 'c01')
+        && (option.series ?? []).length === 5
+    ));
+    const highlightedSeries = highlightedOption?.series as Array<{ name?: string; lineStyle?: { opacity?: number }; showSymbol?: boolean }>;
+    expect(highlightedSeries.find((series) => series.name === 'c01')?.lineStyle?.opacity ?? 1).toBe(1);
+    expect(highlightedSeries.filter((series) => series.name !== 'c01').every((series) => series.lineStyle?.opacity === 0.22)).toBe(true);
+    expect(highlightedSeries.every((series) => series.showSymbol === false)).toBe(true);
+    fireEvent.click(cpuRow('c01'));
+    expect(cpuRow('c01').getAttribute('data-docker-rank-selected')).toBeNull();
+
+    fireEvent.click(cpuRow('c06'));
+    expect(cpuRow('c06').getAttribute('data-docker-rank-selected')).toBe('pinned');
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05,c06');
+    expect(pane.container.querySelector('[data-docker-rank="内存使用率排行"] [data-docker-rank-row="c06"]')?.getAttribute('data-docker-rank-selected')).toBeNull();
+    fireEvent.click(cpuRow('c06'));
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
+
+    fireEvent.click(cpuChart().querySelector('[data-docker-legend-roster]') as Element);
+    const panel = cpuChart().querySelector('[data-docker-legend-panel]') as HTMLElement;
+    expect([...panel.querySelectorAll('[data-docker-legend-item]')].map((node) => node.getAttribute('data-docker-legend-item')))
+      .toEqual(['c01', 'c02', 'c03', 'c04', 'c05']);
+    fireEvent.change(panel.querySelector('[data-docker-legend-search]') as HTMLInputElement, { target: { value: 'c03' } });
+    expect([...panel.querySelectorAll('[data-docker-legend-item]')].map((node) => node.getAttribute('data-docker-legend-item')))
+      .toEqual(['c03']);
+    fireEvent.click(panel.querySelector('[data-docker-legend-item="c03"] input') as Element);
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
+    const hiddenOption = [...seen.options].reverse().find((option) => (
+      (option.series ?? []).some((series: { name?: string }) => series.name === 'c01')
+    ));
+    expect((hiddenOption?.series ?? []).map((series: { name?: string }) => series.name)).toEqual(['c01', 'c02', 'c04', 'c05']);
+    fireEvent.click(cpuChart().querySelector('[data-docker-restore]') as Element);
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
+
+    ['c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13'].forEach((name) => {
+      fireEvent.click(cpuRow(name));
+    });
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c06,c07,c08,c09,c10,c11,c12,c13');
+    const warn = vi.spyOn(message, 'warning').mockImplementation(() => ({}) as ReturnType<typeof message.warning>);
+    fireEvent.click(cpuRow('c05'));
+    expect(warn).toHaveBeenCalledWith(DOCKER_TREND_CAP_TOAST);
+    warn.mockRestore();
+    expect(cpuRow('c05').getAttribute('data-docker-rank-selected')).toBeNull();
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c06,c07,c08,c09,c10,c11,c12,c13');
+    fireEvent.click(cpuChart().querySelector('[data-docker-restore]') as Element);
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
+    expect(pane.container.querySelector('[data-docker-rank-selected]')).toBeNull();
+    pane.unmount();
+    message.destroy();
+
+    const netSeries = crowd.slice(0, 6).map((item) => ({
+      name: item.name,
+      points: [{ time: now, value: item.points[0]?.value ?? 0 }]
+    }));
+    const netView = viewOf({
+      cpuValue: emptyProbe(),
+      cpuTime: emptyProbe(),
+      memPercentValue: emptyProbe(),
+      memPercentTime: emptyProbe(),
+      memBytesValue: emptyProbe(),
+      memBytesTime: emptyProbe(),
+      netRxValue: emptyProbe(),
+      netTxValue: emptyProbe(),
+      diskReadValue: emptyProbe(),
+      diskWriteValue: emptyProbe(),
+      netRxSeries: { kind: 'ok', series: netSeries },
+      netTxSeries: {
+        kind: 'ok',
+        series: netSeries.map((item) => ({ name: item.name, points: [{ time: now, value: 0 }] }))
+      }
+    });
+    expect(rankedRateNames(netView.netRank, netView.netTotalSeries).slice(0, 5)).toEqual(['c01', 'c02', 'c03', 'c04', 'c05']);
+    expect(rankTrendNames(netView.netRank, netView.netTotalSeries, new Set(['c06']))).toEqual([
+      'c01', 'c02', 'c03', 'c04', 'c05', 'c06'
+    ]);
+    const netPane = render(<DockerNetworkDiskPane phase="ready" view={netView} onRetry={() => undefined} />);
+    const netChart = netPane.container.querySelector('[data-docker-chart="容器网络收发趋势"]') as HTMLElement;
+    expect(netChart.getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
+    fireEvent.click(netPane.container.querySelector('[data-docker-rank="网络收发排行"] [data-docker-rank-row="c06"]') as Element);
+    expect(netChart.getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05,c06');
+    expect(netPane.container.querySelector('[data-docker-rank="磁盘读写排行"] [data-docker-rank-selected]')).toBeNull();
+    fireEvent.click(netChart.querySelector('[data-docker-restore]') as Element);
+    expect(netChart.getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
+    netPane.unmount();
+
+    dockerHarness.phase = 'ready';
+    dockerHarness.view = view;
+    const layoutProps = {
+      instanceId: 'docker-a',
+      monitorObjectId: 'obj',
+      idValues: ["('NzhiNmUzZmJlYTY2',)"],
+      instanceIdKeys: ['instance_id'],
+      timeValues: { timeRange: [0, 0], originValue: 0 } as TimeValuesProps,
+      queryTimeRange: null,
+      reloadKey: 0
+    };
+    const layout = render(<DockerCategoryLayout {...layoutProps} />);
+    fireEvent.click(layout.container.querySelector('[data-docker-tab="cpu-memory"]') as Element);
+    const laidChart = () => layout.container.querySelector('[data-docker-chart="容器 CPU 占用率趋势"]') as HTMLElement;
+    fireEvent.click(layout.container.querySelector('[data-docker-rank="CPU 占用率排行"] [data-docker-rank-row="c06"]') as Element);
+    expect(laidChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05,c06');
+    fireEvent.click(layout.container.querySelector('[data-docker-tab="network-disk"]') as Element);
+    expect(layout.container.querySelector('[data-docker-cpu-memory]')).toBeNull();
+    fireEvent.click(layout.container.querySelector('[data-docker-tab="cpu-memory"]') as Element);
+    expect(laidChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
+    expect(layout.container.querySelector('[data-docker-rank-selected]')).toBeNull();
+    fireEvent.click(layout.container.querySelector('[data-docker-tab="overview"]') as Element);
+    expect(layout.container.querySelector('[data-docker-chart="运行与停止容器数"] [data-docker-legend] button')).toBeNull();
+    expect(layout.container.querySelector('[data-docker-chart="网络收发 · 全部容器"] [data-docker-legend] button')).toBeNull();
+    expect(layout.container.querySelector('[data-docker-chart="运行与停止容器数"] [data-docker-legend]')?.textContent).toContain('运行');
+    expect(layout.container.querySelector('[data-docker-chart="运行与停止容器数"] [data-docker-legend]')?.textContent).toContain('停止');
+    layout.unmount();
   });
 });
 

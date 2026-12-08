@@ -16,6 +16,7 @@ import {
   type NamedSeries,
   type StatusSeries
 } from './samples';
+import { plottedWithPins } from './trend-session';
 
 export const DOCKER_EMPTY = '--';
 
@@ -367,15 +368,18 @@ export const cpuRankRows = (series: readonly NamedSeries[]): RankRow[] => (
   })
 );
 
+/** 窗口内有读数的容器，按最新读数从高到低。趋势和右侧排行共用这个顺序。 */
+export const rankedCpuNames = (series: readonly NamedSeries[]): string[] => (
+  rankCpuSeries(series)
+    .filter((item) => latestWindowValue(item.points) != null)
+    .map((item) => item.name)
+);
+
+/** 默认 Top5。`pinned` 是钉选集合：并入趋势，超额先挤未钉选里最低的自动 Top。 */
 export const plottedCpuNames = (
   series: readonly NamedSeries[],
-  selected: ReadonlySet<string>
-): string[] => {
-  const ranked = rankCpuSeries(series).filter((item) => latestWindowValue(item.points) != null);
-  if (selected.size === 0) return ranked.slice(0, 5).map((item) => item.name);
-  const known = new Set(series.map((item) => item.name));
-  return ranked.map((item) => item.name).filter((name) => selected.has(name) && known.has(name));
-};
+  pinned: ReadonlySet<string> = new Set()
+): string[] => plottedWithPins(rankedCpuNames(series), pinned);
 
 const finiteSample = (value: number | null | undefined): number | null => (
   typeof value === 'number' && Number.isFinite(value) ? value : null
@@ -442,18 +446,23 @@ export const combineContainerRates = (
   });
 };
 
-/** 左图前 5 名直接跟右图排行走，避免合计线的最后一个点把纯读容器挤出趋势。 */
-export const rankTrendNames = (
+/** 左图候选直接跟右图排行走，避免合计线的最后一个点把纯读容器挤出趋势。 */
+export const rankedRateNames = (
   rows: readonly RankRow[],
-  series: readonly NamedSeries[],
-  limit = 5
+  series: readonly NamedSeries[]
 ): string[] => {
   const known = new Set(series.map((item) => item.name));
   return rows
     .filter((row) => !row.stale && known.has(row.name))
-    .slice(0, limit)
     .map((row) => row.name);
 };
+
+/** 默认 Top5。`pinned` 并入同一排行顺序，硬顶 8，不挤钉选。 */
+export const rankTrendNames = (
+  rows: readonly RankRow[],
+  series: readonly NamedSeries[],
+  pinned: ReadonlySet<string> = new Set()
+): string[] => plottedWithPins(rankedRateNames(rows, series), pinned);
 
 /** 同一轮刷新只算一次起止，避免每条范围查询各自取现在。 */
 export const pinDockerQueryWindow = (
