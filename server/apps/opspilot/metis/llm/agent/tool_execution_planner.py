@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import json
 import re
 from collections.abc import Iterator, Sequence
@@ -15,6 +14,7 @@ from pydantic import BaseModel, Field
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.agent.stage_timing import elapsed_ms, log_stage_timing, monotonic_ms
 from apps.opspilot.metis.llm.common.job_target_choice import INVENTORY_TOOLS
+from apps.opspilot.metis.llm.common.llm_error_diagnostics import append_exception_content, provider_error_message
 from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
 from apps.opspilot.metis.llm.common.tool_failure import (  # noqa: F401
     MISSING_PARAMS_CHOICE_HINT,
@@ -523,31 +523,9 @@ def extract_llm_upstream_request_id(exc: BaseException | str) -> str:
     return match.group(1)[:80]
 
 
-_LLM_ERROR_MESSAGE_RE = re.compile(
-    r"""['"]message['"]\s*:\s*['"]([^'"]{1,500})['"]""",
-    re.IGNORECASE,
-)
-
-
 def _llm_upstream_error_message(exc: BaseException | str) -> str:
     """取出上游 error.message。没有该字段时返回空字符串。"""
-    text = str(exc or "")
-    start = text.find("{")
-    if start >= 0:
-        try:
-            payload = ast.literal_eval(text[start:])
-        except (SyntaxError, ValueError):
-            payload = None
-        if isinstance(payload, dict):
-            error = payload.get("error", payload)
-            if isinstance(error, dict):
-                message = error.get("message")
-                if isinstance(message, str) and message.strip():
-                    return " ".join(message.split())[:500]
-    match = _LLM_ERROR_MESSAGE_RE.search(text)
-    if not match:
-        return ""
-    return " ".join(match.group(1).split())[:500]
+    return provider_error_message(str(exc or ""))
 
 
 def llm_upstream_user_message(exc: BaseException | str) -> str:
@@ -557,8 +535,8 @@ def llm_upstream_user_message(exc: BaseException | str) -> str:
     request_id = extract_llm_upstream_request_id(exc)
     text = "模型服务暂时不可用（上游请求失败），不是本地工具或沙箱命令被拦截。请稍后重试。"
     if request_id:
-        return f"{text} request_id={request_id}"
-    return text
+        text = f"{text} request_id={request_id}"
+    return append_exception_content(text, exc)
 
 
 def _coerce_positive_int(value: Any) -> int | None:

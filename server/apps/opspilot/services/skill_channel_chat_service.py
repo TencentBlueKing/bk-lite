@@ -1588,6 +1588,16 @@ def _store_im_assistant(conversation: SkillConversation, content: str) -> str:
     return content
 
 
+# 这些渠道只回纯文本。序号选择沿用 feishu_text_choice，飞书 webhook 仍由调用方按会话决定。
+PLAIN_TEXT_CHOICE_CHANNEL_TYPES = frozenset(
+    {
+        SkillChannelChoices.ENTERPRISE_WECHAT,
+        SkillChannelChoices.ENTERPRISE_WECHAT_AIBOT,
+        SkillChannelChoices.DINGTALK,
+    }
+)
+
+
 def execute_skill_channel_im_sync(
     *,
     channel: SkillChannel,
@@ -1647,7 +1657,7 @@ def execute_skill_channel_im_sync(
         history = _history_from_conversation(target, skill.conversation_window_size or 10)
     params["chat_history"] = history
     params["skill_session_id"] = target.session_id
-    if feishu_text_choice:
+    if feishu_text_choice or getattr(channel, "channel_type", "") in PLAIN_TEXT_CHOICE_CHANNEL_TYPES:
         params["feishu_text_choice"] = True
     if actor is not None:
         attach_server_tool_actor(params, channel_id=channel.id, user_id=actor.id, conversation_id=target.id)

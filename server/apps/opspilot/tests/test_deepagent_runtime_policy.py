@@ -1597,8 +1597,13 @@ def test_is_llm_upstream_error_detects_gateway_failures():
     text = llm_upstream_user_message(gateway)
     assert text == ("upstream error: do request failed (request id: 202609051131219225871028268d9d61rWfvQV9)")
     assert "uvx" not in text
+    assert "上游请求失败" not in text
+    assert "InternalServerError" not in text
     assert is_llm_upstream_error(RateLimitError("rate limited"))
-    assert "上游请求失败" in llm_upstream_user_message(RateLimitError("rate limited"))
+    limited = llm_upstream_user_message(RateLimitError("rate limited"))
+    assert "上游请求失败" in limited
+    assert "rate limited" in limited
+    assert "Traceback" not in limited
     tpm = RateLimitError(
         "Error code: 429 - {'error': {'code': 'ModelAccountTpmRateLimitExceeded', "
         "'message': 'TPM (Tokens Per Minute) limit of the model deepseek-v4-flash is exceeded. "
@@ -1608,6 +1613,34 @@ def test_is_llm_upstream_error_detects_gateway_failures():
     assert not is_llm_upstream_error("connection refused")
     assert not is_llm_upstream_error("BadRequestError: request exceeds the available context size")
     assert not is_llm_upstream_error('{"error": "Pod not found", "code": 500}')
+
+    class APIConnectionError(Exception):
+        pass
+
+    fixed = "模型服务暂时不可用（上游请求失败），不是本地工具或沙箱命令被拦截。请稍后重试。"
+    connection = llm_upstream_user_message(APIConnectionError("Connection error."))
+    assert connection == f"{fixed}\nConnection error."
+
+    class Traced(Exception):
+        def __str__(self):
+            return (
+                'Connection error.\nTraceback (most recent call last):\n  File "openai/_base_client.py", line 1564, in request\n'
+                "    raise APIConnectionError(request=request) from err\n"
+            )
+
+    traced = llm_upstream_user_message(Traced())
+    assert "Connection error." in traced
+    assert "Traceback" not in traced
+    assert "line 1564" not in traced
+    assert "raise APIConnectionError" not in traced
+    long_body = "x" * 600
+    long_message = llm_upstream_user_message(long_body)
+    head, separator, tail = long_message.partition("\n")
+    assert separator == "\n"
+    assert head == fixed
+    assert tail == long_body[:500]
+    assert len(tail) == 500
+    assert llm_upstream_user_message("") == fixed
 
 
 def test_is_tool_result_failure_detects_json_error_payload():

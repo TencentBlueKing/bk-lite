@@ -36,6 +36,7 @@ class Probe:
         self.stamp = None
         self.prompts = []
         self.histories = []
+        self.text_choice = False
         self.forged = {"username": "forged", "domain": "evil.test", "team_id": 99999, "include_children": True}
         from django.db import connections
 
@@ -65,6 +66,7 @@ class Probe:
     def _enter(self, params):
         self.model += 1
         self.stamp = params.get(TOOL_ACTOR_KEY)
+        self.text_choice = params.get("feishu_text_choice") is True
         self.prompts.append(params.get("user_message"))
         self.histories.append(list(params.get("chat_history") or []))
 
@@ -920,6 +922,39 @@ def test_feishu_matches_switch_and_cancel_with_a_space_after_the_slash():
     assert switched == f"当前组织是 {only_path}，没有其他可选组织。"
     assert lane_probe.model == 0
     assert _user_lines(lane_scene.channel) == []
+
+
+def test_wecom_and_dingtalk_pass_numeric_card_choice():
+    """企微和钉钉的纯文本回复要能按序号选卡片。公众号不走这套选择。"""
+    cases = (
+        (SkillChannelChoices.ENTERPRISE_WECHAT, WECOM_USER, "wecom", True),
+        (SkillChannelChoices.ENTERPRISE_WECHAT_AIBOT, WECOM_USER, "wecom", True),
+        (SkillChannelChoices.DINGTALK, WECOM_USER, "dingtalk", True),
+        (SkillChannelChoices.WECHAT_OFFICIAL, SENDER, "wechat", False),
+    )
+    for channel_type, sender, provider, enabled in cases:
+        suffix = uuid.uuid4().hex[:6]
+        leaf, _path = _leaf(suffix, "总部", "一线")
+        scene = _scene(
+            channel_type,
+            [leaf],
+            sender=sender,
+            provider=provider,
+            linked=channel_type != SkillChannelChoices.WECHAT_OFFICIAL,
+        )
+        probe = Probe()
+        _ask(scene, "跑一下脚本", probe, session_id=f"desk-{channel_type}-{suffix}")
+        assert probe.model == 1
+        assert probe.text_choice is enabled
+
+    suffix = uuid.uuid4().hex[:6]
+    leaf, _path = _leaf(suffix, "总部", "一线")
+    long_scene = _scene(SkillChannelChoices.ENTERPRISE_WECHAT_AIBOT, [leaf], sender=WECOM_USER, provider="wecom")
+    long_probe = Probe()
+    with executing(long_probe):
+        assert Lane(long_scene, long_probe).say("跑一下脚本")
+    assert long_probe.model == 1
+    assert long_probe.text_choice is True
 
 
 def test_other_channels_do_not_treat_a_spaced_slash_as_switch():

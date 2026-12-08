@@ -140,5 +140,9 @@ async def test_agui_stream_logs_and_codes_unreachable_error(monkeypatch, caplog)
 
                 payloads.append(json.loads(line[6:].strip()))
 
-    assert any(p.get("type") == "RUN_ERROR" and p.get("code") == LLM_ERROR_UNREACHABLE for p in payloads)
+    errors = [p for p in payloads if p.get("type") == "RUN_ERROR" and p.get("code") == LLM_ERROR_UNREACHABLE]
+    assert errors
+    assert "Connection refused to llm" in errors[0]["message"]
+    assert "Traceback" not in errors[0]["message"]
+    assert "line " not in errors[0]["message"]
     assert any("LLM 调用失败" in r.message and "LLM_UNREACHABLE" in r.message for r in caplog.records)

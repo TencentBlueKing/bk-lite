@@ -15,6 +15,7 @@ from apps.core.utils.loader import LanguageLoader
 from apps.opspilot.metis.llm.chain.report_renderers import strip_phantom_tool_calls
 from apps.opspilot.metis.llm.common.job_target_choice import OTHER_JOB_TARGET
 from apps.opspilot.metis.llm.common.llm_client_factory import DEFAULT_CHAT_TEMPERATURE, INTERNAL_SAMPLING_TEMPERATURE_KEY, resolve_gateway_temperature
+from apps.opspilot.metis.llm.common.llm_error_diagnostics import append_exception_content, exception_content, provider_llm_failure
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
 from apps.opspilot.models import LLMModel, SkillTools, SkillTypeChoices
 from apps.opspilot.services.builtin_tools import (
@@ -472,7 +473,9 @@ class ChatService:
             logger.exception(f"invoke_chat 执行失败: skill_type={skill_type}, error={str(e)}")
 
             loader = LanguageLoader(app="opspilot", default_lang=_invoke_error_locale(kwargs))
-            message = loader.get("error.agent_execution_failed") or f"Agent execution failed: {str(e)}"
+            message = loader.get("error.agent_execution_failed") or f"Agent execution failed: {exception_content(e) or type(e).__name__}"
+            if provider_llm_failure(e):
+                message = append_exception_content(message, e)
             return (
                 {
                     "message": message,
