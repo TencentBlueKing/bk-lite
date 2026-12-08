@@ -69,6 +69,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { useScreenAwareRouter } from '@/console-layout';
 import { createCollectionListRequest } from './collectionListRequest';
 import { formatCollectReportTime } from './formatCollectReportTime';
+import { resolveTaskDetailUrlEffect } from './taskDetailUrl';
 
 type ExtendedColumnItem = ColumnType<CollectTask> & {
   key: string;
@@ -165,8 +166,8 @@ const ProfessionalCollection: React.FC = () => {
   const tableCountRef = useRef<number>(0);
   const [listRequest] = useState(createCollectionListRequest);
   const statusTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const isSyncingTaskDetailRef = useRef(false);
   const isClosingTaskDetailRef = useRef(false);
+  const urlTaskIdRef = useRef<string | null>(null);
   const stateRef = useRef({
     searchText: '',
     pagination: {
@@ -1304,33 +1305,18 @@ const ProfessionalCollection: React.FC = () => {
   );
 
   const handleViewDetail = (record: CollectTask) => {
-    const nextTaskId = String(record.id);
-    const currentTaskId = searchParams.get('taskId');
-
     setCurrentTask(record);
     setDetailVisible(true);
-
-    if (currentTaskId === nextTaskId) {
-      return;
-    }
-
-    isSyncingTaskDetailRef.current = true;
-    syncUrlState(
-      {
-        categoryId: selectedCategoryRef.current.categoryId || 'all',
-        pluginId: stateRef.current.selectedPluginId || null,
-        taskId: nextTaskId,
-      },
-      'push'
-    );
+    void openTaskDetailById(String(record.id));
   };
 
   const handleCloseDetailDrawer = () => {
     isClosingTaskDetailRef.current = true;
-    isSyncingTaskDetailRef.current = false;
     setDetailVisible(false);
     setCurrentTask(null);
-    syncUrlState({ taskId: null }, 'replace');
+    if (searchParams.get('taskId')) {
+      syncUrlState({ taskId: null }, 'replace');
+    }
   };
 
   const getItems = (node: TreeNode) => {
@@ -1500,35 +1486,28 @@ const ProfessionalCollection: React.FC = () => {
   }, [taskScope, currentExecStatusUI]);
 
   useEffect(() => {
-    if (!categoryList.length) {
-      return;
-    }
-
     const taskId = searchParams.get('taskId');
+    const decision = resolveTaskDetailUrlEffect({
+      categoryReady: categoryList.length > 0,
+      urlTaskId: taskId,
+      previousUrlTaskId: urlTaskIdRef.current,
+      detailVisible,
+      currentTaskId: currentTask ? String(currentTask.id) : null,
+      closing: isClosingTaskDetailRef.current,
+    });
+    urlTaskIdRef.current = taskId;
 
     if (!taskId) {
       isClosingTaskDetailRef.current = false;
-      if (isSyncingTaskDetailRef.current) {
-        return;
-      }
-      if (detailVisible) {
-        setDetailVisible(false);
-        setCurrentTask(null);
-      }
+    }
+    if (decision.type === 'close') {
+      setDetailVisible(false);
+      setCurrentTask(null);
       return;
     }
-
-    if (isClosingTaskDetailRef.current) {
-      return;
+    if (decision.type === 'open') {
+      void openTaskDetailById(decision.taskId);
     }
-
-    isSyncingTaskDetailRef.current = false;
-
-    if (currentTask && String(currentTask.id) === taskId && detailVisible) {
-      return;
-    }
-
-    openTaskDetailById(taskId);
   }, [categoryList.length, currentTask, detailVisible, openTaskDetailById, searchParams]);
 
   return (
