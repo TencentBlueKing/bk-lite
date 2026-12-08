@@ -375,7 +375,7 @@ export const rankedCpuNames = (series: readonly NamedSeries[]): string[] => (
     .map((item) => item.name)
 );
 
-/** 默认 Top5。`pinned` 是钉选集合：并入趋势，超额先挤未钉选里最低的自动 Top。 */
+/** 无钉选时默认 Top5。有钉选时只画钉选集合，按同一排行顺序，硬顶 8。 */
 export const plottedCpuNames = (
   series: readonly NamedSeries[],
   pinned: ReadonlySet<string> = new Set()
@@ -457,7 +457,7 @@ export const rankedRateNames = (
     .map((row) => row.name);
 };
 
-/** 默认 Top5。`pinned` 并入同一排行顺序，硬顶 8，不挤钉选。 */
+/** 无钉选时默认 Top5。有钉选时只画钉选集合，沿排行顺序，硬顶 8。 */
 export const rankTrendNames = (
   rows: readonly RankRow[],
   series: readonly NamedSeries[],

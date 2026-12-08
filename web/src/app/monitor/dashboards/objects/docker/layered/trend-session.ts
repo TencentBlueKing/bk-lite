@@ -21,7 +21,7 @@ export const emptyContainerTrendSession = (): ContainerTrendSession => ({
 
 /**
  * `ranked` 已按该卡峰值从高到低排好。
- * 先取自动 Top，再并入钉选；超过上限时从末尾丢掉未钉选的自动 Top。
+ * 没有钉选时取自动 Top。有钉选时只画钉选集合，不并入未钉选的 Top。
  */
 export const plottedWithPins = (
   ranked: readonly string[],
@@ -29,24 +29,9 @@ export const plottedWithPins = (
   top = DOCKER_TREND_TOP,
   cap = DOCKER_TREND_CAP
 ): string[] => {
-  const chosen = ranked.slice(0, Math.max(0, top));
-  ranked.forEach((name) => {
-    if (pinned.has(name) && !chosen.includes(name)) chosen.push(name);
-  });
-  while (chosen.length > cap) {
-    let removeAt = -1;
-    for (let index = chosen.length - 1; index >= 0; index -= 1) {
-      const name = chosen[index];
-      if (name && !pinned.has(name)) {
-        removeAt = index;
-        break;
-      }
-    }
-    if (removeAt < 0) break;
-    chosen.splice(removeAt, 1);
-  }
-  const keep = new Set(chosen);
-  return ranked.filter((name) => keep.has(name));
+  const pinnedNames = ranked.filter((name) => pinned.has(name)).slice(0, Math.max(0, cap));
+  if (pinnedNames.length === 0) return ranked.slice(0, Math.max(0, top));
+  return pinnedNames;
 };
 
 /**

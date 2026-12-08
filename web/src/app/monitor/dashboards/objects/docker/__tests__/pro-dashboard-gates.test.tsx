@@ -1974,12 +1974,12 @@ describe('docker pro dashboard gates', () => {
   it('keeps fixed legends unfolded and pins dynamic container series inside one tab', () => {
     const ranked = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10'];
     expect(plottedWithPins(ranked, new Set())).toEqual(['c01', 'c02', 'c03', 'c04', 'c05']);
-    expect(plottedWithPins(ranked, new Set(['c06']))).toEqual(['c01', 'c02', 'c03', 'c04', 'c05', 'c06']);
+    expect(plottedWithPins(ranked, new Set(['c06']))).toEqual(['c06']);
     expect(plottedWithPins(ranked, new Set(['c06', 'c07', 'c08', 'c09']))).toEqual([
-      'c01', 'c02', 'c03', 'c04', 'c06', 'c07', 'c08', 'c09'
+      'c06', 'c07', 'c08', 'c09'
     ]);
     expect(plottedWithPins(ranked, new Set(['c03', 'c06', 'c07', 'c08', 'c09', 'c10']))).toEqual([
-      'c01', 'c02', 'c03', 'c06', 'c07', 'c08', 'c09', 'c10'
+      'c03', 'c06', 'c07', 'c08', 'c09', 'c10'
     ]);
     expect(visibleTrendNames(['c01', 'c02', 'c03', 'c04', 'c05'], 'c01')).toEqual(['c01']);
     expect(visibleTrendNames(['c01', 'c02', 'c03', 'c04', 'c05', 'c06'], null)).toEqual([
@@ -2008,7 +2008,7 @@ describe('docker pro dashboard gates', () => {
     expect(pinned.toast).toBeNull();
     expect(pinned.session.pinned.has('c06')).toBe(true);
     expect(pinned.session.highlight).toBeNull();
-    expect(plottedWithPins(ranked, pinned.session.pinned)).toEqual(['c01', 'c02', 'c03', 'c04', 'c05', 'c06']);
+    expect(plottedWithPins(ranked, pinned.session.pinned)).toEqual(['c06']);
     const focusedOverPins = applyContainerTrendClick(pinned.session, 'c01');
     expect(focusedOverPins.session.highlight).toBe('c01');
     expect(focusedOverPins.session.pinned.has('c06')).toBe(true);
@@ -2019,7 +2019,7 @@ describe('docker pro dashboard gates', () => {
     expect(visibleTrendNames(plottedWithPins(ranked, stillOne.session.pinned), stillOne.session.highlight)).toEqual(['c06']);
     const pinsAgain = applyContainerTrendClick(focusedOverPins.session, 'c01');
     expect(pinsAgain.session.highlight).toBeNull();
-    expect(plottedWithPins(ranked, pinsAgain.session.pinned)).toEqual(['c01', 'c02', 'c03', 'c04', 'c05', 'c06']);
+    expect(plottedWithPins(ranked, pinsAgain.session.pinned)).toEqual(['c06']);
     const unpinned = pinContainerTrend(pinned.session, 'c06', ranked);
     expect(unpinned.session.pinned.has('c06')).toBe(false);
     const clickDoesNotPin = applyContainerTrendClick(session, 'c06');
@@ -2077,7 +2077,7 @@ describe('docker pro dashboard gates', () => {
       memBytesChart: { kind: 'ok', series: crowd }
     });
     expect(rankedCpuNames(view.cpuSeries).slice(0, 5)).toEqual(['c01', 'c02', 'c03', 'c04', 'c05']);
-    expect(plottedCpuNames(view.cpuSeries, new Set(['c06']))).toEqual(['c01', 'c02', 'c03', 'c04', 'c05', 'c06']);
+    expect(plottedCpuNames(view.cpuSeries, new Set(['c06']))).toEqual(['c06']);
     const pane = render(<DockerCpuMemoryPane phase="ready" view={view} onRetry={() => undefined} />);
     const cpuChart = () => pane.container.querySelector('[data-docker-chart="容器 CPU 占用率趋势"]') as HTMLElement;
     const cpuRow = (name: string) => pane.container.querySelector(`[data-docker-rank="CPU 占用率排行"] [data-docker-rank-row="${name}"]`) as HTMLElement;
@@ -2149,21 +2149,26 @@ describe('docker pro dashboard gates', () => {
     pinCpu('c06');
     expect(cpuRow('c06').getAttribute('data-docker-rank-selected')).toBe('pinned');
     expect(cpuRow('c06').querySelector('[data-docker-rank-pin]')?.getAttribute('aria-pressed')).toBe('true');
-    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05,c06');
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c06');
     expect(cpuChart().querySelector('[data-docker-series-caption]')).toBeNull();
-    expect(cpuChart().querySelector('[data-docker-legend-roster]')?.textContent).toBe('6 个容器');
     pinCpu('c07');
-    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05,c06,c07');
-    expect(cpuChart().querySelector('[data-docker-legend-roster]')?.textContent).toBe('7 个容器');
+    pinCpu('c08');
+    pinCpu('c09');
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c06,c07,c08,c09');
+    expect(cpuChart().querySelector('[data-docker-series-caption]')).toBeNull();
+    expect(cpuChart().querySelector('[data-docker-legend-roster]')?.textContent).toBe('4 个容器');
+    expect(cpuChart().textContent).not.toMatch(/聚焦：/);
     fireEvent.click(cpuRow('c06'));
     expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c06');
     expect(cpuChart().querySelector('[data-docker-series-caption]')?.textContent).toBe('聚焦：c06');
     expect(cpuChart().textContent).not.toMatch(/\d+\s*个容器/);
     expect(cpuRow('c06').querySelector('[data-docker-rank-pin]')?.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(cpuRow('c06'));
-    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05,c06,c07');
+    expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c06,c07,c08,c09');
     pinCpu('c06');
     pinCpu('c07');
+    pinCpu('c08');
+    pinCpu('c09');
     expect(cpuChart().getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
 
     fireEvent.click(cpuChart().querySelector('[data-docker-legend-roster]') as Element);
@@ -2235,9 +2240,7 @@ describe('docker pro dashboard gates', () => {
       }
     });
     expect(rankedRateNames(netView.netRank, netView.netTotalSeries).slice(0, 5)).toEqual(['c01', 'c02', 'c03', 'c04', 'c05']);
-    expect(rankTrendNames(netView.netRank, netView.netTotalSeries, new Set(['c06']))).toEqual([
-      'c01', 'c02', 'c03', 'c04', 'c05', 'c06'
-    ]);
+    expect(rankTrendNames(netView.netRank, netView.netTotalSeries, new Set(['c06']))).toEqual(['c06']);
     const netPane = render(<DockerNetworkDiskPane phase="ready" view={netView} onRetry={() => undefined} />);
     const netChart = netPane.container.querySelector('[data-docker-chart="容器网络收发趋势"]') as HTMLElement;
     expect(netChart.getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
@@ -2254,9 +2257,12 @@ describe('docker pro dashboard gates', () => {
     expect(netChart.getAttribute('data-docker-plotted')).toBe('c06');
     expect(netChart.querySelector('[data-docker-series-caption]')?.textContent).toBe('聚焦：c06');
     fireEvent.click(netPane.container.querySelector('[data-docker-rank="网络收发排行"] [data-docker-rank-row="c06"]') as Element);
-    expect(netChart.getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05,c06');
+    expect(netChart.getAttribute('data-docker-plotted')).toBe('c06');
     expect(netChart.querySelector('[data-docker-series-caption]')).toBeNull();
-    expect(netChart.querySelector('[data-docker-legend-roster]')?.textContent).toBe('6 个容器');
+    fireEvent.click(netPane.container.querySelector('[data-docker-rank="网络收发排行"] [data-docker-rank-row="c05"] [data-docker-rank-pin]') as Element);
+    expect(netChart.getAttribute('data-docker-plotted')).toBe('c05,c06');
+    expect(netChart.querySelector('[data-docker-series-caption]')).toBeNull();
+    expect(netChart.querySelector('[data-docker-legend-roster]')).toBeNull();
     expect(netPane.container.querySelector('[data-docker-rank="磁盘读写排行"] [data-docker-rank-selected]')).toBeNull();
     fireEvent.click(netChart.querySelector('[data-docker-restore]') as Element);
     expect(netChart.getAttribute('data-docker-plotted')).toBe('c01,c02,c03,c04,c05');
