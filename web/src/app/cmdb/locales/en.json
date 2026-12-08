@@ -248,7 +248,7 @@
         "publicNodeStatus": "Node Status",
         "missingStableId": "This asset has no stable identifier, so the widget cannot load",
         "publicWidgetNotFound": "The asset does not exist or is no longer valid",
-        "openInCmdb": "Open in CMDB",
+        "openInCmdb": "Open in CMDB ↗",
         "ipView": "IP View",
         "ipViewEmptyHint": "Please fill in the subnet CIDR and mask first",
         "ipViewCapacity": "Capacity",
