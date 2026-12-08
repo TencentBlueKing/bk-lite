@@ -3945,7 +3945,7 @@
       "template": "label_replace(increase(nginx_vts_filter_response_2xx_count{__$labels__}[__$window__]), \"code\", \"2xx\", \"\", \".*\") or label_replace(increase(nginx_vts_filter_response_4xx_count{__$labels__}[__$window__]), \"code\", \"4xx\", \"\", \".*\") or label_replace(increase(nginx_vts_filter_response_5xx_count{__$labels__}[__$window__]), \"code\", \"5xx\", \"\", \".*\")"
     },
     {
-      "id": "dashboard:v1:7fa081b4",
+      "id": "dashboard:v1:c13ac326",
       "object_names": [
         "Host"
       ],
