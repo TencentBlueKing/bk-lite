@@ -4,7 +4,78 @@ import copy
 from collections import defaultdict, deque
 from typing import Any
 
-from apps.workflow.services.definitions import DefinitionValidationError
+from apps.workflow.services.definitions import DefinitionValidationError, validate_condition_nodes
+
+
+def _is_explicit_join(task: Any) -> bool:
+    return (
+        isinstance(task, dict)
+        and task.get("type") == "JOIN"
+        and task.get("name") == "join"
+        and not str(task.get("taskReferenceName") or "").startswith("__auto_")
+    )
+
+
+def _explicit_join_timeout(task: dict[str, Any]) -> int:
+    candidates = [task.get("timeoutSeconds")]
+    inputs = task.get("inputParameters")
+    if isinstance(inputs, dict):
+        candidates.append(inputs.get("timeoutSeconds"))
+    for value in candidates:
+        if isinstance(value, bool) or not isinstance(value, int):
+            continue
+        if 1 <= value <= 604800:
+            return value
+    reference = task.get("taskReferenceName")
+    raise DefinitionValidationError(f"汇聚节点 {reference} 必须配置 1 到 604800 秒的超时，超时后失败")
+
+
+def _exclusive_condition_exit(start: str, incoming: dict[str, list[tuple[str, str | None]]], condition_ids: set[str]) -> tuple[str, str] | None:
+    current = start
+    seen: set[str] = set()
+    while current not in seen:
+        seen.add(current)
+        edges = incoming.get(current) or []
+        if len(edges) != 1:
+            return None
+        source, handle = edges[0]
+        if source in condition_ids and handle:
+            return source, str(handle)
+        current = source
+    return None
+
+
+def _validate_explicit_joins(task_map: dict[str, dict[str, Any]], edges: list[dict[str, Any]]) -> None:
+    joins = [reference for reference, task in task_map.items() if _is_explicit_join(task)]
+    if not joins:
+        return
+    incoming: dict[str, list[tuple[str, str | None]]] = defaultdict(list)
+    for edge in edges:
+        source, target = edge.get("source"), edge.get("target")
+        if isinstance(source, str) and isinstance(target, str):
+            incoming[target].append((source, edge.get("sourceHandle")))
+    condition_ids = {reference for reference, task in task_map.items() if task.get("type") == "SWITCH" and task.get("name") == "condition"}
+    for join_id in joins:
+        task_incoming = [(source, handle) for source, handle in incoming.get(join_id, []) if source in task_map]
+        if len(task_incoming) < 2:
+            raise DefinitionValidationError(f"汇聚节点 {join_id} 至少需要两条入边")
+        if sum(1 for edge in edges if edge.get("source") == join_id) > 1:
+            raise DefinitionValidationError(f"汇聚节点 {join_id} 只能有一条出边")
+        _explicit_join_timeout(task_map[join_id])
+        found: list[tuple[str, str]] = []
+        for source, handle in incoming.get(join_id, []):
+            if source in condition_ids and handle:
+                found.append((source, str(handle)))
+                continue
+            exclusive = _exclusive_condition_exit(source, incoming, condition_ids)
+            if exclusive:
+                found.append(exclusive)
+        grouped: dict[str, set[str]] = defaultdict(set)
+        for condition_id, handle in found:
+            grouped[condition_id].add(handle)
+        for condition_id, handles in grouped.items():
+            if len(handles) > 1:
+                raise DefinitionValidationError(f"汇聚节点 {join_id} 不能接入条件节点 {condition_id} 的多条互斥出口")
 
 
 def _descendants(start: str, adjacency: dict[str, list[str]]) -> dict[str, int]:
@@ -32,18 +103,24 @@ def _convergence(successors: list[str], adjacency: dict[str, list[str]]) -> str 
 def compile_canvas_graph(definition: Any, canvas_metadata: Any) -> dict[str, Any]:  # noqa: C901
     """Compile the user-authored edge DAG into Conductor's structured task DSL.
 
-    The authored definition contains business/control nodes only. FORK_JOIN and JOIN
-    are compiler implementation details and are emitted only into executable snapshots.
+    The authored definition contains business/control nodes only. Hidden FORK_JOIN and
+    JOIN stay compiler details. An explicit join (name join) replaces the hidden JOIN
+    when that node is the convergence of a fan-out.
     """
     if not isinstance(definition, dict) or not isinstance(canvas_metadata, dict):
         raise DefinitionValidationError("流程定义和画布元数据必须是 JSON 对象")
+    validate_condition_nodes(canvas_metadata)
     if canvas_metadata.get("control_flow_mode") != "EDGES":
         return copy.deepcopy(definition)
 
     authored = definition.get("tasks")
     if not isinstance(authored, list):
         raise DefinitionValidationError("Conductor DSL 至少需要一个 tasks 节点")
-    if any(task.get("type") in {"FORK_JOIN", "JOIN"} or task.get("forkTasks") for task in authored if isinstance(task, dict)):
+    if any(
+        task.get("type") == "FORK_JOIN" or task.get("forkTasks") or (task.get("type") == "JOIN" and not _is_explicit_join(task))
+        for task in authored
+        if isinstance(task, dict)
+    ):
         raise DefinitionValidationError("连线模式不允许手工配置 FORK_JOIN/JOIN")
 
     task_map = {
@@ -76,6 +153,7 @@ def compile_canvas_graph(definition: Any, canvas_metadata: Any) -> dict[str, Any
             edge_handles[(source, target)] = edge.get("sourceHandle")
     if len(entries) != 1:
         raise DefinitionValidationError("连线模式要求所有触发器进入同一个首节点")
+    _validate_explicit_joins(task_map, [edge for edge in canvas_metadata.get("edges", []) if isinstance(edge, dict)])
 
     emitted: set[str] = set()
 
@@ -117,13 +195,57 @@ def compile_canvas_graph(definition: Any, canvas_metadata: Any) -> dict[str, Any
                 branches.append((label, [], current))
 
             if task.get("type") == "SWITCH":
-                cases = {label: [] for label in (task.get("decisionCases") or {})}
-                cases.update({label: branch for label, branch, _ in branches})
+                authored_cases = task.get("decisionCases") if isinstance(task.get("decisionCases"), dict) else {}
+                cases = {label: [] for label in authored_cases}
+                # 旧 true/false 仍留在 decisionCases。命名出口的「不匹配」不再占 case 键，边 handle false 进 defaultCase。
+                keep_false_in_cases = "false" in authored_cases
+                routed_default = list(task.get("defaultCase") or []) if not keep_false_in_cases and isinstance(task.get("defaultCase"), list) else []
+                for label, branch, _terminal in branches:
+                    if label in cases:
+                        cases[label] = branch
+                    elif label == "false" and not keep_false_in_cases:
+                        routed_default = branch
+                    else:
+                        cases[label] = branch
                 task["decisionCases"] = cases
-                task["defaultCase"] = []
+                task["defaultCase"] = [] if keep_false_in_cases else routed_default
                 result.append(task)
             else:
                 result.append(task)
+                convergence_task = task_map.get(convergence) if convergence and convergence != stop else None
+                if _is_explicit_join(convergence_task):
+                    join_reference = str(convergence)
+                    if join_reference in emitted:
+                        raise DefinitionValidationError(f"画布分支不是可结构化的 DAG，节点 {join_reference} 被多条路径重复进入")
+                    join_task = copy.deepcopy(convergence_task)
+                    join_on = [terminal for _, _, terminal in branches]
+                    timeout = _explicit_join_timeout(join_task)
+                    join_task["joinOn"] = join_on
+                    join_task["timeoutSeconds"] = timeout
+                    join_task["timeoutPolicy"] = "TIME_OUT_WF"
+                    join_inputs = dict(join_task.get("inputParameters") or {})
+                    join_inputs["timeoutSeconds"] = timeout
+                    join_task["inputParameters"] = join_inputs
+                    result.extend(
+                        [
+                            {
+                                "name": "__auto_parallel",
+                                "taskReferenceName": f"__auto_fork_{current}",
+                                "type": "FORK_JOIN",
+                                "forkTasks": [branch for _, branch, _ in branches],
+                            },
+                            join_task,
+                        ]
+                    )
+                    emitted.add(join_reference)
+                    last = join_reference
+                    nxt = adjacency.get(join_reference, [])
+                    if len(nxt) > 1:
+                        raise DefinitionValidationError(f"汇聚节点 {join_reference} 只能有一条出边")
+                    if not nxt or nxt[0] == stop:
+                        break
+                    current = nxt[0]
+                    continue
                 fork_reference = f"__auto_fork_{current}"
                 join_reference = f"__auto_join_{current}"
                 result.extend(

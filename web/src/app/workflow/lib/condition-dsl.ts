@@ -1,7 +1,16 @@
 import type { ConductorDefinition, ConductorTask } from './types';
 
 export type ConditionLogic = 'ALL' | 'ANY';
+export type ConditionGroupLogic = 'AND' | 'OR';
 export type ConditionOperator = 'EQ' | 'NEQ' | 'GT' | 'GTE' | 'LT' | 'LTE' | 'CONTAINS' | 'NOT_CONTAINS' | 'STARTS_WITH' | 'ENDS_WITH';
+export type ConditionPresentation = 'simple' | 'grouped';
+
+/** 不匹配兜底的运行时键。文案可以改，这个键不能改。 */
+export const MISMATCH_EXIT_ID = 'false';
+export const CONDITION_GROUP_LIMIT = 5;
+export const CONDITION_RULE_LIMIT = 10;
+export const CONDITION_EXIT_LIMIT = 10;
+export const CONDITION_RULE_TOTAL_LIMIT = 50;
 
 export interface ConditionRule {
   left: string;
@@ -10,10 +19,41 @@ export interface ConditionRule {
   right: unknown;
 }
 
-export interface ConditionConfiguration {
-  logic: ConditionLogic;
+export interface ConditionRuleGroup {
+  id: string;
+  logic: ConditionGroupLogic;
   rules: ConditionRule[];
 }
+
+export interface ConditionExit {
+  id: string;
+  name: string;
+  order: number;
+  /** 整出口共用一档，不按相邻组各自配置。 */
+  groupsRelation: ConditionGroupLogic;
+  groups: ConditionRuleGroup[];
+}
+
+export interface ConditionConfiguration {
+  /** 旧单层布尔。没有 exits 时 ALL/ANY 只对应一个规则组。 */
+  logic?: ConditionLogic;
+  rules?: ConditionRule[];
+  exits?: ConditionExit[];
+  /** 只影响侧栏折叠，不参与表达式。 */
+  presentation?: ConditionPresentation;
+  /** 显式关掉兜底时保存失败。缺省始终保留不匹配。 */
+  fallback?: false;
+}
+
+export interface NormalizedCondition {
+  exits: ConditionExit[];
+  mismatchId: typeof MISMATCH_EXIT_ID;
+  legacyBoolean: boolean;
+  presentation: ConditionPresentation;
+}
+
+const EXIT_ID_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const REFERENCE_PATTERN = /^\$\{[^{}]+}$/;
 
 const OPERATOR_EXPRESSION: Record<ConditionOperator, (index: number) => string> = {
   EQ: (index) => `$.left_${index} == $.right_${index}`,
@@ -28,33 +68,294 @@ const OPERATOR_EXPRESSION: Record<ConditionOperator, (index: number) => string> 
   ENDS_WITH: (index) => `$.left_${index}.slice($.left_${index}.length - $.right_${index}.length) == $.right_${index}`,
 };
 
+const PREVIEW_OPERATOR: Record<ConditionOperator, string> = {
+  EQ: '==', NEQ: '!=', GT: '>', GTE: '>=', LT: '<', LTE: '<=',
+  CONTAINS: '包含', NOT_CONTAINS: '不包含', STARTS_WITH: '开头是', ENDS_WITH: '结尾是',
+};
+
+export function isLegacyBooleanCondition(config: ConditionConfiguration | undefined): boolean {
+  return Boolean(config && !config.exits && (config.logic === 'ALL' || config.logic === 'ANY') && Array.isArray(config.rules));
+}
+
+export function nextConditionId(prefix: string, used: Iterable<string>): string {
+  const taken = new Set(used);
+  let index = 1;
+  while (taken.has(`${prefix}_${index}`)) index += 1;
+  return `${prefix}_${index}`;
+}
+
+export function blankConditionRule(): ConditionRule {
+  return { left: '${system.execution_id}', operator: 'EQ', rightKind: 'literal', right: '' };
+}
+
+function copyRule(rule: ConditionRule): ConditionRule {
+  return { left: rule.left, operator: rule.operator, rightKind: rule.rightKind, right: rule.right };
+}
+
+function sanitizeGroup(group: Partial<ConditionRuleGroup> | undefined, index: number): ConditionRuleGroup {
+  const rules = Array.isArray(group?.rules) ? group.rules.map(copyRule) : [];
+  return {
+    id: typeof group?.id === 'string' && group.id ? group.id : `group_${index + 1}`,
+    logic: group?.logic === 'OR' ? 'OR' : 'AND',
+    rules,
+  };
+}
+
+function sanitizeExit(exit: Partial<ConditionExit> | undefined, index: number): ConditionExit {
+  const groups = Array.isArray(exit?.groups) && exit.groups.length
+    ? exit.groups.map((group, groupIndex) => sanitizeGroup(group, groupIndex))
+    : [sanitizeGroup(undefined, 0)];
+  const id = typeof exit?.id === 'string' && EXIT_ID_PATTERN.test(exit.id) && exit.id !== MISMATCH_EXIT_ID
+    ? exit.id
+    : `exit_${index + 1}`;
+  return {
+    id,
+    name: typeof exit?.name === 'string' ? exit.name : '',
+    order: typeof exit?.order === 'number' ? exit.order : index,
+    groupsRelation: exit?.groupsRelation === 'OR' ? 'OR' : 'AND',
+    groups,
+  };
+}
+
+export function normalizeConditionConfiguration(config: ConditionConfiguration | undefined): NormalizedCondition {
+  const presentation = config?.presentation === 'grouped' || config?.presentation === 'simple'
+    ? config.presentation
+    : isLegacyBooleanCondition(config) ? 'simple' : 'grouped';
+  if (Array.isArray(config?.exits)) {
+    const exits = [...config.exits]
+      .map((exit, index) => sanitizeExit(exit, index))
+      .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
+    return { exits, mismatchId: MISMATCH_EXIT_ID, legacyBoolean: false, presentation };
+  }
+  const legacy = isLegacyBooleanCondition(config);
+  const rules = (config?.rules || []).map(copyRule);
+  return {
+    legacyBoolean: legacy,
+    presentation,
+    mismatchId: MISMATCH_EXIT_ID,
+    exits: [{
+      id: 'true',
+      name: '满足',
+      order: 0,
+      groupsRelation: 'AND',
+      groups: [{
+        id: 'group_1',
+        logic: config?.logic === 'ANY' ? 'OR' : 'AND',
+        rules,
+      }],
+    }],
+  };
+}
+
+/** 简单模式只改折叠标记。组、规则和组间关系原样保留。 */
+export function presentCondition(config: ConditionConfiguration, presentation: ConditionPresentation): ConditionConfiguration {
+  return { ...config, presentation };
+}
+
+export function createInitialCondition(): ConditionConfiguration {
+  return {
+    presentation: 'grouped',
+    exits: [{
+      id: 'exit_1',
+      name: '出口 1',
+      order: 0,
+      groupsRelation: 'AND',
+      groups: [{ id: 'group_1', logic: 'AND', rules: [blankConditionRule()] }],
+    }],
+  };
+}
+
+/**
+ * 旧的 logic+rules 在仍然是「一个 true 出口、一个规则组」时写回原形状，
+ * 避免打开后保存把 ALL/ANY 拆成多组。
+ */
+export function persistConditionConfiguration(previous: ConditionConfiguration, draft: ConditionConfiguration): ConditionConfiguration {
+  const normalized = normalizeConditionConfiguration(draft);
+  const [exit] = normalized.exits;
+  const stillLegacy = isLegacyBooleanCondition(previous)
+    && normalized.exits.length === 1
+    && exit?.id === 'true'
+    && exit.groups.length === 1;
+  if (stillLegacy) {
+    const group = exit.groups[0];
+    return {
+      logic: group.logic === 'OR' ? 'ANY' : 'ALL',
+      rules: group.rules.map(copyRule),
+      ...(draft.presentation === 'grouped' ? { presentation: 'grouped' as const } : {}),
+    };
+  }
+  return {
+    presentation: draft.presentation ?? normalized.presentation,
+    exits: normalized.exits.map((item, index) => ({
+      ...item,
+      order: index,
+      groups: item.groups.map((group) => ({ ...group, rules: group.rules.map(copyRule) })),
+    })),
+  };
+}
+
+function ruleIsEmpty(rule: ConditionRule): boolean {
+  if (!rule.left.trim()) return true;
+  return rule.right === '' || rule.right === null || rule.right === undefined;
+}
+
+export function conditionSaveIssues(config: ConditionConfiguration | undefined): string[] {
+  if (config?.fallback === false) return ['必须保留「不匹配」兜底'];
+  const normalized = normalizeConditionConfiguration(config);
+  const issues: string[] = [];
+  if (!normalized.exits.length) issues.push('至少需要一个命名出口');
+  if (normalized.exits.length > CONDITION_EXIT_LIMIT) issues.push(`命名出口最多 ${CONDITION_EXIT_LIMIT} 个`);
+  const names = normalized.exits.map((exit) => exit.name.trim());
+  if (names.some((name) => !name)) issues.push('出口名称不能为空');
+  if (new Set(names).size !== names.length) issues.push('出口名称不能重复');
+  const ids = normalized.exits.map((exit) => exit.id);
+  if (ids.some((id) => !EXIT_ID_PATTERN.test(id) || id === MISMATCH_EXIT_ID)) issues.push('出口标识非法');
+  if (new Set(ids).size !== ids.length) issues.push('出口标识不能重复');
+  let total = 0;
+  for (const exit of normalized.exits) {
+    const label = exit.name.trim() || exit.id;
+    if (!exit.groups.length) issues.push(`出口「${label}」至少需要一个规则组`);
+    if (exit.groups.length > CONDITION_GROUP_LIMIT) issues.push(`出口「${label}」最多 ${CONDITION_GROUP_LIMIT} 个规则组`);
+    for (const group of exit.groups) {
+      if (!group.rules.length) issues.push(`出口「${label}」存在空规则组`);
+      if (group.rules.length > CONDITION_RULE_LIMIT) issues.push(`每个规则组最多 ${CONDITION_RULE_LIMIT} 条规则`);
+      total += group.rules.length;
+      if (group.rules.some(ruleIsEmpty)) issues.push('规则的左值和右值都不能为空');
+    }
+  }
+  if (total > CONDITION_RULE_TOTAL_LIMIT) issues.push(`条件规则合计不能超过 ${CONDITION_RULE_TOTAL_LIMIT} 条`);
+  return [...new Set(issues)];
+}
+
+function formatPreviewValue(rule: ConditionRule): string {
+  if (typeof rule.right === 'string') return rule.right || '空';
+  if (typeof rule.right === 'boolean') return rule.right ? 'true' : 'false';
+  if (rule.right === null || rule.right === undefined) return '空';
+  return String(rule.right);
+}
+
+/** 可读预览。组括号和组间关系与生成表达式一致。 */
+export function conditionExitPreview(exit: ConditionExit): string {
+  return exit.groups.map((group, index) => {
+    const rules = group.rules.map((rule) => `${rule.left} ${PREVIEW_OPERATOR[rule.operator]} ${formatPreviewValue(rule)}`).join(` ${group.logic} `);
+    return `(组${index + 1}: ${rules})`;
+  }).join(` ${exit.groupsRelation} `);
+}
+
+interface CompiledGroup {
+  text: string;
+  nextIndex: number;
+}
+
+function compileGroup(group: ConditionRuleGroup, startIndex: number): CompiledGroup {
+  const separator = group.logic === 'AND' ? ' && ' : ' || ';
+  const parts = group.rules.map((rule, offset) => OPERATOR_EXPRESSION[rule.operator](startIndex + offset));
+  return { text: `(${parts.join(separator)})`, nextIndex: startIndex + group.rules.length };
+}
+
+function compileExitExpression(exit: ConditionExit, startIndex: number): CompiledGroup {
+  let index = startIndex;
+  const groups: string[] = [];
+  for (const group of exit.groups) {
+    const compiled = compileGroup(group, index);
+    groups.push(compiled.text);
+    index = compiled.nextIndex;
+  }
+  if (groups.length === 1) return { text: groups[0], nextIndex: index };
+  const separator = exit.groupsRelation === 'AND' ? ' && ' : ' || ';
+  return { text: `(${groups.join(separator)})`, nextIndex: index };
+}
+
+/** 单出口 true + 单组时，表达式与旧 ALL/ANY 逐字相同。 */
+export function usesLegacyConditionExpression(config: ConditionConfiguration | undefined): boolean {
+  const normalized = normalizeConditionConfiguration(config);
+  const [exit] = normalized.exits;
+  return Boolean(
+    normalized.exits.length === 1
+    && exit?.id === 'true'
+    && exit.groups.length === 1
+    && exit.groups[0].rules.length >= 1
+    && exit.groups[0].rules.length <= CONDITION_RULE_LIMIT,
+  );
+}
+
+function assertStructuredRules(exits: ConditionExit[]) {
+  const rules = exits.flatMap((exit) => exit.groups.flatMap((group) => group.rules));
+  if (!rules.length || rules.length > CONDITION_RULE_TOTAL_LIMIT) throw new Error('条件规则必须为 1 到 50 条');
+  if (exits.some((exit) => !exit.groups.length || exit.groups.length > CONDITION_GROUP_LIMIT)) {
+    throw new Error(`每个出口的规则组必须为 1 到 ${CONDITION_GROUP_LIMIT} 个`);
+  }
+  if (exits.some((exit) => exit.groups.some((group) => !group.rules.length || group.rules.length > CONDITION_RULE_LIMIT))) {
+    throw new Error('条件规则必须为 1 到 10 条');
+  }
+  if (rules.some((rule) => {
+    const rightReference = String(rule.right ?? '').trim();
+    return !REFERENCE_PATTERN.test(rule.left)
+      || (rule.rightKind === 'reference' && Boolean(rightReference) && !REFERENCE_PATTERN.test(rightReference));
+  })) {
+    throw new Error('条件只能使用结构化数据引用');
+  }
+}
+
+function compileExpression(config: ConditionConfiguration): { expression: string; inputParameters: Record<string, unknown>; legacy: boolean } {
+  const normalized = normalizeConditionConfiguration(config);
+  assertStructuredRules(normalized.exits);
+  const legacy = usesLegacyConditionExpression(config);
+  let index = 0;
+  const inputParameters: Record<string, unknown> = {};
+  const exitTexts: string[] = [];
+  for (const exit of normalized.exits) {
+    for (const group of exit.groups) {
+      group.rules.forEach((rule, offset) => {
+        inputParameters[`left_${index + offset}`] = rule.left;
+        inputParameters[`right_${index + offset}`] = rule.right;
+      });
+    }
+    const compiled = compileExitExpression(exit, index);
+    exitTexts.push(compiled.text);
+    index = compiled.nextIndex;
+  }
+  if (legacy) {
+    return { expression: `${exitTexts[0]} ? 'true' : 'false'`, inputParameters, legacy: true };
+  }
+  let expression = "'false'";
+  normalized.exits.forEach((exit, exitIndex) => {
+    expression = `${exitTexts[exitIndex]} ? '${exit.id}' : ${expression}`;
+  });
+  return { expression, inputParameters, legacy: false };
+}
+
 function updateTasks(tasks: ConductorTask[], reference: string, config: ConditionConfiguration): [ConductorTask[], boolean] {
   let found = false;
   const visit = (items: ConductorTask[]): ConductorTask[] => items.map((task) => {
     if (task.taskReferenceName === reference) {
       if (task.type !== 'SWITCH') throw new Error('选中的节点不是条件分支');
-      if (!config.rules.length || config.rules.length > 10) throw new Error('条件规则必须为 1 到 10 条');
-      if (config.rules.some((rule) => {
-        const rightReference = String(rule.right ?? '').trim();
-        return !/^\$\{[^{}]+}$/.test(rule.left)
-          || (rule.rightKind === 'reference' && Boolean(rightReference) && !/^\$\{[^{}]+}$/.test(rightReference));
-      })) {
-        throw new Error('条件只能使用结构化数据引用');
-      }
+      const compiled = compileExpression(config);
       found = true;
-      const inputParameters = Object.fromEntries(config.rules.flatMap((rule, index) => [
-        [`left_${index}`, rule.left],
-        [`right_${index}`, rule.right],
-      ]));
-      const separator = config.logic === 'ALL' ? ' && ' : ' || ';
-      const expression = `(${config.rules.map((rule, index) => OPERATOR_EXPRESSION[rule.operator](index)).join(separator)}) ? 'true' : 'false'`;
+      const previousCases = task.decisionCases || {};
+      if (compiled.legacy) {
+        return {
+          ...task,
+          inputParameters: compiled.inputParameters,
+          evaluatorType: 'javascript' as const,
+          expression: compiled.expression,
+          decisionCases: {
+            true: previousCases.true || [],
+            false: previousCases.false?.length ? previousCases.false : (task.defaultCase?.length ? task.defaultCase : previousCases.false || []),
+          },
+          defaultCase: [],
+        };
+      }
+      const normalized = normalizeConditionConfiguration(config);
+      const decisionCases = Object.fromEntries(normalized.exits.map((exit) => [exit.id, previousCases[exit.id] || []]));
+      const defaultCase = task.defaultCase?.length ? task.defaultCase : (previousCases.false || []);
       return {
         ...task,
-        inputParameters,
+        inputParameters: compiled.inputParameters,
         evaluatorType: 'javascript' as const,
-        expression,
-        decisionCases: { true: task.decisionCases?.true || [], false: task.decisionCases?.false || [] },
-        defaultCase: [],
+        expression: compiled.expression,
+        decisionCases,
+        defaultCase,
       };
     }
     const forkTasks = task.forkTasks?.map(visit);

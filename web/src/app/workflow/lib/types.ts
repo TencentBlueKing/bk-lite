@@ -64,6 +64,8 @@ export interface ConductorTask {
   defaultCase?: ConductorTask[];
   evaluatorType?: 'value-param' | 'javascript';
   expression?: string;
+  timeoutSeconds?: number;
+  timeoutPolicy?: 'TIME_OUT_WF' | 'ALERT_ONLY' | 'RETRY';
 }
 
 export interface ConductorDefinition {

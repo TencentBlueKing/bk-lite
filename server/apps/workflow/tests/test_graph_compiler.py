@@ -70,6 +70,68 @@ def test_parallel_edges_generate_hidden_conductor_fork_and_join():
     assert all(not task["taskReferenceName"].startswith("__auto_") for task in definition["tasks"])
 
 
+def test_explicit_join_replaces_hidden_join_and_fails_on_timeout():
+    definition = _definition("start", "left", "right", "gate", "finish")
+    definition["tasks"][3].update(
+        name="join",
+        type="JOIN",
+        joinOn=[],
+        timeoutSeconds=1800,
+        timeoutPolicy="TIME_OUT_WF",
+        inputParameters={"timeoutSeconds": 1800},
+    )
+    metadata = _metadata(
+        [
+            {"source": "trigger_form", "target": "start"},
+            {"source": "start", "target": "left"},
+            {"source": "start", "target": "right"},
+            {"source": "left", "target": "gate"},
+            {"source": "right", "target": "gate"},
+            {"source": "gate", "target": "finish"},
+        ]
+    )
+
+    compiled = compile_canvas_graph(definition, metadata)
+
+    assert [task["taskReferenceName"] for task in compiled["tasks"]] == ["start", "__auto_fork_start", "gate", "finish"]
+    assert compiled["tasks"][2]["joinOn"] == ["left", "right"]
+    assert compiled["tasks"][2]["timeoutSeconds"] == 1800
+    assert compiled["tasks"][2]["timeoutPolicy"] == "TIME_OUT_WF"
+    assert all(not task["taskReferenceName"].startswith("__auto_join") for task in compiled["tasks"])
+
+
+def test_explicit_join_rejects_mutex_condition_exits():
+    definition = _definition("condition", "archive", "alert", "gate")
+    definition["tasks"][0].update(
+        name="condition",
+        type="SWITCH",
+        inputParameters={"left_0": "${workflow.input.matches}", "right_0": True},
+        evaluatorType="javascript",
+        expression="($.left_0 == $.right_0) ? 'true' : 'false'",
+        decisionCases={"true": [], "false": []},
+        defaultCase=[],
+    )
+    definition["tasks"][3].update(
+        name="join",
+        type="JOIN",
+        joinOn=[],
+        timeoutSeconds=1800,
+        inputParameters={"timeoutSeconds": 1800},
+    )
+    metadata = _metadata(
+        [
+            {"source": "trigger_form", "target": "condition"},
+            {"source": "condition", "sourceHandle": "true", "target": "archive"},
+            {"source": "condition", "sourceHandle": "false", "target": "alert"},
+            {"source": "archive", "target": "gate"},
+            {"source": "alert", "target": "gate"},
+        ]
+    )
+
+    with pytest.raises(DefinitionValidationError, match="互斥"):
+        compile_canvas_graph(definition, metadata)
+
+
 def test_edge_mode_rejects_hand_authored_engine_fork_nodes():
     definition = _definition("start")
     definition["tasks"][0]["type"] = "FORK_JOIN"

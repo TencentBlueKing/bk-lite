@@ -393,6 +393,59 @@ def test_structured_condition_supports_migrated_string_operators(expression):
     assert validate_conductor_definition(definition)["tasks"][0]["expression"] == expression
 
 
+def test_grouped_condition_expression_keeps_group_parentheses():
+    definition = {
+        "tasks": [
+            {
+                "name": "condition",
+                "taskReferenceName": "condition_1",
+                "type": "SWITCH",
+                "inputParameters": {
+                    "left_0": "${workflow.input.cpu}",
+                    "right_0": 80,
+                    "left_1": "${workflow.input.region}",
+                    "right_1": "cn",
+                    "left_2": "${workflow.input.force}",
+                    "right_2": True,
+                },
+                "evaluatorType": "javascript",
+                "expression": "(($.left_0 == $.right_0 && $.left_1 == $.right_1) || ($.left_2 == $.right_2)) ? 'publish' : 'false'",
+                "decisionCases": {"publish": []},
+                "defaultCase": [],
+            }
+        ]
+    }
+
+    assert validate_conductor_definition(definition)["tasks"][0]["decisionCases"] == {"publish": []}
+
+
+def test_condition_rejects_unparenthesized_mixed_and_or():
+    definition = {
+        "tasks": [
+            {
+                "name": "condition",
+                "taskReferenceName": "condition_1",
+                "type": "SWITCH",
+                "inputParameters": {
+                    "left_0": "${workflow.input.cpu}",
+                    "right_0": 80,
+                    "left_1": "${workflow.input.region}",
+                    "right_1": "cn",
+                    "left_2": "${workflow.input.force}",
+                    "right_2": True,
+                },
+                "evaluatorType": "javascript",
+                "expression": "($.left_0 == $.right_0 && $.left_1 == $.right_1 || $.left_2 == $.right_2) ? 'publish' : 'false'",
+                "decisionCases": {"publish": []},
+                "defaultCase": [],
+            }
+        ]
+    }
+
+    with pytest.raises(DefinitionValidationError, match="括号"):
+        validate_conductor_definition(definition)
+
+
 def test_condition_rejects_free_javascript_expression():
     definition = {
         "tasks": [

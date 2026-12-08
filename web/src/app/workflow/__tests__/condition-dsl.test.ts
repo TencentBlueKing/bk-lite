@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { configureConditionTask } from '../lib/condition-dsl';
+import {
+  conditionExitPreview,
+  configureConditionTask,
+  normalizeConditionConfiguration,
+  persistConditionConfiguration,
+  presentCondition,
+  type ConditionConfiguration,
+} from '../lib/condition-dsl';
 import type { ConductorDefinition } from '../lib/types';
 
 const definition: ConductorDefinition = {
@@ -63,5 +70,104 @@ describe('结构化条件节点', () => {
     });
 
     expect(configured.tasks[0].expression).toBe(expression);
+  });
+
+  it('组间 OR 生成带组括号的表达式，预览与执行同一套括号', () => {
+    const config: ConditionConfiguration = {
+      presentation: 'grouped',
+      exits: [{
+        id: 'publish',
+        name: '发布',
+        order: 0,
+        groupsRelation: 'OR',
+        groups: [
+          {
+            id: 'group_1',
+            logic: 'AND',
+            rules: [
+              { left: '${workflow.input.cpu}', operator: 'EQ', rightKind: 'literal', right: 80 },
+              { left: '${workflow.input.region}', operator: 'EQ', rightKind: 'literal', right: 'cn' },
+            ],
+          },
+          {
+            id: 'group_2',
+            logic: 'AND',
+            rules: [{ left: '${workflow.input.force}', operator: 'EQ', rightKind: 'literal', right: true }],
+          },
+        ],
+      }],
+    };
+    const configured = configureConditionTask(definition, 'condition', config);
+    expect(configured.tasks[0].expression).toBe(
+      "(($.left_0 == $.right_0 && $.left_1 == $.right_1) || ($.left_2 == $.right_2)) ? 'publish' : 'false'",
+    );
+    expect(configured.tasks[0].decisionCases).toEqual({ publish: [] });
+    expect(configured.tasks[0].defaultCase).toEqual([]);
+    const preview = conditionExitPreview(config.exits![0]);
+    expect(preview).toContain('(组1:');
+    expect(preview).toContain(') OR (组2:');
+  });
+
+  it('旧 ALL/ANY 只迁成单个规则组，表达式和 true/false 键保持原样', () => {
+    const all = {
+      logic: 'ALL' as const,
+      rules: [
+        { left: '${scan.output.cpu}', operator: 'GTE' as const, rightKind: 'literal' as const, right: 80 },
+        { left: '${workflow.input.region}', operator: 'EQ' as const, rightKind: 'reference' as const, right: '${target.output.region}' },
+      ],
+    };
+    const normalizedAll = normalizeConditionConfiguration(all);
+    expect(normalizedAll.exits).toHaveLength(1);
+    expect(normalizedAll.exits[0].groups).toHaveLength(1);
+    expect(normalizedAll.exits[0].groups[0].logic).toBe('AND');
+    const configuredAll = configureConditionTask(definition, 'condition', all);
+    expect(configuredAll.tasks[0].expression).toBe("($.left_0 >= $.right_0 && $.left_1 == $.right_1) ? 'true' : 'false'");
+    expect(configuredAll.tasks[0].decisionCases).toEqual({ true: [], false: [] });
+    expect(configuredAll.tasks[0].defaultCase).toEqual([]);
+
+    const any = {
+      logic: 'ANY' as const,
+      rules: [
+        { left: '${scan.output.cpu}', operator: 'GTE' as const, rightKind: 'literal' as const, right: 80 },
+        { left: '${workflow.input.region}', operator: 'EQ' as const, rightKind: 'literal' as const, right: 'cn' },
+      ],
+    };
+    expect(normalizeConditionConfiguration(any).exits[0].groups).toEqual([
+      expect.objectContaining({ logic: 'OR', rules: any.rules }),
+    ]);
+    expect(configureConditionTask(definition, 'condition', any).tasks[0].expression).toBe(
+      "($.left_0 >= $.right_0 || $.left_1 == $.right_1) ? 'true' : 'false'",
+    );
+    const persisted = persistConditionConfiguration(any, {
+      presentation: 'grouped',
+      exits: normalizeConditionConfiguration(any).exits,
+    });
+    expect(persisted).toEqual({ logic: 'ANY', rules: any.rules, presentation: 'grouped' });
+    expect(persisted).not.toHaveProperty('exits');
+  });
+
+  it('简单模式只折叠同一套 DSL，往返不丢出口和表达式', () => {
+    const grouped: ConditionConfiguration = {
+      presentation: 'grouped',
+      exits: [{
+        id: 'publish',
+        name: '发布',
+        order: 0,
+        groupsRelation: 'OR',
+        groups: [
+          { id: 'group_1', logic: 'AND', rules: [{ left: '${workflow.input.cpu}', operator: 'EQ', rightKind: 'literal', right: 80 }] },
+          { id: 'group_2', logic: 'OR', rules: [{ left: '${workflow.input.region}', operator: 'EQ', rightKind: 'literal', right: 'cn' }] },
+        ],
+      }],
+    };
+    const simple = presentCondition(grouped, 'simple');
+    expect(simple.presentation).toBe('simple');
+    expect(simple.exits).toEqual(grouped.exits);
+    expect(configureConditionTask(definition, 'condition', simple).tasks[0].expression).toBe(
+      configureConditionTask(definition, 'condition', grouped).tasks[0].expression,
+    );
+    const restored = presentCondition(simple, 'grouped');
+    expect(restored.exits).toEqual(grouped.exits);
+    expect(restored.presentation).toBe('grouped');
   });
 });
