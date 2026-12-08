@@ -38,10 +38,9 @@ CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL") or "redis://127.0.0.1:6379/1"
 
 if IS_USE_CELERY:
     INSTALLED_APPS = locals().get("INSTALLED_APPS", [])
-    INSTALLED_APPS += (
-        "django_celery_beat",
-        "django_celery_results",
-    )
+    if "django_celery_beat" not in INSTALLED_APPS:
+        INSTALLED_APPS += ("django_celery_beat",)
+    INSTALLED_APPS += ("django_celery_results",)
     CELERY_ENABLE_UTC = True
     CELERY_WORKER_POOL = "prefork"
     CELERY_TASK_QUEUES = declared_queues()

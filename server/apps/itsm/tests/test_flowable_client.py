@@ -1,3 +1,5 @@
+from unittest.mock import Mock
+
 import requests
 
 from apps.itsm.flowable.client import FlowableClient, FlowableError
@@ -36,3 +38,10 @@ def test_client_raises_flowable_error(monkeypatch):
         assert exc.status == 404
     else:
         raise AssertionError("should fail")
+
+
+def test_client_reads_locked_external_job():
+    client = FlowableClient("http://flowable", "admin", "secret")
+    client._request = Mock(return_value={"id": "job-1", "lockOwner": "itsm"})
+    assert client.get_external_job("job-1")["lockOwner"] == "itsm"
+    client._request.assert_called_once_with("GET", "/flowable-rest/external-job-api/jobs/job-1")

@@ -2,11 +2,54 @@ import React, { type ComponentProps } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ProgressNode } from './ticket-flow-board';
+import { ProgressNode, traversedEdgeIds, withPassedGateways } from './ticket-flow-board';
 
 vi.mock('@xyflow/react', () => ({ Handle: () => null, Position: { Left: 'left', Right: 'right' } }));
 vi.mock('./ticket-collaboration', () => ({ formatTicketTime: (value: string) => value }));
 afterEach(cleanup);
+
+it('单线分支结束时不把未经过的并行汇合标成已流转', () => {
+  const nodes = [
+    { id: 'branch', name: '分支', type: 'branch', state: 'waiting' },
+    { id: 'task_a', name: '并行任务甲', type: 'handle', state: 'waiting' },
+    { id: 'task_b', name: '并行任务乙', type: 'handle', state: 'waiting' },
+    { id: 'join', name: '并行汇合', type: 'parallel', state: 'waiting' },
+    { id: 'single', name: '单线处理', type: 'handle', state: 'done' },
+    { id: 'end', name: '结束', type: 'end', state: 'done' },
+  ];
+  const edges = [
+    { from: 'branch', to: 'task_a' }, { from: 'branch', to: 'single' },
+    { from: 'task_a', to: 'task_b' }, { from: 'task_b', to: 'join' },
+    { from: 'join', to: 'end' }, { from: 'single', to: 'end' },
+  ];
+  const result = withPassedGateways(nodes as Parameters<typeof withPassedGateways>[0], edges);
+  expect(result.find(node => node.id === 'join')?.state).toBe('waiting');
+  expect(result.find(node => node.id === 'branch')?.state).toBe('done');
+});
+
+it('包容汇合在单条被选中的分支完成后标成已流转', () => {
+  const nodes = [
+    { id: 'a', name: '任务甲', type: 'handle', state: 'done' },
+    { id: 'b', name: '任务乙', type: 'handle', state: 'waiting' },
+    { id: 'join', name: '包容汇合', type: 'converge', state: 'waiting' },
+    { id: 'end', name: '结束', type: 'end', state: 'done' },
+  ] as Parameters<typeof withPassedGateways>[0];
+  const edges = [{ from: 'a', to: 'join' }, { from: 'b', to: 'join' }, { from: 'join', to: 'end' }];
+  expect(withPassedGateways(nodes, edges).find(node => node.id === 'join')?.state).toBe('done');
+});
+
+it('多个出口汇入同一结束节点时不误标未走的分支线', () => {
+  const nodes = [
+    { id: 'branch', name: '分支', type: 'branch', state: 'done' },
+    { id: 'single', name: '单线', type: 'handle', state: 'done' },
+    { id: 'end', name: '结束', type: 'end', state: 'done' },
+  ] as Parameters<typeof traversedEdgeIds>[0];
+  const edges = [{ from: 'branch', to: 'single' }, { from: 'branch', to: 'end' }, { from: 'single', to: 'end' }];
+  const traversed = traversedEdgeIds(nodes, edges);
+  expect(traversed.has('branch->single')).toBe(true);
+  expect(traversed.has('branch->end')).toBe(false);
+  expect(traversed.has('single->end')).toBe(true);
+});
 
 it('节点保持简洁，聚焦后显示完整参与人和时间', async () => {
   const props = { data: { label: '主管审批', nodeType: 'approval', state: 'done', outcome: 'accepted', assignees: ['张三', '李四'], started_at: '2026-11-12 10:00', finished_at: '2026-11-12 10:05' } } as ComponentProps<typeof ProgressNode>;

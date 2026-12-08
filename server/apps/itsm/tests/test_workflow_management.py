@@ -27,13 +27,52 @@ def test_list_displays_version_number_and_permissions():
     version = WorkflowVersion.objects.create(workflow=workflow, version_no=3, is_published=True)
     workflow.current_version = version
     workflow.save()
+    WorkflowVersion.objects.create(workflow=workflow, version_no=4, is_published=False)
     response = workflows(request(permissions=["workflow-View"]))
     payload = json.loads(response.content)["data"]
     assert payload["items"][0]["current_version_no"] == 3
     assert payload["items"][0]["published_version_no"] == 3
+    assert payload["items"][0]["draft_version_no"] == 4
     assert payload["can_publish"] is False
     assert enable_version(request(permissions=["workflow-Publish"]), workflow.id, version.id).status_code == 405
     assert enable_version(request("post", permissions=["workflow-View"]), workflow.id, version.id).status_code == 403
+
+
+def test_can_read_published_version_without_replacing_newer_draft():
+    from apps.itsm.views.api import workflow_design
+
+    workflow = Workflow.objects.create(key="historical_read", name="查看旧版")
+    published = WorkflowVersion.objects.create(workflow=workflow, version_no=6, design={"nodes": [{"id": "v6"}], "edges": []}, is_published=True)
+    draft = WorkflowVersion.objects.create(workflow=workflow, version_no=7, design={"nodes": [{"id": "v7"}], "edges": []})
+    workflow.current_version = published
+    workflow.save(update_fields=["current_version"])
+    read = request(permissions=["workflow-Edit"])
+    read.GET = {"version": "6"}
+    response = workflow_design(read, workflow.pk)
+    payload = json.loads(response.content)["data"]
+    assert payload["nodes"] == published.design["nodes"]
+    assert payload["version_no"] == 6 and payload["locked"] is True
+    draft.refresh_from_db()
+    assert draft.design["nodes"] == [{"id": "v7"}]
+
+
+def test_discard_latest_draft_returns_to_published_version():
+    from apps.itsm.views.api import discard_workflow_draft, workflow_design
+
+    workflow = Workflow.objects.create(key="discard_draft", name="丢弃草稿")
+    published = WorkflowVersion.objects.create(workflow=workflow, version_no=6, design={"nodes": [{"id": "v6"}]}, is_published=True)
+    draft = WorkflowVersion.objects.create(workflow=workflow, version_no=7, design={"nodes": [{"id": "v7"}]})
+    workflow.current_version = published
+    workflow.save(update_fields=["current_version"])
+    url = f"/api/v1/itsm/api/workflows/{workflow.pk}/versions/{draft.pk}/"
+    assert resolve(url).func is discard_workflow_draft
+    assert discard_workflow_draft(request("delete", permissions=["workflow-View"]), workflow.pk, draft.pk).status_code == 403
+    assert discard_workflow_draft(request("delete", permissions=["workflow-Edit"], domain="other"), workflow.pk, draft.pk).status_code == 404
+    assert discard_workflow_draft(request("delete", permissions=["workflow-Edit"]), workflow.pk, published.pk).status_code == 400
+    assert discard_workflow_draft(request("delete", permissions=["workflow-Edit"]), workflow.pk, draft.pk).status_code == 200
+    assert not WorkflowVersion.objects.filter(pk=draft.pk).exists()
+    assert workflow.versions.count() == 1
+    assert json.loads(workflow_design(request(permissions=["workflow-Edit"]), workflow.pk).content)["data"]["version_no"] == 6
 
 
 def test_global_import_rejects_non_object_without_creating_records():
@@ -123,3 +162,17 @@ def test_copy_published_version_to_independent_editable_workflow():
     assert clone.versions.get().version_no == 1 and not clone.versions.get().is_published
     original.refresh_from_db()
     assert original.current_version_id == version.id and original.versions.count() == 1
+
+
+def test_copy_draft_to_independent_workflow():
+    from apps.itsm.views.api import duplicate_workflow_version
+
+    original = Workflow.objects.create(key="copy_draft", name="草稿流程")
+    draft = WorkflowVersion.objects.create(
+        workflow=original, version_no=2, design={"nodes": [], "edges": [], "form_schema": {"fields": [{"key": "title", "type": "text"}]}}
+    )
+    response = duplicate_workflow_version(request("post", permissions=["workflow-Add", "workflow-Edit"]), original.pk, 2)
+    assert response.status_code == 200
+    clone = Workflow.objects.get(pk=json.loads(response.content)["data"]["id"])
+    assert clone.versions.get().design == draft.design
+    assert clone.form.current_version.schema == draft.design["form_schema"]

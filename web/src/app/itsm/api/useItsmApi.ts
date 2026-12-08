@@ -104,7 +104,7 @@ export function useItsmApi() {
     [put],
   );
   const listJobOptions = useCallback(() => get<WorkflowJobOptions>('/itsm/api/workflows/job-options/', { suppressErrorNotification: true }), [get]);
-  const getDesign = useCallback((id: number) => get(`/itsm/api/workflows/${id}/design/`), [get]);
+  const getDesign = useCallback((id: number, version?: number) => get(`/itsm/api/workflows/${id}/design/${version ? `?version=${version}` : ''}`), [get]);
   const saveDesign = useCallback(
     (id: number, design: unknown) => put(`/itsm/api/workflows/${id}/design/`, design),
     [put],
@@ -238,6 +238,7 @@ export function useItsmApi() {
   const deleteDataRows = useCallback((id: number, ids: number[]) => post(`/itsm/api/data_tables/${id}/rows/delete/`, { ids }), [post]);
   const listDataRows = useCallback((id: number, page = 1, pageSize = 20) => get(`/itsm/api/data_tables/${id}/rows/?page=${page}&page_size=${pageSize}`), [get]);
   const listWorkflowVersions = useCallback((id: number) => get(`/itsm/api/workflows/${id}/versions/`, { suppressErrorNotification: true }), [get]);
+  const discardWorkflowDraft = useCallback((workflowId: number, versionId: number) => del(`/itsm/api/workflows/${workflowId}/versions/${versionId}/`), [del]);
   const enableWorkflowVersion = useCallback((workflowId: number, versionId: number) => post(`/itsm/api/workflows/${workflowId}/versions/${versionId}/enable/`, {}), [post]);
   const listComments = useCallback((id: number) => get(`/itsm/api/tickets/${id}/comments/`), [get]);
   const addComment = useCallback((id: number, content: string, parent_id?: number, attachment_ids?: number[]) => post(`/itsm/api/tickets/${id}/comments/`, { content, parent_id, attachment_ids }), [post]);
@@ -389,6 +390,7 @@ export function useItsmApi() {
     deleteDataRows,
     listDataRows, getDataTable, saveDataTable, saveDataRow,
     listWorkflowVersions,
+    discardWorkflowDraft,
     enableWorkflowVersion,
     listComments,
     addComment,

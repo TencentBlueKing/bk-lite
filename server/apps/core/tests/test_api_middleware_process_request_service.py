@@ -5,9 +5,12 @@
 断言：无 token 放过、认证成功/失败/异常三分支的真实输出与副作用。
 """
 
+import json
 from types import SimpleNamespace
 
 import pytest
+from django.db import OperationalError
+from django.utils.functional import SimpleLazyObject
 
 from apps.core.middlewares import api_middleware as mod
 from apps.core.middlewares.api_middleware import APISecretMiddleware
@@ -71,6 +74,19 @@ class TestProcessRequest:
         resp = _mw().process_request(_req(token="bad"))
         assert resp.status_code == 403
 
+    def test_failed_auth_does_not_load_session_user(self, mocker):
+        mocker.patch.object(mod.settings, "API_TOKEN_HEADER_NAME", "HTTP_API_TOKEN", create=True)
+        mocker.patch.object(mod, "auth").authenticate.return_value = None
+
+        def unavailable_user():
+            raise OperationalError("session unavailable")
+
+        req = _req(token="bad")
+        req.user = SimpleLazyObject(unavailable_user)
+        resp = _mw().process_request(req)
+
+        assert resp.status_code == 403
+
     def test_auth_exception_returns_500(self, mocker):
         mocker.patch.object(mod.settings, "API_TOKEN_HEADER_NAME", "HTTP_API_TOKEN", create=True)
         auth = mocker.patch.object(mod, "auth")
@@ -78,6 +94,30 @@ class TestProcessRequest:
 
         resp = _mw().process_request(_req(token="x"))
         assert resp.status_code == 500
+
+    def test_database_unavailable_returns_503(self, mocker):
+        mocker.patch.object(mod.settings, "API_TOKEN_HEADER_NAME", "HTTP_API_TOKEN", create=True)
+        auth = mocker.patch.object(mod, "auth")
+        auth.authenticate.side_effect = OperationalError("connection limit")
+
+        resp = _mw().process_request(_req(token="x"))
+        assert resp.status_code == 503
+        assert b"temporarily unavailable" in resp.content.lower()
+
+    def test_database_unavailable_does_not_load_session_user(self, mocker):
+        mocker.patch.object(mod.settings, "API_TOKEN_HEADER_NAME", "HTTP_API_TOKEN", create=True)
+        mocker.patch.object(mod, "auth").authenticate.side_effect = OperationalError("connection limit")
+
+        def unavailable_user():
+            raise OperationalError("session unavailable")
+
+        req = _req(token="x")
+        req.user = SimpleLazyObject(unavailable_user)
+        req.LANGUAGE_CODE = "zh-Hans"
+        resp = _mw().process_request(req)
+
+        assert resp.status_code == 503
+        assert "服务暂不可用" in json.loads(resp.content)["message"]
 
 
 class TestGetLoader:

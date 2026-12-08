@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.core.cache.backends.locmem import LocMemCache
+from django.db import OperationalError
 
 from apps.core.backends import APISecretAuthBackend, _collect_ancestor_group_ids
 from apps.core.decorators.api_permission import HasPermission, HasRole
@@ -96,8 +97,8 @@ class TestCollectAncestorGroupIds:
     def test_single_group_no_parent(self):
         """单个无父组：只返回自身 ID"""
         rows = [(10, 0, True)]
-        with patch("apps.core.backends.Group") as MockGroup:
-            MockGroup.objects.values_list.return_value = self._make_values_list(rows)
+        with patch("apps.core.backends.GroupUtils.active_queryset") as active_queryset:
+            active_queryset.return_value.values_list.return_value = self._make_values_list(rows)
             result = _collect_ancestor_group_ids([10])
         assert result == {10}
 
@@ -105,8 +106,8 @@ class TestCollectAncestorGroupIds:
         """沿 parent_id 链向上收集祖先 ID"""
         # 10 -> 20 -> 30 (根)，所有层都 allow_inherit_roles=True
         rows = [(10, 20, True), (20, 30, True), (30, 0, True)]
-        with patch("apps.core.backends.Group") as MockGroup:
-            MockGroup.objects.values_list.return_value = self._make_values_list(rows)
+        with patch("apps.core.backends.GroupUtils.active_queryset") as active_queryset:
+            active_queryset.return_value.values_list.return_value = self._make_values_list(rows)
             result = _collect_ancestor_group_ids([10])
         assert result == {10, 20, 30}
 
@@ -117,8 +118,8 @@ class TestCollectAncestorGroupIds:
         """
         # 10 -> 20 (allow=False) -> 30
         rows = [(10, 20, True), (20, 30, False), (30, 0, True)]
-        with patch("apps.core.backends.Group") as MockGroup:
-            MockGroup.objects.values_list.return_value = self._make_values_list(rows)
+        with patch("apps.core.backends.GroupUtils.active_queryset") as active_queryset:
+            active_queryset.return_value.values_list.return_value = self._make_values_list(rows)
             result = _collect_ancestor_group_ids([10])
         # 所有祖先均被收入，以确保有界加载包含完整父链供 collect_roles 判断
         assert result == {10, 20, 30}
@@ -126,13 +127,12 @@ class TestCollectAncestorGroupIds:
     def test_only_values_list_called_not_prefetch_all(self):
         """修复验证：_collect_ancestor_group_ids 只用 values_list，不调用 prefetch_related().all()"""
         rows = [(10, 0, True)]
-        with patch("apps.core.backends.Group") as MockGroup:
-            MockGroup.objects.values_list.return_value = self._make_values_list(rows)
+        with patch("apps.core.backends.GroupUtils.active_queryset") as active_queryset:
+            active_queryset.return_value.values_list.return_value = self._make_values_list(rows)
             _collect_ancestor_group_ids([10])
-        # 必须调用过 values_list
-        MockGroup.objects.values_list.assert_called_once_with("id", "parent_id", "allow_inherit_roles")
-        # 不能调用 prefetch_related（那是全表扫描的旧路径）
-        MockGroup.objects.prefetch_related.assert_not_called()
+        active_queryset.assert_called_once_with()
+        active_queryset.return_value.values_list.assert_called_once_with("id", "parent_id", "allow_inherit_roles")
+        active_queryset.return_value.prefetch_related.assert_not_called()
 
 
 # ============================================================================
@@ -141,36 +141,29 @@ class TestCollectAncestorGroupIds:
 
 
 def _make_group_qs(groups):
-    """构造 Group.objects.prefetch_related('roles').filter(id__in=...) 返回值"""
     mock_qs = MagicMock()
     mock_qs.__iter__ = lambda s: iter(groups)
     return mock_qs
 
 
-def _patch_two_step_query(groups, ancestor_ids=None):
-    """
-    同时 patch values_list（轻量查询）和 prefetch_related+filter（有界加载）。
-
-    groups: MockGroupWithRoles 列表（这些就是要被加载的 Group 对象）
-    ancestor_ids: 若为 None 则自动从 groups 推断
-    """
-    if ancestor_ids is None:
-        ancestor_ids = {g.id for g in groups}
-
-    # 构造 values_list 返回值：(id, parent_id, allow_inherit_roles)
+def _patch_two_step_query(groups):
     vl_rows = [(g.id, g.parent_id or 0, g.allow_inherit_roles) for g in groups]
     vl_mock = MagicMock()
     vl_mock.__iter__ = lambda s: iter(vl_rows)
+    metadata_qs = MagicMock()
+    metadata_qs.values_list.return_value = vl_mock
+    filtered_qs = MagicMock()
 
-    # 构造 prefetch_related().filter() 返回值
-    pf_mock = MagicMock()
-    pf_mock.filter.return_value = _make_group_qs(groups)
+    def choose_queryset(**kwargs):
+        if "id__in" not in kwargs:
+            return metadata_qs
+        selected_ids = set(kwargs["id__in"])
+        filtered_qs.prefetch_related.return_value = _make_group_qs([group for group in groups if group.id in selected_ids])
+        return filtered_qs
 
-    group_mock = MagicMock()
-    group_mock.objects.values_list.return_value = vl_mock
-    group_mock.objects.prefetch_related.return_value = pf_mock
-
-    return group_mock
+    active_queryset = MagicMock(side_effect=choose_queryset)
+    active_queryset.filtered_qs = filtered_qs
+    return active_queryset
 
 
 @pytest.mark.django_db
@@ -189,11 +182,9 @@ class TestGetUserAllRoles:
         backend = APISecretAuthBackend()
         user = MockUser(username="directuser", group_list=[])
 
-        with patch("apps.core.backends.Group") as MockGroupModel:
+        with patch("apps.core.backends.GroupUtils.active_queryset") as active_queryset:
             result = backend._get_user_all_roles(user)
-            # group_list 为空，不应查询 Group 表
-            MockGroupModel.objects.values_list.assert_not_called()
-            MockGroupModel.objects.prefetch_related.assert_not_called()
+            active_queryset.assert_not_called()
 
         assert result == {1, 2, 3}
 
@@ -204,7 +195,7 @@ class TestGetUserAllRoles:
 
         group = MockGroupWithRoles(id=10, roles=[MockRole(100), MockRole(101)])
 
-        with patch("apps.core.backends.Group", _patch_two_step_query([group])):
+        with patch("apps.core.backends.GroupUtils.active_queryset", _patch_two_step_query([group])):
             result = backend._get_user_all_roles(user)
 
         assert result == {100, 101}
@@ -219,7 +210,7 @@ class TestGetUserAllRoles:
 
         group = MockGroupWithRoles(id=10, roles=[MockRole(100)])
 
-        with patch("apps.core.backends.Group", _patch_two_step_query([group])):
+        with patch("apps.core.backends.GroupUtils.active_queryset", _patch_two_step_query([group])):
             result = backend._get_user_all_roles(user)
 
         assert result == {1, 2, 100}
@@ -234,7 +225,7 @@ class TestGetUserAllRoles:
         group20 = MockGroupWithRoles(id=20, parent_id=30, allow_inherit_roles=True, roles=[MockRole(200)])
         group30 = MockGroupWithRoles(id=30, parent_id=None, allow_inherit_roles=True, roles=[MockRole(300)])
 
-        with patch("apps.core.backends.Group", _patch_two_step_query([group10, group20, group30])):
+        with patch("apps.core.backends.GroupUtils.active_queryset", _patch_two_step_query([group10, group20, group30])):
             result = backend._get_user_all_roles(user)
 
         assert result == {100, 200, 300}
@@ -250,7 +241,7 @@ class TestGetUserAllRoles:
         group20 = MockGroupWithRoles(id=20, parent_id=30, allow_inherit_roles=False, roles=[MockRole(200)])
         group30 = MockGroupWithRoles(id=30, parent_id=None, allow_inherit_roles=True, roles=[MockRole(300)])
 
-        with patch("apps.core.backends.Group", _patch_two_step_query([group10, group20, group30])):
+        with patch("apps.core.backends.GroupUtils.active_queryset", _patch_two_step_query([group10, group20, group30])):
             result = backend._get_user_all_roles(user)
 
         # collect_roles 检查父级的 allow_inherit_roles：group20.allow_inherit=False → 停止
@@ -264,7 +255,7 @@ class TestGetUserAllRoles:
 
         group = MockGroupWithRoles(id=10, roles=[MockRole(100)])
 
-        with patch("apps.core.backends.Group", _patch_two_step_query([group])):
+        with patch("apps.core.backends.GroupUtils.active_queryset", _patch_two_step_query([group])):
             result = backend._get_user_all_roles(user)
 
         assert result == {100}
@@ -278,20 +269,16 @@ class TestGetUserAllRoles:
         user = MockUser(role_list=[], group_list=[10])
 
         group = MockGroupWithRoles(id=10, roles=[MockRole(100)])
-        mock_group_cls = _patch_two_step_query([group])
+        active_queryset = _patch_two_step_query([group])
 
-        with patch("apps.core.backends.Group", mock_group_cls):
+        with patch("apps.core.backends.GroupUtils.active_queryset", active_queryset):
             backend._get_user_all_roles(user)
 
-        # 必须调用 prefetch_related("roles").filter(id__in=...)
-        mock_group_cls.objects.prefetch_related.assert_called_once_with("roles")
-        pf_mock = mock_group_cls.objects.prefetch_related.return_value
-        # filter 被调用且参数包含 id__in（有界查询）
-        pf_mock.filter.assert_called_once()
-        call_kwargs = pf_mock.filter.call_args[1]
+        assert active_queryset.call_count == 2
+        call_kwargs = active_queryset.call_args_list[1].kwargs
         assert "id__in" in call_kwargs, "必须使用 filter(id__in=...) 有界查询，而非 .all() 全表扫描"
-        # .all() 不应被直接调用（全表扫描的旧路径）
-        pf_mock.all.assert_not_called()
+        active_queryset.filtered_qs.prefetch_related.assert_called_once_with("roles")
+        active_queryset.filtered_qs.all.assert_not_called()
 
 
 # ============================================================================
@@ -532,6 +519,21 @@ class TestPopulateUserPermissions:
         assert user.permission == {}
         assert user.is_superuser is False
         assert user.role_ids == []
+
+    def test_database_unavailable_is_not_treated_as_empty_permissions(self):
+        backend = APISecretAuthBackend()
+        user = MockUser(username="db-unavailable")
+
+        with patch("apps.core.backends.get_user_permission_version", side_effect=OperationalError("connection limit")):
+            with pytest.raises(OperationalError):
+                backend._populate_user_permissions(user, 1)
+
+    def test_api_token_lookup_database_error_is_not_treated_as_invalid_token(self):
+        backend = APISecretAuthBackend()
+
+        with patch("apps.core.backends.UserAPISecret.find_by_api_secret", side_effect=OperationalError("connection limit")):
+            with pytest.raises(OperationalError):
+                backend.authenticate(api_token="valid-token")
 
     def test_version_change_clears_api_secret_team_scope(self):
         """权限代际在快照计算期间变化时，组织范围也必须 fail closed。"""

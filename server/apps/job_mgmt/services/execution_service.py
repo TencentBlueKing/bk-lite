@@ -55,6 +55,14 @@ class ExecutionDispatchError(Exception):
         self.status_code = 503
 
 
+class ExecutionAlreadySubmitted(Exception):
+    """相同提交键的作业已存在。"""
+
+    def __init__(self, execution: JobExecution):
+        super().__init__("作业提交键已存在")
+        self.execution = execution
+
+
 class ExecutionService:
     """作业执行业务编排（无状态，纯类方法）。"""
 
@@ -163,7 +171,9 @@ class ExecutionService:
     # ---------------- 创建 + 派发：三个入口 ---------------- #
 
     @classmethod
-    def create_quick_execution(cls, *, data, team, authorized_team_ids, username, timeout_explicit, credential_actor=None) -> JobExecution:
+    def create_quick_execution(
+        cls, *, data, team, authorized_team_ids, username, timeout_explicit, credential_actor=None, client_request_id=None
+    ) -> JobExecution:
         """快速执行：校验对象 → 危险检测 → 创建执行记录 → 派发任务。
 
         Args:
@@ -172,6 +182,7 @@ class ExecutionService:
             authorized_team_ids: 当前用户授权团队集合（超管为 None）。
             username: 执行人。
             timeout_explicit: 请求体是否显式传了 timeout（决定是否回退脚本默认超时）。
+            client_request_id: 已确认的自定义脚本提交键。
         """
         execution = cls.prepare_quick_execution(
             data=data,
@@ -180,12 +191,24 @@ class ExecutionService:
             username=username,
             timeout_explicit=timeout_explicit,
             credential_actor=credential_actor,
+            client_request_id=client_request_id,
         )
         cls._dispatch_or_raise(execution)
         return execution
 
     @classmethod
-    def prepare_quick_execution(cls, *, data, team, authorized_team_ids, username, timeout_explicit, credential_actor=None, client_request_id=None):
+    def prepare_quick_execution(
+        cls,
+        *,
+        data,
+        team,
+        authorized_team_ids,
+        username,
+        timeout_explicit,
+        credential_actor=None,
+        client_request_id=None,
+        allow_saved_script_request_id=False,
+    ):
         """执行快速作业的相同校验并持久化，允许调用方将作业与业务回执在同一事务提交。"""
         target_source = data["target_source"]
         target_list = data["target_list"]
@@ -194,6 +217,8 @@ class ExecutionService:
 
         script = cls.fetch_authorized_script(data["script_id"], authorized_team_ids) if data.get("script_id") else None
         playbook = cls.fetch_authorized_playbook(data["playbook_id"], authorized_team_ids) if data.get("playbook_id") else None
+        if client_request_id and (script or playbook) and not (script and allow_saved_script_request_id):
+            raise ExecutionAuthorizationError("作业提交键只用于已确认的自定义脚本")
 
         name = data["name"]
         timeout = data.get("timeout", DEFAULT_TIMEOUT)
@@ -227,7 +252,7 @@ class ExecutionService:
             script_content = script.content if script is not None else data.get("script_content", "")
             script_type = script.script_type if script is not None else data.get("script_type", "")
             cls.check_dangerous_command(script_content, team)
-            execution = JobExecution.objects.create(
+            attrs = dict(
                 name=name,
                 job_type=JobType.SCRIPT,
                 status=ExecutionStatus.PENDING,
@@ -255,6 +280,16 @@ class ExecutionService:
                 created_by=username,
                 updated_by=username,
             )
+
+            if client_request_id:
+                from apps.job_mgmt.services.execution_timeout_service import ExecutionTimeoutService
+
+                attrs["converge_deadline_at"] = ExecutionTimeoutService.pending_deadline()
+                execution, created = JobExecution.objects.get_or_create(client_request_id=client_request_id, defaults=attrs)
+                if not created:
+                    raise ExecutionAlreadySubmitted(execution)
+            else:
+                execution = JobExecution.objects.create(**attrs)
 
         return execution
 

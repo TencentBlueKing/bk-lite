@@ -1,4 +1,5 @@
 import os
+import time
 from pathlib import Path
 
 from celery import shared_task
@@ -79,7 +80,7 @@ def auto_tick():
     """领取 Flowable itsm.auto 外部作业并记一条执行。"""
     from django.conf import settings
 
-    from apps.itsm.flowable.client import FlowableClient, FlowableError
+    from apps.itsm.flowable.client import AUTO_ACQUIRE_BATCH_SIZE, FlowableClient, FlowableError
     from apps.itsm.services.todo_sync import drain_deliveries
 
     drain_deliveries()
@@ -94,31 +95,39 @@ def auto_tick():
     operations = reconcile_manual_operations(client)
     recovered = reconcile_stale_executions(client)
     done = 0
+    started = time.monotonic()
+    from apps.itsm.services.external_jobs import poll_awaiting_job_templates, reconcile_tickets
+
+    resumed = poll_awaiting_job_templates(client, deadline=started + 15)
     for topic in ("itsm.auto", "itsm.notify"):
-        try:
-            jobs = client.acquire_jobs(topic)
-        except FlowableError as exc:
-            logger.warning(
-                "event=itsm_auto_acquire_failed topic=%s failed_stage=acquire_jobs error_type=%s status_code=%s",
-                topic,
-                type(exc).__name__,
-                exc.status,
-            )
-            continue
-        for job in jobs:
-            from apps.itsm.services.external_jobs import process_job
+        for batch in range(4):
+            if batch and time.monotonic() - started >= 15:
+                break
+            try:
+                jobs = client.acquire_jobs(topic)
+            except FlowableError as exc:
+                logger.warning(
+                    "event=itsm_auto_acquire_failed topic=%s failed_stage=acquire_jobs error_type=%s status_code=%s",
+                    topic,
+                    type(exc).__name__,
+                    exc.status,
+                )
+                break
+            for job in jobs:
+                from apps.itsm.services.external_jobs import process_job
 
-            if process_job(client, job):
-                done += 1
-    from apps.itsm.services.external_jobs import reconcile_tickets
-
+                if process_job(client, job):
+                    done += 1
+            if len(jobs) < AUTO_ACQUIRE_BATCH_SIZE:
+                break
     reconciled = reconcile_tickets(client)
-    result = {"acquired": done, "reconciled": reconciled, "starts": starts, "operations": operations, "stale_jobs": recovered}
-    if done or reconciled or starts or operations or recovered:
-        log = logger.info if done or starts or operations or recovered else logger.debug
+    result = {"acquired": done, "resumed": resumed, "reconciled": reconciled, "starts": starts, "operations": operations, "stale_jobs": recovered}
+    if done or resumed or reconciled or starts or operations or recovered:
+        log = logger.info if done or resumed or starts or operations or recovered else logger.debug
         log(
-            "event=itsm_auto_tick_summary acquired=%s reconciled=%s starts=%s operations=%s stale_jobs=%s",
+            "event=itsm_auto_tick_summary acquired=%s resumed=%s reconciled=%s starts=%s operations=%s stale_jobs=%s",
             done,
+            resumed,
             reconciled,
             starts,
             operations,
