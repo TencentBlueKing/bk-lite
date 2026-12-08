@@ -590,7 +590,8 @@ const ApplicationTopologyGraphView = ({
           style={{
             width: layout.width,
             height: layout.height,
-            zoom: view.scale,
+            transform: `scale(${view.scale})`,
+            transformOrigin: 'top left',
           }}
         >
           {layout.bands.map((band) => (
