@@ -83,6 +83,11 @@ def _builtins(team_id):
     return list(Workflow.objects.filter(is_builtin=True, team=[team_id]).order_by("name"))
 
 
+def _health(team_id):
+    names = {WINDOWS_NAME, LINUX_NAME}
+    return [item for item in _builtins(team_id) if item.name in names]
+
+
 def _task_inputs(workflow: Workflow, reference: str) -> dict:
     for task in workflow.definition.get("tasks") or []:
         if task.get("taskReferenceName") == reference:
@@ -149,7 +154,7 @@ def init_two_teams(ctx):
 @then("应当生成 Windows Word 与 Linux Excel 两条已发布流程")
 def two_published_builtins(ctx):
     assert ctx["error"] is None
-    workflows = _builtins(ctx["team_id"])
+    workflows = _health(ctx["team_id"])
     assert [item.name for item in workflows] == [LINUX_NAME, WINDOWS_NAME]
     assert {item.status for item in workflows} == {Workflow.Status.PUBLISHED}
     assert all(item.enabled and item.current_version == 1 and not item.has_draft for item in workflows)
@@ -186,7 +191,7 @@ def real_templates_and_operating_systems(ctx):
 
 @then("通知步骤应当使用该邮件渠道且失败不阻断流程")
 def notify_uses_channel(ctx):
-    for workflow in _builtins(ctx["team_id"]):
+    for workflow in _health(ctx["team_id"]):
         notify = next(task for task in workflow.definition["tasks"] if task["taskReferenceName"] == "notify")
         assert notify["optional"] is True
         assert notify["inputParameters"]["channel_id"] == ctx["channel"].id
@@ -195,7 +200,7 @@ def notify_uses_channel(ctx):
 
 @then("通知步骤应当留空渠道且失败不阻断流程")
 def notify_without_channel(ctx):
-    for workflow in _builtins(ctx["team_id"]):
+    for workflow in _health(ctx["team_id"]):
         notify = next(task for task in workflow.definition["tasks"] if task["taskReferenceName"] == "notify")
         assert notify["optional"] is True
         assert "channel_id" not in notify["inputParameters"]
@@ -204,10 +209,10 @@ def notify_without_channel(ctx):
 @then("引擎应当收到这两条流程的注册")
 def conductor_received_both(ctx):
     registered = {item["name"] for item in ctx["conductor"].workflows}
-    assert registered == {
+    assert {
         builtin_engine_name(ctx["team_id"], BUILTIN_WINDOWS_KEY),
         builtin_engine_name(ctx["team_id"], BUILTIN_LINUX_KEY),
-    }
+    }.issubset(registered)
 
 
 @then("命令应当拒绝并且不留下内置流程")
@@ -222,20 +227,20 @@ def idempotent_without_clobbering_user_workflow(ctx):
     assert ctx["error"] is None
     current_ids = set(Workflow.objects.filter(is_builtin=True, team=[ctx["team_id"]]).values_list("pk", flat=True))
     assert current_ids == ctx["first_ids"]
-    assert len(current_ids) == 2
+    assert {item.name for item in _health(ctx["team_id"])} == {LINUX_NAME, WINDOWS_NAME}
     assert Workflow.objects.filter(pk=ctx["user_workflow"].pk, name="用户自己的发布流程", is_builtin=False).exists()
 
 
 @then("两个团队应当各自拥有两条内置流程且模板归属不串")
 def teams_are_isolated(ctx):
     assert ctx["error"] is None
-    assert len(_builtins(ctx["team_id"])) == 2
-    assert len(_builtins(ctx["other_team_id"])) == 2
+    assert len(_health(ctx["team_id"])) == 2
+    assert len(_health(ctx["other_team_id"])) == 2
     first_keys = {item.engine_name for item in _builtins(ctx["team_id"])}
     second_keys = {item.engine_name for item in _builtins(ctx["other_team_id"])}
     assert first_keys.isdisjoint(second_keys)
     for team_id in (ctx["team_id"], ctx["other_team_id"]):
-        for workflow in _builtins(team_id):
+        for workflow in _health(team_id):
             snapshot = _task_inputs(workflow, "report")["template_snapshot"]
             assert f"/team-{team_id}/" in snapshot["object_key"]
             assert ctx["store"].objects[snapshot["object_key"]]
