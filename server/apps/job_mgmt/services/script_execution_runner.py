@@ -20,6 +20,7 @@ from apps.job_mgmt.services.execution_stream_service import (
     publish_done_sentinel,
 )
 from apps.job_mgmt.services.execution_timeout_service import ExecutionTimeoutService
+from apps.job_mgmt.services.manual_target_secret import is_unconfigured_manual_message
 from apps.job_mgmt.services.shell_utils import build_heredoc_command, parse_shebang
 from apps.job_mgmt.utils.i18n import job_message
 from apps.rpc.executor import Executor
@@ -121,12 +122,16 @@ class ScriptExecutionRunner(ExecutionTaskBaseService):
             logger.info(f"[{self.task_name}] Ansible 任务已提交，等待回调: execution_id={self.execution_id}")
             return True
         except Exception as e:
-            error_msg = job_message(
-                None,
-                "error.ansible_execute_failed",
-                "Ansible execution failed: {detail}",
-                detail=str(e),
-            )
+            detail = str(e)
+            if is_unconfigured_manual_message(detail):
+                error_msg = detail
+            else:
+                error_msg = job_message(
+                    None,
+                    "error.ansible_execute_failed",
+                    "Ansible execution failed: {detail}",
+                    detail=detail,
+                )
             self._log_execution_failure("submit_ansible_script", e)
             self.finalize_execution(execution, self.task_name, [self.build_target_failed_result(t, error_msg) for t in target_list])
             self._publish_done_for_targets(execution.id, target_list, ExecutionStatus.FAILED)
@@ -220,8 +225,15 @@ class ScriptExecutionRunner(ExecutionTaskBaseService):
             return script_content, None
 
         if script_type == ScriptType.SHELL:
-            escaped_params = " ".join(shlex.quote(token) for token in tokens)
-            return f"set -- {escaped_params}\n{script_content}", None
+            if any("\r" in token for token in tokens):
+                # The executor normalizes source line endings. Restore CR only after the script starts.
+                cr = '"$__bklite_job_arg_cr"'
+                escaped_params = " ".join(cr.join(shlex.quote(part) for part in token.split("\r")) for token in tokens)
+                preamble = f"__bklite_job_arg_cr=$(printf '\\r')\nset -- {escaped_params}\nunset __bklite_job_arg_cr\n"
+            else:
+                escaped_params = " ".join(shlex.quote(token) for token in tokens)
+                preamble = f"set -- {escaped_params}\n"
+            return preamble + script_content, None
 
         if script_type == ScriptType.PYTHON:
             # json 数组同时是合法的 Python 列表字面量，可安全注入空值/特殊字符

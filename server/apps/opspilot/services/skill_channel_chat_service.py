@@ -1594,6 +1594,7 @@ def execute_skill_channel_im_sync(
     external_user_id: str,
     session_id: str | None = None,
     download_origin: str = "",
+    feishu_text_choice: bool = False,
 ) -> str:
     """IM 异步任务内同步执行单 Agent，落库后返回纯文本回复。"""
     from apps.opspilot.services.chat_service import chat_service
@@ -1641,6 +1642,8 @@ def execute_skill_channel_im_sync(
         history = _history_from_conversation(target, skill.conversation_window_size or 10)
     params["chat_history"] = history
     params["skill_session_id"] = target.session_id
+    if feishu_text_choice:
+        params["feishu_text_choice"] = True
     if actor is not None:
         attach_server_tool_actor(params, channel_id=channel.id, user_id=actor.id, conversation_id=target.id)
     from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY, issue_attachment_grant
@@ -1679,6 +1682,7 @@ def stream_skill_channel_chat(
     include_message_receipt: bool = False,
     choice_id: str | None = None,
     choice_option: str | None = None,
+    choice_options: list[str] | None = None,
     reply_to_choice_id: str | None = None,
 ) -> StreamingHttpResponse:
     skill = channel.skill
@@ -1797,11 +1801,8 @@ def stream_skill_channel_chat(
         session_key=conversation.session_id,
     )
 
-    current_ip = request.META.get("HTTP_X_FORWARDED_FOR")
-    if current_ip:
-        current_ip = current_ip.split(",")[0].strip()
-    else:
-        current_ip = request.META.get("REMOTE_ADDR", "")
+    forwarded_ip = request.META.get("HTTP_X_FORWARDED_FOR")
+    current_ip = forwarded_ip.split(",")[0].strip() if forwarded_ip else request.META.get("REMOTE_ADDR", "")
 
     if channel.channel_type in PLATFORM_OR_WEB:
         params[AUTHORING_EXTRA_KEY] = authoring_context(user, channel.channel_type)
@@ -1809,6 +1810,8 @@ def stream_skill_channel_chat(
         params["choice_id"] = str(choice_id)
     if choice_option:
         params["choice_option"] = str(choice_option)
+    if choice_options is not None:
+        params["choice_options"] = choice_options
     if reply_to_choice_id is not None:
         params["reply_to_choice_id"] = reply_to_choice_id
     base_response = stream_agui_chat(params, skill.name, ingest_kwargs, current_ip, persist_text, skill_id=skill.id)

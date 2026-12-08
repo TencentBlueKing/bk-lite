@@ -3,21 +3,10 @@
 import pytest
 
 from apps.operation_analysis.models.models import Directory, Screen
-from apps.operation_analysis.services.canvas_report.registry import (
-    get_canvas_report_adapter,
-)
-from apps.operation_analysis.services.canvas_report.types import (
-    RESOURCE_TYPE_SCREEN,
-    SCREEN_PDF_FORMAT,
-    SCREEN_PDF_LANDSCAPE,
-    SCREEN_PDF_SINGLE_PAGE,
-)
-from apps.operation_analysis.services.dashboard_report_renderer import (
-    resolve_render_viewport,
-    resolve_screen_pdf_scale,
-)
+from apps.operation_analysis.services.canvas_report.registry import get_canvas_report_adapter
+from apps.operation_analysis.services.canvas_report.types import RESOURCE_TYPE_SCREEN, SCREEN_PDF_FORMAT, SCREEN_PDF_LANDSCAPE, SCREEN_PDF_SINGLE_PAGE
+from apps.operation_analysis.services.dashboard_report_renderer import resolve_render_viewport, resolve_screen_pdf_scale
 from apps.system_mgmt.models import Channel
-
 
 pytestmark = pytest.mark.django_db
 
@@ -121,24 +110,13 @@ def test_screen_resource_state_and_execution_path(
     monkeypatch,
 ):
     """Screen 执行允许 dashboard=None，且 resource_state 视为 valid。"""
-    from apps.operation_analysis.models.subscription_models import (
-        DashboardReportExecution,
-        DashboardReportSubscription,
-    )
-    from apps.operation_analysis.services.execution_orchestrator import (
-        PermissionStep,
-        SnapshotStep,
-    )
-    from apps.operation_analysis.services.render_snapshot_service import (
-        DashboardReportRenderSnapshotService,
-    )
-    from apps.operation_analysis.services.resource_state import (
-        observe_resource_state,
-    )
+    from apps.operation_analysis.models.subscription_models import DashboardReportExecution, DashboardReportSubscription
+    from apps.operation_analysis.services.execution_orchestrator import PermissionStep, SnapshotStep
+    from apps.operation_analysis.services.render_snapshot_service import DashboardReportRenderSnapshotService
+    from apps.operation_analysis.services.resource_state import observe_resource_state
 
     monkeypatch.setattr(
-        "apps.operation_analysis.services.canvas_report.permissions."
-        "can_view_canvas",
+        "apps.operation_analysis.services.canvas_report.permissions." "can_view_canvas",
         lambda *args, **kwargs: True,
     )
 
@@ -174,9 +152,7 @@ def test_screen_resource_state_and_execution_path(
         request_id="screen-exec-1",
         status=DashboardReportExecution.Status.RUNNING,
     )
-    from apps.operation_analysis.services.execution_service import (
-        DashboardReportExecutionService,
-    )
+    from apps.operation_analysis.services.execution_service import DashboardReportExecutionService
 
     DashboardReportExecutionService._create_snapshot(
         execution,
@@ -216,9 +192,7 @@ def test_screen_delete_via_viewset_terminates_subscription(
 ):
     from rest_framework.test import APIRequestFactory, force_authenticate
 
-    from apps.operation_analysis.models.subscription_models import (
-        DashboardReportSubscription,
-    )
+    from apps.operation_analysis.models.subscription_models import DashboardReportSubscription
     from apps.operation_analysis.views import view as view_module
 
     authenticated_user.is_superuser = True
@@ -255,9 +229,7 @@ def test_screen_delete_via_viewset_terminates_subscription(
     force_authenticate(request, user=authenticated_user)
     # current_team cookie 供 Groups 过滤
     request.COOKIES = {"current_team": "1"}
-    response = view_module.ScreenModelViewSet.as_view(
-        {"delete": "destroy"}
-    )(request, pk=str(screen.id))
+    response = view_module.ScreenModelViewSet.as_view({"delete": "destroy"})(request, pk=str(screen.id))
     # CustomRenderer 可能把 204 改写为 200
     assert response.status_code in (200, 204)
     sub.refresh_from_db()
@@ -279,9 +251,7 @@ def test_screen_render_input_http_returns_frozen_viewport_and_scope(
         DashboardReportRenderSnapshot,
         DashboardReportSubscription,
     )
-    from apps.operation_analysis.services.render_token_service import (
-        DashboardReportRenderTokenService,
-    )
+    from apps.operation_analysis.services.render_token_service import DashboardReportRenderTokenService
     from apps.system_mgmt.models import User as SystemUser
 
     authenticated_user.permission = {
@@ -393,9 +363,7 @@ def test_screen_render_input_http_returns_frozen_viewport_and_scope(
         execution_id=execution.id,
         plaintext=issued.plaintext,
     )
-    execution_url = (
-        "/api/v1/operation_analysis/api/dashboard_execution/"
-    )
+    execution_url = "/api/v1/operation_analysis/api/dashboard_execution/"
     response = api_client.get(
         f"{execution_url}{execution.id}/render-input/",
         HTTP_AUTHORIZATION=f"Bearer {session_user['token']}",
@@ -474,28 +442,15 @@ def test_screen_render_input_http_returns_frozen_viewport_and_scope(
     assert cross.status_code == 403
 
 
-def _allow_screen_instance_permission(monkeypatch, *, allowed=True):
-    monkeypatch.setattr(
-        "apps.core.utils.viewset_utils.get_permission_rules",
-        lambda *args, **kwargs: {
-            "team": [1] if allowed else [],
-            "instance": [],
-            "all": False,
-        },
-    )
-
-
-def test_screen_create_uses_real_instance_permission_chain(
+def test_screen_create_uses_group_visibility(
     api_client,
     authenticated_user,
     email_channel,
-    monkeypatch,
 ):
-    """不 mock can_view_canvas：经 ScreenModelViewSet 实例权限创建。"""
+    """经 ScreenModelViewSet 的组织可见范围创建订阅。"""
     authenticated_user.permission = {"ops-analysis": {"view-View"}}
     authenticated_user.is_superuser = False
     api_client.cookies["current_team"] = "1"
-    _allow_screen_instance_permission(monkeypatch, allowed=True)
 
     screen = Screen.objects.create(
         name="真实权限大屏-允许",
@@ -518,20 +473,18 @@ def test_screen_create_uses_real_instance_permission_chain(
     assert response.data["dashboard"] is None
 
 
-def test_screen_create_denied_by_real_instance_permission_chain(
+def test_screen_create_denied_outside_group_visibility(
     api_client,
     authenticated_user,
     email_channel,
-    monkeypatch,
 ):
     authenticated_user.permission = {"ops-analysis": {"view-View"}}
     authenticated_user.is_superuser = False
     api_client.cookies["current_team"] = "1"
-    _allow_screen_instance_permission(monkeypatch, allowed=False)
 
     screen = Screen.objects.create(
         name="真实权限大屏-拒绝",
-        groups=[1],
+        groups=[2],
         view_sets={"viewport": {"width": 800, "height": 600}, "items": []},
     )
     response = api_client.post(
@@ -548,23 +501,18 @@ def test_screen_create_denied_by_real_instance_permission_chain(
     assert response.status_code == 403
 
 
-def test_permission_step_uses_real_screen_instance_permission(
+def test_permission_step_uses_screen_group_visibility(
     authenticated_user,
     email_channel,
-    monkeypatch,
 ):
     from apps.operation_analysis.models.subscription_models import (
         DashboardReportExecution,
         DashboardReportExecutionSnapshot,
-        DashboardReportRenderSnapshot,
         DashboardReportSubscription,
     )
-    from apps.operation_analysis.services.execution_orchestrator import (
-        PermissionStep,
-    )
+    from apps.operation_analysis.services.execution_orchestrator import PermissionStep
 
     authenticated_user.is_superuser = False
-    _allow_screen_instance_permission(monkeypatch, allowed=True)
 
     screen = Screen.objects.create(
         name="PermissionStep 大屏",
@@ -613,7 +561,8 @@ def test_permission_step_uses_real_screen_instance_permission(
     result = PermissionStep.execute(execution)
     assert result.ok is True
 
-    _allow_screen_instance_permission(monkeypatch, allowed=False)
+    authenticated_user.group_list = [{"id": 2, "name": "Other Team"}]
+    authenticated_user.save(update_fields=["group_list"])
     denied = PermissionStep.execute(execution)
     assert denied.ok is False
     assert denied.error_code == "dashboard_view_denied"
@@ -636,13 +585,8 @@ def test_screen_delivery_contract_reuses_channel_boundary(
         DashboardReportRenderSnapshot,
         DashboardReportSubscription,
     )
-    from apps.operation_analysis.services.delivery_service import (
-        DashboardReportDeliveryError,
-        DashboardReportDeliveryService,
-    )
-    from apps.operation_analysis.services.execution_service import (
-        DashboardReportExecutionService,
-    )
+    from apps.operation_analysis.services.delivery_service import DashboardReportDeliveryError, DashboardReportDeliveryService
+    from apps.operation_analysis.services.execution_service import DashboardReportExecutionService
     from apps.system_mgmt.models import User as SystemUser
 
     SystemUser.objects.get_or_create(
@@ -729,11 +673,9 @@ def test_screen_delivery_contract_reuses_channel_boundary(
     email_channel.team = [999]
     email_channel.save(update_fields=["team"])
     with patch(
-        "apps.operation_analysis.services.delivery_service."
-        "DashboardReportRenderService.resolve_artifact_path",
+        "apps.operation_analysis.services.delivery_service." "DashboardReportRenderService.resolve_artifact_path",
         return_value=pdf_file,
     ):
         with pytest.raises(DashboardReportDeliveryError) as exc_info:
             DashboardReportDeliveryService.deliver(execution, snapshot)
     assert exc_info.value.error_code == "channel_team_denied"
-

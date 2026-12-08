@@ -20,6 +20,7 @@ _MONITOR_TEMPLATE_ALLOWED_FILTERS = (
     "lower",
     "urlencode",
     "replace",
+    "trim",
     "to_toml_str_array",
 )
 _MONITOR_TEMPLATE_ALLOWED_VARIABLES = {
@@ -88,6 +89,8 @@ _MONITOR_TEMPLATE_ALLOWED_VARIABLES = {
     "plugin_id",
     "port",
     "ports",
+    # 进程端口探活按行地址。旧实例没有该字段时，模板 default 仍渲染 127.0.0.1。
+    "probe_address",
     "private_key_content",
     "private_key_passphrase",
     "priv_password",

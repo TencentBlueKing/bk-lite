@@ -634,7 +634,7 @@ export const useConfigRenderer = () => {
                 name === 'interval'
                   ? collectIntervalInputMin(widget_props.min)
                   : // 显式 0 要保留。|| 会把 0 当成没写，空闲连接就无法填 0。
-                    (widget_props.min ?? 1)
+                  (widget_props.min ?? 1)
               }
               precision={
                 widget_props.precision !== undefined

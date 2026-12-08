@@ -407,6 +407,62 @@ def test_commit_clears_catalog_etag_and_enqueues_only_for_backfill(django_captur
     delete_cache.assert_not_called()
 
 
+def test_backfill_skips_uninstalled_node_until_a_later_install_succeeds():
+    from apps.node_mgmt.models.installer import CollectorTask, CollectorTaskNode
+    from apps.node_mgmt.models.package import PackageVersion
+    from apps.node_mgmt.services.collector_default_backfill import execute_collector_default_backfill
+
+    region = _region()
+    kept = _node(region, 21)
+    removed = _node(region, 22)
+    collector = Collector.objects.create(
+        id="telegraf-backfill-uninstall",
+        name="TelegrafBackfill",
+        service_type="svc",
+        node_operating_system="linux",
+        cpu_architecture="x86_64",
+        executable_path="/opt/fusion-collectors/bin/telegraf",
+        execute_parameters="-c",
+        controller_default_run=True,
+        is_pre=True,
+        default_config={"nats": "interval = 10"},
+    )
+    package = PackageVersion.objects.create(
+        type="collector",
+        os="linux",
+        cpu_architecture="x86_64",
+        object=collector.name,
+        version="1.0.0",
+        name="telegraf-backfill",
+    )
+    uninstall = CollectorTask.objects.create(type="uninstall", status="finished", collector_id=collector.id)
+    CollectorTaskNode.objects.create(task=uninstall, node=removed, status="success", result={"final_message": "卸载成功"})
+    env = patch(
+        "apps.node_mgmt.services.collector_default_backfill.RegionService.get_cloud_region_envconfig",
+        return_value={"SIDECAR_INPUT_MODE": "nats"},
+    )
+
+    with env:
+        first = execute_collector_default_backfill(collector.id)
+
+    assert first["created"] == 1
+    assert CollectorConfiguration.objects.filter(name=f"{collector.name}-{kept.id}").exists()
+    assert not CollectorConfiguration.objects.filter(name=f"{collector.name}-{removed.id}").exists()
+
+    install = CollectorTask.objects.create(
+        type="install",
+        status="finished",
+        package_version_id=package.id,
+        collector_id="",
+    )
+    CollectorTaskNode.objects.create(task=install, node=removed, status="success", result={})
+    with env:
+        second = execute_collector_default_backfill(collector.id)
+
+    assert second["created"] == 1
+    assert CollectorConfiguration.objects.filter(name=f"{collector.name}-{removed.id}").exists()
+
+
 @pytest.mark.unit
 def test_backfill_beat_runs_every_five_minutes():
     from apps.node_mgmt.config import CELERY_BEAT_SCHEDULE

@@ -301,7 +301,7 @@ class CollectModelService(object):
                 # 扫描生成路径会显式传空串以清掉旧 IP 段；falsy 判断会把这次更新吞掉。
                 params[key] = data.get(key) or ""
                 continue
-            if key == "credential" and key in data and data.get(key) in (None, [], ()):
+            if key == "credential" and data.get("driver_type") == CollectDriverTypes.JOB and key in data and data.get(key) in (None, [], ()):
                 # Job 任务可以显式清空凭据；空列表必须保留，不能被 falsy 判断吞掉。
                 params[key] = []
                 continue
@@ -1219,11 +1219,6 @@ class CollectModelService(object):
                 error_message="连通性测试进行中",
                 status_code=409,
             )
-        if instance.sync_status in {"pending", "failed"}:
-            from apps.cmdb.services.immediate_collection import ImmediateCollectionService
-
-            return ImmediateCollectionService.sync(instance, operator)
-
         before_snapshot = cls._snapshot_task(instance)
         cls.repair_host_cloud_snapshot(instance)
         execution_id = uuid.uuid4().hex

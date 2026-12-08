@@ -122,6 +122,8 @@ class TestGetSshCredentialsUsesReadHelper:
             ip="10.0.0.1",
             ssh_port=22,
             ssh_user="root",
+            ssh_credential_type="key",
+            ssh_key_file="qa/test-key",
         )
         monkeypatch.setattr(ExecutionTaskBaseService, "_read_ssh_key_file", staticmethod(lambda t: "PRIVATE"))
         creds = ExecutionTaskBaseService.get_ssh_credentials(target.id)

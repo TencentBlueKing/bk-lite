@@ -1,4 +1,5 @@
 import json
+from base64 import b64encode
 
 import pytest
 
@@ -73,6 +74,61 @@ def _target(source_id, operating_system="linux", source="node_mgmt"):
         "ip": "10.0.0.1",
         "operating_system": operating_system,
     }
+
+
+def test_job_bindings_submit_each_value_as_one_parameter():
+    runner = FakeExecutor([{"execution_results": [{"target_key": "n1", "status": "success"}]}])
+    script = 'message="$1"\nprintf "%s\\n" "${HOME}"'
+    literal = b64encode(json.dumps("${workflow.input.message}").encode()).decode()
+    inputs = {
+        **_inputs(_target("n1")),
+        "script_content": {"encoded": b64encode(json.dumps(script).encode()).decode()},
+        "execution_param_bindings": [
+            {"kind": "reference", "value": "带空格 的消息\n下一行"},
+            {"kind": "reference", "value": ""},
+            {"kind": "literal", "encoded": literal},
+            {"kind": "reference", "value": [7, 9]},
+            {"kind": "reference", "value": {"b": False, "a": "two words"}},
+            {"kind": "reference", "value": 0},
+            {"kind": "reference", "value": "带空格 的消息\n下一行"},
+        ],
+    }
+
+    execute_custom_script(inputs, executor=runner)
+
+    assert runner.submissions[0]["script_content"] == script
+    assert [item["value"] for item in runner.submissions[0]["params"]] == [
+        "带空格 的消息\n下一行",
+        "",
+        "${workflow.input.message}",
+        "[7,9]",
+        '{"a":"two words","b":false}',
+        "0",
+        "带空格 的消息\n下一行",
+    ]
+
+
+@pytest.mark.parametrize(
+    "binding, message",
+    [
+        ({"kind": "reference"}, "执行参数 2 缺少上游值"),
+        ({"kind": "reference", "value": None}, "执行参数 2 缺少上游值"),
+        ({"kind": "reference", "value": "x" * 4001}, "执行参数超过长度限制"),
+        ({"kind": "literal", "encoded": "invalid!"}, "执行参数 2 的字面量非法"),
+        ({"kind": "reference", "value": "\x00"}, "执行参数 2 包含空字符"),
+    ],
+)
+def test_invalid_job_binding_stops_before_submission(binding, message):
+    runner = FakeExecutor([])
+    inputs = {
+        **_inputs(_target("n1")),
+        "execution_param_bindings": [{"kind": "reference", "value": ""}, binding],
+    }
+
+    with pytest.raises(ValueError, match=message):
+        execute_custom_script(inputs, executor=runner)
+
+    assert runner.submissions == []
 
 
 def test_job_output_uses_unified_envelope_and_optional_json_marker():

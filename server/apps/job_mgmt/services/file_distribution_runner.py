@@ -340,6 +340,7 @@ class FileDistributionRunner(ExecutionTaskBaseService):
             return self._download_to_windows_via_ansible(target_obj, [file_item], normalized_target_path, timeout, overwrite, execution=execution)
 
         if target_obj and target_obj.os_type == OSType.WINDOWS and target_obj.credential_source == CredentialSource.MANUAL:
+            self._reject_unconfigured_manual(target_obj)
             ssh_creds = {
                 "host": target_obj.ip,
                 "username": target_obj.winrm_user,

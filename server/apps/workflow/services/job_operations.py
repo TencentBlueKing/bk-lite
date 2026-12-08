@@ -6,6 +6,7 @@ from typing import Any, Callable
 from django.utils import timezone
 
 from apps.workflow.atom_packages.runtime import actor_snapshot, team_id
+from apps.workflow.services.job_execution_inputs import PARAM_BINDINGS_FIELD, job_bound_params, job_script_content
 from apps.workflow.services.job_platform import JobPlatformExecutor
 
 CUSTOM_RESULT_MARKER = "result="
@@ -287,12 +288,10 @@ def execute_custom_script(inputs: dict[str, Any], *, executor=None) -> dict[str,
     script_type = str(inputs.get("script_type") or "")
     if script_type not in SCRIPT_OPERATING_SYSTEM:
         raise ValueError("脚本类型非法")
-    script_content = str(inputs.get("script_content") or "")
-    if not script_content.strip() or len(script_content) > 100000:
-        raise ValueError("作业脚本不能为空")
+    script_content = job_script_content(inputs.get("script_content"))
     _assert_execution_allows_job_submit(inputs)
     groups = _target_groups(targets)
-    params = _execution_params(inputs.get("execution_params"))
+    params = job_bound_params(inputs[PARAM_BINDINGS_FIELD]) if PARAM_BINDINGS_FIELD in inputs else _execution_params(inputs.get("execution_params"))
     team = team_id(inputs.get("team"))
     actor = actor_snapshot(inputs)
     timeout = int(inputs.get("timeout_seconds") or 600)

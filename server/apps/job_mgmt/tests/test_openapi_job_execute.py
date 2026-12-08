@@ -47,8 +47,8 @@ def tenant():
         api_secret=UserAPISecret.hash_api_secret(other_token),
         team=other_team.id,
     )
-    target = Target.objects.create(name="web-01", ip="10.0.0.1", team=[team.id])
-    other_target = Target.objects.create(name="db-01", ip="10.0.0.2", team=[other_team.id])
+    target = Target.objects.create(name="web-01", ip="10.0.0.1", team=[team.id], ssh_user="qa", ssh_password="qa-placeholder")
+    other_target = Target.objects.create(name="db-01", ip="10.0.0.2", team=[other_team.id], ssh_user="qa", ssh_password="qa-placeholder")
     return SimpleNamespace(
         team=team,
         other_team=other_team,
@@ -280,7 +280,7 @@ def _async_body(tenant, **overrides):
 def test_api_tenant_can_submit_async_script_on_own_target(tenant):
     with patch("apps.job_mgmt.nats_api.DangerousChecker.check_command") as mock_check, patch(
         "apps.job_mgmt.nats_api.execute_script_task.delay"
-    ) as mock_delay:
+    ) as mock_delay, patch("apps.job_mgmt.nats_api.SSRFValidator.validate_callback"):
         mock_check.return_value = MagicMock(can_execute=True, forbidden=[])
         mock_delay.return_value.id = "celery-async-1"
         response = APIClient().post(ASYNC_EXECUTE_URL, _async_body(tenant), format="json", **_auth(tenant))
@@ -420,7 +420,7 @@ def test_api_tenant_cannot_execute_other_org_library_script(tenant):
 
     assert response.status_code == 400
     assert response.json()["code"] == "BUSINESS_REJECTED"
-    assert "Script not found" in response.json()["message"]
+    assert "脚本不存在" in response.json()["message"]
     assert not JobExecution.objects.filter(name="foreign-hidden").exists()
     mock_delay.assert_not_called()
     assert own.id != foreign.id
@@ -434,7 +434,7 @@ def test_api_tenant_can_submit_async_library_script(tenant):
     body.pop("script_content", None)
     with patch("apps.job_mgmt.nats_api.DangerousChecker.check_command") as mock_check, patch(
         "apps.job_mgmt.nats_api.execute_script_task.delay"
-    ) as mock_delay:
+    ) as mock_delay, patch("apps.job_mgmt.nats_api.SSRFValidator.validate_callback"):
         mock_check.return_value = MagicMock(can_execute=True, forbidden=[])
         mock_delay.return_value.id = "celery-lib-async-1"
         response = APIClient().post(ASYNC_EXECUTE_URL, body, format="json", **_auth(tenant))

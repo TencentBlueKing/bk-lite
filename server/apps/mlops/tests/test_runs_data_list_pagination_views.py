@@ -6,15 +6,7 @@ from rest_framework import status
 
 from apps.base.tests.factories import UserFactory
 from apps.mlops.constants import TrainJobStatus
-from apps.mlops.tests.test_views_actions_param import (
-    ALGOS,
-    ALGO_IDS,
-    _call,
-    _make_train_job,
-    _patch_mlflow,
-    _view_module,
-    factory,
-)
+from apps.mlops.tests.test_views_actions_param import ALGO_IDS, ALGOS, _call, _make_train_job, _patch_mlflow, _view_module, factory
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
@@ -79,7 +71,7 @@ def test_runs_data_list_rejects_invalid_pagination(
     response = _get_runs_response(monkeypatch, superuser, suffix, model_module, basename, query)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.data == {"error": "分页参数必须为正整数"}
+    assert response.data == {"error": "Pagination parameters must be positive integers"}
 
 
 @pytest.mark.parametrize("suffix,prefix,model_module,basename", ALGOS, ids=ALGO_IDS)

@@ -5,16 +5,13 @@ from unittest.mock import Mock
 import pytest
 from rest_framework import serializers as drf_serializers
 
-from apps.mlops.models.anomaly_detection import (
-    AnomalyDetectionDataset,
-    AnomalyDetectionDatasetRelease,
-    AnomalyDetectionTrainData,
-)
+from apps.mlops.models.anomaly_detection import AnomalyDetectionDataset, AnomalyDetectionDatasetRelease, AnomalyDetectionTrainData
 from apps.mlops.serializers.anomaly_detection import (
     AnomalyDetectionDatasetReleaseSerializer,
     AnomalyDetectionPredictRequestSerializer,
     AnomalyDetectionTrainDataSerializer,
 )
+
 from .conftest import make_serializer_context
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
@@ -31,26 +28,36 @@ def test_release_validate_rejects_existing_non_failed_version(monkeypatch, mlops
     context = make_serializer_context(monkeypatch, mlops_user)
     dataset = _make_dataset()
     AnomalyDetectionDatasetRelease.objects.create(
-        name="r", description="", dataset=dataset, version="v1",
-        dataset_file="x.zip", status="pending", metadata={}, file_size=1,
+        name="r",
+        description="",
+        dataset=dataset,
+        version="v1",
+        dataset_file="x.zip",
+        status="pending",
+        metadata={},
+        file_size=1,
     )
     serializer = AnomalyDetectionDatasetReleaseSerializer(context=context)
     with pytest.raises(drf_serializers.ValidationError) as exc:
         serializer.validate({"dataset": dataset, "version": "v1"})
-    assert "已存在" in str(exc.value)
+    assert "already has version v1" in str(exc.value.detail["version"])
 
 
 def test_release_validate_allows_failed_retry_with_file_ids(monkeypatch, mlops_user):
     context = make_serializer_context(monkeypatch, mlops_user)
     dataset = _make_dataset()
     AnomalyDetectionDatasetRelease.objects.create(
-        name="r", description="", dataset=dataset, version="v1",
-        dataset_file="x.zip", status="failed", metadata={}, file_size=1,
+        name="r",
+        description="",
+        dataset=dataset,
+        version="v1",
+        dataset_file="x.zip",
+        status="failed",
+        metadata={},
+        file_size=1,
     )
     serializer = AnomalyDetectionDatasetReleaseSerializer(context=context)
-    attrs = serializer.validate(
-        {"dataset": dataset, "version": "v1", "train_file_id": 1, "val_file_id": 2, "test_file_id": 3}
-    )
+    attrs = serializer.validate({"dataset": dataset, "version": "v1", "train_file_id": 1, "val_file_id": 2, "test_file_id": 3})
     assert attrs["version"] == "v1"
 
 
@@ -75,9 +82,7 @@ def test_release_create_dispatches_to_from_files(monkeypatch, mlops_user):
         return sentinel
 
     monkeypatch.setattr(serializer, "_create_from_files", fake_from_files)
-    result = serializer.create(
-        {"version": "v1", "train_file_id": 11, "val_file_id": 22, "test_file_id": 33}
-    )
+    result = serializer.create({"version": "v1", "train_file_id": 11, "val_file_id": 22, "test_file_id": 33})
     assert result is sentinel
     # file ids popped, passed positionally
     assert captured["args"][1:] == (11, 22, 33)
@@ -93,9 +98,7 @@ def test_release_create_standard_path_without_file_ids(monkeypatch, mlops_user):
     monkeypatch.setattr(serializer, "_create_from_files", not_called)
 
     dataset = _make_dataset()
-    release = serializer.create(
-        {"dataset": dataset, "version": "v-std", "name": "n", "dataset_file": "f.zip"}
-    )
+    release = serializer.create({"dataset": dataset, "version": "v-std", "name": "n", "dataset_file": "f.zip"})
     not_called.assert_not_called()
     assert isinstance(release, AnomalyDetectionDatasetRelease)
     assert release.version == "v-std"
@@ -108,15 +111,11 @@ def test_release_create_standard_path_without_file_ids(monkeypatch, mlops_user):
 def test_create_from_files_missing_train_data_raises(monkeypatch, mlops_user):
     context = make_serializer_context(monkeypatch, mlops_user)
     dataset = _make_dataset()
-    monkeypatch.setattr(
-        "apps.mlops.tasks.anomaly_detection.publish_dataset_release_async.delay", Mock()
-    )
+    monkeypatch.setattr("apps.mlops.tasks.anomaly_detection.publish_dataset_release_async.delay", Mock())
     serializer = AnomalyDetectionDatasetReleaseSerializer(context=context)
     with pytest.raises(drf_serializers.ValidationError) as exc:
-        serializer._create_from_files(
-            {"dataset": dataset, "version": "v9"}, 9991, 9992, 9993
-        )
-    assert "训练数据文件不存在" in str(exc.value)
+        serializer._create_from_files({"dataset": dataset, "version": "v9"}, 9991, 9992, 9993)
+    assert "Training data file was not found" in str(exc.value)
 
 
 def test_create_from_files_success_creates_pending(monkeypatch, mlops_user):
@@ -126,13 +125,9 @@ def test_create_from_files_success_creates_pending(monkeypatch, mlops_user):
     val = AnomalyDetectionTrainData.objects.create(name="v.csv", dataset=dataset, is_val_data=True)
     test = AnomalyDetectionTrainData.objects.create(name="te.csv", dataset=dataset, is_test_data=True)
     delay_mock = Mock(return_value=types.SimpleNamespace(id="task"))
-    monkeypatch.setattr(
-        "apps.mlops.tasks.anomaly_detection.publish_dataset_release_async.delay", delay_mock
-    )
+    monkeypatch.setattr("apps.mlops.tasks.anomaly_detection.publish_dataset_release_async.delay", delay_mock)
     serializer = AnomalyDetectionDatasetReleaseSerializer(context=context)
-    release = serializer._create_from_files(
-        {"dataset": dataset, "version": "v3"}, train.id, val.id, test.id
-    )
+    release = serializer._create_from_files({"dataset": dataset, "version": "v3"}, train.id, val.id, test.id)
     assert release.status == "pending"
     assert release.name == "ds_vv3"
     assert release.file_size == 0
@@ -191,9 +186,7 @@ def test_validate_train_data_null_label(monkeypatch, mlops_user):
 
 def test_train_data_serializer_include_flags_from_request(monkeypatch, mlops_user):
     context = make_serializer_context(monkeypatch, mlops_user)
-    context["request"] = _train_request(
-        {"include_train_data": "TRUE", "include_metadata": "true"}
-    )
+    context["request"] = _train_request({"include_train_data": "TRUE", "include_metadata": "true"})
     s = AnomalyDetectionTrainDataSerializer(context=context)
     assert s.include_train_data is True
     assert s.include_metadata is True

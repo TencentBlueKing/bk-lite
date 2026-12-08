@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 from typing import Any, cast
 
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.http import HttpResponse
 from django.utils import timezone as dj_timezone
 from rest_framework import mixins
@@ -20,7 +20,7 @@ from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.models.action import CollectorActionTaskNode
 from apps.node_mgmt.models.cloud_region import CloudRegion
 from apps.node_mgmt.models.installer import NodeCollectorInstallStatus
-from apps.node_mgmt.models.sidecar import Collector, Node, NodeOrganization
+from apps.node_mgmt.models.sidecar import Collector, CollectorDispatchHold, Node, NodeOrganization
 from apps.node_mgmt.serializers.node import (
     BatchBindingNodeConfigurationSerializer,
     BatchOperateNodeCollectorSerializer,
@@ -230,6 +230,24 @@ class NodeFilterHandler:
         return queryset.filter(id__in=matched_ids)
 
     @staticmethod
+    def handle_dispatch_stopped_filter(queryset, conditions, collector_name_conditions=None):
+        wanted = set()
+        for value in NodeFilterHandler._condition_values(conditions):
+            normalized = NodeFilterHandler.normalize_bool_value(value)
+            if normalized is not None:
+                wanted.add(normalized)
+        if not wanted or (True in wanted and False in wanted):
+            return queryset
+        name_values = [str(item).strip() for item in NodeFilterHandler._condition_values(collector_name_conditions) if str(item).strip()]
+        hold_qs = CollectorDispatchHold.objects.filter(node_id=OuterRef("pk"))
+        if name_values:
+            hold_qs = hold_qs.filter(collector__name__in=name_values)
+        matched = Exists(hold_qs)
+        if True in wanted:
+            return queryset.filter(matched)
+        return queryset.filter(~matched)
+
+    @staticmethod
     def build_standard_filters(params):
         """
         构建标准字段的 Q 对象过滤条件
@@ -312,7 +330,7 @@ class NodeFilterHandler:
         for field_name, conditions in filters.items():
             if field_name in SPECIAL_FIELDS:
                 special_filters[field_name] = conditions
-            elif field_name in ("collector_status", "collector_name"):
+            elif field_name in ("collector_status", "collector_name", "dispatch_stopped"):
                 continue
             else:
                 standard_filters[field_name] = conditions
@@ -332,6 +350,12 @@ class NodeFilterHandler:
             queryset = cls.handle_collector_status_filter(
                 queryset,
                 filters["collector_status"],
+                collector_name_conditions=filters.get("collector_name"),
+            )
+        if "dispatch_stopped" in filters:
+            queryset = cls.handle_dispatch_stopped_filter(
+                queryset,
+                filters["dispatch_stopped"],
                 collector_name_conditions=filters.get("collector_name"),
             )
 

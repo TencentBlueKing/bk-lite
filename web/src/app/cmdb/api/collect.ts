@@ -8,8 +8,10 @@ export const useCollectApi = () => {
     get('/cmdb/api/collect/', { params });
 
   // 获取采集任务详情
-  const getCollectDetail = (collectId: string) =>
-    get(`/cmdb/api/collect/${collectId}/`);
+  const getCollectDetail = (
+    collectId: string,
+    config?: { suppressErrorNotification?: boolean },
+  ) => get(`/cmdb/api/collect/${collectId}/`, config);
 
   // 创建采集任务
   const createCollect = (params: any) =>
@@ -30,8 +32,10 @@ export const useCollectApi = () => {
   const collectNow = (collectId: string) =>
     post(`/cmdb/api/collect/${collectId}/collect_now/`, {});
 
-  const getCollectRun = (collectId: string) =>
-    get(`/cmdb/api/collect/${collectId}/collect_run/`);
+  const getCollectRun = (
+    collectId: string,
+    config?: { suppressErrorNotification?: boolean },
+  ) => get(`/cmdb/api/collect/${collectId}/collect_run/`, config);
 
   const setCollectEnabled = (collectId: string, enabled: boolean) =>
     post(`/cmdb/api/collect/${collectId}/set_enabled/`, { enabled });
@@ -50,8 +54,8 @@ export const useCollectApi = () => {
     get(`/cmdb/api/collect/${collectId}/info/`);
 
   // 获取采集模型树
-  const getCollectModelTree = () =>
-    get('/cmdb/api/collect/collect_model_tree/');
+  const getCollectModelTree = (config?: { suppressErrorNotification?: boolean }) =>
+    get('/cmdb/api/collect/collect_model_tree/', config);
 
   // 获取模型实例
   const getCollectModelInstances = (params?: any) =>

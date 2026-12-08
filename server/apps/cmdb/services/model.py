@@ -23,7 +23,13 @@ from apps.cmdb.constants.constants import (
     UPDATE_MODEL_CHECK_ATTR_MAP,
     USER,
 )
-from apps.cmdb.constants.field_constraints import TAG_ATTR_ID, TAG_MODE_FREE
+from apps.cmdb.constants.field_constraints import (
+    DEFAULT_NUMBER_CONSTRAINT,
+    DEFAULT_STRING_CONSTRAINT,
+    DEFAULT_TIME_CONSTRAINT,
+    TAG_ATTR_ID,
+    TAG_MODE_FREE,
+)
 from apps.cmdb.custom_reporting.extensions import get_custom_reporting_extension
 from apps.cmdb.display_field.constants import DISPLAY_FIELD_TYPES, DISPLAY_SUFFIX
 from apps.cmdb.graph.drivers.graph_client import GraphClient
@@ -187,6 +193,34 @@ class ModelManage(object):
         return ModelAttributePolicy._resolve_runtime_enum_options(attr, logger)
 
     @staticmethod
+    def ensure_attr_constraint_defaults(attr_info: dict) -> dict:
+        """调用方没给的约束补默认值。已经传入的键保持原值。"""
+        attr = dict(attr_info)
+        if "user_prompt" not in attr or attr.get("user_prompt") is None:
+            attr["user_prompt"] = ""
+        attr_type = attr.get("attr_type")
+        option = attr.get("option")
+        if attr_type == "str":
+            current = dict(option) if isinstance(option, dict) else {}
+            if "validation_type" not in current:
+                merged = dict(DEFAULT_STRING_CONSTRAINT)
+                merged.update(current)
+                attr["option"] = merged
+        elif attr_type in ("int", "float"):
+            current = dict(option) if isinstance(option, dict) else {}
+            if "min_value" not in current and "max_value" not in current:
+                merged = dict(DEFAULT_NUMBER_CONSTRAINT)
+                merged.update(current)
+                attr["option"] = merged
+        elif attr_type == "time":
+            current = dict(option) if isinstance(option, dict) else {}
+            if "display_format" not in current:
+                merged = dict(DEFAULT_TIME_CONSTRAINT)
+                merged.update(current)
+                attr["option"] = merged
+        return attr
+
+    @staticmethod
     def _normalize_attr_constraints(attrs: list[dict]) -> list[dict]:
         normalized: list[dict] = []
         for attr in attrs:
@@ -327,11 +361,11 @@ class ModelManage(object):
         return True
 
     @staticmethod
-    def _request_display_instance_backfill() -> None:
-        """新的展示字段定义出现后，把存量回填重新打开并投递一次。"""
+    def _request_display_instance_backfill(model_id: str | None = None) -> None:
+        """新的展示字段定义出现后，只打开该模型的存量回填并投递一次。"""
         from apps.cmdb.tasks.display_field_backfill import request_display_instance_backfill
 
-        request_display_instance_backfill()
+        request_display_instance_backfill(model_id)
 
     @staticmethod
     def _remove_display_field_from_attrs(attrs: list, attr_id: str):
@@ -881,6 +915,7 @@ class ModelManage(object):
                 ModelManage.ensure_enum_select_mode(attr_info)
 
             attr_info = ModelManage.sanitize_attr_default_value(attr_info, log_context="create_model_attr")
+            attr_info = ModelManage.ensure_attr_constraint_defaults(attr_info)
 
             # 企业版字段类型规则（附件/图片：强制可选、非唯一、无约束旋钮）
             enterprise_ext = get_model_enterprise_extension()
@@ -904,7 +939,7 @@ class ModelManage(object):
             result = ag.set_entity_properties(MODEL, [model_info["_id"]], dict(attrs=json.dumps(attrs)), {}, [], False)
 
         if added_display:
-            ModelManage._request_display_instance_backfill()
+            ModelManage._request_display_instance_backfill(model_id)
 
         # 新字段可能影响全文检索排除项，失效模型与全局字段缓存
         from apps.cmdb.display_field import ExcludeFieldsCache

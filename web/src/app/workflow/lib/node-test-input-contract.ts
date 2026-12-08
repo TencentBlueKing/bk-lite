@@ -1,12 +1,32 @@
-import { coerceResolvedInputsForSchema, resolveNodeTestInputs } from './data-references';
+import {
+  coerceResolvedInputsForSchema,
+  isRuntimeWorkflowInput,
+  resolveNodeTestInputs,
+  resolveNodeTestReference,
+  type DataReferenceOption,
+} from './data-references';
+import {
+  isJobExecutionParamExpression,
+  isJobExecutionParamReference,
+  isJobExecutionParamValue,
+  jobParameterSchemaHasSensitiveValue,
+  parseJobExecutionParamBindings,
+  type JobExecutionParamBinding,
+} from './job-execution-params';
 import type { ConductorTask, JsonSchema } from './types';
 
 const NODE_OVERRIDE_PREFIX = '__node_input__';
 const WORKFLOW_INPUT_REFERENCE = /\$\{workflow\.input\.([A-Za-z_][A-Za-z0-9_]*)[^}]*}/g;
+const JOB_WORKFLOW_INPUT_REFERENCE = /^\$\{workflow\.input\.([^.}]+)/;
+const JOB_LITERAL_FIELDS = new Set(['script_content', 'execution_params', 'execution_param_bindings']);
 
 export interface NodeTestInputContract {
   schema: JsonSchema;
   nodeOverrides: Record<string, string>;
+  jobParameters?: {
+    triggerFields: ReadonlySet<string>;
+    blockedReferences: ReadonlySet<string>;
+  };
 }
 
 function cloneSchema(schema: JsonSchema): JsonSchema {
@@ -60,6 +80,7 @@ export function buildNodeTestInputContract(
   task: ConductorTask | undefined,
   atomInputSchema: JsonSchema | undefined,
   triggerInputSchema: JsonSchema | undefined,
+  references: DataReferenceOption[] = [],
 ): NodeTestInputContract {
   if (!task || task.type !== 'SIMPLE') return { schema: { type: 'object', properties: {}, required: [], additionalProperties: false }, nodeOverrides: {} };
 
@@ -68,11 +89,33 @@ export function buildNodeTestInputContract(
   const nodeOverrides: Record<string, string> = {};
   const taskInputs = task.inputParameters || {};
   const triggerProperties = triggerInputSchema?.properties || {};
+  const isJob = task.name === 'bklite_job_execute';
+  const usesJobStyleTargets = isJob || task.name === 'bklite_file_distribute';
+  const regularInputFields = workflowInputFields(Object.fromEntries(
+    Object.entries(taskInputs).filter(([field]) => !isJob || !JOB_LITERAL_FIELDS.has(field)),
+  ));
+  const parameterInputFields = new Set<string>();
+  const blockedReferences = new Set<string>();
+  if (isJob) {
+    for (const binding of parseJobExecutionParamBindings(taskInputs.execution_param_bindings) || []) {
+      if (binding.kind !== 'reference') continue;
+      const { expression } = binding;
+      const reference = references.find((item) => item.value === expression);
+      const triggerFieldKey = JOB_WORKFLOW_INPUT_REFERENCE.exec(expression)?.[1];
+      const triggerField = triggerFieldKey ? triggerProperties[triggerFieldKey] : undefined;
+      if (!isJobExecutionParamExpression(expression)
+        || (reference && !isJobExecutionParamReference(reference))
+        || jobParameterSchemaHasSensitiveValue(triggerField)) {
+        blockedReferences.add(expression);
+      } else if (triggerFieldKey && !isRuntimeWorkflowInput(triggerFieldKey) && !regularInputFields.has(triggerFieldKey)) {
+        parameterInputFields.add(triggerFieldKey);
+      }
+    }
+  }
 
-  for (const field of workflowInputFields(taskInputs)) {
+  for (const field of new Set([...regularInputFields, ...parameterInputFields])) {
     const triggerField = triggerProperties[field];
     if (!triggerField) continue;
-    const usesJobStyleTargets = task.name === 'bklite_job_execute' || task.name === 'bklite_file_distribute';
     const usedByJobTargets = usesJobStyleTargets
       && workflowInputFields(taskInputs.targets).has(field);
     properties[field] = usedByJobTargets ? jobTargetSchema(cloneSchema(triggerField)) : cloneSchema(triggerField);
@@ -81,10 +124,9 @@ export function buildNodeTestInputContract(
 
   for (const field of atomInputSchema?.required || []) {
     const configured = taskInputs[field];
-    const referencedWorkflowFields = workflowInputFields(configured);
-    const referencesMissingTriggerField = referencedWorkflowFields.size > 0
-      && [...referencedWorkflowFields].every((key) => !triggerProperties[key]);
-    const usesJobStyleTargets = task.name === 'bklite_job_execute' || task.name === 'bklite_file_distribute';
+    const referencedWorkflowFields = isJob && JOB_LITERAL_FIELDS.has(field) ? [] : [...workflowInputFields(configured)];
+    const referencesMissingTriggerField = referencedWorkflowFields.length > 0
+      && referencedWorkflowFields.every((key) => !triggerProperties[key]);
     const jobTargetsNeedConfirmation = usesJobStyleTargets
       && field === 'targets'
       && Array.isArray(configured)
@@ -108,6 +150,7 @@ export function buildNodeTestInputContract(
       additionalProperties: false,
     },
     nodeOverrides,
+    jobParameters: isJob ? { triggerFields: parameterInputFields, blockedReferences } : undefined,
   };
 }
 
@@ -121,10 +164,33 @@ export function materializeNodeTestInputs(
   const syntheticFields = new Set(Object.keys(contract.nodeOverrides));
   const workflowFields = new Set(Object.keys(contract.schema.properties || {}).filter((key) => !syntheticFields.has(key)));
   const workflowInputs = Object.fromEntries(Object.entries(testInputs).filter(([key]) => workflowFields.has(key)));
-  const resolved = resolveNodeTestInputs(taskInputs, workflowInputs, nodeOutputs);
-  const nodeInputs = coerceResolvedInputsForSchema({ ...resolved.value }, atomInputSchema);
+  const jobParameters = contract.jobParameters;
+  const entries = Object.entries(taskInputs);
+  const resolvable = jobParameters ? Object.fromEntries(entries.filter(([field]) => !JOB_LITERAL_FIELDS.has(field))) : taskInputs;
+  const resolved = resolveNodeTestInputs(resolvable, workflowInputs, nodeOutputs);
+  const nodeInputs = coerceResolvedInputsForSchema(resolved.value, atomInputSchema);
+  const unresolved = new Set(resolved.unresolved);
+  if (jobParameters) {
+    Object.assign(nodeInputs, Object.fromEntries(entries.filter(([field]) => JOB_LITERAL_FIELDS.has(field))));
+    const bindings = parseJobExecutionParamBindings(taskInputs.execution_param_bindings);
+    if (bindings) {
+      nodeInputs.execution_param_bindings = bindings.map<JobExecutionParamBinding>((binding) => {
+        if (binding.kind === 'literal') return binding;
+        const { expression } = binding;
+        if (!jobParameters.blockedReferences.has(expression)) {
+          const resolved = resolveNodeTestReference(expression, workflowInputs, nodeOutputs);
+          if (resolved.kind === 'runtime') return binding;
+          if (resolved.kind !== 'missing' && isJobExecutionParamValue(resolved.value)) {
+            return resolved.kind === 'workflow' ? binding : { kind: 'literal', value: resolved.value };
+          }
+        }
+        unresolved.add(expression);
+        return binding;
+      });
+    }
+  }
   for (const [testField, nodeField] of Object.entries(contract.nodeOverrides)) {
     if (testInputs[testField] !== undefined) nodeInputs[nodeField] = testInputs[testField];
   }
-  return { workflowInputs, nodeInputs, unresolved: resolved.unresolved };
+  return { workflowInputs, nodeInputs, unresolved: [...unresolved] };
 }

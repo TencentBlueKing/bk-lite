@@ -130,6 +130,8 @@ def _validate_params(value):
     from apps.operation_analysis.serializers.datasource_serializers import DataSourceAPIModelSerializer
 
     serializer = DataSourceAPIModelSerializer.__new__(DataSourceAPIModelSerializer)
+    serializer.instance = None
+    serializer.initial_data = {"source_type": DataSourceAPIModel.SOURCE_TYPE_NATS}
     return DataSourceAPIModelSerializer.validate_params(serializer, value)
 
 

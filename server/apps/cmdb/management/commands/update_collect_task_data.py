@@ -11,9 +11,9 @@
 from django.core.management import BaseCommand
 from django.db.models import Q
 
-from apps.core.logger import cmdb_logger as logger
 from apps.cmdb.models.collect_model import CollectModels
 from apps.cmdb.utils.base import get_default_group_id
+from apps.core.logger import cmdb_logger as logger
 
 
 class Command(BaseCommand):
@@ -28,7 +28,7 @@ class Command(BaseCommand):
             logger.info(f"默认组织ID: {default_group_id}")
 
             # 查询ip_range为空的采集任务
-            collect_tasks = CollectModels.objects.filter(Q(ip_range__isnull=True) | Q(ip_range=''))
+            collect_tasks = CollectModels.objects.filter(Q(ip_range__isnull=True) | Q(ip_range=""))
             total_count = collect_tasks.count()
             logger.info(f"找到 {total_count} 条需要更新的采集任务")
 
@@ -46,11 +46,12 @@ class Command(BaseCommand):
             # 批量更新
             updated_count = 0
             if tasks_to_update:
-                CollectModels.objects.bulk_update(tasks_to_update, ['team'], batch_size=500)
+                CollectModels.objects.bulk_update(tasks_to_update, ["team"], batch_size=500)
                 updated_count = len(tasks_to_update)
                 logger.info(f"批量更新完成,共更新 {updated_count} 条数据")
 
             logger.info(f"更新完成! 总计: {total_count} 条, 实际更新: {updated_count} 条")
+            return None
 
         except Exception as e:
             logger.error(f"更新采集任务数据失败: {str(e)}")

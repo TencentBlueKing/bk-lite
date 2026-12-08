@@ -8,6 +8,7 @@ from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.models.sidecar import Collector, CollectorConfiguration, Node, NodeCollectorConfiguration
 from apps.node_mgmt.services.cloudregion import RegionService
+from apps.node_mgmt.services.collector_dispatch import node_ids_blocked_by_uninstall
 from apps.node_mgmt.utils.architecture import normalize_cpu_architecture
 from apps.node_mgmt.utils.sidecar import format_tags_dynamic
 
@@ -138,6 +139,7 @@ def execute_collector_default_backfill(collector_id, *, after_id=""):
         last_id = chunk[-1].id
         processed += len(chunk)
         chunk_ids = [node.id for node in chunk]
+        blocked_ids = node_ids_blocked_by_uninstall(collector, chunk_ids)
         taken_names = set(
             CollectorConfiguration.objects.filter(name__in=[f"{collector.name}-{node_id}" for node_id in chunk_ids]).values_list("name", flat=True)
         )
@@ -145,7 +147,7 @@ def execute_collector_default_backfill(collector_id, *, after_id=""):
             config_name = f"{collector.name}-{node.id}"
             normalized_arch = normalize_cpu_architecture(node.cpu_architecture)
             container_node = is_container_node(node)
-            if config_name in taken_names or normalized_arch not in winning_architectures:
+            if node.id in blocked_ids or config_name in taken_names or normalized_arch not in winning_architectures:
                 continue
             if container_only and not container_node:
                 continue

@@ -107,6 +107,27 @@ def target_label(target):
     return " ".join(part for part in (target["name"], target["ip"], f"({target['source']}:{target['id']})") if part)
 
 
+def selected_job_targets(selection):
+    if not selection:
+        return []
+    return selection.get("targets", [selection])
+
+
+def selected_job_target_label(selection):
+    return "、".join(target_label(target) for target in selected_job_targets(selection))
+
+
+def selected_job_target_args(selection):
+    source = selection.get("source")
+    targets = selected_job_targets(selection)
+    ids = [target.get("id") for target in targets]
+    if source not in {"manual", "node_mgmt"} or not ids or any(target.get("source") != source for target in targets):
+        return {}
+    if not all(isinstance(value, str) and value and "," not in value for value in ids) or len(set(ids)) != len(ids):
+        return {}
+    return {"target_source": source, "target_ids": ",".join(ids)}
+
+
 def unavailable_target_notice(messages):
     """只消费选目标工具确认的空清单或失败回执。普通查询的空页不代表没有执行目标。"""
     for msg in reversed(messages):
@@ -162,7 +183,7 @@ def target_choice(question, kind, options, targets, *, inventory_step=False):
             label, target = next(iter(available.items()))
             accept = f"是，使用 {label}"
             return question, "single_select", [accept, "否"], {accept: target}
-    if inventory_step and kind == "single_select" and options:
+    if inventory_step and kind in {"single_select", "multi_select"} and options:
         # 只用候选引用识别清单步骤中的选主机请求。按钮、主键全部来自服务端查询结果。
         # 同一目标在多个方案中出现（如两种检查方式）不是选主机。
         mentioned = [t for opt in options if isinstance(opt, str) for t in available.values() if matches(opt, t) or opt == target_label(t)]
@@ -173,7 +194,7 @@ def target_choice(question, kind, options, targets, *, inventory_step=False):
         if len(choices) == 1:
             label = next(iter(choices))
             return question, "single_select", [label, "取消"], choices
-    if kind == "single_select" and options:
+    if kind in {"single_select", "multi_select"} and options:
         normalized = []
         choices = {}
         for opt in options:

@@ -454,6 +454,50 @@ def test_full_list_stops_nats_after_the_first_control_failure():
     assert all(item["controlUnavailable"] is True for item in listed)
 
 
+class _TraceAnalytics:
+    def __init__(self, result):
+        self.result = result
+        self.calls = []
+
+    def available(self):
+        return True
+
+    def trace_link_observation(self, tenant_id, application):
+        self.calls.append((tenant_id, application))
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+def test_status_reports_observed_trace_link():
+    analytics = _TraceAnalytics({"state": "linked", "window": "1h", "extra": True})
+    service = ApplicationsService(MemoryControl(), _settings(), analytics)
+    service.create_application("tester", {"application": "checkout", "origins": ["https://shop.example.test"]})
+
+    payload = service.status("tester", "checkout")
+
+    assert payload["traceLink"] == {"state": "linked", "window": "1h"}
+    assert analytics.calls == [("core", "checkout")]
+
+
+def test_status_trace_link_unknown_without_analytics():
+    service = ApplicationsService(MemoryControl(), _settings(), UnavailableAnalytics())
+    service.create_application("tester", {"application": "checkout", "origins": ["https://shop.example.test"]})
+
+    payload = service.status("tester", "checkout")
+
+    assert payload["traceLink"] == {"state": "unknown", "window": "1h"}
+
+
+def test_status_trace_link_unknown_when_observation_fails():
+    service = ApplicationsService(MemoryControl(), _settings(), _TraceAnalytics(RuntimeError("logs down")))
+    service.create_application("tester", {"application": "checkout", "origins": ["https://shop.example.test"]})
+
+    payload = service.status("tester", "checkout")
+
+    assert payload["traceLink"] == {"state": "unknown", "window": "1h"}
+
+
 def test_invalid_origins_raise():
     try:
         canonical_origins(["https://example.com/path"])

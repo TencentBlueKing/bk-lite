@@ -35,6 +35,12 @@ import { MetricListItem } from '@/app/monitor/types/integration';
 import Collapse from '@/components/collapse';
 import GroupModal from './groupModal';
 import MetricModal from './metricModal';
+import MetricImportModal from './metricImportModal';
+import {
+  downloadJsonFile,
+  downloadSampleMetricCatalog
+} from './metricCatalogImport';
+import { isCustomPluginTemplate } from '@/app/monitor/utils/pluginSourceBadge';
 import ObjectIcon from '@/app/monitor/components/objectIcon';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Permission from '@/components/permission';
@@ -161,7 +167,8 @@ const Configure = () => {
     updateMonitorMetrics,
     deleteMonitorMetrics,
     deleteMetricsGroup,
-    batchUpdateMonitorMetrics
+    batchUpdateMonitorMetrics,
+    exportMonitorMetrics
   } = useIntegrationApi();
   const { t } = useTranslation();
   const commonContext = useCommon();
@@ -178,6 +185,7 @@ const Configure = () => {
   const enableIfmib = searchParams.get('enable_ifmib') !== 'false';
   const groupRef = useRef<ModalRef>(null);
   const metricRef = useRef<ModalRef>(null);
+  const importRef = useRef<ModalRef>(null);
   const [searchText, setSearchText] = useState<string>('');
   const [nameInFilter, setNameInFilter] = useState<string>('');
   const [metricData, setMetricData] = useState<MetricListItem[]>([]);
@@ -235,6 +243,7 @@ const Configure = () => {
   };
 
   const isScriptPlugin = templateType === 'script';
+  const isCustomPlugin = isCustomPluginTemplate({ template_type: templateType });
   const isReadonlyMetric = (metric: {
     id?: unknown;
     is_pre?: unknown;
@@ -566,6 +575,40 @@ const Configure = () => {
       type,
       form: row
     });
+  };
+
+  const openImportModal = () => {
+    importRef.current?.showModal({
+      title: t('monitor.integrations.importMetrics'),
+      type: 'import',
+      form: {}
+    });
+  };
+
+  const handleExportMetrics = async () => {
+    if (!pluginID || !activeTab) {
+      return;
+    }
+    try {
+      const result = await exportMonitorMetrics({
+        monitor_plugin_id: +pluginID,
+        monitor_object_id: +activeTab
+      });
+      const metricsToExport = Array.isArray(result?.metrics) ? result.metrics : [];
+      if (!metricsToExport.length) {
+        message.warning(
+          isCustomPlugin
+            ? t('monitor.integrations.metricExportEmpty')
+            : t('monitor.integrations.metricExportBuiltinOnly')
+        );
+        return;
+      }
+      downloadJsonFile(`plugin-${pluginID}-metrics.json`, {
+        metrics: metricsToExport
+      });
+    } catch {
+      message.error(t('common.fetchFailed'));
+    }
   };
 
   const openMetricModal = (type: string, row = {}) => {
@@ -1538,6 +1581,21 @@ const Configure = () => {
               ? t('common.collapseAll')
               : t('common.expandAll')}
           </Button>
+          <Permission requiredPermissions={['Add Metric']} className="mr-[8px]">
+            <Button
+              disabled={batchEditing || !pluginID || !activeTab}
+              onClick={openImportModal}
+            >
+              {t('monitor.integrations.importMetrics')}
+            </Button>
+          </Permission>
+          <Button
+            className="mr-[8px]"
+            disabled={batchEditing || !pluginID || !activeTab}
+            onClick={() => void handleExportMetrics()}
+          >
+            {t('monitor.integrations.exportMetrics')}
+          </Button>
           <Permission requiredPermissions={['Add Group']} className="mr-[8px]">
             <Button
               type={batchEditing ? 'default' : 'primary'}
@@ -1712,7 +1770,34 @@ const Configure = () => {
               </div>
             ))
           ) : (
-            <CompactEmptyState description={t('common.noData')} />
+            <CompactEmptyState
+              description={
+                searchText.trim() || nameInFilter
+                  ? t('common.noData')
+                  : t('monitor.integrations.emptyMetricCatalog')
+              }
+            >
+              {!(searchText.trim() || nameInFilter) ? (
+                <div className="mt-2 flex flex-wrap justify-center gap-2">
+                  <Button onClick={downloadSampleMetricCatalog}>
+                    {t('monitor.integrations.downloadSampleMetrics')}
+                  </Button>
+                  <Permission requiredPermissions={['Add Metric']}>
+                    <Button onClick={openImportModal}>
+                      {t('monitor.integrations.importMetrics')}
+                    </Button>
+                  </Permission>
+                  <Permission requiredPermissions={['Add Metric']}>
+                    <Button
+                      type="primary"
+                      onClick={() => openMetricModal('add')}
+                    >
+                      {t('monitor.integrations.addMetric')}
+                    </Button>
+                  </Permission>
+                </div>
+              ) : null}
+            </CompactEmptyState>
           )}
         </div>
       </Spin>
@@ -1752,6 +1837,12 @@ const Configure = () => {
           );
         }}
         onSuccess={operateMtric}
+      />
+      <MetricImportModal
+        ref={importRef}
+        pluginId={+pluginID}
+        monitorObject={+activeTab}
+        onSuccess={() => getInitData(activeTab, true)}
       />
     </div>
   );

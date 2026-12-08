@@ -319,6 +319,54 @@ def test_bound_target_choice_releases_only_matching_native_picker(state):
     assert denied and "已用相同参数成功执行过" in denied.content
 
 
+@pytest.mark.parametrize(
+    ("choice_keys", "batch_keys", "released"),
+    [
+        (["节点 A", "节点 B"], ["节点 A", "节点 B"], True),
+        (["节点 A"], ["节点 A", "节点 B"], False),
+        (["节点 A", "节点 A"], ["节点 A", "节点 B"], False),
+        (["节点 B", "节点 C"], ["节点 A", "节点 B"], False),
+        (["节点 A", "节点 C"], ["节点 A", "节点 C"], False),
+    ],
+)
+def test_native_job_picker_requires_every_selected_batch_key(choice_keys, batch_keys, released):
+    owner = {"username": "reader", "domain": "example", "team_id": 1}
+    rows = {
+        "节点 A": {"source": "node_mgmt", "id": "A", "name": "节点 A", "ip": "192.0.2.1"},
+        "节点 B": {"source": "node_mgmt", "id": "B", "name": "节点 B", "ip": "192.0.2.2"},
+        "节点 C": {"source": "manual", "id": "C", "name": "节点 C", "ip": "192.0.2.3"},
+    }
+    selected = {"owner": owner, "source": "node_mgmt", "targets": [rows[key] for key in batch_keys]}
+    extra = {
+        "selected_choice": True,
+        "choice_option": choice_keys[0],
+        "choice_options": choice_keys,
+        "pending_question": {"job_target_choice": {"owner": owner, "options": rows}, "selected_job_target": selected},
+    }
+    name = "job_mgmt_run_custom"
+    previous = {"id": "issued", "name": name, "args": {"target_source": "node_mgmt", "target_ids": "A,B", "script_content": "test -f /tmp/example"}}
+    artifact = {"user_input_request": {"question": "请选择目标", "options": list(rows)}, "job_target_options": list(rows.values())}
+    history = [AIMessage(content="", tool_calls=[previous]), ToolMessage(name=name, tool_call_id="issued", content='{"ask":true}', artifact=artifact)]
+    request = SimpleNamespace(
+        tool_call={**previous, "id": "retry"},
+        messages=[*history, HumanMessage(content="选择了节点")],
+        runtime=SimpleNamespace(
+            config={
+                "configurable": {
+                    "caller_identity": owner,
+                    "graph_request": SimpleNamespace(extra_config=extra),
+                    "_selected_job_target": selected,
+                }
+            }
+        ),
+    )
+    result = repeated_successful_tool_denial(request)
+    if released:
+        assert result is None
+    else:
+        assert result and "仍需用户输入" in result.content
+
+
 def test_unmarked_result_with_question_in_content_still_counts_as_completed():
     name = "read_document"
     args = {"id": "example"}

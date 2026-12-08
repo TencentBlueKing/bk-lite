@@ -120,6 +120,7 @@ def test_unscoped_task_list_keeps_custom_tasks_and_builtin_plugin_list_drops_the
     base = MagicMock(name="queryset")
     visible = MagicMock(name="visible")
     base.filter.return_value = visible
+    visible.annotate.return_value = visible
     view.queryset = base
 
     view.request = SimpleNamespace(query_params={})

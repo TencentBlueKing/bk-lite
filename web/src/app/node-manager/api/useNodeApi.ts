@@ -134,6 +134,13 @@ const useNodeApi = () => {
     return await post('/node_mgmt/api/installer/collector/install/', params);
   };
 
+  const uninstallCollector = async (params: {
+    collector_id: string;
+    node_ids: string[];
+  }) => {
+    return await post('/node_mgmt/api/installer/collector/uninstall/', params);
+  };
+
   // 获取控制器节点信息
   const getControllerNodes = async (params: { taskId: string | number }) => {
     const res = await post(
@@ -250,6 +257,7 @@ const useNodeApi = () => {
     uninstallController,
     installController,
     installCollector,
+    uninstallCollector,
     getControllerNodes,
     getCollectorNodes,
     getCollectorOperationNodes,

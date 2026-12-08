@@ -37,7 +37,7 @@ from apps.opspilot.tasks.chat_attachment import parse_chat_attachment_task
 from apps.opspilot.views.chat_attachment import chat_attachment_status, download_chat_attachment, upload_chat_attachment
 from apps.opspilot.views.skill_channel import execute_skill_embedded_chat
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("deterministic_tokenizer")]
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"pixels"
 PDF = b"%PDF-1.4\n1 0 obj\n"

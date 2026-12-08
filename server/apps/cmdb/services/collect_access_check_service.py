@@ -109,6 +109,64 @@ def _expand_targets(raw_hosts) -> list[str]:
     return expanded
 
 
+def _snapshot_access_check(task):
+    check = CollectAccessCheck.objects.filter(task=task).first()
+    if check is None:
+        return None
+    return {
+        "status": check.status,
+        "total_count": check.total_count,
+        "finished_count": check.finished_count,
+        "started_at": check.started_at,
+        "finished_at": check.finished_at,
+        "operator": check.operator,
+        "error_code": check.error_code,
+        "rows": list(
+            check.rows.order_by("position").values(
+                "position",
+                "target",
+                "credential_id",
+                "credential_name",
+                "conclusion",
+                "detail_code",
+                "attempted",
+            )
+        ),
+    }
+
+
+def _restore_access_check(task, snapshot):
+    CollectAccessCheck.objects.filter(task=task).delete()
+    if not snapshot:
+        return None
+    check = CollectAccessCheck.objects.create(
+        task=task,
+        status=snapshot["status"],
+        total_count=snapshot["total_count"],
+        finished_count=snapshot["finished_count"],
+        started_at=snapshot["started_at"],
+        finished_at=snapshot["finished_at"],
+        operator=snapshot["operator"],
+        error_code=snapshot["error_code"],
+    )
+    CollectAccessCheckRow.objects.bulk_create(
+        [
+            CollectAccessCheckRow(
+                access_check=check,
+                position=item["position"],
+                target=item["target"],
+                credential_id=item["credential_id"],
+                credential_name=item["credential_name"],
+                conclusion=item["conclusion"],
+                detail_code=item["detail_code"],
+                attempted=item["attempted"],
+            )
+            for item in snapshot["rows"]
+        ]
+    )
+    return check
+
+
 class CollectAccessCheckService:
     @staticmethod
     def in_scope(task) -> bool:
@@ -182,6 +240,7 @@ class CollectAccessCheckService:
                     error_message="连通性测试繁忙",
                     status_code=429,
                 )
+            previous_check = _snapshot_access_check(locked)
             check = cls._replace_check(locked, operator, pending)
             if not any(item["conclusion"] == "pending" for item in pending):
                 cls._finish_locally(check)
@@ -214,6 +273,13 @@ class CollectAccessCheckService:
             channels = result.get("channels")
             if isinstance(channels, dict):
                 channel = channels.get(config_id) or {}
+        if channel.get("error_type") == "periodic_in_progress":
+            _restore_access_check(task, previous_check)
+            return WebUtils.response_error(
+                {"error_code": "collect_running"},
+                error_message="任务正在采集",
+                status_code=409,
+            )
         if str(channel.get("status") or "") in {"accepted", "duplicate_active"}:
             return JsonResponse(
                 {"data": cls.serialize(CollectAccessCheck.objects.get(pk=check.pk)), "result": True, "message": ""},

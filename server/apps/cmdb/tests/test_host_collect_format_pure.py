@@ -32,7 +32,7 @@ def runner(monkeypatch):
         r,
         "get_collect_inst",
         lambda: _FakeTask(
-            instances=[{"ip_addr": "10.0.0.9", "cloud": "vpc-1", "cloud_name": "生产云"}],
+            instances=[{"ip_addr": "10.0.0.9", "cloud": 1, "cloud_name": "生产云"}],
             params={},
         ),
     )
@@ -176,7 +176,7 @@ def test_format_metrics_full_field_mapping(runner, mocker, capsys):
     assert item["cpu_arch"] == "x64"  # x86_64 -> x64
     assert item["inner_mac"] == "AA:BB:CC:DD:EE:FF"
     assert item["proc"] == "[]"  # 无聚合进程，get_host_proc 返回空列表 JSON
-    assert item["cloud"] == "vpc-1"  # 来自快照 instance 的 cloud
+    assert item["cloud"] == 1  # 来自快照 instance 的云区域 ID
     assert item["inst_name"] == "10.0.0.9[生产云]"  # ip[云标签]
     assert capsys.readouterr().out == ""
     debug.assert_called_once_with(

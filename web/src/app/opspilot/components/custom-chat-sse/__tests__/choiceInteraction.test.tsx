@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { replayChatContent } from '@bk-lite/chat-content/events';
 import CustomChatSSE, { isNearChatBottom } from '..';
 import { processHistoryMessageWithExtras } from '../historyMessageProcessor';
+import { buildChoiceReplyPayload } from '../userChoiceOptions';
 import type { CustomChatMessage } from '@/app/opspilot/types/global';
 
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: null }) }));
@@ -54,6 +55,39 @@ it('技能对话只续接最后一张真实卡，发送失败后允许再次点�
   fireEvent.keyDown(view.getByPlaceholderText('输入你的回答...'), { key: 'Enter', code: 'Enter', keyCode: 13 });
   await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
   expect(JSON.parse(post.mock.calls[2][1].body)).toEqual({ content: '二', reply: 'active' });
+});
+
+it.each([
+  ['确认选择', { choice_option: '节点 A', choice_options: ['节点 A', '节点 B'] }],
+  ['取消', { choice_option: '取消' }],
+  ['指定其他主机', { choice_option: '指定其他主机' }],
+])('作业目标卡通过「%s」发送选中的目标或独立操作', async (action, expected) => {
+  const requests = replayChatContent([{
+    type: 'CUSTOM',
+    name: 'user_choice_request',
+    value: {
+      choice_id: 'targets',
+      title: '请选择本次作业的执行目标。',
+      purpose: 'job_target',
+      multiple: true,
+      options: ['节点 A', '节点 B', '指定其他主机', '取消'],
+    },
+  }]).userChoiceRequests;
+  const post = vi.fn().mockResolvedValue(new Response(null, { status: 503 }));
+  vi.stubGlobal('fetch', post);
+  const view = render(<CustomChatSSE
+    {...props}
+    initialMessages={[{ role: 'bot', id: 'target-message', content: '', userChoiceRequests: requests }]}
+    handleSendMessage={async (_text, _history, message) => ({ url: '/fixture', payload: buildChoiceReplyPayload(message) })}
+  />);
+  fireEvent.click(view.getByRole('button', { name: '节点 A', pressed: false }));
+  fireEvent.click(view.getByRole('button', { name: '节点 B', pressed: false }));
+  expect(view.getByRole('button', { name: '节点 A', pressed: true })).toBeTruthy();
+  expect(view.getByRole('button', { name: '节点 B', pressed: true })).toBeTruthy();
+  expect(post).not.toHaveBeenCalled();
+  fireEvent.click(view.getByRole('button', { name: action, exact: true }));
+  await waitFor(() => expect(post).toHaveBeenCalledOnce());
+  expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({ choice_id: 'targets', ...expected });
 });
 
 it('确认请求进行中仍是按钮，不会收成纯文字', async () => {

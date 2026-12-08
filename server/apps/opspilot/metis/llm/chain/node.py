@@ -128,7 +128,8 @@ from apps.opspilot.metis.llm.common.job_target_choice import (
     job_target_lookup_notice,
     job_target_text_reply,
     requested_job_target_type,
-    target_label,
+    selected_job_target_args,
+    selected_job_target_label,
     unavailable_target_notice,
 )
 from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory
@@ -2653,9 +2654,9 @@ class ToolsNodes(
             selected_target = pending_question.get("selected_job_target")
             selected_target_notice = ""
             if selected_target and pending_question.get("job_target_choice") and request_extra.get("selected_choice"):
-                selected_target_notice = f"已选中作业目标 {target_label(selected_target)}。本轮没有新的执行回执，尚未核实目标状态。"
+                selected_target_notice = f"已选中作业目标 {selected_job_target_label(selected_target)}。本轮没有新的执行回执，尚未核实目标状态。"
             if selected_target:
-                final_system_prompt += f"\n本次作业已选目标为 {target_label(selected_target)}。工具调用沿用该来源和主键。"
+                final_system_prompt += f"\n本次作业已选目标为 {selected_job_target_label(selected_target)}。工具调用沿用该来源和全部已选主键。"
             tools = None
             input_call = None
             if can_ask and request_extra.get("selected_choice") and pending_question.get("tool_input_call_id"):
@@ -2747,7 +2748,7 @@ class ToolsNodes(
                 user_requests = (*pending_question.get("user_requests", ()), pending_question["text_reply"])
             if selected_target and pending_question.get("job_target_choice") and extra_config.get("selected_choice") and user_requests:
                 # 点击目标只补全执行范围；规划器和当前步骤仍需解决用户提出的完整任务。
-                planning_question = "\n".join((*user_requests, f"已选择作业目标 {target_label(selected_target)}。"))
+                planning_question = "\n".join((*user_requests, f"已选择作业目标 {selected_job_target_label(selected_target)}。"))
             if pending_question.get("job_target_choice") and pending_question.get("text_reply"):
                 planning_question = "\n".join(user_requests)
             config = {
@@ -2939,8 +2940,8 @@ class ToolsNodes(
                     candidates = inventory_targets([result], node_type=match_type)
                     if not list_type and len(candidates) == 1:
                         selected_target = {"owner": caller, **candidates[0]}
-                        planning_question = "\n".join((*user_requests, f"已核实作业目标 {target_label(selected_target)}。"))
-                        final_system_prompt += f"\n本次作业已核实目标为 {target_label(selected_target)}。工具调用沿用该来源和主键。"
+                        planning_question = "\n".join((*user_requests, f"已核实作业目标 {selected_job_target_label(selected_target)}。"))
+                        final_system_prompt += f"\n本次作业已核实目标为 {selected_job_target_label(selected_target)}。工具调用沿用该来源和主键。"
                     else:
                         choice = finalize_job_target_choice(candidates, [result], lookup_config)
                         if choice is not None:
@@ -2958,9 +2959,9 @@ class ToolsNodes(
                         return {"messages": [AIMessage(content=text, response_metadata=question.artifact or {})]}
                 service = requested_service_restart(user_requests)
                 if service and caller and selected_target and pending_question.get("job_target_choice") and extra_config.get("selected_choice"):
-                    if selected_target.get("owner") != caller:
+                    scope = selected_job_target_args(selected_target)
+                    if selected_target.get("owner") != caller or not scope:
                         return {"messages": [AIMessage(content="目标选择已失效，请重新选择本次作业目标。")]}
-                    scope = {"target_source": selected_target["source"], "target_ids": selected_target["id"]}
                     arguments = {
                         **scope,
                         "name": f"查证 {service} 的管理接口与运行状态",

@@ -846,9 +846,9 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     const activeDocuments = replay ? replayAttachments : documentChips;
     const activeImages = replay ? [] : uploadedImages;
     const hasDraft = Boolean(replayImages.length || value.trim() || activeImages.length || activeDocuments.length || distributeFileIds.length);
-    if (!hasDraft || isLoading || historyLoading) return;
-    if (choice?.choiceId && choice.choiceId !== pendingChoice?.choice_id) return;
-    if (!distributeFileIds.length && activeDocuments.some((item) => item.status && item.status !== 'ready')) return;
+    if (!hasDraft || isLoading || historyLoading) return false;
+    if (choice?.choiceId && choice.choiceId !== pendingChoice?.choice_id) return false;
+    if (!distributeFileIds.length && activeDocuments.some((item) => item.status && item.status !== 'ready')) return false;
     plannedStateRef.current = createPlannedExecutionState();
     setLiveActivity(undefined);
 
@@ -912,7 +912,8 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
         const streamLifecycle = streamLifecycleRef.current;
         const stream = streamLifecycle?.begin();
         if (!streamLifecycle || !stream) {
-          return;
+          setIsLoading(false);
+          return false;
         }
 
         // Get current session data
@@ -938,7 +939,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
         if (uploadedAttachments.some((item) => item.status !== 'ready') || activeDocuments.some((item) => item.status && item.status !== 'ready')) {
           reportImageError(new Error(t('file.notReady', '文件解析中，请稍后再发送')));
           setIsLoading(false);
-          return;
+          return false;
         }
         const readyAttachments = [...activeDocuments, ...uploadedAttachments].filter((item) => !item.status || item.status === 'ready');
         const requestBody: Record<string, unknown> = {
@@ -950,9 +951,11 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
           ...(pageContext ? { page_context: pageContext } : {}),
         };
         delete requestBody.reply_to_choice_id;
+        delete requestBody.choice_options;
         if (choice?.choiceId) {
           requestBody.choice_id = choice.choiceId;
           requestBody.choice_option = choice.optionKey || '';
+          if (choice.selectedKeys?.length) requestBody.choice_options = choice.selectedKeys;
         } else {
           delete requestBody.choice_id;
           delete requestBody.choice_option;
@@ -1048,6 +1051,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
             stateMachineRef.current?.transition('connected');
           },
         });
+        return !answeringChoice || answerSent;
       } else {
         // Simulate response for demo
         setTimeout(() => {
@@ -1062,14 +1066,16 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
           setIsLoading(false);
         }, 1000);
       }
+      return true;
     } catch (error) {
       handleAGUIEvent.flushPendingText();
       if (isAbortError(error)) {
-        return;
+        return false;
       }
       console.error('Error sending message:', error);
       onError?.(toError(error));
       setIsLoading(false);
+      return false;
     }
   }, [
     isLoading,

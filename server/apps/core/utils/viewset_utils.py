@@ -1,5 +1,5 @@
 from django.db import connection
-from django.db.models import Q
+from django.db.models import JSONField, Q
 from django.http import JsonResponse
 from rest_framework import viewsets
 from rest_framework.exceptions import PermissionDenied
@@ -36,6 +36,19 @@ def build_json_membership_query(queryset, field_name, expected_values):
     支持 JSON contains 的数据库走原生查询；SQLite 等不支持 contains 的
     后端只物化主键和目标字段，再返回等价的主键条件。
     """
+    model = queryset.model
+    for part in field_name.split("__"):
+        field = model._meta.get_field(part)
+        model = field.related_model
+    if not isinstance(field, JSONField):
+        prepared = []
+        for value in expected_values or []:
+            try:
+                prepared.append(field.get_prep_value(value))
+            except (TypeError, ValueError):
+                continue
+        return Q(**{f"{field_name}__in": prepared})
+
     normalized_values = []
     for value in expected_values or []:
         if value in (None, ""):

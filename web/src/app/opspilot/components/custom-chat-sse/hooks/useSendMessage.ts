@@ -63,7 +63,11 @@ export const useSendMessage = ({
         createAt: new Date().toISOString(),
         updateAt: new Date().toISOString(),
         ...(attachments && attachments.length > 0 && { attachments }),
-        ...(choice?.choiceId ? { choiceId: choice.choiceId, choiceOption: choice.optionKey || '' } : {}),
+        ...(choice?.choiceId ? {
+          choiceId: choice.choiceId,
+          choiceOption: choice.optionKey || '',
+          choiceOptions: choice.selectedKeys,
+        } : {}),
         ...(choice?.replyToChoiceId ? { replyToChoiceId: choice.replyToChoiceId } : {}),
       };
 

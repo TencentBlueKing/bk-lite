@@ -298,6 +298,10 @@ def start_cmdb_gateway_catalog(tenants):  # noqa: C901
         patch("apps.cmdb.open_api.services.CmdbRulesFormatUtil.has_object_permission", side_effect=fake_has_object_permission),
         patch("apps.cmdb.open_api.auth.get_permission_rules", return_value={"team": []}),
         patch("apps.cmdb.open_api.services.InstanceManage.query_entity_by_uuid", side_effect=fake_query_entity_by_uuid),
+        patch(
+            "apps.cmdb.open_api.services.InstanceManage.query_entity_by_uuids",
+            side_effect=lambda inst_uuids: [row for inst_uuid in inst_uuids if (row := fake_query_entity_by_uuid(inst_uuid))],
+        ),
         patch("apps.cmdb.open_api.services.InstanceManage.instance_create", side_effect=fake_instance_create),
         patch("apps.cmdb.open_api.services.InstanceManage.instance_update_by_uuid", side_effect=fake_instance_update),
         patch("apps.cmdb.open_api.services.InstanceManage.instance_batch_delete_by_uuids", side_effect=fake_batch_delete),
