@@ -165,6 +165,20 @@ def local_cache():
 
 
 @pytest.fixture(autouse=True)
+def offline_tokenizer(monkeypatch):
+    class Encoding:
+        def encode(self, text):
+            return [ord(char) for char in text]
+
+        def decode(self, tokens):
+            return "".join(chr(token) for token in tokens)
+
+    encoding = Encoding()
+    monkeypatch.setattr("apps.opspilot.metis.llm.chain.token_utils.get_encoding", lambda _model="gpt-4o": encoding)
+    monkeypatch.setattr("apps.opspilot.metis.llm.chain.message_trim._get_encoding", lambda _model="gpt-4o": encoding)
+
+
+@pytest.fixture(autouse=True)
 def draft_reviewer_model(monkeypatch):
     """Stub only the semantic verdict in tests for target binding and authorization."""
     reviewer = Mock()
