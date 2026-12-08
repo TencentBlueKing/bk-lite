@@ -35,15 +35,20 @@ import {
 import ModuleContent from './permission/moduleContent';
 import SubModuleTabs from './permission/subModuleTabs';
 
+const EMPTY_PERMISSION_VALUE: PermissionsState = {};
+
 const PermissionRule: React.FC<PermissionRuleProps> = ({
-  value = {},
+  value = EMPTY_PERMISSION_VALUE,
   modules = [],
+  moduleConfigs,
   onChange,
-  formGroupId
+  formGroupId,
+  clientId: clientIdProp,
+  preview = false,
 }) => {
   const { t } = useTranslation();
   const searchParams = useSearchParams();
-  const clientId = searchParams ? searchParams.get('clientId') : null;
+  const clientId = clientIdProp ?? (searchParams ? searchParams.get('clientId') : null);
 
   const {
     moduleConfig,
@@ -52,7 +57,7 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
     moduleTree,
     moduleConfigLoading,
     fetchModuleConfig
-  } = useModuleConfig(clientId);
+  } = useModuleConfig(clientId, moduleConfigs);
 
   const [permissions, setPermissions] = useState<PermissionsState>(() => {
     const hasValue = value && Object.keys(value).length > 0;
@@ -67,6 +72,12 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
     handleTableChange,
     updateModuleDataItem
   } = usePermissionData(clientId, permissions, formGroupId);
+  const requestSpecificData = useCallback((module: string, subModule?: string) => {
+    if (preview) {
+      return Promise.resolve();
+    }
+    return loadSpecificData(module, subModule);
+  }, [loadSpecificData, preview]);
 
   const [activeKey, setActiveKey] = useState<string>('');
   const [activeSubModule, setActiveSubModule] = useState<string>('');
@@ -76,10 +87,13 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
   const initializedRef = useRef(false);
 
   useEffect(() => {
+    if (preview || moduleConfigs !== undefined) {
+      return;
+    }
     if (modules.length > 0 && moduleConfig.length === 0) {
       fetchModuleConfig();
     }
-  }, [modules, moduleConfig.length, fetchModuleConfig]);
+  }, [moduleConfig.length, moduleConfigs, modules, fetchModuleConfig, preview]);
 
   useEffect(() => {
     if (moduleConfig.length > 0 && modules.length > 0) {
@@ -109,6 +123,7 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
 
   // Load data when active tab changes
   useEffect(() => {
+    if (preview) return;
     if (!activeKey || Object.keys(moduleTree).length === 0) return;
 
     const currentPermissions = permissionsRef.current;
@@ -120,18 +135,21 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
     if (!hasSubModules(modulePermission)) {
       const modulePermConfig = modulePermission as ModulePermissionConfig;
       if (modulePermConfig.type === 'specific') {
-        loadSpecificData(activeKey);
+        requestSpecificData(activeKey);
       }
     } else if (activeSubModule) {
       const providerConfig = modulePermission as ProviderPermissionConfig;
       const subModuleConfig = findPermissionInTree(providerConfig, activeSubModule);
       if (subModuleConfig?.type === 'specific') {
-        loadSpecificData(activeKey, activeSubModule);
+        requestSpecificData(activeKey, activeSubModule);
       }
     }
-  }, [activeKey, activeSubModule, moduleTree, loadSpecificData]);
+  }, [activeKey, activeSubModule, moduleTree, requestSpecificData, preview]);
 
   const handleTypeChange = useCallback((e: RadioChangeEvent, module: string, subModule?: string) => {
+    if (preview) {
+      return;
+    }
     const newPermissions = { ...permissions };
     const modulePermission = newPermissions[module];
     const moduleHasSubModules = hasSubModules(modulePermission);
@@ -150,7 +168,7 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
       if (updateSuccess) {
         newPermissions[module] = providerConfig;
         if (e.target.value === 'specific') {
-          loadSpecificData(module, subModule);
+          void requestSpecificData(module, subModule);
         }
       }
     } else {
@@ -159,13 +177,13 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
       newPermissions[module] = modulePermConfig;
 
       if (e.target.value === 'specific') {
-        loadSpecificData(module);
+        void requestSpecificData(module);
       }
     }
 
     setPermissions(newPermissions);
     onChange?.(newPermissions);
-  }, [permissions, moduleTree, onChange, loadSpecificData]);
+  }, [permissions, moduleTree, onChange, preview, requestSpecificData]);
 
   const handleAllPermissionChange = useCallback((
     e: CheckboxChangeEvent,
@@ -173,6 +191,9 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
     type: 'view' | 'operate',
     subModule?: string
   ) => {
+    if (preview) {
+      return;
+    }
     const newPermissions = { ...permissions };
     const modulePermission = newPermissions[module];
     const moduleHasSubModules = hasSubModules(modulePermission);
@@ -207,7 +228,7 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
 
     setPermissions(newPermissions);
     onChange?.(newPermissions);
-  }, [permissions, moduleTree, onChange]);
+  }, [permissions, moduleTree, onChange, preview]);
 
   const handleSpecificDataChange = useCallback((
     record: DataPermission,
@@ -215,6 +236,9 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
     type: 'view' | 'operate',
     subModule?: string
   ) => {
+    if (preview) {
+      return;
+    }
     const newPermissions = { ...permissions };
     const modulePermission = newPermissions[module];
     const moduleHasSubModules = hasSubModules(modulePermission);
@@ -271,7 +295,7 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
         onChange(newPermissions);
       }, 50);
     }
-  }, [permissions, moduleTree, onChange, updateModuleDataItem]);
+  }, [permissions, moduleTree, onChange, preview, updateModuleDataItem]);
 
   const handleTabChange = useCallback((key: string) => {
     if (key === activeKey) return;
@@ -285,24 +309,24 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
       const firstLeafModule = getFirstLeafModule(tabModuleConfig);
       setActiveSubModule(firstLeafModule);
 
-      if (editableModules.includes(firstLeafModule)) {
+      if (!preview && editableModules.includes(firstLeafModule)) {
         const providerConfig = permissions[key] as ProviderPermissionConfig;
         const subModuleConfig = findPermissionInTree(providerConfig, firstLeafModule);
         if (subModuleConfig?.type === 'specific') {
-          loadSpecificData(key, firstLeafModule);
+          void requestSpecificData(key, firstLeafModule);
         }
       }
     } else {
       setActiveSubModule('');
 
-      if (editableModules.includes(key)) {
+      if (!preview && editableModules.includes(key)) {
         const modulePermConfig = permissions[key] as ModulePermissionConfig;
         if (modulePermConfig?.type === 'specific') {
-          loadSpecificData(key);
+          void requestSpecificData(key);
         }
       }
     }
-  }, [activeKey, moduleTree, editableModules, permissions, loadSpecificData]);
+  }, [activeKey, moduleTree, editableModules, permissions, requestSpecificData, preview]);
 
   const tabItems = useMemo(() => {
     return modules.map(module => {
@@ -320,7 +344,7 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
               setActiveSubModule={setActiveSubModule}
               permissions={permissions}
               moduleData={moduleData}
-              loadSpecificData={loadSpecificData}
+              loadSpecificData={requestSpecificData}
               loading={loading}
               pagination={pagination}
               activeKey={activeKey}
@@ -330,6 +354,7 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
               handleTableChange={handleTableChange}
               subModuleMap={subModuleMap}
               moduleTree={moduleTree}
+              readOnly={preview}
             />
           )
           : (
@@ -345,6 +370,7 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
               handleAllPermissionChange={handleAllPermissionChange}
               handleSpecificDataChange={handleSpecificDataChange}
               handleTableChange={handleTableChange}
+              readOnly={preview}
             />
           )
       };
@@ -363,10 +389,11 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
     handleAllPermissionChange,
     handleSpecificDataChange,
     handleTableChange,
-    loadSpecificData
+    preview,
+    requestSpecificData
   ]);
 
-  if (moduleConfigLoading) {
+  if (moduleConfigLoading && !preview) {
     return (
       <div className="permission-rule-skeleton">
         <Skeleton.Button active size="large" style={{ width: 120, marginRight: 16 }} />

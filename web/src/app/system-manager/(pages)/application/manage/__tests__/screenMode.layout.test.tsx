@@ -45,6 +45,51 @@ vi.mock('@/app/system-manager/api/user', () => ({
   }),
 }));
 
+vi.mock('@/context/client', () => ({
+  useClientData: () => ({
+    clientData: [
+      {
+        id: '1',
+        name: 'demo',
+        display_name: '演示应用',
+        description: '应用说明',
+        url: '/demo',
+        is_build_in: true,
+      },
+      {
+        id: '2',
+        name: 'cmdb',
+        display_name: 'CMDB',
+        description: '',
+        url: '/cmdb',
+        is_build_in: true,
+      },
+      {
+        id: '3',
+        name: 'custom-app',
+        display_name: 'Custom App',
+        description: '',
+        url: '/custom',
+        is_build_in: false,
+      },
+    ],
+  }),
+}));
+
+vi.mock('@/utils/appDisplayName', () => ({
+  resolveAppDisplayName: (app: { display_name?: string; name?: string }) =>
+    app.display_name || app.name,
+}));
+
+vi.mock('@/console-layout', () => ({
+  isScreenModeEnabled: (search: URLSearchParams | null) =>
+    search?.get('screen') === 'true',
+  useScreenAwareRouter: () => ({
+    replace: vi.fn(),
+    push: vi.fn(),
+  }),
+}));
+
 const menus: MenuItem[] = [
   {
     name: 'application_manage',
@@ -92,6 +137,7 @@ describe('system-manager application manage screen mode', () => {
     expect(await screen.findByRole('link', { name: /基本信息/ })).not.toBeNull();
     expect(screen.getByRole('link', { name: /OAuth/ })).not.toBeNull();
     expect(await screen.findByText('演示应用')).not.toBeNull();
+    expect(screen.getByText('system.application.switchApp').closest('button')?.className).toContain('ant-btn-link');
     expect(screen.getByText('管理正文')).not.toBeNull();
   });
 

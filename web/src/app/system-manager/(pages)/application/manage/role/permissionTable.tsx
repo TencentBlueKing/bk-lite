@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Checkbox, TableProps } from 'antd';
 import CustomTable from '@/components/custom-table';
 import { CheckboxChangeEvent } from 'antd/es/checkbox';
 import { Menu } from '@/app/system-manager/types/application';
+import { permissionOperationLabel } from '@/app/system-manager/utils/permissionMenuTitles';
 
 type TranslateFunction = (key: string) => string;
 
@@ -12,6 +13,9 @@ interface PermissionTableProps {
   permissionsCheckedKeys: Record<string, string[]>;
   setPermissionsCheckedKeys: React.Dispatch<React.SetStateAction<Record<string, string[]>>>;
   t: TranslateFunction;
+  readOnly?: boolean;
+  autoScrollX?: boolean;
+  size?: 'small' | 'middle';
 }
 
 const PermissionTable: React.FC<PermissionTableProps> = ({
@@ -19,9 +23,16 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
   loading,
   permissionsCheckedKeys,
   setPermissionsCheckedKeys,
-  t
+  t,
+  readOnly = false,
+  autoScrollX,
+  size,
 }) => {
   const [expandedKeys, setExpandedKeys] = useState<string[]>(menuData.map((item) => item.name));
+
+  useEffect(() => {
+    setExpandedKeys(menuData.map((item) => item.name));
+  }, [menuData]);
 
   const getAllOperationKeys = (record: Menu): string[] => {
     let keys: string[] = [];
@@ -130,6 +141,7 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
       render: (text: string, record: Menu) => (
         <Checkbox
           key={record.name}
+          disabled={readOnly}
           indeterminate={isIndeterminate(record)}
           onChange={(e: CheckboxChangeEvent) => handleMenuCheckboxChange(record, e.target.checked)}
           checked={isChecked(record)}
@@ -148,11 +160,12 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
           {(operations || []).map((operation: string) => (
             <Checkbox
               key={operation}
+              disabled={readOnly}
               className="whitespace-nowrap"
               onChange={(e: CheckboxChangeEvent) => handleOperationCheckboxChange(record.name, operation, e.target.checked)}
               checked={permissionsCheckedKeys[record.name]?.includes(operation) || false}
             >
-              {operation}
+              {permissionOperationLabel(operation, t)}
             </Checkbox>
           ))}
         </div>
@@ -164,6 +177,8 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
     <div className="flex min-h-0 w-full flex-1 overflow-y-auto">
       <CustomTable
         loading={loading}
+        autoScrollX={autoScrollX}
+        size={size}
         columns={columns}
         dataSource={menuData.map(item => ({ ...item, key: item.name }))}
         expandable={{
