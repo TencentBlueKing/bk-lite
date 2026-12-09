@@ -315,24 +315,21 @@ export default function ServiceManagePage() {
               onChange={id => { setWorkflowId(id); setHandlerGroup(undefined); setWorkflowError(''); }}
             />
           </FieldRow>
-          {requiresGroup && <FieldRow label={t('itsm.portal.handlerGroup')} align="start">
+          {requiresGroup && <FieldRow label={t('itsm.portal.handlerGroup')} tip={eligibleGroups.length ? t('itsm.portal.handlerGroupHelp') : undefined}>
             <Select className="w-full" aria-label={t('itsm.portal.handlerGroup')} showSearch allowClear optionFilterProp="label"
               placeholder={t('itsm.portal.selectHandlerGroup')} value={handlerGroup} onChange={setHandlerGroup}
               options={eligibleGroups.map(group => ({ value: group.id, label: group.name }))} />
-            <p className="mt-1 text-xs text-[var(--color-text-3)]">
-              {t(eligibleGroups.length ? 'itsm.portal.handlerGroupHelp' : 'itsm.portal.emptyHandlerGroups')}
-            </p>
+            {!eligibleGroups.length && <p className="mt-1 text-xs text-[var(--color-text-3)]">{t('itsm.portal.emptyHandlerGroups')}</p>}
           </FieldRow>}
           <FieldRow label={t('itsm.portal.description')} align="start">
             <Input.TextArea rows={3} placeholder={t('itsm.portal.description')} value={description} onChange={(event) => setDescription(event.target.value)} />
           </FieldRow>
-          <FieldRow label="可见范围">
+          <FieldRow label="可见范围" tip={visibility === 'restricted' ? '用户或组内成员、负责人满足任意一项即可访问。均未选择时，仅超管可见。' : undefined}>
             <Select className="w-full" aria-label="服务可见范围" value={visibility} onChange={setVisibility} options={[{ value: 'all', label: '全部用户' }, { value: 'restricted', label: '指定用户或组' }]} />
           </FieldRow>
           {visibility === 'restricted' && <>
             <FieldRow label="用户"><UserSelector ariaLabel="可见用户" value={visibleUsers} onChange={setVisibleUsers} allowClear /></FieldRow>
             <FieldRow label="用户组"><Select className="w-full" aria-label="可见用户组" mode="multiple" showSearch optionFilterProp="label" value={visibleGroups} onChange={setVisibleGroups} options={groups.map(item => ({ value: item.id, label: item.name }))} /></FieldRow>
-            <p className="text-xs text-[var(--color-text-3)]">用户或组内成员、负责人满足任意一项即可访问。均未选择时，仅超管可见。</p>
           </>}
           <FieldRow label={t('itsm.portal.enabled')}>
             <Switch aria-label={t('itsm.portal.enabled')} checked={isEnabled} onChange={setIsEnabled} />

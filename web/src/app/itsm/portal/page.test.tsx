@@ -96,9 +96,15 @@ it('不支持的背景图片不会保存', async () => {
 });
 it('工作台展示真实工单、公告与趋势，移除目录后仍能搜索服务', async () => {
   api.portalLayout.mockResolvedValue({ title: '团队服务台', subtitle: '', background: '', widgets: ['stats', 'todo', 'tickets', 'trend', 'announcements', 'quick', 'recents', 'favorites'].map(type => ({ type, width: 6 })) });
-  api.portalDashboard.mockResolvedValue({ stats: { total: 12, todo: 1, active: 3, finished: 9 }, can_view_tickets: true, todo: [{ id: 3, title: '我的审批', sn: 'REQ3', status: '处理中' }], tickets: [{ id: 4, title: '完成的申请', sn: 'REQ4', status: '已完成' }, { id: 5, title: '尚未结束', sn: 'REQ5', status: '未完成' }], trend: [{ date: '2026-11-13', created: 2, finished: 1 }], announcements: [{ id: 1, title: '维护公告', content: '请提前保存工作', created_at: '2026-11-13' }] });
+  api.portalDashboard.mockResolvedValue({ stats: { total: 12, todo: 1, active: 3, finished: 9 }, can_view_tickets: true, todo: [{ id: 3, title: '我的审批', sn: 'REQ3', status: '处理中', node: '审批', assignees: ['owner'] }], tickets: [{ id: 4, title: '完成的申请', sn: 'REQ4', status: '已完成' }, { id: 5, title: '尚未结束', sn: 'REQ5', status: '未完成' }], trend: [{ date: '2026-11-13', created: 2, finished: 1 }], announcements: [{ id: 1, title: '维护公告', content: '请提前保存工作', created_at: '2026-11-13' }] });
   render(<App><PortalPage /></App>);
   expect((await screen.findByRole('link', { name: /我的审批/ })).getAttribute('href')).toBe('/itsp/tickets/3');
+  expect(screen.getByText('REQ3')).toBeTruthy();
+  expect(screen.getByText('审批')).toBeTruthy();
+  expect(screen.getByText('owner')).toBeTruthy();
+  expect(screen.getByRole('link', { name: /我的待办/ }).getAttribute('href')).toBe('/itsp/tickets?tab=mine');
+  expect(screen.getByRole('link', { name: /进行中/ }).getAttribute('href')).toBe('/itsp/tickets?status=new,processing,suspended');
+  expect(screen.getByRole('link', { name: /^已完成\s+9$/ }).getAttribute('href')).toBe('/itsp/tickets?status=finished');
   expect(screen.getByLabelText('工单统计').parentElement?.className).toContain('lg:col-span-6');
   expect(screen.getByRole('link', { name: /完成的申请/ }).getAttribute('href')).toBe('/itsp/tickets/4');
   expect(screen.getAllByText('已完成').some(node => node.closest('[data-tone="success"]'))).toBe(true);

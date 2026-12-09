@@ -2,6 +2,7 @@
 import { Alert, Button, Empty, Form, Tag, Tooltip, message } from 'antd';
 import { CheckCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useState } from 'react';
+import { FieldTip } from './field-row';
 import { FormRenderer } from './form-renderer';
 import { NodeGlyph } from './node-glyph';
 import { NODE_PALETTE, displayActionLabel, nodeActionLabel, orderedNodeActions, readNodeActionDisplay, ticketActionLabel } from '../constants/node-catalog';
@@ -24,7 +25,7 @@ export function WorkflowPreview({ schema, design }: { schema: FormSchema; design
   const requiredLabels = displayActions.filter(row => requiredOpinions.includes(row.action)).map(row => row.label);
   return <section aria-label="流程预览" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg)]">
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border)] px-4 py-2">
-      <div><span className="text-sm font-medium text-[var(--color-text-1)]">节点预览</span><p className="mt-0.5 text-xs text-[var(--color-text-3)]">仅预览配置，不会创建工单或执行流程。</p></div>
+      <span className="inline-flex items-center text-sm font-medium text-[var(--color-text-1)]">节点预览<FieldTip tip="仅预览配置，不会创建工单或执行流程。" /></span>
       <div className="flex gap-2"><Tooltip title="重置预览数据"><Button aria-label="重置预览数据" icon={<ReloadOutlined />} onClick={()=>{form.resetFields();setRevision(value=>value+1);}} /></Tooltip>
       <Button icon={<CheckCircleOutlined />} disabled={!interactive} onClick={()=>void form.validateFields().then(()=>message.success('当前节点表单校验通过')).catch(error=>message.warning(error?.errorFields?.[0]?.errors?.[0] || '请检查表单中标红的字段'))}>校验表单</Button></div>
     </div>

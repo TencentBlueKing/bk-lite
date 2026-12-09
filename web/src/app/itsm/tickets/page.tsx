@@ -1,7 +1,10 @@
 import { TicketWorkbench } from '../components/ticket-workbench';
 
-export default async function TicketsPage({ searchParams }: { searchParams: Promise<{ tab?: string; restore?: string }> }) {
-  const { tab, restore } = await searchParams;
+const STATUS_KEYS = ['new', 'processing', 'suspended', 'finished', 'terminated', 'cancelled'];
+
+export default async function TicketsPage({ searchParams }: { searchParams: Promise<{ tab?: string; restore?: string; status?: string }> }) {
+  const { tab, restore, status } = await searchParams;
   const initialTab = ['all', 'mine', 'created', 'following', 'history'].includes(tab || '') ? tab : 'all';
-  return <TicketWorkbench key={initialTab} initialTab={initialTab} restoreView={restore === '1'} />;
+  const initialStatus = (status || '').split(',').map(item => item.trim()).filter(item => STATUS_KEYS.includes(item)).join(',');
+  return <TicketWorkbench key={`${initialTab}:${initialStatus}`} initialTab={initialTab} initialStatus={initialStatus} restoreView={restore === '1'} />;
 }

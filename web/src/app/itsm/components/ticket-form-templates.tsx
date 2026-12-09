@@ -72,7 +72,7 @@ export function TicketFormTemplates({ serviceId, form, fields, disabled }: {
   };
 
   return <>
-    <Button disabled={disabled} onClick={() => { setError(''); setOpen('choose'); }}>套用模板</Button>
+    <Button type="link" className="mr-1 px-0" disabled={disabled} onClick={() => { setError(''); setOpen('choose'); }}>套用模板</Button>
     <Button disabled={disabled} onClick={() => { setError(''); setOpen('save'); }}>保存为模板</Button>
     <Modal centered title="保存提单模板" open={open === 'save'} okText="保存模板" okButtonProps={{ disabled: !name.trim(), loading: busy }} onOk={() => void save()} onCancel={() => setOpen(null)}>
       <p className="text-sm text-[var(--color-text-3)]">保存当前已填写的普通字段，供同一流程再次提单使用。动态取数选项、附件和签名需要重新填写。</p>

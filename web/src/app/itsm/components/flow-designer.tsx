@@ -8,6 +8,7 @@ import {
   EdgeLabelRenderer,
   getStraightPath,
   getSmoothStepPath,
+  getViewportForBounds,
   Handle,
   MarkerType,
   NodeToolbar,
@@ -15,7 +16,6 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
-  SelectionMode,
   addEdge,
   useEdgesState,
   useNodesState,
@@ -27,8 +27,11 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import dagre from 'dagre';
-import { CompressOutlined, CloseOutlined, CopyOutlined, DeleteOutlined, HolderOutlined, MinusOutlined, PlusOutlined, UndoOutlined } from '@ant-design/icons';
-import { Button, Input, Popover, Select, Tag } from 'antd';
+import { CopyOutlined, DeleteOutlined, FullscreenOutlined, HolderOutlined, PartitionOutlined, PlusCircleOutlined, PlusOutlined, QuestionCircleOutlined, SelectOutlined, UndoOutlined, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons';
+import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { Button, Input, Popover, Select, Tag, Tooltip } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   DEMO_FLOW,
@@ -40,6 +43,7 @@ import {
   type FlowDesign,
 } from '../constants/demo-flow';
 import { NODE_GROUPS, NODE_PALETTE, nodeLabelId } from '../constants/node-catalog';
+import { FieldTip } from './field-row';
 import { NodeSettings, flattenNodeFields } from './node-settings';
 import type { ConditionGroup, ConditionItem, FormFieldSchema } from '../types';
 import { ConditionBuilder } from './condition-builder';
@@ -124,26 +128,48 @@ const flowActions: {
 function ItsmNode({ id: nodeId, data, selected }: NodeProps<ItsmFlowNodeType>) {
   const { t } = useTranslation();
   const [chooserOpen, setChooserOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const typeLabel = t(nodeLabelId(data.nodeType));
   const handleClass = `!h-2.5 !w-2.5 !rounded-full !border-2 !border-[var(--color-bg)] !bg-[var(--color-primary)] ${selected ? '!opacity-100' : '!opacity-0 group-hover:!opacity-100'}`;
   const handles = HANDLE_SIDES.map(side => <Handle key={side} id={side} type={data.nodeType === 'end' ? 'target' : 'source'}
     position={side} className={handleClass} />);
+  const showTools = () => {
+    clearTimeout(hideTimer.current);
+    setHovered(true);
+  };
+  const hideTools = () => {
+    clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => setHovered(false), 200);
+  };
+  useEffect(() => () => clearTimeout(hideTimer.current), []);
 
   if (data.nodeType === 'branch_route') {
-    return <div className={`group relative flex h-9 w-[88px] cursor-move items-center rounded-md border bg-[var(--color-bg)] px-1.5 text-left shadow-xs ${selected ? 'border-[var(--color-primary)]' : 'border-[var(--color-border)]'}`}>
+    const tagActive = selected || data.branchSelected;
+    return <div
+      className="group relative flex h-9 w-[88px] items-center"
+      onMouseEnter={showTools}
+      onMouseLeave={hideTools}
+    >
       {handles}
-      {(selected || data.branchSelected) && <NodeToolbar isVisible position={Position.Top} align="end" offset={4}><div className="nodrag nopan flex overflow-hidden rounded-md bg-[var(--color-primary)] text-white shadow-xs">
-        <button type="button" aria-label="复制分支" className="h-7 w-7 hover:bg-white/20" onClick={() => data.branchEdgeId && flowActions.copyEdge(data.branchEdgeId)}><CopyOutlined /></button>
-        <button type="button" aria-label="删除分支" className="h-7 w-7 hover:bg-white/20" onClick={() => flowActions.removeNode(nodeId)}><DeleteOutlined /></button>
-      </div></NodeToolbar>}
-      <button type="button" aria-label={`编辑${data.branchName || data.label}`} className="w-full cursor-move truncate text-left text-[11px] leading-tight" onClick={() => data.branchEdgeId && flowActions.selectEdge(data.branchEdgeId)}>
-        <span className="block truncate font-medium">{data.branchName || data.label}</span>
+      {(selected || hovered || data.branchSelected) && <NodeToolbar isVisible position={Position.Top} align="end" offset={4}>
+        <div className="nodrag nopan flex items-center gap-0.5" onMouseEnter={showTools} onMouseLeave={hideTools}>
+          <button type="button" aria-label="复制分支" className={quietToolClass} onClick={() => data.branchEdgeId && flowActions.copyEdge(data.branchEdgeId)}><CopyOutlined /></button>
+          <button type="button" aria-label="删除分支" className={quietToolClass} onClick={() => flowActions.removeNode(nodeId)}><DeleteOutlined /></button>
+        </div>
+      </NodeToolbar>}
+      <button type="button" aria-label={`编辑${data.branchName || data.label}`} onClick={() => data.branchEdgeId && flowActions.selectEdge(data.branchEdgeId)}
+        className={`grid h-6 w-full cursor-move place-items-center rounded-full border bg-[var(--color-bg)] px-2 text-center text-[11px] ${tagActive ? 'border-[var(--color-primary)] text-[var(--color-primary)]' : 'border-[var(--color-border)] text-[var(--color-text-2)]'}`}>
+        <span className="max-w-full truncate leading-[22px]">{data.branchName || data.label}</span>
       </button>
     </div>;
   }
 
   if (data.nodeType === 'placeholder') return <div style={{ width: NODE_WIDTH, height: NODE_HEIGHT }}
-    className="group relative flex items-center justify-center rounded-lg border border-dashed border-[var(--color-primary)] bg-[var(--color-primary-bg)]">
+    className="group relative flex items-center justify-center rounded-lg border border-dashed border-[var(--color-primary)] bg-[var(--color-primary-bg)]"
+    onMouseEnter={showTools}
+    onMouseLeave={hideTools}
+  >
     {handles}
     <Popover trigger="click" placement="bottomLeft" open={chooserOpen} onOpenChange={setChooserOpen}
       content={<div className="w-[288px] max-h-[320px] overflow-y-auto p-1" role="menu" aria-label="选择节点类型">
@@ -153,7 +179,7 @@ function ItsmNode({ id: nodeId, data, selected }: NodeProps<ItsmFlowNodeType>) {
             <div className="mb-1 px-1 text-[11px] font-medium text-[var(--color-text-3)]">{t(`itsm.nodeGroup.${group.id}`)}</div>
             <div className="grid grid-cols-2 gap-1">
               {choices.map(item => <button key={item.type} type="button" role="menuitem" aria-label={t(nodeLabelId(item.type))}
-                className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-[var(--color-text-1)] hover:bg-[var(--color-primary-bg)] hover:text-[var(--color-primary)]"
+                className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-[var(--color-text-1)] hover:bg-[var(--color-primary-bg)] hover:text-[var(--color-primary)]"
                 onClick={() => { flowActions.setPlaceholderType(nodeId, item.type); setChooserOpen(false); }}>
                 <NodeGlyph type={item.type} compact /><span className="truncate">{t(nodeLabelId(item.type))}</span>
               </button>)}
@@ -166,15 +192,19 @@ function ItsmNode({ id: nodeId, data, selected }: NodeProps<ItsmFlowNodeType>) {
         <span className="min-w-0"><span className="block text-[11px] font-medium text-[var(--color-primary)]">选择节点</span><span className="block text-[10px] text-[var(--color-text-3)]">点击或拖入节点</span></span>
       </button>
     </Popover>
-    <button type="button" aria-label="删除虚线节点" className="nodrag nopan absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text-3)] shadow-xs hover:text-[var(--color-danger)]"
-      onClick={() => flowActions.removeNode(nodeId)}><CloseOutlined /></button>
+    {(selected || hovered) && <NodeToolbar isVisible position={Position.Top} align="end" offset={0}>
+      <div className="nodrag nopan" onMouseEnter={showTools} onMouseLeave={hideTools}>
+        <button type="button" aria-label="删除虚线节点" className={quietToolClass} onClick={() => flowActions.removeNode(nodeId)}><DeleteOutlined /></button>
+      </div>
+    </NodeToolbar>}
   </div>;
 
-  if (BRANCH_TYPES.has(data.nodeType)) return <div style={{ width: BRANCH_WIDTH, height: BRANCH_HEIGHT }} className="group relative flex items-center justify-center">
-    {selected && nodeId ? <NodeToolbar isVisible position={Position.Top} align="end" offset={4}>
-      <div className="nodrag nopan flex overflow-hidden rounded-md bg-[var(--color-primary)] text-white shadow-xs">
-        <button type="button" aria-label="添加分支" className="h-7 w-7 hover:bg-white/20" onClick={() => flowActions.addBranch(nodeId)}>+</button>
-        <CanvasTools onCopy={() => flowActions.copyNode(nodeId)} onDelete={() => flowActions.removeNode(nodeId)} />
+  if (BRANCH_TYPES.has(data.nodeType)) return <div style={{ width: BRANCH_WIDTH, height: BRANCH_HEIGHT }} className="group relative flex items-center justify-center" onMouseEnter={showTools} onMouseLeave={hideTools}>
+    {(selected || hovered) && nodeId ? <NodeToolbar isVisible position={Position.Top} align="end" offset={4}>
+      <div className="nodrag nopan flex translate-x-5 items-center gap-1" onMouseEnter={showTools} onMouseLeave={hideTools}>
+        <Tooltip title="添加分支"><button type="button" aria-label="添加分支" className={quietToolClass} onClick={() => flowActions.addBranch(nodeId)}><PlusCircleOutlined /></button></Tooltip>
+        <button type="button" aria-label={t('itsm.common.copy')} className={quietToolClass} onClick={() => flowActions.copyNode(nodeId)}><CopyOutlined /></button>
+        <button type="button" aria-label={t('itsm.common.delete')} className={quietToolClass} onClick={() => flowActions.removeNode(nodeId)}><DeleteOutlined /></button>
       </div>
     </NodeToolbar> : null}
     <div className={`absolute inset-0 [clip-path:polygon(50%_0,100%_50%,50%_100%,0_50%)] ${selected ? 'bg-[var(--color-primary)]' : 'bg-[var(--color-border)]'}`} />
@@ -189,15 +219,19 @@ function ItsmNode({ id: nodeId, data, selected }: NodeProps<ItsmFlowNodeType>) {
   return (
     <div
       style={{ width: NODE_WIDTH, height: NODE_HEIGHT }}
-      className={`group relative flex items-center gap-2.5 rounded-lg border px-3 py-2 transition-all ${
+      className={`group relative flex items-center gap-2.5 rounded-lg border-[1px] border-solid px-3 py-2 transition-all ${
         selected
-          ? 'border-[var(--color-primary)] bg-[var(--color-primary-bg-active)] shadow-xs'
+          ? 'border-[var(--color-primary)] bg-[var(--color-primary-bg-active)]'
           : 'border-[var(--color-border)] bg-[var(--color-bg)] hover:border-[var(--color-primary)]'
       }`}
+      onMouseEnter={showTools}
+      onMouseLeave={hideTools}
     >
-      {selected && nodeId ? (
-        <NodeToolbar isVisible position={Position.Top} align="end" offset={4}>
-          <NodeTools onCopy={() => flowActions.copyNode(nodeId)} onDelete={() => flowActions.removeNode(nodeId)} />
+      {nodeId ? (
+        <NodeToolbar isVisible={selected || hovered} position={Position.Top} align="end" offset={0}>
+          <div className="nodrag nopan" onMouseEnter={showTools} onMouseLeave={hideTools}>
+            <NodeTools onCopy={() => flowActions.copyNode(nodeId)} onDelete={() => flowActions.removeNode(nodeId)} />
+          </div>
         </NodeToolbar>
       ) : null}
       {handles}
@@ -300,12 +334,54 @@ function branchDestinationName(edge: CanvasEdge, nodes: CanvasNode[], edges: Can
   return target.data.nodeType === 'placeholder' ? '待选择节点' : target.data.label;
 }
 
+function BranchPriorityRow({ id, index, label, destination, isDefault, sortable, onMakeDefault }: {
+  id: string; index: number; label: string; destination: string; isDefault: boolean; sortable: boolean; onMakeDefault: () => void;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled: !sortable });
+  return <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }}
+    className={`group/branch flex items-center gap-2 rounded border bg-[var(--color-bg)] px-2 py-1 ${isDragging ? 'relative z-10 border-[var(--color-primary)] shadow-sm' : 'border-[var(--color-border)]'}`}>
+    <button type="button" disabled={!sortable}
+      className={`flex h-4 w-4 shrink-0 items-center justify-center border-0 bg-transparent p-0 text-[var(--color-text-3)] ${sortable ? 'cursor-grab touch-none active:cursor-grabbing' : 'invisible'}`}
+      {...attributes} {...listeners} aria-label={`排序${label}`}><HolderOutlined /></button>
+    <span className="min-w-0 flex-1 truncate text-xs"><span className="block truncate">{label}</span><span className="block truncate text-[var(--color-text-3)]">{destination}</span></span>
+    <span className="flex w-16 shrink-0 justify-end">
+      {isDefault
+        ? <span className="text-[11px] leading-5 text-[var(--color-text-3)]">默认</span>
+        : <Button type="link" size="small" className="h-auto px-0 opacity-0 group-hover/branch:opacity-100 focus-visible:opacity-100" aria-label={`设为默认${index + 1}`} onClick={onMakeDefault}>设为默认</Button>}
+    </span>
+  </div>;
+}
+
+function BranchPriorityList({ items, onReorder, onMakeDefault }: {
+  items: { id: string; label: string; destination: string; isDefault: boolean }[];
+  onReorder: (fromId: string, toId: string) => void;
+  onMakeDefault: (id: string) => void;
+}) {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const sortable = items.length > 1;
+  const onDragEnd = (event: DragEndEvent) => {
+    if (!event.over || event.active.id === event.over.id) return;
+    onReorder(String(event.active.id), String(event.over.id));
+  };
+  return <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+    <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
+      <div className="flex flex-col gap-2">
+        {items.map((item, index) => <BranchPriorityRow key={item.id} id={item.id} index={index} label={item.label} destination={item.destination} isDefault={item.isDefault} sortable={sortable} onMakeDefault={() => onMakeDefault(item.id)} />)}
+      </div>
+    </SortableContext>
+  </DndContext>;
+}
+
 function ItsmEdge({ id, data, selected, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, markerEnd, style }: EdgeProps) {
   const branch = data as CanvasEdge['data'];
   const { screenToFlowPosition } = useReactFlow();
   const [previewOffset, setPreviewOffset] = useState<{ x: number; y: number } | null>(null);
   const dragRef = useRef<{ start: { x: number; y: number }; offset: { x: number; y: number }; moved: boolean; fromLabel: boolean } | null>(null);
   const suppressClickRef = useRef(false);
+  const [labelHovered, setLabelHovered] = useState(false);
   const routeOffsetX = previewOffset?.x ?? branch?.routeOffsetX ?? 0;
   const routeOffsetY = previewOffset?.y ?? branch?.routeOffsetY ?? 0;
   const [path, labelX, labelY] = edgePathGeometry({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition,
@@ -346,7 +422,8 @@ function ItsmEdge({ id, data, selected, sourceX, sourceY, targetX, targetY, sour
         className="cursor-move touch-none" style={{ pointerEvents: 'stroke' }}
         onPointerDown={startRouteDrag} onPointerMove={moveRouteDrag} onPointerUp={endRouteDrag} onPointerCancel={cancelRouteDrag} />}
       {branch?.isBranch ? <EdgeLabelRenderer>
-        <div className="pointer-events-none absolute" style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}>
+        <div className="pointer-events-none absolute" style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
+          onMouseEnter={() => setLabelHovered(true)} onMouseLeave={() => setLabelHovered(false)}>
         <button type="button" aria-label={`编辑${branch.branchName}`}
           onPointerDown={startRouteDrag} onPointerMove={moveRouteDrag} onPointerUp={endRouteDrag} onPointerCancel={cancelRouteDrag}
           onClick={() => { if (suppressClickRef.current) { suppressClickRef.current = false; return; } flowActions.selectEdge(id); }}
@@ -354,12 +431,12 @@ function ItsmEdge({ id, data, selected, sourceX, sourceY, targetX, targetY, sour
           className={`nodrag nopan pointer-events-auto w-[82px] cursor-move touch-none rounded-md border bg-[var(--color-bg)] px-1.5 py-0.5 text-left text-[11px] leading-tight shadow-xs ${selected ? 'border-[var(--color-primary)]' : 'border-[var(--color-border)]'}`}>
           <span className="block truncate font-medium text-[var(--color-text-1)]">{branch.branchName}</span>
         </button>
-        {selected ? <div className="nodrag nopan pointer-events-auto absolute -right-1 -top-8 flex overflow-hidden rounded-md bg-[var(--color-primary)] text-white shadow-xs">
-          <button type="button" aria-label="复制分支" title="复制分支" className="flex h-7 w-7 items-center justify-center hover:bg-white/20" onClick={() => flowActions.copyEdge(id)}><CopyOutlined /></button>
-          <button type="button" aria-label="删除分支" title="删除分支" className="flex h-7 w-7 items-center justify-center hover:bg-white/20" onClick={() => flowActions.removeEdge(id)}><DeleteOutlined /></button>
+        {selected || labelHovered ? <div className="nodrag nopan pointer-events-auto absolute -right-1 -top-6 flex items-center gap-0.5">
+          <button type="button" aria-label="复制分支" title="复制分支" className={quietToolClass} onClick={() => flowActions.copyEdge(id)}><CopyOutlined /></button>
+          <button type="button" aria-label="删除分支" title="删除分支" className={quietToolClass} onClick={() => flowActions.removeEdge(id)}><DeleteOutlined /></button>
         </div> : null}
         </div>
-      </EdgeLabelRenderer> : selected ? (
+      </EdgeLabelRenderer> : selected && !branch?.routeLeg ? (
         <EdgeLabelRenderer>
           <div className="pointer-events-auto absolute" style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}>
             <CanvasTools onDelete={() => flowActions.removeEdge(id)} />
@@ -370,6 +447,8 @@ function ItsmEdge({ id, data, selected, sourceX, sourceY, targetX, targetY, sour
   );
 }
 
+const quietToolClass = 'nodrag nopan flex h-5 w-5 cursor-pointer items-center justify-center rounded text-sm text-[var(--color-primary)] hover:bg-[var(--color-primary-bg-active)]';
+
 const NODE_TYPES = { itsm: ItsmNode };
 const EDGE_TYPES = { itsm: ItsmEdge };
 const HANDLE_OPTIONS = [
@@ -378,7 +457,7 @@ const HANDLE_OPTIONS = [
 ];
 
 function EdgeHandleSettings({ edge, onChange }: { edge: CanvasEdge; onChange: (patch: Pick<CanvasEdge, 'sourceHandle' | 'targetHandle'>) => void }) {
-  return <div className="flex flex-col gap-2 border-t border-[var(--color-border)] pt-3">
+  return <div className="flex flex-col gap-2">
     <span className="text-xs font-semibold text-[var(--color-text-2)]">连接点</span>
     <div className="grid grid-cols-2 gap-2">
       <div className="flex flex-col gap-1"><span className="text-xs text-[var(--color-text-3)]">起点</span>
@@ -578,8 +657,7 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
   const branchFormFields = [...formFields, ...outcomeFields];
   const branchFieldTypes = { ...fieldTypes, ...Object.fromEntries(outcomeFields.map(field => [field.key, field.type])) };
   const historyRef = useRef<CanvasSnapshot[]>([]);
-  const branchDragRef = useRef<{ id: string; x: number; y: number; moved: boolean } | null>(null);
-  const [dropBranchId, setDropBranchId] = useState<string | null>(null);
+  const [defaultHandoff, setDefaultHandoff] = useState<{ edgeId: string; name: string; cleared: boolean } | null>(null);
   const [historyCount, setHistoryCount] = useState(0);
   const currentSnapshotRef = useRef(canvasSnapshot(nodes, edges));
   const restoringRef = useRef(false);
@@ -593,7 +671,6 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
   const [leftWidth, setLeftWidth] = useStoredWidth('itsm-flow-palette-width-v2', 210, 200, 360);
   const [rightWidth, setRightWidth] = useStoredWidth('itsm-flow-inspector-width-v2', 380, 300, 480);
   const selected = nodes.find((node) => node.id === selectedId && node.data.nodeType !== 'branch_route');
-  const hasSortableBranches = Boolean(selected && edges.filter(edge => edge.source === selected.id && !edge.data?.isDefault).length > 1);
   const selectedEdge = edges.find(edge => edge.id === selectedEdgeId);
   const selectedBranch = selectedEdge && nodes.find(node => node.id === selectedEdge.source && CONDITIONAL_GATEWAY_TYPES.has(node.data.nodeType));
   const selectedBranchEdges = selectedBranch ? edges.filter(edge => edge.source === selectedBranch.id) : [];
@@ -609,42 +686,74 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
       branchName: branchDisplayName(incoming, priority, gateway?.data.nodeType === 'parallel_condition'),
       branchSelected: selectedEdgeId === incoming.id || selectedId === node.id } };
   }), [nodes, edges, selectedEdgeId, selectedId]);
-  const { screenToFlowPosition, fitView, getViewport, setViewport, zoomIn, zoomOut } = useReactFlow();
+  const { screenToFlowPosition, setViewport, zoomIn, zoomOut } = useReactFlow();
   const nodeSeq = useRef(nodes.length);
-  const initialFit = useRef(false);
+  const nodesRef = useRef(nodes);
+  const edgesRef = useRef(edges);
+  nodesRef.current = nodes;
+  edgesRef.current = edges;
+  const userMoved = useRef(false);
 
   const fitReadable = useCallback((viewNodes: CanvasNode[], duration: number) => {
-    if (!fitView) return;
-    requestAnimationFrame(() => requestAnimationFrame(async () => {
-      await fitView({ nodes: viewNodes.map(node => ({ id: node.id })), padding: 0.18, minZoom: 0.65, maxZoom: 1, duration });
-      if (!viewNodes.length || !canvasRef.current || !getViewport || !setViewport) return;
-      const viewport = getViewport();
-      const top = Math.min(...viewNodes.map(node => node.position.y));
-      const routeTop = edges.some(edge => edge.data?.isDefault) ? top - 76 : top;
-      const bottom = Math.max(...viewNodes.map(node => node.position.y + (BRANCH_TYPES.has(node.data.nodeType) ? BRANCH_HEIGHT : NODE_HEIGHT)));
-      const feedbackCount = feedbackEdgeIds(viewNodes, edges).length;
-      const joinedDefault = edges.some(edge => edge.data?.isDefault && edges.some(other => other.id !== edge.id && other.target === edge.target));
-      const routeBottom = bottom + Math.max(joinedDefault ? 76 : 0, feedbackCount ? 44 + (feedbackCount - 1) * 36 : 0);
-      const zoom = Math.min(viewport.zoom, (canvasRef.current.clientHeight - 96) / Math.max(1, routeBottom - routeTop));
-      const left = Math.min(...viewNodes.map(node => node.position.x));
-      const right = Math.max(...viewNodes.map(node => node.position.x + (BRANCH_TYPES.has(node.data.nodeType) ? BRANCH_WIDTH : NODE_WIDTH)));
-      const desiredTop = Math.max(48, (canvasRef.current.clientHeight - (routeBottom - routeTop) * zoom) / 3);
-      void setViewport({ x: (canvasRef.current.clientWidth - (right - left) * zoom) / 2 - left * zoom,
-        y: desiredTop - routeTop * zoom, zoom }, { duration: 0 });
-    }));
-  }, [fitView, getViewport, setViewport, edges]);
+    const root = canvasRef.current;
+    const flowEdges = edgesRef.current;
+    if (!setViewport || !root || !viewNodes.length) return;
+    const width = root.clientWidth;
+    const height = root.clientHeight;
+    if (width < 40 || height < 40) return;
+    const top = Math.min(...viewNodes.map(node => node.position.y));
+    const routeTop = flowEdges.some(edge => edge.data?.isDefault) ? top - 76 : top;
+    const bottom = Math.max(...viewNodes.map(node => node.position.y + (BRANCH_TYPES.has(node.data.nodeType) ? BRANCH_HEIGHT : NODE_HEIGHT)));
+    const feedbackCount = feedbackEdgeIds(viewNodes, flowEdges).length;
+    const joinedDefault = flowEdges.some(edge => edge.data?.isDefault && flowEdges.some(other => other.id !== edge.id && other.target === edge.target));
+    const routeBottom = bottom + Math.max(joinedDefault ? 76 : 0, feedbackCount ? 44 + (feedbackCount - 1) * 36 : 0);
+    const left = Math.min(...viewNodes.map(node => node.position.x));
+    const right = Math.max(...viewNodes.map(node => node.position.x + (BRANCH_TYPES.has(node.data.nodeType) ? BRANCH_WIDTH : NODE_WIDTH)));
+    const bounds = { x: left, y: routeTop, width: Math.max(1, right - left), height: Math.max(1, routeBottom - routeTop) };
+    const fitted = getViewportForBounds(bounds, width, height, 0.65, 1, 0.18);
+    const zoom = Math.min(fitted.zoom, (height - 96) / bounds.height);
+    const desiredTop = Math.max(48, (height - bounds.height * zoom) / 2);
+    void setViewport({
+      x: (width - bounds.width * zoom) / 2 - left * zoom,
+      y: desiredTop - routeTop * zoom,
+      zoom,
+    }, { duration });
+  }, [setViewport]);
 
   useEffect(() => {
-    if (initialFit.current) return;
-    initialFit.current = true;
-    fitReadable(nodes, 0);
-  }, [fitReadable, nodes]);
+    const root = canvasRef.current;
+    if (!root || typeof ResizeObserver === 'undefined') return;
+    let fitted = false;
+    const fit = () => {
+      if (userMoved.current || fitted) return;
+      const box = root.getBoundingClientRect();
+      if (box.width < 40 || box.height < 40) return;
+      fitted = true;
+      fitReadable(nodesRef.current, 0);
+      observer.disconnect();
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(root);
+    fit();
+    return () => observer.disconnect();
+  }, [fitReadable]);
 
   const styledEdges = useMemo(
     () => {
       const feedbackOrder = new Map(feedbackEdgeIds(nodes, edges).map((id, index) => [id, index]));
       const lowestNode = Math.max(0, ...nodes.map(node => node.position.y + nodeSize(node).height));
       const highestNode = Math.min(...nodes.map(node => node.position.y));
+      const routeOf = (edgeId: string | null) => {
+        const edge = edges.find(candidate => candidate.id === edgeId);
+        if (!edge) return null;
+        const from = nodes.find(node => node.id === edge.source);
+        const to = nodes.find(node => node.id === edge.target);
+        if (to?.data.nodeType === 'branch_route') return to.id;
+        if (from?.data.nodeType === 'branch_route') return from.id;
+        return null;
+      };
+      const selectedRoute = routeOf(selectedEdgeId);
+      const hoveredRoute = routeOf(hoveredEdgeId);
       return edges.map((edge) => {
         const source = nodes.find(node => node.id === edge.source);
         const target = nodes.find(node => node.id === edge.target);
@@ -691,18 +800,20 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
         if (edge.sourceHandle) sourceHandle = edge.sourceHandle as Position;
         if (edge.targetHandle) targetHandle = edge.targetHandle as Position;
         const priority = outgoing.findIndex(candidate => candidate.id === edge.id) + 1;
-        const highlighted = edge.id === selectedEdgeId || edge.id === hoveredEdgeId || edge.selected;
+        const routeId = target?.data.nodeType === 'branch_route' ? target.id : source?.data.nodeType === 'branch_route' ? source.id : null;
+        const edgeSelected = Boolean(edge.selected) || edge.id === selectedEdgeId || (routeId !== null && routeId === selectedRoute);
+        const highlighted = edgeSelected || edge.id === hoveredEdgeId || (routeId !== null && routeId === hoveredRoute);
         const strokeColor = highlighted ? 'var(--color-primary)' : 'var(--color-text-3)';
         return {
           ...edge,
           sourceHandle,
           targetHandle,
-          data: { ...edge.data, isBranch, isGatewayRoute, manualHandles: Boolean(edge.sourceHandle || edge.targetHandle), branchName: branchDisplayName(edge, priority, source?.data.nodeType === 'parallel_condition'),
+          data: { ...edge.data, isBranch, isGatewayRoute, routeLeg: routeId !== null, manualHandles: Boolean(edge.sourceHandle || edge.targetHandle), branchName: branchDisplayName(edge, priority, source?.data.nodeType === 'parallel_condition'),
             feedbackLaneY: isFeedback && !edge.sourceHandle && !edge.targetHandle ? lowestNode + 44 + feedbackIndex * 36 : bypassLane },
-          selected: edge.id === selectedEdgeId,
+          selected: edgeSelected,
           interactionWidth: 16,
           type: 'itsm',
-          markerEnd: {
+          markerEnd: target?.data.nodeType === 'branch_route' ? undefined : {
             type: MarkerType.ArrowClosed,
             color: strokeColor,
           },
@@ -991,30 +1102,43 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
   const patchEdgeHandle = (edgeId: string, patch: Pick<CanvasEdge, 'sourceHandle' | 'targetHandle'>) => setEdges(current => current.map(edge => edge.id === edgeId
     ? { ...edge, ...patch } : edge));
 
-  const chooseDefault = (gatewayId: string, edgeId: string) => setEdges(current => {
-    const outgoing = current.filter(edge => edge.source === gatewayId).map(edge => ({
-      ...edge, data: { ...edge.data, isDefault: edge.id === edgeId, condition: edge.id === edgeId ? undefined : edge.data?.condition },
-    }));
-    const ordered = [...outgoing.filter(edge => !edge.data?.isDefault), ...outgoing.filter(edge => edge.data?.isDefault)];
-    const first = current.findIndex(edge => edge.source === gatewayId);
-    const next = current.filter(edge => edge.source !== gatewayId);
-    next.splice(first, 0, ...ordered);
-    return next;
-  });
+  const chooseDefault = (gatewayId: string, edgeId: string) => {
+    setDefaultHandoff(null);
+    setEdges(current => {
+      const outgoing = current.filter(edge => edge.source === gatewayId).map(edge => ({
+        ...edge, data: { ...edge.data, isDefault: edge.id === edgeId, condition: edge.id === edgeId ? undefined : edge.data?.condition },
+      }));
+      const first = current.findIndex(edge => edge.source === gatewayId);
+      const next = current.filter(edge => edge.source !== gatewayId);
+      next.splice(first, 0, ...outgoing);
+      return next;
+    });
+  };
 
-  const moveBranch = (gatewayId: string, edgeId: string, offset: number) => {
+  const clearDefault = (gatewayId: string, edgeId: string) => {
     const outgoing = edges.filter(edge => edge.source === gatewayId);
-    const index = outgoing.findIndex(edge => edge.id === edgeId);
-    const target = index + offset;
-    if (target < 0 || target >= outgoing.length || outgoing[index].data?.isDefault || outgoing[target].data?.isDefault) return;
-    [outgoing[index], outgoing[target]] = [outgoing[target], outgoing[index]];
-    updateBranches(gatewayId, outgoing);
+    const successor = [...outgoing].reverse().find(edge => edge.id !== edgeId);
+    if (!successor) return;
+    const parallel = nodes.some(node => node.id === gatewayId && node.data.nodeType === 'parallel_condition');
+    const name = branchDisplayName(successor, outgoing.findIndex(edge => edge.id === successor.id) + 1, parallel);
+    setDefaultHandoff({ edgeId, name, cleared: Boolean(successor.data?.condition) });
+    setEdges(current => {
+      const nextOutgoing = current.filter(edge => edge.source === gatewayId).map(edge => {
+        if (edge.id === successor.id) return { ...edge, data: { ...edge.data, isDefault: true, condition: undefined } };
+        if (edge.id === edgeId) return { ...edge, data: { ...edge.data, isDefault: false } };
+        return edge;
+      });
+      const first = current.findIndex(edge => edge.source === gatewayId);
+      const next = current.filter(edge => edge.source !== gatewayId);
+      next.splice(first, 0, ...nextOutgoing);
+      return next;
+    });
   };
 
   const reorderBranch = (fromId: string, toId: string) => {
     const from = edges.find(edge => edge.id === fromId);
     const to = edges.find(edge => edge.id === toId);
-    if (!from || !to || from.id === to.id || from.source !== to.source || from.data?.isDefault || to.data?.isDefault) return;
+    if (!from || !to || from.id === to.id || from.source !== to.source) return;
     const outgoing = edges.filter(edge => edge.source === from.source);
     const fromIndex = outgoing.findIndex(edge => edge.id === fromId);
     const toIndex = outgoing.findIndex(edge => edge.id === toId);
@@ -1170,25 +1294,27 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
   flowActions.hoverEdge = setHoveredEdgeId;
 
   return (
-    <div className="grid h-full min-h-0 items-stretch overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]" style={{ gridTemplateColumns: `${leftOpen ? leftWidth : 28}px minmax(0,1fr) ${rightOpen ? rightWidth : 28}px` }}>
-      <div className={`relative z-20 flex h-full min-h-0 flex-col justify-between gap-4 overflow-x-hidden border-r border-[var(--color-border)] bg-[var(--color-bg)] ${leftOpen ? 'p-4' : 'p-1'}`}>
+    <div className="grid h-full min-h-0 items-stretch overflow-hidden bg-[var(--color-bg)]" style={{ gridTemplateColumns: `${leftOpen ? leftWidth : 28}px minmax(0,1fr) ${rightOpen ? rightWidth : 28}px` }}>
+      <div className={`relative z-20 flex h-full min-h-0 flex-col overflow-x-hidden bg-[var(--color-bg)] ${leftOpen ? 'py-3' : 'p-1'}`}>
         <SplitEdge edge="right" open={leftOpen} width={leftWidth} min={200} max={360} label={leftOpen ? t('itsm.admin.collapseNodes') : t('itsm.admin.expandNodes')} pointLeft={leftOpen} onWidth={setLeftWidth} onToggle={() => setLeftOpen((open) => !open)} />
-        {leftOpen ? <>
-        <div className="flex min-h-0 flex-1 flex-col gap-3">
-          <div className="border-b border-[var(--color-border)] pb-2.5">
-            <div className="text-sm font-medium text-[var(--color-text-1)]">{t('itsm.admin.nodePanel')}</div>
-          </div>
-          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
+        {leftOpen ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex flex-col gap-3 pr-3">
             {NODE_GROUPS.map((group) => (
               <div key={group.id} className="flex flex-col gap-1.5">
-                {group.name ? <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-text-3)]"><span className="h-3 w-0.5 rounded-full" style={{ background: NODE_GROUP_BAR[group.id] || 'var(--color-text-3)' }} />{t(`itsm.nodeGroup.${group.id}`, group.name)}</div> : null}
+                {group.name ? (
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-text-3)]">
+                    <span className="h-3 w-0.5 rounded-full" style={{ background: NODE_GROUP_BAR[group.id] || 'var(--color-text-3)' }} />
+                    {t(`itsm.nodeGroup.${group.id}`, group.name)}
+                  </div>
+                ) : null}
                 {group.items.map((item) => (
                   <div
                     key={item.type}
                     role="button"
                     tabIndex={0}
                     draggable
-                    className="group flex cursor-grab items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-2 text-left transition-all hover:border-[var(--color-primary)] hover:bg-[var(--color-fill-1)] active:cursor-grabbing"
+                    className="group flex cursor-grab items-center gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-[var(--color-fill-1)] focus-visible:outline focus-visible:outline-[var(--color-primary)] active:cursor-grabbing"
                     onDragStart={(event) => {
                       event.dataTransfer.setData('application/itsm-node', JSON.stringify({ type: item.type, label: t(nodeLabelId(item.type)) }));
                       event.dataTransfer.effectAllowed = 'move';
@@ -1209,13 +1335,13 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
                 ))}
               </div>
             ))}
-          </div>
         </div>
-        </> : null}
+        </div>
+        ) : null}
       </div>
 
-      <div ref={canvasRef} className="flex h-full min-h-0 flex-col bg-[var(--color-fill-1)] p-3">
-        <div className="h-full min-h-0 overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] shadow-xs">
+      <div ref={canvasRef} className="flex h-full min-h-0 flex-col bg-[var(--color-fill-1)] p-3 pb-0">
+        <div className="relative h-full min-h-0 overflow-hidden bg-[var(--color-bg)] shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
           <ReactFlow
             nodes={displayNodes}
             edges={styledEdges}
@@ -1227,15 +1353,17 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
               style: { stroke: 'var(--color-border)', strokeWidth: 1.5 },
             }}
             defaultViewport={{ x: 48, y: 120, zoom: 1 }}
+            onInit={() => { requestAnimationFrame(() => fitReadable(nodesRef.current, 0)); }}
+            onMoveStart={() => { userMoved.current = true; }}
             minZoom={0.4}
             maxZoom={2}
             nodesDraggable
             onNodeDragStart={() => { draggingRef.current = true; dragRecordedRef.current = false; }}
             onNodeDragStop={() => { draggingRef.current = false; dragRecordedRef.current = false; }}
-            selectionOnDrag
-            selectionMode={SelectionMode.Partial}
+            selectionOnDrag={false}
+            selectionKeyCode="Shift"
             multiSelectionKeyCode="Shift"
-            panOnDrag={[1, 2]}
+            panOnDrag
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             deleteKeyCode={null}
@@ -1248,57 +1376,96 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
             connectionRadius={40}
             onDragOver={onDragOver}
             onDrop={onDrop}
-            onNodeClick={(_event, node) => { setSelectedId(node.id);
+            onNodeClick={(_event, node) => {
+              setSelectedId(node.id);
               setSelectedEdgeId(node.data.nodeType === 'branch_route' ? edges.find(edge => edge.target === node.id)?.id || null : null);
-              setRightOpen(true); }}
-            onEdgeClick={(_event, edge) => { setSelectedEdgeId(edge.id); setSelectedId(null); setRightOpen(true); }}
+              if (node.data.nodeType !== 'branch_route') setEdges(current => current.some(edge => edge.selected) ? current.map(edge => ({ ...edge, selected: false })) : current);
+              setRightOpen(true);
+            }}
+            onEdgeClick={(_event, edge) => {
+              const fromRoute = nodes.find(node => node.id === edge.source && node.data.nodeType === 'branch_route');
+              setSelectedEdgeId(fromRoute ? edges.find(item => item.target === fromRoute.id)?.id || edge.id : edge.id);
+              setSelectedId(null);
+              setNodes(current => current.some(node => node.selected) ? current.map(node => ({ ...node, selected: false })) : current);
+              setRightOpen(true);
+            }}
             onEdgeMouseEnter={(_event, edge) => setHoveredEdgeId(edge.id)}
             onEdgeMouseLeave={() => setHoveredEdgeId(null)}
-            onPaneClick={() => { setSelectedId(null); setSelectedEdgeId(null); }}
+            onPaneClick={() => {
+              setSelectedId(null);
+              setSelectedEdgeId(null);
+              setNodes(current => current.some(node => node.selected) ? current.map(node => ({ ...node, selected: false })) : current);
+              setEdges(current => current.some(edge => edge.selected) ? current.map(edge => ({ ...edge, selected: false })) : current);
+            }}
             connectionLineType={ConnectionLineType.Straight}
             connectionLineStyle={{ stroke: 'var(--color-primary)', strokeWidth: 1.5 }}
+            proOptions={{ hideAttribution: true }}
           >
             <Background />
-            {nodes.filter(node => node.selected).length + edges.filter(edge => edge.selected).length > 1 ? <Panel position="top-left">
-              <Button size="small" danger onClick={removeSelection}>删除所选</Button>
-            </Panel> : null}
             <Panel position="top-right">
-              <div className="flex overflow-hidden rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] shadow-xs">
-                <Button type="text" size="small" aria-label="撤回画布操作" title="撤回画布操作" icon={<UndoOutlined />} disabled={!historyCount} onClick={undoCanvas} />
-                <Button type="text" size="small" aria-label="整理并居中" title="整理并居中" icon={<CompressOutlined />} onClick={() => {
-                  const arranged = layoutNodes(nodes, edges, canvasRef.current?.clientWidth || 960);
-                  setNodes(arranged);
-                  fitReadable(arranged, 250);
-                }} />
-                <Button type="text" size="small" aria-label="放大画布" title="放大画布" icon={<PlusOutlined />} onClick={() => void zoomIn?.()} />
-                <Button type="text" size="small" aria-label="缩小画布" title="缩小画布" icon={<MinusOutlined />} onClick={() => void zoomOut?.()} />
+              <div className="flex items-center gap-0.5 rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] p-0.5 shadow-xs">
+                <Tooltip title="按住 Shift 框选">
+                  <Button type="text" size="small" aria-label="按住 Shift 框选" icon={<SelectOutlined />} />
+                </Tooltip>
+                {nodes.filter(node => node.selected).length + edges.filter(edge => edge.selected).length > 1 ? (
+                  <Tooltip title="删除所选">
+                    <Button type="text" size="small" danger aria-label="删除所选" icon={<DeleteOutlined />} onClick={removeSelection} />
+                  </Tooltip>
+                ) : null}
+                <Tooltip title="撤回画布操作">
+                  <span className="inline-flex"><Button type="text" size="small" aria-label="撤回画布操作" icon={<UndoOutlined />} disabled={!historyCount} onClick={undoCanvas} /></span>
+                </Tooltip>
+                <Tooltip title="适应画面">
+                  <Button type="text" size="small" aria-label="适应画面" icon={<FullscreenOutlined />} onClick={() => fitReadable(nodes, 200)} />
+                </Tooltip>
+                <Tooltip title="按连线从左到右重新排列">
+                  <Button type="text" size="small" aria-label="自动排列" icon={<PartitionOutlined />} onClick={() => {
+                    const arranged = layoutNodes(nodes, edges, canvasRef.current?.clientWidth || 960);
+                    setNodes(arranged);
+                    fitReadable(arranged, 250);
+                  }} />
+                </Tooltip>
+                <Tooltip title="放大">
+                  <Button type="text" size="small" aria-label="放大" icon={<ZoomInOutlined />} onClick={() => void zoomIn?.({ duration: 150 })} />
+                </Tooltip>
+                <Tooltip title="缩小">
+                  <Button type="text" size="small" aria-label="缩小" icon={<ZoomOutOutlined />} onClick={() => void zoomOut?.({ duration: 150 })} />
+                </Tooltip>
               </div>
             </Panel>
           </ReactFlow>
         </div>
       </div>
 
-      <div className={`relative z-20 flex h-full min-h-0 flex-col gap-3 overflow-x-hidden overflow-y-auto border-l border-[var(--color-border)] bg-[var(--color-bg)] ${rightOpen ? 'p-4' : 'p-1'}`}>
+      <div className="relative z-20 flex h-full min-h-0 flex-col overflow-x-hidden bg-[var(--color-bg)]">
         <SplitEdge edge="left" open={rightOpen} width={rightWidth} min={300} max={480} label={rightOpen ? '收起属性' : '展开属性'} pointLeft={!rightOpen} onWidth={setRightWidth} onToggle={() => setRightOpen((open) => !open)} />
-        {rightOpen ? <>
-        <div className="border-b border-[var(--color-border)] pb-2.5">
-          <div className="text-sm font-medium text-[var(--color-text-1)]">{selectedBranch ? '分支属性' : '节点属性'}</div>
+        {rightOpen ? <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto py-4 pr-4 pl-5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="shrink-0 text-sm font-medium text-[var(--color-text-1)]">{selectedBranch ? '分支属性' : '节点属性'}</div>
+          {selected && ['approval', 'handle', 'manual', 'manual_trigger', 'submit', 'subprocess_handle'].includes(selected.data.nodeType) ? (
+            <NodeSettings key={selected.id} data={selected.data} fields={formFields} onChange={patchSelected} />
+          ) : null}
         </div>
         {selected ? (
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center justify-between rounded-lg bg-[var(--color-fill-1)] px-3 py-2">
-              <span className="text-xs font-medium text-[var(--color-text-2)]">节点类型</span>
-              <Tag className="m-0">{selected.data.nodeType === 'placeholder' ? '待选择节点' : t(nodeLabelId(selected.data.nodeType))}</Tag>
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-2">
+              <span className="inline-flex items-center text-xs font-medium text-[var(--color-text-2)]">
+                节点类型
+                {selected.data.nodeType === 'parallel_condition' ? <FieldTip tip="并行条件可同时命中。" /> : null}
+              </span>
+              <Tag className="m-0 w-fit">{selected.data.nodeType === 'placeholder' ? '待选择节点' : t(nodeLabelId(selected.data.nodeType))}</Tag>
             </div>
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-2">
               <span className="text-xs font-medium text-[var(--color-text-2)]">节点名称</span>
               <Input value={selected.data.label} onChange={(event) => patchSelected({ label: event.target.value })} />
             </div>
             {['auto', 'manual_trigger', 'rule_trigger', 'notice', 'cc', 'decision', 'knowledge', 'subprocess', 'subprocess_submit', 'call'].includes(selected.data.nodeType) && (
-              <div className="flex flex-col gap-2 rounded border border-[var(--color-border)] p-3">
+              <div className="flex flex-col gap-2 rounded-lg bg-[var(--color-fill-1)] p-3">
                 {['auto', 'manual_trigger', 'rule_trigger'].includes(selected.data.nodeType) && <>
-                  <span className="text-xs">执行动作</span>
-                  {selected.data.nodeType === 'manual_trigger' && <span className="text-xs text-[var(--color-text-3)]">处理人提交确认后执行动作；保存不会执行。</span>}
+                  <span className="inline-flex items-center text-xs">
+                    执行动作
+                    {selected.data.nodeType === 'manual_trigger' ? <FieldTip tip="处理人提交确认后执行动作；保存不会执行。" /> : null}
+                  </span>
                   {selected.data.nodeType === 'rule_trigger' && <><span className="text-xs">触发条件（不设置则始终执行）</span><ConditionBuilder fields={fields} fieldTypes={fieldTypes} value={selected.data.auto?.when as ConditionGroup | ConditionItem | undefined} onChange={when => patchSelected({ auto: { ...selected.data.auto, when } })} /></>}
                   <Select aria-label="执行动作" value={String(selected.data.auto?.kind || 'table')} options={[
                     { value: 'table', label: '写入数据表' }, { value: 'http', label: 'HTTP 请求' },
@@ -1327,43 +1494,24 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
                 {['subprocess', 'subprocess_submit', 'call'].includes(selected.data.nodeType) && <Input placeholder="子流程标识" value={String(selected.data.auto?.process_key || '')} onChange={(event) => patchSelected({ auto: { ...selected.data.auto, process_key: event.target.value } })} />}
               </div>
             )}
-            {['approval', 'handle', 'manual', 'manual_trigger', 'submit', 'subprocess_handle'].includes(selected.data.nodeType) ? (
-              <NodeSettings key={selected.id} data={selected.data} fields={formFields} onChange={patchSelected} />
-            ) : null}
-            {CONDITIONAL_GATEWAY_TYPES.has(selected.data.nodeType) && <p className="text-xs text-[var(--color-text-3)]">点击画布上的出口卡片配置每条连线。{BRANCH_TYPES.has(selected.data.nodeType) ? '选中网关后可从悬浮工具栏添加出口。' : '并行条件可同时命中。'}</p>}
-            {BRANCH_TYPES.has(selected.data.nodeType) ? <div className="flex flex-col gap-2 border-t border-[var(--color-border)] pt-3">
-              <span className="text-xs font-semibold text-[var(--color-text-2)]">分支优先级</span>
-              {edges.filter(edge => edge.source === selected.id).map((edge, index, outgoing) => <div key={edge.id} role="button" tabIndex={hasSortableBranches && !edge.data?.isDefault ? 0 : -1} aria-label={`排序${branchDisplayName(edge, index + 1)}`}
-                data-branch-sort-id={!edge.data?.isDefault ? edge.id : undefined}
-                onPointerDown={event => {
-                  if (!hasSortableBranches || edge.data?.isDefault || event.button !== 0 || (event.target as Element).closest('button')) return;
-                  branchDragRef.current = { id: edge.id, x: event.clientX, y: event.clientY, moved: false };
-                  event.currentTarget.setPointerCapture?.(event.pointerId);
-                }}
-                onPointerMove={event => {
-                  const drag = branchDragRef.current;
-                  if (!drag) return;
-                  if (Math.abs(event.clientX - drag.x) + Math.abs(event.clientY - drag.y) > 5) drag.moved = true;
-                  if (drag.moved) setDropBranchId(document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-branch-sort-id]')?.dataset.branchSortId || null);
-                }}
-                onPointerUp={event => {
-                  const drag = branchDragRef.current;
-                  branchDragRef.current = null;
-                  setDropBranchId(null);
-                  if (!drag?.moved) return;
-                  const targetId = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-branch-sort-id]')?.dataset.branchSortId;
-                  if (targetId) reorderBranch(drag.id, targetId);
-                }}
-                onPointerCancel={() => { branchDragRef.current = null; setDropBranchId(null); }}
-                className={`flex items-center gap-2 rounded border px-2 py-1 ${dropBranchId === edge.id ? 'border-[var(--color-primary)] bg-[var(--color-primary-bg)]' : 'border-[var(--color-border)]'} ${hasSortableBranches && !edge.data?.isDefault ? 'cursor-grab touch-none active:cursor-grabbing' : ''}`}>
-                {hasSortableBranches && !edge.data?.isDefault && <HolderOutlined className="text-[var(--color-text-3)]" />}
-                <span className="min-w-0 flex-1 truncate text-xs"><span className="block">{branchDisplayName(edge, index + 1)}</span><span className="block truncate text-[var(--color-text-3)]">{branchDestinationName(edge, nodes, edges)}</span></span>
-                {hasSortableBranches && !edge.data?.isDefault && <>
-                  <Button size="small" type="text" aria-label={`上移${index + 1}`} disabled={index === 0 || Boolean(outgoing[index - 1]?.data?.isDefault)} onClick={() => moveBranch(selected.id, edge.id, -1)}>↑</Button>
-                  <Button size="small" type="text" aria-label={`下移${index + 1}`} disabled={index === outgoing.length - 1 || Boolean(outgoing[index + 1]?.data?.isDefault)} onClick={() => moveBranch(selected.id, edge.id, 1)}>↓</Button>
-                </>}
-              </div>)}
-              <span className="text-[11px] text-[var(--color-text-3)]">{hasSortableBranches ? '拖动条件分支或使用箭头调整顺序。其他情况固定最后。' : '只有一条条件分支，其他情况固定最后。添加条件分支后可排序。'}</span>
+            {BRANCH_TYPES.has(selected.data.nodeType) ? <div className="flex flex-col gap-2">
+              <div className="flex items-center">
+                <span className="text-xs font-semibold text-[var(--color-text-2)]">分支优先级</span>
+                <Tooltip title="从上到下判断，命中即停。都不满足时走默认分支。">
+                  <button type="button" aria-label="分支优先级说明" className="ms-1 inline-flex cursor-help border-0 bg-transparent p-0 text-sm leading-none text-[var(--color-text-3)]">
+                    <QuestionCircleOutlined />
+                  </button>
+                </Tooltip>
+              </div>
+              <BranchPriorityList
+                items={edges.filter(edge => edge.source === selected.id).map((edge, index) => ({
+                  id: edge.id,
+                  label: branchDisplayName(edge, index + 1),
+                  destination: branchDestinationName(edge, nodes, edges),
+                  isDefault: Boolean(edge.data?.isDefault),
+                }))}
+                onReorder={reorderBranch}
+                onMakeDefault={edgeId => chooseDefault(selected.id, edgeId)} />
             </div> : null}
           </div>
         ) : selectedEdge && selectedBranch ? (
@@ -1374,14 +1522,14 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
             fields={branchFields} formFields={branchFormFields} fieldTypes={branchFieldTypes}
             onChange={patch => patchBranch(selectedEdge.id, patch)}
             onDefault={() => chooseDefault(selectedBranch.id, selectedEdge.id)}
-            onCopy={() => copyBranch(selectedEdge.id)}
-            onDelete={() => removeEdge(selectedEdge.id)} />
+            onClearDefault={() => clearDefault(selectedBranch.id, selectedEdge.id)}
+            handoff={defaultHandoff?.edgeId === selectedEdge.id ? `默认分支改为「${defaultHandoff.name}」${defaultHandoff.cleared ? '，其条件已清除' : ''}` : undefined} />
         ) : selectedEdge ? (
           <EdgeHandleSettings edge={selectedEdge} onChange={patch => patchEdgeHandle(selectedEdge.id, patch)} />
         ) : (
           <div className="flex flex-1 items-center justify-center text-xs text-[var(--color-text-3)]">选择节点</div>
         )}
-        </> : null}
+        </div> : null}
       </div>
     </div>
   );

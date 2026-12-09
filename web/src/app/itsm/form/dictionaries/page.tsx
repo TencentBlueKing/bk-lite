@@ -200,8 +200,7 @@ export default function DictionariesPage() {
       {entryOpen && <>
         <div className="flex flex-col gap-6">
           <FieldRow label="名称" required error={entryNameError}><Input aria-label="字典项名称" status={entryNameError ? 'error' : undefined} maxLength={128} value={entryLabel} onChange={event => { setEntryLabel(event.target.value); setEntryNameError(''); }} /></FieldRow>
-          <FieldRow label="标识" required={!editingEntry} error={entryKeyError}><Input aria-label="字典项标识" status={entryKeyError ? 'error' : undefined} maxLength={64} disabled={Boolean(editingEntry)} value={entryKey} onChange={event => { setEntryKey(event.target.value); setEntryKeyError(''); }} /></FieldRow>
-          {editingEntry && <span className="text-xs text-[var(--color-text-3)]">标识用于表单存储，创建后不可修改。</span>}
+          <FieldRow label="标识" required={!editingEntry} error={entryKeyError} tip="标识用于表单存储，创建后不可修改。"><Input aria-label="字典项标识" status={entryKeyError ? 'error' : undefined} maxLength={64} disabled={Boolean(editingEntry)} value={entryKey} onChange={event => { setEntryKey(event.target.value); setEntryKeyError(''); }} /></FieldRow>
           <FieldRow label="排序"><InputNumber aria-label="排序" min={0} max={2147483647} precision={0} value={order} onChange={value => setOrder(value ?? 0)} /></FieldRow>
           <FieldRow label="启用"><Switch aria-label="启用" checked={enabled} onChange={setEnabled} /></FieldRow>
         </div>

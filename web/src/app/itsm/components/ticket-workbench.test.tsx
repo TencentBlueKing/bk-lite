@@ -36,6 +36,11 @@ beforeEach(() => {
   api.batchOptions.mockResolvedValue({ actions: ['follow', 'unfollow'], reason: '' });
   api.batchTickets.mockResolvedValue({ items: [{ id: 1, ok: false, error: '当前节点不支持' }] });
 });
+it('从门户带入的状态会作为列表筛选', async () => {
+  render(<TicketWorkbench initialStatus="new,processing,suspended" />);
+  await screen.findByRole('button', { name: '测试工单' });
+  expect(api.listTickets).toHaveBeenCalledWith(expect.objectContaining({ status: 'new,processing,suspended', tab: 'all' }));
+});
 it('读取个人列并按需查询，切换历史分组清空选择', async () => {
   render(<TicketWorkbench />);
   fireEvent.click(await screen.findByRole('button', { name: '测试工单' }));

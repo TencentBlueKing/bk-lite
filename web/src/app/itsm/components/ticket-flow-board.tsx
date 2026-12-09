@@ -43,7 +43,8 @@ const STATE_LABEL = { passed: '已流转', accepted: '接受', rejected: '拒绝
 export function ProgressNode({ data }: NodeProps<Node<FlowNodeData, 'progress'>>) {
   const outcome = data.state === 'done' ? data.outcome || 'passed' : data.state;
   const statusLabel = data.executing ? runningNodeLabel(data.nodeType) : STATE_LABEL[outcome];
-  const marker = data.executing ? statusLabel : data.state === 'current' ? '当前节点' : data.state === 'failed' ? '执行失败' : '';
+  const marker = data.executing ? statusLabel : data.state === 'failed' ? '执行失败' : '';
+  const currentMark = data.state === 'current' && !data.executing;
   const progress = data.job_progress && jobProgressLabel(data.job_progress, data.job_records || []);
   const typeLabel = NODE_PALETTE.find((item) => item.type === (data.nodeType === 'handle' ? 'manual' : data.nodeType))?.label || '流程节点';
   return (
@@ -61,7 +62,10 @@ export function ProgressNode({ data }: NodeProps<Node<FlowNodeData, 'progress'>>
         <Handle type="target" position={Position.Left} className="!h-2.5 !w-2.5 !rounded-full !border-2 !border-[var(--color-bg)] !bg-[var(--color-primary)]" />
         <NodeGlyph type={data.nodeType} />
         <div className="flex min-w-0 flex-1 flex-col justify-center">
-          <span className="truncate text-xs font-semibold text-[var(--color-text-1)]">{data.label}</span>
+          <span className="flex min-w-0 items-center gap-1">
+            <span className="truncate text-xs font-semibold text-[var(--color-text-1)]">{data.label}</span>
+            {currentMark ? <span className="shrink-0 text-[11px] font-normal text-[var(--color-warning)]">当前节点</span> : null}
+          </span>
           <span className="flex min-w-0 items-center gap-1 truncate text-[11px] text-[var(--color-text-3)]">
             {marker ? <span className={`shrink-0 ${data.state === 'failed' ? 'text-[var(--color-fail)]' : 'text-[var(--color-warning)]'}`}>{marker}</span> : null}
             {progress ? <span className="truncate">{progress}</span> : data.assignees.length ? <>
@@ -165,12 +169,13 @@ function FlowCanvasTools({ fullscreen, onToggle }: { fullscreen: boolean; onTogg
 function FlowNavigation({ nodes, focusIds }: { nodes: TicketProgressNode[]; focusIds: string[] }) {
   const { fitView } = useReactFlow();
   const focus = (ids: string[]) => { void fitView({ ...focusOptions(ids), duration: 250 }); };
-  return <div className="flex shrink-0 items-center gap-2">
-    <Select aria-label="定位流程节点" placeholder="搜索并定位节点" className="w-64" showSearch optionFilterProp="label" value={null}
+  return <div className="flex w-full shrink-0 flex-wrap items-center gap-x-3 gap-y-1">
+    <Select aria-label="定位流程节点" placeholder="搜索并定位节点" className="w-64 shrink-0" showSearch optionFilterProp="label" value={null}
       options={nodes.map(node => ({ value: node.id, label: node.name }))} onChange={id => focus([id])} />
-    <Button size="small" aria-label="定位当前节点" disabled={!focusIds.length} onClick={() => focus(focusIds)} icon={<AimOutlined />}>定位当前</Button>
-    <Button size="small" aria-label="查看全图" onClick={() => { void fitView({ ...OVERVIEW, duration: 250 }); }}>全图</Button>
-    <span className="text-xs text-[var(--color-text-3)]">拖动画布或缩放查看</span>
+    <Button size="small" className="shrink-0 !text-[var(--color-text-2)] disabled:!text-[var(--color-text-3)]" aria-label="定位当前节点" disabled={!focusIds.length} onClick={() => focus(focusIds)} icon={<AimOutlined />}>定位当前</Button>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--color-text-3)]" aria-label="节点状态图例">
+      {(['waiting', 'passed', 'accepted', 'rejected', 'current', 'failed'] as const).map((state) => <span key={state} className="flex items-center gap-1"><span className={`h-3 w-4 rounded-sm border-solid ${NODE_STATE_CLASS[state]}`} />{STATE_LABEL[state]}</span>)}
+    </div>
   </div>;
 }
 
@@ -193,22 +198,19 @@ export function TicketFlowBoard({ nodes, edges, open: openProp, onOpenChange }: 
       style: { stroke: taken ? 'var(--color-primary)' : 'var(--color-border)' },
     };
   });
-  const canvas = <ReactFlowProvider><div className="flex h-full flex-col gap-2"><FlowNavigation nodes={prepared} focusIds={focusIds} /><div className="min-h-0 flex-1"><ReactFlow key={focusIds.join(',')}
+  const canvas = <ReactFlowProvider><div className="flex h-full min-h-0 flex-col"><div className="flex h-12 shrink-0 items-center border-b border-[var(--color-border)] px-4"><FlowNavigation nodes={prepared} focusIds={focusIds} /></div><div className="min-h-0 flex-1"><ReactFlow key={focusIds.join(',')}
     nodes={flowNodes} edges={flowEdges} nodeTypes={NODE_TYPES}
     minZoom={OVERVIEW.minZoom} fitView fitViewOptions={focusIds.length ? focusOptions(focusIds) : OVERVIEW}
     nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} proOptions={{ hideAttribution: true }}
   ><Background /><FlowCanvasTools fullscreen={fullscreen} onToggle={() => setFullscreen(value => !value)} /><MiniMap pannable zoomable style={{ width: 112, height: 72 }} nodeColor="var(--color-primary)" maskColor="var(--color-fill-2)" bgColor="var(--color-bg)" className="!right-2.5 !bottom-2.5 !m-0 overflow-hidden rounded-md !border-[1px] !border-solid !border-[var(--color-border)]" /></ReactFlow></div></div></ReactFlowProvider>;
   return (
-    <div>
+    <div className={openProp === undefined ? undefined : 'h-full'}>
       {openProp === undefined ? <div className="mb-3 flex justify-center">
         <Button type="text" className="cursor-pointer" onClick={() => setOpen(!open)} aria-label={open ? '收起流程图' : '展开流程图'} aria-expanded={open}>
           {open ? '收起流程图' : '展开流程图'} {open ? <UpOutlined /> : <DownOutlined />}
         </Button>
       </div> : null}
-      {open ? <section aria-label="工单流程图" className="flex h-96 max-h-[42vh] flex-col gap-2 rounded-md bg-[var(--color-bg)] px-4 py-3">
-        <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-[var(--color-text-3)]" aria-label="节点状态图例">
-          {(['waiting', 'passed', 'accepted', 'rejected', 'current', 'failed'] as const).map((state) => <span key={state} className="flex items-center gap-1"><span className={`h-3 w-4 rounded-sm border-solid ${NODE_STATE_CLASS[state]}`} />{STATE_LABEL[state]}</span>)}
-        </div>
+      {open ? <section aria-label="工单流程图" className={`flex min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] ${openProp === undefined ? 'h-96 max-h-[42vh]' : 'h-full'}`}>
         <div className="min-h-0 flex-1">{!fullscreen ? canvas : null}</div>
       </section> : null}
       <Modal
@@ -217,10 +219,11 @@ export function TicketFlowBoard({ nodes, edges, open: openProp, onOpenChange }: 
         onCancel={() => setFullscreen(false)}
         footer={null}
         width="100%"
+        className="[&_.ant-modal-close]:!top-1 [&_.ant-modal-close]:!end-2"
         style={{ top: 0, margin: 0, paddingBottom: 0, maxWidth: '100vw' }}
         styles={{
           content: { height: '100dvh', borderRadius: 0, display: 'flex', flexDirection: 'column', padding: 0 },
-          header: { flex: 'none', margin: 0, padding: '16px 48px 16px 24px' },
+          header: { flex: 'none', margin: 0, padding: '8px 40px 8px 16px' },
           body: { flex: '1 1 auto', minHeight: 0, padding: 0 },
         }}
         destroyOnHidden

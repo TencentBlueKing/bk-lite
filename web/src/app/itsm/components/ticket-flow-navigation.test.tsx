@@ -16,8 +16,17 @@ it('已结束的长流程默认展示全图，定位当前节点不可用',()=>{
   render(<TicketFlowBoard nodes={nodes} edges={[]} />);fireEvent.click(screen.getByRole('button',{name:'展开流程图'}));
   const fit=JSON.parse(screen.getByTestId('canvas').getAttribute('data-fit')!);
   expect(fit.nodes).toBeUndefined();
-  expect((screen.getByRole('button',{name:'定位当前节点'}) as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(screen.getByRole('button',{name:'查看全图'}));expect(fitView).toHaveBeenCalledWith(expect.objectContaining(fit));
+  const locate = screen.getByRole('button',{name:'定位当前节点'}) as HTMLButtonElement;
+  expect(locate.disabled).toBe(true);
+  const legend = screen.getByLabelText('节点状态图例');
+  expect(locate.parentElement).toBe(legend.parentElement);
+  const bar = legend.parentElement?.parentElement;
+  expect(bar?.className).toContain('border-b');
+  expect(bar?.className).toContain('h-12');
+  expect(bar?.className).toContain('px-4');
+  expect(screen.queryByRole('button',{name:'查看全图'})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'适应画面'}));
+  expect(fitView).toHaveBeenCalledWith(expect.objectContaining({ padding: 0.2, maxZoom: 1 }));
 });
 it('当前节点默认保持可读，并可重新定位',()=>{
   render(<TicketFlowBoard nodes={[{id:'a',name:'审批',type:'approval',state:'current',assignees:[]}]} edges={[]} />);

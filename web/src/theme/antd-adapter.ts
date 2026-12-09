@@ -28,5 +28,13 @@ export const createAntdTheme = (
       itemSelectedBg: tokens.sideNavigationActiveBackground,
       itemSelectedColor: tokens.sideNavigationActiveText,
     },
+    Message: {
+      contentPadding: '5px 12px',
+    },
+    Alert: {
+      defaultPadding: '6px 12px',
+      withDescriptionPadding: '8px 12px',
+      withDescriptionIconSize: 16,
+    },
   },
 });

@@ -76,10 +76,10 @@ def test_layout_permission_validation_and_roundtrip():
     assert untouched["title"] != config["title"]
     assert untouched["widgets"] == [
         {"type": "stats", "width": 12},
-        {"type": "quick", "width": 6},
         {"type": "todo", "width": 6},
-        {"type": "services", "width": 6},
+        {"type": "quick", "width": 6},
         {"type": "tickets", "width": 6},
+        {"type": "services", "width": 6},
         {"type": "announcements", "width": 6},
         {"type": "trend", "width": 6},
         {"type": "recents", "width": 6},
@@ -188,8 +188,8 @@ def test_todo_matches_center_and_announcements_are_scoped(service):
     from apps.itsm.views.portal_workbench import portal_dashboard
 
     ticket = Ticket.objects.create(sn="PORTAL-TODO", title="我的待办", creator="other", workflow=service.workflow, is_test=True)
-    TicketTask.objects.create(ticket=ticket, node_id="a", assignee="owner", status="pending")
-    TicketTask.objects.create(ticket=ticket, node_id="b", assignee="owner", status="claimed")
+    TicketTask.objects.create(ticket=ticket, node_id="a", node_name="审批", assignee="owner", status="pending")
+    TicketTask.objects.create(ticket=ticket, node_id="b", node_name="处理", assignee="agent", status="claimed")
     Announcement.objects.create(title="可见公告", content="内容")
     Announcement.objects.create(title="禁用公告", is_enabled=False)
     Announcement.objects.create(title="其他域", domain="other")
@@ -197,6 +197,8 @@ def test_todo_matches_center_and_announcements_are_scoped(service):
     assert result["stats"]["todo"] == 1
     assert result["stats"]["total"] == 1
     assert [item["id"] for item in result["todo"]] == [ticket.id]
+    assert result["todo"][0]["node"] == "审批、处理"
+    assert result["todo"][0]["assignees"] == ["owner", "agent"]
     assert [item["title"] for item in result["announcements"]] == ["可见公告"]
 
 

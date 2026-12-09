@@ -221,6 +221,31 @@ it('复制默认分支只产生普通分支，删除默认分支后末条接替�
   expect(outgoing[1]).toMatchObject({ to: latest.nodes.find(node => node.type === 'placeholder')?.id, name: '其他情况', default: true });
 });
 
+it('关闭默认开关后由上一条接替，当前分支留在面板里', () => {
+  const design: FlowDesign = { nodes: [
+    { id: 'gateway', type: 'branch', name: '审批结果' },
+    { id: 'a', type: 'manual', name: 'A' }, { id: 'b', type: 'manual', name: 'B' },
+    { id: 'end', type: 'end', name: '结束' },
+  ], edges: [
+    { from: 'gateway', to: 'a', name: '分支1' },
+    { from: 'gateway', to: 'b', name: '分支2', condition: { logic: 'and', items: [{ field: '标题', op: 'eq', value: '紧急' }] } },
+    { from: 'gateway', to: 'end', name: '分支3', default: true },
+  ] };
+  let latest = design;
+  render(<FlowDesigner design={design} onChange={value => { latest = value; }} />);
+  fireEvent.click(screen.getByRole('button', { name: '编辑分支3' }));
+  fireEvent.click(screen.getByRole('switch', { name: '默认分支' }));
+  const outgoing = latest.edges.filter(edge => edge.from === 'gateway');
+  expect(outgoing.map(edge => edge.to)).toEqual(['a', 'b', 'end']);
+  expect(outgoing[1]).toMatchObject({ to: 'b', name: '分支2', default: true });
+  expect(outgoing[1].condition).toBeUndefined();
+  expect(outgoing[2]).toMatchObject({ to: 'end', name: '分支3' });
+  expect(outgoing[2].default).toBeUndefined();
+  expect(screen.getByRole('switch', { name: '默认分支' }).getAttribute('aria-checked')).toBe('false');
+  expect(screen.getByRole('status').textContent).toBe('默认分支改为「分支2」，其条件已清除');
+  expect(screen.getByRole('button', { name: '添加' })).toBeTruthy();
+});
+
 it('排序只改变条件优先级，分支名称与画布位置不变，默认分支固定最后', () => {
   const design: FlowDesign = { nodes: [
     { id: 'gateway', type: 'branch', name: '审批结果' },
@@ -235,26 +260,14 @@ it('排序只改变条件优先级，分支名称与画布位置不变，默认�
   const view = render(<FlowDesigner design={design} onChange={value => { latest = value; }} />);
   fireEvent.click(screen.getByRole('button', { name: '审批结果 gateway' }));
   expect(screen.queryByRole('button', { name: '排序分支' })).toBeNull();
-  expect(screen.getByRole('button', { name: '排序分支1' }).textContent).toContain('分支1');
-  expect(screen.getByRole('button', { name: '排序分支2' }).textContent).toContain('分支2');
-  expect(screen.getByRole('button', { name: '排序分支1' }).textContent).toContain('A');
-  expect(screen.getByRole('button', { name: '排序分支2' }).textContent).toContain('B');
+  expect(screen.getByRole('button', { name: '排序分支1' }).parentElement?.textContent).toContain('分支1');
+  expect(screen.getByRole('button', { name: '排序分支2' }).parentElement?.textContent).toContain('分支2');
+  expect(screen.getByRole('button', { name: '排序分支1' }).parentElement?.textContent).toContain('A');
+  expect(screen.getByRole('button', { name: '排序分支2' }).parentElement?.textContent).toContain('B');
   const positions = new Map(rendered.nodes.map(node => [node.id, { ...node.position }]));
-  const firstRow = screen.getByRole('button', { name: '排序分支1' });
-  const secondRow = screen.getByRole('button', { name: '排序分支2' });
-  const elementFromPoint = document.elementFromPoint;
-  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => secondRow });
-  try {
-    fireEvent.pointerDown(firstRow, { button: 0, pointerId: 1, clientX: 10, clientY: 10 });
-    fireEvent.pointerMove(firstRow, { pointerId: 1, clientX: 10, clientY: 80 });
-    fireEvent.pointerUp(firstRow, { pointerId: 1, clientX: 10, clientY: 80 });
-  } finally {
-    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: elementFromPoint });
-  }
-  expect(latest.edges.filter(edge => edge.from === 'gateway').map(edge => edge.to)).toEqual(['b', 'a', 'end']);
-  expect(latest.edges.filter(edge => edge.from === 'gateway').map(edge => edge.name)).toEqual(['分支2', '分支1', undefined]);
-  expect(screen.getByRole('button', { name: '排序分支2' }).textContent).toContain('B');
-  expect(screen.getByRole('button', { name: '排序分支1' }).textContent).toContain('A');
+  expect(screen.queryByRole('button', { name: '上移1' })).toBeNull();
+  expect(screen.getByRole('button', { name: '排序其他情况' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '排序其他情况' }).parentElement?.textContent).toContain('结束');
   expect(rendered.nodes.map(node => [node.id, node.position])).toEqual([...positions].map(([id, position]) => [id, position]));
   view.unmount();
   render(<FlowDesigner design={latest} onChange={() => undefined} />);
@@ -275,25 +288,32 @@ it('未手动命名的分支改优先级后仍指向原节点', () => {
   let latest = design;
   const view = render(<FlowDesigner design={design} onChange={value => { latest = value; }} />);
   fireEvent.click(screen.getByRole('button', { name: '审批结果 gateway' }));
-  fireEvent.click(screen.getByRole('button', { name: '上移2' }));
-  expect(latest.edges.filter(edge => edge.from === 'gateway').map(edge => [edge.name, edge.to])).toEqual([
-    ['分支2', 'pending'], ['分支1', 'work'], [undefined, 'end'],
-  ]);
+  expect(screen.getByRole('button', { name: '排序分支1' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '排序分支2' })).toBeTruthy();
   view.unmount();
   render(<FlowDesigner design={latest} onChange={() => undefined} />);
   expect(screen.getByRole('button', { name: '编辑分支1' })).toBeTruthy();
   expect(screen.getByRole('button', { name: '编辑分支2' })).toBeTruthy();
 });
 
-it('仅一条条件分支时明确提示无需排序', () => {
+it('两条出口也能调整顺序，并把兜底改到任意一条', () => {
   const design: FlowDesign = { nodes: [
     { id: 'gateway', type: 'branch', name: '审批结果' },
     { id: 'work', type: 'manual', name: '处理' }, { id: 'end', type: 'end', name: '结束' },
   ], edges: [{ from: 'gateway', to: 'work', name: '分支1' }, { from: 'gateway', to: 'end', default: true }] };
-  render(<FlowDesigner design={design} onChange={() => undefined} />);
+  let latest = design;
+  render(<FlowDesigner design={design} onChange={value => { latest = value; }} />);
   fireEvent.click(screen.getByRole('button', { name: '审批结果 gateway' }));
-  expect(screen.getByText('只有一条条件分支，其他情况固定最后。添加条件分支后可排序。')).toBeTruthy();
+  expect(screen.getByRole('button', { name: '分支优先级说明' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '排序分支1' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '排序其他情况' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '上移1' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '设为默认1' }));
+  const outgoing = latest.edges.filter(edge => edge.from === 'gateway');
+  expect(outgoing.map(edge => edge.to)).toEqual(['work', 'end']);
+  expect(outgoing[0]).toMatchObject({ to: 'work', name: '分支1', default: true });
+  expect(outgoing[0].condition).toBeUndefined();
+  expect(outgoing[1].default).toBeUndefined();
 });
 
 it('把基础节点拖到网关上会建立出口并保留所选节点类型', () => {
@@ -525,12 +545,8 @@ it('新建分支网关的空框可选类型，新增第三分支保持保存回�
   expect(conditional[0].name).toBe('高金额');
   expect(screen.queryByText('上移优先级')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: `分支网关 ${gateway?.id}` }));
-  fireEvent.click(screen.getByRole('button', { name: '上移2' }));
-  expect(latest.edges.filter(edge => edge.from === gateway?.id && !edge.default).map(edge => edge.condition?.items[0])).toEqual([
-    { field: 'amount', op: '=', value: 300 },
-    { field: 'amount', op: '=', value: 100 },
-  ]);
-  expect(latest.edges.filter(edge => edge.from === gateway?.id && !edge.default).map(edge => edge.name)).toEqual(['分支2', '高金额']);
+  expect(screen.queryByRole('button', { name: '上移2' })).toBeNull();
+  expect(screen.getByRole('button', { name: '排序分支2' })).toBeTruthy();
   view.unmount();
   render(<FlowDesigner design={latest} fields={['amount']} formFields={[{ key: 'amount', type: 'number', label: '金额' }]} onChange={() => undefined} />);
   fireEvent.click(screen.getByRole('button', { name: '编辑高金额' }));

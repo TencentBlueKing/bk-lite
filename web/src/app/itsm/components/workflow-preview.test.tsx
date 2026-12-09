@@ -12,7 +12,7 @@ it('默认预览提单节点，切换节点使用对应字段权限和按钮',()
   fireEvent.click(screen.getByRole('button',{name:'预览审批'}));
   expect(screen.getByTestId('permissions').textContent).toContain('read');
   expect(screen.getByText('同意')).toBeTruthy();
-  expect(screen.getByText('仅预览配置，不会创建工单或执行流程。')).toBeTruthy();
+  expect(screen.getByRole('button', { name: '仅预览配置，不会创建工单或执行流程。' })).toBeTruthy();
 });
 it('手动触发显示人工确认表单，子流程提交由引擎执行',()=>{
   render(<WorkflowPreview schema={{version:1,fields:[]}} design={{nodes:[{id:'m',type:'manual_trigger',name:'手动触发',field_perm:{amount:'read'},actions:['submit']},{id:'c',type:'subprocess_submit',name:'提交子流程'}],edges:[]}} />);

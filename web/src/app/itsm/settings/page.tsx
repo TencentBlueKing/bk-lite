@@ -55,9 +55,8 @@ export default function SettingsPage() {
         <FieldRow label={t('itsm.admin.tabTitle')}>
           <Input aria-label={t('itsm.admin.tabTitle')} maxLength={100} disabled={disabled} value={form.tab_title} onChange={event => setForm({ ...form, tab_title: event.target.value })} />
         </FieldRow>
-        <FieldRow label={t('itsm.admin.attachmentTypes')} align="start">
+        <FieldRow label={t('itsm.admin.attachmentTypes')} tip="用逗号分隔文件扩展名。留空时允许所有文件扩展名。">
           <Input aria-label={t('itsm.admin.attachmentTypes')} placeholder="pdf,png,jpg" disabled={disabled} value={form.attachment_types} onChange={event => setForm({ ...form, attachment_types: event.target.value })} />
-          <p className="mt-1 text-xs text-[var(--color-text-3)]">用逗号分隔文件扩展名。留空时允许所有文件扩展名。</p>
         </FieldRow>
         <FieldRow label={t('itsm.admin.userDisplay')}>
           <Select

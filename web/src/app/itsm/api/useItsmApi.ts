@@ -167,7 +167,7 @@ export function useItsmApi() {
     [post],
   );
   const recoverOperation = useCallback((id: number, decision?: ManualRecoveryDecision) => post<{ status: string }>(`/itsm/api/tickets/${id}/operation-recovery/`, decision ?? {}, { suppressErrorNotification: true }), [post]);
-  const recoverStart = useCallback((id: number, body: StartRecoveryRequest) => post(`/itsm/api/tickets/${id}/start-recovery/`, body), [post]);
+  const recoverStart = useCallback((id: number, body: StartRecoveryRequest) => post(`/itsm/api/tickets/${id}/start-recovery/`, body, { suppressErrorNotification: true }), [post]);
   const ticketLogs = useCallback((id: number) => get(`/itsm/api/tickets/${id}/logs/`), [get]);
   const listTicketWorkflows = useCallback(() => get('/itsm/api/tickets/workflows/'), [get]);
   const ticketForm = useCallback((versionId: number, serviceId?: number) => get(`/itsm/api/tickets/form/${versionId}/`, { params: serviceId ? { service_id: serviceId } : {} }), [get]);

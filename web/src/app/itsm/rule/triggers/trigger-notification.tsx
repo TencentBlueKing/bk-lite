@@ -1,7 +1,7 @@
 'use client';
 
-import { CloseOutlined, DownOutlined } from '@ant-design/icons';
-import { Button, ConfigProvider, Input, Popover, Radio, Segmented, Select } from 'antd';
+import { CloseOutlined, DownOutlined, QuestionCircleOutlined } from '@ant-design/icons';
+import { Button, ConfigProvider, Input, Popover, Segmented, Select, Tooltip } from 'antd';
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { UserSelector } from '@/app/itsm/components/user-selector';
 import { useTranslation } from '@/utils/i18n';
@@ -27,9 +27,20 @@ function channelKey(channel: NoticeChannel): string | number {
   return channel.type === 'site' ? 'site' : channel.channel_id;
 }
 
-function NotifyField({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="min-w-0 space-y-1">
-    <span className="block text-xs text-[var(--color-text-2)]">{label}</span>
+function HintTip({ tip }: { tip: string }) {
+  return <Tooltip title={<span className="whitespace-pre-line">{tip}</span>}>
+    <button type="button" aria-label={tip} className="ms-1 inline-flex cursor-help border-0 bg-transparent p-0 text-sm leading-none text-[var(--color-text-3)]" onClick={event => event.preventDefault()}>
+      <QuestionCircleOutlined />
+    </button>
+  </Tooltip>;
+}
+
+function NotifyField({ label, tip, children }: { label: string; tip?: string; children: ReactNode }) {
+  return <div className="flex min-w-0 flex-col gap-2">
+    <span className="inline-flex items-center text-sm leading-5 text-[var(--color-text-2)]">
+      {label}
+      {tip ? <HintTip tip={tip} /> : null}
+    </span>
     {children}
   </div>;
 }
@@ -112,7 +123,7 @@ function RecipientPicker({ recipients, position, catalog, scope, readOnly, onCha
   };
   const popupVisible = open && !readOnly;
   const popup = <div id={popupId} role="dialog" aria-label={inputLabel('Recipients')}
-    className="w-[min(28rem,calc(100vw-48px))] space-y-3"
+    className="flex w-[min(28rem,calc(100vw-48px))] flex-col gap-3"
     ref={node => {
       if (node && document.activeElement === triggerRef.current) node.querySelector<HTMLInputElement>('input:checked')?.focus();
     }}
@@ -133,10 +144,10 @@ function RecipientPicker({ recipients, position, catalog, scope, readOnly, onCha
         {controls[activeSource]}
       </ConfigProvider>
     </div>
-    <p className="m-0 text-xs text-[var(--color-text-3)]">{label('RecipientsHint')}</p>
   </div>;
 
-  return <NotifyField label={label('Recipients')}>
+  const tip = [label('RecipientsHint'), recipients.roles.includes('current_assignees') ? label('CurrentAssigneesHint') : '', hasMultipleFieldNames ? label('SharedFieldHint') : ''].filter(Boolean).join('\n');
+  return <NotifyField label={label('Recipients')} tip={tip}>
     <Popover placement="bottomLeft" arrow={false} trigger="click" open={popupVisible} onOpenChange={setOpen} content={popup} destroyOnHidden
       getPopupContainer={trigger => trigger.closest<HTMLElement>('[role="dialog"]') ?? document.body}>
       <div className={`flex min-h-8 min-w-0 items-center gap-1.5 rounded-md border border-[var(--color-border)] px-2 py-1 ${readOnly ? '' : 'cursor-pointer hover:border-[var(--color-primary)]'}`}>
@@ -169,8 +180,6 @@ function RecipientPicker({ recipients, position, catalog, scope, readOnly, onCha
         </button>}
       </div>
     </Popover>
-    {recipients.roles.includes('current_assignees') && <p className="m-0 text-xs text-[var(--color-text-3)]">{label('CurrentAssigneesHint')}</p>}
-    {hasMultipleFieldNames && <p className="m-0 text-xs text-[var(--color-text-3)]">{label('SharedFieldHint')}</p>}
   </NotifyField>;
 }
 
@@ -183,9 +192,9 @@ export function TriggerNotification({ action, position, catalog, scope, readOnly
       value={action.value} onChange={event => update({ value: event.target.value })} />
   </NotifyField>;
   if (!notice) {
-    return <div className="col-span-full space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="m-0 text-xs text-[var(--color-text-3)]">{t('itsm.rule.triggerNotifyLegacyHint')}</p>
+    return <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <HintTip tip={t('itsm.rule.triggerNotifyLegacyHint')} />
         {!readOnly && <Button size="small" onClick={() => update({
           notice: { ...newTriggerNotice(), content_mode: action.value.trim() ? undefined : 'template' },
         })}>
@@ -206,7 +215,8 @@ export function TriggerNotification({ action, position, catalog, scope, readOnly
   );
   const controlsDisabled = readOnly || !catalog;
 
-  return <div className="col-span-full space-y-3 rounded-md border border-[var(--color-border)] p-3">
+  const contentMode = notice.content_mode ?? 'template';
+  return <div className="space-y-3">
     <RecipientPicker recipients={recipients} position={position} catalog={catalog} scope={scope} readOnly={readOnly}
       onChange={next => update({ notice: { ...notice, recipients: next } })} />
     <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
@@ -220,14 +230,16 @@ export function TriggerNotification({ action, position, catalog, scope, readOnly
           }} />
       </NotifyField>
       <NotifyField label={label('ContentSource')}>
-        <Radio.Group aria-label={inputLabel('ContentSource')} value={notice.content_mode ?? 'template'} disabled={readOnly}
+        <Segmented block aria-label={inputLabel('ContentSource')} disabled={readOnly} value={contentMode}
           options={[
             { value: 'template', label: label('UseTemplate') },
             { value: 'custom', label: label('CustomMessage') },
           ]}
-          onChange={event => update({ notice: { ...notice, content_mode: event.target.value } })} />
+          onChange={value => update({ notice: { ...notice, content_mode: value === 'custom' ? 'custom' : 'template' } })} />
       </NotifyField>
-      {notice.content_mode !== 'custom' && channels.map(channel => {
+    </div>
+    {contentMode !== 'custom' && channels.length > 0 && <div className={`grid min-w-0 grid-cols-1 gap-3 ${channels.length > 1 ? 'sm:grid-cols-2' : ''}`}>
+      {channels.map(channel => {
         const key = channelKey(channel);
         const name = channelOptions.find(option => option.value === key)?.label;
         const templateOptions = (catalog?.templates ?? []).filter(template => template.channel_type === channel.type).map(template => ({
@@ -242,8 +254,8 @@ export function TriggerNotification({ action, position, catalog, scope, readOnly
             })} />
         </NotifyField>;
       })}
-    </div>
-    {notice.content_mode === 'custom' && <NotifyField label={contentLabel}>
+    </div>}
+    {contentMode === 'custom' && <NotifyField label={contentLabel} tip={t('itsm.rule.triggerNotifyVariableHint')}>
       <TriggerMessageContent ariaLabel={`${contentLabel} ${position}`} disabled={readOnly} value={action.value}
         onChange={value => update({ value })} />
     </NotifyField>}

@@ -1,7 +1,9 @@
-/* 只在门户还挂在 main 里时收掉外壳留白。离开门户后选择器不再命中，其它页面的 padding 不受影响。
-   不改 --custom-height：那个变量是侧栏和子布局共用的。 */
+/* 只在门户还挂在 main 里时收掉外壳留白。离开门户后选择器不再命中，其它页面不受影响。
+   子布局默认按 100vh - 90px 算高，90px 是顶栏加旧页边距。页边距去掉后，滚到底会在卡片下空出大约 30px。
+   门户这一页改成只扣掉顶栏高度。 */
 main.main-content:has(.itsm-portal) {
-  padding: 0 0 16px;
+  padding: 0;
+  --custom-height: calc(100vh - 57px);
 }
 
 .itsm-portal {
@@ -18,7 +20,7 @@ main.main-content:has(.itsm-portal) {
   min-height: 0;
   margin: 0;
   overflow-y: auto;
-  padding: 24px;
+  padding: 24px 24px 12px;
 }
 
 .itsm-portal::before {
@@ -33,6 +35,15 @@ main.main-content:has(.itsm-portal) {
 
 .itsm-portal.is-plain::before {
   background-image: linear-gradient(180deg, #f4f6f8 0%, #f7f8fa 38%, #f8f9fb 100%);
+}
+
+.itsm-portal .portal-hero-bone {
+  background: color-mix(in srgb, var(--color-primary) 16%, #fff);
+}
+
+.itsm-portal .portal-hero-bone.portal-hero-search {
+  background: var(--color-bg-1);
+  box-shadow: inset 0 0 0 1px var(--color-portal-preview-border);
 }
 
 .itsm-portal.is-blue::before {
@@ -190,6 +201,31 @@ main.main-content:has(.itsm-portal) {
 
 .itsm-portal .portal-link:hover {
   color: var(--color-primary);
+}
+
+.itsm-portal .portal-widget .portal-link {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+.itsm-portal .portal-widget:hover .portal-link,
+.itsm-portal .portal-widget:focus-within .portal-link {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .itsm-portal .portal-widget .portal-link {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .itsm-portal .portal-widget .portal-link {
+    transition: none;
+  }
 }
 
 .itsm-portal .portal-stat-label {
@@ -384,6 +420,29 @@ main.main-content:has(.itsm-portal) {
 .itsm-portal .portal-announce-body {
   margin-top: 8px;
   padding-left: 20px;
+}
+
+.itsm-portal .portal-node {
+  max-width: 6.5rem;
+  flex: none;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--color-fill-1);
+  padding: 0 6px;
+  color: var(--color-text-2);
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.itsm-portal .portal-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-3);
+  font-size: 14px;
 }
 
 .itsm-portal .portal-row:last-child {
@@ -708,6 +767,12 @@ main.main-content:has(.itsm-portal) {
 
 html.dark .itsm-portal.is-plain::before {
   background-image: linear-gradient(180deg, var(--color-background-body) 0%, var(--color-bg-2) 100%);
+}
+
+html.dark .itsm-portal .portal-hero-bone,
+html.dark .itsm-portal .portal-hero-bone.portal-hero-search {
+  background: var(--color-fill-3);
+  box-shadow: none;
 }
 
 html.dark .itsm-portal.is-blue::before {

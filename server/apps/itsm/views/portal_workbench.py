@@ -5,7 +5,7 @@ import io
 import json
 from datetime import timedelta
 
-from django.db.models import Count, Q
+from django.db.models import Count, Prefetch, Q
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -13,7 +13,7 @@ from PIL import Image, UnidentifiedImageError
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.web_utils import WebUtils
-from apps.itsm.models import ItsmSetting
+from apps.itsm.models import ItsmSetting, TicketTask
 from apps.itsm.models.extend import Announcement
 from apps.itsm.services.ticket.listing import personal_group
 from apps.itsm.views.access import api_errors, domain_of, has_permission, method_permission, ticket_scope
@@ -27,10 +27,10 @@ DEFAULT_LAYOUT = {
         {"type": key, "width": width}
         for key, width in [
             ("stats", 12),
-            ("quick", 6),
             ("todo", 6),
-            ("services", 6),
+            ("quick", 6),
             ("tickets", 6),
+            ("services", 6),
             ("announcements", 6),
             ("trend", 6),
             ("recents", 6),
@@ -115,16 +115,24 @@ def portal_dashboard(request):
     created, finished = counts("created_at"), counts("finished_at")
 
     def items(qs):
-        return [
-            {
-                "id": item.id,
-                "sn": item.sn,
-                "title": item.title,
-                "status": item.status.name if item.status else "—",
-                "created_at": item.created_at.isoformat(),
-            }
-            for item in qs.select_related("status").only("id", "sn", "title", "status__name", "created_at").order_by("-id")[:6]
-        ]
+        pending = TicketTask.objects.filter(status__in=["pending", "claimed"])
+        rows = []
+        for item in qs.select_related("status").prefetch_related(Prefetch("tasks", queryset=pending)).order_by("-id")[:6]:
+            tasks = list(item.tasks.all())
+            nodes = list(dict.fromkeys(task.node_name or task.node_id for task in tasks if task.node_name or task.node_id))
+            people = list(dict.fromkeys(task.assignee for task in tasks if task.assignee))
+            rows.append(
+                {
+                    "id": item.id,
+                    "sn": item.sn,
+                    "title": item.title,
+                    "status": item.status.name if item.status else "—",
+                    "created_at": item.created_at.isoformat(),
+                    "node": "、".join(nodes),
+                    "assignees": people,
+                }
+            )
+        return rows
 
     return WebUtils.response_success(
         {

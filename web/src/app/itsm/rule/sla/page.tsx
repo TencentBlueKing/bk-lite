@@ -119,25 +119,18 @@ export default function SlaRulePage() {
       onCancel={() => setDraft(undefined)} onOk={save}>
       <div className="flex flex-col gap-6">
         <FieldRow label="策略名称" required error={fieldErrors.name}><Input aria-label="策略名称" status={fieldErrors.name ? 'error' : undefined} maxLength={128} value={draft.name} onChange={e => change({ name: e.target.value })} /></FieldRow>
-        <FieldRow label="适用流程" required error={fieldErrors.workflow}><Select aria-label="适用流程" status={fieldErrors.workflow ? 'error' : undefined} className="w-full" showSearch optionFilterProp="label" value={draft.workflow_id} options={workflows.map(item => ({ value: item.id, label: item.name }))} onChange={workflow_id => change({ workflow_id })} /></FieldRow>
+        <FieldRow label="适用流程" required error={fieldErrors.workflow} tip="策略变更适用于新建工单。已有工单按开始计时时的策略执行。"><Select aria-label="适用流程" status={fieldErrors.workflow ? 'error' : undefined} className="w-full" showSearch optionFilterProp="label" value={draft.workflow_id} options={workflows.map(item => ({ value: item.id, label: item.name }))} onChange={workflow_id => change({ workflow_id })} /></FieldRow>
         <FieldRow label="策略类别"><Select aria-label="策略类别" className="w-full" value={draft.category} options={CATEGORIES} onChange={category => change({ category })} /></FieldRow>
         <FieldRow label="计时目标"><Select aria-label="计时目标" className="w-full" value={draft.target} options={TARGETS} onChange={target => change({ target })} /></FieldRow>
         <FieldRow label="服务窗口" required error={fieldErrors.calendar}><Select aria-label="服务窗口" status={fieldErrors.calendar ? 'error' : undefined} className="w-full" showSearch optionFilterProp="label" value={draft.calendar_id} options={calendars.map(item => ({ value: item.id, label: item.name }))} onChange={calendar_id => change({ calendar_id })} /></FieldRow>
         <FieldRow label="时限（分钟）"><InputNumber aria-label="时限（分钟）" className="w-full" min={1} max={525600} precision={0} value={draft.minutes} onChange={value => change({ minutes: value ?? 1 })} /></FieldRow>
-        <FieldRow label="提前预警（分钟）" align="start" error={fieldErrors.warning}>
-          <div className="flex flex-col gap-2">
-            <InputNumber aria-label="提前预警（分钟）" status={fieldErrors.warning ? 'error' : undefined} className="w-full" min={0} precision={0} value={draft.warning_minutes} onChange={value => change({ warning_minutes: value ?? 0 })} />
-            <span className="text-xs text-[var(--color-text-3)]">按服务窗口提前通知当前处理人，填 0 关闭预警。</span>
-          </div>
+        <FieldRow label="提前预警（分钟）" error={fieldErrors.warning} tip="按服务窗口提前通知当前处理人，填 0 关闭预警。">
+          <InputNumber aria-label="提前预警（分钟）" status={fieldErrors.warning ? 'error' : undefined} className="w-full" min={0} precision={0} value={draft.warning_minutes} onChange={value => change({ warning_minutes: value ?? 0 })} />
         </FieldRow>
-        <FieldRow label="超时升级对象" align="start">
-          <div className="flex flex-col gap-2">
-            <UserSelector ariaLabel="超时升级对象" allowClear value={draft.escalation_users} onChange={escalation_users => change({ escalation_users })} />
-            <span className="text-xs text-[var(--color-text-3)]">超时后向所选人员发送站内通知，最多 20 人。留空时只标记超时。</span>
-          </div>
+        <FieldRow label="超时升级对象" tip="超时后向所选人员发送站内通知，最多 20 人。留空时只标记超时。">
+          <UserSelector ariaLabel="超时升级对象" allowClear value={draft.escalation_users} onChange={escalation_users => change({ escalation_users })} />
         </FieldRow>
         <FieldRow label="启用策略"><Switch aria-label="启用策略" checked={draft.is_enabled} onChange={is_enabled => change({ is_enabled })} /></FieldRow>
-        <p className="text-xs text-[var(--color-text-3)]">策略变更适用于新建工单。已有工单按开始计时时的策略执行。</p>
       </div>
     </ItsmDrawer>}
   </div>;

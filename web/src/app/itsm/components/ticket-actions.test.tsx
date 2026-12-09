@@ -107,6 +107,18 @@ it('回退选择已有完成记录的节点，权限刷新后不再允许确认'
   }));
 });
 
+it('处理操作在前，驳回紧挨同意', () => {
+  const task = {
+    ...ticket.tasks[0],
+    allowed_actions: ['approve', 'reject', 'return', 'save', 'transfer', 'urge'],
+    return_targets: [{ node_id: 'submit', name: '提单', completed_at: '2026-11-19T01:00:00Z' }],
+    action_display: [{ action: 'transfer', label: '分派' }],
+  };
+  render(<TicketActions ticket={{ ...ticket, tasks: [task] }} busy={false} operate={vi.fn()} />);
+  const bar = screen.getByRole('group', { name: '工单操作' });
+  expect(within(bar).getAllByRole('button').map(button => button.textContent?.replaceAll(' ', ''))).toEqual(['保存', '分派', '回退', '更多操作', '驳回', '同意']);
+});
+
 it('按照配置顺序渲染获准操作，重命名同意仍需填写意见并提交原动作', async () => {
   const operate = vi.fn().mockResolvedValue(true);
   const task = { ...ticket.tasks[0], allowed_actions: ['approve', 'reject', 'return'], required_opinion_actions: ['approve'], action_display: [

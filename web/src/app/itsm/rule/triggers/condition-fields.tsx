@@ -44,8 +44,8 @@ function FieldPicker({ row, position, change, catalog }: ConditionProps) {
   }
 
   const fieldLabel = t('itsm.rule.field');
-  return <div className="min-w-0 space-y-1">
-    <span className="text-xs text-[var(--color-text-2)]">{fieldLabel}</span>
+  return <div className="flex min-w-0 flex-col gap-2">
+    <span className="text-sm leading-5 text-[var(--color-text-2)]">{fieldLabel}</span>
     <Select<string, FieldOption | { label: string; options: FieldOption[] }> className="w-full"
       aria-label={`${fieldLabel} ${position}`} value={selected} showSearch popupMatchSelectWidth={false}
       placeholder={t('itsm.rule.triggerFieldSelect')}
@@ -156,10 +156,13 @@ export function ConditionFields({ row, position, change, catalog }: ConditionPro
   const field = row.manualField ? undefined : conditionField(catalog, row.field);
   const operators = fieldOperators(field);
   const operatorLabel = t('itsm.rule.triggerOperator');
-  return <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_9rem_minmax(0,1.4fr)]">
+  const showValue = Boolean(row.field && triggerValueModes(row.op).length > 0);
+  return <div className={`grid min-w-0 flex-1 grid-cols-1 gap-2 ${showValue
+    ? 'sm:grid-cols-[minmax(0,1.1fr)_9rem_minmax(0,1.3fr)]'
+    : 'sm:max-w-xl sm:grid-cols-[minmax(0,1fr)_9rem]'}`}>
     <FieldPicker row={row} position={position} change={change} catalog={catalog} />
-    <div className="min-w-0 space-y-1">
-      <span className="text-xs text-[var(--color-text-2)]">{operatorLabel}</span>
+    <div className="flex min-w-0 flex-col gap-2">
+      <span className="text-sm leading-5 text-[var(--color-text-2)]">{operatorLabel}</span>
       <Select className="w-full" aria-label={`${operatorLabel} ${position}`} value={row.op} disabled={!row.field}
         options={TRIGGER_OPERATORS.filter(option => !operators || option.value === row.op || operators.includes(option.value))
           .map(option => ({
@@ -172,8 +175,8 @@ export function ConditionFields({ row, position, change, catalog }: ConditionPro
           change({ ...row, op, valueType, input: valueType === row.valueType && modes.length ? row.input : '' });
         }} />
     </div>
-    {row.field && triggerValueModes(row.op).length > 0 && <div className="min-w-0 space-y-1">
-      <span className="text-xs text-[var(--color-text-2)]">{t('itsm.rule.value')}</span>
+    {row.field && triggerValueModes(row.op).length > 0 && <div className="flex min-w-0 flex-col gap-2">
+      <span className="text-sm leading-5 text-[var(--color-text-2)]">{t('itsm.rule.value')}</span>
       <ConditionValue row={row} position={position} change={change} field={field} />
     </div>}
   </div>;
