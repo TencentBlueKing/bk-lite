@@ -6,7 +6,19 @@ from apps.monitor.models import MonitorInstance
 from apps.monitor.utils.dimension import extract_monitor_instance_id, parse_instance_id
 
 HOST_PROCESS_DOT_LIMIT = 12
+HOST_PROCESS_HOST_ID_LIMIT = 200
 _PROCESS_OBJECT_NAME = "Process"
+
+
+def parse_host_monitor_ids(raw_ids) -> list[str]:
+    """NATS 入参：只要列表，数量封顶，字符串不当成可迭代字符。"""
+    if raw_ids is None:
+        return []
+    if isinstance(raw_ids, (str, bytes)) or not isinstance(raw_ids, (list, tuple)):
+        raise ValueError("host_monitor_ids 必须是列表")
+    if len(raw_ids) > HOST_PROCESS_HOST_ID_LIMIT:
+        raise ValueError(f"host_monitor_ids 不能超过 {HOST_PROCESS_HOST_ID_LIMIT}")
+    return _host_ids(raw_ids)
 
 
 def _host_ids(raw_ids) -> list[str]:
@@ -73,11 +85,20 @@ def list_processes_for_hosts(host_monitor_ids) -> list[dict]:
     items = []
     for host_id in host_ids:
         processes = sorted(grouped[host_id], key=lambda item: (item["name"], item["id"]))
+        visible, overflow = _dot_window(processes)
         items.append(
             {
                 "monitor_id": host_id,
-                "processes": processes[:HOST_PROCESS_DOT_LIMIT],
-                "overflow": max(0, len(processes) - HOST_PROCESS_DOT_LIMIT),
+                "processes": visible,
+                "overflow": overflow,
             }
         )
     return items
+
+
+def _dot_window(processes: list[dict]) -> tuple[list[dict], int]:
+    """超过 12 个时留 11 个点，第 12 格给 +N，overflow 是未画出的数量。"""
+    if len(processes) > HOST_PROCESS_DOT_LIMIT:
+        shown = HOST_PROCESS_DOT_LIMIT - 1
+        return processes[:shown], len(processes) - shown
+    return processes, 0

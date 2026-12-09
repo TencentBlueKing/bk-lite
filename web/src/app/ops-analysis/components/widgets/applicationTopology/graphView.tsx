@@ -26,9 +26,11 @@ import {
 import { relatedTopologyCanvasStyle } from '@/app/ops-analysis/components/widgets/relatedTopology/visual';
 import {
   APPLICATION_TOPOLOGY_NODE,
+  applicationTopologyProcessOverflow,
   buildApplicationTopologyLayout,
   resolveApplicationTopologyHover,
   resolveApplicationTopologyTone,
+  visibleApplicationTopologyProcesses,
   type ApplicationTopologyBandNode,
   type ApplicationTopologyProcess,
   type ApplicationTopologyEdge,
@@ -712,6 +714,14 @@ const ApplicationTopologyGraphView = ({
             const pressed = node.id === selectedId;
             const highlighted = hoverFocus.nodeIds.has(node.id);
             const muted = muteRest && !highlighted;
+            const processDots = visibleApplicationTopologyProcesses(
+              node.processes,
+              node.processOverflow,
+            );
+            const processOverflow = applicationTopologyProcessOverflow(
+              node.processes,
+              node.processOverflow,
+            );
             return (
               <button
                 key={node.id}
@@ -788,9 +798,9 @@ const ApplicationTopologyGraphView = ({
                   </span>
                 </span>
                 <StatusMark tone={node.tone} badge={node.badge} />
-                {node.processes.length || node.processOverflow ? (
+                {processDots.length || processOverflow ? (
                   <span className="absolute right-3 bottom-2 left-10 flex items-center gap-1.5">
-                    {node.processes.map((process) => (
+                    {processDots.map((process) => (
                       <Tooltip key={process.id} title={process.name} mouseEnterDelay={0.1}>
                         <span className="inline-flex">
                           <ProcessDot
@@ -804,9 +814,9 @@ const ApplicationTopologyGraphView = ({
                         </span>
                       </Tooltip>
                     ))}
-                    {node.processOverflow > 0 ? (
+                    {processOverflow > 0 ? (
                       <span className="text-xs" style={{ color: nodePalette.meta }}>
-                        +{node.processOverflow}
+                        +{processOverflow}
                       </span>
                     ) : null}
                   </span>

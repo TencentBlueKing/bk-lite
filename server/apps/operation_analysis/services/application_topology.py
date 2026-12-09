@@ -189,19 +189,22 @@ class ApplicationTopologyService:
 
     @classmethod
     def _fetch_host_processes(cls, host_ids: list[str], user_info: dict, inst_uuid: str) -> list[dict]:
-        result = cls._call_overlay(
-            "host_processes",
-            inst_uuid,
-            lambda: Monitor().ingest_client.run(
-                "list_host_monitor_processes",
-                host_monitor_ids=host_ids,
-                user_info=user_info,
-            ),
-        )
-        if result is None:
-            return []
-        data = result.get("data") if isinstance(result.get("data"), dict) else {}
-        return [item for item in data.get("items") or [] if isinstance(item, dict)]
+        items: list[dict] = []
+        for chunk in _chunks(host_ids, _MONITOR_ID_CHUNK):
+            result = cls._call_overlay(
+                "host_processes",
+                inst_uuid,
+                lambda: Monitor().ingest_client.run(
+                    "list_host_monitor_processes",
+                    host_monitor_ids=chunk,
+                    user_info=user_info,
+                ),
+            )
+            if result is None:
+                continue
+            data = result.get("data") if isinstance(result.get("data"), dict) else {}
+            items.extend(item for item in data.get("items") or [] if isinstance(item, dict))
+        return items
 
     @staticmethod
     def _collect_uuids(nodes: list[dict]) -> list[str]:

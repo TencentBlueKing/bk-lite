@@ -22,6 +22,7 @@ export const APPLICATION_TOPOLOGY_NODE = {
 } as const;
 
 export const APPLICATION_TOPOLOGY_PROCESS_ROW = 28;
+export const APPLICATION_TOPOLOGY_PROCESS_DOT_SLOTS = 12;
 
 export interface ApplicationTopologyProcess {
   id: string;
@@ -34,12 +35,36 @@ export function applicationTopologyNodeBoxHeight(node: {
   processes?: ApplicationTopologyProcess[] | null;
   process_overflow?: number | null;
 }): number {
-  const count = Array.isArray(node.processes) ? node.processes.length : 0;
-  const overflow = Number(node.process_overflow) || 0;
+  const count = visibleApplicationTopologyProcesses(node.processes, node.process_overflow).length;
+  const overflow = applicationTopologyProcessOverflow(node.processes, node.process_overflow);
   if (count > 0 || overflow > 0) {
     return APPLICATION_TOPOLOGY_NODE.height + APPLICATION_TOPOLOGY_PROCESS_ROW;
   }
   return APPLICATION_TOPOLOGY_NODE.height;
+}
+
+export function visibleApplicationTopologyProcesses(
+  processes?: ApplicationTopologyProcess[] | null,
+  overflow?: number | null,
+): ApplicationTopologyProcess[] {
+  const items = Array.isArray(processes) ? processes : [];
+  const extra = Number(overflow) || 0;
+  if (extra > 0 && items.length >= APPLICATION_TOPOLOGY_PROCESS_DOT_SLOTS) {
+    return items.slice(0, APPLICATION_TOPOLOGY_PROCESS_DOT_SLOTS - 1);
+  }
+  return items;
+}
+
+export function applicationTopologyProcessOverflow(
+  processes?: ApplicationTopologyProcess[] | null,
+  overflow?: number | null,
+): number {
+  const items = Array.isArray(processes) ? processes : [];
+  const extra = Math.max(0, Number(overflow) || 0);
+  if (extra > 0 && items.length >= APPLICATION_TOPOLOGY_PROCESS_DOT_SLOTS) {
+    return extra + (items.length - (APPLICATION_TOPOLOGY_PROCESS_DOT_SLOTS - 1));
+  }
+  return extra;
 }
 
 export const APPLICATION_TOPOLOGY_LAYOUT = {

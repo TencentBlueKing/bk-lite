@@ -472,48 +472,69 @@
     function renderDots() {
       document.querySelectorAll(".procs[data-procs]").forEach((el) => {
         const list = PROCS[el.dataset.procs] || [];
-        el.innerHTML = list.map((p, i) =>
-          `<button type="button" class="proc ${p.level === "ok" ? "" : p.level}" data-idx="${i}" title="${p.name}"></button>`
-        ).join("");
-        el.querySelectorAll(".proc").forEach((btn) => {
+        el.replaceChildren();
+        list.forEach((p, i) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = p.level === "ok" ? "proc" : "proc " + p.level;
+          btn.dataset.idx = String(i);
+          btn.title = p.name;
           btn.addEventListener("click", (e) => {
             e.stopPropagation();
             const host = el.closest(".node");
-            const proc = list[Number(btn.dataset.idx)];
             el.querySelectorAll(".proc").forEach((b) => b.classList.remove("active"));
             btn.classList.add("active");
-            openDrawer("process", host, proc);
+            openDrawer("process", host, p);
           });
+          el.append(btn);
         });
       });
+    }
+
+    function textRow(label, value) {
+      const tr = document.createElement("tr");
+      const key = document.createElement("td");
+      const val = document.createElement("td");
+      key.textContent = label;
+      val.textContent = value;
+      tr.append(key, val);
+      return tr;
     }
 
     function openDrawer(kind, node, proc) {
       document.querySelectorAll(".node").forEach((n) => n.classList.toggle("selected", n === node));
       const host = node.dataset.name;
+      const close = document.createElement("button");
+      close.className = "close";
+      close.type = "button";
+      close.textContent = "×";
+      const title = document.createElement("h3");
+      const table = document.createElement("table");
       if (kind === "process") {
-        drawer.innerHTML = `
-          <button class="close" type="button">×</button>
-          <h3>${proc.name}</h3>
-          <table>
-            <tr><td>所属主机</td><td>${host}</td></tr>
-            <tr><td>进程名称</td><td>${proc.name}</td></tr>
-            <tr><td>匹配规则</td><td>${proc.pattern}</td></tr>
-            <tr><td>端口</td><td>${proc.ports || "—"}</td></tr>
-            <tr><td>告警</td><td>${proc.alerts ? proc.alerts + " 条 · " + proc.level : "无"}</td></tr>
-          </table>`;
+        title.textContent = proc.name;
+        table.append(
+          textRow("所属主机", host),
+          textRow("进程名称", proc.name),
+          textRow("匹配规则", proc.pattern),
+          textRow("端口", proc.ports || "—"),
+          textRow("告警", proc.alerts ? proc.alerts + " 条 · " + proc.level : "无"),
+        );
+        drawer.replaceChildren(close, title, table);
       } else {
-        drawer.innerHTML = `
-          <button class="close" type="button">×</button>
-          <h3>${host}</h3>
-          <table>
-            <tr><td>模型</td><td>${node.dataset.meta}</td></tr>
-            <tr><td>监控进程</td><td>${node.querySelectorAll(".proc").length} 个（监控中心）</td></tr>
-          </table>
-          <p style="color:#91a6b9;font-size:12px;margin:8px 0 0">点击主机下方圆点查看单个进程。未接入监控的主机没有圆点。</p>`;
+        title.textContent = host;
+        table.append(
+          textRow("模型", node.dataset.meta),
+          textRow("监控进程", node.querySelectorAll(".proc").length + " 个（监控中心）"),
+        );
+        const hint = document.createElement("p");
+        hint.style.color = "#91a6b9";
+        hint.style.fontSize = "12px";
+        hint.style.margin = "8px 0 0";
+        hint.textContent = "点击主机下方圆点查看单个进程。未接入监控的主机没有圆点。";
+        drawer.replaceChildren(close, title, table, hint);
       }
       drawer.hidden = false;
-      drawer.querySelector(".close").onclick = () => {
+      close.onclick = () => {
         drawer.hidden = true;
         document.querySelectorAll(".node").forEach((n) => n.classList.remove("selected"));
         document.querySelectorAll(".proc").forEach((b) => b.classList.remove("active"));
@@ -533,12 +554,29 @@
       return { x: a.left - b.left + a.width / 2, y: a.top - b.top + 34 };
     }
 
+    function svgEl(name) {
+      return document.createElementNS("http://www.w3.org/2000/svg", name);
+    }
+
     function drawEdges() {
       const svg = document.getElementById("edges");
       const graph = document.getElementById("graph");
       svg.setAttribute("viewBox", `0 0 ${graph.scrollWidth} ${graph.scrollHeight}`);
       svg.style.height = graph.scrollHeight + "px";
-      const parts = ['<defs><marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6" fill="#a9c3d6"/></marker></defs>'];
+      const defs = svgEl("defs");
+      const marker = svgEl("marker");
+      marker.setAttribute("id", "arr");
+      marker.setAttribute("markerWidth", "8");
+      marker.setAttribute("markerHeight", "8");
+      marker.setAttribute("refX", "6");
+      marker.setAttribute("refY", "3");
+      marker.setAttribute("orient", "auto");
+      const arrow = svgEl("path");
+      arrow.setAttribute("d", "M0,0 L6,3 L0,6");
+      arrow.setAttribute("fill", "#a9c3d6");
+      marker.append(arrow);
+      defs.append(marker);
+      svg.replaceChildren(defs);
       LINKS.forEach(([from, to, label]) => {
         const s = centerOf(from);
         const t = centerOf(to);
@@ -546,11 +584,20 @@
         const sy = s.y + 20;
         const ty = t.y - 20;
         const midY = (sy + ty) / 2;
-        const d = `M${s.x} ${sy} L${s.x} ${midY} L${t.x} ${midY} L${t.x} ${ty}`;
-        parts.push(`<path d="${d}" fill="none" stroke="#a9c3d6" stroke-width="1.35" marker-end="url(#arr)"/>`);
-        parts.push(`<text class="elabel" x="${(s.x + t.x) / 2}" y="${midY - 4}" text-anchor="middle">${label}</text>`);
+        const path = svgEl("path");
+        path.setAttribute("d", `M${s.x} ${sy} L${s.x} ${midY} L${t.x} ${midY} L${t.x} ${ty}`);
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", "#a9c3d6");
+        path.setAttribute("stroke-width", "1.35");
+        path.setAttribute("marker-end", "url(#arr)");
+        const text = svgEl("text");
+        text.setAttribute("class", "elabel");
+        text.setAttribute("x", String((s.x + t.x) / 2));
+        text.setAttribute("y", String(midY - 4));
+        text.setAttribute("text-anchor", "middle");
+        text.textContent = label;
+        svg.append(path, text);
       });
-      svg.innerHTML = parts.join("");
     }
 
     renderDots();

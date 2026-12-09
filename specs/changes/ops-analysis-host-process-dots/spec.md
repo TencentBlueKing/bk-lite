@@ -24,7 +24,7 @@ Status: implemented
 - 图的节点和边仍只来自现有 CMDB 应用拓扑。本变更不读主机 `proc`，不新建进程模型，不增加 `app_topo_layer`，不把进程画成拓扑节点，也不写 `module_link`。
 - 挂点只发生在运营分析 `ApplicationTopologyService.build` 已经叠上 `monitor_id` 之后。主机层节点里收集非空 `monitor_id`。其他层不收集。
 - 运营分析不 import `apps.monitor.models`、`apps.monitor.views`、`apps.monitor.services`。监控侧新增一个 NATS：入参是这批 Host 的 `monitor_id`，返回这些主机上监控视图可见的 Process（`is_deleted=False` 且 `is_active=True`）。归组用 `extract_monitor_instance_id(process.id)`，它必须等于主机的 `monitor_id`。Process 存储 ID 是 `(主机 logical id, process_name)`。
-- 该 NATS 只返回进程身份：`id`、`name`。`name` 取存储 ID 的 `process_name`，没有则用实例名。不返回采集配置正文、pattern、指标序列。登记到监控 NATS 契约和 `apps.rpc.monitor`，不登记为对外 OpenAPI。
+- 该 NATS 只返回进程身份：`id`、`name`。`name` 取存储 ID 的 `process_name`，没有则用实例名。不返回采集配置正文、pattern、指标序列。登记到监控 NATS 契约和 `apps.rpc.monitor`，不登记为对外 OpenAPI。入参必须是列表且数量封顶；缺调用方身份 fail-closed；只返回调用方可见 Host 实例下的 Process。
 - 进程告警复用现有 `query_latest_active_alerts`，查询 ID 用 Process 实例 ID。告警只涂对应圆点，不改主机卡片已有的 `alert_count`、`max_level` 和边框。
 - 两次监控调用都走现有 overlay：失败只记一条带 `failed_stage`、`error_type`、拓扑中心 UUID 的错误日志，该节点 `processes` 为空、`process_overflow` 为 0。拓扑本身、主机 `monitor_id` 和整机告警照常返回。
 - 主机节点增加：
@@ -34,7 +34,7 @@ processes: [{ id, name, alert_count, max_level }]
 process_overflow: number
 ```
 
-`alert_count` 为 `null` 表示这次没取到摘要；`0` 表示无活跃告警；大于 0 时 `max_level` 与现有节点相同。单台最多 12 条 `processes`，其余数量放进 `process_overflow`。没有 `monitor_id` 的节点不带这两个字段，或带空列表和 0，前端都不画点。
+`alert_count` 为 `null` 表示这次没取到摘要；`0` 表示无活跃告警；大于 0 时 `max_level` 与现有节点相同。单台最多 12 个槽位：不超过 12 个进程时全部放入 `processes`；超过 12 个时 `processes` 只留 11 条，其余数量放进 `process_overflow`，前端最后一个位置画 `+N`。没有 `monitor_id` 的节点不带这两个字段，或带空列表和 0，前端都不画点。
 
 - 分享页走同一个 `build`，不另写一套进程查询，也不放宽现有拓扑权限。
 - 前端只加高「有至少一个圆点或 `process_overflow > 0`」的主机节点，加高约一行圆点。其他节点保持 248×68。连线端点用该节点自己的高度，主机变高后线从新的底边出发。

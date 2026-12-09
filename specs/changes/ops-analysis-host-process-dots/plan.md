@@ -26,7 +26,7 @@ processes: [
 - `name`：`process_name`（存储 ID 第二段；没有则用实例名）
 - `alert_count` / `max_level`：与现有节点相同。`null` 表示没查到（灰），`0` 表示无告警（绿），大于 0 按 `max_level` 红或黄
 - 只挂在 `model_id == host`（或 `app_topo_layer == host` 且已有 monitor_id）的节点
-- 单台最多返回 12 个，多的用 `process_overflow` 计数，前端画 `+N`
+- 单台最多 12 个槽位：不超过 12 个时全画点；超过则返回 11 条，`process_overflow` 为其余数量，前端最后一格画 `+N`
 - 未接入（没有 monitor_id）的主机不画点
 
 ## 改哪些文件

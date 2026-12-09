@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ALERT_LEVEL_COLORS } from '@/constants/observabilityChart';
 import {
+  applicationTopologyProcessOverflow,
   applicationTopologyToneColor,
   APPLICATION_TOPOLOGY_LAYOUT,
   APPLICATION_TOPOLOGY_NODE,
@@ -8,6 +9,7 @@ import {
   formatAlertBadge,
   resolveApplicationTopologyHover,
   resolveApplicationTopologyTone,
+  visibleApplicationTopologyProcesses,
 } from '../bandModel';
 
 const CENTER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -141,6 +143,19 @@ describe('application topology bands', () => {
     expect(byId[CENTER].boxHeight).toBe(APPLICATION_TOPOLOGY_NODE.height);
     const edge = layout.edges.find((item) => item.id === 'down');
     expect(edge?.points[0]?.y).toBe(byId[HOST].y + byId[HOST].boxHeight);
+  });
+
+  it('keeps the last slot for +N when more than 12 processes arrive', () => {
+    const processes = Array.from({ length: 12 }, (_, index) => ({
+      id: `p${index}`,
+      name: `p${index}`,
+      alert_count: 0,
+      max_level: null,
+    }));
+    expect(visibleApplicationTopologyProcesses(processes, 2)).toHaveLength(11);
+    expect(applicationTopologyProcessOverflow(processes, 2)).toBe(3);
+    expect(visibleApplicationTopologyProcesses(processes, 0)).toHaveLength(12);
+    expect(applicationTopologyProcessOverflow(processes.slice(0, 11), 3)).toBe(3);
   });
 
   it('keeps catalog model display names on band nodes', () => {
