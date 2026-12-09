@@ -866,7 +866,7 @@ const SkillChannelPage: React.FC = () => {
           pagination={false}
           columns={columns}
           dataSource={loading ? SKELETON_ROWS : filteredChannels}
-          scroll={{ y: 'calc(100vh - 430px)' }}
+          scroll={{ y: 'calc(100vh - 411px)' }}
           locale={{
             emptyText: loading ? null : isFilterActive ? (
               <div className="py-8">

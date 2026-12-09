@@ -1612,9 +1612,9 @@ const ProfessionalCollection: React.FC = () => {
             )}
           </div>
         ) : (
-          <div className="flex min-h-[360px] min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_2px_12px_rgba(0,0,0,0.03),0_12px_24px_rgba(0,0,0,0.02)]">
-            <div className="flex items-center gap-2 border-b border-slate-100 bg-slate-50/50 px-5 py-3">
-              {taskScope === 'plugin' ? (
+          <div className="flex min-h-[360px] min-w-0 flex-1 flex-col overflow-hidden">
+            {taskScope === 'plugin' ? (
+              <div className="flex shrink-0 items-center gap-2 pb-2">
                 <Button
                   type="link"
                   size="small"
@@ -1624,13 +1624,20 @@ const ProfessionalCollection: React.FC = () => {
                 >
                   {t('Collection.catalog.backToPlugins')}
                 </Button>
-              ) : null}
-              <span className="text-[13px] font-semibold text-[var(--color-text-1)]">
-                {taskScope === 'plugin'
-                  ? (currentPlugin?.name || '')
-                  : t('Collection.catalog.allTasks')}
-              </span>
-              {taskScope === 'all' && currentExecStatusUI !== undefined && (
+                <span className="text-[13px] font-semibold text-[var(--color-text-1)]">
+                  {currentPlugin?.name || ''}
+                </span>
+                {currentPlugin?.desc ? (
+                  <span className="min-w-0 flex-1 truncate text-xs text-[var(--color-text-3)]">
+                    {currentPlugin.desc}
+                  </span>
+                ) : null}
+                <Button type="link" size="small" onClick={handleViewDoc}>
+                  {t('Collection.viewDoc')}
+                </Button>
+              </div>
+            ) : currentExecStatusUI !== undefined ? (
+              <div className="flex shrink-0 items-center pb-2">
                 <Tag
                   closable
                   color={
@@ -1644,20 +1651,10 @@ const ProfessionalCollection: React.FC = () => {
                 >
                   {syncStatusConfig[currentExecStatusUI]?.text || ''}
                 </Tag>
-              )}
-              {taskScope === 'plugin' && currentPlugin?.desc ? (
-                <span className="min-w-0 flex-1 truncate text-xs text-[var(--color-text-3)]">
-                  {currentPlugin.desc}
-                </span>
-              ) : null}
-              {taskScope === 'plugin' ? (
-                <Button type="link" size="small" onClick={handleViewDoc}>
-                  {t('Collection.viewDoc')}
-                </Button>
-              ) : null}
-            </div>
+              </div>
+            ) : null}
 
-            <div className="min-h-0 flex-1 overflow-hidden px-4 pb-1 pt-3">
+            <div className="min-h-0 flex-1 overflow-hidden">
               <div className={styles.collectionTaskTable}>
                 <CustomTable
                   loading={tableLoading}

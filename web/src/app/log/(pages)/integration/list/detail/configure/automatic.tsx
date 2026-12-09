@@ -456,7 +456,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = () => {
             ]}
           >
             <CustomTable
-              scroll={{ y: 'calc(100vh - 490px)' }}
+              scroll={{ y: 'calc(100vh - 471px)' }}
               dataSource={dataSource}
               columns={columns}
               rowKey="instance_id"

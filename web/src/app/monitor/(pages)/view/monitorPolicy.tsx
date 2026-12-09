@@ -345,7 +345,7 @@ const MonitorPolicy: React.FC<ViewModalProps> = ({
       ) : null}
       <CustomTable
         tableLayout="fixed"
-        scroll={fillContainer ? { x: 890 } : { y: 'calc(100vh - 360px)', x: 890 }}
+        scroll={fillContainer ? { x: 890 } : { y: 'calc(100vh - 341px)', x: 890 }}
         columns={columns}
         dataSource={tableData}
         pagination={pagination}

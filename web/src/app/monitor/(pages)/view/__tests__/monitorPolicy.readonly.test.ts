@@ -19,6 +19,6 @@ describe('MonitorPolicy local vs embed', () => {
 
   it('drops the viewport scroll offset when a host asks the table to fill its container', () => {
     expect(source).toContain('fillContainer ? { x: 890 }');
-    expect(source).toContain("{ y: 'calc(100vh - 360px)', x: 890 }");
+    expect(source).toContain("{ y: 'calc(100vh - 341px)', x: 890 }");
   });
 });

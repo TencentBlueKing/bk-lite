@@ -262,7 +262,7 @@ const Grouping = () => {
         )}
       />
       <CustomTable
-        scroll={{ y: 'calc(100vh - 320px)', x: 'max-content' }}
+        scroll={{ y: 'calc(100vh - 301px)', x: 'max-content' }}
         columns={columns}
         dataSource={tableData}
         pagination={pagination}

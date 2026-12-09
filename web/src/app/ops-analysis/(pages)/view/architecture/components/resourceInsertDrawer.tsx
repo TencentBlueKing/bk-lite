@@ -70,7 +70,7 @@ const ResourceInsertDrawer = ({
           selected={picked}
           onSelectedChange={setPicked}
           onSearch={onSearch}
-          scrollY="calc(100vh - 280px)"
+          scrollY="calc(100vh - 261px)"
         />
       </div>
     </OperateDrawer>

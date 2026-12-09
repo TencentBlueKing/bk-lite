@@ -144,7 +144,7 @@ const DimensionFilter: React.FC<DimensionFilterProps> = ({
         className="w-full"
         rowKey="id"
         size="small"
-        scroll={{ x: 340, y: 'calc(100vh - 450px)' }}
+        scroll={{ x: 340, y: 'calc(100vh - 431px)' }}
         dataSource={tableData}
         columns={columns}
       />

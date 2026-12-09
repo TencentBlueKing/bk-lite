@@ -581,7 +581,7 @@ const NodeMgmtSyncDetail: React.FC<NodeMgmtSyncDetailProps> = ({ open }) => {
                     total: String(total),
                   }),
                 }}
-              scroll={{ y: 'calc(100vh - 520px)' }}
+              scroll={{ y: 'calc(100vh - 501px)' }}
             />
           )}
         </>

@@ -28,5 +28,17 @@ export const createAntdTheme = (
       itemSelectedBg: tokens.sideNavigationActiveBackground,
       itemSelectedColor: tokens.sideNavigationActiveText,
     },
+    Table: {
+      cellFontSize: 14,
+      cellFontSizeMD: 14,
+      cellFontSizeSM: 13,
+      // 行框 22px。small 上下 6，middle 上下 6，large 上下 10。
+      cellPaddingBlockSM: 6,
+      cellPaddingInlineSM: 8,
+      cellPaddingBlockMD: 6,
+      cellPaddingInlineMD: 8,
+      cellPaddingBlock: 10,
+      cellPaddingInline: 12,
+    },
   },
 });
