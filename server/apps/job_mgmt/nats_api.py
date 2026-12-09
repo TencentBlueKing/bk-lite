@@ -26,6 +26,7 @@ from apps.job_mgmt.services.execution_cancellation_service import (
     ExecutionCancellationError,
     request_execution_cancel,
 )
+from apps.job_mgmt.services.execution_service import ExecutionAuthorizationError, ExecutionService
 from apps.job_mgmt.services.nats_module_service import get_module_data, get_module_list
 from apps.job_mgmt.services.param_crypto import ParamCrypto
 from apps.job_mgmt.services.script_normalize import normalize_script_line_endings
@@ -657,62 +658,240 @@ def _validate_openapi_distribute_scope(file_keys, target_source, target_list, au
     return _validate_openapi_target_scope(target_source, target_list, authorized_team_ids)
 
 
-@openapi_expose(
-    path="job-mgmt/file-distribute",
-    method="POST",
-    schema=FileDistributeRequestSerializer,
-    inject="team_list_with_user",
-    summary="提交文件分发作业（组织口径：API 令牌绑定组织精确匹配，不级联子组织）",
-)
-def openapi_file_distribute(
+def _validate_openapi_source_scope(target_source, source_node_ids, source_target_ids, authorized_team_ids):
+    """校验源主机属于可信身份绑定组织。缺失与越权使用同一文案。"""
+    if target_source == "manual":
+        source_ids = list(source_target_ids or [])
+        targets = list(Target.objects.filter(id__in=source_ids))
+        authorized = len(targets) == len(set(source_ids)) and all(is_team_authorized(item.team, authorized_team_ids) for item in targets)
+    else:
+        source_ids = list(source_node_ids or [])
+        authorized = Node.objects.filter(
+            id__in=source_ids,
+            nodeorganization__organization__in=authorized_team_ids,
+        ).distinct().count() == len(set(source_ids))
+    if not authorized:
+        return "部分源目标不存在或无权访问该组织的源目标"
+    return None
+
+
+def _reject_openapi_file_scope(user_info, authorized_team_id, file_keys, target_source, target_list, scope_error):
+    id_field = "target_id" if target_source == "manual" else "node_id"
+    logger.warning(
+        "[openapi_file_distribute] scope rejected: user=%s domain=%s team=%s file_keys=%s target_source=%s target_ids=%s reason=%s",
+        (user_info or {}).get("user", ""),
+        (user_info or {}).get("domain", ""),
+        authorized_team_id,
+        file_keys,
+        target_source,
+        [item.get(id_field) for item in target_list],
+        scope_error,
+    )
+    return {"result": False, "message": scope_error}
+
+
+def _reject_openapi_source_scope(user_info, authorized_team_id, target_source, target_list, source_ids, scope_error):
+    id_field = "target_id" if target_source == "manual" else "node_id"
+    logger.warning(
+        "[openapi_file_distribute] source scope rejected: user=%s domain=%s team=%s target_source=%s target_count=%s source_count=%s reason=%s",
+        (user_info or {}).get("user", ""),
+        (user_info or {}).get("domain", ""),
+        authorized_team_id,
+        target_source,
+        len([item.get(id_field) for item in target_list]),
+        len(source_ids),
+        scope_error,
+    )
+    return {"result": False, "message": scope_error}
+
+
+def _dangerous_path_message(target_path, team):
+    check_result = DangerousChecker.check_path(target_path, team)
+    if check_result.can_execute:
+        return None
+    forbidden_rules = [rule["rule_name"] for rule in check_result.forbidden]
+    return job_message(
+        None,
+        "error.dangerous_path_forbidden",
+        "Target path is high-risk and cannot be used for distribution: {rules}",
+        rules=", ".join(forbidden_rules),
+    )
+
+
+def _openapi_execution_actor(user_info):
+    actor = user_info if isinstance(user_info, dict) else {}
+    actor_name = actor.get("user") or "api"
+    return actor, actor_name, actor.get("domain") or "domain.com"
+
+
+def _run_openapi_source_file_distribute(
+    *,
     name,
-    file_keys,
     target_source,
     target_list,
     target_path,
     overwrite_strategy,
     timeout,
+    source_node_ids,
+    source_target_ids,
+    source_file_path,
+    group_by_source,
+    authorized_team_id,
+    user_info,
+):
+    """从授权范围内的源主机拉取文件，再按网关作业口径落库并派发。"""
+    team = [authorized_team_id]
+    path_error = _dangerous_path_message(target_path, team)
+    if path_error:
+        return {"result": False, "message": path_error}
+
+    actor, actor_name, actor_domain = _openapi_execution_actor(user_info)
+    scope = _trusted_vault_actor(actor, team)
+    try:
+        destinations = ExecutionService._source_destinations(target_source, target_list, {authorized_team_id}, scope)
+        files = ExecutionService._distribution_files(
+            {
+                "file_source": "target",
+                "source_node_ids": source_node_ids or [],
+                "source_target_ids": source_target_ids or [],
+                "source_file_path": source_file_path,
+                "group_by_source": group_by_source,
+            },
+            {authorized_team_id},
+            destinations,
+            scope,
+        )
+    except ExecutionAuthorizationError as exc:
+        return {"result": False, "message": exc.message}
+
+    execution = JobExecution.objects.create(
+        name=name,
+        job_type=JobType.FILE_DISTRIBUTION,
+        trigger_source=TriggerSource.API,
+        status=ExecutionStatus.PENDING,
+        files=files,
+        **ExecutionService._source_params(files),
+        target_path=target_path,
+        overwrite_strategy=overwrite_strategy,
+        timeout=timeout,
+        total_count=len(destinations),
+        target_source=target_source,
+        target_list=destinations,
+        team=team,
+        callback_type=CallbackType.WEB,
+        callback_url="",
+        executor_user=actor_name,
+        credential_actor=scope,
+        created_by=actor_name[:32],
+        updated_by=actor_name[:32],
+        domain=actor_domain,
+        updated_by_domain=actor_domain,
+    )
+    if not dispatch_celery_task(distribute_files_task, execution):
+        return {
+            "result": False,
+            "message": job_message(None, "error.scheduler_unavailable", "Task scheduling service is temporarily unavailable; try again later"),
+        }
+    return {"result": True, "data": {"task_id": execution.id}}
+
+
+@openapi_expose(
+    path="job-mgmt/file-distribute",
+    method="POST",
+    schema=FileDistributeRequestSerializer,
+    inject="team_list_with_user",
+    summary=(
+        "提交文件分发作业。已上传文件只传 file_keys；从源主机拉取不要传 file_keys，"
+        "节点管理传 source_node_ids，目标管理传 source_target_ids，并传 source_file_path。"
+        "target_source=node_mgmt 时 target_list 只填 node_id，manual 时只填 target_id。"
+        "字段或来源不匹配返回 SCHEMA_INVALID，目标不在授权组织返回 TEAM_OUT_OF_SCOPE，"
+        "源路径或同机单源不合法返回 BUSINESS_REJECTED"
+        "（组织口径：API 令牌绑定组织精确匹配，不级联子组织）"
+    ),
+)
+def openapi_file_distribute(
+    name,
+    target_source,
+    target_list,
+    target_path,
+    file_keys=None,
+    overwrite_strategy="overwrite",
+    timeout=600,
+    source_node_ids=None,
+    source_target_ids=None,
+    source_file_path="",
+    group_by_source=None,
     *,
     team=None,
     user_info=None,
 ):
-    """经统一网关绑定可信组织后复用旧 NATS 文件分发实现。"""
+    """经统一网关绑定可信组织后提交文件分发。只传 file_keys 的旧调用保持原路径。"""
     authorized_team_ids = normalize_team(team)
     authorized_team_id = next(iter(authorized_team_ids), None)
     if len(authorized_team_ids) != 1 or not GroupUtils.active_queryset(id=authorized_team_id).exists():
         return {"result": False, "message": job_message(None, "error.user_no_active_team", "User is not associated with an active team")}
 
-    scope_error = _validate_openapi_distribute_scope(file_keys, target_source, target_list, authorized_team_ids)
-    if scope_error:
-        id_field = "target_id" if target_source == "manual" else "node_id"
-        logger.warning(
-            "[openapi_file_distribute] scope rejected: user=%s domain=%s team=%s file_keys=%s " "target_source=%s target_ids=%s reason=%s",
-            (user_info or {}).get("user", ""),
-            (user_info or {}).get("domain", ""),
-            authorized_team_id,
-            file_keys,
-            target_source,
-            [item.get(id_field) for item in target_list],
-            scope_error,
+    file_keys = list(file_keys or [])
+    if source_node_ids or source_target_ids:
+        scope_error = _validate_openapi_target_scope(target_source, target_list, authorized_team_ids)
+        if scope_error is None:
+            scope_error = _validate_openapi_source_scope(target_source, source_node_ids, source_target_ids, authorized_team_ids)
+        if scope_error:
+            return _reject_openapi_source_scope(
+                user_info,
+                authorized_team_id,
+                target_source,
+                target_list,
+                list(source_target_ids or source_node_ids or []),
+                scope_error,
+            )
+        result = _run_openapi_source_file_distribute(
+            name=name,
+            target_source=target_source,
+            target_list=target_list,
+            target_path=target_path,
+            overwrite_strategy=overwrite_strategy,
+            timeout=timeout,
+            source_node_ids=source_node_ids,
+            source_target_ids=source_target_ids,
+            source_file_path=source_file_path,
+            group_by_source=group_by_source,
+            authorized_team_id=authorized_team_id,
+            user_info=user_info,
         )
-        return {"result": False, "message": scope_error}
-
-    result = _run_file_distribute(
-        {
-            "name": name,
-            "file_keys": file_keys,
-            "target_source": target_source,
-            "target_list": target_list,
-            "target_path": target_path,
-            "overwrite_strategy": overwrite_strategy,
-            "timeout": timeout,
-            "team": [authorized_team_id],
-            # 新入口暂不接受调用方控制的出站回调；调用方通过查询接口获取结果。
-            "callback_type": CallbackType.WEB,
-            "callback_url": "",
-        },
-        trusted_actor=user_info,
-    )
+    else:
+        scope_error = _validate_openapi_distribute_scope(file_keys, target_source, target_list, authorized_team_ids)
+        if scope_error:
+            return _reject_openapi_file_scope(
+                user_info,
+                authorized_team_id,
+                file_keys,
+                target_source,
+                target_list,
+                scope_error,
+            )
+        actor, _, _ = _openapi_execution_actor(user_info)
+        scope = _trusted_vault_actor(actor, [authorized_team_id])
+        try:
+            target_list = ExecutionService._source_destinations(target_source, target_list, {authorized_team_id}, scope)
+        except ExecutionAuthorizationError as exc:
+            return {"result": False, "message": exc.message}
+        result = _run_file_distribute(
+            {
+                "name": name,
+                "file_keys": file_keys,
+                "target_source": target_source,
+                "target_list": target_list,
+                "target_path": target_path,
+                "overwrite_strategy": overwrite_strategy,
+                "timeout": timeout,
+                "team": [authorized_team_id],
+                # 新入口暂不接受调用方控制的出站回调；调用方通过查询接口获取结果。
+                "callback_type": CallbackType.WEB,
+                "callback_url": "",
+            },
+            trusted_actor=user_info,
+        )
     if not result.get("result"):
         return result
     return result.get("data") or {}
