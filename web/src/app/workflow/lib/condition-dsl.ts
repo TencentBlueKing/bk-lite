@@ -68,10 +68,13 @@ const OPERATOR_EXPRESSION: Record<ConditionOperator, (index: number) => string> 
   ENDS_WITH: (index) => `$.left_${index}.slice($.left_${index}.length - $.right_${index}.length) == $.right_${index}`,
 };
 
-/** 只给新的多出口条件组用。旧 ALL/ANY 仍走 OPERATOR_EXPRESSION，避免缺字段时 != 从「满足」变成「不匹配」。 */
+/** 只给新的多出口条件组用。旧 ALL/ANY 仍走 OPERATOR_EXPRESSION，避免缺字段时从「满足」变成「不匹配」或抛错。 */
 const MISSING_FIELD_GUARD: Partial<Record<ConditionOperator, (index: number) => string>> = {
   NEQ: (index) => `($.left_${index} != null && $.left_${index} != $.right_${index})`,
   CONTAINS: (index) => `($.left_${index} != null && $.left_${index}.indexOf($.right_${index}) >= 0)`,
+  NOT_CONTAINS: (index) => `($.left_${index} != null && $.left_${index}.indexOf($.right_${index}) < 0)`,
+  STARTS_WITH: (index) => `($.left_${index} != null && $.left_${index}.indexOf($.right_${index}) == 0)`,
+  ENDS_WITH: (index) => `($.left_${index} != null && $.left_${index}.slice($.left_${index}.length - $.right_${index}.length) == $.right_${index})`,
 };
 
 function operatorExpression(operator: ConditionOperator, index: number, guardMissing: boolean): string {

@@ -295,3 +295,64 @@ def test_explicit_join_on_one_exit_waits_only_for_tasks_that_can_reach_it():
     condition = compiled["tasks"][0]
     assert [task["taskReferenceName"] for task in condition["defaultCase"]] == ["notify"]
     assert all(task["type"] != "JOIN" or task["name"] == "join" for task in compiled["tasks"])
+
+
+def _condition_task(expression, decision_cases, inputs):
+    definition = _definition("condition")
+    definition["tasks"][0].update(
+        name="condition",
+        type="SWITCH",
+        inputParameters=inputs,
+        evaluatorType="javascript",
+        expression=expression,
+        decisionCases=decision_cases,
+        defaultCase=[],
+    )
+    return definition
+
+
+def test_named_exit_string_operators_gain_missing_field_guards():
+    expression = (
+        "($.left_0.indexOf($.right_0) < 0) ? 'miss' : "
+        "($.left_1.indexOf($.right_1) == 0) ? 'prefix' : "
+        "($.left_2.slice($.left_2.length - $.right_2.length) == $.right_2) ? 'suffix' : 'false'"
+    )
+    inputs = {
+        "left_0": "${workflow.input.message}",
+        "right_0": "error",
+        "left_1": "${workflow.input.message}",
+        "right_1": "error",
+        "left_2": "${workflow.input.message}",
+        "right_2": "error",
+    }
+    compiled = compile_canvas_graph(
+        _condition_task(expression, {"miss": [], "prefix": [], "suffix": []}, inputs),
+        _metadata([{"source": "trigger_form", "target": "condition"}]),
+    )
+    compiled_expression = compiled["tasks"][0]["expression"]
+    assert "($.left_0 != null && $.left_0.indexOf($.right_0) < 0)" in compiled_expression
+    assert "($.left_1 != null && $.left_1.indexOf($.right_1) == 0)" in compiled_expression
+    assert "($.left_2 != null && $.left_2.slice($.left_2.length - $.right_2.length) == $.right_2)" in compiled_expression
+    validate_conductor_definition(compiled)
+
+
+def test_legacy_string_operators_stay_unguarded_when_field_missing():
+    expression = (
+        "($.left_0.indexOf($.right_0) < 0 && $.left_1.indexOf($.right_1) == 0"
+        " && $.left_2.slice($.left_2.length - $.right_2.length) == $.right_2) ? 'true' : 'false'"
+    )
+    inputs = {
+        "left_0": "${workflow.input.message}",
+        "right_0": "error",
+        "left_1": "${workflow.input.message}",
+        "right_1": "error",
+        "left_2": "${workflow.input.message}",
+        "right_2": "error",
+    }
+    compiled = compile_canvas_graph(
+        _condition_task(expression, {"true": [], "false": []}, inputs),
+        _metadata([{"source": "trigger_form", "target": "condition"}]),
+    )
+    assert compiled["tasks"][0]["expression"] == expression
+    assert set(compiled["tasks"][0]["decisionCases"]) == {"true", "false"}
+    validate_conductor_definition(compiled)

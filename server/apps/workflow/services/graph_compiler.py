@@ -7,8 +7,13 @@ from typing import Any
 
 from apps.workflow.services.definitions import STRUCTURED_CONDITION_EXPRESSION, DefinitionValidationError, validate_condition_nodes
 
-_UNGUARDED_NEQ = re.compile(r"(?<!null && )\$\.left_(\d+) != \$\.right_\1")
-_UNGUARDED_CONTAINS = re.compile(r"(?<!null && )\$\.left_(\d+)\.indexOf\(\$\.right_\1\) >= 0")
+_UNGUARDED_MISSING_FIELD_TERMS = (
+    re.compile(r"(?<!null && )\$\.left_(\d+) != \$\.right_\1"),
+    re.compile(r"(?<!null && )\$\.left_(\d+)\.indexOf\(\$\.right_\1\) >= 0"),
+    re.compile(r"(?<!null && )\$\.left_(\d+)\.indexOf\(\$\.right_\1\) < 0"),
+    re.compile(r"(?<!null && )\$\.left_(\d+)\.indexOf\(\$\.right_\1\) == 0"),
+    re.compile(r"(?<!null && )\$\.left_(\d+)\.slice\(\$\.left_\1\.length - \$\.right_\1\.length\) == \$\.right_\1"),
+)
 
 
 def _guard_named_exit_expression(expression: str) -> str:
@@ -19,8 +24,9 @@ def _guard_named_exit_expression(expression: str) -> str:
     def wrap(match: re.Match[str]) -> str:
         return f"($.left_{match.group(1)} != null && {match.group(0)})"
 
-    guarded = _UNGUARDED_NEQ.sub(wrap, expression)
-    return _UNGUARDED_CONTAINS.sub(wrap, guarded)
+    for pattern in _UNGUARDED_MISSING_FIELD_TERMS:
+        expression = pattern.sub(wrap, expression)
+    return expression
 
 
 def _guard_named_exit_tasks(tasks: Any) -> None:

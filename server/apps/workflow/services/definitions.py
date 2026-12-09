@@ -43,7 +43,13 @@ CONDITION_TERM = re.compile(
 )
 # 新多出口才发出的缺字段保护。整段仍算一条结构化规则，旧 ALL/ANY 表达式不含这段。
 GUARDED_MISSING_FIELD_TERM = re.compile(
-    r"\(\$\.left_(\d+) != null && " r"(?:\$\.left_(\d+) != \$\.right_(\d+)" r"|\$\.left_(\d+)\.indexOf\(\$\.right_(\d+)\) >= 0)\)"
+    r"\(\$\.left_(\d+) != null && (?:"
+    r"\$\.left_(\d+) != \$\.right_(\d+)"
+    r"|\$\.left_(\d+)\.indexOf\(\$\.right_(\d+)\) >= 0"
+    r"|\$\.left_(\d+)\.indexOf\(\$\.right_(\d+)\) < 0"
+    r"|\$\.left_(\d+)\.indexOf\(\$\.right_(\d+)\) == 0"
+    r"|\$\.left_(\d+)\.slice\(\$\.left_(\d+)\.length - \$\.right_(\d+)\.length\) == \$\.right_(\d+)"
+    r")\)"
 )
 NOTIFICATION_TYPE_TO_CHANNEL_TYPE = {
     "EMAIL": "email",

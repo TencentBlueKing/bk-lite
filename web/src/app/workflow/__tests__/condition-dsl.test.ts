@@ -12,6 +12,11 @@ import {
 } from '../lib/condition-dsl';
 import type { ConductorDefinition } from '../lib/types';
 
+function evaluateCondition(expression: string, values: Record<string, unknown>) {
+  const source = expression.replace(/\$\.([A-Za-z0-9_]+)/g, (_, name) => `values[${JSON.stringify(name)}]`);
+  return Function('values', `return (${source});`)(values);
+}
+
 const definition: ConductorDefinition = {
   name: 'condition', version: 1, schemaVersion: 2,
   tasks: [{ name: 'condition', taskReferenceName: 'condition', type: 'SWITCH', decisionCases: { true: [], false: [] } }],
@@ -223,6 +228,18 @@ describe('结构化条件节点', () => {
       logic: 'ALL', rules: [{ left: '${workflow.input.error_message}', operator: 'CONTAINS', rightKind: 'literal', right: 'failed' }],
     });
     expect(contains.tasks[0].expression).toBe("($.left_0.indexOf($.right_0) >= 0) ? 'true' : 'false'");
+    const unchanged = [
+      ['NOT_CONTAINS', "($.left_0.indexOf($.right_0) < 0) ? 'true' : 'false'"],
+      ['STARTS_WITH', "($.left_0.indexOf($.right_0) == 0) ? 'true' : 'false'"],
+      ['ENDS_WITH', "($.left_0.slice($.left_0.length - $.right_0.length) == $.right_0) ? 'true' : 'false'"],
+    ] as const;
+    for (const [operator, expression] of unchanged) {
+      const configured = configureConditionTask(definition, 'condition', {
+        logic: 'ALL', rules: [{ left: '${workflow.input.error_message}', operator, rightKind: 'literal', right: 'failed' }],
+      });
+      expect(configured.tasks[0].expression).toBe(expression);
+      expect(configured.tasks[0].decisionCases).toEqual({ true: [], false: [] });
+    }
   });
 
   it('新的多出口包含在左值为空时不调用 indexOf', () => {
@@ -239,6 +256,31 @@ describe('结构化条件节点', () => {
     expect(configured.tasks[0].expression).toBe(
       "(($.left_0 != null && $.left_0.indexOf($.right_0) >= 0)) ? 'fail' : 'false'",
     );
+  });
+
+  it('新的多出口不包含、开头是、结尾是在左值为空时为假且不抛错', () => {
+    const cases = [
+      ['NOT_CONTAINS', '(($.left_0 != null && $.left_0.indexOf($.right_0) < 0))', 'hello'],
+      ['STARTS_WITH', '(($.left_0 != null && $.left_0.indexOf($.right_0) == 0))', 'failed probe'],
+      ['ENDS_WITH', '(($.left_0 != null && $.left_0.slice($.left_0.length - $.right_0.length) == $.right_0))', 'probe failed'],
+    ] as const;
+    for (const [operator, rule, sample] of cases) {
+      const configured = configureConditionTask(definition, 'condition', {
+        presentation: 'grouped',
+        exits: [{
+          id: 'fail',
+          name: '失败',
+          order: 0,
+          groupsRelation: 'AND',
+          groups: [{ id: 'group_1', logic: 'AND', rules: [{ left: '${workflow.input.error_message}', operator, rightKind: 'literal', right: 'failed' }] }],
+        }],
+      });
+      const expression = String(configured.tasks[0].expression);
+      expect(expression).toBe(`${rule} ? 'fail' : 'false'`);
+      expect(configured.tasks[0].decisionCases).toEqual({ fail: [] });
+      expect(evaluateCondition(expression, { left_0: null, right_0: 'failed' })).toBe('false');
+      expect(evaluateCondition(expression, { left_0: sample, right_0: 'failed' })).toBe('fail');
+    }
   });
 
   it('出口覆盖只警告，不挡住保存；旧双出口没有这条警告', () => {
