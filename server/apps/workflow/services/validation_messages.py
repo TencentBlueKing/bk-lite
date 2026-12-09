@@ -402,6 +402,12 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^节点 (?P<node_reference>\S+) 只有条件分支可以同时连接响应节点和后续任务$"), "graph_mixed_successors"),
     (re.compile(r"^节点 (?P<node_reference>\S+) 存在空分支$"), "graph_empty_branch"),
     (re.compile(r"^画布存在无法编译的节点: (?P<names>.+)$"), "graph_uncompiled"),
+    (re.compile(r"^节点 (?P<node_reference>\S+) 的不同出口不能连接同一个节点 (?P<target>\S+)$"), "graph_exit_target_shared"),
+    (
+        re.compile(r"^条件节点 (?P<node_reference>\S+) 有出口可以不经过公共后续 (?P<target>\S+)，不能让这条出口也执行它$"),
+        "graph_partial_exit_convergence",
+    ),
+    (re.compile(r"^汇聚节点 (?P<node_reference>\S+) 的入边不在可同时等待的分支内$"), "graph_join_inputs_unscheduled"),
     (re.compile(r"^(?P<field_key>[A-Za-z_][A-Za-z0-9_]*) 必须至少选择一项$"), "schedule_selection_required"),
     (re.compile(r"^(?P<field_key>[A-Za-z_][A-Za-z0-9_]*) 选择项过多$"), "schedule_selection_limit"),
     (re.compile(r"^(?P<field_key>[A-Za-z_][A-Za-z0-9_]*) 必须是 (?P<minimum>\d+) 到 (?P<maximum>\d+) 的整数$"), "schedule_integer_range"),
