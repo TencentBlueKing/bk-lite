@@ -36,12 +36,19 @@ def _classify_linux(virt_type, vendor, product, cpuinfo):
     "virt,vendor,product,cpuinfo,expected",
     [
         ("kvm", "", "", "", "virtual"),
-        ("docker", "Dell Inc.", "PowerEdge R740", "", "virtual"),
+        ("kvm", "Dell Inc.", "PowerEdge R740", "", "virtual"),
+        ("docker", "Dell Inc.", "PowerEdge R740", "", "physical_server"),
+        ("docker", "", "", "", "unknown"),
         ("none", "VMware, Inc.", "VMware Virtual Platform", "", "virtual"),
+        ("docker", "VMware, Inc.", "VMware Virtual Platform", "", "virtual"),
+        ("none", "", "WinHong CNwareKV", "", "virtual"),
+        ("none", "WinHong", "CNwareKV", "", "virtual"),
         ("none", "Dell Inc.", "PowerEdge R740", "fpu vme", "physical_server"),
         ("", "Huawei", "2288H V5", "", "physical_server"),
+        ("", "Dell Inc.", "PowerEdge R740", "fpu hypervisor vme", "virtual"),
         ("", "", "", "fpu hypervisor vme", "virtual"),
         ("", "", "", "", "unknown"),
+        ("none", "Acme", "CloudNode", "", "unknown"),
         ("none", "Microsoft Corporation", "Surface", "", "physical_server"),
     ],
 )
@@ -81,6 +88,7 @@ def test_linux_collected_hostname_is_empty_when_unresolved(tmp_path):
 def test_linux_discover_script_emits_machine_type():
     text = LINUX_SCRIPT.read_text(encoding="utf-8")
     assert "classify_host_machine_type" in text
+    assert "systemd-detect-virt --vm" in text
     assert '"machine_type"' in text
     assert '"mounts"' in text
     assert '"nics"' in text
@@ -224,8 +232,12 @@ def test_windows_collected_hostname_prefers_computer_name_then_dns():
     "present,manufacturer,model,expected",
     [
         ("$true", "VMware, Inc.", "VMware Virtual Platform", "virtual"),
+        ("$false", "WinHong", "CNwareKV", "virtual"),
         ("$false", "Microsoft Corporation", "PowerEdge R740", "physical_server"),
-        ("$true", "Dell Inc.", "PowerEdge R740", "virtual"),
+        ("$true", "Dell Inc.", "PowerEdge R740", "physical_server"),
+        ("$true", "Microsoft Corporation", "Surface", "physical_server"),
+        ("$true", "", "", "virtual"),
+        ("$false", "Acme", "CloudNode", "unknown"),
         ("$null", "", "", "unknown"),
     ],
 )
