@@ -83,7 +83,7 @@ class LLMModel(models.Model, EncryptMixin):
     )
     vendor = models.ForeignKey(
         "ModelVendor",
-        on_delete=models.PROTECT,
+        on_delete=models.CASCADE,
         verbose_name="供应商",
         blank=True,
         null=True,
@@ -132,7 +132,7 @@ class EmbedProvider(models.Model, EncryptMixin):
     is_build_in = models.BooleanField(default=False, verbose_name="是否内置")
     vendor = models.ForeignKey(
         "ModelVendor",
-        on_delete=models.PROTECT,
+        on_delete=models.CASCADE,
         verbose_name="供应商",
         blank=True,
         null=True,
@@ -168,7 +168,7 @@ class RerankProvider(models.Model, EncryptMixin):
     is_build_in = models.BooleanField(default=False, verbose_name="是否内置")
     vendor = models.ForeignKey(
         "ModelVendor",
-        on_delete=models.PROTECT,
+        on_delete=models.CASCADE,
         verbose_name="供应商",
         blank=True,
         null=True,
@@ -204,7 +204,7 @@ class OCRProvider(models.Model, EncryptMixin):
     is_build_in = models.BooleanField(default=True, verbose_name="是否内置")
     vendor = models.ForeignKey(
         "ModelVendor",
-        on_delete=models.PROTECT,
+        on_delete=models.CASCADE,
         verbose_name="供应商",
         blank=True,
         null=True,
