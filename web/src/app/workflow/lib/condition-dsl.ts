@@ -384,6 +384,14 @@ function singleRuleExit(exit: ConditionExit, rule: ConditionRule): ConditionExit
   };
 }
 
+function singleGroupExit(exit: ConditionExit, group: ConditionRuleGroup): ConditionExit {
+  return {
+    ...exit,
+    groupsRelation: 'AND',
+    groups: [{ ...group, logic: 'AND' }],
+  };
+}
+
 function orExitCovers(earlier: ConditionExit, later: ConditionExit): boolean {
   const [group] = earlier.groups;
   if (earlier.groupsRelation !== 'AND' || earlier.groups.length !== 1 || group?.logic !== 'OR') return false;
@@ -393,8 +401,19 @@ function orExitCovers(earlier: ConditionExit, later: ConditionExit): boolean {
   });
 }
 
+/** 组间 OR 时，后出口的每一组都被前出口某一组覆盖，后出口就不会被选中。 */
+function orOfGroupsCovers(earlier: ConditionExit, later: ConditionExit): boolean {
+  if (earlier.groupsRelation !== 'OR' || earlier.groups.length < 2) return false;
+  const laterGroups = later.groupsRelation === 'OR' && later.groups.length > 1 ? later.groups : [later.groups[0]].filter(Boolean);
+  return laterGroups.every((laterGroup) => earlier.groups.some((earlierGroup) => {
+    const left = singleGroupExit(earlier, earlierGroup);
+    const right = singleGroupExit(later, laterGroup);
+    return exitsStructurallyEqual(left, right) || andExitCovers(left, right);
+  }));
+}
+
 function exitCovers(earlier: ConditionExit, later: ConditionExit): boolean {
-  return exitsStructurallyEqual(earlier, later) || andExitCovers(earlier, later) || orExitCovers(earlier, later);
+  return exitsStructurallyEqual(earlier, later) || andExitCovers(earlier, later) || orExitCovers(earlier, later) || orOfGroupsCovers(earlier, later);
 }
 
 function numericIntervalEmpty(rules: Array<ConditionRule & { right: number }>): boolean {
@@ -475,7 +494,7 @@ export function conditionConflictWarnings(config: ConditionConfiguration | undef
 
 /** 只提示，不进入保存失败。旧的单个 true 出口没有可比较的后出口。 */
 export function conditionExitCoverageWarnings(config: ConditionConfiguration | undefined): ConditionCoverageWarning[] {
-  const exits = normalizeConditionConfiguration(config).exits;
+  const exits = normalizeConditionConfiguration(config).exits.map(conditionExitWithFixedRelations);
   if (exits.length < 2) return [];
   const warnings: ConditionCoverageWarning[] = [];
   for (let laterIndex = 1; laterIndex < exits.length; laterIndex += 1) {
