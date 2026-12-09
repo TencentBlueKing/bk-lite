@@ -41,14 +41,18 @@ from apps.node_mgmt.utils.sidecar import format_tags_dynamic
 from apps.node_mgmt.utils.step_tracker import build_step, now_iso, update_step_by_action
 from apps.node_mgmt.utils.task_result_schema import apply_result_envelope, normalize_task_details
 
-# 这些占位符在 execute_parameters 里单独成词。sidecar 只替换已经存在的环境变量，
-# 缺键时会把 $IS_ASM 原样传给进程。开关关闭或旧配置没有该键时，值应为空串。
-_OPTIONAL_BARE_EXECUTE_ARGS = frozenset(
+# 启动参数里单独成词的占位符。sidecar 只替换已经存在的环境变量，缺键时会把
+# $IS_ASM 原样传给进程。四个开关在改成占位符之前是写死打开的，旧配置没有键时
+# 仍补上原来的参数。表单明确写入的空串表示关闭，不能覆盖。超时和连接数是后加的，
+# 缺键补空串，让采集程序使用自己的默认值。
+_LEGACY_SWITCH_EXECUTE_ARGS = {
+    "IS_ASM": "--isASM",
+    "IS_RAC": "--isRAC",
+    "IS_ARCHIVELOG": "--isArchiveLog",
+    "IS_DATAGUARD": "--isDataGuard",
+}
+_OPTIONAL_EMPTY_EXECUTE_ARGS = frozenset(
     {
-        "IS_ASM",
-        "IS_RAC",
-        "IS_ARCHIVELOG",
-        "IS_DATAGUARD",
         "QUERY_TIMEOUT_ARG",
         "MAX_OPEN_CONNS_ARG",
         "MAX_IDLE_CONNS_ARG",
@@ -59,12 +63,16 @@ _BARE_EXECUTE_ARG = re.compile(r"(?:^|\s)\$([A-Za-z_][A-Za-z0-9_]*)(?=\s|$)")
 
 
 def fill_missing_optional_execute_args(execute_parameters, env_config):
-    """补齐启动参数里可空的独立占位符，已有值保持不变。"""
+    """补齐启动参数里缺失的可选占位符。已有值，包括表示关闭的空串，保持不变。"""
     if not isinstance(env_config, dict):
         return env_config
     for name in _BARE_EXECUTE_ARG.findall(execute_parameters or ""):
-        if name in _OPTIONAL_BARE_EXECUTE_ARGS:
-            env_config.setdefault(name, "")
+        if name in env_config:
+            continue
+        if name in _LEGACY_SWITCH_EXECUTE_ARGS:
+            env_config[name] = _LEGACY_SWITCH_EXECUTE_ARGS[name]
+        elif name in _OPTIONAL_EMPTY_EXECUTE_ARGS:
+            env_config[name] = ""
     return env_config
 
 
