@@ -52,6 +52,30 @@ def issue_attachment_grant(*, owner_key, team_id, conversation=None, attachments
     )
 
 
+def authorized_upload_texts(token, requested_ids) -> list[str]:
+    """本轮附件 id 与签发时的归属再对一次。签坏、过期或不属于该上传者的 id 不返回正文。"""
+    if not token or not requested_ids:
+        return []
+    try:
+        payload = signing.loads(token, salt=_GRANT_SALT, max_age=3600)
+    except signing.BadSignature:
+        return []
+    if not isinstance(payload, dict):
+        return []
+    allowed = {item for item in payload.get("uploads") or [] if isinstance(item, int)}
+    ordered = [item for item in requested_ids if isinstance(item, int) and item in allowed]
+    if not ordered:
+        return []
+    rows = ChatAttachment.objects.filter(
+        id__in=ordered,
+        owner_key=payload.get("owner"),
+        team_id=str(payload.get("team")),
+        status=ChatAttachment.STATUS_READY,
+    ).values_list("id", "parsed_text")
+    by_id = {row_id: text or "" for row_id, text in rows}
+    return [by_id[item] for item in ordered if item in by_id]
+
+
 def attachment_descriptor(asset, *, kind):
     """A short-lived GET capability for one private object, never bucket access."""
     storage = asset.file.storage

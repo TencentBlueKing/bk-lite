@@ -2453,10 +2453,12 @@ class ToolsNodes(
     ) -> dict:
         from apps.opspilot.metis.llm.common.llm_error_diagnostics import (
             LLM_ERROR_UNREACHABLE,
+            append_exception_content,
             classify_llm_error,
             format_llm_empty_response_log,
             format_llm_failure_log,
             localized_llm_user_message,
+            provider_llm_failure,
             summarize_llm_endpoint,
         )
 
@@ -2506,7 +2508,7 @@ class ToolsNodes(
             return {"messages": [response]}
         except Exception as exc:
             classification = classify_llm_error(exc)
-            if classification["code"] == LLM_ERROR_UNREACHABLE:
+            if classification["code"] == LLM_ERROR_UNREACHABLE or provider_llm_failure(exc):
                 logger.warning(
                     format_llm_failure_log(
                         stage="lightweight_direct_reply",
@@ -2517,9 +2519,12 @@ class ToolsNodes(
                 return {
                     "messages": [
                         AIMessage(
-                            content=localized_llm_user_message(
-                                classification,
-                                getattr(graph_request, "locale", None),
+                            content=append_exception_content(
+                                localized_llm_user_message(
+                                    classification,
+                                    getattr(graph_request, "locale", None),
+                                ),
+                                exc,
                             )
                         )
                     ]
@@ -2605,6 +2610,7 @@ class ToolsNodes(
                 tool_graph_failure_plain_text,
                 tool_graph_failure_user_prompt,
             )
+            from apps.opspilot.metis.llm.common.llm_error_diagnostics import append_exception_content, exception_content, provider_llm_failure
 
             def _llm_upstream_failure_result(exc: BaseException, *, failed_stage: str) -> Dict[str, Any]:
                 logger.error(
@@ -3150,7 +3156,7 @@ class ToolsNodes(
                     with isolated_child_callback_context():
                         result = await deep_agent.ainvoke({"messages": deep_input_messages}, config=deep_config)
                 except Exception as _await_exc:
-                    if is_llm_upstream_error(_await_exc):
+                    if is_llm_upstream_error(_await_exc) or provider_llm_failure(_await_exc):
                         return _llm_upstream_failure_result(_await_exc, failed_stage="legacy_deepagent")
                     try:
                         err_prompt = tool_graph_failure_user_prompt(_await_exc)
@@ -3258,7 +3264,7 @@ class ToolsNodes(
                     plan = scope_target_job_plan(plan, registered_tools, initial=explicit_target_operation or plan.target_operation)
             except Exception as planning_exc:
                 # 上游模型不可用时与步骤失败同一收口，禁止落入零工具直答编造「正在获取…」。
-                if is_llm_upstream_error(planning_exc):
+                if is_llm_upstream_error(planning_exc) or provider_llm_failure(planning_exc):
                     await _emit_planned_execution_status("idle", reason="planning_failed_upstream")
                     return _llm_upstream_failure_result(planning_exc, failed_stage="tool_execution_planning")
                 # 规划失败时保持零工具可见，仍允许模型直接回答，绝不退回全量工具。
@@ -3954,8 +3960,8 @@ class ToolsNodes(
                                 return await _end_step_with_notice([], "未收到脚本确认卡回执或作业结果，执行情况需在作业记录中核对。")
                             if discovery_nudged:
                                 return await _end_step_with_notice([], discovery_notice)
-                            failure = f"步骤“{step.objective}”执行异常 " f"{type(step_exc).__name__}: {str(step_exc)[:800]}"
-                            if is_llm_upstream_error(step_exc):
+                            failure = f"步骤“{step.objective}”执行异常 {exception_content(step_exc) or type(step_exc).__name__}"
+                            if is_llm_upstream_error(step_exc) or (provider_llm_failure(step_exc) and not is_context_size_error(step_exc)):
                                 raise
                             if ppt_authoring and type(step_exc).__name__ == "GraphRecursionError" and not ppt_recursion_nudged:
                                 ppt_recursion_nudged = True
@@ -4629,14 +4635,23 @@ class ToolsNodes(
                 # deepagent 框架层异常(典型:execute 工具撞 sandbox 命令白名单)会把整
                 # 个 graph 标 ERROR,LLM 没机会拿到 ToolMessage 写 follow-up。
                 # 模型网关 500 / 上下文不足时不要再喂同一上游“解释失败”，避免二次浪费。
-                if is_llm_upstream_error(_await_exc):
+                if is_llm_upstream_error(_await_exc) or (provider_llm_failure(_await_exc) and not is_context_size_error(_await_exc)):
                     return _llm_upstream_failure_result(_await_exc, failed_stage="planned_execution")
                 if is_context_size_error(_await_exc):
                     logger.warning(
                         "DeepAgent 因上下文窗口不足失败，直接返回短提示: %s",
-                        str(_await_exc)[:400],
+                        exception_content(_await_exc)[:400],
                     )
-                    return {"messages": [AIMessage(content=("当前模型上下文窗口不足，无法完成本次带工具的诊断。" "请换用更大上下文的模型，或减少启用的工具类别后再试。"))]}
+                    return {
+                        "messages": [
+                            AIMessage(
+                                content=append_exception_content(
+                                    "当前模型上下文窗口不足，无法完成本次带工具的诊断。请换用更大上下文的模型，或减少启用的工具类别后再试。",
+                                    _await_exc,
+                                )
+                            )
+                        ]
+                    }
                 try:
                     err_prompt = tool_graph_failure_user_prompt(_await_exc)
                     fallback_messages = await self._prepare_messages_for_llm(

@@ -98,6 +98,21 @@ def test_invoke_chat_execution_failed_follows_call_locale(monkeypatch):
     assert missing["message"] == english["message"]
 
 
+def test_invoke_chat_shows_provider_exception_without_source_lines(monkeypatch):
+    def _raise(*_args, **_kwargs):
+        raise ConnectionRefusedError(
+            'Connection refused\nTraceback (most recent call last):\n  File "llm.py", line 9, in call\n    raise ConnectionRefusedError\n'
+        )
+
+    _prepare_invoke(monkeypatch, create_agent=_raise)
+    result, _, _ = ChatService.invoke_chat({"llm_model": 1, "skill_type": "test", "locale": "zh-Hans"})
+    assert result["success"] is False
+    assert result["message"].startswith(ZH_EXECUTION_FAILED)
+    assert "Connection refused" in result["message"]
+    assert "line 9" not in result["message"]
+    assert "raise ConnectionRefusedError" not in result["message"]
+
+
 def test_invoke_chat_timeout_keeps_template_when_format_fails(monkeypatch):
     from apps.opspilot.services import chat_service as chat_service_module
 
