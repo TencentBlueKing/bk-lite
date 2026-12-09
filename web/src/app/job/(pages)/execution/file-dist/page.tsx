@@ -19,6 +19,7 @@ import { useTranslation } from '@/utils/i18n';
 import useJobApi from '@/app/job/api';
 import FileDistFlow from '@/app/job/components/file-dist-flow';
 import HostSelectionModal, { HostItem, TargetSourceType } from '@/app/job/components/jobHostSelectionModalRuntime';
+import { executionStageFormClassName } from '@/app/job/components/execution-stage-form';
 import { AddTargetHostButton, TargetSourceSelector } from '@/app/job/components/target-selection-controls';
 import { EnabledDangerousPaths, JobRecordFile } from '@/app/job/types';
 import { createDefaultExecutionName } from '@/app/job/utils/execution-name';
@@ -391,12 +392,12 @@ const FileDistPage = () => {
       </div>
 
       {/* Form */}
-      <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-stretch">
       <div className="min-w-0 flex-1 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] px-6 py-6">
         <Form
           form={form}
           layout="vertical"
-          className="w-full"
+          className={`max-w-xl ${executionStageFormClassName}`}
           initialValues={{ jobName: defaultJobName, timeout: '600', overwriteStrategy: 'overwrite' }}
         >
           {/* 作业名称 */}
@@ -409,10 +410,12 @@ const FileDistPage = () => {
           </Form.Item>
 
           <Form.Item label={t('job.targetSource')} required>
-            <TargetSourceSelector
-              value={targetSource}
-              onChange={handleTargetSourceChange}
-            />
+            <div id="file-dist-target-source">
+              <TargetSourceSelector
+                value={targetSource}
+                onChange={handleTargetSourceChange}
+              />
+            </div>
           </Form.Item>
 
           {/* 目标主机 */}
@@ -428,32 +431,35 @@ const FileDistPage = () => {
             </div>
           </Form.Item>
 
-          <Form.Item label={t('job.fileSource')} required>
-            <Radio.Group
-              value={fileSource}
-              onChange={(event) => setFileSource(event.target.value)}
-            >
-              <Radio value="upload">{t('job.fileSourceUpload')}</Radio>
-              <Radio value="target">{t('job.fileSourceTarget')}</Radio>
-            </Radio.Group>
-            <p className="mb-0 mt-2 text-xs text-[var(--color-text-3)]">
-              {t('job.fileSourceHint')}
-            </p>
+          <Form.Item label={t('job.fileSource')} required extra={t('job.fileSourceHint')}>
+            <div id="file-dist-file-source">
+              <Radio.Group
+                value={fileSource}
+                onChange={(event) => setFileSource(event.target.value)}
+              >
+                <Radio value="upload">{t('job.fileSourceUpload')}</Radio>
+                <Radio value="target">{t('job.fileSourceTarget')}</Radio>
+              </Radio.Group>
+            </div>
           </Form.Item>
 
           {fileSource === 'target' ? (
             <>
               <Form.Item label={t('job.sourceTarget')} required>
-                <div id="file-dist-source" className="flex items-center gap-2">
+                <div id="file-dist-source">
                   <AddTargetHostButton sourceHosts count={sourceHosts.length} onClick={() => setSourceModalOpen(true)} />
-                  {!!sourceHosts.length && <Button type="link" onClick={() => { setSourceHosts([]); setSourceOrigin(null); }}>{t('job.clearSources')}</Button>}
                 </div>
                 {sourceClearedHint && (
                   <Alert className="mt-2" type="warning" showIcon message={t('job.sourceTargetCleared')} />
                 )}
               </Form.Item>
-              <Form.Item label={t('job.sourceFilePath')} required validateStatus={badPath ? 'error' : undefined}
-                help={badPath ? t('job.badSourcePath') : undefined}>
+              <Form.Item
+                label={t('job.sourceFilePath')}
+                required
+                validateStatus={badPath ? 'error' : undefined}
+                help={badPath ? t('job.badSourcePath') : undefined}
+                extra={badPath ? undefined : t('job.sourceFilePathHint')}
+              >
                 <div id="file-dist-source-path">
                 <Input
                   value={sourceFilePath}
@@ -462,9 +468,6 @@ const FileDistPage = () => {
                 />
                 </div>
               </Form.Item>
-              <p className="-mt-4 mb-6 text-xs text-[var(--color-text-3)]">
-                {t('job.sourceFilePathHint')}
-              </p>
               {overlap.skipped > 0 && (
                 <Alert
                   className="mb-6"
@@ -561,6 +564,7 @@ const FileDistPage = () => {
             label={t('job.fileDistTargetPath')}
             name="targetPath"
             validateTrigger="onBlur"
+            extra={t('job.fileDistTargetPathHint')}
             rules={[
               { required: true, message: t('job.fileDistTargetPathPlaceholder') },
               { validator: validateTargetPath },
@@ -568,9 +572,6 @@ const FileDistPage = () => {
           >
             <Input placeholder={t('job.fileDistTargetPathPlaceholder')} />
           </Form.Item>
-          <p className="-mt-4 mb-6 text-xs text-[var(--color-text-3)]">
-            {t('job.fileDistTargetPathHint')}
-          </p>
 
           {/* 覆盖策略 */}
           {fileSource === 'target' && (
@@ -595,12 +596,9 @@ const FileDistPage = () => {
           </Form.Item>
 
           {/* 超时时间 */}
-          <Form.Item label={t('job.timeout')} name="timeout">
+          <Form.Item label={t('job.timeout')} name="timeout" extra={t('job.fileDistTimeoutHint')}>
             <Input className="w-full" />
           </Form.Item>
-          <p className="-mt-4 mb-6 text-xs text-[var(--color-text-3)]">
-            {t('job.fileDistTimeoutHint')}
-          </p>
 
           <Divider />
 
@@ -616,14 +614,14 @@ const FileDistPage = () => {
           </Permission>
         </Form>
       </div>
-      <aside className="w-full xl:sticky xl:top-4 xl:w-80 xl:shrink-0">
-        <details className="rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] xl:hidden">
+      <aside className="flex w-full xl:w-[32rem] xl:shrink-0">
+        <details className="w-full rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] xl:hidden">
           <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-[var(--color-text-1)]">
             {t('job.distFlowTitle')}
           </summary>
           <div className="px-4 pb-4">{flow(false)}</div>
         </details>
-        <div className="hidden xl:block">{flow(true)}</div>
+        <div className="hidden h-full w-full xl:block">{flow(true)}</div>
       </aside>
       </div>
 

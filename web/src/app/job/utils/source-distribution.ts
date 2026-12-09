@@ -12,12 +12,18 @@ export function sourceOverlap(sources: HostItem[], destinations: HostItem[], sel
   return { skipped, blocked };
 }
 
+const replayKey = (file: JobRecordFile) => {
+  if (file.source_node_id) return String(file.source_node_id);
+  if (file.source_target_id != null && String(file.source_target_id) !== '') return String(file.source_target_id);
+  return '';
+};
+
 export function sourceReplay(files: JobRecordFile[]) {
-  const markers = files.filter(f => f.source_kind === 'target' && f.source_target_id);
-  const unique = Array.from(new Map(markers.map(f => [f.source_target_id, f])).values());
+  const markers = files.filter(f => f.source_kind === 'target' && replayKey(f));
+  const unique = Array.from(new Map(markers.map(f => [replayKey(f), f])).values());
   return {
     hosts: unique.map(f => ({
-      key: String(f.source_target_id), hostName: f.source_target_name || '', ipAddress: f.source_target_ip || '',
+      key: replayKey(f), hostName: f.source_target_name || '', ipAddress: f.source_target_ip || '',
       cloudRegion: '-', cloudRegionId: f.source_region_id, osType: '-', currentDriver: '-',
     })),
     path: markers[0]?.source_file_path || '',
@@ -53,7 +59,7 @@ export function sourceDirectoryNames(sources: HostItem[]) {
   });
 }
 
-/** 目标路径空着时只留子目录名，不套预览默认的 /data/reports。反斜杠路径用反斜杠拼接。 */
+/** 目标路径空着时只留子目录名。反斜杠路径用反斜杠拼接。 */
 export function flowDirectoryPath(root: string, directory: string) {
   const base = (root || '').trim().replace(/[/\\]+$/, '');
   if (!directory) return base;
@@ -72,5 +78,6 @@ export function previewPath(root: string, path: string, sources: HostItem[], gro
   }
   const file = (path.split(/[/\\]/).pop() || 'inspect.html').replace(/\*/g, 'inspect').replace(/\?/g, '1');
   const separator = root.includes('\\') ? '\\' : '/';
-  return [(root || '/data/reports').replace(/[/\\]+$/, ''), ...(grouped ? [dir + suffix] : []), file].join(separator);
+  const base = (root || '').trim().replace(/[/\\]+$/, '');
+  return [base, ...(grouped ? [dir + suffix] : []), file].filter(Boolean).join(separator);
 }
