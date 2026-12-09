@@ -271,6 +271,158 @@ def test_blueking_does_not_read_profile_when_user_already_exists(mock_execute, m
 @pytest.mark.django_db
 @patch("apps.system_mgmt.nats.login.get_user_login_token")
 @patch("apps.system_mgmt.services.login_auth_binding_service.RuntimeApplicationService.execute")
+def test_deny_does_not_create_unmatched_user(mock_execute, mock_get_token):
+    instance = _ready_instance("ad", "AD", {})
+    target = Group.objects.create(name="Finance", parent_id=0)
+    binding = _binding(
+        instance,
+        default_group_id=target.id,
+        unmatched_user_action=LoginAuthBindingUnmatchedActionChoices.DENY,
+    )
+    mock_execute.return_value = CapabilityExecutionResult.success_result(
+        "ok",
+        payload={"external_user": {"username": "alice"}},
+    )
+
+    result = login_with_binding(binding.id, "auth-code")
+
+    assert result == {"result": False, "message": "No matching platform user found"}
+    assert not User.objects.filter(username="alice").exists()
+    mock_get_token.assert_not_called()
+
+
+@pytest.mark.django_db
+@patch("apps.system_mgmt.nats.login.get_user_login_token")
+@patch("apps.system_mgmt.services.login_auth_binding_service.RuntimeApplicationService.execute")
+def test_create_uses_default_group_id(mock_execute, mock_get_token):
+    instance = _ready_instance("ad", "AD", {})
+    target = Group.objects.create(name="Finance", parent_id=0)
+    child = Group.objects.create(name="AP", parent_id=target.id)
+    binding = _binding(instance, default_group_id=child.id)
+    mock_execute.return_value = CapabilityExecutionResult.success_result(
+        "ok",
+        payload={"external_user": {"username": "alice", "name": "Alice"}},
+    )
+    mock_get_token.return_value = _token_result("alice", "Alice")
+    Role.objects.create(name="normal", app="ops-console", menu_list=[])
+    Role.objects.create(name="normal", app="opspilot", menu_list=[])
+
+    result = login_with_binding(binding.id, "auth-code")
+
+    assert result["result"] is True
+    user = User.objects.get(username="alice")
+    assert user.group_list == [child.id]
+
+
+@pytest.mark.django_db
+@patch("apps.system_mgmt.nats.login.get_user_login_token")
+@patch("apps.system_mgmt.services.login_auth_binding_service.RuntimeApplicationService.execute")
+def test_ad_create_without_group_joins_ops_pilot_guest(mock_execute, mock_get_token):
+    instance = _ready_instance("ad", "AD", {})
+    binding = _binding(instance, default_group_id=None, default_group_name="")
+    mock_execute.return_value = CapabilityExecutionResult.success_result(
+        "ok",
+        payload={"external_user": {"username": "alice", "name": "Alice"}},
+    )
+    mock_get_token.return_value = _token_result("alice", "Alice")
+    Role.objects.create(name="normal", app="ops-console", menu_list=[])
+
+    result = login_with_binding(binding.id, "auth-code")
+
+    assert result["result"] is True
+    user = User.objects.get(username="alice")
+    guest = Group.objects.get(name="OpsPilotGuest", parent_id=0)
+    assert user.group_list == [guest.id]
+
+
+@pytest.mark.django_db
+@patch("apps.system_mgmt.nats.login.get_user_login_token")
+@patch("apps.system_mgmt.services.login_auth_binding_service.RuntimeApplicationService.execute")
+def test_existing_user_appends_configured_group_without_removing_others(mock_execute, mock_get_token):
+    instance = _ready_instance("ad", "AD", {})
+    existing_group = Group.objects.create(name="Ops", parent_id=0)
+    target = Group.objects.create(name="Finance", parent_id=0)
+    user = User.objects.create(
+        username="alice",
+        display_name="旧名",
+        email="old@example.com",
+        password="",
+        domain="domain.com",
+        group_list=[existing_group.id],
+    )
+    binding = _binding(instance, default_group_id=target.id)
+    mock_execute.return_value = CapabilityExecutionResult.success_result(
+        "ok",
+        payload={"external_user": {"username": "alice", "name": "新名"}},
+    )
+    mock_get_token.return_value = _token_result("alice", "旧名")
+
+    result = login_with_binding(binding.id, "auth-code")
+
+    assert result["result"] is True
+    user.refresh_from_db()
+    assert user.display_name == "旧名"
+    assert user.email == "old@example.com"
+    assert user.group_list == [existing_group.id, target.id]
+
+
+@pytest.mark.django_db
+@patch("apps.system_mgmt.nats.login.get_user_login_token")
+@patch("apps.system_mgmt.services.login_auth_binding_service.RuntimeApplicationService.execute")
+def test_existing_user_does_not_duplicate_configured_group(mock_execute, mock_get_token):
+    instance = _ready_instance("ad", "AD", {})
+    target = Group.objects.create(name="Finance", parent_id=0)
+    User.objects.create(
+        username="alice",
+        display_name="Alice",
+        password="",
+        domain="domain.com",
+        group_list=[target.id],
+    )
+    binding = _binding(instance, default_group_id=target.id)
+    mock_execute.return_value = CapabilityExecutionResult.success_result(
+        "ok",
+        payload={"external_user": {"username": "alice"}},
+    )
+    mock_get_token.return_value = _token_result("alice", "Alice")
+
+    result = login_with_binding(binding.id, "auth-code")
+
+    assert result["result"] is True
+    assert User.objects.get(username="alice").group_list == [target.id]
+
+
+@pytest.mark.django_db
+@patch("apps.system_mgmt.nats.login.get_user_login_token")
+@patch("apps.system_mgmt.services.login_auth_binding_service.RuntimeApplicationService.execute")
+def test_existing_im_user_does_not_append_guest_when_group_empty(mock_execute, mock_get_token):
+    instance = _ready_instance("wechat", "WeChat", {})
+    existing_group = Group.objects.create(name="Ops", parent_id=0)
+    user = User.objects.create(
+        username="alice",
+        display_name="Alice",
+        password="",
+        domain="domain.com",
+        group_list=[existing_group.id],
+    )
+    binding = _binding(instance, default_group_id=None, default_group_name="", external_field="openid")
+    mock_execute.return_value = CapabilityExecutionResult.success_result(
+        "ok",
+        payload={"external_user": {"openid": "alice"}},
+    )
+    mock_get_token.return_value = _token_result("alice", "Alice")
+
+    result = login_with_binding(binding.id, "auth-code")
+
+    assert result["result"] is True
+    user.refresh_from_db()
+    assert user.group_list == [existing_group.id]
+    assert not Group.objects.filter(name="OpsPilotGuest").exists()
+
+
+@pytest.mark.django_db
+@patch("apps.system_mgmt.nats.login.get_user_login_token")
+@patch("apps.system_mgmt.services.login_auth_binding_service.RuntimeApplicationService.execute")
 def test_wecom_blank_name_still_creates_user(mock_execute, mock_get_token, caplog):
     instance = _ready_instance("wecom", "WeCom", {"corp_id": "ww", "corp_secret": _SECRET, "agent_id": "1"})
     binding = _binding(instance)

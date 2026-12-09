@@ -412,6 +412,9 @@
         "unmatchedUserAction": "用户不匹配时的操作",
         "actionDeny": "拒绝登录",
         "actionCreate": "创建用户",
+        "defaultGroup": "默认组织",
+        "defaultGroupPlaceholder": "请选择默认组织",
+        "wechatDefaultGroupLocked": "微信登录创建用户时组织留空，新用户进入 OpsPilotGuest",
         "defaultGroupName": "默认组名",
         "defaultGroupNamePlaceholder": "请输入默认组名",
         "deleteConfirm": "确定要删除此认证绑定吗？"

@@ -163,7 +163,9 @@ const IntegrationDetailPage: React.FC = () => {
       return acc;
     }, {});
 
-    form.setFieldsValue({ config: configValues });
+    form.setFieldsValue({
+      config: configValues,
+    });
     setIsFormDirty(false);
   }, [activeFields, form, instance]);
 

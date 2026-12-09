@@ -412,6 +412,9 @@
         "unmatchedUserAction": "Unmatched User Action",
         "actionDeny": "Deny Login",
         "actionCreate": "Create User",
+        "defaultGroup": "Default organization",
+        "defaultGroupPlaceholder": "Select a default organization",
+        "wechatDefaultGroupLocked": "WeChat create leaves the organization empty; new users join OpsPilotGuest",
         "defaultGroupName": "Default Group Name",
         "defaultGroupNamePlaceholder": "Please enter the default group name",
         "deleteConfirm": "Are you sure you want to delete this auth binding?"
