@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  conditionExitCoverageWarnings,
   conditionExitPreview,
   conditionSaveIssues,
   configureConditionTask,
@@ -203,13 +204,70 @@ describe('结构化条件节点', () => {
     };
     const config: ConditionConfiguration = { presentation: 'grouped', exits: [success, fail] };
     expect(configureConditionTask(definition, 'condition', config).tasks[0].expression).toBe(
-      "($.left_0 == $.right_0) ? 'success' : ($.left_1 != $.right_1) ? 'fail' : 'false'",
+      "($.left_0 == $.right_0) ? 'success' : (($.left_1 != null && $.left_1 != $.right_1)) ? 'fail' : 'false'",
     );
     expect(configureConditionTask(definition, 'condition', config).tasks[0].decisionCases).toEqual({ success: [], fail: [] });
     const moved = persistConditionConfiguration(config, { presentation: 'grouped', exits: [fail, success] });
     expect(configureConditionTask(definition, 'condition', moved).tasks[0].expression).toBe(
-      "($.left_0 != $.right_0) ? 'fail' : ($.left_1 == $.right_1) ? 'success' : 'false'",
+      "(($.left_0 != null && $.left_0 != $.right_0)) ? 'fail' : ($.left_1 == $.right_1) ? 'success' : 'false'",
     );
+  });
+
+  it('旧 ALL/ANY 的不等于和包含保持原表达式，true/false 键不变', () => {
+    const neq = configureConditionTask(definition, 'condition', {
+      logic: 'ANY', rules: [{ left: '${workflow.input.result_code}', operator: 'NEQ', rightKind: 'literal', right: 0 }],
+    });
+    expect(neq.tasks[0].expression).toBe("($.left_0 != $.right_0) ? 'true' : 'false'");
+    expect(neq.tasks[0].decisionCases).toEqual({ true: [], false: [] });
+    const contains = configureConditionTask(definition, 'condition', {
+      logic: 'ALL', rules: [{ left: '${workflow.input.error_message}', operator: 'CONTAINS', rightKind: 'literal', right: 'failed' }],
+    });
+    expect(contains.tasks[0].expression).toBe("($.left_0.indexOf($.right_0) >= 0) ? 'true' : 'false'");
+  });
+
+  it('新的多出口包含在左值为空时不调用 indexOf', () => {
+    const configured = configureConditionTask(definition, 'condition', {
+      presentation: 'grouped',
+      exits: [{
+        id: 'fail',
+        name: '失败',
+        order: 0,
+        groupsRelation: 'AND',
+        groups: [{ id: 'group_1', logic: 'OR', rules: [{ left: '${workflow.input.error_message}', operator: 'CONTAINS', rightKind: 'literal', right: 'failed' }] }],
+      }],
+    });
+    expect(configured.tasks[0].expression).toBe(
+      "(($.left_0 != null && $.left_0.indexOf($.right_0) >= 0)) ? 'fail' : 'false'",
+    );
+  });
+
+  it('出口覆盖只警告，不挡住保存；旧双出口没有这条警告', () => {
+    const rule = (operator: 'EQ' | 'NEQ' | 'GT' | 'LT', right: number) => ({
+      left: '${workflow.input.cpu}', operator, rightKind: 'literal' as const, right,
+    });
+    const exit = (id: string, name: string, operator: 'EQ' | 'NEQ' | 'GT' | 'LT', right: number, order: number) => ({
+      id, name, order, groupsRelation: 'AND' as const,
+      groups: [{ id: `${id}_group`, logic: 'AND' as const, rules: [rule(operator, right)] }],
+    });
+    const covered = {
+      presentation: 'grouped' as const,
+      exits: [exit('wide', '宽松', 'NEQ', 0, 0), exit('narrow', '严格', 'EQ', 1, 1)],
+    };
+    expect(conditionExitCoverageWarnings(covered)).toEqual([{ earlierName: '宽松', laterName: '严格' }]);
+    expect(conditionSaveIssues(covered)).toEqual([]);
+    const same = {
+      presentation: 'grouped' as const,
+      exits: [exit('a', '甲', 'EQ', 1, 0), exit('b', '乙', 'EQ', 1, 1)],
+    };
+    expect(conditionExitCoverageWarnings(same)).toEqual([{ earlierName: '甲', laterName: '乙' }]);
+    const disjoint = {
+      presentation: 'grouped' as const,
+      exits: [exit('low', '低', 'LT', 0, 0), exit('high', '高', 'GT', 10, 1)],
+    };
+    expect(conditionExitCoverageWarnings(disjoint)).toEqual([]);
+    expect(conditionExitCoverageWarnings({
+      logic: 'ANY', rules: [{ left: '${workflow.input.cpu}', operator: 'NEQ', rightKind: 'literal', right: 0 }],
+    })).toEqual([]);
   });
 
   it('空组、空规则、无兜底和重名都不能保存', () => {
