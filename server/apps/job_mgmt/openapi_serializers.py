@@ -12,7 +12,7 @@ class FileDistributeTargetSerializer(OpenAPIRequestSerializer):
     target_id = serializers.IntegerField(
         required=False,
         min_value=1,
-        help_text="目标管理主机 ID。仅 target_source=manual 时填写，不要和 node_id 同时传",
+        help_text="目标管理主机 ID。仅 target_source=manual 时填写，不要和 node_id 同时传。主机须已配置登录凭据",
     )
     node_id = serializers.CharField(
         required=False,
