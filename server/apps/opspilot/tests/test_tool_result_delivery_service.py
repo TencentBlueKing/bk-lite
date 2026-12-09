@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from ag_ui.encoder import EventEncoder
@@ -89,8 +90,9 @@ def test_job_result_file_can_be_read_without_python_tool_after_compaction(worksp
 
 
 @pytest.mark.asyncio
-async def test_confirmed_job_analysis_reads_only_its_own_large_result(workspace):
-    goal = "获取容器节点的系统配置并分析是否有需要优化的"
+@pytest.mark.parametrize("explicit_analysis", [True, False], ids=["analysis", "query"])
+async def test_confirmed_job_answer_reads_only_its_own_large_result(workspace, explicit_analysis):
+    goal = "获取容器节点的系统配置并分析是否有需要优化的" if explicit_analysis else "查看容器节点还有多少可用内存"
     arguments = {"target_ids": "7", "target_source": "manual", "script_type": "shell", "script_content": "free -m"}
     backend = build_result_backend(workspace)
     other_path = "/large_tool_results/unrelated-report"
@@ -111,6 +113,9 @@ async def test_confirmed_job_analysis_reads_only_its_own_large_result(workspace)
 
     class AnalysisModel(FakeMessagesListChatModel):
         def with_structured_output(self, schema, **kwargs):
+            if not explicit_analysis and "entire_script_read_only" in schema.model_fields:
+                verdict = schema(entire_script_read_only=True, provided_prerequisite=False, pending_action_quote="")
+                return SimpleNamespace(ainvoke=AsyncMock(return_value=verdict))
             raise NotImplementedError
 
         def bind_tools(self, tools, **kwargs):
@@ -139,7 +144,10 @@ async def test_confirmed_job_analysis_reads_only_its_own_large_result(workspace)
                 assert results["unrelated-read"].status == "error"
                 assert "UNRELATED_REPORT_SENTINEL" not in results["unrelated-read"].content
                 assert results["unapproved-job"].status == "error"
-                msg = AIMessage(content="可用内存实测为 945Mi。建议先跟踪持续压力，再决定是否调整。")
+                answer = "可用内存实测为 945Mi。"
+                if explicit_analysis:
+                    answer += "建议先跟踪持续压力，再决定是否调整。"
+                msg = AIMessage(content=answer)
             return ChatResult(generations=[ChatGeneration(message=msg)])
 
     visible, hidden = DeepAgentAssemblyMixin._build_planned_execution_tool_visibility(
@@ -165,7 +173,8 @@ async def test_confirmed_job_analysis_reads_only_its_own_large_result(workspace)
     result = await agent.ainvoke({"messages": [HumanMessage(content="确认执行")]})
     assert executions == [("7", "manual", "shell", "free -m")]
     answer = result["messages"][-1].content
-    assert "945Mi" in answer and "跟踪持续压力" in answer
+    assert "945Mi" in answer
+    assert ("跟踪持续压力" in answer) is explicit_analysis
     assert "UNRELATED_REPORT_SENTINEL" not in answer
 
 

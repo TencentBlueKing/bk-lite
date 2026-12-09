@@ -370,6 +370,111 @@ def test_exact_references_require_distinct_authorized_same_source_targets(mocker
         assert "data" not in result
 
 
+def test_exact_reference_report_resolves_one_hundred_authorized_nodes_in_request_order(mocker):
+    from apps.node_mgmt.models import Node
+    from apps.node_mgmt.models.cloud_region import CloudRegion
+    from apps.node_mgmt.models.sidecar import NodeOrganization
+
+    mocker.patch("apps.node_mgmt.services.node.SystemMgmt.get_authorized_groups_scoped", return_value={"result": True, "data": [1]})
+    mocker.patch("apps.node_mgmt.services.node.get_permission_rules", return_value={"team": [1]})
+    region = CloudRegion.objects.create(name="batch-reference-region")
+    nodes = [
+        Node(
+            id=f"batch-node-{index}",
+            name=f"批量节点 {index}",
+            ip=f"192.0.2.{index}",
+            operating_system="linux",
+            cloud_region=region,
+            node_type="container",
+        )
+        for index in range(100, 0, -1)
+    ]
+    Node.objects.bulk_create(nodes)
+    NodeOrganization.objects.bulk_create([NodeOrganization(node=node, organization=1) for node in nodes])
+    host = Node.objects.create(id="typed-out", name="同地址主机", ip=nodes[0].ip, operating_system="linux", cloud_region=region, node_type="host")
+    NodeOrganization.objects.create(node=host, organization=1)
+    token = sign_opspilot_job_request(ACTION_SEARCH_TARGETS, ACTOR)
+
+    scope = {"source": "node_mgmt", "node_type": "container", "report_issues": True}
+    report = run_opspilot_action(ACTION_SEARCH_TARGETS, token, ACTOR, {**scope, "exact_refs": [node.ip for node in nodes]})
+
+    assert report == {
+        "result": True,
+        "data": {
+            "ids": {node.ip: node.pk for node in nodes},
+            "targets": [{"name": node.name, "ip": node.ip} for node in nodes],
+            "issues": [],
+        },
+    }
+    assert run_opspilot_action(ACTION_SEARCH_TARGETS, token, ACTOR, {**scope, "exact_refs": [host.pk], "primary_only": True}) == {
+        "result": True,
+        "data": {"ids": {}, "targets": [], "issues": [{"reference": host.pk, "reason": "missing_or_unauthorized"}]},
+    }
+
+
+def test_exact_reference_report_diagnoses_issues_in_order_within_the_authorized_source():
+    selected = _target([1], name="数据节点", ip="192.0.2.6")
+    final = _target([1], name="末尾节点", ip="192.0.2.12")
+    _target([2], name="其他组织同地址", ip=selected.ip)
+    _target([2], name="其他组织专属", ip="192.0.2.20")
+    _target([1], name="重名节点", ip="192.0.2.30")
+    _target([1], name="重名节点", ip="192.0.2.31")
+    references = [selected.ip, "其他组织专属", "不存在", "重名节点", selected.name, selected.ip, str(selected.pk), final.name]
+    token = sign_opspilot_job_request(ACTION_SEARCH_TARGETS, ACTOR)
+    request = {"source": "manual", "exact_refs": references}
+
+    report = run_opspilot_action(ACTION_SEARCH_TARGETS, token, ACTOR, {**request, "report_issues": True})
+    legacy = run_opspilot_action(ACTION_SEARCH_TARGETS, token, ACTOR, request)
+
+    assert report == {
+        "result": True,
+        "data": {
+            "ids": {selected.ip: str(selected.pk), final.name: str(final.pk)},
+            "targets": [{"name": selected.name, "ip": selected.ip}, {"name": final.name, "ip": final.ip}],
+            "issues": [
+                {"reference": "其他组织专属", "reason": "missing_or_unauthorized"},
+                {"reference": "不存在", "reason": "missing_or_unauthorized"},
+                {"reference": "重名节点", "reason": "ambiguous"},
+                {"reference": selected.name, "reason": "duplicate"},
+                {"reference": selected.ip, "reason": "duplicate"},
+                {"reference": str(selected.pk), "reason": "duplicate"},
+            ],
+        },
+    }
+    assert legacy["result"] is False and legacy["error"] == "invalid_target_reference" and "data" not in legacy
+
+
+def test_exact_reference_report_preserves_primary_only_and_validates_the_entire_request(monkeypatch):
+    from apps.node_mgmt.services.node import NodeService
+
+    monkeypatch.setattr(NodeService, "NODE_LIST_PAGE_SIZE_MAX", 500)
+    target = _target([1], name="仅按主键", ip="192.0.2.32")
+    token = sign_opspilot_job_request(ACTION_SEARCH_TARGETS, ACTOR)
+
+    def lookup(references, **overrides):
+        request = {"source": "manual", "exact_refs": references, "primary_only": True, "report_issues": True, **overrides}
+        return run_opspilot_action(ACTION_SEARCH_TARGETS, token, ACTOR, request)
+
+    assert lookup([str(target.pk), target.name]) == {
+        "result": True,
+        "data": {
+            "ids": {str(target.pk): str(target.pk)},
+            "targets": [{"name": target.name, "ip": target.ip}],
+            "issues": [{"reference": target.name, "reason": "missing_or_unauthorized"}],
+        },
+    }
+    assert lookup([str(target.pk)], report_issues=False) == {
+        "result": True,
+        "data": {"ids": {str(target.pk): str(target.pk)}, "targets": [{"name": target.name, "ip": target.ip}]},
+    }
+    for references in ([], [str(target.pk), ""], [str(target.pk), "x" * 129], [str(target.pk), 1], [str(target.pk)] * 501):
+        response = lookup(references)
+        assert response["result"] is False and response["error"] == "invalid_target_reference" and "data" not in response
+    assert lookup([str(target.pk)], source="all")["result"] is False
+    assert lookup([str(target.pk)], node_type="host")["result"] is False
+    assert lookup([str(target.pk)], report_issues=False, node_type="host")["result"] is True
+
+
 def test_library_target_preflight_grants_no_execution_access():
     script = _script([1])
     target = _target([1])

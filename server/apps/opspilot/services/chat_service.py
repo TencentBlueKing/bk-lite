@@ -945,7 +945,7 @@ def _selected_job_target_options(card, choice_id, key, keys, raw):
     else:
         option = _selected_card_option(card, choice_id, key, raw)
         # 旧页面把整批标签拼进消息，但只发送第一个键。拦下这种回复，避免只执行第一台。
-        if option and choice_id and target_choice.get("multiple") and raw.startswith(option["label"] + ", "):
+        if option and choice_id and target_choice.get("multiple") and raw.startswith((option["label"] + ", ", option["key"] + ", ")):
             return []
         return [option] if option else []
     if len(keys) > len(options) or not all(isinstance(value, str) and value in valid_options for value in keys) or len(set(keys)) != len(keys):
