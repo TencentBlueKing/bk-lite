@@ -48,7 +48,7 @@ This plugin does not require username/password credentials. Key points:
 | memory | Total memory |
 | storage | Storage capacity |
 | role | Node role |
-| tag | Node labels, written over the model tag field |
+| tag | Node labels, written over the model tag field. Keys are sanitized by kube-state-metrics; see Tag sync below |
 
 **Pod (k8s_pod)**
 
@@ -64,7 +64,7 @@ This plugin does not require username/password credentials. Key points:
 | limit_memory | Memory Limit |
 | request_cpu | CPU Request |
 | request_memory | Memory Request |
-| tag | Pod labels, written over the model tag field |
+| tag | Pod labels, written over the model tag field. Keys are sanitized by kube-state-metrics; see Tag sync below |
 
 **Workload (k8s_workload)**
 
@@ -73,15 +73,29 @@ This plugin does not require username/password credentials. Key points:
 | name | Workload name |
 | workload_type | Workload type (deployment / daemonset / statefulset / job / cronjob / replicaset) |
 | replicas | Replica count |
-| labels | Pod template labels from last-applied-configuration |
-| tag | Workload labels, written over the model tag field |
+| labels | Pod template labels from last-applied-configuration (original Kubernetes keys) |
+| tag | Workload object labels, written over the model tag field. Keys are sanitized by kube-state-metrics; this is not the same data as `labels` |
 
 **Namespace (k8s_namespace)**
 
 | Key | Description |
 | :--- | :--- |
 | name | Namespace name |
-| tag | Namespace labels, written over the model tag field |
+| tag | Namespace labels, written over the model tag field. Keys are sanitized by kube-state-metrics; see Tag sync below |
+
+### Tag sync
+`tag` on `k8s_namespace`, `k8s_workload`, `k8s_pod`, and `k8s_node` comes from kube-state-metrics `kube_*_labels` metrics and overwrites the CMDB tag field. `k8s_cluster` does not sync tags.
+
+kube-state-metrics exposes labels as Prometheus labels, so characters Prometheus does not allow in a label name (`.`, `/`, `-`, and similar) become `_`. CMDB stores the sanitized key, not the original Kubernetes label name. For example `app.kubernetes.io/name=web` on the cluster becomes `app_kubernetes_io_name:web` in tag. Filtering in CMDB by the original label will miss it; use the sanitized key. The mapping is not reversible.
+
+Workloads also have a string field `labels`: that is the **pod template** labels from last-applied-configuration, with original keys (`app.kubernetes.io/name=web`). It is not the same data as `tag` (the object's own labels, sanitized keys).
+
+Overwrite rules match cloud resource collection:
+- If a `*_labels` sample is present this round, the current labels replace tag entirely. An object with no labels writes an empty list and clears existing CMDB tags.
+- If the `*_labels` sample is missing, tag is omitted and the existing value is kept.
+- Namespace discovery uses `kube_namespace_labels` as the identity metric, so every collect includes tag (an empty list when there are no labels).
+- Manual UI edits are overwritten on the next collect by the same rules.
+- At most 50 pairs per instance; extras are truncated. Colons and percent signs in keys/values are encoded (`:` → `%3A`).
 
 **Relationships**
 - `namespace belong cluster`: Namespace belongs to the cluster.

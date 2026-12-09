@@ -48,7 +48,7 @@
 | memory | 内存总量 |
 | storage | 存储容量 |
 | role | 节点角色 |
-| tag | 节点 Label，覆盖写入模型标签字段 |
+| tag | 节点 Label，覆盖写入模型标签字段。key 经过 kube-state-metrics 清洗，见下文「标签同步」 |
 
 **Pod（k8s_pod）**
 
@@ -64,7 +64,7 @@
 | limit_memory | 内存 Limit |
 | request_cpu | CPU Request |
 | request_memory | 内存 Request |
-| tag | Pod Label，覆盖写入模型标签字段 |
+| tag | Pod Label，覆盖写入模型标签字段。key 经过 kube-state-metrics 清洗，见下文「标签同步」 |
 
 **工作负载（k8s_workload）**
 
@@ -73,15 +73,29 @@
 | name | 工作负载名称 |
 | workload_type | 工作负载类型（deployment / daemonset / statefulset / job / cronjob / replicaset） |
 | replicas | 副本数 |
-| labels | Pod 模板标签（来自 last-applied-configuration） |
-| tag | 工作负载自身 Label，覆盖写入模型标签字段 |
+| labels | Pod 模板标签（来自 last-applied-configuration，保留 Kubernetes 原 key） |
+| tag | 工作负载自身 Label，覆盖写入模型标签字段。key 经过 kube-state-metrics 清洗，与 `labels` 不是同一份数据 |
 
 **命名空间（k8s_namespace）**
 
 | Key 名称 | 含义 |
 | :--- | :--- |
 | name | 命名空间名称 |
-| tag | 命名空间 Label，覆盖写入模型标签字段 |
+| tag | 命名空间 Label，覆盖写入模型标签字段。key 经过 kube-state-metrics 清洗，见下文「标签同步」 |
+
+### 标签同步
+`k8s_namespace` / `k8s_workload` / `k8s_pod` / `k8s_node` 的 `tag` 来自 kube-state-metrics 的 `kube_*_labels` 指标，覆盖写入 CMDB 标签字段。`k8s_cluster` 不同步 tag。
+
+kube-state-metrics 要把 Label 挂到 Prometheus 指标上，会把 key 里 Prometheus 不允许的字符（`.`、`/`、`-` 等）换成 `_`。CMDB 存的是清洗后的 key，不是 Kubernetes 原 Label 名。例如集群上的 `app.kubernetes.io/name=web`，落到 tag 是 `app_kubernetes_io_name:web`。在 CMDB 里按原 Label 过滤会找不到，要用洗过的 key。`.` `/` `-` 都会变成 `_`，无法还原。
+
+工作负载上另有字符串字段 `labels`：那是 last-applied-configuration 里的 **Pod 模板** 标签，保留原始 key（`app.kubernetes.io/name=web`），和 `tag`（对象自身 Label、清洗后的 key）不是同一份数据。
+
+覆盖规则与云资源采集相同：
+- 这次采到了 `*_labels` 样本：用当前 Label 整表覆盖 tag；对象上已经没有 Label 时写成空列表，会清空 CMDB 里已有 tag。
+- 这次没有对应 `*_labels` 样本：不写 tag，保留已有值。
+- 命名空间的身份指标就是 `kube_namespace_labels`，所以每次采集都会带 tag（没有 Label 就是空列表）。
+- 页面上改过的 tag，下次采集仍会按上面规则覆盖。
+- 单实例最多 50 对，超出截断。key/value 里的冒号、百分号会编码（`:` → `%3A`）。
 
 **关联关系**
 - `namespace belong cluster`：命名空间归属集群。

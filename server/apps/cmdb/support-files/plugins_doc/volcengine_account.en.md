@@ -60,3 +60,14 @@ Child resources belong to `volcengine_account`. The instance name is `name(resou
 **Relationships**
 - Each child resource belongs to the Volcengine account.
 - An EIP adds a `connect` edge when it is bound to an ECS or a classic CLB, matched by resource ID. Other bind types only belong to the account. Collection adds connections and does not remove existing ones.
+
+### Tag sync
+Child-resource `tag` comes from Volcengine API `Tags` / `TagSet` and overwrites the CMDB tag field. The account model itself does not sync tags.
+
+Cloud API keys are stored as-is. They are not rewritten the way Kubernetes labels are by Prometheus. For example `env=prod` on the cloud becomes `env:prod` in tag.
+
+Overwrite rules:
+- If the tag field is present this round, the current tags replace the field entirely. No tags on the cloud writes an empty list and clears existing CMDB tags.
+- If the tag field is missing, tag is omitted and the existing value is kept.
+- Manual UI edits are overwritten on the next collect by the same rules.
+- At most 50 pairs per instance; extras are truncated. Colons and percent signs in keys/values are encoded (`:` → `%3A`).

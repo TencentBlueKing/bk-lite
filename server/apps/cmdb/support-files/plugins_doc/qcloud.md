@@ -70,3 +70,14 @@
 - `qcloud_vpn_connection` 以 `connect qcloud_vpn_gateway`（VpnGatewayId）、`connect qcloud_customer_gateway`（CustomerGatewayId）连接两端。未命中不建边。
 - `qcloud_nat_gateway` 以 `connect qcloud_eip` 连接绑定的弹性公网 IP（AddressId = EIP `resource_id`），一个 NAT 可以有多条边。未命中的 AddressId 不建边。
 - VPN 通道不采集、不落库预共享密钥 `PreShareKey`。
+
+### 标签同步
+各子资源的 `tag` 来自腾讯云 API 返回的标签（`TagSet` / `TagSpecification` 等），覆盖写入 CMDB 标签字段。账号模型本身不同步 tag。
+
+云 API 的 key 按原样保存，不会像 Kubernetes 那样被 Prometheus 改名。例如云上 `env=prod` 落到 tag 是 `env:prod`。
+
+覆盖规则：
+- 这次采到了标签字段：用当前标签整表覆盖；云上已经没有标签时写成空列表，会清空 CMDB 里已有 tag。
+- 标签字段缺失：不写 tag，保留已有值。
+- 页面上改过的 tag，下次采集仍会按上面规则覆盖。
+- 单实例最多 50 对，超出截断。key/value 里的冒号、百分号会编码（`:` → `%3A`）。
