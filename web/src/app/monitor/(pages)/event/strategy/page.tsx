@@ -32,6 +32,7 @@ import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
 import Permission from '@/components/permission';
 import { cloneDeep } from 'lodash';
 import { useCommon } from '@/app/monitor/context/common';
+import usePermissions from '@/hooks/usePermissions';
 import { formatUserDisplayName } from '@/utils/userDisplay';
 import {
   getPolicyNameDisambiguation
@@ -45,12 +46,20 @@ import { buildMonitorObjectSidebarTree } from '@/app/monitor/utils/monitorObject
 import ScanResultDrawer from '@/app/monitor/components/scanResultDrawer';
 import { ScanResultBadge } from '@/app/monitor/utils/scanResult';
 
+const canSelectPolicyForDelete = (record: TableDataItem, canDeletePolicies: boolean) => {
+  if (!canDeletePolicies) return false;
+  const permissions = Array.isArray(record.permission) ? record.permission : ['Operate'];
+  return permissions.includes('Operate');
+};
+
 const Strategy: React.FC = () => {
   const { t } = useTranslation();
   const { isLoading } = useApiClient();
   const { getMonitorObject } = useMonitorApi();
-  const { getMonitorPolicy, patchMonitorPolicy, deleteMonitorPolicy } =
+  const { getMonitorPolicy, patchMonitorPolicy, deleteMonitorPolicy, batchDeleteMonitorPolicy } =
     useEventApi();
+  const { hasPermission } = usePermissions();
+  const canDeletePolicies = hasPermission(['Delete']);
   const searchParams = useSearchParams();
   const { convertToLocalizedTime } = useLocalizedTime();
   const commonContext = useCommon();
@@ -75,6 +84,7 @@ const Strategy: React.FC = () => {
   const [objectId, setObjectId] = useState<React.Key>('');
   const [objects, setObjects] = useState<ObjectItem[]>([]);
   const [confirmLoading, setConfirmLoading] = useState(false);
+  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [problemOnly, setProblemOnly] = useState(false);
   const [scanPolicy, setScanPolicy] = useState<TableDataItem | null>(null);
   const columns: ColumnItem[] = [
@@ -283,6 +293,7 @@ const Strategy: React.FC = () => {
 
   const handleObjectChange = async (id: string) => {
     cancelAllRequests();
+    setSelectedRowKeys([]);
     setObjectId(id);
     syncObjectId(id);
   };
@@ -406,7 +417,34 @@ const Strategy: React.FC = () => {
     setConfirmLoading(true);
     try {
       await deleteMonitorPolicy(id);
+      setSelectedRowKeys((keys) => keys.filter((key) => String(key) !== String(id)));
       message.success(t('common.successfullyDeleted'));
+      getAssetInsts(objectId);
+    } finally {
+      setConfirmLoading(false);
+    }
+  };
+
+  const deleteSelectedConfirm = async () => {
+    if (selectedRowKeys.length === 0) return;
+    setConfirmLoading(true);
+    try {
+      const result = await batchDeleteMonitorPolicy(selectedRowKeys);
+      const failedCount = Array.isArray(result?.failed_ids) ? result.failed_ids.length : 0;
+      const succeededCount = Array.isArray(result?.succeeded_ids)
+        ? result.succeeded_ids.length
+        : selectedRowKeys.length - failedCount;
+      if (failedCount > 0) {
+        message.warning(
+          t('monitor.events.batchDeletePartial', undefined, {
+            succeeded: succeededCount,
+            failed: failedCount
+          })
+        );
+      } else {
+        message.success(t('common.successfullyDeleted'));
+      }
+      setSelectedRowKeys([]);
       getAssetInsts(objectId);
     } finally {
       setConfirmLoading(false);
@@ -420,6 +458,21 @@ const Strategy: React.FC = () => {
   const clearText = () => {
     setSearchText('');
     getAssetInsts(objectId, 'clear');
+  };
+
+  const rowSelection = {
+    selectedRowKeys,
+    onChange: (keys: React.Key[]) => {
+      const deletableIds = new Set(
+        tableData
+          .filter((row) => canSelectPolicyForDelete(row, canDeletePolicies))
+          .map((row) => String(row.id))
+      );
+      setSelectedRowKeys(keys.filter((key) => deletableIds.has(String(key))));
+    },
+    getCheckboxProps: (record: TableDataItem) => ({
+      disabled: !canSelectPolicyForDelete(record, canDeletePolicies)
+    })
   };
 
   const linkToStrategyDetail = (type: string, row = { id: '', name: '' }) => {
@@ -469,6 +522,22 @@ const Strategy: React.FC = () => {
                 >
                   {t('monitor.events.scanProblemsOnly')}
                 </Checkbox>
+                <Permission requiredPermissions={['Delete']}>
+                  <Popconfirm
+                    title={t('monitor.events.batchDeleteConfirm', undefined, {
+                      count: selectedRowKeys.length
+                    })}
+                    okText={t('common.confirm')}
+                    cancelText={t('common.cancel')}
+                    okButtonProps={{ loading: confirmLoading }}
+                    onConfirm={deleteSelectedConfirm}
+                    disabled={selectedRowKeys.length === 0}
+                  >
+                    <Button danger disabled={selectedRowKeys.length === 0} loading={confirmLoading}>
+                      {t('common.batchDelete')}
+                    </Button>
+                  </Popconfirm>
+                </Permission>
                 <Permission requiredPermissions={['Add']}>
                   <Button type="primary" icon={<PlusOutlined />} onClick={() => linkToStrategyDetail('add')}>
                     {t('common.new')}
@@ -486,6 +555,7 @@ const Strategy: React.FC = () => {
               loading={tableLoading}
               rowKey="id"
               onChange={handleTableChange}
+              rowSelection={rowSelection}
             ></CustomTable>
           </div>
         </div>

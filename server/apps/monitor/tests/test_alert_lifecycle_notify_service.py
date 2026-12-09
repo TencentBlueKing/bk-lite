@@ -73,10 +73,27 @@ class TestBuildTitle:
     def test_带策略名(self):
         notifier = AlertLifecycleNotifier(policy=SimpleNamespace(name="磁盘策略"))
         assert notifier._build_title(_alert(), "created") == "告警产生：磁盘策略"
+        assert notifier._build_title(_alert(), "upgraded") == "告警升级：磁盘策略"
 
     def test_无策略名仅动作标签(self):
         notifier = AlertLifecycleNotifier(policy=None)
-        assert notifier._build_title(_alert(), "recovered") == "告警恢复"
+        assert notifier._build_title(_alert(), "created") == "告警产生"
+
+    def test_关闭有策略名(self):
+        notifier = AlertLifecycleNotifier(policy=SimpleNamespace(name="磁盘策略"))
+        assert notifier._build_title(_alert(), "closed") == "【告警关闭】磁盘策略"
+
+    def test_关闭无策略名(self):
+        notifier = AlertLifecycleNotifier(policy=None)
+        assert notifier._build_title(_alert(), "closed") == "【告警关闭】"
+
+    def test_恢复有策略名(self):
+        notifier = AlertLifecycleNotifier(policy=SimpleNamespace(name="磁盘策略"))
+        assert notifier._build_title(_alert(), "recovered") == "【告警恢复】磁盘策略"
+
+    def test_恢复无策略名(self):
+        notifier = AlertLifecycleNotifier(policy=None)
+        assert notifier._build_title(_alert(), "recovered") == "【告警恢复】"
 
     def test_未知动作回退默认标签(self):
         notifier = AlertLifecycleNotifier(policy=None)
@@ -93,10 +110,11 @@ class TestBuildTitle:
 
 class TestBuildContent:
     def test_关闭动作含操作人与原因(self):
-        notifier = AlertLifecycleNotifier(policy=None)
-        content = notifier._build_content(_alert(), "closed", operator="admin", reason="误报")
+        notifier = AlertLifecycleNotifier(policy=SimpleNamespace(name="磁盘策略"))
+        content = notifier._build_content(_alert(), "closed", operator="admin", reason="manual")
+        assert content.splitlines()[0] == "【告警关闭】"
         assert "操作人：admin" in content
-        assert "原因：误报" in content
+        assert "原因：manual" in content
         assert "告警内容：CPU 超阈值" in content
         assert "资源：主机A" in content
         assert "级别：critical" in content
@@ -105,22 +123,47 @@ class TestBuildContent:
     def test_升级动作状态行(self):
         notifier = AlertLifecycleNotifier(policy=None)
         content = notifier._build_content(_alert(), "upgraded", "", "")
+        assert content.startswith("告警内容：")
         assert "状态：告警级别已升级" in content
+        assert "【告警关闭】" not in content
+        assert "【告警恢复】" not in content
 
     def test_恢复动作状态行(self):
-        notifier = AlertLifecycleNotifier(policy=None)
+        notifier = AlertLifecycleNotifier(policy=SimpleNamespace(name="磁盘策略"))
         content = notifier._build_content(_alert(), "recovered", "", "")
+        assert content.splitlines()[0] == "【告警恢复】"
         assert "状态：已自动恢复" in content
+        assert "告警内容：CPU 超阈值" in content
 
     def test_分派动作状态行(self):
         notifier = AlertLifecycleNotifier(policy=None)
         content = notifier._build_content(_alert(), "assigned", "", "")
+        assert content.startswith("告警内容：")
         assert "状态：已分派" in content
+        assert "【告警关闭】" not in content
+        assert "【告警恢复】" not in content
 
     def test_转派动作状态行(self):
         notifier = AlertLifecycleNotifier(policy=None)
         content = notifier._build_content(_alert(), "reassigned", "", "")
+        assert content.startswith("告警内容：")
         assert "状态：已转派" in content
+        assert "【告警关闭】" not in content
+        assert "【告警恢复】" not in content
+
+    def test_产生正文不含关闭或恢复前缀(self):
+        notifier = AlertLifecycleNotifier(policy=SimpleNamespace(name="磁盘策略"))
+        content = notifier._build_content(_alert(), "created", "", "")
+        assert content.startswith("告警内容：")
+        assert "【告警关闭】" not in content
+        assert "【告警恢复】" not in content
+
+    def test_未知动作正文不含关闭或恢复前缀(self):
+        notifier = AlertLifecycleNotifier(policy=None)
+        content = notifier._build_content(_alert(), "weird", "", "")
+        assert content.startswith("告警内容：")
+        assert "【告警关闭】" not in content
+        assert "【告警恢复】" not in content
 
     def test_无实例名回退实例ID(self):
         notifier = AlertLifecycleNotifier(policy=None)
