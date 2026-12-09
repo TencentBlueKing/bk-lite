@@ -47,11 +47,14 @@ class ApplicationTopologyService:
         mapping_by_uuid = {item["inst_uuid"]: item for item in mappings if item.get("inst_uuid")}
         summary_by_monitor = {item["instance_id"]: item for item in summaries if item.get("instance_id")}
         center = topology.get("center") if isinstance(topology.get("center"), dict) else {}
+        overlaid_center = cls._overlay_node(center, mapping_by_uuid, summary_by_monitor)
+        overlaid_nodes = [cls._overlay_node(node, mapping_by_uuid, summary_by_monitor) for node in nodes]
+        cls._attach_host_processes([overlaid_center, *overlaid_nodes], user_info, inst_uuid)
         return {
             "center_inst_uuid": inst_uuid,
             "depth": depth,
-            "center": cls._overlay_node(center, mapping_by_uuid, summary_by_monitor),
-            "nodes": [cls._overlay_node(node, mapping_by_uuid, summary_by_monitor) for node in nodes],
+            "center": overlaid_center,
+            "nodes": overlaid_nodes,
             "links": [item for item in topology.get("links") or [] if isinstance(item, dict)],
         }
 
@@ -121,6 +124,84 @@ class ApplicationTopologyService:
             data = result.get("data") if isinstance(result.get("data"), dict) else {}
             summaries.extend(item for item in data.get("instance_summaries") or [] if isinstance(item, dict))
         return summaries
+
+    @classmethod
+    def _attach_host_processes(cls, nodes: list[dict], user_info: dict, inst_uuid: str) -> None:
+        hosts = [node for node in nodes if isinstance(node, dict) and node.get("id") and _is_host_layer(node)]
+        for node in hosts:
+            node["processes"] = []
+            node["process_overflow"] = 0
+        host_ids = []
+        seen = set()
+        for node in hosts:
+            monitor_id = str(node.get("monitor_id") or "").strip()
+            if not monitor_id or monitor_id in seen:
+                continue
+            seen.add(monitor_id)
+            host_ids.append(monitor_id)
+        if not host_ids:
+            return
+        listed = cls._fetch_host_processes(host_ids, user_info, inst_uuid)
+        by_host = {str(item.get("monitor_id")): item for item in listed if item.get("monitor_id")}
+        process_ids = []
+        process_seen = set()
+        for item in by_host.values():
+            for process in item.get("processes") or []:
+                process_id = str(process.get("id") or "").strip()
+                if not process_id or process_id in process_seen:
+                    continue
+                process_seen.add(process_id)
+                process_ids.append(process_id)
+        process_summaries = cls._fetch_alert_summaries(
+            [{"monitor_id": process_id} for process_id in process_ids],
+            user_info,
+            inst_uuid,
+        )
+        summary_by_process = {item["instance_id"]: item for item in process_summaries if item.get("instance_id")}
+        for node in hosts:
+            monitor_id = str(node.get("monitor_id") or "").strip()
+            item = by_host.get(monitor_id) or {}
+            processes = []
+            for process in item.get("processes") or []:
+                if not isinstance(process, dict) or not process.get("id"):
+                    continue
+                process_id = str(process["id"])
+                summary = summary_by_process.get(process_id)
+                entry = {
+                    "id": process_id,
+                    "name": str(process.get("name") or process_id),
+                    "alert_count": None,
+                    "max_level": None,
+                }
+                if summary:
+                    count = _coerce_alert_count(summary.get("count"))
+                    if count is not None:
+                        entry["alert_count"] = count
+                        max_level = summary.get("max_level")
+                        entry["max_level"] = str(max_level) if max_level not in (None, "") else None
+                processes.append(entry)
+            node["processes"] = processes
+            overflow = item.get("overflow")
+            try:
+                node["process_overflow"] = max(0, int(overflow or 0))
+            except (TypeError, ValueError):
+                node["process_overflow"] = 0
+
+    @classmethod
+    def _fetch_host_processes(cls, host_ids: list[str], user_info: dict, inst_uuid: str) -> list[dict]:
+        result = cls._call_overlay(
+            "host_processes",
+            inst_uuid,
+            lambda: Monitor().ingest_client.run(
+                "list_host_monitor_processes",
+                host_monitor_ids=host_ids,
+                user_info=user_info,
+            ),
+        )
+        if result is None:
+            return []
+        data = result.get("data") if isinstance(result.get("data"), dict) else {}
+        return [item for item in data.get("items") or [] if isinstance(item, dict)]
 
     @staticmethod
     def _collect_uuids(nodes: list[dict]) -> list[str]:
@@ -207,6 +288,10 @@ class ApplicationTopologyService:
             inst_uuid,
             exc_info=safe_exception_info(exc),
         )
+
+
+def _is_host_layer(node: dict) -> bool:
+    return node.get("app_topo_layer") == "host" or node.get("model_id") == "host"
 
 
 def _coerce_alert_count(count: Any) -> int | None:

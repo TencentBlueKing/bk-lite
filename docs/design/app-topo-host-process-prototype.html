@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>应用架构拓扑 · 主机监控进程圆点原型</title>
+  <style>
+    :root {
+      --page: #071422;
+      --panel: #0c2236;
+      --band: rgba(16, 40, 62, 0.62);
+      --band-border: rgba(90, 124, 156, 0.24);
+      --node: #18344e;
+      --node-border: #45617e;
+      --unknown-border: #485a6c;
+      --title: #e8f0f7;
+      --meta: #91a6b9;
+      --muted: #6e8498;
+      --edge: #a9c3d6;
+      --hover: #38bdf8;
+      --critical: #ef4444;
+      --warning: #f59e0b;
+      --error: #d97007;
+      --normal: #22c55e;
+      --unknown: #94a3b8;
+      --alert-crit-bg: #33252f;
+      --alert-crit-bd: #b84b57;
+      --alert-warn-bg: #302b29;
+      --alert-warn-bd: #a66a2e;
+      --rail: #14324a;
+      --primary: #3db8e8;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      background: var(--page);
+      color: var(--title);
+      font: 13px/1.4 "PingFang SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
+    }
+    .page { min-height: 100%; display: flex; flex-direction: column; }
+    .filters {
+      display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+      padding: 12px 20px; background: #0a1c2e; border-bottom: 1px solid #1a3a54;
+    }
+    .filters label { color: var(--meta); }
+    select, .btn {
+      height: 32px; border-radius: 6px; border: 1px solid #355873;
+      background: #123049; color: var(--title); padding: 0 10px;
+    }
+    .btn-primary { background: #1677ff; border-color: #1677ff; }
+    .btn-ghost { background: transparent; }
+    .hint { margin-left: auto; color: var(--muted); font-size: 12px; }
+    .screen {
+      flex: 1; margin: 12px 16px 16px; background:
+        radial-gradient(1200px 500px at 50% 0%, #12344c 0%, var(--panel) 55%);
+      border: 1px solid #1e4664; border-radius: 8px; position: relative; overflow: hidden;
+      min-height: 820px;
+    }
+    .chrome {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 18px 4px;
+    }
+    .heading {
+      display: flex; align-items: center; gap: 12px; font-size: 20px; font-weight: 650;
+      letter-spacing: 1px;
+    }
+    .heading::before, .heading::after {
+      content: ""; width: 88px; height: 6px;
+      background: linear-gradient(90deg, transparent, #2a9ec8, transparent);
+      border-radius: 3px;
+    }
+    .clock { color: var(--meta); font-variant-numeric: tabular-nums; }
+    .legend {
+      display: flex; gap: 16px; padding: 4px 18px 8px 132px; color: var(--meta); font-size: 12px;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+    .graph { position: relative; padding: 8px 16px 24px 16px; }
+    .band {
+      position: relative; margin: 0 0 14px 118px;
+      background: var(--band); border: 1px solid var(--band-border);
+      border-radius: 12px; min-height: 96px; padding: 22px 16px;
+    }
+    .band.empty { min-height: 72px; }
+    .rail {
+      position: absolute; left: 12px; width: 96px;
+      display: flex; align-items: center; gap: 8px;
+      background: color-mix(in srgb, #10283e 78%, transparent);
+      border: 1px solid #2a4d68; border-radius: 8px; padding: 8px;
+    }
+    .rail .ico {
+      width: 28px; height: 28px; border-radius: 6px; background: color-mix(in srgb, var(--primary) 18%, transparent);
+      color: var(--primary); display: grid; place-items: center; font-size: 14px; flex-shrink: 0;
+    }
+    .rail b { display: block; font-size: 13px; }
+    .rail span { color: var(--muted); font-size: 11px; }
+    .row { display: flex; justify-content: center; gap: 28px; flex-wrap: wrap; }
+    .row + .row { margin-top: 22px; }
+    .node {
+      width: 248px; min-height: 68px; border: 2px solid var(--node-border);
+      background: var(--node); border-radius: 6px; display: flex; align-items: stretch;
+      position: relative; cursor: pointer; text-align: left; color: inherit; padding: 0;
+      font: inherit;
+    }
+    .node.host { min-height: 104px; flex-direction: column; }
+    .node.unknown { border-color: var(--unknown-border); }
+    .node.critical { border-color: var(--alert-crit-bd); background: var(--alert-crit-bg); }
+    .node.warning { border-color: var(--alert-warn-bd); background: var(--alert-warn-bg); }
+    .node.selected { box-shadow: 0 0 0 2px var(--hover); }
+    .node-main { display: flex; align-items: center; min-height: 64px; width: 100%; }
+    .glyph {
+      width: 40px; display: grid; place-items: center; flex-shrink: 0;
+    }
+    .glyph i {
+      width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center;
+      font-size: 11px; font-weight: 700; color: #fff;
+    }
+    .g-sys { background: #3b82f6; }
+    .g-app { background: #2563eb; }
+    .g-host { background: #16a34a; }
+    .g-vm { background: #64748b; }
+    .g-mysql { background: #1d4ed8; }
+    .g-nginx { background: #15803d; }
+    .g-redis { background: #dc2626; }
+    .copy { flex: 1; min-width: 0; padding: 8px 8px 8px 2px; }
+    .copy strong { display: block; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .copy small { color: var(--meta); font-size: 12px; }
+    .mark {
+      position: absolute; top: 8px; right: 8px; width: 10px; height: 10px; border-radius: 50%;
+    }
+    .mark.badge { width: auto; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px;
+      color: #fff; display: grid; place-items: center; top: 6px; right: 6px; }
+    .procs {
+      display: flex; align-items: center; gap: 7px; padding: 0 12px 10px 42px;
+      border-top: 1px solid rgba(90, 124, 156, 0.22);
+    }
+    .proc {
+      width: 10px; height: 10px; border-radius: 50%; border: 1px solid transparent;
+      padding: 0; cursor: pointer; background: var(--normal);
+    }
+    .proc.critical { background: var(--critical); }
+    .proc.warning { background: var(--warning); }
+    .proc:hover, .proc.active { transform: scale(1.25); border-color: #fff; }
+    svg.edges {
+      position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible;
+    }
+    .elabel {
+      fill: #9fb6c8; font-size: 11px; font-family: inherit;
+    }
+    .whale {
+      position: absolute; right: 18px; bottom: 10px; width: 72px; height: 56px; opacity: 0.9;
+    }
+    .drawer {
+      position: absolute; top: 56px; right: 12px; width: 320px;
+      background: #10283c; border: 1px solid #2a4d68; border-radius: 8px;
+      padding: 12px 14px; z-index: 5; box-shadow: none;
+    }
+    .drawer h3 { margin: 0 0 8px; font-size: 15px; }
+    .drawer table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .drawer td { padding: 5px 0; color: var(--meta); vertical-align: top; }
+    .drawer td + td { color: var(--title); }
+    .drawer .close { float: right; background: none; border: 0; color: var(--meta); cursor: pointer; font-size: 16px; }
+    .zoom {
+      position: absolute; top: 10px; right: 12px; display: flex; gap: 2px;
+      background: color-mix(in srgb, #10283e 92%, transparent); border: 1px solid #2a4d68;
+      border-radius: 8px; padding: 4px;
+    }
+    .zoom button { background: none; border: 0; color: var(--title); width: 28px; height: 24px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="filters">
+      <label>应用系统:</label>
+      <select><option>sys-ecom</option></select>
+      <label>展开层级:</label>
+      <select><option>3</option></select>
+      <button class="btn btn-primary">搜索</button>
+      <button class="btn btn-ghost">重置</button>
+      <span class="hint">原型：复刻运营分析应用拓扑大屏，主机卡加高后用圆点表示监控进程</span>
+    </div>
+    <div class="screen" id="screen">
+      <div class="chrome">
+        <div class="heading">应用架构拓扑</div>
+        <div class="clock">2026-12-09 14:51:24</div>
+      </div>
+      <div class="legend">
+        <span><i class="dot" style="background:var(--critical)"></i>严重</span>
+        <span><i class="dot" style="background:var(--warning)"></i>警告</span>
+        <span><i class="dot" style="background:var(--normal)"></i>正常</span>
+        <span><i class="dot" style="background:var(--unknown)"></i>未接入</span>
+      </div>
+      <div class="zoom">
+        <button type="button">−</button>
+        <button type="button">+</button>
+        <button type="button">⛶</button>
+        <button type="button">↻</button>
+      </div>
+      <div class="graph" id="graph">
+        <svg class="edges" id="edges"></svg>
+
+        <div class="rail" style="top: 34px;">
+          <div class="ico">▦</div>
+          <div><b>系统层</b><span>1 个系统</span></div>
+        </div>
+        <section class="band" data-band="root">
+          <div class="row">
+            <button class="node" data-id="sys" data-name="system" data-meta="system · 应用系统">
+              <span class="node-main">
+                <span class="glyph"><i class="g-sys">SYS</i></span>
+                <span class="copy"><strong>system</strong><small>system · 应用系统</small></span>
+              </span>
+              <span class="mark" style="background:var(--normal)"></span>
+            </button>
+          </div>
+        </section>
+
+        <div class="rail" style="top: 154px;">
+          <div class="ico">⧉</div>
+          <div><b>服务层</b><span>3 个服务</span></div>
+        </div>
+        <section class="band" data-band="service">
+          <div class="row">
+            <button class="node" data-id="inv" data-name="inventory-svc" data-meta="application · 应用">
+              <span class="node-main">
+                <span class="glyph"><i class="g-app">A</i></span>
+                <span class="copy"><strong>inventory-svc</strong><small>application · 应用</small></span>
+              </span>
+              <span class="mark" style="background:var(--normal)"></span>
+            </button>
+            <button class="node" data-id="ord" data-name="order-svc" data-meta="application · 应用">
+              <span class="node-main">
+                <span class="glyph"><i class="g-app">A</i></span>
+                <span class="copy"><strong>order-svc</strong><small>application · 应用</small></span>
+              </span>
+              <span class="mark" style="background:var(--normal)"></span>
+            </button>
+            <button class="node" data-id="pay" data-name="payment-svc" data-meta="application · 应用">
+              <span class="node-main">
+                <span class="glyph"><i class="g-app">A</i></span>
+                <span class="copy"><strong>payment-svc</strong><small>application · 应用</small></span>
+              </span>
+              <span class="mark" style="background:var(--normal)"></span>
+            </button>
+          </div>
+        </section>
+
+        <div class="rail" style="top: 340px;">
+          <div class="ico">▣</div>
+          <div><b>主机层</b><span>10 台主机</span></div>
+        </div>
+        <section class="band" data-band="host">
+          <div class="row">
+            <button class="node host" data-id="h-inv-01" data-name="host-ecom-inventory-01" data-meta="host · 主机" data-host="1">
+              <span class="node-main">
+                <span class="glyph"><i class="g-host">H</i></span>
+                <span class="copy"><strong>host-ecom-inventory-01</strong><small>host · 主机</small></span>
+              </span>
+              <span class="mark" style="background:var(--normal)"></span>
+              <span class="procs" data-procs="inv1"></span>
+            </button>
+            <button class="node host" data-id="h-inv-02" data-name="host-ecom-inventory-02" data-meta="host · 主机" data-host="1">
+              <span class="node-main">
+                <span class="glyph"><i class="g-host">H</i></span>
+                <span class="copy"><strong>host-ecom-inventory-02</strong><small>host · 主机</small></span>
+              </span>
+              <span class="mark" style="background:var(--normal)"></span>
+              <span class="procs" data-procs="inv2"></span>
+            </button>
+            <button class="node host" data-id="h-inv-03" data-name="host-ecom-inventory-03" data-meta="host · 主机" data-host="1">
+              <span class="node-main">
+                <span class="glyph"><i class="g-host">H</i></span>
+                <span class="copy"><strong>host-ecom-inventory-03</strong><small>host · 主机</small></span>
+              </span>
+              <span class="mark" style="background:var(--normal)"></span>
+              <span class="procs" data-procs="inv3"></span>
+            </button>
+            <button class="node host unknown" data-id="h-inv-vm" data-name="host-ecom-inventory-03" data-meta="vmware_vm · VMware VM">
+              <span class="node-main">
+                <span class="glyph"><i class="g-vm">VM</i></span>
+                <span class="copy"><strong>host-ecom-inventory-03</strong><small>vmware_vm · VMware VM</small></span>
+              </span>
+              <span class="mark" style="background:var(--unknown)"></span>
+            </button>
+          </div>
+          <div class="row">
+            <button class="node host critical" data-id="h-ord-01" data-name="host-ecom-order-01" data-meta="host · 主机" data-host="1">
+              <span class="node-main">
+                <span class="glyph"><i class="g-host">H</i></span>
+                <span class="copy"><strong>host-ecom-order-01</strong><small>host · 主机</small></span>
+              </span>
+              <span class="mark badge" style="background:var(--critical)">1</span>
+              <span class="procs" data-procs="ord1"></span>
+            </button>
+            <button class="node host critical" data-id="h-ord-02" data-name="host-ecom-order-02" data-meta="host · 主机" data-host="1">
+              <span class="node-main">
+                <span class="glyph"><i class="g-host">H</i></span>
+                <span class="copy"><strong>host-ecom-order-02</strong><small>host · 主机</small></span>
+              </span>
+              <span class="mark badge" style="background:var(--critical)">1</span>
+              <span class="procs" data-procs="ord2"></span>
+            </button>
+            <button class="node host warning" data-id="h-ord-03" data-name="host-ecom-order-03" data-meta="host · 主机" data-host="1">
+              <span class="node-main">
+                <span class="glyph"><i class="g-host">H</i></span>
+                <span class="copy"><strong>host-ecom-order-03</strong><small>host · 主机</small></span>
+              </span>
+              <span class="mark badge" style="background:var(--warning)">1</span>
+              <span class="procs" data-procs="ord3"></span>
+            </button>
+            <button class="node host critical" data-id="h-pay-01" data-name="host-ecom-payment-01" data-meta="host · 主机" data-host="1">
+              <span class="node-main">
+                <span class="glyph"><i class="g-host">H</i></span>
+                <span class="copy"><strong>host-ecom-payment-01</strong><small>host · 主机</small></span>
+              </span>
+              <span class="mark badge" style="background:var(--critical)">1</span>
+              <span class="procs" data-procs="pay1"></span>
+            </button>
+          </div>
+          <div class="row">
+            <button class="node host warning" data-id="h-pay-02" data-name="host-ecom-payment-02" data-meta="host · 主机" data-host="1">
+              <span class="node-main">
+                <span class="glyph"><i class="g-host">H</i></span>
+                <span class="copy"><strong>host-ecom-payment-02</strong><small>host · 主机</small></span>
+              </span>
+              <span class="mark badge" style="background:var(--warning)">1</span>
+              <span class="procs" data-procs="pay2"></span>
+            </button>
+            <button class="node host warning" data-id="h-pay-03" data-name="host-ecom-payment-03" data-meta="host · 主机" data-host="1">
+              <span class="node-main">
+                <span class="glyph"><i class="g-host">H</i></span>
+                <span class="copy"><strong>host-ecom-payment-03</strong><small>host · 主机</small></span>
+              </span>
+              <span class="mark badge" style="background:var(--warning)">1</span>
+              <span class="procs" data-procs="pay3"></span>
+            </button>
+          </div>
+        </section>
+
+        <div class="rail" style="top: 690px;">
+          <div class="ico">⬡</div>
+          <div><b>应用服务层</b><span>6 个组件</span></div>
+        </div>
+        <section class="band" data-band="app">
+          <div class="row">
+            <button class="node" data-id="mysql-01" data-name="mysql-01" data-meta="mysql · MySQL">
+              <span class="node-main">
+                <span class="glyph"><i class="g-mysql">M</i></span>
+                <span class="copy"><strong>mysql-01</strong><small>mysql · MySQL</small></span>
+              </span>
+              <span class="mark" style="background:var(--normal)"></span>
+            </button>
+            <button class="node" data-id="mysql-02" data-name="mysql-02" data-meta="mysql · MySQL">
+              <span class="node-main">
+                <span class="glyph"><i class="g-mysql">M</i></span>
+                <span class="copy"><strong>mysql-02</strong><small>mysql · MySQL</small></span>
+              </span>
+              <span class="mark" style="background:var(--normal)"></span>
+            </button>
+            <button class="node" data-id="nginx-01" data-name="nginx-01" data-meta="nginx · Nginx">
+              <span class="node-main">
+                <span class="glyph"><i class="g-nginx">N</i></span>
+                <span class="copy"><strong>nginx-01</strong><small>nginx · Nginx</small></span>
+              </span>
+              <span class="mark" style="background:var(--normal)"></span>
+            </button>
+            <button class="node" data-id="nginx-02" data-name="nginx-02" data-meta="nginx · Nginx">
+              <span class="node-main">
+                <span class="glyph"><i class="g-nginx">N</i></span>
+                <span class="copy"><strong>nginx-02</strong><small>nginx · Nginx</small></span>
+              </span>
+              <span class="mark" style="background:var(--normal)"></span>
+            </button>
+          </div>
+          <div class="row">
+            <button class="node" data-id="redis-01" data-name="redis-01" data-meta="redis · Redis">
+              <span class="node-main">
+                <span class="glyph"><i class="g-redis">R</i></span>
+                <span class="copy"><strong>redis-01</strong><small>redis · Redis</small></span>
+              </span>
+              <span class="mark" style="background:var(--normal)"></span>
+            </button>
+            <button class="node" data-id="redis-02" data-name="redis-02" data-meta="redis · Redis">
+              <span class="node-main">
+                <span class="glyph"><i class="g-redis">R</i></span>
+                <span class="copy"><strong>redis-02</strong><small>redis · Redis</small></span>
+              </span>
+              <span class="mark" style="background:var(--normal)"></span>
+            </button>
+          </div>
+        </section>
+
+        <div class="rail" style="top: 920px;">
+          <div class="ico">▤</div>
+          <div><b>基础设施层</b><span>0 个资源</span></div>
+        </div>
+        <section class="band empty" data-band="infra"></section>
+        <svg class="whale" viewBox="0 0 72 56" aria-hidden="true">
+          <ellipse cx="34" cy="32" rx="22" ry="14" fill="#5ec8e8"/>
+          <circle cx="42" cy="28" r="3" fill="#0c2236"/>
+          <path d="M12 32 q-8 10 6 12" fill="#3aa7c9"/>
+          <path d="M50 18 q14-10 18 2 q-10 6-18 4z" fill="#7ad4ee"/>
+        </svg>
+      </div>
+      <aside class="drawer" id="drawer" hidden></aside>
+    </div>
+  </div>
+  <script>
+    const PROCS = {
+      inv1: [
+        { name: "inventory-api", pattern: "java.*inventory", ports: "8080", level: "ok", alerts: 0 },
+        { name: "nginx", pattern: "nginx", ports: "80", level: "ok", alerts: 0 },
+        { name: "sshd", pattern: "sshd", ports: "22", level: "ok", alerts: 0 },
+      ],
+      inv2: [
+        { name: "inventory-api", pattern: "java.*inventory", ports: "8080", level: "ok", alerts: 0 },
+        { name: "filebeat", pattern: "filebeat", ports: "", level: "warning", alerts: 1 },
+        { name: "sshd", pattern: "sshd", ports: "22", level: "ok", alerts: 0 },
+      ],
+      inv3: [
+        { name: "inventory-worker", pattern: "java.*worker", ports: "", level: "ok", alerts: 0 },
+        { name: "nginx", pattern: "nginx", ports: "80", level: "ok", alerts: 0 },
+      ],
+      ord1: [
+        { name: "order-api", pattern: "java.*order", ports: "8081", level: "critical", alerts: 2 },
+        { name: "nginx", pattern: "nginx", ports: "80", level: "ok", alerts: 0 },
+      ],
+      ord2: [
+        { name: "order-api", pattern: "java.*order", ports: "8081", level: "critical", alerts: 1 },
+        { name: "nginx", pattern: "nginx", ports: "80", level: "ok", alerts: 0 },
+      ],
+      ord3: [
+        { name: "order-api", pattern: "java.*order", ports: "8081", level: "warning", alerts: 1 },
+        { name: "sshd", pattern: "sshd", ports: "22", level: "ok", alerts: 0 },
+      ],
+      pay1: [
+        { name: "payment-api", pattern: "java.*payment", ports: "8082", level: "critical", alerts: 3 },
+        { name: "nginx", pattern: "nginx", ports: "80", level: "ok", alerts: 0 },
+      ],
+      pay2: [
+        { name: "payment-api", pattern: "java.*payment", ports: "8082", level: "warning", alerts: 1 },
+        { name: "nginx", pattern: "nginx", ports: "80", level: "ok", alerts: 0 },
+      ],
+      pay3: [
+        { name: "payment-api", pattern: "java.*payment", ports: "8082", level: "warning", alerts: 1 },
+        { name: "sshd", pattern: "sshd", ports: "22", level: "ok", alerts: 0 },
+      ],
+    };
+
+    const LINKS = [
+      ["sys", "inv", "contains ↓"],
+      ["sys", "ord", "contains ↓"],
+      ["sys", "pay", "contains ↓"],
+      ["inv", "h-inv-01", "run ↓"],
+      ["inv", "h-inv-02", "run ↓"],
+      ["inv", "h-inv-03", "run ↓"],
+      ["ord", "h-ord-01", "run ↓"],
+      ["ord", "h-ord-02", "run ↓"],
+      ["ord", "h-ord-03", "run ↓"],
+      ["pay", "h-pay-01", "run ↓"],
+      ["pay", "h-pay-02", "run ↓"],
+      ["pay", "h-pay-03", "run ↓"],
+      ["h-inv-01", "mysql-01", "run ↓"],
+      ["h-inv-02", "mysql-02", "run ↓"],
+      ["h-inv-03", "nginx-01", "run ↓"],
+      ["h-ord-01", "nginx-02", "run ↓"],
+      ["h-ord-03", "redis-01", "run ↓"],
+      ["h-pay-02", "redis-02", "run ↓"],
+    ];
+
+    const drawer = document.getElementById("drawer");
+
+    function renderDots() {
+      document.querySelectorAll(".procs[data-procs]").forEach((el) => {
+        const list = PROCS[el.dataset.procs] || [];
+        el.innerHTML = list.map((p, i) =>
+          `<button type="button" class="proc ${p.level === "ok" ? "" : p.level}" data-idx="${i}" title="${p.name}"></button>`
+        ).join("");
+        el.querySelectorAll(".proc").forEach((btn) => {
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const host = el.closest(".node");
+            const proc = list[Number(btn.dataset.idx)];
+            el.querySelectorAll(".proc").forEach((b) => b.classList.remove("active"));
+            btn.classList.add("active");
+            openDrawer("process", host, proc);
+          });
+        });
+      });
+    }
+
+    function openDrawer(kind, node, proc) {
+      document.querySelectorAll(".node").forEach((n) => n.classList.toggle("selected", n === node));
+      const host = node.dataset.name;
+      if (kind === "process") {
+        drawer.innerHTML = `
+          <button class="close" type="button">×</button>
+          <h3>${proc.name}</h3>
+          <table>
+            <tr><td>所属主机</td><td>${host}</td></tr>
+            <tr><td>进程名称</td><td>${proc.name}</td></tr>
+            <tr><td>匹配规则</td><td>${proc.pattern}</td></tr>
+            <tr><td>端口</td><td>${proc.ports || "—"}</td></tr>
+            <tr><td>告警</td><td>${proc.alerts ? proc.alerts + " 条 · " + proc.level : "无"}</td></tr>
+          </table>`;
+      } else {
+        drawer.innerHTML = `
+          <button class="close" type="button">×</button>
+          <h3>${host}</h3>
+          <table>
+            <tr><td>模型</td><td>${node.dataset.meta}</td></tr>
+            <tr><td>监控进程</td><td>${node.querySelectorAll(".proc").length} 个（监控中心）</td></tr>
+          </table>
+          <p style="color:#91a6b9;font-size:12px;margin:8px 0 0">点击主机下方圆点查看单个进程。未接入监控的主机没有圆点。</p>`;
+      }
+      drawer.hidden = false;
+      drawer.querySelector(".close").onclick = () => {
+        drawer.hidden = true;
+        document.querySelectorAll(".node").forEach((n) => n.classList.remove("selected"));
+        document.querySelectorAll(".proc").forEach((b) => b.classList.remove("active"));
+      };
+    }
+
+    document.querySelectorAll(".node").forEach((node) => {
+      node.addEventListener("click", () => openDrawer("host", node));
+    });
+
+    function centerOf(id) {
+      const el = document.querySelector(`[data-id="${id}"]`);
+      const graph = document.getElementById("graph");
+      if (!el) return null;
+      const a = el.getBoundingClientRect();
+      const b = graph.getBoundingClientRect();
+      return { x: a.left - b.left + a.width / 2, y: a.top - b.top + 34 };
+    }
+
+    function drawEdges() {
+      const svg = document.getElementById("edges");
+      const graph = document.getElementById("graph");
+      svg.setAttribute("viewBox", `0 0 ${graph.scrollWidth} ${graph.scrollHeight}`);
+      svg.style.height = graph.scrollHeight + "px";
+      const parts = ['<defs><marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6" fill="#a9c3d6"/></marker></defs>'];
+      LINKS.forEach(([from, to, label]) => {
+        const s = centerOf(from);
+        const t = centerOf(to);
+        if (!s || !t) return;
+        const sy = s.y + 20;
+        const ty = t.y - 20;
+        const midY = (sy + ty) / 2;
+        const d = `M${s.x} ${sy} L${s.x} ${midY} L${t.x} ${midY} L${t.x} ${ty}`;
+        parts.push(`<path d="${d}" fill="none" stroke="#a9c3d6" stroke-width="1.35" marker-end="url(#arr)"/>`);
+        parts.push(`<text class="elabel" x="${(s.x + t.x) / 2}" y="${midY - 4}" text-anchor="middle">${label}</text>`);
+      });
+      svg.innerHTML = parts.join("");
+    }
+
+    renderDots();
+    requestAnimationFrame(drawEdges);
+    window.addEventListener("resize", drawEdges);
+  </script>
+</body>
+</html>

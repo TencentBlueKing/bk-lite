@@ -51,11 +51,15 @@ class _Cmdb:
 
 
 class _Monitor:
-    def __init__(self, summaries):
+    def __init__(self, summaries, process_items=None):
         self.ingest_client = self
         self.summaries = summaries
+        self.process_items = process_items or []
 
-    def run(self, name, query_data=None, user_info=None):
+    def run(self, name, query_data=None, user_info=None, host_monitor_ids=None):
+        if name == "list_host_monitor_processes":
+            assert SECRET not in json.dumps(host_monitor_ids)
+            return {"result": True, "data": {"items": self.process_items, "secret": SECRET}}
         assert name == "query_latest_active_alerts"
         assert SECRET not in json.dumps(query_data)
         return {"result": True, "data": {"instance_summaries": self.summaries, "secret": SECRET}}
@@ -178,7 +182,9 @@ def test_application_topology_source_failure_logs_once_without_payload(monkeypat
 
 def test_application_topology_alert_failure_still_returns_graph(monkeypatch, caplog):
     class FalseMonitor(_Monitor):
-        def run(self, name, query_data=None, user_info=None):
+        def run(self, name, query_data=None, user_info=None, host_monitor_ids=None):
+            if name == "list_host_monitor_processes":
+                return {"result": True, "data": {"items": []}}
             assert name == "query_latest_active_alerts"
             return {"result": False, "message": SECRET, "data": {"secret": SECRET}}
 
@@ -216,7 +222,9 @@ def test_application_topology_alert_exception_still_returns_graph(monkeypatch, c
     original = RuntimeError(f"monitor down {SECRET}")
 
     class BoomMonitor(_Monitor):
-        def run(self, name, query_data=None, user_info=None):
+        def run(self, name, query_data=None, user_info=None, host_monitor_ids=None):
+            if name == "list_host_monitor_processes":
+                return {"result": True, "data": {"items": []}}
             raise original
 
     monkeypatch.setattr("apps.operation_analysis.services.application_topology.CMDB", lambda: _Cmdb())
@@ -356,7 +364,9 @@ def test_application_topology_later_alert_chunk_still_overlays(monkeypatch, capl
             }
 
     class ChunkMonitor(_Monitor):
-        def run(self, name, query_data=None, user_info=None):
+        def run(self, name, query_data=None, user_info=None, host_monitor_ids=None):
+            if name == "list_host_monitor_processes":
+                return {"result": True, "data": {"items": []}}
             assert name == "query_latest_active_alerts"
             assert SECRET not in json.dumps(query_data)
             if query_data["instance_ids"] == [MONITOR_ID]:
@@ -386,5 +396,93 @@ def test_application_topology_later_alert_chunk_still_overlays(monkeypatch, capl
     error_records = [record for record in caplog.records if record.levelno >= logging.ERROR]
     assert len(error_records) == 1
     assert error_records[0].args == ("active_alerts", "NatsResultFalse", CENTER_UUID)
+    assert SECRET not in json.dumps(result)
+
+
+def test_application_topology_host_processes_follow_monitor_id(monkeypatch):
+    class ProcessCmdb(_Cmdb):
+        def application_resource_topology_by_uuid(self, **kwargs):
+            return _topology_with_second()
+
+        def get_monitor_ids_by_inst_uuids(self, **kwargs):
+            return {
+                "result": True,
+                "data": {
+                    "items": [
+                        {"inst_uuid": CENTER_UUID, "monitor_id": ""},
+                        {"inst_uuid": HOST_UUID, "monitor_id": MONITOR_ID},
+                        {"inst_uuid": SECOND_UUID, "monitor_id": ""},
+                    ]
+                },
+            }
+
+    monkeypatch.setattr("apps.operation_analysis.services.application_topology.CMDB", lambda: ProcessCmdb())
+    monkeypatch.setattr(
+        "apps.operation_analysis.services.application_topology.Monitor",
+        lambda: _Monitor(
+            [
+                {"instance_id": MONITOR_ID, "count": 0, "max_level": None},
+                {"instance_id": "proc-java", "count": 2, "max_level": "critical"},
+                {"instance_id": "proc-nginx", "count": 0, "max_level": None},
+            ],
+            process_items=[
+                {
+                    "monitor_id": MONITOR_ID,
+                    "overflow": 1,
+                    "processes": [
+                        {"id": "proc-java", "name": "java"},
+                        {"id": "proc-nginx", "name": "nginx"},
+                    ],
+                }
+            ],
+        ),
+    )
+    monkeypatch.setattr(
+        "apps.operation_analysis.services.application_topology.build_nats_user_info",
+        lambda request: {"user": "alice"},
+    )
+
+    result = ApplicationTopologyService.build(SimpleNamespace(), CENTER_UUID, 3)
+    by_id = {node["id"]: node for node in result["nodes"]}
+
+    assert "processes" not in by_id[CENTER_UUID]
+    assert by_id[SECOND_UUID]["processes"] == []
+    assert by_id[SECOND_UUID]["process_overflow"] == 0
+    java, nginx = by_id[HOST_UUID]["processes"]
+    assert java == {"id": "proc-java", "name": "java", "alert_count": 2, "max_level": "critical"}
+    assert nginx == {"id": "proc-nginx", "name": "nginx", "alert_count": 0, "max_level": None}
+    assert by_id[HOST_UUID]["process_overflow"] == 1
+    assert by_id[HOST_UUID]["alert_count"] == 0
+
+
+def test_application_topology_process_list_failure_keeps_graph(monkeypatch, caplog):
+    class ProcessDown(_Monitor):
+        def run(self, name, query_data=None, user_info=None, host_monitor_ids=None):
+            if name == "list_host_monitor_processes":
+                raise RuntimeError(f"process down {SECRET}")
+            return super().run(name, query_data=query_data, user_info=user_info, host_monitor_ids=host_monitor_ids)
+
+    monkeypatch.setattr("apps.operation_analysis.services.application_topology.CMDB", lambda: _Cmdb())
+    monkeypatch.setattr(
+        "apps.operation_analysis.services.application_topology.Monitor",
+        lambda: ProcessDown([{"instance_id": MONITOR_ID, "count": 1, "max_level": "warning"}]),
+    )
+    monkeypatch.setattr(
+        "apps.operation_analysis.services.application_topology.build_nats_user_info",
+        lambda request: {"user": "alice", "token": SECRET},
+    )
+
+    with caplog.at_level(logging.ERROR, logger="operation_analysis"):
+        result = ApplicationTopologyService.build(SimpleNamespace(), CENTER_UUID, 3)
+
+    host = next(node for node in result["nodes"] if node["id"] == HOST_UUID)
+    assert result["links"][0]["id"] == "edge-1"
+    assert host["monitor_id"] == MONITOR_ID
+    assert host["alert_count"] == 1
+    assert host["processes"] == []
+    assert host["process_overflow"] == 0
+    error_records = [record for record in caplog.records if record.levelno >= logging.ERROR]
+    assert len(error_records) == 1
+    assert error_records[0].args == ("host_processes", "RuntimeError", CENTER_UUID)
     assert SECRET not in json.dumps(result)
     assert SECRET not in caplog.text

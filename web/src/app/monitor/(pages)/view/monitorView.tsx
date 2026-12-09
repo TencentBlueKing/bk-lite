@@ -61,6 +61,7 @@ import {
 } from '@/app/monitor/components/metricSelectOptions';
 import { buildSearchTimeQueryParams } from '@/app/monitor/utils/searchTimeQuery';
 import {
+  HOST_PROCESS_METRICS_TAB,
   isHostMonitorObject,
   isHostProcessMetricsTab,
   resolveHostProcessMetricsTarget,
@@ -83,6 +84,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
   plugins,
   form = INIT_VIEW_MODAL_FORM,
   preferredMetricKey,
+  preferredProcessName,
 }) => {
   const { isLoading } = useApiClient();
   const { post } = useApiClient();
@@ -122,6 +124,8 @@ const MonitorView: React.FC<ViewModalProps> = ({
     { label: string; value: string }[]
   >([]);
   const [processFilterLoading, setProcessFilterLoading] = useState(false);
+  const preferredProcessNameRef = useRef(preferredProcessName);
+  preferredProcessNameRef.current = preferredProcessName;
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
   const [loadedMetricIds, setLoadedMetricIds] = useState<Set<number>>(
     new Set()
@@ -273,7 +277,16 @@ const MonitorView: React.FC<ViewModalProps> = ({
       setProcessPluginId(nextProcessPluginId);
       setTabOptions(nextOptions);
 
-      const _activeTab = nextOptions[0]?.value || '';
+      const preferredProcess = preferredProcessNameRef.current?.trim();
+      const processTabAvailable = nextOptions.some(
+        (item) => String(item.value) === HOST_PROCESS_METRICS_TAB,
+      );
+      const _activeTab = preferredProcess && processTabAvailable
+        ? HOST_PROCESS_METRICS_TAB
+        : nextOptions[0]?.value || '';
+      if (preferredProcess) {
+        setProcessFilterNames([preferredProcess]);
+      }
       setActiveTab(_activeTab);
       if (!_activeTab) {
         setMetricData([]);
@@ -327,7 +340,11 @@ const MonitorView: React.FC<ViewModalProps> = ({
       return;
     }
     let active = true;
-    setProcessFilterNames([]);
+    setProcessFilterNames((current) => {
+      const preferred = preferredProcessNameRef.current?.trim();
+      if (preferred) return [preferred];
+      return current.length ? [] : current;
+    });
     const loadProcessOptions = async () => {
       setProcessFilterLoading(true);
       try {
@@ -877,6 +894,22 @@ const MonitorView: React.FC<ViewModalProps> = ({
     setNeedsRefreshOnExpand(true);
     clearAllMetricData();
   };
+
+  useEffect(() => {
+    const name = preferredProcessName?.trim();
+    if (!name) return;
+    const processTabAvailable = tabOptions.some(
+      (item) => String(item.value) === HOST_PROCESS_METRICS_TAB,
+    );
+    if (!processTabAvailable) return;
+    if (!isHostProcessMetricsTab(activeTab)) {
+      setProcessFilterNames([name]);
+      setActiveTab(HOST_PROCESS_METRICS_TAB);
+      getInitData(HOST_PROCESS_METRICS_TAB);
+      return;
+    }
+    handleProcessFilterChange([name]);
+  }, [preferredProcessName]);
 
   const handleMetricVisible = useCallback(
     (metric: MetricItem) => {

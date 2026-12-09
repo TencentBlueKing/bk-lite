@@ -107,6 +107,42 @@ describe('application topology bands', () => {
     expect(layout.edges.map((edge) => edge.id)).toEqual(['a', 'b']);
   });
 
+  it('grows only hosts that have monitor processes and starts edges at the new bottom', () => {
+    const layout = buildApplicationTopologyLayout({
+      centerId: CENTER,
+      laneWidth: 900,
+      nodes: [
+        {
+          id: CENTER,
+          name: '系统甲',
+          model_id: 'system',
+          app_topo_layer: 'system',
+        },
+        {
+          id: HOST,
+          name: 'host-01',
+          model_id: 'host',
+          app_topo_layer: 'host',
+          processes: [{ id: 'proc-java', name: 'java', alert_count: 1, max_level: 'critical' }],
+          process_overflow: 2,
+        },
+        {
+          id: CACHE,
+          name: 'redis-01',
+          model_id: 'redis',
+          app_topo_layer: 'appService',
+        },
+      ],
+      links: [{ id: 'down', source: HOST, target: CACHE }],
+    });
+    const byId = Object.fromEntries(layout.nodes.map((node) => [node.id, node]));
+    expect(byId[HOST].boxHeight).toBe(APPLICATION_TOPOLOGY_NODE.height + 28);
+    expect(byId[CACHE].boxHeight).toBe(APPLICATION_TOPOLOGY_NODE.height);
+    expect(byId[CENTER].boxHeight).toBe(APPLICATION_TOPOLOGY_NODE.height);
+    const edge = layout.edges.find((item) => item.id === 'down');
+    expect(edge?.points[0]?.y).toBe(byId[HOST].y + byId[HOST].boxHeight);
+  });
+
   it('keeps catalog model display names on band nodes', () => {
     const layout = buildApplicationTopologyLayout({
       centerId: CENTER,
