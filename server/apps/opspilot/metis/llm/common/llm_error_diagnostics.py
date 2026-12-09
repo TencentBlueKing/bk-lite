@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+import re
 from types import SimpleNamespace
 from typing import Any, Mapping
 
@@ -185,6 +187,70 @@ def classify_llm_error(exc: BaseException | None) -> dict[str, Any]:
         "status_code": status,
         "detail": str(exc or "")[:800],
     }
+
+
+_TRACEBACK_MARKERS = (
+    "Traceback (most recent call last):",
+    "During handling of the above exception",
+    "The above exception was the direct cause of the following exception",
+)
+_FILE_LINE_RE = re.compile(r'^\s*File ".+", line \d+')
+_CARET_LINE_RE = re.compile(r"^\s*\^+\s*$")
+_SOURCE_LINE_RE = re.compile(r"^\s*(raise |return |await |async def |def |import |from \S+ import )")
+_ERROR_MESSAGE_RE = re.compile(r"""['"]message['"]\s*:\s*['"]([^'"]{1,500})['"]""", re.IGNORECASE)
+
+
+def provider_error_message(text: str) -> str:
+    """取出上游 error.message。没有该字段时返回空字符串。"""
+    start = text.find("{")
+    if start >= 0:
+        try:
+            payload = ast.literal_eval(text[start:])
+        except (SyntaxError, ValueError):
+            payload = None
+        if isinstance(payload, dict):
+            error = payload.get("error", payload)
+            if isinstance(error, dict):
+                message = error.get("message")
+                if isinstance(message, str) and message.strip():
+                    return " ".join(message.split())[:500]
+    match = _ERROR_MESSAGE_RE.search(text)
+    if not match:
+        return ""
+    return " ".join(match.group(1).split())[:500]
+
+
+def exception_content(exc: BaseException | str, *, limit: int = 500) -> str:
+    """给用户看的异常正文。去掉堆栈、源码行和 File/line。"""
+    raw = exc if isinstance(exc, str) else str(exc or "")
+    for marker in _TRACEBACK_MARKERS:
+        cut = raw.find(marker)
+        if cut >= 0:
+            raw = raw[:cut]
+    kept = []
+    for line in raw.splitlines():
+        if _FILE_LINE_RE.match(line) or _CARET_LINE_RE.match(line) or _SOURCE_LINE_RE.match(line):
+            continue
+        kept.append(line)
+    text = " ".join(" ".join(kept).split())
+    extracted = provider_error_message(text)
+    if extracted:
+        return extracted[:limit]
+    return text[:limit]
+
+
+def append_exception_content(lead: str, exc: BaseException | str, *, limit: int = 500) -> str:
+    content = exception_content(exc, limit=limit)
+    if not content or content in lead:
+        return lead
+    return f"{lead}\n{content}"
+
+
+def provider_llm_failure(exc: BaseException | str) -> bool:
+    """连接、鉴权、限流、参数拒绝这类模型失败。普通代码异常不算。"""
+    if not isinstance(exc, BaseException):
+        return False
+    return classify_llm_error(exc)["code"] != LLM_ERROR_UNKNOWN
 
 
 def localized_llm_user_message(classification: Mapping[str, Any], locale: str | None = None) -> str:

@@ -377,14 +377,15 @@ def test_model_target_picker_binds_the_authorized_id_on_the_first_click():
     from apps.opspilot.utils.pending_question import peek_pending_question
 
     answer = _ask_about_job_target(
-        "这次作业在哪台主机执行？",
+        "这次作业在默认容器节点（node_mgmt:default-container）执行吗？",
         "single_select",
         ["默认容器节点（172.19.0.13，Linux，容器类型）", "取消本次任务，暂不执行"],
     )
     pending = peek_pending_question("thread:job-target-picker")
     choice = pending["options"][0]
     assert answer["jump_to"] == "end"
-    assert choice["label"] == "默认容器节点 172.19.0.13 (node_mgmt:default-container)"
+    assert choice["label"] == "默认容器节点（172.19.0.13）"
+    assert "node_mgmt:" not in answer["messages"][-1].content
     assert pending["options"][-1]["label"] == "取消"
     assert pending["job_target_choice"]["options"][choice["key"]] == _JOB_TARGET
 
@@ -393,6 +394,23 @@ def test_model_target_picker_binds_the_authorized_id_on_the_first_click():
     resumed = request["extra_config"]["pending_question"]
     assert resumed["selected_job_target"] == {**_JOB_TARGET, "owner": _JOB_OWNER}
     assert "job_target_inventory" not in resumed
+
+
+def test_job_target_picker_distinguishes_matching_display_names_and_ips():
+    from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_job_target_choice
+    from apps.opspilot.services.chat_service import _attach_pending_question
+    from apps.opspilot.utils.pending_question import peek_pending_question
+
+    scope = {"thread_id": "job-target-picker", "caller_identity": _JOB_OWNER}
+    targets = [_JOB_TARGET, {**_JOB_TARGET, "id": "another-container"}]
+    finalize_job_target_choice(targets, [], {"configurable": scope})
+    card = peek_pending_question("thread:job-target-picker")
+    options = card["options"][:2]
+    assert [option["label"] for option in options] == ["默认容器节点（172.19.0.13）（选项 1）", "默认容器节点（172.19.0.13）（选项 2）"]
+
+    reply = {"extra_config": {"caller_identity": _JOB_OWNER}}
+    _attach_pending_question(reply, {**scope, "user_message": options[1]["label"]})
+    assert reply["extra_config"]["pending_question"]["selected_job_target"]["id"] == "another-container"
 
 
 def test_model_target_picker_does_not_bind_conflicting_model_metadata():
@@ -443,7 +461,7 @@ def test_yes_no_card_binds_the_only_eligible_container_and_preserves_the_script_
     assert answer["jump_to"] == "end"
     pending = peek_pending_question("thread:job-target-picker")
     choice = pending["options"][0]
-    assert choice["label"] == "是，使用 默认容器节点 172.19.0.7 (node_mgmt:default-container)"
+    assert choice["label"] == "是，使用 默认容器节点（172.19.0.7）"
     assert pending["job_target_choice"]["owner"] == _JOB_OWNER
     assert pending["job_target_choice"]["options"] == {choice["key"]: _CONTAINER}
     assert "job_confirmation" not in pending

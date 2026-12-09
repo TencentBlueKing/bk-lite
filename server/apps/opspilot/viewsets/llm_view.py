@@ -531,6 +531,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
         except ValueError as e:
             return self.create_error_stream_response(str(e))
         discard_client_tool_actor(params)
+        params.pop("cluster_attachment_ids", None)
         params["username"] = request.user.username
         params["user_id"] = request.user.id
         try:
@@ -624,6 +625,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
         except ValueError as e:
             return self.create_error_stream_response(str(e))
         discard_client_tool_actor(params)
+        params.pop("cluster_attachment_ids", None)
         params["username"] = request.user.username
         params["user_id"] = request.user.id
         try:
@@ -683,20 +685,22 @@ class LLMViewSet(PinMixin, AuthViewSet):
             raw_attachment_ids = params.pop("attachment_ids", None)
             if raw_attachment_ids:
                 llm_model = LLMModel.objects.filter(id=params.get("llm_model")).first()
+                owner_key = saas_external_user_id(request.user)
+                team_id = str(get_current_team(request, "0"))
                 try:
+                    authorized = load_sendable_attachments(raw_attachment_ids, owner_key, team_id)
                     params["user_message"] = apply_current_turn_attachments(
                         params.get("user_message") or "",
                         raw_attachment_ids,
-                        owner_key=saas_external_user_id(request.user),
-                        team_id=str(get_current_team(request, "0")),
+                        owner_key=owner_key,
+                        team_id=team_id,
                         llm_model=llm_model,
                     )
+                    params["cluster_attachment_ids"] = [item.id for item in authorized]
                     params[ATTACHMENT_GRANT_KEY] = issue_attachment_grant(
-                        owner_key=saas_external_user_id(request.user),
-                        team_id=str(get_current_team(request, "0")),
-                        attachments=load_sendable_attachments(
-                            raw_attachment_ids, saas_external_user_id(request.user), str(get_current_team(request, "0"))
-                        ),
+                        owner_key=owner_key,
+                        team_id=team_id,
+                        attachments=authorized,
                     )
                 except ChatAttachmentError as exc:
                     return self.create_error_stream_response(exc.message)
@@ -1446,6 +1450,32 @@ class SkillToolsViewSet(AuthViewSet):
         result = get_mlops_module_data(
             "serving",
             "timeseries_predict_serving",
+            1,
+            500,
+            team_id,
+            actor_context=actor_context,
+            predictable_only=True,
+        )
+        return Response(result)
+
+    @action(detail=False, methods=["get"], url_path="log_clustering_servings")
+    @HasPermission("tool_list-View")
+    def log_clustering_servings(self, request):
+        """列出当前组织可选的日志聚类发布记录，供智能体绑定。"""
+        # 延迟导入：mlops.nats_api 会拉起预测视图，避免 OpsPilot 启动时加载。
+        from apps.mlops.nats_api import get_mlops_module_data
+
+        team_id = get_current_team(request)
+        if not team_id:
+            return Response({"result": False, "message": "当前组织不能为空"}, status=status.HTTP_400_BAD_REQUEST)
+        actor_context = {
+            "is_superuser": bool(getattr(request.user, "is_superuser", False)),
+            "group_list": getattr(request.user, "group_list", None) or [],
+            "locale": getattr(request.user, "locale", None) or "zh-Hans",
+        }
+        result = get_mlops_module_data(
+            "serving",
+            "log_clustering_serving",
             1,
             500,
             team_id,

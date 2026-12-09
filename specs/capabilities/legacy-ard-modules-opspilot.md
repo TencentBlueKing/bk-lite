@@ -85,6 +85,7 @@ AI 助手平台：Wiki 知识库、Bot 编排、LLM 厂商接入、工作流自�
 - LLM 客户端超时策略【已实现/已存在】：所有模型调用默认读取 `LLM_INVOKE_TIMEOUT`，缺省 300 秒；调用方可显式覆盖超时值，用于区分普通对话、通知节点优化和记忆写入等长耗时场景（`metis/llm/common/llm_client_factory.py:24-59`）。
 - 内置工具（`metis/llm/tools/tools_loader.py:31-52` 的 `ToolsLoader.TOOL_MODULES`，约 19 类）：attachment_file、agent_browser、browser_use、current_time（date）、duckduckgo（search）、elasticsearch、fetch、github、jenkins、kubernetes、kubernetes_data_collection、mssql、mysql、oracle、postgres、python、redis、shell、ssh；CMDB 工具当前仍未由 `ToolsLoader` 启用（`:35` 注释）。
 - monitor 工具不在 `TOOL_MODULES`，由 `services/builtin_tools.py:4,58` 单独装配（与 redis/mysql/oracle/mssql/attachment_file 一并作为内置工具暴露）。
+- `mlops` 在 `TOOL_MODULES` 中。子工具是 `mlops_predict_timeseries` 和 `mlops_predict_log_clustering`。绑定键分别是 `serving_ids` 和 `log_clustering_serving_ids`。每个子工具的说明只列自己的发布记录。日志聚类预测走 NATS `predict_log_clustering_serving`，不由 OpsPilot 直接请求容器。
 
 ### CMDB 工具实例响应契约【已实现】
 

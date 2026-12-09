@@ -1,17 +1,22 @@
 from typing import Any
 
-from django.db import models
-from django.db.models import ProtectedError
+from django.db import models, transaction
 from django.http import JsonResponse
+from rest_framework import status
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 
 from apps.core.decorators.api_permission import HasPermission
-from apps.core.utils.viewset_utils import AuthViewSet
+from apps.core.utils.platform_scope import bypasses_write_guard
+from apps.core.utils.viewset_utils import AuthViewSet, team_access_denied_message
 from apps.opspilot.models import EmbedProvider, LLMModel, OCRProvider, RerankProvider
 from apps.opspilot.models.model_provider_mgmt import ModelVendor
 from apps.opspilot.serializers.model_vendor_serializer import ModelVendorSerializer, ModelVendorTestConnectionSerializer
 from apps.opspilot.services.model_vendor_sync_service import ModelVendorSyncService
-from apps.opspilot.utils.vendor_model_mixin import protected_delete_response
+from apps.opspilot.viewsets.embed_view import EmbedProviderViewSet
+from apps.opspilot.viewsets.llm_view import LLMModelViewSet
+from apps.opspilot.viewsets.ocr_view import OCRProviderViewSet
+from apps.opspilot.viewsets.rerank_view import RerankProviderViewSet
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 
 
@@ -23,6 +28,12 @@ class ModelVendorViewSet(AuthViewSet):
     ordering = ("-id",)
     search_fields = ("name", "vendor_type")
     ORGANIZATION_FIELD = "team"  # ModelVendor.team 是 JSONField (list)
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if getattr(self, "action", None) == "destroy":
+            return queryset.select_for_update()
+        return queryset
 
     @HasPermission("provide_list-View")
     def list(self, request, *args, **kwargs):
@@ -73,18 +84,35 @@ class ModelVendorViewSet(AuthViewSet):
 
     @HasPermission("provide_list-Delete")
     def destroy(self, request, *args, **kwargs):
-        try:
+        with transaction.atomic():
             response = super().destroy(request, *args, **kwargs)
-        except ProtectedError as error:
-            # Vendor still referenced by LLMModel/EmbedProvider/RerankProvider/OCRProvider
-            # (on_delete=PROTECT); return a clean 400 instead of an unhandled 500.
-            return protected_delete_response(getattr(self, "loader", None), error, message_key="error.vendor_in_use")
-        if response.status_code >= 200 and response.status_code < 300:
+        if response.status_code == status.HTTP_204_NO_CONTENT:
             vendor_name = response.data.get("name") if isinstance(response.data, dict) else None
             if not vendor_name:
                 vendor_name = request.data.get("name", "")
             log_operation(request, "delete", "opspilot", f"删除模型供应商: {vendor_name}")
         return response
+
+    def _validate_destroy_access(self, request, instance):
+        access_error = super()._validate_destroy_access(request, instance)
+        if access_error is not None:
+            raise PermissionDenied(self.core_loader.get("error.no_permission_delete"))
+        if bypasses_write_guard(request.user, "opspilot"):
+            return None
+
+        vendor = ModelVendor.objects.filter(pk=instance.pk)
+        if not self.get_queryset_by_permission(request, vendor).exists():
+            raise PermissionDenied(team_access_denied_message(request, self.loader))
+
+        current_team = self._parse_current_team_cookie(request)
+        include_children = request.COOKIES.get("include_children", "0") == "1"
+        for viewset_class in (LLMModelViewSet, EmbedProviderViewSet, OCRProviderViewSet, RerankProviderViewSet):
+            model_viewset = viewset_class()
+            vendor_models = model_viewset.get_queryset().filter(vendor=instance).select_for_update().only("id", "team").order_by("pk")
+            if vendor_models and not model_viewset.get_has_permission(
+                request.user, vendor_models, current_team, is_list=True, include_children=include_children
+            ):
+                raise PermissionDenied(self.loader.get("error.vendor_model_delete_denied"))
 
     @action(methods=["POST"], detail=False)
     @HasPermission("provide_list-Add")

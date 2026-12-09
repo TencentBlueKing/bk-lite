@@ -210,6 +210,11 @@ export function applyChatContentEvent(
       const previous = state.userChoiceRequests?.find(
         (item) => item.choice_id === value.choice_id,
       );
+      const purpose = value.purpose === "job_target" || value.purpose === "job_confirmation" ? value.purpose : previous?.purpose;
+      const jobTargets = Array.isArray(value.job_targets)
+        && value.job_targets.every((label) => typeof label === "string" && label.trim())
+        ? value.job_targets
+        : previous?.job_targets;
       const request = {
         multiple: false,
         min_select: 1,
@@ -219,7 +224,8 @@ export function applyChatContentEvent(
         display_hint: "auto",
         ...timed,
         options: normalizeUserChoiceOptions(value.options),
-        purpose: value.purpose === "job_target" || value.purpose === "job_confirmation" ? value.purpose : previous?.purpose,
+        purpose,
+        job_targets: purpose === "job_confirmation" ? jobTargets : undefined,
         status: previous?.status ?? "pending",
         selected: previous?.selected,
         received_at: previous?.received_at ?? timed.received_at,

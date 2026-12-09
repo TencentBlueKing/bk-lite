@@ -84,13 +84,16 @@ def expire_open_run(task):
     if run is None:
         return None
     if _timeout_is_parked(run):
+        run.finished_at = now()
+        run.save(update_fields=["finished_at"])
         return _payload(run)
     error_stage = run.stage if run.stage in _ACTIVE_STAGES else ImmediateCollectionRun.STAGE_DISPATCH
     run.stage = ImmediateCollectionRun.STAGE_FAILED
     run.error_stage = error_stage
     run.error_code = "stage_timeout"
+    run.finished_at = now()
     _append_log(run, run.error_stage, _failure_text("stage_timeout"), "stage_timeout")
-    run.save(update_fields=["stage", "error_stage", "error_code", "logs"])
+    run.save(update_fields=["stage", "error_stage", "error_code", "finished_at", "logs"])
     return _payload(run)
 
 
@@ -100,6 +103,8 @@ def expire_stale_open_runs():
     current = now()
     for run in runs:
         if _timeout_is_parked(run):
+            expire_open_run(run.collect_task)
+            expired += 1
             continue
         budget = _stage_budget_seconds(run.collect_task)
         anchor = _last_activity_at(run)
@@ -346,6 +351,7 @@ class ImmediateCollectionService:
         run.save(update_fields=["stage", "logs"])
         task.exec_status = CollectRunStatusType.SUCCESS
         task.save(update_fields=["exec_status"])
+        _queue_sync(task.id)
         return _payload(run)
 
     @classmethod
@@ -418,7 +424,7 @@ def _timeout_is_parked(run) -> bool:
 
 
 def _resume_after_timeout(run) -> None:
-    """超时只表示这段还没收到回程。同一轮回程到达后继续，不再停在失败上。"""
+    """尚未结束的段超时，同一轮回程到达后继续。已经写下 finished_at 的记录不会进到这里。"""
     if not _timeout_is_parked(run):
         return
     run.stage = run.error_stage if run.error_stage in _ACTIVE_STAGES else ImmediateCollectionRun.STAGE_COLLECT

@@ -12,6 +12,7 @@ from asgiref.sync import sync_to_async
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.agent.deep_agent import DeepAgentGraph, DeepAgentRequest
+from apps.opspilot.metis.llm.common.llm_error_diagnostics import append_exception_content, exception_content
 
 
 def create_agent_instance(skill_type, chat_kwargs):
@@ -36,39 +37,33 @@ def create_agent_instance(skill_type, chat_kwargs):
 
 
 def normalize_llm_error_message(error_msg: str) -> str:
-    """
-    标准化 LLM 错误信息，返回用户友好的错误描述
-
-    Args:
-        error_msg: 原始错误信息字符串
-
-    Returns:
-        str: 友好的错误信息
-    """
-    # OpenAI 兼容错误码
-    if "Error code: 502" in error_msg:
-        return "LLM服务暂时不可用(502)，请检查模型配置或稍后重试"
-    elif "Error code: 503" in error_msg:
-        return "LLM服务过载(503)，请稍后重试"
-    elif "Error code: 504" in error_msg:
-        return "LLM服务响应超时(504)，请稍后重试"
-    elif "Error code: 401" in error_msg:
-        return "LLM API密钥无效(401)，请检查模型配置"
-    elif "Error code: 429" in error_msg:
-        return "LLM请求频率超限(429)，请稍后重试"
-    # Anthropic 特有错误
-    elif "authentication_error" in error_msg.lower() or "invalid x-api-key" in error_msg.lower():
-        return "Anthropic API密钥无效，请检查模型配置"
-    elif "rate_limit_error" in error_msg.lower():
-        return "Anthropic请求频率超限，请稍后重试"
-    elif "overloaded_error" in error_msg.lower():
-        return "Anthropic服务过载，请稍后重试"
-    elif "invalid_request_error" in error_msg.lower():
-        return f"Anthropic请求参数错误: {error_msg}"
-    elif "Connection" in error_msg or "timeout" in error_msg.lower():
-        return f"LLM服务连接失败: {error_msg}"
+    """标准化 LLM 错误信息，并附上不含堆栈的异常正文。"""
+    raw = error_msg or ""
+    content = exception_content(raw)
+    lowered = raw.lower()
+    if "Error code: 502" in raw:
+        lead = "LLM服务暂时不可用(502)，请检查模型配置或稍后重试"
+    elif "Error code: 503" in raw:
+        lead = "LLM服务过载(503)，请稍后重试"
+    elif "Error code: 504" in raw:
+        lead = "LLM服务响应超时(504)，请稍后重试"
+    elif "Error code: 401" in raw:
+        lead = "LLM API密钥无效(401)，请检查模型配置"
+    elif "Error code: 429" in raw:
+        lead = "LLM请求频率超限(429)，请稍后重试"
+    elif "authentication_error" in lowered or "invalid x-api-key" in lowered:
+        lead = "Anthropic API密钥无效，请检查模型配置"
+    elif "rate_limit_error" in lowered:
+        lead = "Anthropic请求频率超限，请稍后重试"
+    elif "overloaded_error" in lowered:
+        lead = "Anthropic服务过载，请稍后重试"
+    elif "invalid_request_error" in lowered:
+        lead = f"Anthropic请求参数错误: {content}"
+    elif "Connection" in raw or "timeout" in lowered:
+        lead = f"LLM服务连接失败: {content}"
     else:
-        return f"流式处理错误: {error_msg}"
+        lead = f"流式处理错误: {content}"
+    return append_exception_content(lead, content)
 
 
 def run_async_generator_in_loop(async_gen_func):

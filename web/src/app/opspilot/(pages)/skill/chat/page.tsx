@@ -451,6 +451,7 @@ const SkillWebChatPage: React.FC = () => {
                 onDistributeReady={(fileIds) => {
                   pendingDistributeIds.current[chat.id] = fileIds;
                 }}
+                userTextLimit={4000}
               />
             </div>
           ))

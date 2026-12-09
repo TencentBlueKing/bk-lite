@@ -16,6 +16,9 @@ class LoginAuthBindingUnmatchedActionChoices(models.TextChoices):
     CREATE = "create", _("Create User")
 
 
+BUILTIN_LOGIN_AUTH_PROVIDER_KEY = "bk_lite_builtin"
+
+
 class LoginAuthBinding(MaintainerInfo, TimeInfo):
     name = models.CharField(max_length=100)
     integration_instance = models.ForeignKey("system_mgmt.IntegrationInstance", on_delete=models.CASCADE, related_name="login_auth_bindings")
@@ -31,6 +34,7 @@ class LoginAuthBinding(MaintainerInfo, TimeInfo):
         default=LoginAuthBindingUnmatchedActionChoices.DENY,
     )
     default_group_name = models.CharField(max_length=100, blank=True, default="")
+    default_group_id = models.PositiveIntegerField(null=True, blank=True)
 
     class Meta:
         ordering = ("order", "id")

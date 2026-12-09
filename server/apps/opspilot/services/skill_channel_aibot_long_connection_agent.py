@@ -231,7 +231,8 @@ def _run(request: AnswerRequest) -> None:
     params["execution_id"] = str(uuid.uuid4())
     params["chat_history"] = history
     params["skill_session_id"] = target.session_id
-    if getattr(channel, "channel_type", "") == SkillChannelChoices.FEISHU:
+    text_choice_channels = {SkillChannelChoices.FEISHU, *skill_channel_chat_service.PLAIN_TEXT_CHOICE_CHANNEL_TYPES}
+    if getattr(channel, "channel_type", "") in text_choice_channels:
         params["feishu_text_choice"] = True
     if actor is not None and getattr(target, "id", None):
         attach_server_tool_actor(params, channel_id=channel.id, user_id=actor.id, conversation_id=target.id)

@@ -461,6 +461,7 @@ const useJobApi = () => {
       file_source?: 'upload' | 'target';
       source_target_id?: number;
       source_target_ids?: number[];
+      source_node_ids?: string[];
       group_by_source?: boolean;
       source_file_path?: string;
       target_source: ExecutionTargetSource;

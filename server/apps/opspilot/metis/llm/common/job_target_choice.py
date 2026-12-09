@@ -107,6 +107,13 @@ def target_label(target):
     return " ".join(part for part in (target["name"], target["ip"], f"({target['source']}:{target['id']})") if part)
 
 
+def target_display_label(target):
+    name, ip = target.get("name"), target.get("ip")
+    if name and ip and name != ip:
+        return f"{name}（{ip}）"
+    return name or ip or f"目标编号 {target['id']}"
+
+
 def selected_job_targets(selection):
     if not selection:
         return []

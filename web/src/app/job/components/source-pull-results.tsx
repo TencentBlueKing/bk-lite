@@ -18,8 +18,10 @@ interface TargetResult {
   file_results?: WriteResult[];
 }
 
+type SourceTargetId = NonNullable<JobRecordFile['source_target_id']>;
+
 export function sourceRows(files: JobRecordFile[] = []) {
-  const rows = new Map<number, { id: number; host: string; ip: string; count: number; bytes: number; error: string }>();
+  const rows = new Map<SourceTargetId, { id: SourceTargetId; host: string; ip: string; count: number; bytes: number; error: string }>();
   for (const f of files) {
     if (f.source_kind !== 'target' || !f.source_target_id) continue;
     const id = f.source_target_id;

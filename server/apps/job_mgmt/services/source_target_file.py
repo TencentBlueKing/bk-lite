@@ -111,6 +111,20 @@ def decode_chunk(raw, length):
     return piece
 
 
+def node_output(node_id, command, timeout, windows):
+    """在节点管理的节点上本地执行，返回命令标准输出。"""
+    result = Executor(node_id).execute_local(
+        command,
+        timeout=min(int(timeout or 120), 120),
+        shell="powershell" if windows else "sh",
+    )
+    if isinstance(result, str):
+        return result
+    if isinstance(result, dict) and result.get("success") is not False:
+        return result.get("result") or result.get("stdout") or ""
+    raise SourceFileError("源主机命令失败，请检查路径及读取权限")
+
+
 def linux_output(runner, execution, target, command):
     creds = runner._build_ssh_credentials(target, execution=execution)
     node = runner._get_ansible_node(target.cloud_region_id) if target.driver == ExecutorDriver.ANSIBLE else creds.get("node_id")
