@@ -127,6 +127,36 @@ const AlarmFilters: React.FC<Props> = ({
             </Collapse>
           </div>
         ))}
+        <div className={alertStyle.item}>
+          <Collapse
+            title={
+              <div className={alertStyle.header}>
+                <span>{t('alarms.alertObject')}</span>
+                <ClearOutlined
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    clearFilters('resource_names');
+                  }}
+                  className={alertStyle.clearIcon}
+                />
+              </div>
+            }
+          >
+            <Select<string[]>
+              className="w-full"
+              mode="tags"
+              open={false}
+              suffixIcon={null}
+              allowClear
+              maxCount={50}
+              maxLength={128}
+              aria-label={t('alarms.alertObject')}
+              placeholder={t('alarms.alertObjectPlaceholder')}
+              value={filters.resource_names}
+              onChange={(next) => onFilterChange(normalizeRuleTags(next).slice(0, 50), 'resource_names')}
+            />
+          </Collapse>
+        </div>
         {filterSource && (
           <div className={alertStyle.item}>
             <Collapse
