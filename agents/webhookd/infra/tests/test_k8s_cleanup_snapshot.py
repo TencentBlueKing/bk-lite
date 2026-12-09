@@ -61,6 +61,6 @@ def test_telegraf_preserves_source_timestamps_and_metric_names():
     parsed = tomllib.loads(data["telegraf.conf"])
     source = parsed["inputs"]["exec"][0]
     assert source["data_format"] == "prometheus"
-    assert source["prometheus_metric_version"] == 2
+    assert "prometheus_metric_version" not in source
     assert source["prometheus_ignore_timestamp"] is False
     assert source["name_override"] == "prometheus"

@@ -41,6 +41,8 @@ interface TreeTransferProps {
   enableSubGroupSelect?: boolean;
   inheritedRoleIds?: React.Key[];
   inheritedRoleSourceMap?: Record<string, string>;
+  titles?: React.ReactNode[];
+  targetContent?: React.ReactNode;
 }
 
 export { flattenRoleData };
@@ -61,6 +63,8 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
   enableSubGroupSelect = false,
   inheritedRoleIds = [],
   inheritedRoleSourceMap = {},
+  titles,
+  targetContent,
 }) => {
   const { t } = useTranslation();
   const [isPermissionModalVisible, setIsPermissionModalVisible] = useState<boolean>(false);
@@ -119,7 +123,6 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
     ));
     // selectedKeys 不进 deps：勾选 / 「全部子组织」不得按祖先重开已收起的长列表。
     // 编辑态由 loading 卸挂保证首次挂载已带真实选中项；此处读 selectedKeysRef。
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 见上
   }, [leftSearchValue, treeData, mode, t]);
 
   const filteredRightData = useMemo(() => {
@@ -184,7 +187,8 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
           oneWay
           dataSource={transferDataSource}
           targetKeys={selectedKeys.map((key) => String(key))}
-          className="tree-transfer"
+          titles={titles}
+          className={`tree-transfer${targetContent ? ' [&_.ant-transfer-list-header-selected]:hidden' : ''}`}
           render={(item) => item.title}
           showSelectAll={false}
           disabled={disabled || loading}
@@ -222,6 +226,9 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
                 />
               );
             } else if (direction === 'right') {
+              if (targetContent) {
+                return targetContent;
+              }
               return (
                 <TransferRightTree
                   treeData={treeData}

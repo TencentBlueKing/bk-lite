@@ -49,7 +49,7 @@ const defaultPermissions: Permissions = {};
 
 const appMenuInvalidators = new Set<() => void>();
 
-/** Drop the in-memory menu cache so the next read uses the latest grants. */
+/** Drop the in-memory menu cache and refetch. Keep the current chrome until the new grants arrive. */
 export function invalidateAppMenus() {
   appMenuInvalidators.forEach((invalidate) => invalidate());
 }
@@ -73,6 +73,8 @@ export const PermissionsProvider = ({ children }: { children: ReactNode }) => {
   const [menuClientId, setMenuClientId] = useState<string | null>(null);
   const [requestGuard] = useState(createLatestRequestGuard);
   const clientMenuCacheRef = useRef<Record<string, ClientMenuCacheEntry>>({});
+  const menuItemsRef = useRef<MenuItem[]>([]);
+  menuItemsRef.current = menuItems;
 
   const collectPermissionOperations = (permissions: MenuItem[]): { [key: string]: string[] } => {
     const permissionMap: { [key: string]: string[] } = {};
@@ -110,7 +112,7 @@ export const PermissionsProvider = ({ children }: { children: ReactNode }) => {
     setLoading(false);
   }, [menuClientId, routeClientId, shouldFetchAppMenus]);
 
-  const fetchMenus = useCallback(async () => {
+  const fetchMenus = useCallback(async (options?: { keepVisible?: boolean }) => {
     if (isSessionExpiredState()) {
       setLoading(false);
       return;
@@ -134,11 +136,14 @@ export const PermissionsProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
 
+    const keepVisible = Boolean(options?.keepVisible && menuItemsRef.current.length > 0);
     const requestId = requestGuard.begin();
-    setMenuItems([]);
-    setPermissions(defaultPermissions);
-    setMenuClientId(routeClientId);
-    setLoading(true);
+    if (!keepVisible) {
+      setMenuItems([]);
+      setPermissions(defaultPermissions);
+      setMenuClientId(routeClientId);
+      setLoading(true);
+    }
 
     try {
       const clientName = mapClientName(routeClientId);
@@ -188,8 +193,10 @@ export const PermissionsProvider = ({ children }: { children: ReactNode }) => {
     } catch (err) {
       console.error('Failed to fetch menus:', err);
       requestGuard.commitIfCurrent(requestId, () => {
-        setMenuItems([]);
-        setPermissions(defaultPermissions);
+        if (!keepVisible) {
+          setMenuItems([]);
+          setPermissions(defaultPermissions);
+        }
         setMenuClientId(routeClientId);
         setLoading(false);
       });
@@ -202,7 +209,7 @@ export const PermissionsProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     const invalidate = () => {
       clientMenuCacheRef.current = {};
-      void fetchMenusRef.current();
+      void fetchMenusRef.current({ keepVisible: true });
     };
     appMenuInvalidators.add(invalidate);
     return () => {

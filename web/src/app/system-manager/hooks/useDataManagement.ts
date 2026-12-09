@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { message } from 'antd';
 import type { FormInstance } from 'antd';
 import { useTranslation } from '@/utils/i18n';
@@ -50,7 +50,7 @@ export function useDataList({ clientId }: UseDataListParams) {
 
   useEffect(() => {
     fetchDataList();
-  }, [currentPage, pageSize]);
+  }, [currentPage, pageSize, clientId]);
 
   const handleTableChange = useCallback((page: number, size?: number) => {
     setCurrentPage(page);
@@ -99,28 +99,63 @@ interface UseModuleConfigParams {
 
 export function useModuleConfig({ clientId }: UseModuleConfigParams) {
   const [supportedModules, setSupportedModules] = useState<string[]>([]);
-  const [moduleConfigLoading, setModuleConfigLoading] = useState(false);
+  const [moduleConfigLoading, setModuleConfigLoading] = useState(() => Boolean(clientId));
   const [moduleConfigs, setModuleConfigs] = useState<ModuleItem[]>([]);
 
   const { getAppModules } = useRoleApi();
+  const getAppModulesRef = useRef(getAppModules);
+  getAppModulesRef.current = getAppModules;
+  const loadingForRef = useRef<string | null>(null);
+  const loadedForRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!clientId) {
+      loadingForRef.current = null;
+      setModuleConfigLoading(false);
+      return;
+    }
+    if (loadedForRef.current === clientId) {
+      return;
+    }
+    setSupportedModules([]);
+    setModuleConfigs([]);
+    setModuleConfigLoading(true);
+  }, [clientId]);
 
   const fetchAppModules = useCallback(async () => {
-    if (!clientId || moduleConfigLoading) return;
+    if (!clientId) {
+      return;
+    }
+    if (loadedForRef.current === clientId || loadingForRef.current === clientId) {
+      return;
+    }
 
+    const requestClient = clientId;
+    loadingForRef.current = requestClient;
+    setModuleConfigLoading(true);
     try {
-      setModuleConfigLoading(true);
-      const modules = await getAppModules({ params: { app: clientId } });
-      const moduleNames = buildModulesMap(modules);
-      setSupportedModules(moduleNames);
-      setModuleConfigs(modules);
+      const modules = await getAppModulesRef.current({ params: { app: requestClient } });
+      if (loadingForRef.current !== requestClient) {
+        return;
+      }
+      const list = Array.isArray(modules) ? modules : [];
+      setSupportedModules(buildModulesMap(list));
+      setModuleConfigs(list);
+      loadedForRef.current = requestClient;
     } catch (error) {
       console.error('Failed to fetch app modules:', error);
+      if (loadingForRef.current !== requestClient) {
+        return;
+      }
       setSupportedModules([]);
       setModuleConfigs([]);
     } finally {
-      setModuleConfigLoading(false);
+      if (loadingForRef.current === requestClient) {
+        loadingForRef.current = null;
+        setModuleConfigLoading(false);
+      }
     }
-  }, [clientId, moduleConfigLoading, getAppModules]);
+  }, [clientId]);
 
   return {
     supportedModules,

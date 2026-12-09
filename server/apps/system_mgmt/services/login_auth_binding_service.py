@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from apps.core.logger import safe_exception_info
 from apps.core.logger import system_mgmt_logger as logger
-from apps.system_mgmt.models import Group, LoginAuthBinding, LoginAuthBindingUnmatchedActionChoices, Role, User
+from apps.system_mgmt.models import BUILTIN_LOGIN_AUTH_PROVIDER_KEY, Group, LoginAuthBinding, LoginAuthBindingUnmatchedActionChoices, Role, User
 from apps.system_mgmt.providers import RuntimeApplicationService
 from apps.system_mgmt.providers.builtin.blueking.adapters.client import retrieve_user_profile
 from apps.system_mgmt.providers.builtin.wecom.adapters.client import fetch_member_profile
@@ -38,7 +38,6 @@ def _default_platform_role_ids() -> list:
 
 
 BLUEKING_PROVIDER_KEY = "blueking"
-_OPS_PILOT_GUEST_PROVIDERS = {"wechat", "feishu", "wecom", "blueking"}
 _PROFILE_ENRICH_TEMPLATE = "event=login_auth_profile_enrich_failed binding_id=%s provider_key=%s failed_stage=%s error_type=%s"
 _PROFILE_UNAVAILABLE_MESSAGE = "Failed to read the external user profile"
 
@@ -238,6 +237,43 @@ def _enrich_external_user_for_create(binding: LoginAuthBinding, external_user: d
     return _merge_login_profile(external_user, profile)
 
 
+def unmatched_create_allowed(instance) -> bool:
+    return getattr(instance, "provider_key", "") != BUILTIN_LOGIN_AUTH_PROVIDER_KEY
+
+
+def _resolve_target_group(binding: LoginAuthBinding, *, allow_guest_fallback: bool):
+    group_id = binding.default_group_id
+    if group_id:
+        return Group.objects.filter(id=group_id, is_delete=False).first()
+
+    default_group_name = (binding.default_group_name or "").strip()
+    if not default_group_name and allow_guest_fallback:
+        default_group_name = "OpsPilotGuest"
+    if not default_group_name:
+        return None
+    default_group, _ = Group.objects.get_or_create(name=default_group_name, parent_id=0)
+    if default_group.is_delete:
+        return None
+    return default_group
+
+
+def _append_target_group(user, group):
+    if group is None:
+        return user
+    groups = list(user.group_list or [])
+    if group.id in groups:
+        return user
+    groups.append(group.id)
+    user.group_list = groups
+    user.save(update_fields=["group_list"])
+    logger.info(
+        "event=login_auth_group_appended user_id=%s group_id=%s",
+        user.id,
+        group.id,
+    )
+    return user
+
+
 def _resolve_platform_user(binding: LoginAuthBinding, external_user: dict):
     platform_field = binding.platform_field
     external_value = external_user.get(binding.external_field) or external_user.get("openid") or ""
@@ -246,26 +282,22 @@ def _resolve_platform_user(binding: LoginAuthBinding, external_user: dict):
 
     filter_kwargs = {platform_field: external_value}
     user = User.objects.filter(**filter_kwargs).first()
+    create_allowed = unmatched_create_allowed(binding.integration_instance)
+    create_requested = binding.unmatched_user_action == LoginAuthBindingUnmatchedActionChoices.CREATE
     if user:
-        # 登录认证不修改已有用户资料(display_name / email / phone / group_list / role_list),
-        # last_login 由 login_with_binding 外层刷。
+        # 登录认证不修改已有用户资料(display_name / email / phone / role_list)。
+        # 绑定选择创建且有组织 ID 时只追加该组，不删除已有组。空组织不追加 Guest。
+        if create_allowed and create_requested:
+            return _append_target_group(user, _resolve_target_group(binding, allow_guest_fallback=False))
         return user
 
-    if binding.unmatched_user_action != LoginAuthBindingUnmatchedActionChoices.CREATE:
+    if not create_allowed or not create_requested:
         return None
 
     external_user = _enrich_external_user_for_create(binding, external_user)
 
-    # 未填默认组织时进入 OpsPilotGuest，以便进入 ops-console 首页后触发
-    # init_user_set 首次登录创建组织弹窗。已填写的组织名称仍然优先。
     provider_key = binding.integration_instance.provider_key
-    default_group_name = binding.default_group_name
-    if not default_group_name and provider_key in _OPS_PILOT_GUEST_PROVIDERS:
-        default_group_name = "OpsPilotGuest"
-
-    default_group = None
-    if default_group_name:
-        default_group, _ = Group.objects.get_or_create(name=default_group_name, parent_id=0)
+    default_group = _resolve_target_group(binding, allow_guest_fallback=True)
 
     if provider_key == "wechat":
         username = external_user.get("openid") or external_value

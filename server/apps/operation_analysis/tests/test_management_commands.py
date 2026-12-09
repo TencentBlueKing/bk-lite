@@ -156,7 +156,7 @@ def test_init_default_namespace_rejects_incomplete_nats_options_without_writing(
 def test_batch_init_warns_and_continues_when_default_namespace_config_is_invalid(settings):
     from apps.system_mgmt.models.user import Group
 
-    Group.objects.create(name="Default", parent_id=0)
+    Group.objects.create(name="Default", parent_id=0, is_builtin=True)
     settings.NATS_SERVERS = "nats://user:secret@[bad:4222"
     settings.NATS_OPTIONS = {}
     output = StringIO()
@@ -445,13 +445,10 @@ def test_init_source_api_data_creates_cloud_cost_distribution_contract(settings)
     fields = {item["key"]: item for item in source.field_schema}
 
     assert source.chart_type == ["topN"]
-    assert params["group_by"] == {
-        "name": "group_by",
-        "type": "string",
-        "value": "instance_type",
-        "alias_name": "排行主体",
-        "filterType": "params",
-    }
+    assert params["group_by"]["value"] == "instance_type"
+    assert params["group_by"]["alias_name"] == "分组维度"
+    assert params["group_by"]["inputConfig"]["control"] == "select"
+    assert params["group_by"]["required"] is True
     assert "options" not in params["group_by"]
     assert fields["key"]["value_type"] == "string"
     assert fields["total_cost"]["value_type"] == "number"

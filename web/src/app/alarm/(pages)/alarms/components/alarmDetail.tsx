@@ -11,6 +11,7 @@ import Icon from '@/components/icon';
 import DeclareIncident from './declareIncident';
 import RelatedAlertsPanel from './relatedAlertsPanel';
 import { useTranslation } from '@/utils/i18n';
+import { monitorInstanceDetailHref } from '@/utils/embeddedModuleHref';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useAlarmApi } from '@/app/alarm/api/alarms';
 import { useSettingApi } from '@/app/alarm/api/settings';
@@ -587,6 +588,8 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig & { readonly?: boolean }>(
                 identifier={currentObject?.monitorId || ''}
                 identifierProp="monitorId"
                 toolbarStart={renderObjectSwitcher()}
+                fallbackOpenHref={monitorInstanceDetailHref(currentObject?.monitorId || '')}
+                fallbackOpenLabel={t('monitor.views.openInMonitor')}
               />
             </div>
           )}

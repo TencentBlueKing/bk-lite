@@ -683,6 +683,13 @@
       "template": "rate(mongodb_page_faults{__$labels__}[__$window__])"
     },
     {
+      "id": "dashboard:v1:14e7e53a",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "max by (container_name) (docker_container_mem_usage_percent{__$labels__})"
+    },
+    {
       "id": "dashboard:v1:14f738cf",
       "object_names": [
         "Mysql"
@@ -1363,6 +1370,13 @@
       "template": "sum without (db) (rate(postgresql_xact_commit{__$labels__}[__$window__]))"
     },
     {
+      "id": "dashboard:v1:295dd961",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "tlast_over_time(docker_container_mem_usage_percent{__$labels__}[20m])"
+    },
+    {
       "id": "dashboard:v1:29def2cf",
       "object_names": [
         "Router"
@@ -1382,6 +1396,13 @@
         "Exchange"
       ],
       "template": "http_response_result_code{instance_type=\"exchange\", endpoint=\"ews\", __$labels__}"
+    },
+    {
+      "id": "dashboard:v1:2a745774",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "max by (container_name) (docker_container_mem_usage{__$labels__})"
     },
     {
       "id": "dashboard:v1:2af7dd93",
@@ -1508,6 +1529,13 @@
         "IIS"
       ],
       "template": "win_iis_web_service_Maximum_Connections{instance_type=\"iis\", instance=\"_Total\", __$labels__}"
+    },
+    {
+      "id": "dashboard:v1:2f6dab93",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "last_over_time(docker_n_containers_stopped{__$labels__}[20m])"
     },
     {
       "id": "dashboard:v1:2fc2832b",
@@ -1676,6 +1704,13 @@
         "IIS"
       ],
       "template": "max(win_iis_http_queue_MaxQueueItemAge{instance_type=\"iis\", instance!=\"_Total\", __$labels__})"
+    },
+    {
+      "id": "dashboard:v1:34b3ded9",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "max by (container_name) (docker_container_status_restart_count{__$labels__})"
     },
     {
       "id": "dashboard:v1:34cac749",
@@ -1874,6 +1909,13 @@
         "Zookeeper"
       ],
       "template": "zookeeper_outstanding_requests{__$labels__}"
+    },
+    {
+      "id": "dashboard:v1:394be190",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "tlast_over_time(docker_container_cpu_usage_percent{__$labels__}[20m])"
     },
     {
       "id": "dashboard:v1:394cf2e3",
@@ -2766,6 +2808,13 @@
       "template": "count({instance_type='activemq', collect_type='middleware', __$labels__}) by (instance_id)"
     },
     {
+      "id": "dashboard:v1:55471060",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "tlast_over_time(docker_container_status_restart_count{__$labels__}[20m])"
+    },
+    {
       "id": "dashboard:v1:55833b43",
       "object_names": [
         "Postgres"
@@ -2988,6 +3037,13 @@
         "ElasticSearch"
       ],
       "template": "elasticsearch_process_open_file_descriptors{__$labels__}"
+    },
+    {
+      "id": "dashboard:v1:5b33cc15",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "max(docker_n_containers_running{__$labels__})"
     },
     {
       "id": "dashboard:v1:5b47bda9",
@@ -3319,6 +3375,13 @@
         "Node"
       ],
       "template": "prometheus_remote_write_mem_shared{instance_type=\"k8s\", __$labels__}"
+    },
+    {
+      "id": "dashboard:v1:65eb467c",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "tlast_over_time(docker_n_containers{__$labels__}[24h])"
     },
     {
       "id": "dashboard:v1:65ffa41a",
@@ -3700,6 +3763,13 @@
       "template": "histogram_quantile(0.99, sum by (instance_id, le) (label_replace(rate({__name__=~\"sglang:e2e_request_latency_seconds_[0-9.]+\", __$labels__}[5m]) keep_metric_names, \"le\", \"$1\", \"__name__\", \"sglang:e2e_request_latency_seconds_(.+)\") or label_replace(rate({__name__=\"sglang:e2e_request_latency_seconds_+Inf\", __$labels__}[5m]) keep_metric_names, \"le\", \"+Inf\", \"__name__\", \".*\")))"
     },
     {
+      "id": "dashboard:v1:7438dbc9",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "last_over_time(docker_n_containers{__$labels__}[20m])"
+    },
+    {
       "id": "dashboard:v1:74481caa",
       "object_names": [
         "Kafka"
@@ -3798,6 +3868,13 @@
       "template": "sum by (instance_id) (rate(sqlserver_database_io_writes{__$labels__}[__$window__]))"
     },
     {
+      "id": "dashboard:v1:79254d73",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "max(docker_n_containers_stopped{__$labels__})"
+    },
+    {
       "id": "dashboard:v1:799bc026",
       "object_names": [
         "Tomcat"
@@ -3859,6 +3936,20 @@
         "Access"
       ],
       "template": "count({instance_type='access', __$labels__}) by (instance_id)"
+    },
+    {
+      "id": "dashboard:v1:7ada064d",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "max by (container_name) (docker_container_cpu_usage_percent{__$labels__})"
+    },
+    {
+      "id": "dashboard:v1:7b4d1283",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "sum by (container_name) (rate(docker_container_blkio_io_service_bytes_recursive_write{__$labels__}[__$rate_window__]))"
     },
     {
       "id": "dashboard:v1:7b994982",
@@ -3938,6 +4029,13 @@
       "template": "tomcat_connector_current_thread_count{__$labels__}"
     },
     {
+      "id": "dashboard:v1:7e67a20d",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "last_over_time(docker_n_containers_running{__$labels__}[20m])"
+    },
+    {
       "id": "dashboard:v1:7f4a6f2a",
       "object_names": [
         "Nginx"
@@ -3945,11 +4043,11 @@
       "template": "label_replace(increase(nginx_vts_filter_response_2xx_count{__$labels__}[__$window__]), \"code\", \"2xx\", \"\", \".*\") or label_replace(increase(nginx_vts_filter_response_4xx_count{__$labels__}[__$window__]), \"code\", \"4xx\", \"\", \".*\") or label_replace(increase(nginx_vts_filter_response_5xx_count{__$labels__}[__$window__]), \"code\", \"5xx\", \"\", \".*\")"
     },
     {
-      "id": "dashboard:v1:7fa081b4",
+      "id": "dashboard:v1:c13ac326",
       "object_names": [
         "Host"
       ],
-      "template": "label_replace(clamp_max(clamp_min(100 - win_logicaldisk_idle_percent{instance_type=\"os\", instance=~\"[A-Z]:\", __$labels__}, 0), 100), \"name\", \"$1\", \"instance\", \"(.*)\") or ((rate(diskio_io_time{instance_type=\"os\", __$labels__}[__$window__]) / 10) unless on(instance_id, name) label_replace(win_logicaldisk_idle_percent{instance_type=\"os\", instance=~\"[A-Z]:\", __$labels__}, \"name\", \"$1\", \"instance\", \"(.*)\")) or (rate(diskio_io_time_ms_gauge{instance_type=\"os\", __$labels__}[__$window__]) / 10) or diskio_io_util{instance_type=\"os\", __$labels__} or diskio_io_util_gauge{instance_type=\"os\", __$labels__} or diskio_io_util_gauge_value{instance_type=\"os\", config_type=\"windows_wmi\", __$labels__} or disk_tm_act_gauge{instance_type=\"os\", config_type=~\"host_(aix|freebsd|hpux|solaris)_remote\", __$labels__}"
+      "template": "label_replace(clamp_max(clamp_min(100 - win_logicaldisk_idle_percent{instance_type=\"os\", instance=~\"[A-Z]:\", __$labels__}, 0), 100), \"name\", \"$1\", \"instance\", \"(.*)\") or (clamp_max(clamp_min((rate(diskio_io_time{instance_type=\"os\", __$labels__}[__$window__]) / 10), 0), 100) unless on(instance_id, name) label_replace(win_logicaldisk_idle_percent{instance_type=\"os\", instance=~\"[A-Z]:\", __$labels__}, \"name\", \"$1\", \"instance\", \"(.*)\")) or clamp_max(clamp_min((rate(diskio_io_time_ms_gauge{instance_type=\"os\", __$labels__}[__$window__]) / 10), 0), 100) or clamp_max(clamp_min(diskio_io_util{instance_type=\"os\", __$labels__}, 0), 100) or clamp_max(clamp_min(diskio_io_util_gauge{instance_type=\"os\", __$labels__}, 0), 100) or clamp_max(clamp_min(diskio_io_util_gauge_value{instance_type=\"os\", config_type=\"windows_wmi\", __$labels__}, 0), 100) or clamp_max(clamp_min(disk_tm_act_gauge{instance_type=\"os\", config_type=~\"host_(aix|freebsd|hpux|solaris)_remote\", __$labels__}, 0), 100)"
     },
     {
       "id": "dashboard:v1:7fd5909d",
@@ -4156,6 +4254,13 @@
         "ActiveMQ"
       ],
       "template": "rate(activemq_topics_enqueue_count{__$labels__}[__$window__]) - rate(activemq_topics_dequeue_count{__$labels__}[__$window__])"
+    },
+    {
+      "id": "dashboard:v1:85357c7e",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "last_over_time(docker_container_status_restart_count{__$labels__}[20m])"
     },
     {
       "id": "dashboard:v1:856f14b7",
@@ -4650,6 +4755,13 @@
       "template": "apache_ReqPerSec{__$labels__}"
     },
     {
+      "id": "dashboard:v1:94cb4d2a",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "tlast_over_time(docker_container_mem_usage_percent{__$labels__}[24h])"
+    },
+    {
       "id": "dashboard:v1:94d3febf",
       "object_names": [
         "Redis"
@@ -4944,6 +5056,13 @@
       "template": "avg(llamacpp:n_busy_slots_per_decode_counter{__$labels__})"
     },
     {
+      "id": "dashboard:v1:9e03791e",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "sum by (container_name) (rate(docker_container_blkio_io_service_bytes_recursive_read{__$labels__}[__$rate_window__]))"
+    },
+    {
       "id": "dashboard:v1:9e4d383e",
       "object_names": [
         "MongoDB"
@@ -4956,6 +5075,13 @@
         "Mysql"
       ],
       "template": "clamp_min(rate(mysql_created_tmp_tables{__$labels__}[__$window__]) - rate(mysql_created_tmp_disk_tables{__$labels__}[__$window__]), 0)"
+    },
+    {
+      "id": "dashboard:v1:9ec2781d",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "last_over_time(docker_container_mem_usage{__$labels__}[20m])"
     },
     {
       "id": "dashboard:v1:9ef6dee8",
@@ -5775,6 +5901,13 @@
       "template": "rabbitmq_overview_messages{__$labels__}"
     },
     {
+      "id": "dashboard:v1:bb9b78d0",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "tlast_over_time(docker_n_containers_running{__$labels__}[24h])"
+    },
+    {
       "id": "dashboard:v1:bbeaba49",
       "object_names": [
         "VoiceGateway"
@@ -5822,6 +5955,13 @@
         "Mysql"
       ],
       "template": "max by (instance_id) (mysql_process_list_threads_executing{__$labels__})"
+    },
+    {
+      "id": "dashboard:v1:bd3ba182",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "tlast_over_time(docker_n_containers_stopped{__$labels__}[24h])"
     },
     {
       "id": "dashboard:v1:bd8b7c1f",
@@ -5901,11 +6041,25 @@
       "template": "sum(jvm_memorypool_usage_used_value{__$labels__}) by (instance_id)"
     },
     {
+      "id": "dashboard:v1:bfc02277",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "tlast_over_time(docker_container_mem_usage{__$labels__}[20m])"
+    },
+    {
       "id": "dashboard:v1:c02f2273",
       "object_names": [
         "Tomcat"
       ],
       "template": "tomcat_connector_max_time{__$labels__}"
+    },
+    {
+      "id": "dashboard:v1:c0cbdf67",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "last_over_time(docker_container_mem_usage_percent{__$labels__}[20m])"
     },
     {
       "id": "dashboard:v1:c1a17eb3",
@@ -5920,6 +6074,13 @@
         "MongoDB"
       ],
       "template": "rate(mongodb_net_out_bytes_count{__$labels__}[__$window__])"
+    },
+    {
+      "id": "dashboard:v1:c1c264a7",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "tlast_over_time(docker_n_containers_running{__$labels__}[20m])"
     },
     {
       "id": "dashboard:v1:c1dd6762",
@@ -6013,6 +6174,13 @@
         "Apache"
       ],
       "template": "apache_scboard_reading{__$labels__}"
+    },
+    {
+      "id": "dashboard:v1:c5013027",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "tlast_over_time(docker_container_status_container_id{__$labels__}[__$window__])"
     },
     {
       "id": "dashboard:v1:c5376398",
@@ -6670,6 +6838,13 @@
       "template": "max by (instance_id) (mysql_process_list_threads_idle{__$labels__})"
     },
     {
+      "id": "dashboard:v1:d84f568e",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "sum by (container_name) (rate(docker_container_net_tx_bytes{__$labels__}[__$rate_window__]))"
+    },
+    {
       "id": "dashboard:v1:d87079b3",
       "object_names": [
         "Nginx"
@@ -6696,6 +6871,13 @@
         "Mysql"
       ],
       "template": "mysql_innodb_buffer_pool_pages_free{__$labels__}"
+    },
+    {
+      "id": "dashboard:v1:d9d3b908",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "sum by (container_name) (rate(docker_container_net_rx_bytes{__$labels__}[__$rate_window__]))"
     },
     {
       "id": "dashboard:v1:d9f3bf90",
@@ -6733,6 +6915,13 @@
         "Switch"
       ],
       "template": "max((device_temperature_celsius{collect_type!~\"snmp_h3c|snmp_h3c_firewall\", __$labels__} or (device_temperature_celsius{collect_type=~\"snmp_h3c|snmp_h3c_firewall\", __$labels__} != 65535))) by (instance_id) or max(device_temperature_celsius{collect_type=~\"snmp_h3c|snmp_h3c_firewall\", __$labels__}) by (instance_id)"
+    },
+    {
+      "id": "dashboard:v1:db0c7519",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "tlast_over_time(docker_n_containers_stopped{__$labels__}[20m])"
     },
     {
       "id": "dashboard:v1:db942c72",
@@ -7290,6 +7479,13 @@
       "template": "100 * (1 - rate(mysql_innodb_buffer_pool_reads{__$labels__}[__$window__]) / clamp_min(rate(mysql_innodb_buffer_pool_read_requests{__$labels__}[__$window__]), 1e-6))"
     },
     {
+      "id": "dashboard:v1:f162284f",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "tlast_over_time(docker_container_cpu_usage_percent{__$labels__}[24h])"
+    },
+    {
       "id": "dashboard:v1:f16c4a64",
       "object_names": [
         "Cluster"
@@ -7353,6 +7549,13 @@
       "template": "sum by (instance_id) (rate(sqlserver_waitstats_signal_wait_time_ms{__$labels__}[__$window__]))"
     },
     {
+      "id": "dashboard:v1:f2a76f20",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "tlast_over_time(docker_container_mem_usage{__$labels__}[24h])"
+    },
+    {
       "id": "dashboard:v1:f2a8c4d1",
       "object_names": [
         "Host"
@@ -7388,6 +7591,13 @@
       "template": "sum without (db) (rate(postgresql_tup_updated{__$labels__}[__$window__]))"
     },
     {
+      "id": "dashboard:v1:f340c2d5",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "sum(rate(docker_container_net_tx_bytes{__$labels__}[__$rate_window__]))"
+    },
+    {
       "id": "dashboard:v1:f372f267",
       "object_names": [
         "Nginx"
@@ -7407,6 +7617,13 @@
         "MSSQL"
       ],
       "template": "topk(8, sum by (database_name) (rate(sqlserver_database_io_read_latency_ms{__$labels__}[__$window__])) / (sum by (database_name) (rate(sqlserver_database_io_reads{__$labels__}[__$window__])) > 0))"
+    },
+    {
+      "id": "dashboard:v1:f3ab58c3",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "tlast_over_time(docker_n_containers{__$labels__}[20m])"
     },
     {
       "id": "dashboard:v1:f3b7fb69",
@@ -7530,6 +7747,13 @@
       "template": "mysql_open_files{__$labels__}"
     },
     {
+      "id": "dashboard:v1:f651a75a",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "last_over_time(docker_container_cpu_usage_percent{__$labels__}[20m])"
+    },
+    {
       "id": "dashboard:v1:f68a5120",
       "object_names": [
         "MongoDB"
@@ -7542,6 +7766,13 @@
         "Apache"
       ],
       "template": "apache_CacheCurrentEntries{__$labels__}"
+    },
+    {
+      "id": "dashboard:v1:f6e5dd47",
+      "object_names": [
+        "Docker"
+      ],
+      "template": "sum(rate(docker_container_net_rx_bytes{__$labels__}[__$rate_window__]))"
     },
     {
       "id": "dashboard:v1:f73d2940",

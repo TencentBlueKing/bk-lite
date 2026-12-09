@@ -299,12 +299,23 @@ class TestLLMModelViewSet:
         assert msg2 == "T1"
 
     def test_destroy_保留关联智能体并置空模型(self, mocker):
-        mocker.patch(f"{LLM_MOD}.log_operation")
-        vendor = _vendor()
-        m = LLMModel.objects.create(name="del-m", team=[1], vendor=vendor, model="x")
-        skill = LLMSkill.objects.create(name="keep-skill", team=[1], llm_model=m, is_template=False)
+        from apps.base.models import User
 
-        resp = _dispatch(LLMModelViewSet, "destroy", "delete", pk=m.id)
+        mocker.patch(f"{LLM_MOD}.log_operation")
+        mocker.patch(
+            "apps.core.utils.viewset_utils.get_permission_rules",
+            side_effect=lambda user, team, app, permission_key, include_children: {
+                "team": [1] if permission_key == "provider.llm_model" else [],
+                "instance": [],
+            },
+        )
+        user = User.objects.create_user(username="model_operator", group_list=[{"id": 1, "name": "T1"}])
+        user.permission = {"opspilot": {"provide_list-Delete"}}
+        vendor = _vendor()
+        m = LLMModel.objects.create(name="del-m", team=[1, 2], vendor=vendor, model="x")
+        skill = LLMSkill.objects.create(name="keep-skill", team=[2], llm_model=m, is_template=False)
+
+        resp = _dispatch(LLMModelViewSet, "destroy", "delete", user=user, pk=m.id)
 
         assert resp.status_code == 204
         assert not LLMModel.objects.filter(id=m.id).exists()

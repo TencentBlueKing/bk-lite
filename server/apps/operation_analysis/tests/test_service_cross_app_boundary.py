@@ -11,6 +11,10 @@ FORBIDDEN_MODULES = (
     "apps.monitor.services",
 )
 ALLOWLIST = {
+    # 运营分析的跨模块场景适配器，边界依赖在此处显式登记。
+    "dashboard_scene_permission.py",
+    "architecture_node_status.py",
+    "architecture_display_metrics.py",
     "application3d/query_service.py",
     "application3d/relations.py",
     "application3d/presenters.py",

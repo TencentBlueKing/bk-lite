@@ -22,6 +22,10 @@ def get_collect_model_passwords(collect_model_id, driver_type=None, task_type=No
     if task_type == CollectPluginTypes.CUSTOM_SCRIPT:
         return transport_encrypted_fields()
 
+    # PC 发现使用主机传输凭据，社区环境未装载企业采集对象树时也必须加密和脱敏。
+    if collect_model_id == "pc":
+        return transport_encrypted_fields()
+
     credential_contract = get_collect_credential_contract(collect_model_id)
     if credential_contract is not None:
         return credential_contract.get("encrypted_fields", [])

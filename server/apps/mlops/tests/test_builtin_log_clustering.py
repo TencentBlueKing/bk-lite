@@ -1,4 +1,5 @@
 import logging
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -13,10 +14,10 @@ from apps.mlops.models.log_clustering import LogClusteringServing, LogClustering
 from apps.mlops.serializers.log_clustering import LogClusteringServingSerializer, LogClusteringTrainJobSerializer
 from apps.mlops.services.builtin_log_clustering import ensure_builtin_log_clustering_records
 from apps.mlops.services.builtin_timeseries import PRESET_BASE_URL_ENV
-from apps.mlops.views.log_clustering import LogClusteringServingViewSet, LogClusteringTrainJobViewSet
+from apps.mlops.views.log_clustering import LogClusteringServingViewSet, LogClusteringTrainJobViewSet, execute_log_clustering_predict
 from apps.system_mgmt.models import Group
 
-pytestmark = [pytest.mark.django_db, pytest.mark.integration]
+pytestmark = [pytest.mark.django_db, pytest.mark.integration, pytest.mark.usefixtures("builtin_default_group")]
 
 factory = APIRequestFactory()
 PRESET_URL = "http://mlops-preset:3000"
@@ -578,3 +579,53 @@ def test_builtin_predict_connection_failure_does_not_log_preset_address(monkeypa
         )
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert PRESET_URL not in caplog.text
+
+
+def test_predict_failure_logs_omit_upstream_body_and_url(monkeypatch, caplog):
+    serving = SimpleNamespace(id=9, is_builtin=False, container_info={"port": 3000})
+    monkeypatch.setattr(
+        "apps.mlops.views.log_clustering.build_predict_url",
+        lambda **kwargs: "http://serving.internal/predict",
+    )
+    posted = {}
+
+    class Rejected:
+        status_code = 200
+        text = "SENTINEL-UPSTREAM-BODY"
+
+        def json(self):
+            return {"success": False, "error": {"code": "E1", "message": "SENTINEL-UPSTREAM-MESSAGE"}}
+
+    class HttpError:
+        status_code = 500
+        text = "SENTINEL-HTTP-BODY"
+
+        def json(self):
+            return {}
+
+    def fake_post(*args, **kwargs):
+        posted["url"] = args[0] if args else kwargs.get("url")
+        return posted["response"]
+
+    monkeypatch.setattr("apps.mlops.views.log_clustering.requests.post", fake_post)
+
+    def message(key, **values):
+        return key
+
+    with caplog.at_level(logging.ERROR, logger="mlops"):
+        posted["response"] = Rejected()
+        rejected, rejected_status = execute_log_clustering_predict(serving, ["disk error"], None, message)
+        posted["response"] = HttpError()
+        failed, failed_status = execute_log_clustering_predict(serving, ["disk error"], None, message)
+
+    assert rejected_status == status.HTTP_400_BAD_REQUEST
+    assert rejected["error"] == "SENTINEL-UPSTREAM-MESSAGE"
+    assert failed_status == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert failed["detail"] == "SENTINEL-HTTP-BODY"
+    assert posted["url"] == "http://serving.internal/predict"
+    assert "SENTINEL-UPSTREAM-BODY" not in caplog.text
+    assert "SENTINEL-UPSTREAM-MESSAGE" not in caplog.text
+    assert "SENTINEL-HTTP-BODY" not in caplog.text
+    assert "http://serving.internal" not in caplog.text
+    record = next(record for record in caplog.records if str(record.msg).startswith("event=log_clustering_predict_upstream_rejected"))
+    assert record.args[1:3] == ("upstream", "rejected")

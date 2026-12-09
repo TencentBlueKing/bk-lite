@@ -18,6 +18,7 @@
   "chat.choiceSubmitting": "正在提交选择...",
   "chat.choicePlaceholder": "请选择...",
   "chat.choiceConfirm": "确认选择",
+  "chat.choiceJobTargets": "已选目标（{count} 台）",
   "chat.choiceTimeout": "已超时",
   "chat.choiceSelected": "已选择",
   "chat.choiceOrType": "或者自行输入",

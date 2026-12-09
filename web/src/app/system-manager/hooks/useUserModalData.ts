@@ -11,19 +11,24 @@ import { useUserApi } from '@/app/system-manager/api/user/index';
 import { useGroupApi } from '@/app/system-manager/api/group/index';
 import { useClientData } from '@/context/client';
 import {
-  type GroupRules,
   type TreeSelectNode,
   type UserDetailResponse,
   processRoleTreeData,
   clientsForRoleTree,
   extractGroupIds,
   extractPersonalRoleIds,
-  buildGroupRulesFromUserDetail,
   buildFormValuesFromUserDetail,
   buildUserPayload,
   hasNormalGroupSelection,
   mergeRoles,
 } from '@/app/system-manager/utils/userFormUtils';
+import {
+  applyOrgSelections,
+  fromDetail,
+  removeApp,
+  replaceApp,
+  type RuleAssignments,
+} from '@/app/system-manager/utils/ruleAssignments';
 import { useSensitiveFieldEditBehavior as useCESensitiveFieldEditBehavior } from '@/app/system-manager/hooks/useSensitiveFieldEditBehavior';
 
 const loadSensitiveHook = () => {
@@ -58,7 +63,7 @@ interface UseUserModalDataReturn {
   selectedGroups: React.Key[];
   selectedRoles: number[];
   personalRoleIds: number[];
-  groupRules: GroupRules;
+  ruleAssignments: RuleAssignments;
   organizationRoleIds: number[];
   organizationRoleSourceMap: Record<string, string>;
   userKind: UserKind;
@@ -70,12 +75,15 @@ interface UseUserModalDataReturn {
   setSelectedRoles: (roles: number[]) => void;
   handleRoleChange: (newRoleIds: React.Key[]) => void;
   handleUserKindChange: (value: UserKind) => void;
-  setGroupRules: (rules: GroupRules) => void;
   showModal: (config: ModalConfig) => void;
   handleCancel: () => void;
   handleConfirm: (onSuccess: () => void) => Promise<void>;
   handleGroupChange: (newGroupIds: React.Key[]) => Promise<void>;
-  handleChangeRule: (newKey: number, newRules: { [app: string]: number }) => void;
+  handleReplaceApp: (orgId: string, app: string, ruleId: number) => void;
+  handleRemoveApp: (orgId: string, app: string) => void;
+  handleApplyOrgRules: (orgId: string, selections: Record<string, number>) => void;
+  refreshRoleTree: () => Promise<void>;
+  ensureRoleTabData: () => Promise<void>;
   canEditPlatformIdentities: boolean;
   sensitiveBehavior: ReturnType<typeof useSensitiveFieldEditBehavior>;
 }
@@ -95,7 +103,7 @@ export function useUserModalData(): UseUserModalDataReturn {
   const [selectedGroups, setSelectedGroups] = useState<React.Key[]>([]);
   const [selectedRoles, setSelectedRoles] = useState<number[]>([]);
   const [personalRoleIds, setPersonalRoleIds] = useState<number[]>([]);
-  const [groupRules, setGroupRules] = useState<GroupRules>({});
+  const [ruleAssignments, setRuleAssignments] = useState<RuleAssignments>({});
   const [organizationRoleIds, setOrganizationRoleIds] = useState<number[]>([]);
   const [organizationRoleSourceMap, setOrganizationRoleSourceMap] = useState<Record<string, string>>({});
   const [userKind, setUserKind] = useState<UserKind>('normal');
@@ -113,6 +121,14 @@ export function useUserModalData(): UseUserModalDataReturn {
   const canEditPlatformIdentities = canAssignPlatformIdentities(currentUserIsSuperUser, !userInfoLoading);
   const allModuleRoleIdsRef = useRef<Set<number>>(new Set());
   const initialPersonalRoleIdsRef = useRef<number[]>([]);
+  const roleTreeLoadedRef = useRef(false);
+  const orgRolesGroupKeyRef = useRef('');
+  const selectedGroupsRef = useRef<React.Key[]>([]);
+  const personalRoleIdsRef = useRef<number[]>([]);
+  const organizationRoleIdsRef = useRef<number[]>([]);
+  selectedGroupsRef.current = selectedGroups;
+  personalRoleIdsRef.current = personalRoleIds;
+  organizationRoleIdsRef.current = organizationRoleIds;
   const { batchGetGroupDetailWithRoles } = useGroupApi();
 
   const sensitiveBehavior = useSensitiveFieldEditBehavior(formRef);
@@ -138,6 +154,7 @@ export function useUserModalData(): UseUserModalDataReturn {
   const fetchOrganizationRoleIds = useCallback(
     async (groupIds: React.Key[]): Promise<number[]> => {
       if (groupIds.length === 0) {
+        organizationRoleIdsRef.current = [];
         setOrganizationRoleIds([]);
         setOrganizationRoleSourceMap({});
         return [];
@@ -168,19 +185,54 @@ export function useUserModalData(): UseUserModalDataReturn {
           ])
         )];
 
+        organizationRoleIdsRef.current = orgRoleIds;
         setOrganizationRoleIds(orgRoleIds);
         setOrganizationRoleSourceMap(orgRoleSourceMap);
-        await fetchRoleInfoWithOrgRoles();
         return orgRoleIds;
       } catch (error) {
         console.error('Failed to fetch group roles:', error);
+        organizationRoleIdsRef.current = [];
         setOrganizationRoleIds([]);
         setOrganizationRoleSourceMap({});
         return [];
       }
     },
-    [batchGetGroupDetailWithRoles, fetchRoleInfoWithOrgRoles]
+    [batchGetGroupDetailWithRoles]
   );
+
+  const loadOrgRolesIfNeeded = useCallback(async (): Promise<number[]> => {
+    const groups = selectedGroupsRef.current;
+    const groupsKey = groups.map(String).slice().sort().join('\0');
+    if (orgRolesGroupKeyRef.current === groupsKey) {
+      return organizationRoleIdsRef.current;
+    }
+    const orgIds = await fetchOrganizationRoleIds(groups);
+    orgRolesGroupKeyRef.current = groupsKey;
+    organizationRoleIdsRef.current = orgIds;
+    const merged = mergeRoles(personalRoleIdsRef.current, orgIds);
+    setSelectedRoles(merged);
+    formRef.current?.setFieldsValue({ roles: merged });
+    return orgIds;
+  }, [fetchOrganizationRoleIds]);
+
+  const ensureRoleTabData = useCallback(async () => {
+    const needTree = !roleTreeLoadedRef.current;
+    const groupsKey = selectedGroupsRef.current.map(String).slice().sort().join('\0');
+    const needOrgRoles = orgRolesGroupKeyRef.current !== groupsKey;
+    if (!needTree && !needOrgRoles) {
+      return;
+    }
+    const tasks: Promise<unknown>[] = [];
+    if (needTree) {
+      tasks.push(fetchRoleInfoWithOrgRoles().then(() => {
+        roleTreeLoadedRef.current = true;
+      }));
+    }
+    if (needOrgRoles) {
+      tasks.push(loadOrgRolesIfNeeded());
+    }
+    await Promise.all(tasks);
+  }, [fetchRoleInfoWithOrgRoles, loadOrgRolesIfNeeded]);
 
   const fetchUserDetail = useCallback(
     async (userId: string) => {
@@ -195,8 +247,7 @@ export function useUserModalData(): UseUserModalDataReturn {
 
           const personalRoles = extractPersonalRoleIds(userDetail);
           initialPersonalRoleIdsRef.current = personalRoles;
-          const orgRoleIds = await fetchOrganizationRoleIds(userGroupIds);
-          const allRoles = mergeRoles(personalRoles, orgRoleIds);
+          const allRoles = mergeRoles(personalRoles, []);
 
           setPersonalRoleIds(personalRoles);
           setSelectedRoles(allRoles);
@@ -205,7 +256,7 @@ export function useUserModalData(): UseUserModalDataReturn {
 
           const formValues = buildFormValuesFromUserDetail(userDetail, allRoles, userGroupIds);
           formRef.current?.setFieldsValue(formValues);
-          setGroupRules(buildGroupRulesFromUserDetail(userDetail));
+          setRuleAssignments(fromDetail(userDetail.groups ?? []));
 
           // EE 增强判断：将 email / phone 初始化为敏感字段状态，供 enterprise hook 决定 plain / overwrite 行为。
           initField('email', formValues.email);
@@ -217,7 +268,7 @@ export function useUserModalData(): UseUserModalDataReturn {
         setLoading(false);
       }
     },
-    [clientData, getUserDetail, fetchOrganizationRoleIds, initField, t]
+    [clientData, getUserDetail, initField, t]
   );
 
   const showModal = useCallback(
@@ -229,28 +280,19 @@ export function useUserModalData(): UseUserModalDataReturn {
       setUserKind('normal');
       setIsSyncedUser(false);
       initialPersonalRoleIdsRef.current = [];
+      roleTreeLoadedRef.current = false;
+      orgRolesGroupKeyRef.current = '';
+      setRoleTreeData([]);
+      setOrganizationRoleIds([]);
+      setOrganizationRoleSourceMap({});
 
       if (modalType === 'edit' && userId) {
-        setOrganizationRoleIds([]);
-        setOrganizationRoleSourceMap({});
         fetchUserDetail(userId);
       } else if (modalType === 'add') {
-        setOrganizationRoleIds([]);
-        setOrganizationRoleSourceMap({});
         setSelectedGroups(groupKeys);
         setPersonalRoleIds([]);
         setSelectedRoles([]);
-        setGroupRules({});
-
-        if (groupKeys.length > 0) {
-          void fetchOrganizationRoleIds(groupKeys).then((orgRoleIds) => {
-            const mergedRoleIds = mergeRoles([], orgRoleIds);
-            setSelectedRoles(mergedRoleIds);
-            formRef.current?.setFieldsValue({ roles: mergedRoleIds });
-          });
-        } else {
-          fetchRoleInfoWithOrgRoles();
-        }
+        setRuleAssignments({});
 
         setTimeout(() => {
           formRef.current?.setFieldsValue({
@@ -263,7 +305,7 @@ export function useUserModalData(): UseUserModalDataReturn {
         }, 0);
       }
     },
-    [fetchUserDetail, fetchOrganizationRoleIds, fetchRoleInfoWithOrgRoles]
+    [fetchUserDetail]
   );
 
   const handleCancel = useCallback(() => {
@@ -291,9 +333,14 @@ export function useUserModalData(): UseUserModalDataReturn {
           return;
         }
 
-        if (type === 'edit' && !privileged && selectedRoles.length === 0) {
-          message.error(t('common.inputRequired'));
-          return;
+        if (type === 'edit' && !privileged) {
+          const orgIds = personalRoleIdsRef.current.length > 0
+            ? organizationRoleIdsRef.current
+            : await loadOrgRolesIfNeeded();
+          if (mergeRoles(personalRoleIdsRef.current, orgIds).length === 0) {
+            message.error(t('common.inputRequired'));
+            return;
+          }
         }
 
         let payload = buildUserPayload(
@@ -310,7 +357,7 @@ export function useUserModalData(): UseUserModalDataReturn {
               ...personalRoleIds.filter((id) => !allModuleRoleIdsRef.current.has(id)),
               ...initialPersonalRoleIdsRef.current.filter((id) => allModuleRoleIdsRef.current.has(id)),
             ])),
-          groupRules,
+          ruleAssignments,
           isSuperuser,
           isAuditor
         );
@@ -358,10 +405,11 @@ export function useUserModalData(): UseUserModalDataReturn {
       canEditModuleRoles,
       currentUserId,
       editUser,
-      groupRules,
+      ruleAssignments,
       isAnyFieldEditing,
       isAuditor,
       isSuperuser,
+      loadOrgRolesIfNeeded,
       privileged,
       personalRoleIds,
       selectedGroups,
@@ -431,15 +479,17 @@ export function useUserModalData(): UseUserModalDataReturn {
     [fetchOrganizationRoleIds, personalRoleIds]
   );
 
-  const handleChangeRule = useCallback(
-    (newKey: number, newRules: { [app: string]: number }) => {
-      setGroupRules({
-        ...groupRules,
-        [newKey]: newRules,
-      });
-    },
-    [groupRules]
-  );
+  const handleReplaceApp = useCallback((orgId: string, app: string, ruleId: number) => {
+    setRuleAssignments((current) => replaceApp(current, orgId, app, ruleId));
+  }, []);
+
+  const handleRemoveApp = useCallback((orgId: string, app: string) => {
+    setRuleAssignments((current) => removeApp(current, orgId, app));
+  }, []);
+
+  const handleApplyOrgRules = useCallback((orgId: string, selections: Record<string, number>) => {
+    setRuleAssignments((current) => applyOrgSelections(current, orgId, selections));
+  }, []);
 
   return {
     formRef,
@@ -452,7 +502,7 @@ export function useUserModalData(): UseUserModalDataReturn {
     selectedGroups,
     selectedRoles,
     personalRoleIds,
-    groupRules,
+    ruleAssignments,
     organizationRoleIds,
     organizationRoleSourceMap,
     userKind,
@@ -464,12 +514,15 @@ export function useUserModalData(): UseUserModalDataReturn {
     setSelectedRoles,
     handleRoleChange,
     handleUserKindChange,
-    setGroupRules,
     showModal,
     handleCancel,
     handleConfirm,
     handleGroupChange,
-    handleChangeRule,
+    handleReplaceApp,
+    handleRemoveApp,
+    handleApplyOrgRules,
+    refreshRoleTree: fetchRoleInfoWithOrgRoles,
+    ensureRoleTabData,
     canEditPlatformIdentities,
     sensitiveBehavior,
   };

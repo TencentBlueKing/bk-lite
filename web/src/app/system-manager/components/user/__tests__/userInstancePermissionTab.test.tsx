@@ -1,0 +1,340 @@
+import React from 'react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import UserInstancePermissionTab, { ruleReplaceConfirmConfig } from '../userInstancePermissionTab';
+
+vi.mock('@/utils/i18n', () => ({
+  useTranslation: () => ({
+    t: (key: string, _fallback?: string, values?: Record<string, string>) => {
+      if (key === 'system.user.form.ruleRangeCount') {
+        return `${values?.name}：${values?.count} 个`;
+      }
+      if (key === 'system.user.form.ruleRangeAll') {
+        return `${values?.name}：所有数据`;
+      }
+      return key;
+    },
+  }),
+}));
+
+vi.mock('@/context/client', () => ({
+  useClientData: () => ({
+    clientData: [
+      { name: 'cmdb', display_name: 'CMDB' },
+      { name: 'opspilot', display_name: 'OpsPilot' },
+    ],
+  }),
+}));
+
+const getGroupDataRule = vi.hoisted(() => vi.fn());
+const getAppModules = vi.hoisted(() => vi.fn().mockResolvedValue([]));
+
+vi.mock('@/app/system-manager/api/application', () => ({
+  useRoleApi: () => ({
+    getGroupDataRule,
+    addGroupDataRule: vi.fn(),
+    updateGroupDataRule: vi.fn(),
+    getAppModules,
+  }),
+}));
+
+const ruleForm = vi.hoisted(() => ({ props: { open: false, app: '' } }));
+
+vi.mock('../userRuleFormModal', () => ({
+  default: (props: { open: boolean; app: string }) => {
+    ruleForm.props = props;
+    return props.open ? <div data-testid="user-rule-form" /> : null;
+  },
+}));
+
+beforeAll(() => {
+  class ResizeObserverStub {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  Object.defineProperty(window, 'ResizeObserver', {
+    writable: true,
+    value: ResizeObserverStub,
+  });
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    }),
+  });
+});
+
+describe('UserInstancePermissionTab', () => {
+  afterEach(() => {
+    cleanup();
+    getGroupDataRule.mockReset();
+    getAppModules.mockReset();
+    getAppModules.mockResolvedValue([]);
+    ruleForm.props = { open: false, app: '' };
+  });
+
+  it('uses a notice title and body for rule replacement', () => {
+    const t = (key: string, _fallback?: string, options?: Record<string, string>) => {
+      if (key === 'system.user.form.replaceRuleConfirmTitle') {
+        return '规则替换提示';
+      }
+      if (key === 'system.user.form.replaceRuleConfirm') {
+        return `将用「${options?.newName}」替换当前的「${options?.currentNames}」`;
+      }
+      return key;
+    };
+    expect(ruleReplaceConfirmConfig(t, '测试', 'OpsPilot内置规则')).toEqual({
+      title: '规则替换提示',
+      content: '将用「测试」替换当前的「OpsPilot内置规则」',
+    });
+  });
+
+  it('shows a loading state while org rules are fetching', async () => {
+    let resolveRules: (value: unknown) => void = () => undefined;
+    getGroupDataRule.mockImplementation(
+      () => new Promise((resolve) => {
+        resolveRules = resolve;
+      }),
+    );
+    render(
+      <UserInstancePermissionTab
+        selectedGroups={['10']}
+        treeData={[{ key: '10', value: '10', title: '广州分公司', children: [] }]}
+        ruleAssignments={{ 10: { cmdb: [7] } }}
+        canViewRules
+        canAddRules
+        canEditRules
+        onReplaceApp={vi.fn()}
+        onRemoveApp={vi.fn()}
+        onApplyOrgRules={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(document.querySelector('.ant-spin-spinning, .ant-spin-nested-loading')).not.toBeNull();
+    });
+    await act(async () => {
+      resolveRules([
+        {
+          id: 7,
+          name: '广州主机',
+          app: 'cmdb',
+          rules: { 主机: [{ id: '1' }, { id: '2' }] },
+        },
+      ]);
+    });
+    await waitFor(() => {
+      expect(screen.getByText('广州主机')).not.toBeNull();
+    });
+  });
+
+  it('renders a four-column rule table with prototype actions', async () => {
+    getGroupDataRule.mockResolvedValue([
+      {
+        id: 7,
+        name: '广州主机',
+        app: 'cmdb',
+        rules: { 主机: [{ id: '1' }, { id: '2' }] },
+      },
+    ]);
+    render(
+      <UserInstancePermissionTab
+        selectedGroups={['10']}
+        treeData={[{ key: '10', value: '10', title: '广州分公司', children: [] }]}
+        ruleAssignments={{ 10: { cmdb: [7] } }}
+        canViewRules
+        canAddRules
+        canEditRules
+        onReplaceApp={vi.fn()}
+        onRemoveApp={vi.fn()}
+        onApplyOrgRules={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('system.user.form.pickExistingRule')).not.toBeNull();
+    expect(screen.getByText('system.user.form.createRule')).not.toBeNull();
+    expect(screen.getAllByText('system.permission.app').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('system.user.form.rule').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('system.user.form.ruleRange').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('system.permission.actions').length).toBeGreaterThan(0);
+    await waitFor(() => {
+      expect(screen.getByText('广州主机')).not.toBeNull();
+    });
+    expect(screen.getByText('common.edit')).not.toBeNull();
+    expect(screen.getByText('system.user.form.unbindRule')).not.toBeNull();
+  });
+
+  it('renders unconfigured range for an empty rules object', async () => {
+    getGroupDataRule.mockResolvedValue([
+      {
+        id: 8,
+        name: '游客数据权限',
+        app: 'cmdb',
+        rules: {},
+      },
+    ]);
+    render(
+      <UserInstancePermissionTab
+        selectedGroups={['10']}
+        treeData={[{ key: '10', value: '10', title: 'OpsPilotGuest', children: [] }]}
+        ruleAssignments={{ 10: { cmdb: [8] } }}
+        canViewRules
+        canAddRules
+        canEditRules
+        onReplaceApp={vi.fn()}
+        onRemoveApp={vi.fn()}
+        onApplyOrgRules={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText('游客数据权限')).not.toBeNull();
+    });
+    expect(screen.getByText('system.user.form.ruleRangeUnconfigured')).not.toBeNull();
+  });
+
+  it('opens the rule form directly when creating a rule', async () => {
+    getGroupDataRule.mockResolvedValue([]);
+    render(
+      <UserInstancePermissionTab
+        selectedGroups={['10']}
+        treeData={[{ key: '10', value: '10', title: 'OpsPilotGuest', children: [] }]}
+        ruleAssignments={{}}
+        canViewRules
+        canAddRules
+        canEditRules
+        onReplaceApp={vi.fn()}
+        onRemoveApp={vi.fn()}
+        onApplyOrgRules={vi.fn()}
+      />,
+    );
+    screen.getByText('system.user.form.createRule').click();
+    await waitFor(() => {
+      expect(screen.getByTestId('user-rule-form')).toBeTruthy();
+    });
+    expect(ruleForm.props.app).toBe('');
+    expect(screen.queryByText('system.user.form.selectAppRequired')).toBeNull();
+  });
+
+  it('clears selected rules for the current org in one click', async () => {
+    getGroupDataRule.mockResolvedValue([
+      {
+        id: 7,
+        name: '广州主机',
+        app: 'cmdb',
+        rules: { 主机: [{ id: '1' }] },
+      },
+    ]);
+    const onApplyOrgRules = vi.fn();
+    render(
+      <UserInstancePermissionTab
+        selectedGroups={['10']}
+        treeData={[{ key: '10', value: '10', title: '广州分公司', children: [] }]}
+        ruleAssignments={{ 10: { cmdb: [7] } }}
+        canViewRules
+        canAddRules
+        canEditRules
+        onReplaceApp={vi.fn()}
+        onRemoveApp={vi.fn()}
+        onApplyOrgRules={onApplyOrgRules}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText('广州主机')).not.toBeNull();
+    });
+    screen.getByText('system.user.form.clearSelectedRules').click();
+    expect(onApplyOrgRules).toHaveBeenCalledWith('10', {});
+  });
+
+  it('opens the original multi-app data permission modal to pick existing rules', async () => {
+    getGroupDataRule.mockResolvedValue([]);
+    render(
+      <UserInstancePermissionTab
+        selectedGroups={['10']}
+        treeData={[{ key: '10', value: '10', title: 'OpsPilotGuest', children: [] }]}
+        ruleAssignments={{}}
+        canViewRules
+        canAddRules
+        canEditRules
+        onReplaceApp={vi.fn()}
+        onRemoveApp={vi.fn()}
+        onApplyOrgRules={vi.fn()}
+      />,
+    );
+    screen.getByText('system.user.form.pickExistingRule').click();
+    await waitFor(() => {
+      expect(screen.getByText('system.permission.setDataPermission')).toBeTruthy();
+    });
+  });
+
+  it('jumps from the pick-existing modal to the create-rule drawer', async () => {
+    getGroupDataRule.mockResolvedValue([]);
+    render(
+      <UserInstancePermissionTab
+        selectedGroups={['10']}
+        treeData={[{ key: '10', value: '10', title: 'OpsPilotGuest', children: [] }]}
+        ruleAssignments={{}}
+        canViewRules
+        canAddRules
+        canEditRules
+        onReplaceApp={vi.fn()}
+        onRemoveApp={vi.fn()}
+        onApplyOrgRules={vi.fn()}
+      />,
+    );
+    screen.getByText('system.user.form.pickExistingRule').click();
+    await waitFor(() => {
+      expect(screen.getByTestId('pick-modal-create-rule')).toBeTruthy();
+    });
+    screen.getByTestId('pick-modal-create-rule').click();
+    await waitFor(() => {
+      expect(screen.getByTestId('user-rule-form')).toBeTruthy();
+    });
+    expect(ruleForm.props.app).toBe('');
+  });
+
+  it('shows Agent range labels and hides zero-count modules', async () => {
+    getAppModules.mockResolvedValue([
+      { name: 'bot', display_name: 'Studio' },
+      { name: 'skill', display_name: 'Agent' },
+      { name: 'tools', display_name: 'Tool' },
+    ]);
+    getGroupDataRule.mockResolvedValue([
+      {
+        id: 9,
+        name: '测试2',
+        app: 'opspilot',
+        rules: {
+          bot: [{ id: '-1' }],
+          skill: [{ id: 12, name: 'Kubernetes 数据汇总' }],
+          tools: [{ id: '-1' }],
+          llm_model: [{ id: '-1' }],
+        },
+      },
+    ]);
+    render(
+      <UserInstancePermissionTab
+        selectedGroups={['10']}
+        treeData={[{ key: '10', value: '10', title: '默认', children: [] }]}
+        ruleAssignments={{ 10: { opspilot: [9] } }}
+        canViewRules
+        canAddRules
+        canEditRules
+        onReplaceApp={vi.fn()}
+        onRemoveApp={vi.fn()}
+        onApplyOrgRules={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText('Agent：1 个')).not.toBeNull();
+    });
+    expect(screen.queryByText(/Studio/)).toBeNull();
+    expect(screen.queryByText(/skill/)).toBeNull();
+  });
+});

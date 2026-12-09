@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { replayChatContent } from '@bk-lite/chat-content/events';
 import CustomChatSSE, { isNearChatBottom } from '..';
 import { processHistoryMessageWithExtras } from '../historyMessageProcessor';
+import { buildChoiceReplyPayload } from '../userChoiceOptions';
 import type { CustomChatMessage } from '@/app/opspilot/types/global';
 
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: null }) }));
@@ -54,6 +55,56 @@ it('技能对话只续接最后一张真实卡，发送失败后允许再次点�
   fireEvent.keyDown(view.getByPlaceholderText('输入你的回答...'), { key: 'Enter', code: 'Enter', keyCode: 13 });
   await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
   expect(JSON.parse(post.mock.calls[2][1].body)).toEqual({ content: '二', reply: 'active' });
+});
+
+it.each([
+  ['确认选择', {
+    user_message: '节点 A, 节点 B',
+    choice_option: '节点 A (node_mgmt:node-a)',
+    choice_options: ['节点 A (node_mgmt:node-a)', '节点 B (node_mgmt:node-b)'],
+  }],
+  ['取消', { user_message: '取消', choice_option: '取消' }],
+  ['指定其他主机', { user_message: '指定其他主机', choice_option: '指定其他主机' }],
+])('作业目标卡通过「%s」发送选中的目标或独立操作', async (action, expected) => {
+  const requests = replayChatContent([{
+    type: 'CUSTOM',
+    name: 'user_choice_request',
+    value: {
+      choice_id: 'targets',
+      title: '请选择本次作业的执行目标。',
+      purpose: 'job_target',
+      multiple: true,
+      options: [
+        { key: '节点 A (node_mgmt:node-a)', label: '节点 A' },
+        { key: '节点 B (node_mgmt:node-b)', label: '节点 B' },
+        '指定其他主机',
+        '取消',
+      ],
+    },
+  }]).userChoiceRequests;
+  const post = vi.fn().mockResolvedValue(new Response('data: [DONE]\n\n'));
+  vi.stubGlobal('fetch', post);
+  const view = render(<CustomChatSSE
+    {...props}
+    initialMessages={[{ role: 'bot', id: 'target-message', content: '', userChoiceRequests: requests }]}
+    handleSendMessage={async (content, _history, message) => ({
+      url: '/fixture',
+      payload: { user_message: content, ...buildChoiceReplyPayload(message) },
+    })}
+  />);
+  expect(view.container.textContent).not.toContain('node_mgmt');
+  fireEvent.click(view.getByRole('button', { name: '节点 A', pressed: false }));
+  fireEvent.click(view.getByRole('button', { name: '节点 B', pressed: false }));
+  expect(view.getByRole('button', { name: '节点 A', pressed: true })).toBeTruthy();
+  expect(view.getByRole('button', { name: '节点 B', pressed: true })).toBeTruthy();
+  expect(post).not.toHaveBeenCalled();
+  fireEvent.click(view.getByRole('button', { name: action, exact: true }));
+  await waitFor(() => expect(post).toHaveBeenCalledOnce());
+  expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({ choice_id: 'targets', ...expected });
+  if (action === '确认选择') {
+    expect(await view.findByText('节点 A, 节点 B')).toBeTruthy();
+    expect(view.container.textContent).not.toContain('node_mgmt');
+  }
 });
 
 it('确认请求进行中仍是按钮，不会收成纯文字', async () => {
@@ -113,6 +164,30 @@ it('纯文本历史仍能还原选择卡', () => {
   expect(view.getByRole('button', { name: '仅本机' }).hasAttribute('disabled')).toBe(true);
 });
 
+it('重开作业确认历史时可展开全部主机，脚本只显示一次', () => {
+  const title = '待确认作业：检查运行时间\n已选目标：节点 A 192.0.2.1、节点 B 192.0.2.2\n```shell\nuptime\n```';
+  const processed = processHistoryMessageWithExtras([
+    { type: 'CUSTOM', name: 'user_choice_request', value: {
+      choice_id: 'job-history', title, purpose: 'job_confirmation', options: ['确认执行', '取消'],
+      job_targets: ['节点 A 192.0.2.1', '节点 B 192.0.2.2'],
+    } },
+    { type: 'TEXT_MESSAGE_CONTENT', delta: `${title}\n\n1. 确认执行\n2. 取消` },
+    { type: 'RUN_FINISHED' },
+  ], 'assistant');
+  const view = render(<CustomChatSSE {...props} mode="display" initialMessages={[{ ...processed, id: 'job-history', role: 'bot' }]} />);
+  const disclosure = view.getByRole('button', { name: '已选目标（2 台）' });
+
+  expect(view.getAllByText('uptime')).toHaveLength(1);
+  expect(view.queryByText(/已选目标：/)).toBeNull();
+  expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+  expect(view.queryByRole('list')).toBeNull();
+  fireEvent.click(disclosure);
+  expect(within(view.getByRole('list')).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+    '节点 A 192.0.2.1', '节点 B 192.0.2.2',
+  ]);
+  expect(view.queryByRole('button', { name: '确认执行' })).toBeNull();
+});
+
 it('在确认后等待真实作业号，收到回执并结束后收拢而且可以回看', async () => {
   let stream!: ReadableStreamDefaultController<Uint8Array>;
   const response = new Response(new ReadableStream<Uint8Array>({
@@ -122,9 +197,12 @@ it('在确认后等待真实作业号，收到回执并结束后收拢而且可�
   }));
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
   const send = vi.fn(async () => ({ url: '/fixture', payload: {} }));
+  const targets = Array.from({ length: 100 }, (_, index) => `主机 ${index + 1}`);
   const confirmation = replayChatContent([{
     type: 'CUSTOM', name: 'user_choice_request', value: {
-      choice_id: 'submit-job', title: '执行前确认', options: ['确认执行', '取消'], purpose: 'job_confirmation',
+      choice_id: 'submit-job', title: `执行前确认\n已选目标：${targets.join('、')}\n请核对脚本`,
+      options: ['确认执行', '取消'], purpose: 'job_confirmation',
+      job_targets: targets,
     },
   }]).userChoiceRequests;
   const initialMessages = [{ ...history[0], userChoiceRequests: confirmation }];
@@ -139,6 +217,17 @@ it('在确认后等待真实作业号，收到回执并结束后收拢而且可�
   expect(turnStatus()?.getAttribute('data-chat-turn-status')).toBe('awaiting_confirmation');
   fireEvent.click(view.getByRole('button', { name: '查看确认' }));
   expect(document.activeElement?.getAttribute('data-chat-confirmation-id')).toBe('submit-job');
+  const disclosure = view.getByRole('button', { name: '已选目标（100 台）' });
+  expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+  expect(view.queryByText(/已选目标：/)).toBeNull();
+  expect(view.queryByRole('list')).toBeNull();
+  fireEvent.click(disclosure);
+  expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+  expect(within(view.getByRole('list')).getAllByRole('listitem').map((item) => item.textContent)).toEqual(targets);
+  fireEvent.click(disclosure);
+  expect(view.queryByRole('list')).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+  expect(view.getByRole('button', { name: '取消' }).hasAttribute('disabled')).toBe(false);
   fireEvent.click(view.getByRole('button', { name: '确认执行' }));
   await waitFor(() => expect(turnStatus()?.getAttribute('data-chat-turn-status')).toBe('submitting_job'));
   const step = { step_index: 1, total_steps: 1, objective: '核验测试结果' };

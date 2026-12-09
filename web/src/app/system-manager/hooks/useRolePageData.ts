@@ -4,6 +4,44 @@ import type { FormInstance } from 'antd';
 import { useRoleApi } from '@/app/system-manager/api/application';
 import { invalidateAppMenus } from '@/context/permissions';
 import type { Role, User, Menu } from '@/app/system-manager/types/application';
+import { isModuleBuiltinRole } from '@/app/system-manager/utils/moduleRoles';
+
+export type RoleDetailTabKey = 'permissions' | 'users' | 'organizations';
+
+export function roleDetailTabKeys(roleName?: string | null): RoleDetailTabKey[] {
+  if (isModuleBuiltinRole(roleName)) {
+    return ['users'];
+  }
+  if (roleName === 'admin') {
+    return ['users', 'organizations'];
+  }
+  return ['permissions', 'users', 'organizations'];
+}
+
+export async function copyRoleWithMenus(params: {
+  clientId: string;
+  name: string;
+  description: string;
+  menus: string[];
+  addRole: (body: { client_id: string; name: string; description?: string }) => Promise<{ id: number; name: string }>;
+  setRoleMenus: (body: { role_id: number; role_name: string; menus: string[] }) => Promise<unknown>;
+}): Promise<{ created: { id: number; name: string }; menusSaved: boolean }> {
+  const created = await params.addRole({
+    client_id: params.clientId,
+    name: params.name,
+    description: params.description,
+  });
+  try {
+    await params.setRoleMenus({
+      role_id: created.id,
+      role_name: created.name,
+      menus: params.menus,
+    });
+    return { created, menusSaved: true };
+  } catch {
+    return { created, menusSaved: false };
+  }
+}
 
 interface Group {
   id: number;
@@ -23,7 +61,7 @@ export function useRoleList({ clientId, t }: UseRoleListParams) {
   const [loadingRoles, setLoadingRoles] = useState(true);
   const [menuData, setMenuData] = useState<Menu[]>([]);
 
-  const { getRoles, getAllMenus, addRole, updateRole, deleteRole } = useRoleApi();
+  const { getRoles, getAllMenus, addRole, updateRole, deleteRole, setRoleMenus } = useRoleApi();
 
   const fetchAllMenus = useCallback(async () => {
     const menus = await getAllMenus({ params: { client_id: clientId } });
@@ -44,29 +82,47 @@ export function useRoleList({ clientId, t }: UseRoleListParams) {
   useEffect(() => {
     fetchAllMenus();
     fetchRoles().then(roles => {
-      if (roles.length > 0) {
-        setSelectedRole(roles[0]);
-      }
+      setSelectedRole(roles.length > 0 ? roles[0] : null);
     });
-  }, []);
+  }, [clientId]);
 
-  const handleAddRole = useCallback(async (roleName: string) => {
+  const handleAddRole = useCallback(async (roleName: string, description = '') => {
     await addRole({
       client_id: clientId,
-      name: roleName
+      name: roleName,
+      description,
     });
     await fetchRoles();
     message.success(t('common.addSuccess'));
   }, [clientId, addRole, fetchRoles, t]);
 
-  const handleUpdateRole = useCallback(async (roleId: number, roleName: string) => {
+  const handleUpdateRole = useCallback(async (roleId: number, roleName: string, description: string) => {
     await updateRole({
       role_id: roleId,
       role_name: roleName,
+      description,
     });
     await fetchRoles();
     message.success(t('common.updateSuccess'));
   }, [updateRole, fetchRoles, t]);
+
+  const handleCopyRole = useCallback(async (roleName: string, description: string, menus: string[]) => {
+    const result = await copyRoleWithMenus({
+      clientId,
+      name: roleName,
+      description,
+      menus,
+      addRole,
+      setRoleMenus,
+    });
+    if (result.menusSaved) {
+      invalidateAppMenus();
+      message.success(t('common.addSuccess'));
+    } else {
+      message.warning(t('system.role.copyMenusFailed'));
+    }
+    await fetchRoles();
+  }, [clientId, addRole, setRoleMenus, fetchRoles, t]);
 
   const handleDeleteRole = useCallback(async (role: Role) => {
     try {
@@ -91,6 +147,7 @@ export function useRoleList({ clientId, t }: UseRoleListParams) {
     fetchRoles,
     handleAddRole,
     handleUpdateRole,
+    handleCopyRole,
     handleDeleteRole
   };
 }
@@ -403,36 +460,65 @@ export function useOrganizationTab({ selectedRole, t }: UseOrganizationTabParams
 
 interface UseRoleModalParams {
   roleForm: FormInstance;
-  handleAddRole: (name: string) => Promise<void>;
-  handleUpdateRole: (roleId: number, name: string) => Promise<void>;
+  handleAddRole: (name: string, description: string) => Promise<void>;
+  handleUpdateRole: (roleId: number, name: string, description: string) => Promise<void>;
+  handleCopyRole: (name: string, description: string, menus: string[]) => Promise<void>;
 }
 
-export function useRoleModal({ roleForm, handleAddRole, handleUpdateRole }: UseRoleModalParams) {
+export function useRoleModal({ roleForm, handleAddRole, handleUpdateRole, handleCopyRole }: UseRoleModalParams) {
   const [roleModalOpen, setRoleModalOpen] = useState(false);
   const [isEditingRole, setIsEditingRole] = useState(false);
   const [editingRole, setEditingRole] = useState<Role | null>(null);
+  const [copySourceMenus, setCopySourceMenus] = useState<string[]>([]);
+  const [isCopyingRole, setIsCopyingRole] = useState(false);
   const [modalLoading, setModalLoading] = useState(false);
+  const { getRoleMenus } = useRoleApi();
 
   const showRoleModal = useCallback((role: Role | null = null) => {
     setIsEditingRole(!!role);
     setEditingRole(role);
+    setIsCopyingRole(false);
+    setCopySourceMenus([]);
     if (role) {
-      roleForm.setFieldsValue({ roleName: role.name });
+      roleForm.setFieldsValue({
+        roleName: role.name,
+        description: role.description ?? '',
+      });
     } else {
       roleForm.resetFields();
     }
     setRoleModalOpen(true);
   }, [roleForm]);
 
+  const showCopyRoleModal = useCallback(async (role: Role) => {
+    try {
+      const menus = await getRoleMenus({ params: { role_id: role.id } });
+      setIsEditingRole(false);
+      setEditingRole(null);
+      setIsCopyingRole(true);
+      setCopySourceMenus(Array.isArray(menus) ? menus : []);
+      roleForm.setFieldsValue({
+        roleName: '',
+        description: role.description ?? '',
+      });
+      setRoleModalOpen(true);
+    } catch (error) {
+      console.error('Failed:', error);
+    }
+  }, [roleForm, getRoleMenus]);
+
   const handleRoleModalSubmit = useCallback(async () => {
     setModalLoading(true);
     try {
       await roleForm.validateFields();
       const roleName = roleForm.getFieldValue('roleName');
+      const description = roleForm.getFieldValue('description') ?? '';
       if (isEditingRole && editingRole) {
-        await handleUpdateRole(editingRole.id, roleName);
+        await handleUpdateRole(editingRole.id, roleName, description);
+      } else if (isCopyingRole) {
+        await handleCopyRole(roleName, description, copySourceMenus);
       } else {
-        await handleAddRole(roleName);
+        await handleAddRole(roleName, description);
       }
       setRoleModalOpen(false);
     } catch (error) {
@@ -440,7 +526,7 @@ export function useRoleModal({ roleForm, handleAddRole, handleUpdateRole }: UseR
     } finally {
       setModalLoading(false);
     }
-  }, [roleForm, isEditingRole, editingRole, handleAddRole, handleUpdateRole]);
+  }, [roleForm, isEditingRole, editingRole, isCopyingRole, copySourceMenus, handleAddRole, handleUpdateRole, handleCopyRole]);
 
   return {
     roleModalOpen,
@@ -448,6 +534,7 @@ export function useRoleModal({ roleForm, handleAddRole, handleUpdateRole }: UseR
     isEditingRole,
     modalLoading,
     showRoleModal,
+    showCopyRoleModal,
     handleRoleModalSubmit
   };
 }

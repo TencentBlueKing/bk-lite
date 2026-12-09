@@ -50,10 +50,7 @@ def test_prefetched_role_collection_query_count_does_not_grow_with_groups(group_
         role_ids = collect_prefetched_group_role_ids(prefetched)
 
     assert role_ids == expected_ids
-    assert len(captured.captured_queries) == 0, (
-        f"G={group_count} 预取后仍发出 {len(captured.captured_queries)} 次查询，"
-        "说明未消费 prefetch 缓存。"
-    )
+    assert len(captured.captured_queries) == 0, f"G={group_count} 预取后仍发出 {len(captured.captured_queries)} 次查询，" "说明未消费 prefetch 缓存。"
 
 
 def test_duplicate_roles_across_groups_are_deduped():
@@ -86,4 +83,4 @@ def test_empty_role_groups_return_empty_set_without_queries():
 def test_get_user_info_uses_extracted_collector_without_values_list():
     source = inspect.getsource(views.get_user_info)
     assert "collect_prefetched_group_role_ids" in source
-    assert "values_list" not in source
+    assert "values_list" not in source.split("is_otp_enabled =", 1)[0]

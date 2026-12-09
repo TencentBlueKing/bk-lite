@@ -30,6 +30,18 @@ DEFAULT_TIMEOUT = 600
 DEFAULT_OVERWRITE_STRATEGY = "overwrite"
 
 
+class _NodeFileSource:
+    """把节点管理节点收成 plan_sources 需要的源主机形状。"""
+
+    def __init__(self, node):
+        self.id = str(node.pk)
+        self.name = node.name or ""
+        self.ip = node.ip or ""
+        self.cloud_region_id = node.cloud_region_id
+        raw = str(node.operating_system or "").lower()
+        self.os_type = "windows" if raw.startswith("win") else "linux"
+
+
 class ExecutionAuthorizationError(Exception):
     """业务校验失败的可控异常（view 层映射为 4xx 响应）。
 
@@ -177,9 +189,36 @@ class ExecutionService:
         return [snapshots[pk] for pk in ids]
 
     @classmethod
+    def _load_source_nodes(cls, ids, teams):
+        from apps.node_mgmt.models import Node
+
+        wanted = [str(pk).strip() for pk in dict.fromkeys(ids)]
+        wanted = [pk for pk in wanted if pk]
+        if not wanted:
+            raise ExecutionAuthorizationError("请选择节点管理中的源目标")
+        hosts = Node.objects.filter(pk__in=wanted)
+        if teams is not None:
+            hosts = hosts.filter(nodeorganization__organization__in=teams).distinct()
+        by_id = {str(host.pk): host for host in hosts}
+        if any(pk not in by_id for pk in wanted):
+            raise ExecutionAuthorizationError("部分源目标不存在、不属于当前目标来源或无权访问", status_code=403)
+        return [_NodeFileSource(by_id[pk]) for pk in wanted]
+
+    @classmethod
     def _distribution_files(cls, data, authorized_team_ids, target_list, credential_actor) -> list:
         if data.get("file_source") != "target":
             return cls.build_files_info(cls.validate_distribution_files(data["file_ids"], authorized_team_ids))
+        ids = data.get("source_node_ids") or []
+        if ids:
+            sources = cls._load_source_nodes(ids, authorized_team_ids)
+            try:
+                markers = plan_sources(sources, data["source_file_path"], target_list, data.get("group_by_source"))
+            except SourceFileError as exc:
+                raise ExecutionAuthorizationError(str(exc)) from exc
+            for marker, source in zip(markers, sources):
+                marker["source_node_id"] = source.id
+                marker["source_os"] = source.os_type
+            return markers
         ids = data.get("source_target_ids") or [data["source_target_id"]]
         source_targets = cls.validate_manual_targets(
             [{"target_id": pk} for pk in ids],
@@ -391,13 +430,18 @@ class ExecutionService:
             sources = [f for f in files if f.get("source_kind") == "target"]
             if sources:
                 target_list = cls._source_destinations(original.target_source, target_list, authorized_team_ids, credential_actor)
+                node_ids = list(dict.fromkeys(f["source_node_id"] for f in sources if f.get("source_node_id")))
+                source_payload = {
+                    "file_source": "target",
+                    "source_file_path": sources[0]["source_file_path"],
+                    "group_by_source": sources[0].get("group_by_source"),
+                }
+                if node_ids:
+                    source_payload["source_node_ids"] = node_ids
+                else:
+                    source_payload["source_target_ids"] = list(dict.fromkeys(f["source_target_id"] for f in sources))
                 files = cls._distribution_files(
-                    {
-                        "file_source": "target",
-                        "source_target_ids": list(dict.fromkeys(f["source_target_id"] for f in sources)),
-                        "source_file_path": sources[0]["source_file_path"],
-                        "group_by_source": sources[0].get("group_by_source"),
-                    },
+                    source_payload,
                     authorized_team_ids,
                     target_list,
                     credential_actor,

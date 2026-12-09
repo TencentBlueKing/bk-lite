@@ -6,12 +6,13 @@ from apps.core.tests.migration_helpers import migrate_to, migrated_from
 
 OLD_TARGET = [("log", "0019_k8sinstalltoken")]
 NEW_TARGET = [("log", "0020_cross_database_extractor_guards")]
+CURRENT_TARGET = [("log", "0034_syslog_source_device")]
 
 
 @pytest.mark.integration
 @pytest.mark.django_db(transaction=True)
 def test_existing_log_extractor_data_survives_portable_unique_upgrade_and_rollback():
-    with migrated_from(connection, OLD_TARGET, NEW_TARGET) as old_apps:
+    with migrated_from(connection, OLD_TARGET, CURRENT_TARGET) as old_apps:
         CollectType = old_apps.get_model("log", "CollectType")
         CollectInstance = old_apps.get_model("log", "CollectInstance")
         Extractor = old_apps.get_model("log", "LogExtractor")
@@ -89,7 +90,7 @@ def test_mysql_duplicate_log_extractor_preflight_can_be_fixed_and_retried(duplic
     if connection.vendor != "mysql":
         pytest.skip("验证 MySQL 5.7 非事务 DDL 的失败恢复")
 
-    with migrated_from(connection, OLD_TARGET, NEW_TARGET) as old_apps:
+    with migrated_from(connection, OLD_TARGET, CURRENT_TARGET) as old_apps:
         CollectType = old_apps.get_model("log", "CollectType")
         CollectInstance = old_apps.get_model("log", "CollectInstance")
         Extractor = old_apps.get_model("log", "LogExtractor")

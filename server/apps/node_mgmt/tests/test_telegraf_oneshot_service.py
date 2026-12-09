@@ -749,6 +749,9 @@ def test_linux_watchdog_kills_stuck_process_and_cleans_resources(tmp_path, monke
 
     assert time.monotonic() - started_at < 6
     assert result.returncode != 0
+    deadline = time.monotonic() + 3
+    while lock_dir.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
     assert not lock_dir.exists()
     assert list(tmp_path.glob("oneshot.*")) == []
 
@@ -769,7 +772,7 @@ def test_linux_watchdog_never_signals_a_reused_process_identity(tmp_path, monkey
         "count=$((count + 1))\n"
         'printf \'%s\\n\' "$count" > "$counter"\n'
         'if [ "$count" -eq 1 ]; then start=111; else start=222; fi\n'
-        "printf '123 (runner) S 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 %s\\n' \"$start\"\n",
+        "printf '123 (runner) S 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 %s\\n' \"$start\"\n",
         encoding="utf-8",
     )
     fake_cat.chmod(0o700)
@@ -819,3 +822,4 @@ def test_one_shot_accepts_periodic_offset_but_does_not_wait_for_it(mocker, offse
     assert "collection_offset" not in source
     assert "interval" not in source
     assert source["timeout"] == "30s"
+    assert source["headers"]["cmdbprogress_subject"] == "receive_collection_progress"

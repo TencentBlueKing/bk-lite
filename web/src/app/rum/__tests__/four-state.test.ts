@@ -130,6 +130,7 @@ describe('rum page four-state presence (static)', () => {
     for (const file of pages) {
       const src = readFileSync(file, 'utf8');
       if (src.includes('redirect(')) continue;
+      if (src.includes('RedirectToFirstMenu')) continue;
       if (src.includes('FunnelsWorkspace') && !src.includes('pending')) continue;
       if (src.includes('MonitorPolicyEditor') && !src.includes('pending')) continue;
       if (src.includes('RumPortPlaceholder')) {

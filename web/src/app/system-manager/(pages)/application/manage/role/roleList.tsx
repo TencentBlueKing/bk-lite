@@ -1,5 +1,6 @@
 import React from 'react';
 import { Skeleton, Popconfirm } from 'antd';
+import { CopyOutlined } from '@ant-design/icons';
 import Icon from '@/components/icon';
 import PermissionWrapper from "@/components/permission";
 import { Role } from '@/app/system-manager/types/application';
@@ -14,6 +15,7 @@ interface RoleListProps {
   selectedRole: Role | null;
   onSelectRole: (role: Role) => void;
   showRoleModal: (role: Role | null) => void;
+  onCopyRole: (role: Role) => void;
   onDeleteRole: (role: Role) => void;
   t: TranslateFunction;
 }
@@ -25,6 +27,7 @@ const RoleList: React.FC<RoleListProps> = ({
   selectedRole,
   onSelectRole,
   showRoleModal,
+  onCopyRole,
   onDeleteRole,
   t
 }) => {
@@ -37,27 +40,41 @@ const RoleList: React.FC<RoleListProps> = ({
       <div className="cursor-pointer text-sm" onClick={() => onSelectRole(role)}>
         {moduleRoleLabel(role.name, t, appName)}
       </div>
-      {!isModuleBuiltinRole(role.name) && (
-      <div className="flex text-base items-center text-[var(--color-text-3)]">
-        <PermissionWrapper requiredPermissions={['Edit']} className="inline-block">
-          <span className="hidden group-hover:inline cursor-pointer hover:text-[var(--color-text-active)]" onClick={() => showRoleModal(role)}>
-            <Icon type="bianji" />
+      <div className="flex h-5 items-center gap-[5px] overflow-hidden text-base leading-none text-[var(--color-text-3)]">
+        <PermissionWrapper requiredPermissions={['Add']} className="inline-flex">
+          <span
+            className="hidden h-4 w-4 items-center justify-center group-hover:inline cursor-pointer hover:text-[var(--color-text-active)]"
+            onClick={() => onCopyRole(role)}
+            aria-label={t('common.copy')}
+          >
+            <CopyOutlined className="text-xs" />
           </span>
         </PermissionWrapper>
-        <PermissionWrapper requiredPermissions={['Delete']} className="inline-block ml-[5px]">
-          <Popconfirm
-            title={t('common.delConfirm')}
-            okText={t('common.confirm')}
-            cancelText={t('common.cancel')}
-            onConfirm={() => onDeleteRole(role)}
-          >
-            <span className="hidden group-hover:inline cursor-pointer hover:text-[var(--color-text-active)]">
-              <Icon type="shanchu" />
-            </span>
-          </Popconfirm>
-        </PermissionWrapper>
+        {!isModuleBuiltinRole(role.name) && (
+          <>
+            <PermissionWrapper requiredPermissions={['Edit']} className="inline-flex">
+              <span
+                className="hidden h-4 w-4 items-center justify-center group-hover:inline cursor-pointer hover:text-[var(--color-text-active)] [&_svg]:h-4 [&_svg]:w-4"
+                onClick={() => showRoleModal(role)}
+              >
+                <Icon type="bianji" />
+              </span>
+            </PermissionWrapper>
+            <PermissionWrapper requiredPermissions={['Delete']} className="inline-flex">
+              <Popconfirm
+                title={t('common.delConfirm')}
+                okText={t('common.confirm')}
+                cancelText={t('common.cancel')}
+                onConfirm={() => onDeleteRole(role)}
+              >
+                <span className="hidden h-4 w-4 items-center justify-center group-hover:inline cursor-pointer hover:text-[var(--color-text-active)] [&_svg]:h-4 [&_svg]:w-4">
+                  <Icon type="shanchu" />
+                </span>
+              </Popconfirm>
+            </PermissionWrapper>
+          </>
+        )}
       </div>
-      )}
     </div>
   );
 
