@@ -4,6 +4,8 @@ from django.apps import apps
 from django.contrib import admin
 from django.urls import include, path
 
+from apps.base.health import healthz, readyz
+
 logger = logging.getLogger(__name__)
 
 API_VERSION = "v1"
@@ -11,6 +13,9 @@ API_VERSION = "v1"
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("i18n/", include("django.conf.urls.i18n")),
+    # 编排系统探针：liveness / readiness，豁免认证，见 apps/base/health.py
+    path("healthz", healthz, name="healthz"),
+    path("readyz", readyz, name="readyz"),
     # OpenAPI 统一网关（specs/changes/openapi-unified-gateway）：
     # 顶层静态挂载以获得干净的 /openapi/v1/ 前缀，不走下方 api/v1/<app>/ 动态循环
     path("openapi/v1/", include("apps.core.openapi.urls")),
