@@ -4,11 +4,12 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.system_mgmt.models import Group
+from apps.workflow.services.builtin_learning_workflows import ensure_builtin_learning_workflows
 from apps.workflow.services.builtin_workflows import ensure_builtin_health_workflows, resolve_team_email_channel_id
 
 
 class Command(BaseCommand):
-    help = "按团队幂等初始化 Windows/Linux 内置主机巡检流程"
+    help = "按团队幂等初始化内置巡检，并移除已写入的条件组 / 汇聚 Demo 实例"
 
     def add_arguments(self, parser):
         parser.add_argument("--team-id", type=int, action="append", dest="team_ids", help="指定团队；可重复。省略则处理全部组织")
@@ -49,6 +50,13 @@ class Command(BaseCommand):
                 raise CommandError(str(error)) from error
             if resolve_team_email_channel_id(int(team_id), channel_id) is None:
                 self.stdout.write(self.style.WARNING(f"团队 {team_id}: 无可用邮件渠道，通知方式已留空"))
+            learning = ensure_builtin_learning_workflows(
+                team_id=int(team_id),
+                username=username,
+                domain=domain,
+                register_conductor=not options["skip_conductor"],
+            )
             total += len(workflows)
-            self.stdout.write(f"团队 {team_id}: 已确保 {len(workflows)} 条内置巡检流程")
-        self.stdout.write(self.style.SUCCESS(f"内置巡检初始化完成，共处理 {total} 条流程记录"))
+            removed = f"，已移除 {len(learning)} 条 Demo 实例" if learning else ""
+            self.stdout.write(f"团队 {team_id}: 已确保 {len(workflows)} 条内置巡检流程{removed}")
+        self.stdout.write(self.style.SUCCESS(f"内置流程初始化完成，共处理 {total} 条流程记录"))
