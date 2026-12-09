@@ -211,11 +211,6 @@ const UserRoleCreateDrawer: React.FC<UserRoleCreateDrawerProps> = ({
       width={USER_ROLE_CREATE_DRAWER_WIDTH}
       destroyOnClose
       onClose={onClose}
-      extra={
-        <Button type="text" onClick={onClose}>
-          {t('common.close')}
-        </Button>
-      }
       footer={
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>{t('common.cancel')}</Button>

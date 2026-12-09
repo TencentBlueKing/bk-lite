@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Empty, Spin } from 'antd';
-import { CloseOutlined } from '@ant-design/icons';
+import { CaretRightOutlined, CloseOutlined } from '@ant-design/icons';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import UserRoleMenuGrid from './userRoleMenuGrid';
 import { useTranslation } from '@/utils/i18n';
@@ -327,8 +327,15 @@ const UserMergedMenusOverlay: React.FC<UserMergedMenusOverlayProps> = ({
   const [loading, setLoading] = useState(false);
   const [grouped, setGrouped] = useState<MergedRoleMenuGroup[]>([]);
   const [menusByApp, setMenusByApp] = useState<Record<string, Menu[]>>({});
+  const [collapsedKeys, setCollapsedKeys] = useState<string[]>([]);
 
   const roleIdsKey = roleIds.map(String).slice().sort().join(',');
+
+  useEffect(() => {
+    if (!open) {
+      setCollapsedKeys([]);
+    }
+  }, [open]);
 
   useEffect(() => {
     if (!open) {
@@ -425,7 +432,7 @@ const UserMergedMenusOverlay: React.FC<UserMergedMenusOverlayProps> = ({
         </button>
       </div>
       {showHint ? (
-        <p className="m-0 shrink-0 px-4 py-2 text-xs leading-5 text-[var(--color-text-3)]">
+        <p className="m-0 shrink-0 px-4 pb-4 pt-2 text-xs leading-5 text-[var(--color-text-3)]">
           {t('system.user.form.mergedRoleMenusHint')}
         </p>
       ) : null}
@@ -435,22 +442,46 @@ const UserMergedMenusOverlay: React.FC<UserMergedMenusOverlayProps> = ({
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
           ) : (
             <div className="flex flex-col gap-4">
-              {sections.map((section) => (
-                <section key={section.key}>
-                  <div className="mb-2 flex min-w-0 items-center gap-3">
-                    <span className="truncate text-sm font-medium text-[var(--color-text-1)]">{section.title}</span>
-                    {section.source ? (
-                      <span className="ml-auto shrink-0 text-xs text-[var(--color-text-3)]">{section.source}</span>
-                    ) : null}
-                  </div>
-                  <UserRoleMenuGrid
-                    menus={section.menus}
-                    checkedKeys={section.checkedKeys}
-                    onChange={() => undefined}
-                    readOnly
-                  />
-                </section>
-              ))}
+              {sections.map((section) => {
+                const expanded = !collapsedKeys.includes(section.key);
+                return (
+                  <section key={section.key}>
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      className="mb-2 flex w-full min-w-0 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left"
+                      onClick={() => {
+                        setCollapsedKeys((prev) => (
+                          prev.includes(section.key)
+                            ? prev.filter((key) => key !== section.key)
+                            : [...prev, section.key]
+                        ));
+                      }}
+                    >
+                      <CaretRightOutlined
+                        aria-hidden
+                        className={`text-[10px] text-[var(--color-text-2)] transition-transform duration-100 ease-out ${expanded ? 'rotate-90' : ''}`}
+                      />
+                      <span className="truncate text-sm font-medium text-[var(--color-text-1)]">{section.title}</span>
+                      {section.source ? (
+                        <span className="ml-auto shrink-0 text-xs text-[var(--color-text-3)]">{section.source}</span>
+                      ) : null}
+                    </button>
+                    <div
+                      className={`grid transition-[grid-template-rows] duration-100 ease-out ${expanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
+                    >
+                      <div className={`min-h-0 overflow-hidden transition-opacity duration-100 ease-out ${expanded ? 'opacity-100' : 'opacity-0'}`}>
+                        <UserRoleMenuGrid
+                          menus={section.menus}
+                          checkedKeys={section.checkedKeys}
+                          onChange={() => undefined}
+                          readOnly
+                        />
+                      </div>
+                    </div>
+                  </section>
+                );
+              })}
             </div>
           )}
         </Spin>

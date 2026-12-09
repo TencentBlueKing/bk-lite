@@ -183,7 +183,7 @@ const UserRoleDetailPanel: React.FC<UserRoleDetailPanelProps> = ({
         >
           {t('system.user.form.grantedMenusOnly')}
         </Checkbox>
-        {editButton}
+        <div className="ml-auto">{editButton}</div>
       </div>
       <div className="min-h-0 flex-1 px-4 pb-4">
         <UserRoleMenuGrid
