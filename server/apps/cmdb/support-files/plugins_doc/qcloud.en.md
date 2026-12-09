@@ -70,3 +70,14 @@ Each resource type is associated to `qcloud` via a `belong` relationship. Core f
 - `qcloud_vpn_connection` connects to `qcloud_vpn_gateway` (VpnGatewayId) and `qcloud_customer_gateway` (CustomerGatewayId). No edge is created on a miss.
 - `qcloud_nat_gateway` connects to `qcloud_eip` (AddressId = EIP `resource_id`). One NAT may have multiple edges. Unmatched AddressIds are skipped.
 - VPN connections never collect or store `PreShareKey`.
+
+### Tag sync
+Child-resource `tag` comes from Tencent Cloud API tags (`TagSet` / `TagSpecification`, and similar) and overwrites the CMDB tag field. The account model itself does not sync tags.
+
+Cloud API keys are stored as-is. They are not rewritten the way Kubernetes labels are by Prometheus. For example `env=prod` on the cloud becomes `env:prod` in tag.
+
+Overwrite rules:
+- If the tag field is present this round, the current tags replace the field entirely. No tags on the cloud writes an empty list and clears existing CMDB tags.
+- If the tag field is missing, tag is omitted and the existing value is kept.
+- Manual UI edits are overwritten on the next collect by the same rules.
+- At most 50 pairs per instance; extras are truncated. Colons and percent signs in keys/values are encoded (`:` → `%3A`).

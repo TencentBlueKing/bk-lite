@@ -197,3 +197,14 @@
 | io_max_write | 最大写入吞吐 |
 | charge_type | 计费类型 |
 | create_time | 创建时间 |
+
+### 标签同步
+子资源的 `tag` 来自阿里云 OpenAPI 返回的 Tags（各产品字段名可能是 `Tags` / `Tag` / `TagSet` 等），覆盖写入 CMDB 标签字段。账号模型本身不同步 tag。
+
+云 API 的 key 按原样保存，不会像 Kubernetes 那样被 Prometheus 改名。例如云上 `env=prod` 落到 tag 是 `env:prod`；`app.kubernetes.io/name` 这种带 `.` `/` 的 key 也会原样保留。
+
+覆盖规则：
+- 这次采到了 Tags 字段：用当前标签整表覆盖；云上已经没有标签时写成空列表，会清空 CMDB 里已有 tag。
+- 标签接口失败、字段缺失：不写 tag，保留已有值。
+- 页面上改过的 tag，下次采集仍会按上面规则覆盖。
+- 单实例最多 50 对，超出截断。key/value 里的冒号、百分号会编码（`owner:acme,inc` 存成 `owner%3Aacme,inc` 这类形式）。

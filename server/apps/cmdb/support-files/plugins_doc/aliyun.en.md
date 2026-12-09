@@ -196,3 +196,14 @@ When adding a task, focus on the "credential/auth" fields:
 | io_max_write | Max write throughput |
 | charge_type | Billing type |
 | create_time | Creation time |
+
+### Tag sync
+Child-resource `tag` comes from Tags returned by Alibaba Cloud OpenAPI (`Tags` / `Tag` / `TagSet`, depending on the product) and overwrites the CMDB tag field. The account model itself does not sync tags.
+
+Cloud API keys are stored as-is. They are not rewritten the way Kubernetes labels are by Prometheus. For example `env=prod` on the cloud becomes `env:prod` in tag; keys that contain `.` or `/` stay unchanged.
+
+Overwrite rules:
+- If the Tags field is present this round, the current tags replace the field entirely. No tags on the cloud writes an empty list and clears existing CMDB tags.
+- If the tag API fails or the field is missing, tag is omitted and the existing value is kept.
+- Manual UI edits are overwritten on the next collect by the same rules.
+- At most 50 pairs per instance; extras are truncated. Colons and percent signs in keys/values are encoded (`owner:acme,inc` is stored in a form like `owner%3Aacme,inc`).
