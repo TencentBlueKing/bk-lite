@@ -34,17 +34,33 @@ describe('buildMergedMenuRows', () => {
     expect(rows[0].children?.map((child) => child.menuTitle)).toEqual(['资产']);
   });
 
-  it('renders implicit-all apps as a tip row without expandable children', () => {
+  it('expands an implicit-all app into every menu with operations checked', () => {
     const withAdmin: TreeDataNode[] = [{
       key: 'cmdb',
       title: 'CMDB',
       children: [{ key: 13, title: 'admin' }],
     }];
-    const rows = buildMergedMenuRows(withAdmin, [], [13], new Map(), t);
+    const rows = buildMergedMenuRows(withAdmin, [], [13], new Map(), t, {
+      cmdb: [{ name: 'asset', display_name: '资产', operation: ['View', 'Add'] }],
+    });
     expect(rows).toHaveLength(1);
-    expect(rows[0].implicitAll).toBe(true);
-    expect(rows[0].source).toBe('system.user.form.appAdminTip');
-    expect(rows[0].children).toBeUndefined();
+    expect(rows[0].children?.map((child) => child.menuTitle)).toEqual(['资产']);
+    expect(rows[0].children?.[0].operations.every((operation) => operation.granted)).toBe(true);
+    expect(rows[0].source).not.toBe('system.user.form.appAdminTip');
+  });
+
+  it('checks only view operations for a module auditor', () => {
+    const withAuditor: TreeDataNode[] = [{
+      key: 'cmdb',
+      title: 'CMDB',
+      children: [{ key: 14, title: 'module_auditor' }],
+    }];
+    const rows = buildMergedMenuRows(withAuditor, [], [14], new Map(), t, {
+      cmdb: [{ name: 'asset', display_name: '资产', operation: ['View', 'Add'] }],
+    });
+    const operations = rows[0].children?.[0].operations || [];
+    expect(operations.find((operation) => operation.key === 'View')?.granted).toBe(true);
+    expect(operations.find((operation) => operation.key === 'Add')?.granted).toBe(false);
   });
 
   it('omits leftover groups that have no menus to expand', () => {

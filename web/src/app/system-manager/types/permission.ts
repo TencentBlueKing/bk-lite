@@ -80,7 +80,7 @@ export interface SubModuleTabsProps {
   activeKey: string;
   handleTypeChange: (e: RadioChangeEvent, module: string, subModule?: string) => void;
   handleAllPermissionChange: (e: CheckboxChangeEvent, module: string, type: 'view' | 'operate', subModule?: string) => void;
-  handleSpecificDataChange: (record: DataPermission, module: string, type: 'view' | 'operate', subModule?: string) => void;
+  handleSpecificDataChange: (record: DataPermission | DataPermission[], module: string, type: 'view' | 'operate', subModule?: string) => void;
   handleTableChange: (pagination: PaginationInfo, filters: any, sorter: any, module?: string, subModule?: string) => void;
   subModuleMap: { [key: string]: string[] }; // 动态子模块配置
   moduleTree?: { [key: string]: ModuleItem }; // 新增：模块树用于获取 display_name
@@ -99,7 +99,7 @@ export interface ModuleContentProps {
   activeSubModule: string;
   handleTypeChange: (e: RadioChangeEvent, module: string, subModule?: string) => void;
   handleAllPermissionChange: (e: CheckboxChangeEvent, module: string, type: 'view' | 'operate', subModule?: string) => void;
-  handleSpecificDataChange: (record: DataPermission, module: string, type: 'view' | 'operate', subModule?: string) => void;
+  handleSpecificDataChange: (record: DataPermission | DataPermission[], module: string, type: 'view' | 'operate', subModule?: string) => void;
   handleTableChange: (pagination: PaginationInfo, filters: any, sorter: any, module?: string, subModule?: string) => void;
   readOnly?: boolean;
 }
@@ -124,7 +124,7 @@ export interface AllPermissionsSelectorProps {
 
 // PermissionTableColumns props interface
 export interface PermissionTableColumnsProps {
-  handleSpecificDataChange: (record: DataPermission, module: string, type: 'view' | 'operate', subModule?: string) => void;
+  handleSpecificDataChange: (record: DataPermission | DataPermission[], module: string, type: 'view' | 'operate', subModule?: string) => void;
   activeKey: string;
   activeSubModule: string;
   module: string;
@@ -146,7 +146,7 @@ export interface SpecificDataTableProps {
   subModule?: string;
   activeKey: string;
   activeSubModule: string;
-  handleSpecificDataChange: (record: DataPermission, module: string, type: 'view' | 'operate', subModule?: string) => void;
+  handleSpecificDataChange: (record: DataPermission | DataPermission[], module: string, type: 'view' | 'operate', subModule?: string) => void;
 }
 
 export interface PermissionRuleProps {
@@ -178,7 +178,6 @@ export interface PermissionModalProps {
   node: TreeDataNode | null;
   onOk: (values: PermissionFormValues) => void;
   onCancel: () => void;
-  onCreateRule?: () => void;
   clientModules?: string[];
   fetchGroupDataRule?: (params: { params: { group_id: string } }) => Promise<GroupDataRuleOption[]>;
 }

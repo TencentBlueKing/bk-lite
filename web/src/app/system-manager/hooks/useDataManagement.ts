@@ -1,18 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { message } from 'antd';
-import type { FormInstance } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { useUserInfoContext } from '@/context/userInfo';
 import { buildModulesMap } from '@/app/system-manager/constants/application';
 import { useRoleApi } from '@/app/system-manager/api/application';
 import type { ModuleItem } from '@/app/system-manager/constants/application';
-import type { DataItem, PermissionRuleItem } from '@/app/system-manager/types/permission';
-import {
-  convertApiDataToFormData,
-  convertApiDataToFormDataRecursive,
-  createDefaultPermissionRule,
-  transformPermissionRulesForApi
-} from '@/app/system-manager/utils/permissionTreeUtils';
+import type { DataItem } from '@/app/system-manager/types/permission';
+import { transformPermissionRulesForApi } from '@/app/system-manager/utils/permissionTreeUtils';
 
 interface UseDataListParams {
   clientId: string | null;
@@ -165,22 +159,22 @@ export function useModuleConfig({ clientId }: UseModuleConfigParams) {
   };
 }
 
+interface RuleFormSubmitValues {
+  name: string;
+  description: string;
+  app: string;
+  groupId?: string;
+  permissionRule: Record<string, unknown>;
+}
+
 interface UseDataModalParams {
   clientId: string | null;
-  supportedModules: string[];
-  moduleConfigs: ModuleItem[];
-  fetchAppModules: () => Promise<void>;
   fetchDataList: () => Promise<void>;
-  dataForm: FormInstance;
 }
 
 export function useDataModal({
   clientId,
-  supportedModules,
-  moduleConfigs,
-  fetchAppModules,
   fetchDataList,
-  dataForm
 }: UseDataModalParams) {
   const { t } = useTranslation();
   const { groups } = useUserInfoContext();
@@ -189,108 +183,39 @@ export function useDataModal({
   const [selectedData, setSelectedData] = useState<DataItem | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [modalLoading, setModalLoading] = useState(false);
-  const [currentGroupId, setCurrentGroupId] = useState<string>('');
-  const [selectChanged, setSelectChanged] = useState(false);
 
-  const { addGroupDataRule, updateGroupDataRule } = useRoleApi();
-
-  useEffect(() => {
-    if (currentGroupId && selectChanged) {
-      const currentPermissions = dataForm.getFieldValue('permissionRule');
-      dataForm.setFieldsValue({
-        permissionRule: {
-          ...currentPermissions,
-          _forceUpdate: Date.now()
-        }
-      });
-      setSelectChanged(false);
-    }
-  }, [currentGroupId, selectChanged, dataForm]);
+  const { addGroupDataRule, updateGroupDataRule, getAppModules } = useRoleApi();
+  const defaultGroupId = groups[0]?.id != null ? String(groups[0].id) : '';
 
   const showDataModal = useCallback((data: DataItem | null = null) => {
     setIsEditing(!!data);
     setSelectedData(data);
-    setModalLoading(true);
-    dataForm.resetFields();
+    setDataModalOpen(true);
+  }, []);
 
-    const defaultPermissionRule = createDefaultPermissionRule(supportedModules, moduleConfigs);
-
-    if (data) {
-      const formattedPermissionRule: Record<string, unknown> = {};
-      if (data.rules) {
-        Object.keys(data.rules).forEach(moduleKey => {
-          const moduleRules = data.rules[moduleKey];
-
-          const hasNestedStructure = typeof moduleRules === 'object' &&
-            !Array.isArray(moduleRules) &&
-            Object.values(moduleRules).some(val =>
-              Array.isArray(val) || (val && typeof val === 'object')
-            );
-
-          if (hasNestedStructure) {
-            formattedPermissionRule[moduleKey] = convertApiDataToFormDataRecursive(moduleRules);
-          } else {
-            const items = Array.isArray(moduleRules) ? moduleRules : [];
-            formattedPermissionRule[moduleKey] = convertApiDataToFormData(items as PermissionRuleItem[]);
-          }
-        });
-      }
-
-      const mergedPermissionRule = { ...defaultPermissionRule, ...formattedPermissionRule };
-
-      dataForm.setFieldsValue({
-        name: data.name,
-        description: data.description,
-        groupId: data.group_id,
-        permissionRule: mergedPermissionRule
-      });
-
-      setCurrentGroupId(data.group_id);
-    } else {
-      const initialGroupId = groups.length > 0 ? groups[0].id : undefined;
-      dataForm.setFieldsValue({
-        permissionRule: defaultPermissionRule,
-        groupId: initialGroupId
-      });
-      setCurrentGroupId(initialGroupId || '');
-    }
-
-    fetchAppModules();
-
-    setTimeout(() => {
-      setDataModalOpen(true);
-      setModalLoading(false);
-    }, 0);
-  }, [supportedModules, moduleConfigs, groups, dataForm, fetchAppModules]);
-
-  const handleDataModalSubmit = useCallback(async () => {
+  const handleDataModalSubmit = useCallback(async (values: RuleFormSubmitValues) => {
     try {
       setModalLoading(true);
-      await dataForm.validateFields();
-      const values = dataForm.getFieldsValue(true);
-
-      if (!values.permissionRule) {
-        values.permissionRule = {};
-      }
-
+      const modules = await getAppModules({ params: { app: clientId } });
+      const supportedModules = buildModulesMap(Array.isArray(modules) ? modules : []);
       const transformedRules = transformPermissionRulesForApi(
-        values.permissionRule,
-        supportedModules
+        values.permissionRule || {},
+        supportedModules,
       );
-
+      const groupId = String(values.groupId || '');
       const requestData = {
         name: values.name,
         description: values.description || '',
-        group_id: values.groupId,
-        group_name: groups.find(g => g.id === values.groupId)?.name || '',
+        group_id: groupId,
+        group_name: groups.find((group) => String(group.id) === groupId)?.name || '',
         app: clientId,
-        rules: transformedRules
+        rules: transformedRules,
       };
 
       if (isEditing && selectedData) {
         await updateGroupDataRule({
           id: selectedData.id,
-          ...requestData
+          ...requestData,
         });
         message.success(t('common.updateSuccess'));
       } else {
@@ -300,7 +225,6 @@ export function useDataModal({
 
       fetchDataList();
       setDataModalOpen(false);
-      dataForm.resetFields();
     } catch (error) {
       console.error('Form submission failed:', error);
       message.error(isEditing ? t('common.updateFail') : t('common.addFail'));
@@ -308,51 +232,29 @@ export function useDataModal({
       setModalLoading(false);
     }
   }, [
-    dataForm,
-    supportedModules,
-    groups,
+    addGroupDataRule,
     clientId,
+    fetchDataList,
+    getAppModules,
+    groups,
     isEditing,
     selectedData,
+    t,
     updateGroupDataRule,
-    addGroupDataRule,
-    fetchDataList,
-    t
   ]);
 
   const handleModalCancel = useCallback(() => {
     setDataModalOpen(false);
-    dataForm.resetFields();
-    setCurrentGroupId('');
-  }, [dataForm]);
-
-  const handleGroupChange = useCallback((value: number | number[] | undefined) => {
-    const groupId = Array.isArray(value) ? value[0] : value;
-    if (groupId) {
-      setCurrentGroupId(groupId.toString());
-      setSelectChanged(true);
-
-      const currentPermissions = dataForm.getFieldValue('permissionRule');
-      if (currentPermissions) {
-        dataForm.setFieldsValue({
-          permissionRule: {
-            ...currentPermissions,
-            _timestamp: Date.now()
-          }
-        });
-      }
-    }
-  }, [dataForm]);
+  }, []);
 
   return {
     dataModalOpen,
     selectedData,
     isEditing,
     modalLoading,
-    currentGroupId,
+    defaultGroupId,
     showDataModal,
     handleDataModalSubmit,
     handleModalCancel,
-    handleGroupChange
   };
 }

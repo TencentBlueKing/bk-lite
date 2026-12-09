@@ -17,6 +17,7 @@ import { ModalRef } from '@/app/alarm/types/types';
 import { useStateMap } from '@/app/alarm/constants/alarm';
 import { useCommon } from '@/app/alarm/context/common';
 import NotificationStatusTooltip from './notificationStatusTooltip';
+import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import type { ColumnItem } from '@/types/index';
 import {
   ALARM_TABLE_ACTION_COLUMN_KEY,
@@ -130,6 +131,15 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       key: 'content',
       width: 250,
       onCell: (record) => getAlarmDetailTriggerCellProps(record, 'content', onOpenDetail),
+      render: (content: unknown) => {
+        const text = typeof content === 'string' && content.trim() ? content : '--';
+        return (
+          <EllipsisWithTooltip
+            text={text}
+            className="line-clamp-2 min-w-0 max-w-full whitespace-pre-line break-words leading-[22px]"
+          />
+        );
+      },
     },
     {
       title: t('alarms.incidentName'),

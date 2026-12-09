@@ -981,7 +981,7 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                                       scroll={{
                                         y: !subConfigs?.length
                                           ? 'auto'
-                                          : 'calc(100vh - 482px)',
+                                          : 'calc(100vh - 463px)',
                                         x: 'max-content'
                                       }}
                                       columns={subConfigColumns}

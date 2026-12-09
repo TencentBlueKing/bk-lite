@@ -11,6 +11,7 @@ vi.mock('@/utils/i18n', () => ({
 }));
 
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/system-manager/user/structure',
   useSearchParams: () => ({ get: () => null }),
 }));
 
@@ -23,6 +24,10 @@ vi.mock('antd', async (importOriginal) => {
     ),
   };
 });
+
+vi.mock('@/components/group-tree-select', () => ({
+  default: () => <div data-testid="group-tree-select" />,
+}));
 
 vi.mock('@/app/system-manager/api/application', () => ({
   useRoleApi: () => ({
@@ -215,6 +220,7 @@ describe('UserRuleFormModal module fetch', () => {
         open
         mode="preview"
         app="monitor"
+        appOptions={[{ value: 'monitor', label: '监控中心' }]}
         orgId="1"
         orgName="OpsPilotGuest"
         rule={{
@@ -229,6 +235,7 @@ describe('UserRuleFormModal module fetch', () => {
 
     await waitFor(() => {
       expect(getByDisplayValue('OpsPilotGuest数据权限')).toBeTruthy();
+      expect(getByDisplayValue('监控中心')).toBeTruthy();
     });
     expect(getByText('system.user.form.ruleRangeUnconfigured')).toBeTruthy();
     expect(queryByText('system.permission.allData')).toBeNull();

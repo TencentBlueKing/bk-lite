@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Empty, Modal, Spin, Tabs, Tooltip, message } from 'antd';
+import { Button, Modal, Tooltip, message } from 'antd';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from '@/utils/i18n';
@@ -16,14 +16,12 @@ import { describeRuleRange, moduleDisplayNames } from '@/app/system-manager/util
 import type { DataItem, PermissionFormValues } from '@/app/system-manager/types/permission';
 import UserRuleFormModal from './userRuleFormModal';
 import PermissionModal from './permissionModal';
+import CompactEmptyState from '@/components/compact-empty-state';
 import {
   USER_INSTANCE_ACTION_COL_WIDTH,
   USER_INSTANCE_APP_COL_WIDTH,
   USER_INSTANCE_RANGE_COL_WIDTH,
   USER_INSTANCE_RULE_COL_WIDTH,
-  USER_INSTANCE_TABLE_BODY_HEIGHT,
-  USER_NEUTRAL_CHIP,
-  USER_PRIMARY_CHIP,
 } from './userDrawerVisual';
 
 interface UserInstancePermissionTabProps {
@@ -118,10 +116,11 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
   );
 
   const [activeOrgId, setActiveOrgId] = useState(focusOrgId || orgs[0]?.id || '');
-  const [orgRules, setOrgRules] = useState<OrgDataRule[]>([]);
+  const [rulesByOrg, setRulesByOrg] = useState<Record<string, OrgDataRule[]>>({});
   const [rulesLoading, setRulesLoading] = useState(
-    () => Boolean((focusOrgId || orgs[0]?.id) && canViewRules),
+    () => Boolean(canViewRules && orgs.length > 0),
   );
+  const focusSectionRef = useRef<HTMLElement | null>(null);
   const [pickOpen, setPickOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [formMode, setFormMode] = useState<'create' | 'preview' | 'edit'>('create');
@@ -146,38 +145,52 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
     }
   }, [activeOrgId, orgs]);
 
+  const orgIdsKey = orgs.map((org) => org.id).join('\0');
+
   useEffect(() => {
-    if (!activeOrgId || !canViewRules) {
-      setOrgRules([]);
+    if (!orgIdsKey || !canViewRules) {
+      setRulesByOrg({});
       setRulesLoading(false);
       return;
     }
     let cancelled = false;
     setRulesLoading(true);
-    getGroupDataRuleRef.current({ params: { group_id: activeOrgId, page: 1, page_size: DATA_RULE_PAGE_SIZE } })
-      .then((data: unknown) => {
-        if (!cancelled) {
-          setOrgRules(asRuleList(data));
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setOrgRules([]);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setRulesLoading(false);
-        }
-      });
+    const ids = orgIdsKey.split('\0');
+    Promise.all(ids.map(async (orgId) => {
+      try {
+        const data = await getGroupDataRuleRef.current({
+          params: { group_id: orgId, page: 1, page_size: DATA_RULE_PAGE_SIZE },
+        });
+        return [orgId, asRuleList(data)] as const;
+      } catch {
+        return [orgId, [] as OrgDataRule[]] as const;
+      }
+    })).then((entries) => {
+      if (!cancelled) {
+        setRulesByOrg(Object.fromEntries(entries));
+      }
+    }).finally(() => {
+      if (!cancelled) {
+        setRulesLoading(false);
+      }
+    });
     return () => {
       cancelled = true;
     };
-  }, [activeOrgId, canViewRules]);
+  }, [orgIdsKey, canViewRules]);
 
-  const assignedApps = ruleAssignments[activeOrgId] ?? {};
-  const listedApps = Object.keys(assignedApps);
-  const listedAppsKey = listedApps.slice().sort().join('\0');
+  useEffect(() => {
+    if (!focusOrgId) {
+      return;
+    }
+    focusSectionRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [focusOrgId, orgIdsKey]);
+
+  const listedAppsKey = orgs
+    .flatMap((org) => Object.keys(ruleAssignments[org.id] ?? {}))
+    .filter((app, index, apps) => apps.indexOf(app) === index)
+    .sort()
+    .join('\0');
 
   useEffect(() => {
     if (!listedAppsKey) {
@@ -203,7 +216,8 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
   }, [listedAppsKey]);
   const activeOrgName = orgs.find((org) => org.id === activeOrgId)?.name || activeOrgId;
 
-  const ruleById = (id: number) => orgRules.find((rule) => Number(rule.id) === id);
+  const assignedApps = ruleAssignments[activeOrgId] ?? {};
+  const ruleById = (id: number) => (rulesByOrg[activeOrgId] ?? []).find((rule) => Number(rule.id) === id);
 
   const currentRuleMap = useMemo(() => {
     const next: Record<string, number> = {};
@@ -228,20 +242,11 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
     return asRuleList(data);
   };
 
-  const openCreate = (app: string) => {
+  const openCreate = (orgId: string, app: string) => {
+    setActiveOrgId(orgId);
     setFormApp(app);
     setFormMode('create');
     setPreviewRule(null);
-    setFormOpen(true);
-  };
-
-  const openEdit = (record: InstanceRow) => {
-    if (!record.current) {
-      return;
-    }
-    setFormApp(record.app);
-    setFormMode('edit');
-    setPreviewRule(record.current);
     setFormOpen(true);
   };
 
@@ -266,7 +271,7 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
       const data = await getGroupDataRule({
         params: { group_id: activeOrgId, page: 1, page_size: DATA_RULE_PAGE_SIZE },
       });
-      setOrgRules(asRuleList(data));
+      setRulesByOrg((prev) => ({ ...prev, [activeOrgId]: asRuleList(data) }));
       setFormOpen(false);
       message.success(t('system.user.form.ruleUpdatedImmediately'));
       return;
@@ -276,7 +281,7 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
     const data = await getGroupDataRule({
       params: { group_id: activeOrgId, page: 1, page_size: DATA_RULE_PAGE_SIZE },
     });
-    setOrgRules(asRuleList(data));
+    setRulesByOrg((prev) => ({ ...prev, [activeOrgId]: asRuleList(data) }));
     setFormOpen(false);
     if (Number.isNaN(newId)) {
       return;
@@ -299,15 +304,23 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
     });
   };
 
-  const namedCount = appOptions.filter((option) => (assignedApps[option.value] ?? []).length > 0).length;
-  const unspecifiedCount = Math.max(appOptions.length - namedCount, 0);
-  const activeOrg = orgs.find((org) => org.id === activeOrgId);
+  const orgKindLabel = (org: (typeof orgs)[number]) => {
+    if (org.syncSource != null) {
+      return t('system.user.detail.syncedGroup');
+    }
+    if (org.isVirtual) {
+      return t('system.user.detail.virtualGroup');
+    }
+    return t('system.user.detail.normalGroup');
+  };
   const appLabelOf = (app: string) =>
     appOptions.find((option) => option.value === app)?.label || app;
-  const dataSource = useMemo(
-    () => listedApps.map((app): InstanceRow => {
-      const ruleId = (assignedApps[app] ?? [])[0];
-      const current = ruleId != null ? ruleById(ruleId) : undefined;
+  const rowsFor = (orgId: string): InstanceRow[] => {
+    const assigned = ruleAssignments[orgId] ?? {};
+    const rules = rulesByOrg[orgId] ?? [];
+    return Object.keys(assigned).map((app) => {
+      const ruleId = assigned[app][0];
+      const current = ruleId != null ? rules.find((rule) => Number(rule.id) === ruleId) : undefined;
       return {
         key: app,
         app,
@@ -317,173 +330,163 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
         ruleName: current?.name || (ruleId != null ? String(ruleId) : undefined),
         current,
       };
-    }),
-    [appOptions, assignedApps, listedApps, moduleLabelsByApp, orgRules, t],
-  );
+    });
+  };
+  const columnsFor = (orgId: string): ColumnsType<InstanceRow> => [
+    {
+      title: t('system.permission.app'),
+      dataIndex: 'appLabel',
+      width: USER_INSTANCE_APP_COL_WIDTH,
+      render: (text: string) => (
+        <Tooltip title={text} getPopupContainer={() => document.body}>
+          <span className="block w-full truncate">{text}</span>
+        </Tooltip>
+      ),
+    },
+    {
+      title: t('system.user.form.rule'),
+      dataIndex: 'ruleName',
+      width: USER_INSTANCE_RULE_COL_WIDTH,
+      render: (_: unknown, record: InstanceRow) => {
+        if (record.ruleId == null) {
+          return t('system.user.form.unspecifiedRule');
+        }
+        const name = record.ruleName || String(record.ruleId);
+        return (
+          <Tooltip title={name} getPopupContainer={() => document.body}>
+            <button
+              type="button"
+              className="block w-full cursor-pointer truncate border-0 bg-transparent p-0 text-left text-[13px] text-[var(--color-primary)]"
+              onClick={() => {
+                if (!record.current) {
+                  return;
+                }
+                setActiveOrgId(orgId);
+                setFormApp(record.app);
+                setFormMode('preview');
+                setPreviewRule(record.current);
+                setFormOpen(true);
+              }}
+            >
+              {name}
+            </button>
+          </Tooltip>
+        );
+      },
+    },
+    {
+      title: t('system.user.form.ruleRange'),
+      dataIndex: 'rangeText',
+      width: USER_INSTANCE_RANGE_COL_WIDTH,
+      render: (text: string) => (
+        <Tooltip title={text} getPopupContainer={() => document.body}>
+          <span className="block w-full truncate">{text}</span>
+        </Tooltip>
+      ),
+    },
+    {
+      title: t('system.permission.actions'),
+      key: 'action',
+      width: USER_INSTANCE_ACTION_COL_WIDTH,
+      render: (_: unknown, record: InstanceRow) => {
+        if (record.ruleId == null) {
+          return null;
+        }
+        return (
+          <div className="flex items-center gap-2">
+            <Button
+              type="link"
+              danger
+              className="h-auto p-0 text-[13px]"
+              onClick={() => onRemoveApp(orgId, record.app)}
+            >
+              {t('system.user.form.unbindRule')}
+            </Button>
+          </div>
+        );
+      },
+    },
+  ];
 
   return (
     <div className="flex flex-col gap-3">
       {orgs.length === 0 ? (
-        <p className="m-0 text-xs text-[var(--color-text-3)]">{t('system.user.form.noJoinedOrganizations')}</p>
+        <div className="flex min-h-[440px] items-center justify-center">
+          <CompactEmptyState description={t('system.user.form.noJoinedOrganizations')} />
+        </div>
       ) : (
-        <Tabs
-          size="small"
-          activeKey={activeOrgId}
-          onChange={setActiveOrgId}
-          tabBarExtraContent={
-            <span className="text-xs text-[var(--color-text-3)]">
-              {t('system.user.form.instanceRuleSummary', undefined, {
-                unspecified: unspecifiedCount,
-                named: namedCount,
-              })}
-            </span>
-          }
-          items={orgs.map((org) => ({
-            key: org.id,
-            label: org.name,
-            children: org.id === activeOrgId ? (
-          <div className="rounded-lg border border-[var(--color-border-2)] bg-[var(--color-bg)] p-3.5">
-            <div className="mb-3 flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-2">
-                <span className="text-[14px] font-semibold leading-5 text-[var(--color-text-1)]">{activeOrgName}</span>
-                {activeOrg?.syncSource != null ? (
-                  <span className={`${USER_PRIMARY_CHIP} leading-5`}>{t('system.user.detail.syncedGroup')}</span>
-                ) : activeOrg?.isVirtual ? (
-                  <span className={`${USER_NEUTRAL_CHIP} leading-5`}>{t('system.user.detail.virtualGroup')}</span>
-                ) : (
-                  <span className={`${USER_NEUTRAL_CHIP} leading-5`}>{t('system.user.detail.normalGroup')}</span>
-                )}
+        <div>
+          {orgs.map((org) => {
+            const rows = rowsFor(org.id);
+            const focused = focusOrgId === org.id;
+            const orgActions = (
+              <div className="ml-auto flex shrink-0 items-center gap-4">
+                <Button
+                  type="link"
+                  className="h-auto p-0 text-[13px]"
+                  disabled={!canViewRules}
+                  onClick={() => {
+                    setActiveOrgId(org.id);
+                    setPickOpen(true);
+                  }}
+                >
+                  {t('system.user.form.pickExistingRule')}
+                </Button>
+                <Button
+                  type="link"
+                  className="h-auto p-0 text-[13px]"
+                  disabled={!canAddRules}
+                  onClick={() => openCreate(org.id, '')}
+                >
+                  {t('system.user.form.createRule')}
+                </Button>
+                {rows.length > 0 ? (
+                  <Button
+                    type="link"
+                    danger
+                    className="h-auto p-0 text-[13px]"
+                    onClick={() => onApplyOrgRules(org.id, {})}
+                  >
+                    {t('system.user.form.clearSelectedRules')}
+                  </Button>
+                ) : null}
               </div>
-              <span className="flex-1" />
-              <Button
-                type="link"
-                className="h-auto p-0 text-[13px]"
-                disabled={listedApps.length === 0}
-                onClick={() => onApplyOrgRules(activeOrgId, {})}
+            );
+            return (
+              <section
+                key={org.id}
+                ref={focused ? focusSectionRef : undefined}
+                className="scroll-mt-2 py-3"
               >
-                {t('system.user.form.clearSelectedRules')}
-              </Button>
-              <Button
-                type="link"
-                className="h-auto p-0 text-[13px]"
-                disabled={!canViewRules}
-                onClick={() => setPickOpen(true)}
-              >
-                {t('system.user.form.pickExistingRule')}
-              </Button>
-              <Button
-                type="link"
-                className="h-auto p-0 text-[13px]"
-                disabled={!canAddRules}
-                onClick={() => openCreate('')}
-              >
-                {t('system.user.form.createRule')}
-              </Button>
-            </div>
-            {!canViewRules && !canAddRules ? (
-              <div className="text-xs text-[var(--color-text-3)]">{t('common.noAuth')}</div>
-            ) : listedApps.length === 0 ? (
-              <Spin spinning={rulesLoading}>
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('system.user.form.unspecifiedRule')} />
-              </Spin>
-            ) : (
-              <CustomTable
-                size="small"
-                pagination={false}
-                autoScrollX={false}
-                tableLayout="fixed"
-                rowKey="key"
-                loading={rulesLoading}
-                scroll={{ y: USER_INSTANCE_TABLE_BODY_HEIGHT }}
-                dataSource={dataSource}
-                columns={[
-                  {
-                    title: t('system.permission.app'),
-                    dataIndex: 'appLabel',
-                    width: USER_INSTANCE_APP_COL_WIDTH,
-                    render: (text: string) => (
-                      <Tooltip title={text} getPopupContainer={() => document.body}>
-                        <span className="block w-full truncate">{text}</span>
-                      </Tooltip>
-                    ),
-                  },
-                  {
-                    title: t('system.user.form.rule'),
-                    dataIndex: 'ruleName',
-                    width: USER_INSTANCE_RULE_COL_WIDTH,
-                    render: (_: unknown, record: InstanceRow) => {
-                      if (record.ruleId == null) {
-                        return t('system.user.form.unspecifiedRule');
-                      }
-                      const name = record.ruleName || String(record.ruleId);
-                      return (
-                        <Tooltip title={name} getPopupContainer={() => document.body}>
-                          <button
-                            type="button"
-                            className="block w-full truncate border-0 bg-transparent p-0 text-left text-[13px] text-[var(--color-primary)]"
-                            onClick={() => {
-                              if (!record.current) {
-                                return;
-                              }
-                              setFormApp(record.app);
-                              setFormMode('preview');
-                              setPreviewRule(record.current);
-                              setFormOpen(true);
-                            }}
-                          >
-                            {name}
-                          </button>
-                        </Tooltip>
-                      );
-                    },
-                  },
-                  {
-                    title: t('system.user.form.ruleRange'),
-                    dataIndex: 'rangeText',
-                    width: USER_INSTANCE_RANGE_COL_WIDTH,
-                    render: (text: string) => (
-                      <Tooltip title={text} getPopupContainer={() => document.body}>
-                        <span className="block w-full truncate">{text}</span>
-                      </Tooltip>
-                    ),
-                  },
-                  {
-                    title: t('system.permission.actions'),
-                    key: 'action',
-                    width: USER_INSTANCE_ACTION_COL_WIDTH,
-                    render: (_: unknown, record: InstanceRow) => {
-                      if (record.ruleId == null) {
-                        return null;
-                      }
-                      return (
-                        <div className="flex items-center gap-2">
-                          {canEditRules ? (
-                            <Button
-                              type="link"
-                              className="h-auto p-0 text-[13px]"
-                              onClick={() => openEdit(record)}
-                            >
-                              {t('common.edit')}
-                            </Button>
-                          ) : null}
-                          <Button
-                            type="link"
-                            className="h-auto p-0 text-[13px]"
-                            onClick={() => onRemoveApp(activeOrgId, record.app)}
-                          >
-                            {t('system.user.form.unbindRule')}
-                          </Button>
-                        </div>
-                      );
-                    },
-                  },
-                ] as ColumnsType<InstanceRow>}
-              />
-            )}
-          </div>
-            ) : null,
-          }))}
-        />
+                <div className="mb-2 flex min-h-7 min-w-0 items-center gap-2">
+                  <span className="min-w-0 truncate text-sm font-medium leading-5 text-[var(--color-text-1)]">{org.name}</span>
+                  <span className="shrink-0 whitespace-nowrap rounded bg-[var(--color-fill-2)] px-1.5 py-px text-[11px] font-normal leading-4 text-[var(--color-text-3)]">
+                    {orgKindLabel(org)}
+                  </span>
+                  {orgActions}
+                </div>
+                {!canViewRules && !canAddRules ? (
+                  <div className="mt-2 text-[13px] leading-5 text-[var(--color-text-3)]">{t('common.noAuth')}</div>
+                ) : rows.length === 0 ? (
+                  <p className="m-0 mt-2 text-[13px] leading-5 text-[var(--color-text-3)]">{t('system.user.form.unspecifiedRule')}</p>
+                ) : (
+                  <div className="mt-2">
+                    <CustomTable
+                      size="small"
+                      pagination={false}
+                      autoScrollX={false}
+                      tableLayout="fixed"
+                      rowKey="key"
+                      loading={rulesLoading}
+                      dataSource={rows}
+                      columns={columnsFor(org.id)}
+                    />
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
       )}
 
       <PermissionModal
@@ -501,10 +504,6 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
           setPickOpen(false);
         }}
         onCancel={() => setPickOpen(false)}
-        onCreateRule={canAddRules ? () => {
-          setPickOpen(false);
-          openCreate('');
-        } : undefined}
       />
 
       <UserRuleFormModal
@@ -517,6 +516,7 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
         rule={previewRule}
         confirmLoading={createLoading}
         onCancel={() => setFormOpen(false)}
+        onEdit={canEditRules ? () => setFormMode('edit') : undefined}
         onCreate={async (values) => {
           setCreateLoading(true);
           try {

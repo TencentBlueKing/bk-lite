@@ -230,7 +230,7 @@ export function WorkflowDashboardPage() {
   ];
 
   return (
-    <main className="h-full space-y-4 overflow-y-auto bg-[var(--color-bg)] p-4">
+    <main className="h-full space-y-4 overflow-y-auto bg-[var(--color-bg)] p-3">
       <section aria-label={t('workflowOrchestration.dashboard.metrics', '编排运行指标')} className="grid grid-cols-6 gap-3">
         {loading && !data
           ? Array.from({ length: 6 }, (_, index) => (

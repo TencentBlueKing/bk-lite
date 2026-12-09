@@ -179,20 +179,16 @@ const SpecificDataTable: React.FC<SpecificDataTableProps> = ({
             if (!isEditable || !changeRows?.length) {
               return;
             }
-            changeRows.forEach(record => {
-              const newRecord = {
-                ...record,
+            handleSpecificDataChange(
+              changeRows.map((row) => ({
+                ...row,
                 view: selected,
-                operate: selected ? record.operate : false
-              };
-
-              handleSpecificDataChange(
-                newRecord,
-                module,
-                'view',
-                actualSubModule
-              );
-            });
+                operate: selected ? row.operate : false,
+              })),
+              module,
+              'view',
+              actualSubModule,
+            );
           }
         }}
         pagination={{

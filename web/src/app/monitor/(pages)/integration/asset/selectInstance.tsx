@@ -191,7 +191,7 @@ const SelectInstance = forwardRef<ModalRef, ModalConfig>(
                 pagination={pagination}
                 loading={tableLoading}
                 rowKey="instance_id"
-                scroll={{ x: 620, y: 'calc(100vh - 450px)' }}
+                scroll={{ x: 620, y: 'calc(100vh - 431px)' }}
                 onChange={handleTableChange}
               />
             </div>

@@ -36,6 +36,32 @@
   padding: 0 !important;
 }
 
+.pager {
+  :global(.ant-pagination) {
+    align-items: center;
+  }
+
+  :global(.ant-pagination-item),
+  :global(.ant-pagination-prev),
+  :global(.ant-pagination-next),
+  :global(.ant-pagination-jump-prev),
+  :global(.ant-pagination-jump-next) {
+    box-sizing: border-box;
+    height: var(--table-pager-height);
+    min-width: var(--table-pager-height);
+    line-height: calc(var(--table-pager-height) - 2px);
+  }
+
+  :global(.ant-pagination-options .ant-select-selector) {
+    box-sizing: border-box;
+    height: var(--table-pager-height) !important;
+  }
+
+  :global(.ant-pagination-options .ant-select-selection-item) {
+    line-height: calc(var(--table-pager-height) - 2px) !important;
+  }
+}
+
 .settingFields {
   @mixin hide-text {
     display: block;

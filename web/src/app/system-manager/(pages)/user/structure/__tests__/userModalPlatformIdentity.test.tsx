@@ -143,10 +143,10 @@ describe('UserModal platform identity radios', () => {
     });
   });
 
-  it('uses a 960 drawer and groups basic fields into two sections', () => {
+  it('uses an 850 drawer and groups basic fields into two sections', () => {
     render(<UserModal onSuccess={vi.fn()} treeData={[]} />);
     const wrapper = document.querySelector('.ant-drawer-content-wrapper') as HTMLElement | null;
-    expect(wrapper?.style.width).toBe('960px');
+    expect(wrapper?.style.width).toBe('850px');
     expect(screen.getByText('system.user.detail.basic')).not.toBeNull();
     expect(screen.getByText('system.user.detail.employment')).not.toBeNull();
   });
@@ -177,8 +177,9 @@ describe('UserModal platform identity radios', () => {
     await userEvent.click(screen.getByText('system.user.form.tabOrganizations'));
     const pane = screen.getByTestId('user-joined-orgs');
     expect(pane.textContent).toContain('org-scope-load-root / org-scope-load-d2 / org-scope-load-d3 / org-scope-load-leaf');
-    expect(pane.querySelector('.flex-1.truncate')).not.toBeNull();
-    expect(pane.querySelector('.whitespace-nowrap')).not.toBeNull();
+    const path = pane.querySelector('.truncate');
+    expect(path).not.toBeNull();
+    expect(path?.nextElementSibling?.className).toContain('whitespace-nowrap');
   });
 
   it('hides superuser and auditor radios for ordinary operators', async () => {
@@ -213,12 +214,13 @@ describe('UserModal platform identity radios', () => {
     expect(screen.getByText('CMDB')).not.toBeNull();
     const roleName = screen.getByText('viewer');
     expect(roleName).not.toBeNull();
-    expect(roleName.className).toContain('color-warning');
+    expect(roleName.className).toContain('color-text-1');
+    expect(roleName.className).not.toContain('color-warning');
     expect(roleName.getAttribute('aria-label')).toBe('system.user.form.previewRolePermission');
     const inheritedChip = document.querySelector('[data-role-source="inherited"]');
     expect(inheritedChip).not.toBeNull();
-    expect(inheritedChip?.className).toContain('color-warning');
-    expect(inheritedChip?.className).toContain('_42%');
+    expect(inheritedChip?.className).toContain('_12%');
+    expect(inheritedChip?.className).not.toContain('border');
     expect(document.querySelector('.ant-checkbox-disabled')).not.toBeNull();
     await userEvent.click(roleName);
     expect(modalState.handleRoleChange).not.toHaveBeenCalled();
@@ -230,7 +232,7 @@ describe('UserModal platform identity radios', () => {
   it('keeps the merged permission overlay read-only', async () => {
     render(<UserModal onSuccess={vi.fn()} treeData={[]} />);
     await openRoleTab();
-    await userEvent.click(screen.getByText('system.user.form.viewSelectedRoleMenus'));
+    await userEvent.click(screen.getByText('system.user.form.previewSelectedRolePermissions'));
     const overlay = await screen.findByTestId('merged-role-menus');
     expect(overlay.querySelector('input[type="checkbox"]:not(:disabled)')).toBeNull();
   });

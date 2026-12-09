@@ -1802,7 +1802,6 @@ const AssetDataContent = () => {
             ) : (
               <CustomTable
                 style={{ marginTop: '-1px' }}
-                size="small"
                 rowSelection={rowSelection}
                 dataSource={tableData}
                 columns={currentColumns}

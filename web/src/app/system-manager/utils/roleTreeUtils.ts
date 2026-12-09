@@ -149,6 +149,7 @@ export function resolveLeftExpandedKeys(input: {
   prevExpandedKeys: React.Key[];
   keysBeforeSearch: React.Key[] | null;
   userHasExpanded: boolean;
+  defaultExpandAll?: boolean;
   t?: RoleTreeTranslate;
 }): { expandedKeys: React.Key[]; keysBeforeSearch: React.Key[] | null } {
   if (input.searchValue) {
@@ -173,7 +174,7 @@ export function resolveLeftExpandedKeys(input: {
   }
 
   return {
-    expandedKeys: input.mode === 'group'
+    expandedKeys: input.mode === 'group' && !input.defaultExpandAll
       ? getAncestorKeys(input.treeData, input.selectedKeys)
       : getAllKeys(input.treeData),
     keysBeforeSearch: null,

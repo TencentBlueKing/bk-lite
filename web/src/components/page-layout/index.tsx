@@ -20,13 +20,13 @@ const CustomLayout: React.FC<CustomLayoutProps> = ({ topSection, leftSection, ri
       >
         {leftSection && (
           <div
-            className="p-4 w-[230px] flex-shrink-0 flex flex-col justify-items-center items-center rounded-md mr-[17px] bg-[var(--color-bg)]"
+            className="p-3 w-[230px] flex-shrink-0 flex flex-col justify-items-center items-center rounded-md mr-[17px] bg-[var(--color-bg)]"
           >
             {leftSection}
           </div>
         )}
         <div
-          className="min-w-0 flex-1 h-full rounded-md overflow-x-auto overflow-y-hidden p-4 bg-[var(--color-bg)]"
+          className="min-w-0 flex-1 h-full rounded-md overflow-x-auto overflow-y-hidden p-3 bg-[var(--color-bg)]"
         >
           {rightSection}
         </div>

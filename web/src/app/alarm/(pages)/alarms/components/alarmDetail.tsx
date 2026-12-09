@@ -528,7 +528,7 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig & { readonly?: boolean }>(
                 dataSource={eventList}
                 loading={eventLoading}
                 pagination={pagination}
-                tableScrollY="calc(100vh - 410px)"
+                tableScrollY="calc(100vh - 391px)"
                 onChange={(pag) =>
                   setPagination((prev) => ({
                     ...prev,

@@ -28,7 +28,7 @@ const SideMenuNavList: React.FC<SideMenuNavListProps> = ({
   listClassName = 'p-3',
   itemClassName = 'rounded-md mb-1',
   activeItemClassName = '',
-  linkClassName = 'group flex items-center h-9 rounded-md py-2 text-sm font-normal px-3',
+  linkClassName = 'group flex h-8 items-center rounded-md px-3 py-1.5 text-[13px] font-normal leading-5',
 }) => {
   return (
     <ul className={listClassName}>
@@ -42,7 +42,7 @@ const SideMenuNavList: React.FC<SideMenuNavListProps> = ({
             <li className={`${itemClassName} ${active ? activeItemClassName : ''}`.trim()}>
               <Link legacyBehavior href={href}>
                 <a className={linkClassName} onClick={() => onItemClick?.(item)}>
-                  {item.icon && <Icon type={item.icon} className="text-xl pr-1.5" />}
+                  {item.icon && <Icon type={item.icon} className="pr-1.5 text-base leading-none" />}
                   {item.title}
                 </a>
               </Link>

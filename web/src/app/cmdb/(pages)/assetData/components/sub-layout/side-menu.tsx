@@ -171,10 +171,10 @@ const SideMenu: React.FC<SideMenuProps> = ({
                     className={`rounded-md mb-1 ${active ? sideMenuStyle.active : ''}`}
                   >
                     <a
-                      className="group flex items-center h-9 rounded-md py-2 text-sm font-normal px-3 cursor-pointer"
+                      className="group flex h-8 cursor-pointer items-center rounded-md px-3 py-1.5 text-[13px] font-normal leading-5"
                       onClick={() => goShortcut(s.tab)}
                     >
-                      <span className="text-base pr-1.5 inline-flex items-center">
+                      <span className="inline-flex items-center pr-1.5 text-base leading-none">
                         {s.icon}
                       </span>
                       {s.title}
@@ -193,10 +193,10 @@ const SideMenu: React.FC<SideMenuProps> = ({
                       DEFAULT_RELATIONSHIP_TAB
                     )
                     : buildUrlWithParams(item.url)}
-                  className="group flex items-center h-9 rounded-md py-2 text-sm font-normal px-3"
+                  className="group flex h-8 items-center rounded-md px-3 py-1.5 text-[13px] font-normal leading-5"
                 >
                   {item.icon && (
-                    <Icon type={item.icon} className="text-xl pr-1.5" />
+                    <Icon type={item.icon} className="pr-1.5 text-base leading-none" />
                   )}
                   {item.title}
                 </Link>
@@ -243,9 +243,9 @@ const SideMenu: React.FC<SideMenuProps> = ({
             >
               <Link
                 href={buildUrlWithParams(item.url)}
-                className="group flex items-center h-9 rounded-md py-2 text-sm font-normal px-3"
+                className="group flex h-8 items-center rounded-md px-3 py-1.5 text-[13px] font-normal leading-5"
               >
-                <ApartmentOutlined className="text-base pr-1.5" />
+                <ApartmentOutlined className="pr-1.5 text-base leading-none" />
                 {t(item.titleKey)}
               </Link>
             </li>

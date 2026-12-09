@@ -1,7 +1,7 @@
 'use client';
 
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from 'react';
-import { Input, Button, Form, Spin, Select, Space, DatePicker, Drawer, Tabs, Tooltip } from 'antd';
+import { Input, Button, Form, Spin, Select, Space, DatePicker, Drawer, Tabs } from 'antd';
 import { EditOutlined, CheckOutlined, CloseOutlined } from '@ant-design/icons';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import { useTranslation } from '@/utils/i18n';
@@ -18,12 +18,11 @@ import {
 import type { TreeSelectNode } from '@/app/system-manager/utils/userFormUtils';
 import UserRolePermissionTab from '@/app/system-manager/components/user/userRolePermissionTab';
 import UserInstancePermissionTab from '@/app/system-manager/components/user/userInstancePermissionTab';
-import { USER_NEUTRAL_CHIP, USER_PRIMARY_CHIP, USER_SECTION_TITLE } from '@/app/system-manager/components/user/userDrawerVisual';
-import { TRANSFER_TREE_HEIGHT } from '@/app/system-manager/utils/roleTreeUtils';
+import CompactEmptyState from '@/components/compact-empty-state';
+import { USER_EDIT_DRAWER_WIDTH, USER_ORG_TRANSFER_HEIGHT, USER_SECTION_TITLE } from '@/app/system-manager/components/user/userDrawerVisual';
 
 const EMPTY_GROUP_IDS: React.Key[] = [];
 const DATA_RULE_PERMISSION_PATH = '/system-manager/application/manage/data';
-const USER_EDIT_DRAWER_WIDTH = 960;
 
 function groupPath(nodes: TreeSelectNode[], target: React.Key, trail: string[] = []): string | null {
   for (const node of nodes) {
@@ -368,6 +367,7 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
       onClose={handleCancel}
       destroyOnClose
       classNames={{
+        wrapper: '!shadow-none',
         header: '!px-5 !pt-4 !pb-0 [&_.ant-drawer-title]:text-base [&_.ant-drawer-title]:font-semibold',
         body: '!px-5 !pt-3 !pb-5',
         footer: '!px-5 !py-3 border-t border-[var(--color-border-1)]',
@@ -389,12 +389,12 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
         <Form
           ref={formRef}
           layout="vertical"
-          className="[&_.ant-form-item]:mb-3 [&_.ant-form-item-label]:pb-1 [&_.ant-form-item-label>label]:text-[13px] [&_.ant-form-item-label>label]:text-[var(--color-text-2)]"
+          className="[&_.ant-form-item]:mb-3 [&_.ant-form-item-label]:pb-2 [&_.ant-form-item-label>label]:text-[var(--color-text-2)]"
         >
           <Tabs
             activeKey={activeTab}
             onChange={setActiveTab}
-            className="[&_.ant-tabs-nav]:mb-3.5 [&_.ant-tabs-tab]:px-0 [&_.ant-tabs-tab]:text-[13px] [&_.ant-tabs-tab+.ant-tabs-tab]:ml-[22px] [&_.ant-tabs-tab-btn]:text-[13px]"
+            className="[&_.ant-tabs-nav]:mb-4 [&_.ant-tabs-tab]:px-0 [&_.ant-tabs-tab+.ant-tabs-tab]:ml-[22px]"
             items={[
               {
                 key: 'basic',
@@ -405,58 +405,60 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
                 key: 'orgs',
                 label: t('system.user.form.tabOrganizations'),
                 children: (
-                  <div className="rounded-lg border border-[var(--color-border-2)] bg-[var(--color-bg)] p-2.5">
-                    {visible && (type !== 'edit' || !loading) ? (
-                      <RoleTransfer
-                        mode="group"
-                        enableSubGroupSelect={true}
-                        treeData={selectableGroupTreeData}
-                        selectedKeys={selectedGroups}
-                        onChange={handleGroupChange}
-                        disabled={isGroupSelectionLocked}
-                        titles={[
-                          <>
-                            {t('system.user.form.availableOrganizations')}
-                            {userKind === 'normal' ? <span className="text-[var(--color-fail)]"> *</span> : null}
-                          </>,
-                          `${t('system.user.form.joinedOrganizations')} ${selectedOrgNodes.length}`,
-                        ]}
+                  visible && (type !== 'edit' || !loading) ? (
+                    <RoleTransfer
+                      mode="group"
+                      enableSubGroupSelect={true}
+                      treeHeight={USER_ORG_TRANSFER_HEIGHT}
+                      searchInHeader
+                      defaultExpandAll
+                      treeData={selectableGroupTreeData}
+                      selectedKeys={selectedGroups}
+                      onChange={handleGroupChange}
+                      disabled={isGroupSelectionLocked}
+                      titles={[
+                        null,
+                        `${t('system.user.form.joinedOrganizations')} ${selectedOrgNodes.length}`,
+                      ]}
                         targetContent={(
                           <div
                             data-testid="user-joined-orgs"
-                            className="flex flex-col overflow-auto p-2"
-                            style={{ height: TRANSFER_TREE_HEIGHT }}
+                            className="flex flex-col overflow-auto"
+                            style={{ height: USER_ORG_TRANSFER_HEIGHT }}
                           >
                             {selectedOrgNodes.length === 0 ? (
-                              <p className="m-0 text-xs text-[var(--color-text-3)]">{t('system.user.form.noJoinedOrganizations')}</p>
+                              <div className="flex min-h-0 flex-1 items-center justify-center">
+                                <CompactEmptyState description={t('system.user.form.noJoinedOrganizations')} />
+                              </div>
                             ) : (
-                              <div className="flex flex-col gap-2">
+                              <div className="flex flex-col px-1 pb-1 pt-3">
                                 {selectedOrgNodes.map((org) => {
                                   const path = groupPath(filteredTreeData, org.key) || org.title;
-                                  const chipClass = `${org.syncSource != null ? USER_PRIMARY_CHIP : USER_NEUTRAL_CHIP} shrink-0 whitespace-nowrap`;
                                   const chipLabel = org.syncSource != null
                                     ? t('system.user.detail.syncedGroup')
                                     : org.isVirtual
                                       ? t('system.user.detail.virtualGroup')
                                       : t('system.user.detail.normalGroup');
                                   return (
-                                    <div key={String(org.key)} className="flex min-w-0 items-center gap-1.5">
-                                      <Tooltip title={path} getPopupContainer={() => document.body}>
-                                        <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--color-text-1)]">
+                                    <div key={String(org.key)} className="flex h-8 min-w-0 items-center gap-2 px-2">
+                                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                                        <span title={path} className="min-w-0 truncate text-sm leading-5 text-[var(--color-text-1)]">
                                           {path}
                                         </span>
-                                      </Tooltip>
-                                      <span className={chipClass}>{chipLabel}</span>
-                                      <Button
-                                        type="link"
-                                        className="ml-auto h-auto shrink-0 p-0 text-[13px]"
+                                        <span className="shrink-0 whitespace-nowrap rounded bg-[var(--color-fill-2)] px-1.5 py-px text-[11px] font-normal leading-4 text-[var(--color-text-3)]">
+                                          {chipLabel}
+                                        </span>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        className="shrink-0 cursor-pointer border-0 bg-transparent p-0 text-[13px] leading-5 text-[color-mix(in_srgb,var(--color-primary)_78%,white)] hover:text-[var(--color-primary)]"
                                         onClick={() => {
                                           setFocusOrgId(String(org.key));
                                           setActiveTab('instance');
                                         }}
                                       >
                                         {t('system.user.form.assignInstancePermissions')} →
-                                      </Button>
+                                      </button>
                                     </div>
                                   );
                                 })}
@@ -464,9 +466,8 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
                             )}
                           </div>
                         )}
-                      />
-                    ) : null}
-                  </div>
+                    />
+                  ) : null
                 ),
               },
               {

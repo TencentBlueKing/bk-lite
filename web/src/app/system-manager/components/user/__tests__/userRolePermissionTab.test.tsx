@@ -114,10 +114,10 @@ describe('UserRolePermissionTab', () => {
   it('hides the merged-permission link for superuser and auditor', () => {
     renderTab({ userKind: 'superuser', canEditPlatformIdentities: true });
     expect(screen.getByText('system.user.form.superuserTip')).not.toBeNull();
-    expect(screen.queryByText('system.user.form.viewSelectedRoleMenus')).toBeNull();
+    expect(screen.queryByText('system.user.form.previewSelectedRolePermissions')).toBeNull();
   });
 
-  it('shows an access tip instead of a menu grid for app admin', async () => {
+  it('shows every menu checked for an app admin instead of an access tip', async () => {
     renderTab({
       roleTreeData: [{
         key: 'cmdb',
@@ -130,18 +130,46 @@ describe('UserRolePermissionTab', () => {
     });
     await userEvent.click(screen.getByText('admin'));
     expect(await screen.findByTestId('user-role-detail-panel')).not.toBeNull();
-    expect(screen.getByText('system.user.form.appAdminTip')).not.toBeNull();
-    expect(screen.queryByText('system.user.form.grantedMenusOnly')).toBeNull();
+    expect(screen.queryByText('system.user.form.appAdminTip')).toBeNull();
+    expect(await screen.findByText('资产')).not.toBeNull();
+    expect(getAllMenus).toHaveBeenCalled();
     expect(getRoleMenus).not.toHaveBeenCalled();
   });
 
   it('clears personal role assignment from the toolbar after the merged-permission link', async () => {
     const { onRoleChange } = renderTab();
-    const viewLink = screen.getByText('system.user.form.viewSelectedRoleMenus');
+    const viewLink = screen.getByText('system.user.form.previewSelectedRolePermissions');
     const clearLink = screen.getByText('system.user.form.clearSelectedRoles');
     expect(viewLink.compareDocumentPosition(clearLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await userEvent.click(clearLink);
     expect(onRoleChange).toHaveBeenCalledWith([]);
+  });
+
+  it('keeps the detail panel open when the same role name is clicked again', async () => {
+    renderTab();
+    await userEvent.click(screen.getByText('ops'));
+    expect(await screen.findByTestId('user-role-detail-panel')).not.toBeNull();
+    await userEvent.click(screen.getByText('ops'));
+    expect(screen.queryByTestId('user-role-detail-panel')).not.toBeNull();
+  });
+
+  it('checks an idle role and opens its preview from the name', async () => {
+    const { onRoleChange } = renderTab({
+      roleTreeData: [{
+        key: 'cmdb',
+        title: 'CMDB',
+        children: [
+          { key: 12, title: 'ops' },
+          { key: 21, title: 'viewer' },
+        ],
+      }],
+      personalRoleIds: [12],
+      organizationRoleIds: [],
+      organizationRoleSourceMap: {},
+    });
+    await userEvent.click(screen.getByText('viewer'));
+    expect(onRoleChange).toHaveBeenCalledWith([12, 21]);
+    expect(await screen.findByTestId('user-role-detail-panel')).not.toBeNull();
   });
 
   it('opens the detail panel from the role name without toggling assignment', async () => {
@@ -165,13 +193,12 @@ describe('UserRolePermissionTab', () => {
     expect(roleCalls).toBeLessThanOrEqual(2);
   });
 
-  it('keeps inherited roles read-only but allows creating from the template', async () => {
+  it('keeps inherited roles read-only', async () => {
     renderTab();
     await userEvent.click(screen.getByText('guest'));
     const panel = await screen.findByTestId('user-role-detail-panel');
     expect(panel.querySelector('button[disabled]')).not.toBeNull();
-    await userEvent.click(screen.getByText('system.user.form.createFromRoleTemplate'));
-    expect(await screen.findByText('system.user.form.createRole')).not.toBeNull();
+    expect(screen.queryByText('system.user.form.createFromRoleTemplate')).toBeNull();
   });
 
   it('opens the create drawer from the per-app new action', async () => {

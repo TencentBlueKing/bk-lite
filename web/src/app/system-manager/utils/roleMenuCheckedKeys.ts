@@ -43,6 +43,47 @@ export function allCheckedKeys(menus: Menu[]): Record<string, string[]> {
   return collectMenuOperations(menus);
 }
 
+export function descendantOperationRefs(node: Menu): Array<{ name: string; operation: string }> {
+  const own = (node.operation || []).map((operation) => ({ name: node.name, operation }));
+  return [...own, ...(node.children || []).flatMap(descendantOperationRefs)];
+}
+
+export function menuNodeCheckState(
+  node: Menu,
+  checked: Record<string, string[]>,
+): { checked: boolean; indeterminate: boolean } {
+  const operations = descendantOperationRefs(node);
+  const selected = operations.filter((item) => (checked[item.name] || []).includes(item.operation)).length;
+  return {
+    checked: operations.length > 0 && selected === operations.length,
+    indeterminate: selected > 0 && selected < operations.length,
+  };
+}
+
+export function applyMenuOperationToggle(
+  checked: Record<string, string[]>,
+  menuName: string,
+  operation: string,
+  nextChecked: boolean,
+  menuOperations: string[],
+): Record<string, string[]> {
+  const current = checked[menuName] || [];
+  if (!nextChecked) {
+    return {
+      ...checked,
+      [menuName]: isViewOperation(operation) ? [] : current.filter((item) => item !== operation),
+    };
+  }
+  const next = current.includes(operation) ? [...current] : [...current, operation];
+  if (!isViewOperation(operation) && !next.some(isViewOperation)) {
+    const viewOp = menuOperations.find((item) => item === 'View') ?? menuOperations.find(isViewOperation);
+    if (viewOp && !next.includes(viewOp)) {
+      next.push(viewOp);
+    }
+  }
+  return { ...checked, [menuName]: next };
+}
+
 export function viewOnlyCheckedKeys(menus: Menu[]): Record<string, string[]> {
   const next: Record<string, string[]> = {};
   Object.entries(collectMenuOperations(menus)).forEach(([name, operations]) => {

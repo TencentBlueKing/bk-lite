@@ -121,8 +121,8 @@ BK-Lite Web 的颜色系统是“低压工作台”：中性底色承载长时�
 
 ### Hierarchy
 - **Title** (`font-semibold`, `16px`, `line-height: 1.5`): 页面标题、弹窗标题、模块介绍标题。
-- **Section / Card Title** (`font-semibold` or `font-medium`, `14px`, `line-height: 1.5`): 卡片标题、表头、分组头。
-- **Body** (`font-normal`, `14px`, `line-height: 1.5`): 正文、表格单元格、按钮文字、表单内容。
+- **Section / Card Title** (`font-semibold` or `font-medium`, `14px`, `line-height: 1.5`): 卡片标题、分组头。表头字号见 Tables。
+- **Body** (`font-normal`, `14px`, `line-height: 1.5`): 正文、按钮文字、表单内容。表格单元格字号见 Tables。
 - **Label** (`font-medium`, `12px`, `line-height: 1.5`): 辅助标签、状态说明、时间戳、副标题。
 - **Micro** (`10px`, only when space is constrained): 极少量密集辅助信息。正文禁止低于 `12px`。
 - **Code / Command** (`monospace`, `12px` or `13px`): 命令、日志、配置片段。必须允许复制和横向滚动。
@@ -533,7 +533,7 @@ OpsPilot 与系统管理已接入上述抽象。域内差异（置顶、厂商�
 
 ### Tables
 - **Density:** 表格可以高密度，但列头、操作列和筛选条件必须清晰。
-- **Cells:** 主行 Body `14px` / 常规 / `text-1`；双行时副行 Label `12px` / `text-3`。禁止把 Title `16px` 或标题级 `semibold` 放进单元格。空值用 `text-3` 常规字重，不要做成标题。时间与数字列 `tabular-nums`。
+- **Cells:** 行框锁 `22px` / `text-1`。small 字号 `13px`、上下 `6px`、左右 `8px`；middle 字号 `14px`、上下 `6px`、左右 `8px`；large 字号 `14px`、上下 `10px`、左右 `12px`。双行时副行 Label `12px` / `text-3`。表头按留白、22px 行框和 1px 底边计：small `35px`、middle `35px`、large `43px`。禁止把 Title `16px` 或标题级 `semibold` 放进单元格。空值用 `text-3` 常规字重，不要做成标题。时间与数字列 `tabular-nums`。调用方传入的 `scroll.y` 外框仍按收紧前的 middle 表头（55px）占位，差额补进表体。
 - **Actions:** 操作列固定右侧，行内按钮保持 `link small`，不要混用大按钮。
 - **Overflow:** 长文本用 `EllipsisWithTooltip`（**仅溢出时**出 tooltip），不要没超出也包一层常驻 Tooltip，也不要只用原生 `title`。
 - **States:** loading 用 Skeleton，empty 用 `Empty` + 简短说明 + 下一步动作，error 用错误提示 + retry。
@@ -541,7 +541,7 @@ OpsPilot 与系统管理已接入上述抽象。域内差异（置顶、厂商�
 
 ### Navigation
 - **Top Menu:** 顶栏背景跟随主题，active 使用 `var(--color-primary)` 或 active 背景。图标使用统一图标库，不手绘临时 SVG。应用顶栏（app-top）列出全部应用，空间不够时在顶栏内左右滚动，溢出侧只用小箭头提示，不要「详情 / 更多」文字。
-- **Side Menu:** 侧栏默认 `var(--color-components-side-nav-bg)`，hover 用 `var(--color-components-side-nav-hover-bg)`，active 用 `var(--color-components-side-nav-text-active-bg)`。app-top 左栏 200px，可从底部图标按钮收起为 56px 纯图标栏；收起后移入只是浮出完整导航（不挤内容），点展开才真正占位。
+- **Side Menu:** 侧栏默认 `var(--color-components-side-nav-bg)`，hover 用 `var(--color-components-side-nav-hover-bg)`，active 用 `var(--color-components-side-nav-text-active-bg)`。菜单项高 `32px`，字号 `13px`，行高 `20px`，竖向内边距随高度一起收，避免字被裁切。app-top 左栏 200px，可从底部图标按钮收起为 56px 纯图标栏；收起后移入只是浮出完整导航（不挤内容），点展开才真正占位。侧栏外框继续用 `100vh - 90px`，不随项高改外壳减法。
 - **Segmented:** 二级视图切换优先用 AntD Segmented 或项目 `sub-layout` 约定，保持 `gap-2` 节奏。
 
 ### Modals / Drawers

@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { Menu } from '@/app/system-manager/types/application';
 import {
   allCheckedKeys,
+  applyMenuOperationToggle,
   canEditSharedRoleMenus,
   copiedRoleCheckedKeys,
   checkedKeysToStoredMenus,
   filterMenusWithGrants,
+  menuNodeCheckState,
   flattenMenuRows,
   implicitRoleAccessTip,
   restrictRowsToGranted,
@@ -82,5 +84,42 @@ describe('roleMenuCheckedKeys', () => {
     expect(canEditSharedRoleMenus('ops', true)).toBe(false);
     expect(canEditSharedRoleMenus('admin', false)).toBe(false);
     expect(canEditSharedRoleMenus('module_admin', false)).toBe(false);
+  });
+
+  it('checks a view operation when another operation is turned on', () => {
+    expect(applyMenuOperationToggle({}, 'asset', 'Add', true, ['View', 'Add', 'Edit'])).toEqual({
+      asset: ['Add', 'View'],
+    });
+    expect(applyMenuOperationToggle({ asset: ['View'] }, 'asset', 'Add', true, ['View', 'Add'])).toEqual({
+      asset: ['View', 'Add'],
+    });
+    expect(applyMenuOperationToggle({}, 'script', 'Operate', true, ['查看脚本', 'Operate'])).toEqual({
+      script: ['Operate', '查看脚本'],
+    });
+  });
+
+  it('clears the menu when a view operation is turned off and leaves other operations when a non-view is turned off', () => {
+    expect(applyMenuOperationToggle({ asset: ['View', 'Add', 'Edit'] }, 'asset', 'View', false, ['View', 'Add', 'Edit'])).toEqual({
+      asset: [],
+    });
+    expect(applyMenuOperationToggle({ script: ['查看脚本', 'Operate'] }, 'script', '查看脚本', false, ['查看脚本', 'Operate'])).toEqual({
+      script: [],
+    });
+    expect(applyMenuOperationToggle({ asset: ['View', 'Add'] }, 'asset', 'Add', false, ['View', 'Add'])).toEqual({
+      asset: ['View'],
+    });
+  });
+
+  it('counts every descendant when deciding a parent checkbox', () => {
+    const tree: Menu = {
+      name: 'root',
+      children: [{
+        name: 'group',
+        children: [{ name: 'leaf', operation: ['View', 'Add'] }],
+      }],
+    };
+    expect(menuNodeCheckState(tree, { leaf: ['View', 'Add'] })).toEqual({ checked: true, indeterminate: false });
+    expect(menuNodeCheckState(tree, { leaf: ['View'] })).toEqual({ checked: false, indeterminate: true });
+    expect(menuNodeCheckState(tree, {})).toEqual({ checked: false, indeterminate: false });
   });
 });

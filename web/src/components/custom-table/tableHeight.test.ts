@@ -40,14 +40,41 @@ describe('resolveTableDimensions', () => {
     });
   });
 
-  it('still honors an explicit pixel body height', () => {
-    expect(resolveTableDimensions({
+  it('gives the shorter middle header back to the body so the outer box stays', () => {
+    const dimensions = resolveTableDimensions({
       scrollY: 320,
       viewportHeight: 900,
       parentHeight: 720,
       size: 'middle',
       hasPagination: true,
-    }).tableHeight).toBe(320);
+    });
+    expect(dimensions.tableHeight).toBe(340);
+    expect(dimensions.containerHeight).toBe(320 + 55 + 37);
+  });
+
+  it('keeps a viewport-sized middle table on the same outer height', () => {
+    const dimensions = resolveTableDimensions({
+      scrollY: 'calc(100vh - 280px)',
+      viewportHeight: 900,
+      parentHeight: 480,
+      size: 'middle',
+      hasPagination: true,
+    });
+    expect(dimensions.tableHeight).toBe(640);
+    expect(dimensions.containerHeight).toBe(712);
+  });
+
+  it('fills the parent with the shorter middle header and does not shrink the container', () => {
+    expect(resolveTableDimensions({
+      scrollY: undefined,
+      viewportHeight: 900,
+      parentHeight: 400,
+      size: 'middle',
+      hasPagination: true,
+    })).toEqual({
+      tableHeight: 400 - 35 - 37,
+      containerHeight: 400,
+    });
   });
 
   it('does not raise a measured numeric body height to the 160 floor', () => {
@@ -58,7 +85,7 @@ describe('resolveTableDimensions', () => {
       size: 'small',
       hasPagination: false,
     })).toEqual({
-      tableHeight: 100,
+      tableHeight: 112,
       containerHeight: 147,
     });
   });
@@ -70,7 +97,30 @@ describe('resolveTableDimensions', () => {
       parentHeight: 180,
       size: 'small',
       hasPagination: false,
-    }).tableHeight).toBe(160);
+    }).tableHeight).toBe(172);
+  });
+
+  it('adds the middle header savings after the short-string floor without growing the box', () => {
+    const dimensions = resolveTableDimensions({
+      scrollY: '80px',
+      viewportHeight: 900,
+      parentHeight: 180,
+      size: 'middle',
+      hasPagination: false,
+    });
+    expect(dimensions.tableHeight).toBe(180);
+    expect(dimensions.containerHeight).toBe(160 + 55);
+  });
+
+  it('gives small and middle a shorter pager slot than large', () => {
+    const shared = {
+      scrollY: undefined as undefined,
+      viewportHeight: 900,
+      parentHeight: 400,
+      hasPagination: true,
+    };
+    expect(resolveTableDimensions({ ...shared, size: 'small' }).tableHeight).toBe(400 - 35 - 37);
+    expect(resolveTableDimensions({ ...shared, size: 'large' }).tableHeight).toBe(400 - 43 - 41);
   });
 
   it('leaves an unpaginated table unconstrained when scroll.y is omitted', () => {

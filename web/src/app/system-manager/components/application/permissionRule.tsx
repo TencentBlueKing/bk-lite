@@ -230,8 +230,14 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
     onChange?.(newPermissions);
   }, [permissions, moduleTree, onChange, preview]);
 
+  useEffect(() => () => {
+    if (debounceTimer.current) {
+      clearTimeout(debounceTimer.current);
+    }
+  }, []);
+
   const handleSpecificDataChange = useCallback((
-    record: DataPermission,
+    record: DataPermission | DataPermission[],
     module: string,
     type: 'view' | 'operate',
     subModule?: string
@@ -239,13 +245,20 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
     if (preview) {
       return;
     }
-    const newPermissions = { ...permissions };
+    const records = Array.isArray(record) ? record : [record];
+    if (records.length === 0) {
+      return;
+    }
+    const newPermissions = { ...permissionsRef.current };
     const modulePermission = newPermissions[module];
     const moduleHasSubModules = hasSubModules(modulePermission);
 
     if (subModule && moduleHasSubModules && isSubModuleOf(moduleTree, module, subModule)) {
       const clonedProviderConfig = deepClone(newPermissions[module]) as ProviderPermissionConfig;
-      const updateSuccess = updateNestedSpecificData(clonedProviderConfig, subModule, record, type);
+      const updateSuccess = records.reduce(
+        (applied, item) => updateNestedSpecificData(clonedProviderConfig, subModule, item, type) || applied,
+        false,
+      );
 
       if (updateSuccess) {
         newPermissions[module] = clonedProviderConfig;
@@ -256,35 +269,41 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
         specificData: [...((newPermissions[module] as ModulePermissionConfig).specificData || [])]
       } as ModulePermissionConfig;
 
-      const dataIndex = modulePermConfig.specificData.findIndex(item => item.id === record.id);
+      records.forEach((itemRecord) => {
+        const dataIndex = modulePermConfig.specificData.findIndex(
+          (item) => String(item.id) === String(itemRecord.id),
+        );
 
-      if (dataIndex === -1) {
-        modulePermConfig.specificData.push(record);
-      } else {
+        if (dataIndex === -1) {
+          modulePermConfig.specificData.push(itemRecord);
+          return;
+        }
         const item = { ...modulePermConfig.specificData[dataIndex] };
         if (type === 'view') {
-          item.view = record.view;
-          if (!record.view) {
+          item.view = itemRecord.view;
+          if (!itemRecord.view) {
             item.operate = false;
           }
         } else if (type === 'operate') {
           if (item.view) {
-            item.operate = record.operate;
+            item.operate = itemRecord.operate;
           }
         }
         modulePermConfig.specificData[dataIndex] = item;
-      }
+      });
 
       newPermissions[module] = modulePermConfig;
     }
 
-    // Update moduleData to reflect the change in UI immediately
-    const updatedRecord = { ...record };
-    if (type === 'view' && !record.view) {
-      updatedRecord.operate = false;
-    }
-    updateModuleDataItem(module, updatedRecord, subModule);
+    records.forEach((itemRecord) => {
+      const updatedRecord = { ...itemRecord };
+      if (type === 'view' && !itemRecord.view) {
+        updatedRecord.operate = false;
+      }
+      updateModuleDataItem(module, updatedRecord, subModule);
+    });
 
+    permissionsRef.current = newPermissions;
     setPermissions(newPermissions);
 
     if (onChange) {
@@ -295,7 +314,7 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
         onChange(newPermissions);
       }, 50);
     }
-  }, [permissions, moduleTree, onChange, preview, updateModuleDataItem]);
+  }, [moduleTree, onChange, preview, updateModuleDataItem]);
 
   const handleTabChange = useCallback((key: string) => {
     if (key === activeKey) return;
