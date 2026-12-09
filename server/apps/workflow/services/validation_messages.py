@@ -404,7 +404,7 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^画布存在无法编译的节点: (?P<names>.+)$"), "graph_uncompiled"),
     (re.compile(r"^节点 (?P<node_reference>\S+) 的不同出口不能连接同一个节点 (?P<target>\S+)$"), "graph_exit_target_shared"),
     (
-        re.compile(r"^条件节点 (?P<node_reference>\S+) 有出口没有连接到公共后续 (?P<target>\S+)，不能让未连接的出口执行它$"),
+        re.compile(r"^条件节点 (?P<node_reference>\S+) 有出口可以不经过公共后续 (?P<target>\S+)，不能让这条出口也执行它$"),
         "graph_partial_exit_convergence",
     ),
     (re.compile(r"^汇聚节点 (?P<node_reference>\S+) 的入边不在可同时等待的分支内$"), "graph_join_inputs_unscheduled"),
