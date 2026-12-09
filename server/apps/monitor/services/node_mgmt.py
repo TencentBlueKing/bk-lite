@@ -1416,6 +1416,13 @@ class InstanceConfigService:
                     collector=config_obj.collector,
                     config_type=config_obj.config_type,
                 )
+                if isinstance(env_config, dict):
+                    from apps.node_mgmt.models.sidecar import CollectorConfiguration
+                    from apps.node_mgmt.utils.optional_execute_args import fill_missing_optional_execute_args
+
+                    configuration = CollectorConfiguration.objects.select_related("collector").filter(id=base_info["id"]).first()
+                    if configuration is not None and configuration.collector_id:
+                        fill_missing_optional_execute_args(configuration.collector.execute_parameters, env_config)
                 NodeMgmt().update_config_content(base_info["id"], content, env_config)
                 from apps.monitor.services.collect_config_update import CollectConfigUpdateService
 

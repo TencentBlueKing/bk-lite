@@ -84,6 +84,26 @@ def _retain_vault_template_content(config_obj, original, rendered):
     return ConfigFormat.json_to_toml(rendered_dict)
 
 
+def _optional_execute_env_for_redispatch(config_obj, payload):
+    """主配置缺可选启动参数时，把空串补进原环境变量。子配置和已有键不动。"""
+    if getattr(config_obj, "is_child", False):
+        return None
+    stored = payload.get("env_config") if isinstance(payload, dict) else None
+    if not isinstance(stored, dict):
+        return None
+    from apps.node_mgmt.models.sidecar import Collector
+    from apps.node_mgmt.utils.optional_execute_args import fill_missing_optional_execute_args
+
+    collector = Collector.objects.filter(name=config_obj.collector).only("execute_parameters").first()
+    if collector is None:
+        return None
+    updated = dict(stored)
+    fill_missing_optional_execute_args(collector.execute_parameters, updated)
+    if set(updated) == set(stored):
+        return None
+    return updated
+
+
 def _truthy(value) -> bool:
     return value in (True, 1, "1", "true", "True", "yes")
 
@@ -500,8 +520,9 @@ class CollectConfigUpdateService:
             raise BaseAppException("采集配置重渲染失败") from exc
         if config_obj.vault_credential_id:
             rendered = _retain_vault_template_content(config_obj, original, rendered)
+        env_to_write = _optional_execute_env_for_redispatch(config_obj, payload)
         try:
-            CollectConfigUpdateService._write_content(node_mgmt, config_obj, rendered)
+            CollectConfigUpdateService._write_content(node_mgmt, config_obj, rendered, env_to_write)
         except Exception as exc:
             try:
                 CollectConfigUpdateService._write_content(node_mgmt, config_obj, original)
