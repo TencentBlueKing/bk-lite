@@ -12,7 +12,7 @@ it('shows actual writes, failures first and self-copy skips separately', () => {
   const detail = {
     files: [
       { source_kind: 'target', source_target_id: 1, source_target_name: 'ok', file_key: 'key', size: 10 },
-      { source_kind: 'target', source_target_id: 2, source_target_name: 'bad', pull_error: '读取被拒绝' },
+      { source_kind: 'target', source_target_id: 'node-2', source_target_name: 'bad', pull_error: '读取被拒绝' },
     ],
     execution_results: [{ target_key: '3', status: 'success', file_results: [
       { file_name: 'report.csv', success: true, source_dir: '10.0.0.1' }, { file_name: 's2', success: true, skipped: true },
