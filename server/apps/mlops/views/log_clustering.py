@@ -721,6 +721,142 @@ class LogClusteringTrainDataViewSet(ModelViewSet):
         return super().update(request, *args, **kwargs)
 
 
+def execute_log_clustering_predict(serving, data, config, message):
+    """把日志行交给聚类容器。HTTP 动作和 NATS 都走这里，容器体只在这里组装。"""
+    predict_url = ""
+    try:
+        if not data:
+            return {"error": message("error.predict_input_required", field="data")}, status.HTTP_400_BAD_REQUEST
+
+        if not isinstance(data, list):
+            return (
+                {"error": message("error.predict_input_must_be_array", field="data")},
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        max_batch_size = int(os.getenv("MLOPS_PREDICT_MAX_BATCH_SIZE", "10000"))
+        if len(data) > max_batch_size:
+            return (
+                {"error": message("error.predict_batch_limit_exceeded", limit=max_batch_size, count=len(data))},
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            )
+
+        try:
+            if serving.is_builtin:
+                predict_url = builtin_predict_url(serving.train_job.algorithm)
+            else:
+                predict_url = build_predict_url(
+                    serving_id=f"LogClustering_Serving_{serving.id}",
+                    container_info=serving.container_info,
+                )
+        except ValueError as error:
+            return {"error": message(str(error))}, status.HTTP_400_BAD_REQUEST
+
+        request_body = {"data": data}
+        if config is not None:
+            request_body["config"] = config
+        # BentoML 1.4 把 pydantic 参数包进同名字段。服务签名是
+        # predict(request: LogClusterRequest)，上游体必须是 {"request": {...}}。
+        payload = {"request": request_body}
+
+        response = requests.post(
+            predict_url,
+            json=payload,
+            timeout=60,
+            headers={"Content-Type": "application/json"},
+        )
+
+        if response.status_code == 200:
+            result = response.json()
+
+            if result.get("success") is False:
+                error_info = result.get("error") or {}
+                error_code = error_info.get("code", "UNKNOWN")
+                error_message = error_info.get("message") or message("error.prediction_failed")
+                logged_code = (
+                    error_code
+                    if isinstance(error_code, str) and len(error_code) <= 64 and "\n" not in error_code and "\r" not in error_code
+                    else "unrecognized"
+                )
+
+                logger.error(
+                    "event=log_clustering_predict_upstream_rejected serving_id=%s failed_stage=%s error_type=%s error_code=%s",
+                    serving.id,
+                    "upstream",
+                    "rejected",
+                    logged_code,
+                )
+                return (
+                    {
+                        "error": error_message,
+                        "error_code": error_code,
+                        "details": error_info.get("details"),
+                    },
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            return result, status.HTTP_200_OK
+
+        error_msg = message("error.serving_prediction_service_error", status_code=response.status_code)
+        logger.error(
+            "event=log_clustering_predict_upstream_http_error serving_id=%s failed_stage=%s error_type=%s status_code=%s",
+            serving.id,
+            "upstream",
+            "http_error",
+            response.status_code,
+        )
+        return (
+            {"error": error_msg, "detail": response.text},
+            map_predict_upstream_status(response.status_code),
+        )
+
+    except requests.exceptions.Timeout:
+        logger.error(
+            "event=log_clustering_predict_timeout serving_id=%s failed_stage=%s error_type=%s",
+            serving.id,
+            "upstream",
+            "timeout",
+        )
+        return (
+            {"error": message("error.serving_prediction_timeout_exceeded", seconds=60)},
+            status.HTTP_504_GATEWAY_TIMEOUT,
+        )
+    except requests.exceptions.ConnectionError as error:
+        logger.error(
+            "event=log_clustering_predict_connection_failed serving_id=%s failed_stage=%s error_type=%s",
+            serving.id,
+            "upstream",
+            type(error).__name__,
+        )
+        return (
+            {"error": message("error.serving_prediction_connection_failed", detail=str(error))},
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    except requests.exceptions.RequestException as error:
+        logger.error(
+            "event=log_clustering_predict_request_failed serving_id=%s failed_stage=%s error_type=%s",
+            serving.id,
+            "upstream",
+            type(error).__name__,
+            exc_info=safe_exception_info(error),
+        )
+        return (
+            {"error": message("error.serving_prediction_request_failed", detail=str(error))},
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+    except Exception as error:
+        logger.error(
+            "event=log_clustering_predict_failed serving_id=%s failed_stage=%s error_type=%s",
+            serving.id,
+            "upstream",
+            type(error).__name__,
+            exc_info=safe_exception_info(error),
+        )
+        return (
+            {"error": message("error.serving_prediction_failed", detail=str(error))},
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+
+
 class LogClusteringServingViewSet(TeamModelViewSet):
     queryset = LogClusteringServing.objects.select_related("train_job", "train_job__dataset_version", "train_job__dataset_version__dataset").all()
     serializer_class = LogClusteringServingSerializer
@@ -1249,131 +1385,14 @@ class LogClusteringServingViewSet(TeamModelViewSet):
             data: 日志原始文本列表，list[str]，例如 ["log line 1", "log line 2"]
             config: 可选推理配置参数（dict）
         """
-        try:
-            serving = self.get_object()
-
-            data = request.data.get("data")
-            config = request.data.get("config")
-
-            if not data:
-                return Response({"error": mlops_message(request, "error.predict_input_required", field="data")}, status=status.HTTP_400_BAD_REQUEST)
-
-            if not isinstance(data, list):
-                return Response(
-                    {"error": mlops_message(request, "error.predict_input_must_be_array", field="data")}, status=status.HTTP_400_BAD_REQUEST
-                )
-
-            max_batch_size = int(os.getenv("MLOPS_PREDICT_MAX_BATCH_SIZE", "10000"))
-            if len(data) > max_batch_size:
-                return Response(
-                    {"error": mlops_message(request, "error.predict_batch_limit_exceeded", limit=max_batch_size, count=len(data))},
-                    status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                )
-
-            try:
-                if serving.is_builtin:
-                    predict_url = builtin_predict_url(serving.train_job.algorithm)
-                else:
-                    predict_url = build_predict_url(
-                        serving_id=f"LogClustering_Serving_{serving.id}",
-                        container_info=serving.container_info,
-                    )
-            except ValueError as e:
-                return Response(
-                    {"error": mlops_message(request, str(e))},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            request_body = {"data": data}
-            if config is not None:
-                request_body["config"] = config
-            # BentoML 1.4 把 pydantic 参数包进同名字段。服务签名是
-            # predict(request: LogClusterRequest)，上游体必须是 {"request": {...}}。
-            payload = {"request": request_body}
-
-            response = requests.post(
-                predict_url,
-                json=payload,
-                timeout=60,
-                headers={"Content-Type": "application/json"},
-            )
-
-            if response.status_code == 200:
-                result = response.json()
-
-                if result.get("success") is False:
-                    error_info = result.get("error") or {}
-                    error_code = error_info.get("code", "UNKNOWN")
-                    error_message = error_info.get("message") or mlops_message(request, "error.prediction_failed")
-
-                    logger.error(f"预测服务返回失败: serving_id={serving.id}, code={error_code}, message={error_message}")
-                    return Response(
-                        {
-                            "error": error_message,
-                            "error_code": error_code,
-                            "details": error_info.get("details"),
-                        },
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-                return Response(result)
-            else:
-                error_msg = mlops_message(request, "error.serving_prediction_service_error", status_code=response.status_code)
-                logger.error(f"{error_msg}, serving_id={serving.id}")
-                return Response(
-                    {"error": error_msg, "detail": response.text},
-                    status=map_predict_upstream_status(response.status_code),
-                )
-
-        except requests.exceptions.Timeout:
-            if serving.is_builtin:
-                logger.error("event=log_clustering_predict_timeout serving_id=%s", serving.id)
-            else:
-                logger.error(f"预测超时: serving_id={serving.id}, url={predict_url}")
-            return Response(
-                {"error": mlops_message(request, "error.serving_prediction_timeout_exceeded", seconds=60)},
-                status=status.HTTP_504_GATEWAY_TIMEOUT,
-            )
-        except requests.exceptions.ConnectionError as e:
-            if serving.is_builtin:
-                logger.error(
-                    "event=log_clustering_predict_connection_failed serving_id=%s error_type=%s",
-                    serving.id,
-                    type(e).__name__,
-                )
-            else:
-                logger.error(f"预测连接失败: serving_id={serving.id}, url={predict_url}, error={e}")
-            return Response(
-                {"error": mlops_message(request, "error.serving_prediction_connection_failed", detail=str(e))},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
-        except requests.exceptions.RequestException as e:
-            if serving.is_builtin:
-                logger.error(
-                    "event=log_clustering_predict_request_failed serving_id=%s error_type=%s",
-                    serving.id,
-                    type(e).__name__,
-                    exc_info=safe_exception_info(e),
-                )
-            else:
-                logger.error(f"预测请求异常: serving_id={serving.id}, error={e}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.serving_prediction_request_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
-        except Exception as e:
-            if serving.is_builtin:
-                logger.error(
-                    "event=log_clustering_predict_failed serving_id=%s error_type=%s",
-                    serving.id,
-                    type(e).__name__,
-                    exc_info=safe_exception_info(e),
-                )
-            else:
-                logger.error(f"预测失败: serving_id={serving.id}, error={str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.serving_prediction_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        serving = self.get_object()
+        body, http_status = execute_log_clustering_predict(
+            serving,
+            request.data.get("data"),
+            request.data.get("config"),
+            lambda key, **values: mlops_message(request, key, **values),
+        )
+        return Response(body, status=http_status)
 
     def _resolve_model_uri(self, serving):
         """

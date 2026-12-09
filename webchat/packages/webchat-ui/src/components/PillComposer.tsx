@@ -15,6 +15,7 @@ export interface PillComposerProps {
   imageSlot?: React.ReactNode;
   leftExtra?: React.ReactNode;
   onPaste?: React.ClipboardEventHandler<HTMLInputElement>;
+  userTextLimit?: number;
 }
 
 const COMPOSER_HEIGHT = 44;
@@ -31,13 +32,15 @@ export const PillComposer = React.memo(function PillComposer({
   imageSlot,
   leftExtra,
   onPaste,
+  userTextLimit,
 }: PillComposerProps) {
   const t = useTranslator();
   const imeEnterGuard = useImeEnterGuard();
+  const overUserTextLimit = userTextLimit != null && Array.from(value).length > userTextLimit;
 
   const submit = () => {
     const text = value.trim();
-    if (!text || loading) return;
+    if (!text || loading || overUserTextLimit) return;
     onSubmit(text);
   };
 
@@ -133,6 +136,7 @@ export const PillComposer = React.memo(function PillComposer({
       <button
         type="button"
         title={loading ? t('chat.stop', '停止') : t('chat.send', '发送')}
+        disabled={!loading && overUserTextLimit}
         onClick={loading ? onCancel : submit}
         style={{
           flexShrink: 0,

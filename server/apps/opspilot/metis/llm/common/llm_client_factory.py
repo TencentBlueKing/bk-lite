@@ -369,17 +369,23 @@ class LLMClientFactory:
         if base_url:
             SSRFValidator.validate_llm_endpoint(base_url)
 
+        resolved_timeout = LLMClientFactory._resolve_timeout(request, timeout=timeout)
         retry_kwargs = {} if max_retries is None else {"max_retries": max_retries}
+        # LangChain 会按地址和超时缓存 AsyncClient。飞书、企微长连接每轮 asyncio.run，
+        # 企微应用和钉钉每轮也关掉新建的循环。下一轮用缓存客户端关闭旧连接，请求在拨号前失败。
+        async_client_kwargs = {"timeout": resolved_timeout}
+        if request.skip_ssl_verify:
+            async_client_kwargs["verify"] = False
         llm = ChatOpenAI(
             model=request.model,
             base_url=base_url,
             api_key=request.openai_api_key,
             max_tokens=request.max_output_tokens or None,
             disable_streaming=disable_stream,
-            timeout=LLMClientFactory._resolve_timeout(request, timeout=timeout),
+            timeout=resolved_timeout,
             default_headers=openai_compat_user_agent_headers(),
             **sdk_http_options(request.skip_ssl_verify),
-            http_async_client=httpx.AsyncClient(verify=False) if request.skip_ssl_verify else None,
+            http_async_client=httpx.AsyncClient(**async_client_kwargs),
             **retry_kwargs,
             **_client_temperature_kwargs(request),
         )

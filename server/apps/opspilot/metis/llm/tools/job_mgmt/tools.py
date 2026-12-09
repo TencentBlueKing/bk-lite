@@ -71,6 +71,10 @@ def _run_with_job_artifact(func, *, include_task_id=False):
         marker = {"id": visible.pop("job_confirmation_id"), "question": visible["question"], "options": visible["options"]}
         if "job_confirmed_target_ids" in visible:
             marker["target_ids"] = visible.pop("job_confirmed_target_ids")
+        if "job_confirmed_target_source" in visible:
+            marker["target_source"] = visible.pop("job_confirmed_target_source")
+        if "job_confirmation_targets" in visible:
+            marker["job_targets"] = visible.pop("job_confirmation_targets")
         if "job_confirmed_timeout" in visible:
             marker["timeout"] = visible.pop("job_confirmed_timeout")
         return visible, {"job_confirmation": marker}
