@@ -41,6 +41,15 @@ CONDITION_TERM = re.compile(
     r"|\$\.left_(\d+)\.indexOf\(\$\.right_(\d+)\) (?:>=|<|==) 0"
     r"|\$\.left_(\d+)\.slice\(\$\.left_(\d+)\.length - \$\.right_(\d+)\.length\) == \$\.right_(\d+))"
 )
+# 新多出口才发出的缺字段保护。整段仍算一条结构化规则，旧 ALL/ANY 表达式不含这段。
+# 右侧保护是后加的；已经保存的左侧保护仍要能打开。
+GUARDED_MISSING_FIELD_TERM = re.compile(
+    r"\(\$\.left_(\d+) != null && (?:\$\.right_(\d+) != null && )?(?:"
+    r"\$\.left_(\d+) (?:==|!=|>=|<=|>|<) \$\.right_(\d+)"
+    r"|\$\.left_(\d+)\.indexOf\(\$\.right_(\d+)\) (?:>=|<|==) 0"
+    r"|\$\.left_(\d+)\.slice\(\$\.left_(\d+)\.length - \$\.right_(\d+)\.length\) == \$\.right_(\d+)"
+    r")\)"
+)
 NOTIFICATION_TYPE_TO_CHANNEL_TYPE = {
     "EMAIL": "email",
     "WECOM_BOT": "enterprise_wechat_bot",
@@ -239,6 +248,8 @@ def _task_requires_user_node_title(task: dict[str, Any]) -> bool:
         return True
     if task_type == "SWITCH" and name == "condition":
         return True
+    if task_type == "JOIN" and name == "join":
+        return True
     return False
 
 
@@ -414,25 +425,145 @@ def _validate_notification_channel_capability(task: dict[str, Any]) -> None:
         )
 
 
-def _validate_structured_condition(task: dict[str, Any]) -> None:
-    reference = task["taskReferenceName"]
-    inputs = task.get("inputParameters")
-    expression = task.get("expression")
-    if task.get("evaluatorType") != "javascript" or not isinstance(inputs, dict) or not isinstance(expression, str):
-        raise DefinitionValidationError(f"条件节点 {reference} 必须使用结构化条件")
-    match = STRUCTURED_CONDITION_EXPRESSION.fullmatch(expression)
-    if not match:
-        raise DefinitionValidationError(f"条件节点 {reference} 必须使用结构化条件，不支持自由表达式")
-    separators = re.findall(r" (&&|\|\|) ", match.group("parts"))
-    if separators and len(set(separators)) != 1:
-        raise DefinitionValidationError(f"条件节点 {reference} 不能混用 ALL/ANY 规则")
-    indexes = []
-    for term in CONDITION_TERM.finditer(match.group("parts")):
-        values = [int(value) for value in term.groups() if value is not None]
-        if not values or len(set(values)) != 1:
-            raise DefinitionValidationError(f"条件节点 {reference} 的结构化规则序号非法")
-        indexes.append(values[0])
-    if indexes != list(range(len(indexes))) or not 1 <= len(indexes) <= 10:
+class _ConditionSyntax(Exception):
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+def _tokenize_condition(expression: str) -> list[tuple[str, object]]:
+    tokens: list[tuple[str, object]] = []
+    index = 0
+    while index < len(expression):
+        if expression.startswith(" && ", index) or expression.startswith(" || ", index):
+            tokens.append(("op", expression[index + 1 : index + 3]))
+            index += 4
+            continue
+        case = re.match(r" \? '([A-Za-z_][A-Za-z0-9_]*)' : ", expression[index:])
+        if case and expression.startswith(" ? '", index):
+            tokens.append(("case", case.group(1)))
+            index += case.end()
+            continue
+        if expression.startswith("'false'", index):
+            tokens.append(("else", "false"))
+            index += len("'false'")
+            continue
+        guarded = GUARDED_MISSING_FIELD_TERM.match(expression, index)
+        if guarded:
+            values = [int(value) for value in guarded.groups() if value is not None]
+            if not values or len(set(values)) != 1:
+                raise _ConditionSyntax("结构化规则序号非法")
+            tokens.append(("term", values[0]))
+            index = guarded.end()
+            continue
+        term = CONDITION_TERM.match(expression, index)
+        if term:
+            values = [int(value) for value in term.groups() if value is not None]
+            if not values or len(set(values)) != 1:
+                raise _ConditionSyntax("结构化规则序号非法")
+            tokens.append(("term", values[0]))
+            index = term.end()
+            continue
+        if expression[index] in {"(", ")"}:
+            tokens.append(("lparen" if expression[index] == "(" else "rparen", expression[index]))
+            index += 1
+            continue
+        raise _ConditionSyntax("必须使用结构化条件，不支持自由表达式")
+    return tokens
+
+
+class _ConditionParser:
+    def __init__(self, tokens: list[tuple[str, object]]) -> None:
+        self.tokens = tokens
+        self.index = 0
+
+    def peek(self) -> tuple[str, object] | None:
+        if self.index >= len(self.tokens):
+            return None
+        return self.tokens[self.index]
+
+    def eat(self, kind: str) -> tuple[str, object] | None:
+        token = self.peek()
+        if token is None or token[0] != kind:
+            return None
+        self.index += 1
+        return token
+
+    def parse_group(self) -> dict[str, Any]:
+        if self.eat("lparen") is None:
+            raise _ConditionSyntax("必须使用结构化条件，不支持自由表达式")
+        items: list[dict[str, Any]] = []
+        operator: str | None = None
+        while True:
+            token = self.peek()
+            if token is not None and token[0] == "lparen":
+                items.append(self.parse_group())
+            elif token is not None and token[0] == "term":
+                eaten = self.eat("term")
+                items.append({"kind": "term", "index": eaten[1] if eaten else None})
+            else:
+                raise _ConditionSyntax("必须使用结构化条件，不支持自由表达式")
+            nxt = self.peek()
+            if nxt is not None and nxt[0] == "op":
+                if operator and operator != nxt[1]:
+                    raise _ConditionSyntax("同一层不能混用 AND/OR，组间和组内都要括号")
+                operator = str(nxt[1])
+                self.eat("op")
+                continue
+            break
+        if self.eat("rparen") is None or not items:
+            raise _ConditionSyntax("必须使用结构化条件，不支持自由表达式")
+        return {"kind": "group", "items": items}
+
+    def parse_exits(self) -> list[dict[str, Any]]:
+        exits: list[dict[str, Any]] = []
+        while True:
+            group = self.parse_group()
+            case = self.eat("case")
+            if case is None:
+                raise _ConditionSyntax("必须使用结构化条件，不支持自由表达式")
+            case_id = str(case[1])
+            if case_id == "false":
+                raise _ConditionSyntax("不匹配兜底不能作为命名出口")
+            exits.append({"case": case_id, "group": group})
+            peeked = self.peek()
+            if peeked is not None and peeked[0] == "else":
+                self.eat("else")
+                if self.peek() is not None:
+                    raise _ConditionSyntax("必须使用结构化条件，不支持自由表达式")
+                return exits
+            if peeked is None:
+                raise _ConditionSyntax("必须使用结构化条件，不支持自由表达式")
+
+
+def _group_term_counts(group: dict[str, Any]) -> list[int]:
+    items = group["items"]
+    kinds = {item["kind"] for item in items}
+    if len(kinds) != 1:
+        raise _ConditionSyntax("规则组不能和裸规则混写")
+    if items[0]["kind"] == "term":
+        return [len(items)]
+    counts: list[int] = []
+    for item in items:
+        nested = item["items"]
+        if any(child["kind"] != "term" for child in nested):
+            raise _ConditionSyntax("不支持规则组嵌套")
+        counts.append(len(nested))
+    return counts
+
+
+def _collect_group_indexes(group: dict[str, Any]) -> list[int]:
+    indexes: list[int] = []
+    for item in group["items"]:
+        if item["kind"] == "term":
+            indexes.append(int(item["index"]))
+            continue
+        indexes.extend(int(child["index"]) for child in item["items"])
+    return indexes
+
+
+def _reject_bad_condition_inputs(reference: str, inputs: dict[str, Any], indexes: list[int], limit: int) -> None:
+    if indexes != list(range(len(indexes))) or not 1 <= len(indexes) <= limit:
         raise DefinitionValidationError(f"条件节点 {reference} 的结构化规则序号非法")
     expected_keys = {f"{side}_{index}" for index in indexes for side in ("left", "right")}
     if set(inputs) != expected_keys or any(
@@ -446,6 +577,111 @@ def _validate_structured_condition(task: dict[str, Any]) -> None:
         for index in indexes
     ):
         raise DefinitionValidationError(f"条件节点 {reference} 的结构化参数非法")
+
+
+def _validate_grouped_condition(reference: str, task: dict[str, Any], expression: str, inputs: dict[str, Any]) -> None:
+    try:
+        exits = _ConditionParser(_tokenize_condition(expression)).parse_exits()
+    except _ConditionSyntax as error:
+        raise DefinitionValidationError(f"条件节点 {reference} {error.message}") from error
+    case_ids = [str(item["case"]) for item in exits]
+    if not case_ids or len(case_ids) > 10 or len(set(case_ids)) != len(case_ids):
+        raise DefinitionValidationError(f"条件节点 {reference} 的分支标识非法")
+    cases = task.get("decisionCases")
+    if not isinstance(cases, dict) or set(cases) != set(case_ids):
+        raise DefinitionValidationError(f"条件节点 {reference} 的分支与表达式不一致")
+    if not isinstance(task.get("defaultCase"), list):
+        raise DefinitionValidationError(f"条件节点 {reference} 必须保留不匹配兜底")
+    indexes: list[int] = []
+    try:
+        for item in exits:
+            counts = _group_term_counts(item["group"])
+            if not 1 <= len(counts) <= 5 or any(not 1 <= count <= 10 for count in counts):
+                raise DefinitionValidationError(f"条件节点 {reference} 的规则组数量非法")
+            indexes.extend(_collect_group_indexes(item["group"]))
+    except _ConditionSyntax as error:
+        raise DefinitionValidationError(f"条件节点 {reference} {error.message}") from error
+    _reject_bad_condition_inputs(reference, inputs, indexes, 50)
+
+
+def _validate_structured_condition(task: dict[str, Any]) -> None:
+    reference = task["taskReferenceName"]
+    inputs = task.get("inputParameters")
+    expression = task.get("expression")
+    if task.get("evaluatorType") != "javascript" or not isinstance(inputs, dict) or not isinstance(expression, str):
+        raise DefinitionValidationError(f"条件节点 {reference} 必须使用结构化条件")
+    match = STRUCTURED_CONDITION_EXPRESSION.fullmatch(expression)
+    if match:
+        separators = re.findall(r" (&&|\|\|) ", match.group("parts"))
+        if separators and len(set(separators)) != 1:
+            raise DefinitionValidationError(f"条件节点 {reference} 不能混用 ALL/ANY 规则")
+        indexes = []
+        for term in CONDITION_TERM.finditer(match.group("parts")):
+            values = [int(value) for value in term.groups() if value is not None]
+            if not values or len(set(values)) != 1:
+                raise DefinitionValidationError(f"条件节点 {reference} 的结构化规则序号非法")
+            indexes.append(values[0])
+        _reject_bad_condition_inputs(reference, inputs, indexes, 10)
+        return
+    _validate_grouped_condition(reference, task, expression, inputs)
+
+
+def validate_condition_nodes(canvas_metadata: Any) -> None:
+    """命名出口的空组、空规则、重名和无兜底在发布前拒绝。旧 ALL/ANY 单层不在这里收紧。"""
+    if not isinstance(canvas_metadata, dict):
+        return
+    raw = canvas_metadata.get("condition_nodes")
+    if raw is None:
+        return
+    if not isinstance(raw, dict):
+        raise DefinitionValidationError("condition_nodes 必须是对象")
+    for reference, config in raw.items():
+        if not isinstance(reference, str) or not isinstance(config, dict):
+            raise DefinitionValidationError("condition_nodes 必须是对象")
+        if "exits" not in config:
+            continue
+        if config.get("fallback") is False:
+            raise DefinitionValidationError(f"条件节点 {reference} 必须保留「不匹配」兜底")
+        exits = config.get("exits")
+        if not isinstance(exits, list) or not 1 <= len(exits) <= 10:
+            raise DefinitionValidationError(f"条件节点 {reference} 必须包含 1 到 10 个命名出口")
+        names: list[str] = []
+        ids: list[str] = []
+        for exit_config in exits:
+            if not isinstance(exit_config, dict):
+                raise DefinitionValidationError(f"条件节点 {reference} 的出口配置非法")
+            name = exit_config.get("name")
+            exit_id = exit_config.get("id")
+            if not isinstance(name, str) or not name.strip():
+                raise DefinitionValidationError(f"条件节点 {reference} 的出口名称不能为空")
+            if not isinstance(exit_id, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", exit_id) or exit_id == "false":
+                raise DefinitionValidationError(f"条件节点 {reference} 的出口标识非法")
+            if exit_config.get("groupsRelation", "AND") not in {"AND", "OR"}:
+                raise DefinitionValidationError(f"条件节点 {reference} 的组间关系非法")
+            names.append(name.strip())
+            ids.append(exit_id)
+            groups = exit_config.get("groups")
+            if not isinstance(groups, list) or not 1 <= len(groups) <= 5:
+                raise DefinitionValidationError(f"条件节点 {reference} 的出口「{name.strip()}」至少需要一个规则组")
+            for group in groups:
+                if not isinstance(group, dict) or group.get("logic") not in {"AND", "OR"}:
+                    raise DefinitionValidationError(f"条件节点 {reference} 的规则组配置非法")
+                rules = group.get("rules")
+                if not isinstance(rules, list) or not 1 <= len(rules) <= 10:
+                    raise DefinitionValidationError(f"条件节点 {reference} 存在空规则组")
+                for rule in rules:
+                    if not isinstance(rule, dict):
+                        raise DefinitionValidationError(f"条件节点 {reference} 存在空规则")
+                    left = rule.get("left")
+                    right = rule.get("right")
+                    if not isinstance(left, str) or not CONDUCTOR_REFERENCE.fullmatch(left.strip()) or right is None or right == "":
+                        raise DefinitionValidationError(f"条件节点 {reference} 存在空规则")
+                    if isinstance(right, str) and "${" in right and not CONDUCTOR_REFERENCE.fullmatch(right.strip()):
+                        raise DefinitionValidationError(f"条件节点 {reference} 的结构化参数非法")
+        if len(set(names)) != len(names):
+            raise DefinitionValidationError(f"条件节点 {reference} 的出口名称不能重复")
+        if len(set(ids)) != len(ids):
+            raise DefinitionValidationError(f"条件节点 {reference} 的出口标识不能重复")
 
 
 def validate_conductor_definition(  # noqa: C901

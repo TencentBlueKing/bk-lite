@@ -70,6 +70,8 @@
       },
       "lockedRounds": "Skipped {rounds} rounds in a row",
       "scanProblemsOnly": "Problems only",
+      "batchDeleteConfirm": "Delete the {count} selected policies?",
+      "batchDeletePartial": "Deleted {succeeded}, {failed} failed",
       "noticeSetting": "Notification setting",
       "noticeResult": "Notification result",
       "noticeFailedOnly": "Failed notifications only",
@@ -639,6 +641,12 @@
       },
       "chainDiagnose": "Check",
       "chainIntro": "Access and collector are shown first. Data, scan, and notification are checked after you run a check.",
+      "chainIntroBlocked": "Handle the stopped step first. Check data, scan, and notification after it recovers.",
+      "chainAdviceAction": "Do this",
+      "chainAdviceCheck": "Check in order",
+      "chainAdviceWait": "Wait",
+      "chainLoadFailed": "The chain could not be loaded",
+      "chainRetry": "Retry",
       "chainCachedAt": "Data check cached at",
       "chainDiagnosedAt": "Diagnosed at",
       "chainState": {
@@ -1561,7 +1569,10 @@
       "deactivateAll": "Off",
       "pinColumn": "Freeze column",
       "unpinColumn": "Unfreeze",
-      "clearQuery": "Clear Query"
+      "clearQuery": "Clear Query",
+      "batchSelect": "Batch select",
+      "batchSelectTitle": "Batch select assets",
+      "batchSelectKeyword": "Search name or instance ID"
     },
     "monitorObject": "Object",
     "object": {

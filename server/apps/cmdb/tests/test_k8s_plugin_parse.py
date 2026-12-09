@@ -62,6 +62,7 @@ def test_format_namespace_metrics(monkeypatch):
     assert first["self_cluster"] == CLUSTER
     assert first["assos"][0]["model_id"] == "k8s_cluster"
     assert first["assos"][0]["inst_name"] == CLUSTER
+    assert first["tag"] == []
 
 
 # --------------------------------------------------------------------------
@@ -133,7 +134,13 @@ def test_format_pod_metrics_with_node_and_workload_assos(monkeypatch):
             "created_by_name": "web-rs-abc",
         },
         {"index_key": K8S_POD_CONTAINER_RESOURCE_LIMITS, "pod": "web-rs-abc-x1", "namespace": "default", "resource": "cpu", "index_value": "2"},
-        {"index_key": K8S_POD_CONTAINER_RESOURCE_LIMITS, "pod": "web-rs-abc-x1", "namespace": "default", "resource": "memory", "index_value": str(2 * 1024**3)},
+        {
+            "index_key": K8S_POD_CONTAINER_RESOURCE_LIMITS,
+            "pod": "web-rs-abc-x1",
+            "namespace": "default",
+            "resource": "memory",
+            "index_value": str(2 * 1024**3),
+        },
         {"index_key": K8S_POD_CONTAINER_RESOURCE_REQUESTS, "pod": "web-rs-abc-x1", "namespace": "default", "resource": "cpu", "index_value": "1"},
     ]
     r.format_pod_metrics()
@@ -264,6 +271,68 @@ def test_format_workload_metrics_replicaset_without_owner(monkeypatch):
 # --------------------------------------------------------------------------
 # format_annotation_metrics
 # --------------------------------------------------------------------------
+def test_namespace_labels_overwrite_tag_and_keep_colons(monkeypatch):
+    r = _runner(monkeypatch)
+    r.collection_metrics_dict["namespace"] = [
+        {"namespace": "default", "label_env": "prod", "label_owner": "acme:net"},
+        {"namespace": "empty"},
+    ]
+    r.format_namespace_metrics()
+    tagged = next(item for item in r.result["k8s_namespace"] if item["name"] == "default")
+    cleared = next(item for item in r.result["k8s_namespace"] if item["name"] == "empty")
+    assert tagged["tag"] == ["env:prod", "owner:acme%3Anet"]
+    assert cleared["tag"] == []
+
+
+def test_workload_labels_overwrite_tag_only_when_labels_metric_exists(monkeypatch):
+    from apps.cmdb.collection.constants import K8S_DEPLOYMENT_LABELS
+
+    r = _runner(monkeypatch, replicas_map={})
+    r.collection_metrics_dict["workload"] = [
+        {
+            "index_key": "prometheus_kube_deployment_created",
+            "deployment": "web",
+            "namespace": "default",
+            "instance_id": "vm-1",
+        },
+        {
+            "index_key": "prometheus_kube_deployment_created",
+            "deployment": "bare",
+            "namespace": "default",
+            "instance_id": "vm-1",
+        },
+        {
+            "index_key": K8S_DEPLOYMENT_LABELS,
+            "deployment": "web",
+            "namespace": "default",
+            "label_app": "shop",
+            "label_tier": "",
+        },
+    ]
+    r.format_workload_metrics()
+    by_name = {item["name"]: item for item in r.result["k8s_workload"]}
+    assert by_name["web"]["tag"] == ["app:shop", "tier:"]
+    assert "tag" not in by_name["bare"]
+
+
+def test_pod_and_node_labels_overwrite_tag(monkeypatch):
+    from apps.cmdb.collection.constants import K8S_NODE_LABELS, K8S_POD_LABELS
+
+    r = _runner(monkeypatch)
+    r.collection_metrics_dict["pod"] = [
+        {"index_key": K8S_POD_INFO, "pod": "api-0", "namespace": "default", "node": "node-1"},
+        {"index_key": K8S_POD_LABELS, "pod": "api-0", "namespace": "default", "label_app": "api"},
+    ]
+    r.collection_metrics_dict["node"] = [
+        {"index_key": K8S_NODE_INFO, "node": "node-1", "internal_ip": "10.0.0.5"},
+        {"index_key": K8S_NODE_LABELS, "node": "node-1"},
+    ]
+    r.format_pod_metrics()
+    r.format_node_metrics()
+    assert r.result["k8s_pod"][0]["tag"] == ["app:api"]
+    assert r.result["k8s_node"][0]["tag"] == []
+
+
 def test_format_annotation_metrics_extracts_labels():
     import json
 

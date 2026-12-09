@@ -835,18 +835,24 @@ class AlertLifecycleNotifier:
             ),
         }
 
+    _CLOSE_RECOVERY_NOTICE_PREFIX = {
+        "closed": "【告警关闭】",
+        "recovered": "【告警恢复】",
+    }
+
     def _build_title(self, alert, action):
         action_labels = {
             "created": "告警产生",
             "upgraded": "告警升级",
-            "closed": "告警关闭",
-            "recovered": "告警恢复",
             "assigned": "告警分派",
             "reassigned": "告警转派",
         }
-        label = action_labels.get(action, "告警通知")
         policy = self.policies_by_id.get(alert.policy_id, self.policy)
         policy_label = _format_policy_display_label(policy)
+        prefix = self._CLOSE_RECOVERY_NOTICE_PREFIX.get(action)
+        if prefix:
+            return f"{prefix}{policy_label}" if policy_label else prefix
+        label = action_labels.get(action, "告警通知")
         return f"{label}：{policy_label}" if policy_label else label
 
     def _resolve_notice_timezone(self, notice_users):
@@ -910,4 +916,8 @@ class AlertLifecycleNotifier:
         if alert.start_event_time:
             parts.append(f"开始时间：{self._format_notice_time(alert.start_event_time, target_timezone)}")
 
-        return "\n".join(parts)
+        content = "\n".join(parts)
+        prefix = self._CLOSE_RECOVERY_NOTICE_PREFIX.get(action)
+        if prefix:
+            return f"{prefix}\n{content}"
+        return content

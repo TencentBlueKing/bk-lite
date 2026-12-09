@@ -159,6 +159,7 @@ from apps.opspilot.metis.llm.middleware.tool_runtime import (
     AttachmentStepFinishMiddleware,
     is_progressive_tools_enabled,
 )
+from apps.opspilot.metis.llm.tools.resident_builtins import forced_resident_steps
 
 # from apps.opspilot.metis.llm.rag.naive_rag.pgvector.pgvector_rag import PgvectorRag  # 暂时禁用,master 合并后文件被删除
 from apps.opspilot.metis.llm.tools.tools_loader import ToolsLoader
@@ -3077,14 +3078,22 @@ class ToolsNodes(
                 has_skill_packages = ppt_authoring = False
 
             # 无业务工具、无技能包：跳过规划器与 DeepAgent 内置 FS/execute 工具，直接短 system 回答。
-            # 用户本轮要求生成文件时除外，否则常驻附件进不了规划。
+            # 本轮要报时或生成文件时除外，否则常驻工具进不了规划。
+            resident_names = {str(getattr(tool, "name", "") or "") for tool in registered_tools}
+            must_plan_resident = bool(
+                forced_resident_steps(
+                    planning_question,
+                    resident_names,
+                    conversation_messages=original_messages,
+                )
+            )
             if (
                 not target_operation
                 and self._should_use_lightweight_direct_reply(
                     registered_tools,
                     ["/skills/"] if has_skill_packages else [],
                 )
-                and not self._attachment_request_needs_planner(registered_tools, planning_question, original_messages)
+                and not must_plan_resident
                 and not self._skill_package_request_needs_planner(registered_tools, planning_question, original_messages)
             ):
                 if selected_target_notice:

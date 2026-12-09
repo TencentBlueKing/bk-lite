@@ -26,6 +26,28 @@ MAX_REPORTED_IDS = 5
 IDENTITY_VM_SECONDS = 10
 SCAN_WARN_LABELS = {"failed": "失败", "locked": "被锁跳过", "zero_hit": "命中 0"}
 SCAN_WARN_RESULTS = frozenset(SCAN_WARN_LABELS)
+# 采集器状态名来自 chain_status.COLLECTOR_STATUS_LABELS。
+# advice 是 (kind, *items)。kind：action 先做一句，check 按顺序核对，wait 先等。
+_COLLECTOR_ADVICE = {
+    "异常": ("action", "打开该节点的 Telegraf 日志，看最近的错误"),
+    "停止": ("action", "到节点管理启动 Telegraf"),
+    "未启动": ("action", "到节点管理启动 Telegraf"),
+    "安装失败": ("action", "到节点管理重装 Telegraf"),
+    "安装中": ("wait", "等安装完成后再看"),
+    "未知的": ("check", "刷新节点状态", "仍是未知就看采集器日志"),
+}
+_COLLECTOR_ADVICE_FALLBACK = ("action", "到节点管理查看该采集器状态")
+_SCAN_ADVICE = {
+    "failed": ("action", "看该策略最近一次扫描的失败原因"),
+    "locked": ("wait", "等占用的那轮结束"),
+    "zero_hit": ("action", "核对策略实例范围是否包含本实例"),
+}
+_SCAN_ADVICE_ORDER = ("failed", "locked", "zero_hit")
+_K8S_OBJECT_TYPE = "K8S"
+_K8S_ACCESS_SUMMARY = "采集器装在集群里，不经过节点采集配置"
+_K8S_COLLECTOR_SUMMARY = "平台看不到集群内采集器是否在跑"
+_K8S_NO_DATA_ADVICE = ("check", "看集群里的采集器是否在运行", "看它能否连上该云区域的 NATS")
+_NO_NODE_DATA_ADVICE = ("check", "确认推送方还在上报", "核对推送里的实例标识和本实例一致")
 _SELECTOR_RE = re.compile(r"\{([^{}]*)\}")
 _TRAILING_BY_RE = re.compile(r"\s+by\s*\([^)]*\)\s*$", re.IGNORECASE)
 
@@ -50,6 +72,13 @@ def chain_payload(instance, *, diagnose, focus=None):
             data_cached_at=None,
         )
     data_hop, data_cached_at = _cached_data_hop(instance)
+    if data_hop["state"] == "stop":
+        return _payload(
+            instance,
+            [access, collector, data_hop, _unchecked("scan"), _unchecked("notice")],
+            diagnosed_at=_now(),
+            data_cached_at=data_cached_at,
+        )
     return _payload(
         instance,
         [access, collector, data_hop, _scan_hop(instance), _notice_hop(instance)],
@@ -123,9 +152,20 @@ def _instance_source_keys(values):
     return list(keys)
 
 
+def _is_k8s_instance(instance):
+    monitor_object = getattr(instance, "monitor_object", None)
+    return getattr(monitor_object, "type_id", None) == _K8S_OBJECT_TYPE
+
+
 def _access_hops(instance):
     facts = _config_facts([instance.id])
     if instance.id not in facts["configured"]:
+        if _is_k8s_instance(instance):
+            return (
+                _hop("access", "na", _K8S_ACCESS_SUMMARY),
+                _hop("collector", "na", _K8S_COLLECTOR_SUMMARY),
+                False,
+            )
         return (
             _hop("access", "na", "没有采集配置"),
             _hop("collector", "na", "没有采集配置"),
@@ -133,27 +173,32 @@ def _access_hops(instance):
         )
     if instance.id in facts["removed"]:
         return (
-            _hop("access", "stop", "停在 接入 · 采集节点已删除"),
+            _hop("access", "stop", "停在 接入 · 采集节点已删除", advice=("action", "重新指定采集节点并下发")),
             _unchecked("collector"),
             True,
         )
     if instance.id in facts["missing"]:
         return (
-            _hop("access", "stop", "停在 接入 · 节点上没有这份配置"),
+            _hop("access", "stop", "停在 接入 · 节点上没有这份配置", advice=("action", "重新下发这份采集配置")),
             _unchecked("collector"),
             True,
         )
     if instance.id in facts["node_lost"]:
         return (
             _hop("access", "pass", "配置已在节点上"),
-            _hop("collector", "stop", "停在 采集器 · 节点失联"),
+            _hop("collector", "stop", "停在 采集器 · 节点失联", advice=("action", "先恢复节点心跳")),
             True,
         )
     abnormal = facts["abnormal"].get(instance.id)
     if abnormal:
         return (
             _hop("access", "pass", "配置已在节点上"),
-            _hop("collector", "stop", f"停在 采集器 · {abnormal}"),
+            _hop(
+                "collector",
+                "stop",
+                f"停在 采集器 · {abnormal}",
+                advice=_COLLECTOR_ADVICE.get(abnormal, _COLLECTOR_ADVICE_FALLBACK),
+            ),
             True,
         )
     return (
@@ -178,7 +223,7 @@ def _cached_data_hop(instance):
 def _data_hop(instance):
     metrics = _metric_facts([instance])
     if not metrics["available"]:
-        return _hop("data", "warn", "时序库暂时不可用", next_step="稍后重试"), False
+        return _hop("data", "warn", "时序库暂时不可用", advice=("wait", "稍后重试")), False
     metric = metrics["by_instance"].get(instance.id, {})
     if metric.get("report_status") == "normal" and metric.get("collect_status") == "normal":
         return (
@@ -199,12 +244,22 @@ def _data_hop(instance):
                 f"采集器部分异常 · {len(lost)} 个插件无上报",
                 reason="、".join(lost),
                 evidence={"lost_plugins": lost},
+                advice=("check", "在 Telegraf 日志里搜这些插件的报错", "核对它们的目标和凭据"),
             ),
             True,
         )
     nodes = _bound_nodes(instance)
     if not nodes:
-        return _hop("data", "stop", "近 10 分钟无本实例数据", next_step="检查推送方和实例标识"), True
+        advice = _K8S_NO_DATA_ADVICE if _is_k8s_instance(instance) else _NO_NODE_DATA_ADVICE
+        return (
+            _hop(
+                "data",
+                "stop",
+                "近 10 分钟无本实例数据",
+                advice=advice,
+            ),
+            True,
+        )
     return _identity_hop(instance, nodes)
 
 
@@ -231,7 +286,7 @@ def _identity_hop(instance, nodes):
                     "identity_query",
                     "DeadlineExceeded",
                 )
-                return _hop("data", "warn", "暂时无法核对节点数据", next_step="稍后重试"), False
+                return _hop("data", "warn", "暂时无法核对节点数据", advice=("wait", "稍后重试")), False
             try:
                 payload = query_promql(promql, timeout=remaining)
             except Exception as exc:
@@ -240,7 +295,7 @@ def _identity_hop(instance, nodes):
                     "identity_query",
                     type(exc).__name__,
                 )
-                return _hop("data", "warn", "暂时无法核对节点数据", next_step="稍后重试"), False
+                return _hop("data", "warn", "暂时无法核对节点数据", advice=("wait", "稍后重试")), False
             queried = True
             reported = _instance_ids_from_payload(payload)
             if any(item in aliases for item in reported):
@@ -267,7 +322,7 @@ def _identity_hop(instance, nodes):
                 "data",
                 "stop",
                 f"身份不一致：节点上报的是 {'、'.join(shown)}，本实例是 {instance.id}",
-                next_step="核对采集配置里的实例标识",
+                advice=("action", "把采集配置里的实例标识改成和上报一致"),
                 evidence={"reported_instance_ids": shown},
             ),
             True,
@@ -278,7 +333,7 @@ def _identity_hop(instance, nodes):
                 "data",
                 "warn",
                 "节点近 10 分钟有本实例数据，上报状态可能刚恢复",
-                next_step="稍后再排查",
+                advice=("wait", "稍后再排查"),
             ),
             False,
         )
@@ -289,7 +344,7 @@ def _identity_hop(instance, nodes):
             "data",
             "stop",
             f"节点 {node.name} 近 10 分钟没有{plugin_text}的数据",
-            next_step="看采集器日志、目标连通性和凭据",
+            advice=("check", "看采集器日志里的报错", "查采集目标是否通", "核对账号和凭据"),
             evidence={"empty_plugins": empty_plugins},
         ),
         True,
@@ -305,7 +360,12 @@ def query_promql(promql, timeout=None):
 def _scan_hop(instance):
     policies = covering_policies(instance)
     if not policies:
-        return _hop("scan", "stop", "没有策略覆盖", next_step="加入策略组或新建策略")
+        return _hop(
+            "scan",
+            "stop",
+            "没有策略覆盖",
+            advice=("action", "把实例加入已有策略组，或新建一条覆盖它的策略"),
+        )
     warned = [policy for policy in policies if policy.last_scan_result in SCAN_WARN_RESULTS]
     evidence = {"policies": [_policy_evidence(policy) for policy in policies]}
     if not warned:
@@ -317,7 +377,7 @@ def _scan_hop(instance):
         extra = f"，已连续跳过 {rounds} 轮" if policy.last_scan_result == "locked" and rounds else ""
         label = SCAN_WARN_LABELS.get(policy.last_scan_result, policy.last_scan_result)
         reasons.append(f"{policy.name}：{label}{extra}")
-    return _hop("scan", "warn", "；".join(reasons), evidence=evidence)
+    return _hop("scan", "warn", "；".join(reasons), evidence=evidence, advice=_scan_advice(warned))
 
 
 def _notice_hop(instance):
@@ -434,13 +494,28 @@ def _payload(instance, hops, *, diagnosed_at, data_cached_at):
     }
 
 
-def _hop(key, state, summary, reason="", next_step="", evidence=None):
+def _scan_advice(warned):
+    present = {policy.last_scan_result for policy in warned}
+    for result in _SCAN_ADVICE_ORDER:
+        if result in present:
+            return _SCAN_ADVICE[result]
+    return None
+
+
+def _hop(key, state, summary, reason="", evidence=None, advice=None):
+    kind = ""
+    items = []
+    if advice:
+        kind = advice[0]
+        items = [item for item in advice[1:] if item]
     return {
         "key": key,
         "state": state,
         "summary": summary,
         "reason": reason,
-        "next_step": next_step,
+        "next_step": items[0] if len(items) == 1 else "",
+        "advice_kind": kind if items else "",
+        "advice_items": items,
         "evidence": evidence or {},
     }
 

@@ -36,6 +36,7 @@ from apps.opspilot.metis.llm.tools.mysql.connection import normalize_mysql_insta
 from apps.opspilot.metis.llm.tools.oracle.connection import normalize_oracle_instance, test_oracle_instance
 from apps.opspilot.metis.llm.tools.postgres.connection import normalize_postgres_instance, test_postgres_instance
 from apps.opspilot.metis.llm.tools.redis.connection import normalize_redis_instance, test_redis_instance
+from apps.opspilot.metis.llm.tools.resident_builtins import picker_hidden_catalog_names
 from apps.opspilot.metis.llm.tools.tools_loader import ToolsLoader
 from apps.opspilot.models import LLMModel, LLMSkill, SkillPackage, SkillRequestLog, SkillTools, UserPin
 from apps.opspilot.serializers.llm_serializer import (
@@ -1356,7 +1357,8 @@ class SkillToolsViewSet(AuthViewSet):
         return None
 
     def get_queryset(self):
-        return super().get_queryset().exclude(is_build_in=True, name__in=ToolsLoader.CATALOG_HIDDEN_TOOL_NAMES)
+        hidden = ToolsLoader.CATALOG_HIDDEN_TOOL_NAMES | picker_hidden_catalog_names()
+        return super().get_queryset().exclude(is_build_in=True, name__in=hidden)
 
     def _ssrf_error_response(self, error):
         """统一 SSRF 拦截响应，并为可通过白名单放行的目标提供稳定契约。"""
