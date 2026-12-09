@@ -84,7 +84,7 @@ function explicitJoinLanes(task: ConductorTask, metadata: WorkflowCanvasMetadata
     lanes.push({
       id: source,
       label: resolveCanvasNodeTitle(metadata.node_titles?.[source], source),
-      status: 'pending',
+      status: 'idle',
     });
   }
   return lanes;

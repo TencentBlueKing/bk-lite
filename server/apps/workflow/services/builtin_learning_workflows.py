@@ -567,7 +567,7 @@ def ensure_builtin_learning_workflows(
                     "definition": item["published"],
                     "canvas_metadata": item["metadata"],
                     "resource_snapshot": {"builtin": True, "atoms": [{"key": LEARNING_ATOM_KEY}]},
-                    "change_summary": {"summary": "平台内置学习流程"},
+                    "change_summary": {"summary": "条件组 / 汇聚 Demo 实例"},
                     "created_by": username,
                     "domain": domain,
                 },

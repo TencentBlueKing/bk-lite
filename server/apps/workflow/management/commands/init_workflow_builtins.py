@@ -9,7 +9,7 @@ from apps.workflow.services.builtin_workflows import ensure_builtin_health_workf
 
 
 class Command(BaseCommand):
-    help = "按团队幂等初始化内置巡检，以及条件组 / 汇聚学习流程"
+    help = "按团队幂等初始化内置巡检，以及条件组 / 汇聚 Demo 实例"
 
     def add_arguments(self, parser):
         parser.add_argument("--team-id", type=int, action="append", dest="team_ids", help="指定团队；可重复。省略则处理全部组织")
@@ -57,5 +57,5 @@ class Command(BaseCommand):
                 register_conductor=not options["skip_conductor"],
             )
             total += len(workflows) + len(learning)
-            self.stdout.write(f"团队 {team_id}: 已确保 {len(workflows)} 条内置巡检流程、{len(learning)} 条内置学习流程")
+            self.stdout.write(f"团队 {team_id}: 已确保 {len(workflows)} 条内置巡检流程、{len(learning)} 条条件组 / 汇聚 Demo 实例")
         self.stdout.write(self.style.SUCCESS(f"内置流程初始化完成，共处理 {total} 条流程记录"))

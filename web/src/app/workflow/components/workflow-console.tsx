@@ -1468,6 +1468,12 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
   const debugLocked = Boolean(debugExecution && ACTIVE_DEBUG_STATUSES.has(debugExecution.status));
   const formReadOnly = readOnly || debugLocked;
   const canvasEditable = !formReadOnly;
+  const joinRunStarted = Boolean(debugExecution);
+  const resolveJoinLaneStatus = (laneId: string, joinId: string) => joinLaneStatus(
+    debugNodeSummaries.find((item) => item.reference === laneId)?.state,
+    debugNodeSummaries.find((item) => item.reference === joinId)?.state,
+    joinRunStarted,
+  );
   const interactive = nodes.map((node) => ({
     ...node,
     // 调试锁编辑与查看模板一样需要 nopan，否则双击会被画布平移吞掉，打不开只读配置。
@@ -1479,10 +1485,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
       testState: debugNodeStates[node.id] || node.data.testState,
       joinLanes: node.data.joinLanes?.map((lane) => ({
         ...lane,
-        status: joinLaneStatus(
-          debugNodeSummaries.find((item) => item.reference === lane.id)?.state,
-          debugNodeSummaries.find((item) => item.reference === node.id)?.state,
-        ),
+        status: resolveJoinLaneStatus(lane.id, node.id),
       })),
       onAction: action,
     },
@@ -1673,7 +1676,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
               definition,
               nextVisibleEdges.map(({ id, source, target, sourceHandle, targetHandle }) => ({ id, source, target, sourceHandle, targetHandle })),
             );
-            const mutexIssue = mutexJoinIssues(definition, expandedEdges)[0];
+            const mutexIssue = mutexJoinIssues(definition, expandedEdges, metadata.node_titles)[0];
             if (mutexIssue) { message.warning(mutexIssue); return; }
             commit(definition, { ...snapshotMetadata(), edges: expandedEdges });
           }}
@@ -1905,10 +1908,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
               task={selectedTask}
               lanes={(selectedNode?.data.joinLanes || []).map((lane) => ({
                 ...lane,
-                status: joinLaneStatus(
-                  debugNodeSummaries.find((item) => item.reference === lane.id)?.state,
-                  debugNodeSummaries.find((item) => item.reference === selectedTask.taskReferenceName)?.state,
-                ),
+                status: resolveJoinLaneStatus(lane.id, selectedTask.taskReferenceName),
               }))}
               readOnly={formReadOnly}
               nodeTitle={resolveEditableNodeTitle(t('workflowOrchestration.editor.joinNode', '汇聚'))}

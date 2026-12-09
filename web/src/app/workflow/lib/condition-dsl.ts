@@ -68,6 +68,20 @@ const OPERATOR_EXPRESSION: Record<ConditionOperator, (index: number) => string> 
   ENDS_WITH: (index) => `$.left_${index}.slice($.left_${index}.length - $.right_${index}.length) == $.right_${index}`,
 };
 
+/** 只给新的多出口条件组用。旧 ALL/ANY 仍走 OPERATOR_EXPRESSION，避免缺字段时 != 从「满足」变成「不匹配」。 */
+const MISSING_FIELD_GUARD: Partial<Record<ConditionOperator, (index: number) => string>> = {
+  NEQ: (index) => `($.left_${index} != null && $.left_${index} != $.right_${index})`,
+  CONTAINS: (index) => `($.left_${index} != null && $.left_${index}.indexOf($.right_${index}) >= 0)`,
+};
+
+function operatorExpression(operator: ConditionOperator, index: number, guardMissing: boolean): string {
+  if (guardMissing) {
+    const guarded = MISSING_FIELD_GUARD[operator];
+    if (guarded) return guarded(index);
+  }
+  return OPERATOR_EXPRESSION[operator](index);
+}
+
 const PREVIEW_OPERATOR: Record<ConditionOperator, string> = {
   EQ: '==', NEQ: '!=', GT: '>', GTE: '>=', LT: '<', LTE: '<=',
   CONTAINS: '包含', NOT_CONTAINS: '不包含', STARTS_WITH: '开头是', ENDS_WITH: '结尾是',
@@ -230,17 +244,166 @@ export function conditionSaveIssues(config: ConditionConfiguration | undefined):
   return [...new Set(issues)];
 }
 
-function formatPreviewValue(rule: ConditionRule): string {
+export interface ConditionCoverageWarning {
+  earlierName: string;
+  laterName: string;
+}
+
+function coverageKey(rule: ConditionRule): string {
+  return JSON.stringify([rule.left, rule.operator, rule.rightKind, rule.right]);
+}
+
+function numericCovers(earlierOp: ConditionOperator, earlierValue: number, laterOp: ConditionOperator, laterValue: number): boolean {
+  const point = (value: number) => {
+    if (earlierOp === 'EQ') return value === earlierValue;
+    if (earlierOp === 'NEQ') return value !== earlierValue;
+    if (earlierOp === 'GT') return value > earlierValue;
+    if (earlierOp === 'GTE') return value >= earlierValue;
+    if (earlierOp === 'LT') return value < earlierValue;
+    if (earlierOp === 'LTE') return value <= earlierValue;
+    return false;
+  };
+  if (laterOp === 'EQ') return point(laterValue);
+  if (laterOp === 'GT') {
+    if (earlierOp === 'NEQ') return earlierValue <= laterValue;
+    if (earlierOp === 'GT' || earlierOp === 'GTE') return earlierValue <= laterValue;
+    return false;
+  }
+  if (laterOp === 'GTE') {
+    if (earlierOp === 'NEQ' || earlierOp === 'GT') return earlierValue < laterValue;
+    if (earlierOp === 'GTE') return earlierValue <= laterValue;
+    return false;
+  }
+  if (laterOp === 'LT') {
+    if (earlierOp === 'NEQ') return earlierValue >= laterValue;
+    if (earlierOp === 'LT' || earlierOp === 'LTE') return earlierValue >= laterValue;
+    return false;
+  }
+  if (laterOp === 'LTE') {
+    if (earlierOp === 'NEQ' || earlierOp === 'LT') return earlierValue > laterValue;
+    if (earlierOp === 'LTE') return earlierValue >= laterValue;
+    return false;
+  }
+  if (laterOp === 'NEQ') return earlierOp === 'NEQ' && earlierValue === laterValue;
+  return false;
+}
+
+function stringCovers(earlierOp: ConditionOperator, earlierValue: string, laterOp: ConditionOperator, laterValue: string): boolean {
+  if (laterOp === 'EQ') {
+    if (earlierOp === 'EQ') return earlierValue === laterValue;
+    if (earlierOp === 'NEQ') return earlierValue !== laterValue;
+    if (earlierOp === 'CONTAINS') return laterValue.includes(earlierValue);
+    if (earlierOp === 'STARTS_WITH') return laterValue.startsWith(earlierValue);
+    if (earlierOp === 'ENDS_WITH') return laterValue.endsWith(earlierValue);
+    return false;
+  }
+  if (laterOp === 'CONTAINS' && earlierOp === 'CONTAINS') return laterValue.includes(earlierValue);
+  if (laterOp === 'STARTS_WITH' && earlierOp === 'STARTS_WITH') return laterValue.startsWith(earlierValue);
+  if (laterOp === 'ENDS_WITH' && earlierOp === 'ENDS_WITH') return laterValue.endsWith(earlierValue);
+  if (laterOp === 'NEQ') return earlierOp === 'NEQ' && earlierValue === laterValue;
+  return false;
+}
+
+function booleanCovers(earlierOp: ConditionOperator, earlierValue: boolean, laterOp: ConditionOperator, laterValue: boolean): boolean {
+  if (laterOp === 'EQ' && earlierOp === 'NEQ') return earlierValue !== laterValue;
+  if (laterOp === 'EQ' && earlierOp === 'EQ') return earlierValue === laterValue;
+  if (laterOp === 'NEQ' && earlierOp === 'NEQ') return earlierValue === laterValue;
+  return false;
+}
+
+function ruleCovers(earlier: ConditionRule, later: ConditionRule): boolean {
+  if (earlier.left !== later.left || earlier.rightKind !== 'literal' || later.rightKind !== 'literal') return false;
+  if (typeof earlier.right === 'number' && typeof later.right === 'number' && Number.isFinite(earlier.right) && Number.isFinite(later.right)) {
+    return numericCovers(earlier.operator, earlier.right, later.operator, later.right);
+  }
+  if (typeof earlier.right === 'string' && typeof later.right === 'string') {
+    return stringCovers(earlier.operator, earlier.right, later.operator, later.right);
+  }
+  if (typeof earlier.right === 'boolean' && typeof later.right === 'boolean') {
+    return booleanCovers(earlier.operator, earlier.right, later.operator, later.right);
+  }
+  return false;
+}
+
+function rulesEqual(left: ConditionRule[], right: ConditionRule[]): boolean {
+  if (left.length !== right.length) return false;
+  const later = right.map(coverageKey);
+  return left.every((rule) => {
+    const index = later.indexOf(coverageKey(rule));
+    if (index < 0) return false;
+    later.splice(index, 1);
+    return true;
+  });
+}
+
+function exitsStructurallyEqual(earlier: ConditionExit, later: ConditionExit): boolean {
+  if (earlier.groups.length !== later.groups.length) return false;
+  if (earlier.groups.length !== 1 && earlier.groupsRelation !== later.groupsRelation) return false;
+  return earlier.groups.every((group, index) => {
+    const other = later.groups[index];
+    return group.logic === other.logic && rulesEqual(group.rules, other.rules);
+  });
+}
+
+function andExitCovers(earlier: ConditionExit, later: ConditionExit): boolean {
+  if (earlier.groups.length !== 1 || later.groups.length !== 1) return false;
+  const earlierGroup = earlier.groups[0];
+  const laterGroup = later.groups[0];
+  if (earlierGroup.logic !== 'AND' || laterGroup.logic !== 'AND') return false;
+  if (!earlierGroup.rules.length || earlierGroup.rules.length > laterGroup.rules.length) return false;
+  const unused = [...laterGroup.rules];
+  return earlierGroup.rules.every((rule) => {
+    const index = unused.findIndex((candidate) => ruleCovers(rule, candidate));
+    if (index < 0) return false;
+    unused.splice(index, 1);
+    return true;
+  });
+}
+
+function exitCovers(earlier: ConditionExit, later: ConditionExit): boolean {
+  return exitsStructurallyEqual(earlier, later) || andExitCovers(earlier, later);
+}
+
+/** 只提示，不进入保存失败。旧的单个 true 出口没有可比较的后出口。 */
+export function conditionExitCoverageWarnings(config: ConditionConfiguration | undefined): ConditionCoverageWarning[] {
+  const exits = normalizeConditionConfiguration(config).exits;
+  if (exits.length < 2) return [];
+  const warnings: ConditionCoverageWarning[] = [];
+  for (let laterIndex = 1; laterIndex < exits.length; laterIndex += 1) {
+    for (let earlierIndex = 0; earlierIndex < laterIndex; earlierIndex += 1) {
+      if (!exitCovers(exits[earlierIndex], exits[laterIndex])) continue;
+      warnings.push({
+        earlierName: exits[earlierIndex].name.trim(),
+        laterName: exits[laterIndex].name.trim(),
+      });
+    }
+  }
+  return warnings;
+}
+
+function previewFieldLabel(value: string, references?: ReadonlyArray<{ value: string; label: string }>): string {
+  const label = references?.find((item) => item.value === value)?.label.trim();
+  return label || value;
+}
+
+function formatPreviewValue(rule: ConditionRule, references?: ReadonlyArray<{ value: string; label: string }>): string {
+  if (rule.rightKind === 'reference') {
+    const raw = typeof rule.right === 'string' ? rule.right.trim() : '';
+    return raw ? previewFieldLabel(raw, references) : '空';
+  }
   if (typeof rule.right === 'string') return rule.right || '空';
   if (typeof rule.right === 'boolean') return rule.right ? 'true' : 'false';
   if (rule.right === null || rule.right === undefined) return '空';
   return String(rule.right);
 }
 
-/** 可读预览。组括号和组间关系与生成表达式一致。 */
-export function conditionExitPreview(exit: ConditionExit): string {
+/** 可读预览。组括号和组间关系与生成表达式一致。左值和字段引用右值用字段下拉的显示名。 */
+export function conditionExitPreview(
+  exit: ConditionExit,
+  references?: ReadonlyArray<{ value: string; label: string }>,
+): string {
   return exit.groups.map((group, index) => {
-    const rules = group.rules.map((rule) => `${rule.left} ${PREVIEW_OPERATOR[rule.operator]} ${formatPreviewValue(rule)}`).join(` ${group.logic} `);
+    const rules = group.rules.map((rule) => `${previewFieldLabel(rule.left, references)} ${PREVIEW_OPERATOR[rule.operator]} ${formatPreviewValue(rule, references)}`).join(` ${group.logic} `);
     return `(组${index + 1}: ${rules})`;
   }).join(` ${exit.groupsRelation} `);
 }
@@ -250,17 +413,17 @@ interface CompiledGroup {
   nextIndex: number;
 }
 
-function compileGroup(group: ConditionRuleGroup, startIndex: number): CompiledGroup {
+function compileGroup(group: ConditionRuleGroup, startIndex: number, guardMissing: boolean): CompiledGroup {
   const separator = group.logic === 'AND' ? ' && ' : ' || ';
-  const parts = group.rules.map((rule, offset) => OPERATOR_EXPRESSION[rule.operator](startIndex + offset));
+  const parts = group.rules.map((rule, offset) => operatorExpression(rule.operator, startIndex + offset, guardMissing));
   return { text: `(${parts.join(separator)})`, nextIndex: startIndex + group.rules.length };
 }
 
-function compileExitExpression(exit: ConditionExit, startIndex: number): CompiledGroup {
+function compileExitExpression(exit: ConditionExit, startIndex: number, guardMissing: boolean): CompiledGroup {
   let index = startIndex;
   const groups: string[] = [];
   for (const group of exit.groups) {
-    const compiled = compileGroup(group, index);
+    const compiled = compileGroup(group, index, guardMissing);
     groups.push(compiled.text);
     index = compiled.nextIndex;
   }
@@ -304,11 +467,12 @@ function compileExpression(config: ConditionConfiguration): { expression: string
   const normalized = normalizeConditionConfiguration(config);
   assertStructuredRules(normalized.exits);
   const legacy = usesLegacyConditionExpression(config);
+  const guardMissing = !legacy;
   let index = 0;
   const inputParameters: Record<string, unknown> = {};
   const exitTexts: string[] = [];
   for (const exit of normalized.exits) {
-    const compiled = compileExitExpression(exit, index);
+    const compiled = compileExitExpression(exit, index, guardMissing);
     let cursor = index;
     for (const group of exit.groups) {
       for (const rule of group.rules) {

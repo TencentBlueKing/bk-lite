@@ -41,6 +41,10 @@ CONDITION_TERM = re.compile(
     r"|\$\.left_(\d+)\.indexOf\(\$\.right_(\d+)\) (?:>=|<|==) 0"
     r"|\$\.left_(\d+)\.slice\(\$\.left_(\d+)\.length - \$\.right_(\d+)\.length\) == \$\.right_(\d+))"
 )
+# 新多出口才发出的缺字段保护。整段仍算一条结构化规则，旧 ALL/ANY 表达式不含这段。
+GUARDED_MISSING_FIELD_TERM = re.compile(
+    r"\(\$\.left_(\d+) != null && " r"(?:\$\.left_(\d+) != \$\.right_(\d+)" r"|\$\.left_(\d+)\.indexOf\(\$\.right_(\d+)\) >= 0)\)"
+)
 NOTIFICATION_TYPE_TO_CHANNEL_TYPE = {
     "EMAIL": "email",
     "WECOM_BOT": "enterprise_wechat_bot",
@@ -438,6 +442,14 @@ def _tokenize_condition(expression: str) -> list[tuple[str, object]]:
         if expression.startswith("'false'", index):
             tokens.append(("else", "false"))
             index += len("'false'")
+            continue
+        guarded = GUARDED_MISSING_FIELD_TERM.match(expression, index)
+        if guarded:
+            values = [int(value) for value in guarded.groups() if value is not None]
+            if not values or len(set(values)) != 1:
+                raise _ConditionSyntax("结构化规则序号非法")
+            tokens.append(("term", values[0]))
+            index = guarded.end()
             continue
         term = CONDITION_TERM.match(expression, index)
         if term:

@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { useTranslation } from '@/utils/i18n';
 import {
   blankConditionRule,
+  conditionExitCoverageWarnings,
   conditionExitPreview,
   conditionSaveIssues,
   MISMATCH_EXIT_ID,
@@ -65,6 +66,7 @@ export function ConditionEditor({
   const presentation = value.presentation ?? normalized.presentation;
   const [draggingId, setDraggingId] = useState<string>();
   const issues = conditionSaveIssues(value);
+  const coverageWarnings = conditionExitCoverageWarnings(value);
   const commit = (exits: ConditionExit[], nextPresentation: ConditionPresentation = presentation) => {
     onChange(persistConditionConfiguration(value, { presentation: nextPresentation, exits }));
   };
@@ -139,6 +141,11 @@ export function ConditionEditor({
       <p className="mb-0 mt-1 text-xs leading-5 text-[var(--color-text-3)]">{t('workflowOrchestration.editor.conditionMismatchHint', '缺字段、类型不可比或命名出口都不成立时走此出口。运行时键仍是 false，不能删除。')}</p>
       <span className="sr-only">{MISMATCH_EXIT_ID}</span>
     </section>
+    {coverageWarnings.length ? <Alert
+      type="warning"
+      showIcon
+      message={<div className="flex flex-col gap-1">{coverageWarnings.map((warning, index) => <div key={`${warning.earlierName}-${warning.laterName}-${index}`}>{t('workflowOrchestration.editor.conditionExitCovered', '出口『{later}』已被前面的出口『{earlier}』覆盖，按首条命中不会走到它。可以调整出口顺序或修改规则，也可以保持现状保存。', { later: warning.laterName, earlier: warning.earlierName })}</div>)}</div>}
+    /> : null}
     {issues.length ? <Alert type="error" showIcon message={t('workflowOrchestration.editor.conditionSaveBlocked', '当前条件还不能保存')} description={issues[0]} /> : null}
   </Form>;
 }
@@ -180,6 +187,7 @@ function ExitCard({
   onAddGroup: () => void;
 }) {
   const { t } = useTranslation();
+  const preview = conditionExitPreview(exit, references);
   const showGroups = presentation === 'grouped' || exit.groups.length > 1;
   const patchGroup = (groupIndex: number, group: ConditionRuleGroup) => {
     onChange({ ...exit, groups: exit.groups.map((item, indexInExit) => indexInExit === groupIndex ? group : item) });
@@ -245,7 +253,11 @@ function ExitCard({
     </div>
     {!readOnly && showGroups && exit.groups.length < 5 ? <WorkflowPermission operation="Edit" className="mt-3 block"><Button block onClick={onAddGroup}>{t('workflowOrchestration.editor.conditionAddGroup', '添加规则组')}</Button></WorkflowPermission> : null}
     {!readOnly && !showGroups ? <WorkflowPermission operation="Edit" className="mt-3 block"><Button block onClick={onAddGroup}>{t('workflowOrchestration.editor.conditionAddGroup', '添加规则组')}</Button></WorkflowPermission> : null}
-    <p className="mb-0 mt-3 text-xs leading-5 text-[var(--color-text-2)]" aria-label={t('workflowOrchestration.editor.conditionPreview', '逻辑预览')}>{conditionExitPreview(exit)}</p>
+    <p
+      className="mb-0 mt-3 min-w-0 truncate text-xs leading-5 text-[var(--color-text-2)]"
+      aria-label={t('workflowOrchestration.editor.conditionPreview', '逻辑预览')}
+      title={preview}
+    >{preview}</p>
   </section>;
 }
 

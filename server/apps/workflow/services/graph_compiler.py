@@ -1,10 +1,45 @@
 from __future__ import annotations
 
 import copy
+import re
 from collections import defaultdict, deque
 from typing import Any
 
-from apps.workflow.services.definitions import DefinitionValidationError, validate_condition_nodes
+from apps.workflow.services.definitions import STRUCTURED_CONDITION_EXPRESSION, DefinitionValidationError, validate_condition_nodes
+
+_UNGUARDED_NEQ = re.compile(r"(?<!null && )\$\.left_(\d+) != \$\.right_\1")
+_UNGUARDED_CONTAINS = re.compile(r"(?<!null && )\$\.left_(\d+)\.indexOf\(\$\.right_\1\) >= 0")
+
+
+def _guard_named_exit_expression(expression: str) -> str:
+    """编译期给新的多出口补缺字段保护。旧 true/false 表达式逐字跳过。"""
+    if STRUCTURED_CONDITION_EXPRESSION.fullmatch(expression):
+        return expression
+
+    def wrap(match: re.Match[str]) -> str:
+        return f"($.left_{match.group(1)} != null && {match.group(0)})"
+
+    guarded = _UNGUARDED_NEQ.sub(wrap, expression)
+    return _UNGUARDED_CONTAINS.sub(wrap, guarded)
+
+
+def _guard_named_exit_tasks(tasks: Any) -> None:
+    if not isinstance(tasks, list):
+        return
+    for task in tasks:
+        if not isinstance(task, dict):
+            continue
+        expression = task.get("expression")
+        if task.get("type") == "SWITCH" and task.get("name") == "condition" and isinstance(expression, str):
+            task["expression"] = _guard_named_exit_expression(expression)
+        for key in ("loopOver", "defaultCase"):
+            _guard_named_exit_tasks(task.get(key))
+        cases = task.get("decisionCases")
+        if isinstance(cases, dict):
+            for branch in cases.values():
+                _guard_named_exit_tasks(branch)
+        for branch in task.get("forkTasks") or []:
+            _guard_named_exit_tasks(branch)
 
 
 def _is_explicit_join(task: Any) -> bool:
@@ -14,6 +49,21 @@ def _is_explicit_join(task: Any) -> bool:
         and task.get("name") == "join"
         and not str(task.get("taskReferenceName") or "").startswith("__auto_")
     )
+
+
+def _explicit_join_task_definition(task_name: str, timeout: int) -> dict[str, Any]:
+    """Conductor 3.32.1 只从嵌入的 taskDefinition 读 JOIN 超时。
+
+    WorkflowTask 上的 timeoutSeconds 会被丢掉，timeoutSeconds 为 0 表示不超时。
+    responseTimeoutSeconds 不能短于这次超时，否则心跳超时会先于侧栏配置触发。
+    """
+    return {
+        "name": task_name,
+        "retryCount": 0,
+        "timeoutSeconds": timeout,
+        "timeoutPolicy": "TIME_OUT_WF",
+        "responseTimeoutSeconds": timeout,
+    }
 
 
 def _explicit_join_timeout(task: dict[str, Any]) -> int:
@@ -45,7 +95,21 @@ def _exclusive_condition_exit(start: str, incoming: dict[str, list[tuple[str, st
     return None
 
 
-def _validate_explicit_joins(task_map: dict[str, dict[str, Any]], edges: list[dict[str, Any]]) -> None:
+def _canvas_node_title(node_titles: Any, reference: str) -> str:
+    if isinstance(node_titles, dict):
+        title = node_titles.get(reference)
+        if isinstance(title, str) and title.strip():
+            return title.strip()
+    return reference
+
+
+def _mutex_join_message(join_id: str, condition_id: str, node_titles: Any) -> str:
+    join_title = _canvas_node_title(node_titles, join_id)
+    condition_title = _canvas_node_title(node_titles, condition_id)
+    return f"汇聚『{join_title}』不能同时接入条件『{condition_title}』的多条互斥出口。" "请让各支路分别连到同一个业务节点，不要用汇聚节点等互斥出口。"
+
+
+def _validate_explicit_joins(task_map: dict[str, dict[str, Any]], edges: list[dict[str, Any]], node_titles: Any = None) -> None:
     joins = [reference for reference, task in task_map.items() if _is_explicit_join(task)]
     if not joins:
         return
@@ -75,7 +139,7 @@ def _validate_explicit_joins(task_map: dict[str, dict[str, Any]], edges: list[di
             grouped[condition_id].add(handle)
         for condition_id, handles in grouped.items():
             if len(handles) > 1:
-                raise DefinitionValidationError(f"汇聚节点 {join_id} 不能接入条件节点 {condition_id} 的多条互斥出口")
+                raise DefinitionValidationError(_mutex_join_message(join_id, condition_id, node_titles))
 
 
 def _descendants(start: str, adjacency: dict[str, list[str]]) -> dict[str, int]:
@@ -111,7 +175,9 @@ def compile_canvas_graph(definition: Any, canvas_metadata: Any) -> dict[str, Any
         raise DefinitionValidationError("流程定义和画布元数据必须是 JSON 对象")
     validate_condition_nodes(canvas_metadata)
     if canvas_metadata.get("control_flow_mode") != "EDGES":
-        return copy.deepcopy(definition)
+        copied = copy.deepcopy(definition)
+        _guard_named_exit_tasks(copied.get("tasks"))
+        return copied
 
     authored = definition.get("tasks")
     if not isinstance(authored, list):
@@ -128,6 +194,7 @@ def compile_canvas_graph(definition: Any, canvas_metadata: Any) -> dict[str, Any
         for task in authored
         if isinstance(task, dict) and isinstance(task.get("taskReferenceName"), str)
     }
+    _guard_named_exit_tasks(list(task_map.values()))
     if len(task_map) != len(authored):
         raise DefinitionValidationError("连线模式要求所有业务节点位于画布顶层且引用唯一")
     if not task_map:
@@ -153,7 +220,11 @@ def compile_canvas_graph(definition: Any, canvas_metadata: Any) -> dict[str, Any
             edge_handles[(source, target)] = edge.get("sourceHandle")
     if len(entries) != 1:
         raise DefinitionValidationError("连线模式要求所有触发器进入同一个首节点")
-    _validate_explicit_joins(task_map, [edge for edge in canvas_metadata.get("edges", []) if isinstance(edge, dict)])
+    _validate_explicit_joins(
+        task_map,
+        [edge for edge in canvas_metadata.get("edges", []) if isinstance(edge, dict)],
+        canvas_metadata.get("node_titles"),
+    )
 
     emitted: set[str] = set()
 
@@ -223,6 +294,7 @@ def compile_canvas_graph(definition: Any, canvas_metadata: Any) -> dict[str, Any
                     join_task["joinOn"] = join_on
                     join_task["timeoutSeconds"] = timeout
                     join_task["timeoutPolicy"] = "TIME_OUT_WF"
+                    join_task["taskDefinition"] = _explicit_join_task_definition(str(join_task.get("name") or "join"), timeout)
                     join_inputs = dict(join_task.get("inputParameters") or {})
                     join_inputs["timeoutSeconds"] = timeout
                     join_task["inputParameters"] = join_inputs

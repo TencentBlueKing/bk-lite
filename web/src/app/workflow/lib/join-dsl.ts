@@ -7,7 +7,54 @@ export const JOIN_TIMEOUT_MIN_SECONDS = 1;
 export const JOIN_TIMEOUT_MAX_SECONDS = 604800;
 export const DEFAULT_JOIN_TIMEOUT_SECONDS = 1800;
 
-export type JoinLaneStatus = 'pending' | 'ready' | 'timed_out';
+export type JoinLaneStatus = 'idle' | 'pending' | 'ready' | 'failed' | 'timed_out';
+
+export interface JoinLaneStatusText {
+  id: string;
+  fallback: string;
+  className: string;
+}
+
+const JOIN_LANE_STATUS_TEXT: Record<Exclude<JoinLaneStatus, 'idle'>, JoinLaneStatusText> = {
+  pending: {
+    id: 'workflowOrchestration.editor.joinLanePending',
+    fallback: '未就绪',
+    className: 'text-[var(--color-text-3)]',
+  },
+  ready: {
+    id: 'workflowOrchestration.editor.joinLaneReady',
+    fallback: '已就绪',
+    className: 'text-[var(--color-success)]',
+  },
+  failed: {
+    id: 'workflowOrchestration.editor.joinLaneFailed',
+    fallback: '失败',
+    className: 'text-[var(--color-fail)]',
+  },
+  timed_out: {
+    id: 'workflowOrchestration.editor.joinLaneTimedOut',
+    fallback: '超时',
+    className: 'text-[var(--color-warning)]',
+  },
+};
+
+/** 还没开始调试或运行时不展示状态。开始之后才返回未就绪、已就绪、失败或超时。 */
+export function joinLaneStatusPresentation(status: JoinLaneStatus): JoinLaneStatusText | null {
+  if (status === 'idle') return null;
+  return JOIN_LANE_STATUS_TEXT[status];
+}
+
+function canvasNodeTitle(nodeTitles: Record<string, string> | undefined, reference: string): string {
+  const stored = nodeTitles?.[reference];
+  if (typeof stored === 'string' && stored.trim()) return stored.trim();
+  return reference;
+}
+
+export function mutexJoinMessage(joinId: string, conditionId: string, nodeTitles?: Record<string, string>): string {
+  const joinTitle = canvasNodeTitle(nodeTitles, joinId);
+  const conditionTitle = canvasNodeTitle(nodeTitles, conditionId);
+  return `汇聚『${joinTitle}』不能同时接入条件『${conditionTitle}』的多条互斥出口。请让各支路分别连到同一个业务节点，不要用汇聚节点等互斥出口。`;
+}
 
 export interface JoinLane {
   id: string;
@@ -91,7 +138,11 @@ function exclusiveConditionExit(
 }
 
 /** 同一条件节点的多条互斥出口不能汇入同一个全到齐汇聚。 */
-export function mutexJoinIssues(definition: ConductorDefinition, edges: CanvasEdgeRef[]): string[] {
+export function mutexJoinIssues(
+  definition: ConductorDefinition,
+  edges: CanvasEdgeRef[],
+  nodeTitles?: Record<string, string>,
+): string[] {
   const conditionIds = new Set(definition.tasks.filter((task) => task.type === 'SWITCH' && task.name === 'condition').map((task) => task.taskReferenceName));
   const joins = definition.tasks.filter(isExplicitJoinTask).map((task) => task.taskReferenceName);
   if (!conditionIds.size || !joins.length) return [];
@@ -119,13 +170,17 @@ export function mutexJoinIssues(definition: ConductorDefinition, edges: CanvasEd
       handles.set(exit.conditionId, bucket);
     }
     for (const [conditionId, bucket] of handles) {
-      if (bucket.size > 1) issues.push(`汇聚节点 ${joinId} 不能接入条件节点 ${conditionId} 的多条互斥出口`);
+      if (bucket.size > 1) issues.push(mutexJoinMessage(joinId, conditionId, nodeTitles));
     }
   }
   return issues;
 }
 
-export function explicitJoinSaveIssues(definition: ConductorDefinition, edges: CanvasEdgeRef[]): string[] {
+export function explicitJoinSaveIssues(
+  definition: ConductorDefinition,
+  edges: CanvasEdgeRef[],
+  nodeTitles?: Record<string, string>,
+): string[] {
   const issues: string[] = [];
   for (const task of definition.tasks) {
     if (!isExplicitJoinTask(task)) continue;
@@ -137,13 +192,17 @@ export function explicitJoinSaveIssues(definition: ConductorDefinition, edges: C
     if (joinTimeoutSeconds(task) === undefined) issues.push(`汇聚节点 ${reference} 必须配置 1 到 ${JOIN_TIMEOUT_MAX_SECONDS} 秒的超时，超时后失败`);
     if (task.timeoutPolicy && task.timeoutPolicy !== 'TIME_OUT_WF') issues.push(`汇聚节点 ${reference} 超时后只能失败`);
   }
-  issues.push(...mutexJoinIssues(definition, edges));
+  issues.push(...mutexJoinIssues(definition, edges, nodeTitles));
   return issues;
 }
 
 export function collectCanvasControlIssues(
   definition: ConductorDefinition,
-  metadata: { edges?: CanvasEdgeRef[]; condition_nodes?: Record<string, ConditionConfiguration> },
+  metadata: {
+    edges?: CanvasEdgeRef[];
+    condition_nodes?: Record<string, ConditionConfiguration>;
+    node_titles?: Record<string, string>;
+  },
 ): string[] {
   const edges = metadata.edges || [];
   const issues: string[] = [];
@@ -151,12 +210,18 @@ export function collectCanvasControlIssues(
     if (!definition.tasks.some((task) => task.taskReferenceName === reference)) continue;
     for (const issue of conditionSaveIssues(config)) issues.push(`条件节点 ${reference}：${issue}`);
   }
-  issues.push(...explicitJoinSaveIssues(definition, edges));
+  issues.push(...explicitJoinSaveIssues(definition, edges, metadata.node_titles));
   return issues;
 }
 
-export function joinLaneStatus(upstream: ExecutionNodeState | undefined, joinState: ExecutionNodeState | undefined): JoinLaneStatus {
+export function joinLaneStatus(
+  upstream: ExecutionNodeState | undefined,
+  joinState: ExecutionNodeState | undefined,
+  runStarted = true,
+): JoinLaneStatus {
+  if (!runStarted) return 'idle';
   if (upstream === 'SUCCESS' || upstream === 'WARNING') return 'ready';
   if (joinState === 'TIMED_OUT') return 'timed_out';
+  if (upstream === 'FAILED') return 'failed';
   return 'pending';
 }
