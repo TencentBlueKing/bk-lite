@@ -121,8 +121,8 @@ BK-Lite Web 的颜色系统是“低压工作台”：中性底色承载长时�
 
 ### Hierarchy
 - **Title** (`font-semibold`, `16px`, `line-height: 1.5`): 页面标题、弹窗标题、模块介绍标题。
-- **Section / Card Title** (`font-semibold` or `font-medium`, `14px`, `line-height: 1.5`): 卡片标题、表头、分组头。
-- **Body** (`font-normal`, `14px`, `line-height: 1.5`): 正文、表格单元格、按钮文字、表单内容。
+- **Section / Card Title** (`font-semibold` or `font-medium`, `14px`, `line-height: 1.5`): 卡片标题、分组头。表头字号见 Tables。
+- **Body** (`font-normal`, `14px`, `line-height: 1.5`): 正文、按钮文字、表单内容。表格单元格字号见 Tables。
 - **Label** (`font-medium`, `12px`, `line-height: 1.5`): 辅助标签、状态说明、时间戳、副标题。
 - **Micro** (`10px`, only when space is constrained): 极少量密集辅助信息。正文禁止低于 `12px`。
 - **Code / Command** (`monospace`, `12px` or `13px`): 命令、日志、配置片段。必须允许复制和横向滚动。
