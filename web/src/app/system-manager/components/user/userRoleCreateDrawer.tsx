@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Drawer, Form, Input, Select, message } from 'antd';
+import { Button, Drawer, Dropdown, Form, Input, message } from 'antd';
+import { DownOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useMenus } from '@/context/menus';
 import { useRoleApi } from '@/app/system-manager/api/application';
@@ -13,7 +14,6 @@ import {
   allCheckedKeys,
   checkedKeysToStoredMenus,
   copiedRoleCheckedKeys,
-  flattenMenuRows,
   viewOnlyCheckedKeys,
 } from '@/app/system-manager/utils/roleMenuCheckedKeys';
 import UserRoleMenuGrid from './userRoleMenuGrid';
@@ -72,7 +72,6 @@ const UserRoleCreateDrawer: React.FC<UserRoleCreateDrawerProps> = ({
     const seedName = context.siblingRoles.find((role) => role.id === seedRoleId)?.name;
     form.setFieldsValue({
       roleName: context.mode === 'edit' ? seedName : undefined,
-      copyFrom: seedRoleId,
     });
     setLoading(true);
     const load = async () => {
@@ -91,7 +90,6 @@ const UserRoleCreateDrawer: React.FC<UserRoleCreateDrawerProps> = ({
           form.setFieldsValue({
             roleName: current?.name ?? seedName,
             description: current?.description ?? '',
-            copyFrom: context.editingRoleId,
           });
         }
       }
@@ -130,15 +128,11 @@ const UserRoleCreateDrawer: React.FC<UserRoleCreateDrawerProps> = ({
     () => (context ? localizePermissionMenus(menuData, configMenus, context.appKey) : []),
     [configMenus, context, menuData],
   );
-  const menuRows = useMemo(() => flattenMenuRows(localizedMenus), [localizedMenus]);
+  const copySources = (context?.siblingRoles || []).filter(
+    (role) => context?.mode !== 'edit' || role.id !== context.editingRoleId,
+  );
 
-  const copyFromRole = async (roleId: number | undefined) => {
-    if (!roleId) {
-      copySeqRef.current += 1;
-      setCopying(false);
-      setCheckedKeys({});
-      return;
-    }
+  const copyFromRole = async (roleId: number) => {
     const seq = copySeqRef.current + 1;
     copySeqRef.current = seq;
     setCopying(true);
@@ -242,47 +236,60 @@ const UserRoleCreateDrawer: React.FC<UserRoleCreateDrawerProps> = ({
         <Form.Item name="description" label={t('system.role.description')}>
           <Input.TextArea rows={2} />
         </Form.Item>
-        <Form.Item name="copyFrom" label={t('system.user.form.copyExistingRoleMenus')}>
-          <Select
-            allowClear
-            loading={copying}
-            placeholder={t('system.user.form.copyExistingRoleMenus')}
-            options={(context?.siblingRoles || []).map((role) => ({
-              value: role.id,
-              label: role.name,
-            }))}
-            onChange={(value) => void copyFromRole(value)}
-          />
-        </Form.Item>
       </Form>
-      <div className="mb-3 flex flex-wrap items-center gap-4">
-        <Button
-          type="link"
-          size="small"
-          className="h-auto p-0"
-          onClick={() => setCheckedKeys(viewOnlyCheckedKeys(menuData))}
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <Dropdown
+          trigger={['click']}
+          disabled={copySources.length === 0 || copying}
+          menu={{
+            items: copySources.map((role) => ({
+              key: String(role.id),
+              label: role.name,
+            })),
+            onClick: ({ key }) => {
+              void copyFromRole(Number(key));
+            },
+          }}
         >
-          {t('system.user.form.selectAllView')}
-        </Button>
-        <Button
-          type="link"
-          size="small"
-          className="h-auto p-0"
-          onClick={() => setCheckedKeys(allCheckedKeys(menuData))}
+          <Button
+            type="link"
+            size="small"
+            className="h-auto p-0"
+            loading={copying}
+            disabled={copySources.length === 0}
+          >
+            {t('system.user.form.copyExistingRoleMenus')}
+          </Button>
+        </Dropdown>
+        <Dropdown
+          trigger={['click']}
+          menu={{
+            items: [
+              { key: 'view', label: t('system.user.form.selectAllView') },
+              { key: 'all', label: t('common.selectAll') },
+              { key: 'clear', label: t('common.clear') },
+            ],
+            onClick: ({ key }) => {
+              if (key === 'view') {
+                setCheckedKeys(viewOnlyCheckedKeys(menuData));
+                return;
+              }
+              if (key === 'all') {
+                setCheckedKeys(allCheckedKeys(menuData));
+                return;
+              }
+              setCheckedKeys({});
+            },
+          }}
         >
-          {t('common.selectAll')}
-        </Button>
-        <Button
-          type="link"
-          size="small"
-          className="h-auto p-0"
-          onClick={() => setCheckedKeys({})}
-        >
-          {t('common.clear')}
-        </Button>
+          <Button type="link" size="small" className="!inline-flex !w-fit !flex-none h-auto items-center gap-1 p-0 [&>span]:!w-auto [&>span]:!flex-none">
+            {t('system.user.form.menuQuickActions')}
+            <DownOutlined className="text-[10px]" />
+          </Button>
+        </Dropdown>
       </div>
       <UserRoleMenuGrid
-        rows={menuRows}
+        menus={localizedMenus}
         checkedKeys={checkedKeys}
         onChange={setCheckedKeys}
         loading={loading || copying}

@@ -103,6 +103,25 @@ describe('resolveLeftExpandedKeys', () => {
     expect(afterClear.expandedKeys).toEqual([]);
     expect(afterClear.keysBeforeSearch).toBeNull();
   });
+
+  it('expands every organization when defaultExpandAll is set', () => {
+    const result = resolveLeftExpandedKeys({
+      searchValue: '',
+      mode: 'group',
+      treeData: guestTree,
+      selectedKeys: ['root-a'],
+      prevExpandedKeys: [],
+      keysBeforeSearch: null,
+      userHasExpanded: false,
+      defaultExpandAll: true,
+    });
+    expect(result.expandedKeys).toEqual([
+      'root-a',
+      'a-1',
+      'guest',
+      ...Array.from({ length: 8 }, (_, index) => `guest-${index}`),
+    ]);
+  });
 });
 
 const roleTree: TreeDataNode & { display_name?: string } = {

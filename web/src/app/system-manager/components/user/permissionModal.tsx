@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Form, Input, Select } from 'antd';
+import { Form, Input, Select } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { useClientData } from '@/context/client';
 import OperateModal from '@/components/operate-modal';
@@ -18,7 +18,6 @@ const PermissionModal: React.FC<PermissionModalProps> = ({
   node,
   onOk,
   onCancel,
-  onCreateRule,
   clientModules: injectedClientModules,
   fetchGroupDataRule: injectedFetchGroupDataRule,
 }) => {
@@ -192,24 +191,6 @@ const PermissionModal: React.FC<PermissionModalProps> = ({
       onCancel={handleCancel}
       destroyOnClose
       confirmLoading={isAnyAppLoading}
-      footer={onCreateRule ? (
-        <div className="flex items-center justify-between gap-2">
-          <Button
-            type="link"
-            className="h-auto p-0 text-[13px]"
-            data-testid="pick-modal-create-rule"
-            onClick={onCreateRule}
-          >
-            {t('system.user.form.createRule')}
-          </Button>
-          <div className="flex gap-2">
-            <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-            <Button type="primary" loading={isAnyAppLoading} onClick={handleOk}>
-              {t('common.confirm')}
-            </Button>
-          </div>
-        </div>
-      ) : undefined}
     >
       <Form
         form={form}

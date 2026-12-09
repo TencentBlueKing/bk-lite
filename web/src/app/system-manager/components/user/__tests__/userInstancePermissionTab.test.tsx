@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import UserInstancePermissionTab, { ruleReplaceConfirmConfig } from '../userInstancePermissionTab';
 
@@ -41,9 +41,16 @@ vi.mock('@/app/system-manager/api/application', () => ({
 const ruleForm = vi.hoisted(() => ({ props: { open: false, app: '' } }));
 
 vi.mock('../userRuleFormModal', () => ({
-  default: (props: { open: boolean; app: string }) => {
+  default: (props: { open: boolean; app: string; onEdit?: () => void }) => {
     ruleForm.props = props;
-    return props.open ? <div data-testid="user-rule-form" /> : null;
+    if (!props.open) {
+      return null;
+    }
+    return (
+      <div data-testid="user-rule-form">
+        {props.onEdit ? <button type="button" onClick={props.onEdit}>common.edit</button> : null}
+      </div>
+    );
   },
 }));
 
@@ -167,8 +174,10 @@ describe('UserInstancePermissionTab', () => {
     await waitFor(() => {
       expect(screen.getByText('广州主机')).not.toBeNull();
     });
-    expect(screen.getByText('common.edit')).not.toBeNull();
+    expect(screen.queryByText('common.edit')).toBeNull();
     expect(screen.getByText('system.user.form.unbindRule')).not.toBeNull();
+    fireEvent.click(screen.getByText('广州主机'));
+    expect(await screen.findByText('common.edit')).not.toBeNull();
   });
 
   it('renders unconfigured range for an empty rules object', async () => {
@@ -271,32 +280,6 @@ describe('UserInstancePermissionTab', () => {
     await waitFor(() => {
       expect(screen.getByText('system.permission.setDataPermission')).toBeTruthy();
     });
-  });
-
-  it('jumps from the pick-existing modal to the create-rule drawer', async () => {
-    getGroupDataRule.mockResolvedValue([]);
-    render(
-      <UserInstancePermissionTab
-        selectedGroups={['10']}
-        treeData={[{ key: '10', value: '10', title: 'OpsPilotGuest', children: [] }]}
-        ruleAssignments={{}}
-        canViewRules
-        canAddRules
-        canEditRules
-        onReplaceApp={vi.fn()}
-        onRemoveApp={vi.fn()}
-        onApplyOrgRules={vi.fn()}
-      />,
-    );
-    screen.getByText('system.user.form.pickExistingRule').click();
-    await waitFor(() => {
-      expect(screen.getByTestId('pick-modal-create-rule')).toBeTruthy();
-    });
-    screen.getByTestId('pick-modal-create-rule').click();
-    await waitFor(() => {
-      expect(screen.getByTestId('user-rule-form')).toBeTruthy();
-    });
-    expect(ruleForm.props.app).toBe('');
   });
 
   it('shows Agent range labels and hides zero-count modules', async () => {

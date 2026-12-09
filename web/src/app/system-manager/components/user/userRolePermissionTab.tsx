@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { Button, Checkbox, Empty, Input, Radio, Spin, Tooltip } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import { EyeOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import CustomTable from '@/components/custom-table';
@@ -23,11 +23,9 @@ import UserRoleDetailPanel, { type SelectedUserRole } from './userRoleDetailPane
 import {
   ROLE_MANAGE_PERMISSION_PATH,
   USER_ROLE_APP_COL_WIDTH,
-  USER_ROLE_CREATE_COL_WIDTH,
   USER_ROLE_PILL_IDLE,
   USER_ROLE_PILL_INHERITED,
   USER_ROLE_PILL_PERSONAL,
-  USER_ROLE_ROLES_COL_WIDTH,
   USER_ROLE_TABLE_BODY_HEIGHT,
 } from './userDrawerVisual';
 
@@ -92,10 +90,12 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
   };
 
   const openMergedOverlay = () => {
+    setSelectedRole(null);
     setOverlayOpen(true);
   };
 
-  const selectRole = (appNode: TreeDataNode, role: TreeDataNode) => {
+  const showRole = (appNode: TreeDataNode, role: TreeDataNode) => {
+    setOverlayOpen(false);
     setSelectedRole({
       id: Number(role.key),
       name: extractTextFromTitle(resolveRoleTreeLabel(role, t)),
@@ -104,6 +104,13 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
       appLabel: extractTextFromTitle(resolveRoleTreeLabel(appNode, t)),
       inherited: hasId(organizationRoleIds, role.key),
     });
+  };
+
+  const activateRole = (appNode: TreeDataNode, role: TreeDataNode) => {
+    if (!hasId(organizationRoleIds, role.key) && !hasId(personalRoleIds, role.key)) {
+      togglePersonal(role.key, true);
+    }
+    showRole(appNode, role);
   };
 
   const openCreate = (
@@ -139,19 +146,22 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
   };
 
   const viewMenusLink = (
-    <Button
-      type="link"
-      className="h-auto shrink-0 p-0 text-[13px]"
-      onClick={openMergedOverlay}
-    >
-      {t('system.user.form.viewSelectedRoleMenus')}
-    </Button>
+    <Tooltip title={t('system.user.form.viewSelectedRoleMenus')}>
+      <Button
+        type="link"
+        className="ml-3 h-auto shrink-0 p-0"
+        icon={<EyeOutlined />}
+        onClick={openMergedOverlay}
+      >
+        {t('system.user.form.previewSelectedRolePermissions')}
+      </Button>
+    </Tooltip>
   );
 
   const clearSelectedLink = (
     <Button
       type="link"
-      className="h-auto shrink-0 p-0 text-[13px]"
+      className="h-auto shrink-0 p-0"
       disabled={personalRoleIds.length === 0}
       onClick={() => onRoleChange([])}
     >
@@ -159,15 +169,16 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
     </Button>
   );
 
+  const fieldLabelClass = 'mb-2 text-sm leading-[22px] text-[var(--color-text-2)]';
+
   return (
-    <div className="flex flex-col gap-3">
-      <div>
-        <div className="mb-1 text-[13px] text-[var(--color-text-2)]">
-          {t('system.user.form.accountIdentity')}
-        </div>
-        {canEditPlatformIdentities ? (
+    <div className="flex flex-col">
+      {canEditPlatformIdentities ? (
+        <div className={userKind === 'normal' ? 'mb-6' : undefined}>
+          <div className={fieldLabelClass}>
+            {t('system.user.form.accountIdentity')}
+          </div>
           <Radio.Group
-            className="flex flex-wrap gap-x-6 gap-y-2"
             value={userKind}
             onChange={(event) => onUserKindChange(event.target.value)}
           >
@@ -175,18 +186,17 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
             <Radio value="superuser">{t('system.user.form.superuser')}</Radio>
             <Radio value="auditor">{t('system.user.form.auditor')}</Radio>
           </Radio.Group>
-        ) : null}
-      </div>
-
-      {(userKind === 'superuser' || userKind === 'auditor') && (
-        <p className="m-0 text-xs leading-5 text-[var(--color-text-3)]">
-          {userKind === 'auditor' ? t('system.user.form.auditorTip') : t('system.user.form.superuserTip')}
-        </p>
-      )}
+          {(userKind === 'superuser' || userKind === 'auditor') && (
+            <p className="mb-0 mt-2 text-xs leading-5 text-[var(--color-text-3)]">
+              {userKind === 'auditor' ? t('system.user.form.auditorTip') : t('system.user.form.superuserTip')}
+            </p>
+          )}
+        </div>
+      ) : null}
 
       {userKind === 'normal' ? (
         <Spin spinning={roleLoading}>
-          <div className="mb-3 flex items-center gap-2">
+          <div className="mb-3 flex items-center">
             <Input
               className="w-60"
               prefix={<SearchOutlined />}
@@ -195,8 +205,11 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
               onChange={(event) => setSearch(event.target.value)}
               allowClear
             />
-            <span className="flex-1" />
             {viewMenusLink}
+            <span className="ml-auto text-xs text-[var(--color-text-3)]">
+              {t('system.user.form.selectedRoleCount', undefined, { count: String(mergedRoleIds.length) })}
+            </span>
+            <span className="mx-3 h-3 w-px bg-[var(--color-border-2)]" aria-hidden />
             {clearSelectedLink}
           </div>
           <div className="flex flex-col gap-5">
@@ -208,6 +221,7 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
               pagination={false}
               autoScrollX={false}
               rowKey="key"
+              className="[&_.ant-table-thead>tr>th]:!bg-[var(--ant-table-header-bg,#fafafa)] [&_.ant-table-thead>tr>th]:!font-semibold [&_.ant-table-thead>tr>th]:!text-[var(--ant-table-header-color,var(--color-text-1))]"
               scroll={{ y: USER_ROLE_TABLE_BODY_HEIGHT }}
               dataSource={filteredTree.map((appNode) => ({
                 key: String(appNode.key),
@@ -218,6 +232,7 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
                   title: t('system.permission.app'),
                   dataIndex: 'appNode',
                   width: USER_ROLE_APP_COL_WIDTH,
+                  lockWidth: true,
                   render: (appNode: TreeDataNode) => (
                     <span className="truncate text-[13px] text-[var(--color-text-1)]">
                       {resolveRoleTreeLabel(appNode, t)}
@@ -227,14 +242,10 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
                 {
                   title: t('system.user.form.role'),
                   key: 'roles',
-                  width: USER_ROLE_ROLES_COL_WIDTH,
                   render: (_: unknown, record: { appNode: TreeDataNode }) => {
                     const roles = record.appNode.children || [];
-                    if (roles.length === 0) {
-                      return <span className="text-xs text-[var(--color-text-3)]">—</span>;
-                    }
                     return (
-                      <div className="flex flex-wrap gap-2">
+                      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5">
                         {roles.map((role) => {
                           const inherited = hasId(organizationRoleIds, role.key);
                           const assigned = inherited || hasId(personalRoleIds, role.key);
@@ -246,24 +257,35 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
                               ? USER_ROLE_PILL_PERSONAL
                               : USER_ROLE_PILL_IDLE;
                           const label = resolveRoleTreeLabel(role, t);
+                          const labelText = extractTextFromTitle(label);
                           const chip = (
                             <span
-                              className={`${chipClass}${selected ? ' ring-1 ring-[var(--color-primary)]' : ''}`}
+                              className={chipClass}
                               data-role-source={inherited ? 'inherited' : assigned ? 'personal' : 'idle'}
                               data-role-selected={selected ? 'true' : 'false'}
                             >
                               <Checkbox
-                                className="translate-y-px"
+                                className="shrink-0 translate-y-px"
                                 checked={assigned}
                                 disabled={inherited}
-                                onChange={(event) => togglePersonal(role.key, event.target.checked)}
+                                onChange={(event) => {
+                                  const checked = event.target.checked;
+                                  togglePersonal(role.key, checked);
+                                  if (checked) {
+                                    showRole(record.appNode, role);
+                                    return;
+                                  }
+                                  if (selectedRole?.id === Number(role.key)) {
+                                    setSelectedRole(null);
+                                  }
+                                }}
                               />
                               <button
                                 type="button"
-                                title={t('system.user.form.previewRolePermission')}
+                                title={labelText || t('system.user.form.previewRolePermission')}
                                 aria-label={t('system.user.form.previewRolePermission')}
-                                className={`max-w-full cursor-pointer truncate border-0 bg-transparent p-0 text-left text-xs hover:underline ${inherited ? 'text-[var(--color-warning)]' : 'text-[var(--color-primary)]'}`}
-                                onClick={() => selectRole(record.appNode, role)}
+                                className={`cursor-pointer border-0 bg-transparent p-0 text-left text-[13px] leading-5 hover:text-[var(--color-primary)] ${selected ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-1)]'}`}
+                                onClick={() => activateRole(record.appNode, role)}
                               >
                                 {label}
                               </button>
@@ -281,30 +303,23 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
                             </Tooltip>
                           );
                         })}
+                        <PermissionWrapper
+                          requiredPermissions={['Add']}
+                          permissionPath={ROLE_MANAGE_PERMISSION_PATH}
+                        >
+                          <Button
+                            type="text"
+                            size="small"
+                            className="inline-flex h-6 w-6 items-center justify-center rounded p-0 !text-[var(--color-text-1)] hover:!bg-[var(--color-fill-2)]"
+                            icon={<PlusOutlined className="text-base" />}
+                            aria-label={t('system.user.form.createRole')}
+                            data-testid="create-app-role"
+                            onClick={() => openCreate(record.appNode)}
+                          />
+                        </PermissionWrapper>
                       </div>
                     );
                   },
-                },
-                {
-                  title: t('common.new'),
-                  key: 'create',
-                  width: USER_ROLE_CREATE_COL_WIDTH,
-                  render: (_: unknown, record: { appNode: TreeDataNode }) => (
-                    <PermissionWrapper
-                      requiredPermissions={['Add']}
-                      permissionPath={ROLE_MANAGE_PERMISSION_PATH}
-                    >
-                      <Button
-                        type="link"
-                        size="small"
-                        className="h-auto p-0"
-                        data-testid="create-app-role"
-                        onClick={() => openCreate(record.appNode)}
-                      >
-                        {t('common.new')}
-                      </Button>
-                    </PermissionWrapper>
-                  ),
                 },
               ] as ColumnsType<{ key: string; appNode: TreeDataNode }>}
             />
@@ -313,16 +328,11 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
             <UserRoleDetailPanel
               role={selectedRole}
               reloadToken={roleMenusEpoch}
+              onClose={() => setSelectedRole(null)}
               onEditThisRole={() => {
                 const appNode = roleTreeData.find((node) => String(node.key) === selectedRole.appKey);
                 if (appNode) {
                   openCreate(appNode, { mode: 'edit', editingRoleId: selectedRole.id });
-                }
-              }}
-              onCreateFromTemplate={() => {
-                const appNode = roleTreeData.find((node) => String(node.key) === selectedRole.appKey);
-                if (appNode) {
-                  openCreate(appNode, { templateRoleId: selectedRole.id });
                 }
               }}
             />

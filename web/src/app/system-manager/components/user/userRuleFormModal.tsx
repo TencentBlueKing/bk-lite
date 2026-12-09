@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Button, Drawer, Form, Input, Select, Spin } from 'antd';
 import { useTranslation } from '@/utils/i18n';
+import GroupTreeSelect from '@/components/group-tree-select';
 import { USER_RULE_FORM_DRAWER_WIDTH } from './userDrawerVisual';
 import PermissionRule from '@/app/system-manager/components/application/permissionRule';
 import { useModuleConfig } from '@/app/system-manager/hooks/useDataManagement';
@@ -29,11 +30,16 @@ interface UserRuleFormModalProps {
   appOptions?: AppOption[];
   rule?: DataItem | null;
   confirmLoading?: boolean;
+  orgLocked?: boolean;
+  appLocked?: boolean;
+  defaultGroupId?: string;
   onCancel: () => void;
+  onEdit?: () => void;
   onCreate?: (values: {
     name: string;
     description: string;
     app: string;
+    groupId?: string;
     permissionRule: Record<string, unknown>;
   }) => void | Promise<void>;
 }
@@ -107,17 +113,23 @@ const UserRuleFormModal: React.FC<UserRuleFormModalProps> = ({
   mode,
   app,
   orgId,
-  orgName,
   appOptions = [],
   rule,
   confirmLoading = false,
+  orgLocked = true,
+  appLocked = false,
+  defaultGroupId = '',
   onCancel,
+  onEdit,
   onCreate,
 }) => {
   const { t } = useTranslation();
   const [form] = Form.useForm();
+  const formBodyRef = useRef<HTMLDivElement>(null);
   const watchedApp = Form.useWatch('app', form);
-  const effectiveApp = mode === 'create' ? (watchedApp || '') : app;
+  const watchedGroupId = Form.useWatch('groupId', form);
+  const effectiveApp = appLocked || mode !== 'create' ? app : (watchedApp || '');
+  const effectiveOrgId = orgLocked ? orgId : String(watchedGroupId || orgId || '');
   const { supportedModules, moduleConfigs, fetchAppModules, moduleConfigLoading } = useModuleConfig({
     clientId: open && effectiveApp ? effectiveApp : null,
   });
@@ -148,11 +160,14 @@ const UserRuleFormModal: React.FC<UserRuleFormModalProps> = ({
       return;
     }
     form.setFieldsValue({
-      app: mode === 'create' ? (app || undefined) : undefined,
+      app: !appLocked && mode === 'create' ? (app || undefined) : undefined,
+      groupId: orgLocked
+        ? (orgId || rule?.group_id || defaultGroupId || undefined)
+        : (rule?.group_id || defaultGroupId || undefined),
       name: rule?.name || '',
       description: rule?.description || '',
     });
-  }, [app, form, mode, open, rule]);
+  }, [app, appLocked, defaultGroupId, form, mode, open, orgId, orgLocked, rule]);
 
   useEffect(() => {
     if (!open) {
@@ -163,15 +178,25 @@ const UserRuleFormModal: React.FC<UserRuleFormModalProps> = ({
     });
   }, [defaults, form, mode, open, rule]);
 
+  const lockedAppLabel = appOptions.find((option) => option.value === app)?.label || app;
+
   const submit = () => {
     form.validateFields().then((values) => {
-      const nextApp = mode === 'create' ? values.app : app;
+      const nextApp = appLocked || mode !== 'create' ? app : values.app;
       onCreate?.({
         name: values.name,
         description: values.description || '',
         app: nextApp,
+        groupId: orgLocked ? orgId : String(values.groupId || ''),
         permissionRule: values.permissionRule || {},
       });
+    }).catch(() => {
+      window.setTimeout(() => {
+        formBodyRef.current?.querySelector('.ant-form-item-has-error')?.scrollIntoView({
+          block: 'center',
+          behavior: 'smooth',
+        });
+      }, 0);
     });
   };
 
@@ -188,7 +213,13 @@ const UserRuleFormModal: React.FC<UserRuleFormModalProps> = ({
       width={USER_RULE_FORM_DRAWER_WIDTH}
       destroyOnClose
       onClose={onCancel}
-      footer={mode === 'preview' ? null : (
+      footer={mode === 'preview' ? (
+        onEdit ? (
+          <div className="flex justify-end">
+            <Button type="primary" onClick={onEdit}>{t('common.edit')}</Button>
+          </div>
+        ) : null
+      ) : (
         <div className="flex justify-end gap-2">
           <Button onClick={onCancel}>{t('common.cancel')}</Button>
           <Button type="primary" loading={confirmLoading} onClick={submit}>
@@ -197,12 +228,25 @@ const UserRuleFormModal: React.FC<UserRuleFormModalProps> = ({
         </div>
       )}
     >
-      <div className="mb-3 text-sm text-[var(--color-text-2)]">
-        {t('common.organization')}: {orgName}
-        {mode !== 'create' ? ` / ${t('system.permission.app')}: ${app}` : ''}
-      </div>
+      <div ref={formBodyRef}>
       <Form form={form} layout="vertical" disabled={mode === 'preview'}>
-        {mode === 'create' ? (
+        <Form.Item
+          name="groupId"
+          label={t('system.data.group')}
+          rules={[{ required: true, message: `${t('common.inputMsg')}${t('system.data.group')}` }]}
+        >
+          <GroupTreeSelect
+            multiple={false}
+            disabled={orgLocked}
+            placeholder={`${t('common.inputMsg')}${t('system.data.group')}`}
+          />
+        </Form.Item>
+        {mode !== 'create' ? (
+          <Form.Item label={t('system.permission.app')}>
+            <Input value={lockedAppLabel} disabled />
+          </Form.Item>
+        ) : null}
+        {!appLocked && mode === 'create' ? (
           <Form.Item
             name="app"
             label={t('system.permission.app')}
@@ -223,7 +267,7 @@ const UserRuleFormModal: React.FC<UserRuleFormModalProps> = ({
           <Input />
         </Form.Item>
         <Form.Item name="description" label={t('system.data.description')}>
-          <Input.TextArea rows={3} />
+          <Input.TextArea rows={2} />
         </Form.Item>
         <Form.Item name="permissionRule" label={t('system.permission.dataPermissionRule')}>
           <RulePermissionField
@@ -231,7 +275,7 @@ const UserRuleFormModal: React.FC<UserRuleFormModalProps> = ({
             previewUnconfigured={previewUnconfigured}
             showPermissionRule={showPermissionRule}
             unconfiguredText={t('system.user.form.ruleRangeUnconfigured')}
-            orgId={orgId}
+            orgId={effectiveOrgId}
             app={effectiveApp}
             modulesForRule={modulesForRule}
             moduleConfigs={moduleConfigs}
@@ -239,6 +283,7 @@ const UserRuleFormModal: React.FC<UserRuleFormModalProps> = ({
           />
         </Form.Item>
       </Form>
+      </div>
     </Drawer>
   );
 };
