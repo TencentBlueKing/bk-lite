@@ -97,6 +97,9 @@ def test_explicit_join_replaces_hidden_join_and_fails_on_timeout():
     assert compiled["tasks"][2]["joinOn"] == ["left", "right"]
     assert compiled["tasks"][2]["timeoutSeconds"] == 1800
     assert compiled["tasks"][2]["timeoutPolicy"] == "TIME_OUT_WF"
+    assert compiled["tasks"][2]["taskDefinition"]["timeoutSeconds"] == 1800
+    assert compiled["tasks"][2]["taskDefinition"]["timeoutPolicy"] == "TIME_OUT_WF"
+    assert compiled["tasks"][2]["taskDefinition"]["responseTimeoutSeconds"] == 0
     assert all(not task["taskReferenceName"].startswith("__auto_join") for task in compiled["tasks"])
 
 

@@ -60,15 +60,18 @@ def _is_explicit_join(task: Any) -> bool:
 def _explicit_join_task_definition(task_name: str, timeout: int) -> dict[str, Any]:
     """Conductor 3.32.1 只从嵌入的 taskDefinition 读 JOIN 超时。
 
-    WorkflowTask 上的 timeoutSeconds 会被丢掉，timeoutSeconds 为 0 表示不超时。
-    responseTimeoutSeconds 不能短于这次超时，否则心跳超时会先于侧栏配置触发。
+    JOIN 创建后就是 IN_PROGRESS，并写入 startTime，但 updateTime 仍是 0。
+    responseTimeoutSeconds 大于 0 时，Decider 用 now - updateTime 判断心跳，会立刻超时，
+    而且这条路径只标 TIMED_OUT，不执行 TIME_OUT_WF。0 表示不启用心跳超时。
+    执行超时仍看 timeoutSeconds 和 startTime，策略保持 TIME_OUT_WF。
+    WorkflowTask.taskDefinition 没有 @Valid，嵌入的 0 不会触发 TaskDef 上的 @Min(1)。
     """
     return {
         "name": task_name,
         "retryCount": 0,
         "timeoutSeconds": timeout,
         "timeoutPolicy": "TIME_OUT_WF",
-        "responseTimeoutSeconds": timeout,
+        "responseTimeoutSeconds": 0,
     }
 
 
