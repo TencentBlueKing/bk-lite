@@ -870,6 +870,13 @@ def openapi_file_distribute(
                 target_list,
                 scope_error,
             )
+        if target_source == "node_mgmt":
+            actor, _, _ = _openapi_execution_actor(user_info)
+            scope = _trusted_vault_actor(actor, [authorized_team_id])
+            try:
+                target_list = ExecutionService._source_destinations(target_source, target_list, {authorized_team_id}, scope)
+            except ExecutionAuthorizationError as exc:
+                return {"result": False, "message": exc.message}
         result = _run_file_distribute(
             {
                 "name": name,

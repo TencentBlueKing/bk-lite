@@ -182,7 +182,11 @@ const OpenApiDocsDetail: React.FC<OpenApiDocsDetailProps> = ({
   }, [selectedRow]);
 
   const exampleLabel = (payload: Record<string, unknown>, index: number): string => {
-    if ('file_keys' in payload) return t('system.settings.openapiDocs.exampleUploadedFile');
+    if ('file_keys' in payload) {
+      return payload.target_source === 'node_mgmt'
+        ? t('system.settings.openapiDocs.exampleUploadedFileNode')
+        : t('system.settings.openapiDocs.exampleUploadedFile');
+    }
     if ('source_node_ids' in payload) return t('system.settings.openapiDocs.exampleNodeSource');
     if ('source_target_ids' in payload) return t('system.settings.openapiDocs.exampleTargetSource');
     return `${t('system.settings.openapiDocs.samplePayload')} ${index + 1}`;

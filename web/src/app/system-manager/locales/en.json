@@ -1030,6 +1030,7 @@
         "examplePersonal": "Personal token",
         "exampleSystem": "System token",
         "exampleUploadedFile": "Uploaded file",
+        "exampleUploadedFileNode": "Uploaded file to a node",
         "exampleNodeSource": "Pull from a node-management source",
         "exampleTargetSource": "Pull from a target-management source",
         "authHeaderKeyHint": "Manage tokens under {link}.",

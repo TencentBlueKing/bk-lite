@@ -105,6 +105,13 @@ class FileDistributeRequestSerializer(OpenAPIRequestSerializer):
             "target_path": "/tmp/patches/",
         },
         {
+            "name": "分发已上传文件到节点",
+            "file_keys": ["job-files/package.tar.gz"],
+            "target_source": "node_mgmt",
+            "target_list": [{"node_id": "node-dst"}],
+            "target_path": "/tmp/patches/",
+        },
+        {
             "name": "从目标管理源主机拉取",
             "target_source": "manual",
             "source_target_ids": [2],

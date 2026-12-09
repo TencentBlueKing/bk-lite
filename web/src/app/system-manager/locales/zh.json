@@ -1030,6 +1030,7 @@
         "examplePersonal": "个人令牌",
         "exampleSystem": "系统令牌",
         "exampleUploadedFile": "已上传文件",
+        "exampleUploadedFileNode": "已上传文件发到节点",
         "exampleNodeSource": "从节点管理源主机拉取",
         "exampleTargetSource": "从目标管理源主机拉取",
         "authHeaderKeyHint": "可在「{link}」中生成与管理令牌。",
