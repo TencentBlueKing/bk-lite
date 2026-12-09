@@ -38,3 +38,14 @@ def test_service_tree_associations_are_system_contains_application():
         "asst_id": "run",
         "mapping": "n:n",
     } in application_assos
+    assert {
+        "src_model_id": "application",
+        "dst_model_id": "k8s_workload",
+        "asst_id": "run",
+        "mapping": "n:n",
+    } in application_assos
+    workload_run = _rows("asso-application")
+    workload_run = workload_run[
+        (workload_run["src_model_id"] == "application") & (workload_run["dst_model_id"] == "k8s_workload") & (workload_run["asst_id"] == "run")
+    ]
+    assert bool(workload_run.iloc[0]["quick_filter"]) is True

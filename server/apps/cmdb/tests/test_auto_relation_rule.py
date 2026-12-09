@@ -8,13 +8,8 @@ import json
 import pytest
 
 from apps.cmdb.services import auto_relation_rule as ar
-from apps.cmdb.services.auto_relation_rule import (
-    AutoRelationMatchPair,
-    AutoRelationRule,
-    AutoRelationRuleSet,
-)
+from apps.cmdb.services.auto_relation_rule import AutoRelationMatchPair, AutoRelationRule, AutoRelationRuleSet
 from apps.core.exceptions.base_app_exception import BaseAppException
-
 
 # --------------------------------------------------------------------------
 # normalize helpers
@@ -66,6 +61,29 @@ def test_build_match_pairs_non_dict_raise():
         ar._build_match_pairs(["notadict"], raise_on_invalid=True)
 
 
+def test_build_match_pairs_keeps_dst_tag_key():
+    pairs = ar._build_match_pairs([{"src_field_id": "inst_name", "dst_field_id": "tag", "dst_tag_key": "app.kubernetes.io/name"}])
+    assert pairs[0].dst_tag_key == "app_kubernetes_io_name"
+
+
+def test_build_match_pairs_allows_same_tag_field_different_keys():
+    pairs = ar._build_match_pairs(
+        [
+            {"src_field_id": "inst_name", "dst_field_id": "tag", "dst_tag_key": "app"},
+            {"src_field_id": "env", "dst_field_id": "tag", "dst_tag_key": "env"},
+        ]
+    )
+    assert len(pairs) == 2
+
+
+def test_build_match_pairs_dedup_includes_tag_key():
+    raw = [
+        {"src_field_id": "a", "dst_field_id": "tag", "dst_tag_key": "app"},
+        {"src_field_id": "a", "dst_field_id": "tag", "dst_tag_key": "app"},
+    ]
+    assert len(ar._build_match_pairs(raw)) == 1
+
+
 # --------------------------------------------------------------------------
 # canonicalize
 # --------------------------------------------------------------------------
@@ -109,9 +127,7 @@ def test_parse_rule_set_bad_json():
 
 
 def test_parse_rule_set_ok():
-    raw = json.dumps({"version": 2, "rules": [
-        {"rule_id": "r1", "enabled": True, "match_pairs": [{"src_field_id": "a", "dst_field_id": "b"}]}
-    ]})
+    raw = json.dumps({"version": 2, "rules": [{"rule_id": "r1", "enabled": True, "match_pairs": [{"src_field_id": "a", "dst_field_id": "b"}]}]})
     rs = ar.parse_auto_relation_rule_set(raw)
     assert rs.version == 2
     assert rs.rules[0].rule_id == "r1"
@@ -137,9 +153,9 @@ def test_parse_single_rule():
 
 
 def test_dump_rule_set_roundtrip():
-    rule = AutoRelationRule(rule_id="r1", enabled=True, match_pairs=[
-        AutoRelationMatchPair(src_field_id="a", dst_field_id="b", matching_rule="exact")
-    ])
+    rule = AutoRelationRule(
+        rule_id="r1", enabled=True, match_pairs=[AutoRelationMatchPair(src_field_id="a", dst_field_id="b", matching_rule="exact")]
+    )
     rs = AutoRelationRuleSet(version=2, rules=[rule])
     dumped = ar.dump_auto_relation_rule_set(rs)
     parsed = json.loads(dumped)
@@ -152,9 +168,9 @@ def test_dump_rule_set_empty():
 
 
 def test_dump_compact_single_rule():
-    rule = AutoRelationRule(rule_id="r1", enabled=True, match_pairs=[
-        AutoRelationMatchPair(src_field_id="a", dst_field_id="b", matching_rule="exact")
-    ])
+    rule = AutoRelationRule(
+        rule_id="r1", enabled=True, match_pairs=[AutoRelationMatchPair(src_field_id="a", dst_field_id="b", matching_rule="exact")]
+    )
     rs = AutoRelationRuleSet(version=2, rules=[rule])
     out = json.loads(ar.dump_auto_relation_rule_set_compact(rs))
     # 单规则 + exact → 紧凑列表，省略 matching_rule
@@ -162,9 +178,9 @@ def test_dump_compact_single_rule():
 
 
 def test_dump_compact_disabled_rule():
-    rule = AutoRelationRule(rule_id="r1", enabled=False, match_pairs=[
-        AutoRelationMatchPair(src_field_id="a", dst_field_id="b", matching_rule="contains")
-    ])
+    rule = AutoRelationRule(
+        rule_id="r1", enabled=False, match_pairs=[AutoRelationMatchPair(src_field_id="a", dst_field_id="b", matching_rule="contains")]
+    )
     rs = AutoRelationRuleSet(version=2, rules=[rule])
     out = json.loads(ar.dump_auto_relation_rule_set_compact(rs))
     assert out["enabled"] is False

@@ -21,15 +21,29 @@ class TargetSnapshot:
                 hash(key)
             except TypeError:
                 continue
-            index_id = (pair.dst_field_id, pair.matching_rule)
+            if pair.dst_tag_key:
+                index_id = (pair.dst_field_id, pair.matching_rule, pair.dst_tag_key)
+            else:
+                index_id = (pair.dst_field_id, pair.matching_rule)
             if index_id not in self._indexes:
                 index, unhashable = {}, []
-                for target in self.instances:
-                    target_key = self._key(target.get(pair.dst_field_id), pair.matching_rule)
-                    try:
-                        index.setdefault(target_key, []).append(target)
-                    except TypeError:
-                        unhashable.append(target)
+                if pair.dst_tag_key:
+                    from apps.cmdb.services.auto_relation_reconcile import _tag_values_for_key
+
+                    for target in self.instances:
+                        for extracted in _tag_values_for_key(target.get(pair.dst_field_id), pair.dst_tag_key):
+                            target_key = self._key(extracted, pair.matching_rule)
+                            try:
+                                index.setdefault(target_key, []).append(target)
+                            except TypeError:
+                                unhashable.append(target)
+                else:
+                    for target in self.instances:
+                        target_key = self._key(target.get(pair.dst_field_id), pair.matching_rule)
+                        try:
+                            index.setdefault(target_key, []).append(target)
+                        except TypeError:
+                            unhashable.append(target)
                 self._indexes[index_id] = index, unhashable
             index, unhashable = self._indexes[index_id]
             return chain(index.get(key, ()), unhashable)

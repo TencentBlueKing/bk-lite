@@ -54,6 +54,11 @@ def _enabled(ctx, flag):
     assert ctx["rule"].enabled is (flag.lower() == "true")
 
 
+@then(parsers.parse('返回的 dst_tag_key 应当为 "{key}"'))
+def _dst_tag_key(ctx, key):
+    assert ctx["rule"].match_pairs[0].dst_tag_key == key
+
+
 @then(parsers.parse('应当抛出业务异常，消息包含 "{snippet}"'))
 def _expect_error(ctx, snippet):
     assert ctx["error"] is not None, "expected BaseAppException, got none"
