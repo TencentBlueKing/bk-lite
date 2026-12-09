@@ -25,8 +25,9 @@
 | `web/src/app/cmdb/(pages)/assetManage/management/detail/autoAssociationRules/page.tsx` | 列表展示 `字段 = tag[key]` |
 | `web/src/app/cmdb/types/assetManage.ts`、`web/src/app/cmdb/api/model.ts` | payload 增加 `dst_tag_key` |
 | `specs/capabilities/legacy-prd-cmdb-模型管理.md` | 能力说明：tag 作目标时必须带 key |
+| `server/apps/cmdb/support-files/model_config.xlsx` | 预置 `application_run_k8s_workload`（n:n、快捷筛选开） |
 
-不改采集、不改模型种子、不新增 OpenAPI。
+不改采集、不新增 OpenAPI。
 
 ---
 
@@ -368,7 +369,7 @@ describe('formatAutoAssociationPairLabel', () => {
 
 列表 `page.tsx` 用 `formatAutoAssociationPairLabel` 展示。
 
-提示文案（`autoAssociationRuleTip`）补一句：目标为标签时填写 key，多条件同时满足；应用挂工作负载请把关系映射设为 1:n。
+提示文案（`autoAssociationRuleTip`）补一句：目标为标签时填写 key，多条件同时满足；应用挂工作负载请使用预置的 `application_run_k8s_workload`（n:n），不要改成 1:1 或 1:n。
 
 - [ ] **Step 4: 再跑 vitest；另跑现有自动关联相关页面不会因类型报错。**
 
@@ -422,9 +423,9 @@ Expected: PASS。
 | 异步对账/自动边不改协议 | 无新任务，沿用 pending |
 | 手工边不删 | 无新任务，边来源标记不变 |
 | 列表显示 key | Task 4 |
-| 不做方案 B / Pod / 预置关系 | 未列入任务 |
+| 不做方案 B / Pod / 预置自动规则 | 未列入任务 |
 
 ## 不做
 
-- 不预置 `application_run_k8s_workload`。交付说明里写：管理员先建 `应用 run 工作负载`，映射 `1:n`，再配规则。
+- 不预置自动关联规则和推荐标签 key 名单。关系种子预置 `application_run_k8s_workload`（n:n）。
 - 不提交 git，除非用户明确要求。

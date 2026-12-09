@@ -13,9 +13,9 @@ from apps.cmdb.services.auto_relation_rule import (
     normalize_auto_relation_tag_key,
     parse_auto_relation_rule_set,
 )
-from apps.cmdb.services.auto_relation_targets import TargetSnapshot
+from apps.cmdb.services.auto_relation_targets import TargetSnapshot, tag_values_for_key
 from apps.cmdb.services.model_graph_query import model_association_info_search, model_association_search
-from apps.cmdb.validators.field_validator import encode_collected_tag, split_collected_tag
+from apps.cmdb.validators.field_validator import encode_collected_tag
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import cmdb_logger as logger
 
@@ -30,22 +30,6 @@ AUTO_RELATION_BATCH_SIZE = 500
 AUTO_RELATION_SOURCE_BUDGET = 2000
 AUTO_RELATION_ROUND_SECONDS = 60
 AUTO_RELATION_INDEX_FIELDS = ("model_id", "ip_addr")
-
-
-def _tag_values_for_key(tag_field, tag_key: str) -> list[str]:
-    """从编码后的 tag 列表取出指定 key 的非空值，供匹配与 TargetSnapshot 索引复用。"""
-    key = normalize_auto_relation_tag_key(tag_key)
-    if not key or not isinstance(tag_field, (list, tuple)):
-        return []
-    values = []
-    for item in tag_field:
-        parsed = split_collected_tag(str(item))
-        if not parsed:
-            continue
-        item_key, item_value = parsed
-        if normalize_auto_relation_tag_key(item_key) == key and item_value:
-            values.append(item_value)
-    return values
 
 
 def schedule_instance_auto_relation_reconcile(
@@ -293,7 +277,7 @@ class AutoRelationRuleReconcileService:
         if pair.dst_tag_key:
             return any(
                 AutoRelationRuleReconcileService._matches_scalar(source_value, item_value, pair)
-                for item_value in _tag_values_for_key(target_value, pair.dst_tag_key)
+                for item_value in tag_values_for_key(target_value, pair.dst_tag_key)
             )
         return AutoRelationRuleReconcileService._matches_scalar(source_value, target_value, pair)
 
@@ -538,25 +522,33 @@ class AutoRelationRuleReconcileService:
         return values
 
     @classmethod
+    def _encoded_tags_from_sources(cls, sources, rules, dest_field: str, dest_tag_keys) -> list[str]:
+        allowed_keys = set(dest_tag_keys)
+        encoded: list[str] = []
+        for source in sources:
+            for rule in rules:
+                for pair in rule.match_pairs:
+                    if pair.dst_field_id != dest_field or pair.dst_tag_key not in allowed_keys:
+                        continue
+                    item = cls._encode_match_tag(pair.dst_tag_key, source.get(pair.src_field_id))
+                    if not item or item in encoded:
+                        continue
+                    encoded.append(item)
+        return encoded
+
+    @classmethod
     def _collect_encoded_tag_values(cls, rules_by_model, instances, dest_model_id: str, dest_field: str, dest_tag_keys) -> list[str]:
         instances_by_model: dict[str, list[dict]] = {}
         for instance in instances:
             instances_by_model.setdefault(instance.get("model_id"), []).append(instance)
-        allowed_keys = set(dest_tag_keys)
         values: list[str] = []
         for src_model, associations in rules_by_model.items():
             for association, rules in associations:
                 if association.get("dst_model_id") != dest_model_id:
                     continue
-                for rule in rules:
-                    for pair in rule.match_pairs:
-                        if pair.dst_field_id != dest_field or pair.dst_tag_key not in allowed_keys:
-                            continue
-                        for instance in instances_by_model.get(src_model, []):
-                            encoded = cls._encode_match_tag(pair.dst_tag_key, instance.get(pair.src_field_id))
-                            if not encoded or encoded in values:
-                                continue
-                            values.append(encoded)
+                for item in cls._encoded_tags_from_sources(instances_by_model.get(src_model, []), rules, dest_field, dest_tag_keys):
+                    if item not in values:
+                        values.append(item)
         return values
 
     @classmethod
@@ -1030,17 +1022,7 @@ class AutoRelationRuleReconcileService:
         tag_lookup = cls._exact_tag_lookup(rules) if exact_only else None
         if tag_lookup:
             tag_field, tag_keys = tag_lookup
-            allowed_keys = set(tag_keys)
-            encoded = []
-            for source in page:
-                for rule in rules:
-                    for pair in rule.match_pairs:
-                        if pair.dst_field_id != tag_field or pair.dst_tag_key not in allowed_keys:
-                            continue
-                        item = cls._encode_match_tag(pair.dst_tag_key, source.get(pair.src_field_id))
-                        if not item or item in encoded:
-                            continue
-                        encoded.append(item)
+            encoded = cls._encoded_tags_from_sources(page, rules, tag_field, tag_keys)
             return TargetSnapshot(cls._query_instances_by_tag_values(association["dst_model_id"], tag_field, encoded, fields=dst_fields))
         return TargetSnapshot(cls._query_instances_by_model(association["dst_model_id"], fields=dst_fields))
 

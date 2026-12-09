@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatAutoAssociationPairLabel,
   hasAutoAssociationPairableFields,
+  hydrateAutoAssociationFormFields,
   normalizeAutoRelationTagKey,
   pairAutoAssociationFields,
   toAssociationMatchPairs,
@@ -215,6 +216,91 @@ describe('toAssociationMatchPairs', () => {
     });
 
     expect(result.hasTypeCountMismatch).toBe(false);
+    expect(toAssociationMatchPairs(result.pairs, 'dst')).toEqual([
+      { src_field_id: 'inst_name', dst_field_id: 'tag' },
+      { src_field_id: 'env', dst_field_id: 'tag' },
+    ]);
+  });
+});
+
+describe('hydrateAutoAssociationFormFields', () => {
+  it('keeps mixed tag and str pairs when editing from dest side', () => {
+    const fields = hydrateAutoAssociationFormFields(
+      [
+        { src_field_id: 'inst_name', dst_field_id: 'tag', dst_tag_key: 'app' },
+        { src_field_id: 'cluster', dst_field_id: 'namespace' },
+      ],
+      'dst',
+    );
+    const result = pairAutoAssociationFields({
+      sourceFieldIds: fields.sourceFieldIds,
+      targetFieldIds: fields.targetFieldIds,
+      sourceTypeMap: new Map([
+        ['tag', 'tag'],
+        ['namespace', 'str'],
+      ]),
+      targetTypeMap: new Map([
+        ['inst_name', 'str'],
+        ['cluster', 'str'],
+      ]),
+      currentSide: 'dst',
+    });
+
+    expect(result.hasTypeCountMismatch).toBe(false);
+    expect(toAssociationMatchPairs(result.pairs, 'dst')).toEqual([
+      { src_field_id: 'cluster', dst_field_id: 'namespace' },
+      { src_field_id: 'inst_name', dst_field_id: 'tag' },
+    ]);
+  });
+
+  it('keeps mixed tag and str pairs when editing from src side', () => {
+    const fields = hydrateAutoAssociationFormFields(
+      [
+        { src_field_id: 'inst_name', dst_field_id: 'tag', dst_tag_key: 'app' },
+        { src_field_id: 'cluster', dst_field_id: 'namespace' },
+      ],
+      'src',
+    );
+    const result = pairAutoAssociationFields({
+      sourceFieldIds: fields.sourceFieldIds,
+      targetFieldIds: fields.targetFieldIds,
+      sourceTypeMap: new Map([
+        ['inst_name', 'str'],
+        ['cluster', 'str'],
+      ]),
+      targetTypeMap: new Map([
+        ['tag', 'tag'],
+        ['namespace', 'str'],
+      ]),
+      currentSide: 'src',
+    });
+
+    expect(result.hasTypeCountMismatch).toBe(false);
+    expect(result.pairs).toEqual([
+      { src_field_id: 'cluster', dst_field_id: 'namespace' },
+      { src_field_id: 'inst_name', dst_field_id: 'tag' },
+    ]);
+  });
+
+  it('still fans dest-side leftover strs onto one tag', () => {
+    const fields = hydrateAutoAssociationFormFields(
+      [
+        { src_field_id: 'inst_name', dst_field_id: 'tag', dst_tag_key: 'app' },
+        { src_field_id: 'env', dst_field_id: 'tag', dst_tag_key: 'env' },
+      ],
+      'dst',
+    );
+    const result = pairAutoAssociationFields({
+      sourceFieldIds: fields.sourceFieldIds,
+      targetFieldIds: fields.targetFieldIds,
+      sourceTypeMap: new Map([['tag', 'tag']]),
+      targetTypeMap: new Map([
+        ['inst_name', 'str'],
+        ['env', 'str'],
+      ]),
+      currentSide: 'dst',
+    });
+
     expect(toAssociationMatchPairs(result.pairs, 'dst')).toEqual([
       { src_field_id: 'inst_name', dst_field_id: 'tag' },
       { src_field_id: 'env', dst_field_id: 'tag' },

@@ -13,11 +13,11 @@ import type {
 import { useTranslation } from '@/utils/i18n';
 import {
   getAssociationDestAttrType,
+  hydrateAutoAssociationFormFields,
   isAutoAssociationAttrSelectable,
   normalizeAutoRelationTagKey,
   pairAutoAssociationFields,
   toAssociationMatchPairs,
-  uniquePreserveOrder,
 } from '@/app/cmdb/utils/autoAssociationTagMatch';
 
 const LONG_TOOLTIP_OVERLAY_STYLE = {
@@ -85,19 +85,15 @@ const AutoAssociationRuleModal = forwardRef<AutoAssociationRuleModalRef, Props>(
         }
       });
       setTagKeys(initialTagKeys);
+      const hydratedFields = hydrateAutoAssociationFormFields(
+        initialRule?.match_pairs || [],
+        initialAssociation?.current_side || 'src',
+      );
       form.setFieldsValue({
         model_asst_id: initialModelAsstId,
         enabled: initialRule?.enabled ?? true,
-        source_field_ids: initialRule?.match_pairs?.length
-          ? uniquePreserveOrder(initialRule.match_pairs.map((pair) => (
-            initialAssociation?.current_side === 'dst' ? pair.dst_field_id : pair.src_field_id
-          )))
-          : [],
-        target_field_ids: initialRule?.match_pairs?.length
-          ? uniquePreserveOrder(initialRule.match_pairs.map((pair) => (
-            initialAssociation?.current_side === 'dst' ? pair.src_field_id : pair.dst_field_id
-          )))
-          : [],
+        source_field_ids: hydratedFields.sourceFieldIds,
+        target_field_ids: hydratedFields.targetFieldIds,
       });
     },
   }));

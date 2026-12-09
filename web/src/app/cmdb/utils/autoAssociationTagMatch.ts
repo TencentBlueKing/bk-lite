@@ -82,6 +82,32 @@ export function uniquePreserveOrder(ids: string[]): string[] {
   });
 }
 
+export function hydrateAutoAssociationFormFields(
+  matchPairs: AutoAssociationPairLabelInput[],
+  currentSide: 'src' | 'dst',
+): { sourceFieldIds: string[]; targetFieldIds: string[] } {
+  const sameTypePairs: AutoAssociationPairLabelInput[] = [];
+  const tagPairs: AutoAssociationPairLabelInput[] = [];
+  matchPairs.forEach((pair) => {
+    if (pair.dst_tag_key) {
+      tagPairs.push(pair);
+    } else {
+      sameTypePairs.push(pair);
+    }
+  });
+  const ordered = [...sameTypePairs, ...tagPairs];
+  if (currentSide === 'dst') {
+    return {
+      sourceFieldIds: uniquePreserveOrder(ordered.map((pair) => pair.dst_field_id)),
+      targetFieldIds: uniquePreserveOrder(ordered.map((pair) => pair.src_field_id)),
+    };
+  }
+  return {
+    sourceFieldIds: uniquePreserveOrder(ordered.map((pair) => pair.src_field_id)),
+    targetFieldIds: uniquePreserveOrder(ordered.map((pair) => pair.dst_field_id)),
+  };
+}
+
 function leftoverTagStrMismatch(leftoverTagCount: number, leftoverStrCount: number): boolean {
   if (leftoverTagCount === 1) {
     return leftoverStrCount < 1;
