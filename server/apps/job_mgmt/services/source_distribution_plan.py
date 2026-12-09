@@ -35,7 +35,10 @@ def _directory(target):
 
 
 def _same_host(source, destination):
-    if str(source.id) == str(destination.get("target_id")):
+    source_id = str(source.id)
+    destination_ids = {str(destination.get("target_id") or ""), str(destination.get("node_id") or "")}
+    destination_ids.discard("")
+    if source_id in destination_ids:
         return True
     region = destination.get("cloud_region_id")
     return bool(source.ip and source.ip == destination.get("ip") and (region is None or str(region) == str(source.cloud_region_id)))
