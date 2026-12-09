@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { useTranslation } from '@/utils/i18n';
 import {
   blankConditionRule,
+  conditionConflictWarnings,
   conditionExitCoverageWarnings,
   conditionExitPreview,
   conditionSaveIssues,
@@ -67,6 +68,7 @@ export function ConditionEditor({
   const [draggingId, setDraggingId] = useState<string>();
   const issues = conditionSaveIssues(value);
   const coverageWarnings = conditionExitCoverageWarnings(value);
+  const conflictWarnings = conditionConflictWarnings(value);
   const commit = (exits: ConditionExit[], nextPresentation: ConditionPresentation = presentation) => {
     onChange(persistConditionConfiguration(value, { presentation: nextPresentation, exits }));
   };
@@ -141,6 +143,11 @@ export function ConditionEditor({
       <p className="mb-0 mt-1 text-xs leading-5 text-[var(--color-text-3)]">{t('workflowOrchestration.editor.conditionMismatchHint', '缺字段、类型不可比或命名出口都不成立时走此出口。运行时键仍是 false，不能删除。')}</p>
       <span className="sr-only">{MISMATCH_EXIT_ID}</span>
     </section>
+    {conflictWarnings.length ? <Alert
+      type="warning"
+      showIcon
+      message={<div className="flex flex-col gap-1">{conflictWarnings.map((name) => <div key={name}>{t('workflowOrchestration.editor.conditionExitConflict', '出口『{name}』里的规则互相矛盾，这组条件不会命中。', { name })}</div>)}</div>}
+    /> : null}
     {coverageWarnings.length ? <Alert
       type="warning"
       showIcon

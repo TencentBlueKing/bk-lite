@@ -119,22 +119,23 @@ export function syncExplicitJoinTasks(definition: ConductorDefinition, edges: Ca
   };
 }
 
-function exclusiveConditionExit(
+function conditionExitsOnChain(
   start: string,
   incoming: Map<string, CanvasEdgeRef[]>,
   conditionIds: Set<string>,
-): { conditionId: string; handle: string } | undefined {
+): Array<{ conditionId: string; handle: string }> {
+  const found: Array<{ conditionId: string; handle: string }> = [];
   let current = start;
   const seen = new Set<string>();
   while (!seen.has(current)) {
     seen.add(current);
     const edges = incoming.get(current) || [];
-    if (edges.length !== 1) return undefined;
+    if (edges.length !== 1) break;
     const edge = edges[0];
-    if (conditionIds.has(edge.source) && edge.sourceHandle) return { conditionId: edge.source, handle: String(edge.sourceHandle) };
+    if (conditionIds.has(edge.source) && edge.sourceHandle) found.push({ conditionId: edge.source, handle: String(edge.sourceHandle) });
     current = edge.source;
   }
-  return undefined;
+  return found;
 }
 
 /** 同一条件节点的多条互斥出口不能汇入同一个全到齐汇聚。 */
@@ -158,10 +159,8 @@ export function mutexJoinIssues(
     for (const edge of incoming.get(joinId) || []) {
       if (conditionIds.has(edge.source) && edge.sourceHandle) {
         exits.push({ conditionId: edge.source, handle: String(edge.sourceHandle) });
-        continue;
       }
-      const exclusive = exclusiveConditionExit(edge.source, incoming, conditionIds);
-      if (exclusive) exits.push(exclusive);
+      exits.push(...conditionExitsOnChain(edge.source, incoming, conditionIds));
     }
     const handles = new Map<string, Set<string>>();
     for (const exit of exits) {
@@ -221,7 +220,7 @@ export function joinLaneStatus(
 ): JoinLaneStatus {
   if (!runStarted) return 'idle';
   if (upstream === 'SUCCESS' || upstream === 'WARNING') return 'ready';
-  if (joinState === 'TIMED_OUT') return 'timed_out';
+  if (upstream === 'TIMED_OUT' || joinState === 'TIMED_OUT') return 'timed_out';
   if (upstream === 'FAILED') return 'failed';
   return 'pending';
 }

@@ -106,7 +106,7 @@ describe('结构化条件节点', () => {
     };
     const configured = configureConditionTask(definition, 'condition', config);
     expect(configured.tasks[0].expression).toBe(
-      "(($.left_0 == $.right_0 && $.left_1 == $.right_1) || ($.left_2 == $.right_2)) ? 'publish' : 'false'",
+      "((($.left_0 != null && $.right_0 != null && $.left_0 == $.right_0) && ($.left_1 != null && $.right_1 != null && $.left_1 == $.right_1)) || (($.left_2 != null && $.right_2 != null && $.left_2 == $.right_2))) ? 'publish' : 'false'",
     );
     expect(configured.tasks[0].inputParameters).toEqual({
       left_0: '${workflow.input.cpu}',
@@ -209,12 +209,12 @@ describe('结构化条件节点', () => {
     };
     const config: ConditionConfiguration = { presentation: 'grouped', exits: [success, fail] };
     expect(configureConditionTask(definition, 'condition', config).tasks[0].expression).toBe(
-      "($.left_0 == $.right_0) ? 'success' : (($.left_1 != null && $.left_1 != $.right_1)) ? 'fail' : 'false'",
+      "(($.left_0 != null && $.right_0 != null && $.left_0 == $.right_0)) ? 'success' : (($.left_1 != null && $.right_1 != null && $.left_1 != $.right_1)) ? 'fail' : 'false'",
     );
     expect(configureConditionTask(definition, 'condition', config).tasks[0].decisionCases).toEqual({ success: [], fail: [] });
     const moved = persistConditionConfiguration(config, { presentation: 'grouped', exits: [fail, success] });
     expect(configureConditionTask(definition, 'condition', moved).tasks[0].expression).toBe(
-      "(($.left_0 != null && $.left_0 != $.right_0)) ? 'fail' : ($.left_1 == $.right_1) ? 'success' : 'false'",
+      "(($.left_0 != null && $.right_0 != null && $.left_0 != $.right_0)) ? 'fail' : (($.left_1 != null && $.right_1 != null && $.left_1 == $.right_1)) ? 'success' : 'false'",
     );
   });
 
@@ -254,15 +254,15 @@ describe('结构化条件节点', () => {
       }],
     });
     expect(configured.tasks[0].expression).toBe(
-      "(($.left_0 != null && $.left_0.indexOf($.right_0) >= 0)) ? 'fail' : 'false'",
+      "(($.left_0 != null && $.right_0 != null && $.left_0.indexOf($.right_0) >= 0)) ? 'fail' : 'false'",
     );
   });
 
   it('新的多出口不包含、开头是、结尾是在左值为空时为假且不抛错', () => {
     const cases = [
-      ['NOT_CONTAINS', '(($.left_0 != null && $.left_0.indexOf($.right_0) < 0))', 'hello'],
-      ['STARTS_WITH', '(($.left_0 != null && $.left_0.indexOf($.right_0) == 0))', 'failed probe'],
-      ['ENDS_WITH', '(($.left_0 != null && $.left_0.slice($.left_0.length - $.right_0.length) == $.right_0))', 'probe failed'],
+      ['NOT_CONTAINS', '(($.left_0 != null && $.right_0 != null && $.left_0.indexOf($.right_0) < 0))', 'hello'],
+      ['STARTS_WITH', '(($.left_0 != null && $.right_0 != null && $.left_0.indexOf($.right_0) == 0))', 'failed probe'],
+      ['ENDS_WITH', '(($.left_0 != null && $.right_0 != null && $.left_0.slice($.left_0.length - $.right_0.length) == $.right_0))', 'probe failed'],
     ] as const;
     for (const [operator, rule, sample] of cases) {
       const configured = configureConditionTask(definition, 'condition', {

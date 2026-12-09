@@ -1,32 +1,35 @@
 from __future__ import annotations
 
 import copy
-import re
 from collections import defaultdict, deque
 from typing import Any
 
-from apps.workflow.services.definitions import STRUCTURED_CONDITION_EXPRESSION, DefinitionValidationError, validate_condition_nodes
-
-_UNGUARDED_MISSING_FIELD_TERMS = (
-    re.compile(r"(?<!null && )\$\.left_(\d+) != \$\.right_\1"),
-    re.compile(r"(?<!null && )\$\.left_(\d+)\.indexOf\(\$\.right_\1\) >= 0"),
-    re.compile(r"(?<!null && )\$\.left_(\d+)\.indexOf\(\$\.right_\1\) < 0"),
-    re.compile(r"(?<!null && )\$\.left_(\d+)\.indexOf\(\$\.right_\1\) == 0"),
-    re.compile(r"(?<!null && )\$\.left_(\d+)\.slice\(\$\.left_\1\.length - \$\.right_\1\.length\) == \$\.right_\1"),
+from apps.workflow.services.definitions import (
+    CONDITION_TERM,
+    STRUCTURED_CONDITION_EXPRESSION,
+    DefinitionValidationError,
+    validate_condition_nodes,
 )
 
 
 def _guard_named_exit_expression(expression: str) -> str:
-    """编译期给新的多出口补缺字段保护。旧 true/false 表达式逐字跳过。"""
+    """编译期给新的多出口补两侧缺字段保护。旧 true/false 表达式逐字跳过。"""
     if STRUCTURED_CONDITION_EXPRESSION.fullmatch(expression):
         return expression
-
-    def wrap(match: re.Match[str]) -> str:
-        return f"($.left_{match.group(1)} != null && {match.group(0)})"
-
-    for pattern in _UNGUARDED_MISSING_FIELD_TERMS:
-        expression = pattern.sub(wrap, expression)
-    return expression
+    pieces: list[str] = []
+    cursor = 0
+    for match in CONDITION_TERM.finditer(expression):
+        if expression[: match.start()].endswith("null && "):
+            continue
+        values = [int(value) for value in match.groups() if value is not None]
+        if not values or len(set(values)) != 1:
+            continue
+        index = values[0]
+        pieces.append(expression[cursor : match.start()])
+        pieces.append(f"($.left_{index} != null && $.right_{index} != null && {match.group(0)})")
+        cursor = match.end()
+    pieces.append(expression[cursor:])
+    return "".join(pieces)
 
 
 def _guard_named_exit_tasks(tasks: Any) -> None:
@@ -89,19 +92,25 @@ def _explicit_join_timeout(task: dict[str, Any]) -> int:
     raise DefinitionValidationError(f"汇聚节点 {reference} 必须配置 1 到 604800 秒的超时，超时后失败")
 
 
-def _exclusive_condition_exit(start: str, incoming: dict[str, list[tuple[str, str | None]]], condition_ids: set[str]) -> tuple[str, str] | None:
+def _condition_exits_on_chain(
+    start: str,
+    incoming: dict[str, list[tuple[str, str | None]]],
+    condition_ids: set[str],
+) -> list[tuple[str, str]]:
+    """沿唯一入边向上收集每一层条件出口。嵌套条件不能只看最近一层。"""
+    found: list[tuple[str, str]] = []
     current = start
     seen: set[str] = set()
     while current not in seen:
         seen.add(current)
         edges = incoming.get(current) or []
         if len(edges) != 1:
-            return None
+            break
         source, handle = edges[0]
         if source in condition_ids and handle:
-            return source, str(handle)
+            found.append((source, str(handle)))
         current = source
-    return None
+    return found
 
 
 def _canvas_node_title(node_titles: Any, reference: str) -> str:
@@ -139,16 +148,82 @@ def _validate_explicit_joins(task_map: dict[str, dict[str, Any]], edges: list[di
         for source, handle in incoming.get(join_id, []):
             if source in condition_ids and handle:
                 found.append((source, str(handle)))
-                continue
-            exclusive = _exclusive_condition_exit(source, incoming, condition_ids)
-            if exclusive:
-                found.append(exclusive)
+            found.extend(_condition_exits_on_chain(source, incoming, condition_ids))
         grouped: dict[str, set[str]] = defaultdict(set)
         for condition_id, handle in found:
             grouped[condition_id].add(handle)
         for condition_id, handles in grouped.items():
             if len(handles) > 1:
                 raise DefinitionValidationError(_mutex_join_message(join_id, condition_id, node_titles))
+
+
+def _condition_exit_handles(task: dict[str, Any]) -> set[str]:
+    cases = task.get("decisionCases") if isinstance(task.get("decisionCases"), dict) else {}
+    handles = {str(key) for key in cases}
+    if "false" not in handles:
+        handles.add("false")
+    return handles
+
+
+def _all_condition_exits_reach(
+    task: dict[str, Any],
+    reference: str,
+    convergence: str,
+    successors: list[str],
+    adjacency: dict[str, list[str]],
+    edge_handles: dict[tuple[str, str], str | None],
+) -> bool:
+    target_by_handle = {str(edge_handles.get((reference, successor)) or ""): successor for successor in successors}
+    for handle in _condition_exit_handles(task):
+        start = target_by_handle.get(handle)
+        if start is None or convergence not in _descendants(start, adjacency):
+            return False
+    return True
+
+
+def _branch_refs(branches: list[tuple[str, list[dict[str, Any]], str]]) -> set[str]:
+    found: set[str] = set()
+
+    def visit(tasks: list[dict[str, Any]]) -> None:
+        for task in tasks:
+            reference = task.get("taskReferenceName")
+            if isinstance(reference, str):
+                found.add(reference)
+            for branch in task.get("forkTasks") or []:
+                if isinstance(branch, list):
+                    visit(branch)
+            for branch in (task.get("decisionCases") or {}).values():
+                if isinstance(branch, list):
+                    visit(branch)
+            default_case = task.get("defaultCase")
+            if isinstance(default_case, list):
+                visit(default_case)
+
+    for _, branch, _terminal in branches:
+        visit(branch)
+    return found
+
+
+def _compiled_join_on(
+    convergence: str | None,
+    branches: list[tuple[str, list[dict[str, Any]], str]],
+    incoming_order: dict[str, list[str]],
+    *,
+    explicit: bool,
+) -> list[str]:
+    """汇聚等待画布上真正连进来的任务，不等条件节点本身提前完成。"""
+    present = _branch_refs(branches)
+    if isinstance(convergence, str):
+        sources = [source for source in incoming_order.get(convergence, []) if source in present]
+        if len(sources) >= 2:
+            return sources
+        if explicit:
+            raise DefinitionValidationError(f"汇聚节点 {convergence} 的入边不在可同时等待的分支内")
+    terminals = [terminal for _, _, terminal in branches if terminal]
+    if len(set(terminals)) < 2:
+        target = convergence or "并行分支"
+        raise DefinitionValidationError(f"节点 {target} 的汇合入边不完整")
+    return terminals
 
 
 def _descendants(start: str, adjacency: dict[str, list[str]]) -> dict[str, int]:
@@ -212,6 +287,7 @@ def compile_canvas_graph(definition: Any, canvas_metadata: Any) -> dict[str, Any
     trigger_ids = {item.get("id") for item in canvas_metadata.get("trigger_nodes", []) if isinstance(item, dict)}
     return_ids = {item.get("id") for item in canvas_metadata.get("return_nodes", []) if isinstance(item, dict)}
     adjacency: dict[str, list[str]] = defaultdict(list)
+    incoming_order: dict[str, list[str]] = defaultdict(list)
     terminal_adjacency: dict[str, list[str]] = defaultdict(list)
     edge_handles: dict[tuple[str, str], str | None] = {}
     entries: list[str] = []
@@ -221,9 +297,15 @@ def compile_canvas_graph(definition: Any, canvas_metadata: Any) -> dict[str, Any
         source, target = edge.get("source"), edge.get("target")
         if source in trigger_ids and target in task_map and target not in entries:
             entries.append(target)
-        if source in task_map and target in task_map and target not in adjacency[source]:
-            adjacency[source].append(target)
-            edge_handles[(source, target)] = edge.get("sourceHandle")
+        if source in task_map and target in task_map:
+            handle = edge.get("sourceHandle")
+            if target in adjacency[source]:
+                if edge_handles.get((source, target)) != handle:
+                    raise DefinitionValidationError(f"节点 {source} 的不同出口不能连接同一个节点 {target}")
+            else:
+                adjacency[source].append(target)
+                incoming_order[target].append(source)
+                edge_handles[(source, target)] = handle
         if source in task_map and target in return_ids and target not in terminal_adjacency[source]:
             terminal_adjacency[source].append(target)
             edge_handles[(source, target)] = edge.get("sourceHandle")
@@ -260,7 +342,17 @@ def compile_canvas_graph(definition: Any, canvas_metadata: Any) -> dict[str, Any
             if task.get("type") != "SWITCH" and terminal_successors:
                 raise DefinitionValidationError(f"节点 {current} 只有条件分支可以同时连接响应节点和后续任务")
 
-            convergence = _convergence(successors, adjacency) if len(successors) > 1 and not terminal_successors else None
+            natural_convergence = _convergence(successors, adjacency) if len(successors) > 1 and not terminal_successors else None
+            if (
+                task.get("type") == "SWITCH"
+                and task.get("name") == "condition"
+                and natural_convergence
+                and not _all_condition_exits_reach(task, current, natural_convergence, successors, adjacency, edge_handles)
+            ):
+                raise DefinitionValidationError(
+                    f"条件节点 {current} 有出口没有连接到公共后续 {natural_convergence}，不能让未连接的出口执行它"
+                )
+            convergence = natural_convergence
             if stop is not None and convergence is None:
                 convergence = stop
             branches: list[tuple[str, list[dict[str, Any]], str]] = []
@@ -298,7 +390,7 @@ def compile_canvas_graph(definition: Any, canvas_metadata: Any) -> dict[str, Any
                     if join_reference in emitted:
                         raise DefinitionValidationError(f"画布分支不是可结构化的 DAG，节点 {join_reference} 被多条路径重复进入")
                     join_task = copy.deepcopy(convergence_task)
-                    join_on = [terminal for _, _, terminal in branches]
+                    join_on = _compiled_join_on(join_reference, branches, incoming_order, explicit=True)
                     timeout = _explicit_join_timeout(join_task)
                     join_task["joinOn"] = join_on
                     join_task["timeoutSeconds"] = timeout
@@ -341,7 +433,7 @@ def compile_canvas_graph(definition: Any, canvas_metadata: Any) -> dict[str, Any
                             "name": "__auto_join",
                             "taskReferenceName": join_reference,
                             "type": "JOIN",
-                            "joinOn": [terminal for _, _, terminal in branches],
+                            "joinOn": _compiled_join_on(convergence, branches, incoming_order, explicit=False),
                         },
                     ]
                 )
@@ -358,3 +450,71 @@ def compile_canvas_graph(definition: Any, canvas_metadata: Any) -> dict[str, Any
     compiled = copy.deepcopy(definition)
     compiled["tasks"] = compiled_tasks
     return compiled
+
+
+def _compiler_tasks(tasks: list[Any]) -> bool:
+    for task in tasks:
+        if not isinstance(task, dict):
+            continue
+        reference = str(task.get("taskReferenceName") or "")
+        if task.get("type") == "FORK_JOIN" or reference.startswith("__auto_"):
+            return True
+        nested: list[list[Any]] = []
+        for branch in task.get("forkTasks") or []:
+            if isinstance(branch, list):
+                nested.append(branch)
+        for branch in (task.get("decisionCases") or {}).values():
+            if isinstance(branch, list):
+                nested.append(branch)
+        default_case = task.get("defaultCase")
+        if isinstance(default_case, list):
+            nested.append(default_case)
+        if any(_compiler_tasks(branch) for branch in nested):
+            return True
+    return False
+
+
+def _flatten_authored_tasks(tasks: list[Any], seen: set[str]) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    for task in tasks:
+        if not isinstance(task, dict):
+            continue
+        nested: list[list[Any]] = []
+        for branch in task.get("forkTasks") or []:
+            if isinstance(branch, list):
+                nested.append(branch)
+        for branch in (task.get("decisionCases") or {}).values():
+            if isinstance(branch, list):
+                nested.append(branch)
+        default_case = task.get("defaultCase")
+        if isinstance(default_case, list):
+            nested.append(default_case)
+        reference = str(task.get("taskReferenceName") or "")
+        if task.get("type") == "FORK_JOIN" or reference.startswith("__auto_"):
+            for branch in nested:
+                result.extend(_flatten_authored_tasks(branch, seen))
+            continue
+        if reference and reference not in seen:
+            seen.add(reference)
+            node = copy.deepcopy(task)
+            if isinstance(node.get("decisionCases"), dict):
+                node["decisionCases"] = {key: [] for key in node["decisionCases"]}
+            if isinstance(node.get("defaultCase"), list):
+                node["defaultCase"] = []
+            node.pop("forkTasks", None)
+            result.append(node)
+        for branch in nested:
+            result.extend(_flatten_authored_tasks(branch, seen))
+    return result
+
+
+def restore_authored_definition(definition: dict[str, Any], canvas_metadata: Any) -> dict[str, Any]:
+    """连线模式的版本快照保存的是编译结果。恢复草稿时拆回画布上的业务节点。"""
+    if not isinstance(definition, dict) or not isinstance(canvas_metadata, dict) or canvas_metadata.get("control_flow_mode") != "EDGES":
+        return definition
+    tasks = definition.get("tasks")
+    if not isinstance(tasks, list) or not _compiler_tasks(tasks):
+        return definition
+    restored = copy.deepcopy(definition)
+    restored["tasks"] = _flatten_authored_tasks(tasks, set())
+    return restored

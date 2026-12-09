@@ -333,9 +333,9 @@ def test_named_exit_string_operators_gain_missing_field_guards():
         _metadata([{"source": "trigger_form", "target": "condition"}]),
     )
     compiled_expression = compiled["tasks"][0]["expression"]
-    assert "($.left_0 != null && $.left_0.indexOf($.right_0) < 0)" in compiled_expression
-    assert "($.left_1 != null && $.left_1.indexOf($.right_1) == 0)" in compiled_expression
-    assert "($.left_2 != null && $.left_2.slice($.left_2.length - $.right_2.length) == $.right_2)" in compiled_expression
+    assert "($.left_0 != null && $.right_0 != null && $.left_0.indexOf($.right_0) < 0)" in compiled_expression
+    assert "($.left_1 != null && $.right_1 != null && $.left_1.indexOf($.right_1) == 0)" in compiled_expression
+    assert "($.left_2 != null && $.right_2 != null && $.left_2.slice($.left_2.length - $.right_2.length) == $.right_2)" in compiled_expression
     validate_conductor_definition(compiled)
 
 

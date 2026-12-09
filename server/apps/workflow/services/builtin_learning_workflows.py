@@ -27,7 +27,7 @@ LEARNING_CONDITION_EXITS_KEY = "condition_group_or_exits"
 LEARNING_GROUPS_RELATION_KEY = "condition_groups_relation_or"
 LEARNING_JOIN_KEY = "explicit_join_three"
 LEARNING_BRANCH_JOIN_KEY = "branch_then_join"
-LEARNING_ATOM_KEY = "bklite_notification"
+LEARNING_ATOM_KEY = "bklite_data_transform"
 LEARNING_JOIN_TIMEOUT_SECONDS = 1800
 
 _TERM = {
@@ -108,14 +108,14 @@ def _condition_task(reference: str, exits: list[dict[str, Any]]) -> dict[str, An
 
 
 def _notice(reference: str, body: str) -> dict[str, Any]:
+    """占位步骤只在本地回写步骤名，不依赖邮件渠道，下游可以直接读取。"""
     return {
         "name": LEARNING_ATOM_KEY,
         "taskReferenceName": reference,
         "type": "SIMPLE",
         "inputParameters": {
-            "notification_type": "EMAIL",
-            "title": body,
-            "body": body,
+            "data": {"step": body},
+            "queries": [{"name": "ready", "sql": "SELECT json_extract(payload, '$.step') AS step FROM input"}],
         },
     }
 

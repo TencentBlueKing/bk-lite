@@ -68,21 +68,11 @@ const OPERATOR_EXPRESSION: Record<ConditionOperator, (index: number) => string> 
   ENDS_WITH: (index) => `$.left_${index}.slice($.left_${index}.length - $.right_${index}.length) == $.right_${index}`,
 };
 
-/** 只给新的多出口条件组用。旧 ALL/ANY 仍走 OPERATOR_EXPRESSION，避免缺字段时从「满足」变成「不匹配」或抛错。 */
-const MISSING_FIELD_GUARD: Partial<Record<ConditionOperator, (index: number) => string>> = {
-  NEQ: (index) => `($.left_${index} != null && $.left_${index} != $.right_${index})`,
-  CONTAINS: (index) => `($.left_${index} != null && $.left_${index}.indexOf($.right_${index}) >= 0)`,
-  NOT_CONTAINS: (index) => `($.left_${index} != null && $.left_${index}.indexOf($.right_${index}) < 0)`,
-  STARTS_WITH: (index) => `($.left_${index} != null && $.left_${index}.indexOf($.right_${index}) == 0)`,
-  ENDS_WITH: (index) => `($.left_${index} != null && $.left_${index}.slice($.left_${index}.length - $.right_${index}.length) == $.right_${index})`,
-};
-
+/** 只给新的多出口条件组用。旧 ALL/ANY 仍走原比较，避免缺字段时从「满足」变成「不匹配」。 */
 function operatorExpression(operator: ConditionOperator, index: number, guardMissing: boolean): string {
-  if (guardMissing) {
-    const guarded = MISSING_FIELD_GUARD[operator];
-    if (guarded) return guarded(index);
-  }
-  return OPERATOR_EXPRESSION[operator](index);
+  const comparison = OPERATOR_EXPRESSION[operator](index);
+  if (!guardMissing) return comparison;
+  return `($.left_${index} != null && $.right_${index} != null && ${comparison})`;
 }
 
 const PREVIEW_OPERATOR: Record<ConditionOperator, string> = {
@@ -195,7 +185,8 @@ export function persistConditionConfiguration(previous: ConditionConfiguration, 
   const stillLegacy = isLegacyBooleanCondition(previous)
     && normalized.exits.length === 1
     && exit?.id === 'true'
-    && exit.groups.length === 1;
+    && exit.groups.length === 1
+    && exit.name.trim() === '满足';
   if (stillLegacy) {
     const group = exit.groups[0];
     return {
@@ -214,14 +205,16 @@ export function persistConditionConfiguration(previous: ConditionConfiguration, 
   };
 }
 
-function ruleIsEmpty(rule: ConditionRule): boolean {
+function ruleIsEmpty(rule: ConditionRule, allowEmptyLiteral: boolean): boolean {
   if (!rule.left.trim()) return true;
-  return rule.right === '' || rule.right === null || rule.right === undefined;
+  if (rule.right === null || rule.right === undefined) return true;
+  return rule.right === '' && !(allowEmptyLiteral && rule.rightKind === 'literal');
 }
 
 export function conditionSaveIssues(config: ConditionConfiguration | undefined): string[] {
   if (config?.fallback === false) return ['必须保留「不匹配」兜底'];
   const normalized = normalizeConditionConfiguration(config);
+  const allowEmptyLiteral = normalized.legacyBoolean;
   const issues: string[] = [];
   if (!normalized.exits.length) issues.push('至少需要一个命名出口');
   if (normalized.exits.length > CONDITION_EXIT_LIMIT) issues.push(`命名出口最多 ${CONDITION_EXIT_LIMIT} 个`);
@@ -240,7 +233,7 @@ export function conditionSaveIssues(config: ConditionConfiguration | undefined):
       if (!group.rules.length) issues.push(`出口「${label}」存在空规则组`);
       if (group.rules.length > CONDITION_RULE_LIMIT) issues.push(`每个规则组最多 ${CONDITION_RULE_LIMIT} 条规则`);
       total += group.rules.length;
-      if (group.rules.some(ruleIsEmpty)) issues.push('规则的左值和右值都不能为空');
+      if (group.rules.some((rule) => ruleIsEmpty(rule, allowEmptyLiteral))) issues.push('规则的左值和右值都不能为空');
     }
   }
   if (total > CONDITION_RULE_TOTAL_LIMIT) issues.push(`条件规则合计不能超过 ${CONDITION_RULE_TOTAL_LIMIT} 条`);
@@ -365,6 +358,75 @@ function andExitCovers(earlier: ConditionExit, later: ConditionExit): boolean {
 
 function exitCovers(earlier: ConditionExit, later: ConditionExit): boolean {
   return exitsStructurallyEqual(earlier, later) || andExitCovers(earlier, later);
+}
+
+function numericIntervalEmpty(rules: Array<ConditionRule & { right: number }>): boolean {
+  let lower = Number.NEGATIVE_INFINITY;
+  let upper = Number.POSITIVE_INFINITY;
+  let lowerInclusive = true;
+  let upperInclusive = true;
+  let hasLower = false;
+  let hasUpper = false;
+  for (const rule of rules) {
+    if (rule.operator === 'GT' || rule.operator === 'GTE') {
+      const inclusive = rule.operator === 'GTE';
+      if (!hasLower || rule.right > lower || (rule.right === lower && lowerInclusive && !inclusive)) {
+        lower = rule.right;
+        lowerInclusive = inclusive;
+        hasLower = true;
+      }
+    }
+    if (rule.operator === 'LT' || rule.operator === 'LTE') {
+      const inclusive = rule.operator === 'LTE';
+      if (!hasUpper || rule.right < upper || (rule.right === upper && upperInclusive && !inclusive)) {
+        upper = rule.right;
+        upperInclusive = inclusive;
+        hasUpper = true;
+      }
+    }
+  }
+  if (!hasLower || !hasUpper) return false;
+  if (lower > upper) return true;
+  return lower === upper && (!lowerInclusive || !upperInclusive);
+}
+
+function ruleSatisfies(rule: ConditionRule, value: number): boolean {
+  if (typeof rule.right !== 'number') return true;
+  if (rule.operator === 'EQ') return value === rule.right;
+  if (rule.operator === 'GT') return value > rule.right;
+  if (rule.operator === 'GTE') return value >= rule.right;
+  if (rule.operator === 'LT') return value < rule.right;
+  if (rule.operator === 'LTE') return value <= rule.right;
+  return true;
+}
+
+function andGroupContradicts(rules: ConditionRule[]): boolean {
+  const grouped = new Map<string, ConditionRule[]>();
+  for (const rule of rules) {
+    if (rule.rightKind !== 'literal' || rule.right === '' || rule.right === null || rule.right === undefined) continue;
+    grouped.set(rule.left, [...(grouped.get(rule.left) || []), rule]);
+  }
+  for (const bucket of grouped.values()) {
+    const equals = bucket.filter((rule) => rule.operator === 'EQ');
+    if (new Set(equals.map((rule) => JSON.stringify(rule.right))).size > 1) return true;
+    if (equals.some((rule) => bucket.some((other) => other.operator === 'NEQ' && other.right === rule.right))) return true;
+    const numbers = bucket.filter((rule): rule is ConditionRule & { right: number } => (
+      typeof rule.right === 'number' && ['EQ', 'GT', 'GTE', 'LT', 'LTE'].includes(rule.operator)
+    ));
+    if (numericIntervalEmpty(numbers)) return true;
+    if (equals.length === 1 && typeof equals[0].right === 'number' && numbers.some((rule) => !ruleSatisfies(rule, equals[0].right))) return true;
+  }
+  return false;
+}
+
+/** 同一 AND 组里明显不可能同时成立的规则。只提示，不挡住保存。 */
+export function conditionConflictWarnings(config: ConditionConfiguration | undefined): string[] {
+  const names: string[] = [];
+  for (const exit of normalizeConditionConfiguration(config).exits) {
+    const conflict = exit.groups.some((group) => group.logic === 'AND' && andGroupContradicts(group.rules));
+    if (conflict) names.push(exit.name.trim() || exit.id);
+  }
+  return [...new Set(names)];
 }
 
 /** 只提示，不进入保存失败。旧的单个 true 出口没有可比较的后出口。 */

@@ -657,6 +657,7 @@
       "conditionMismatchHint": "缺字段、类型不可比或命名出口都不成立时走此出口。运行时键仍是 false，不能删除。",
       "conditionSaveBlocked": "当前条件还不能保存",
       "conditionExitCovered": "出口『{later}』已被前面的出口『{earlier}』覆盖，按首条命中不会走到它。可以调整出口顺序或修改规则，也可以保持现状保存。",
+      "conditionExitConflict": "出口『{name}』里的规则互相矛盾，这组条件不会命中。",
       "groupAnd": "AND",
       "groupOr": "OR",
       "joinNode": "汇聚",
