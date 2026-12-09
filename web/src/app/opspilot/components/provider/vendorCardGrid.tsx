@@ -56,6 +56,8 @@ const VendorCardGrid: React.FC<VendorCardGridProps> = ({
     Modal.confirm({
       title: t('provider.vendor.deleteConfirm'),
       content: t('provider.vendor.deleteConfirmContent', undefined, { name: vendor.name }),
+      okText: t('common.delete'),
+      okButtonProps: { danger: true },
       onOk: async () => onDelete(vendor),
     });
   };
