@@ -9,8 +9,16 @@ from apps.job_mgmt.constants import OverwriteStrategy
 class FileDistributeTargetSerializer(OpenAPIRequestSerializer):
     """文件分发目标引用；执行端只信任这里声明并校验过的标识。"""
 
-    target_id = serializers.IntegerField(required=False, min_value=1)
-    node_id = serializers.CharField(required=False, max_length=100)
+    target_id = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        help_text="目标管理主机 ID。仅 target_source=manual 时填写，不要和 node_id 同时传",
+    )
+    node_id = serializers.CharField(
+        required=False,
+        max_length=100,
+        help_text="节点管理主机 ID。仅 target_source=node_mgmt 时填写，不要和 target_id 同时传",
+    )
     name = serializers.CharField(required=False, max_length=128)
     ip = serializers.IPAddressField(required=False)
     os = serializers.CharField(required=False, max_length=32)
@@ -88,45 +96,75 @@ class FileDistributeRequestSerializer(OpenAPIRequestSerializer):
     source_file_path，以及与 target_source 对应的 source_node_ids 或 source_target_ids。
     """
 
-    name = serializers.CharField(max_length=256)
+    published_examples = [
+        {
+            "name": "分发已上传文件",
+            "file_keys": ["job-files/package.tar.gz"],
+            "target_source": "manual",
+            "target_list": [{"target_id": 1}],
+            "target_path": "/tmp/patches/",
+        },
+        {
+            "name": "从目标管理源主机拉取",
+            "target_source": "manual",
+            "source_target_ids": [2],
+            "source_file_path": "/opt/app.tar",
+            "target_list": [{"target_id": 1}],
+            "target_path": "/tmp/patches/",
+        },
+        {
+            "name": "从节点管理源主机拉取",
+            "target_source": "node_mgmt",
+            "source_node_ids": ["node-src"],
+            "source_file_path": "/opt/app.tar",
+            "target_list": [{"node_id": "node-dst"}],
+            "target_path": "/tmp/patches/",
+        },
+    ]
+
+    name = serializers.CharField(max_length=256, help_text="作业名称")
     file_keys = serializers.ListField(
         child=serializers.CharField(max_length=512),
         required=False,
         min_length=1,
         max_length=100,
-        help_text="已上传文件的 file_key。与源主机拉取二选一",
+        help_text="已上传文件的 file_key。与源主机拉取二选一；不传源目标时必填",
     )
     source_node_ids = serializers.ListField(
         child=serializers.CharField(max_length=100),
         required=False,
         allow_empty=False,
         max_length=_SOURCE_ID_LIMIT,
-        help_text="节点管理源主机 ID。target_source=node_mgmt 时使用",
+        help_text="节点管理源主机 ID。仅 target_source=node_mgmt 且从源主机拉取时填写",
     )
     source_target_ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1),
         required=False,
         allow_empty=False,
         max_length=_SOURCE_ID_LIMIT,
-        help_text="目标管理源主机 ID。target_source=manual 时使用",
+        help_text="目标管理源主机 ID。仅 target_source=manual 且从源主机拉取时填写",
     )
     source_file_path = serializers.CharField(
         required=False,
         allow_blank=True,
         max_length=512,
-        help_text="源主机上的文件绝对路径。从源主机拉取时必填",
+        help_text="源主机上的文件绝对路径。从源主机拉取时必填，不能和 file_keys 同时传",
     )
     group_by_source = serializers.BooleanField(
         required=False,
-        help_text="多源时是否在目标路径下按源主机建子目录。未传时，多源为 true，单源为 false",
+        help_text="多源时是否在目标路径下按源主机建子目录。不传时多源为 true，单源为 false",
     )
-    target_source = serializers.ChoiceField(choices=["node_mgmt", "manual"])
+    target_source = serializers.ChoiceField(
+        choices=["node_mgmt", "manual"],
+        help_text="node_mgmt 只接受 node_id 和 source_node_ids；manual 只接受 target_id 和 source_target_ids",
+    )
     target_list = serializers.ListField(
         child=FileDistributeTargetSerializer(),
         min_length=1,
         max_length=500,
+        help_text="接收目标。node_mgmt 每项只填 node_id；manual 每项只填 target_id",
     )
-    target_path = serializers.CharField(max_length=512)
+    target_path = serializers.CharField(max_length=512, help_text="接收路径")
     overwrite_strategy = serializers.ChoiceField(
         choices=[choice[0] for choice in OverwriteStrategy.CHOICES],
         required=False,

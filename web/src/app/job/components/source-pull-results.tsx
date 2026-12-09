@@ -19,10 +19,10 @@ interface TargetResult {
 }
 
 export function sourceRows(files: JobRecordFile[] = []) {
-  const rows = new Map<number, { id: number; host: string; ip: string; count: number; bytes: number; error: string }>();
+  const rows = new Map<string, { id: string; host: string; ip: string; count: number; bytes: number; error: string }>();
   for (const f of files) {
     if (f.source_kind !== 'target' || !f.source_target_id) continue;
-    const id = f.source_target_id;
+    const id = String(f.source_target_id);
     const row = rows.get(id) || { id, host: f.source_target_name || '', ip: f.source_target_ip || '', count: 0, bytes: 0, error: '' };
     if (f.file_key) { row.count++; row.bytes += f.size || 0; }
     if (f.pull_error) row.error = f.pull_error;

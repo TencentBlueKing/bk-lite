@@ -21,12 +21,12 @@ from apps.job_mgmt.openapi_serializers import FileDistributeRequestSerializer
 from apps.job_mgmt.services.ansible_callback_service import handle_ansible_task_callback
 from apps.job_mgmt.services.celery_dispatch import dispatch_celery_task
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
-from apps.job_mgmt.services.execution_service import ExecutionAuthorizationError, ExecutionService
 from apps.job_mgmt.services.execution_cancellation_service import (
     ExecutionCancellationAuthorizationError,
     ExecutionCancellationError,
     request_execution_cancel,
 )
+from apps.job_mgmt.services.execution_service import ExecutionAuthorizationError, ExecutionService
 from apps.job_mgmt.services.nats_module_service import get_module_data, get_module_list
 from apps.job_mgmt.services.param_crypto import ParamCrypto
 from apps.job_mgmt.services.script_normalize import normalize_script_line_endings
@@ -666,15 +666,10 @@ def _validate_openapi_source_scope(target_source, source_node_ids, source_target
         authorized = len(targets) == len(set(source_ids)) and all(is_team_authorized(item.team, authorized_team_ids) for item in targets)
     else:
         source_ids = list(source_node_ids or [])
-        authorized = (
-            Node.objects.filter(
-                id__in=source_ids,
-                nodeorganization__organization__in=authorized_team_ids,
-            )
-            .distinct()
-            .count()
-            == len(set(source_ids))
-        )
+        authorized = Node.objects.filter(
+            id__in=source_ids,
+            nodeorganization__organization__in=authorized_team_ids,
+        ).distinct().count() == len(set(source_ids))
     if not authorized:
         return "部分源目标不存在或无权访问该组织的源目标"
     return None
@@ -805,7 +800,14 @@ def _run_openapi_source_file_distribute(
     method="POST",
     schema=FileDistributeRequestSerializer,
     inject="team_list_with_user",
-    summary="提交文件分发作业：已上传文件传 file_keys，从源主机拉取传 source_node_ids 或 source_target_ids 以及 source_file_path，两种入口互斥（组织口径：API 令牌绑定组织精确匹配，不级联子组织）",
+    summary=(
+        "提交文件分发作业。已上传文件只传 file_keys；从源主机拉取不要传 file_keys，"
+        "节点管理传 source_node_ids，目标管理传 source_target_ids，并传 source_file_path。"
+        "target_source=node_mgmt 时 target_list 只填 node_id，manual 时只填 target_id。"
+        "字段或来源不匹配返回 SCHEMA_INVALID，目标不在授权组织返回 TEAM_OUT_OF_SCOPE，"
+        "源路径或同机单源不合法返回 BUSINESS_REJECTED"
+        "（组织口径：API 令牌绑定组织精确匹配，不级联子组织）"
+    ),
 )
 def openapi_file_distribute(
     name,

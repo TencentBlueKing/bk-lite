@@ -24,6 +24,7 @@ import {
   formatFieldRange,
   formatSchemaType,
   formatSchemaValue,
+  documentedExamples,
   generateCurlCommand,
   generateSamplePayload,
   generateSchemaExample,
@@ -77,14 +78,21 @@ const OpenApiDocsDetail: React.FC<OpenApiDocsDetailProps> = ({
         key: 'name',
         width: 176,
         render: (name: string, record) => (
-          <div className="flex min-w-0 items-center gap-1.5">
-            <EllipsisWithTooltip
-              text={name}
-              className="min-w-0 flex-1 truncate whitespace-nowrap font-mono text-xs font-semibold text-[var(--color-text-1)]"
-            />
-            {record.required && (
-              <span className="text-[10px] font-bold leading-none text-[var(--color-fail)]">*</span>
-            )}
+          <div className="min-w-0 py-0.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <EllipsisWithTooltip
+                text={name}
+                className="min-w-0 flex-1 truncate whitespace-nowrap font-mono text-xs font-semibold text-[var(--color-text-1)]"
+              />
+              {record.required && (
+                <span className="text-[10px] font-bold leading-none text-[var(--color-fail)]">*</span>
+              )}
+            </div>
+            {record.schema.description ? (
+              <div className="mt-0.5 whitespace-normal text-[11px] leading-4 text-[var(--color-text-3)]">
+                {record.schema.description}
+              </div>
+            ) : null}
           </div>
         ),
       },
@@ -167,6 +175,18 @@ const OpenApiDocsDetail: React.FC<OpenApiDocsDetailProps> = ({
     if (!selectedRow?.requestSchema) return null;
     return generateSamplePayload(selectedRow.requestSchema);
   }, [selectedRow]);
+
+  const requestExamples = useMemo(() => {
+    if (!selectedRow?.requestSchema) return [];
+    return documentedExamples(selectedRow.requestSchema);
+  }, [selectedRow]);
+
+  const exampleLabel = (payload: Record<string, unknown>, index: number): string => {
+    if ('file_keys' in payload) return t('system.settings.openapiDocs.exampleUploadedFile');
+    if ('source_node_ids' in payload) return t('system.settings.openapiDocs.exampleNodeSource');
+    if ('source_target_ids' in payload) return t('system.settings.openapiDocs.exampleTargetSource');
+    return `${t('system.settings.openapiDocs.samplePayload')} ${index + 1}`;
+  };
 
   const responseExample = useMemo(() => {
     if (!selectedRow?.responseSchema) return null;
@@ -388,18 +408,34 @@ const OpenApiDocsDetail: React.FC<OpenApiDocsDetailProps> = ({
                           />
                         </div>
 
-                        {samplePayload ? (
-                          <div>
-                            <div className="mb-1 text-xs font-medium text-[var(--color-text-2)]">
-                              {t('system.settings.openapiDocs.samplePayload')}
+                        {(requestExamples.length ? requestExamples : samplePayload ? [samplePayload] : []).map(
+                          (payload, index) => (
+                            <div key={`${exampleLabel(payload, index)}-${index}`}>
+                              <div className="mb-1 text-xs font-medium text-[var(--color-text-2)]">
+                                {requestExamples.length
+                                  ? exampleLabel(payload, index)
+                                  : t('system.settings.openapiDocs.samplePayload')}
+                              </div>
+                              <CodeSnippet
+                                value={JSON.stringify(payload, null, 2)}
+                                copyable
+                                className={DETAIL_SNIPPET_CLASS}
+                              />
+                              {selectedRow && index > 0 ? (
+                                <div className="mt-2">
+                                  <div className="mb-1 text-xs font-medium text-[var(--color-text-2)]">
+                                    {t('system.settings.openapiDocs.examplePersonal')}
+                                  </div>
+                                  <CodeSnippet
+                                    value={generateCurlCommand(selectedRow, 'personal', origin, payload)}
+                                    copyable
+                                    className={DETAIL_SNIPPET_CLASS}
+                                  />
+                                </div>
+                              ) : null}
                             </div>
-                            <CodeSnippet
-                              value={JSON.stringify(samplePayload, null, 2)}
-                              copyable
-                              className={DETAIL_SNIPPET_CLASS}
-                            />
-                          </div>
-                        ) : null}
+                          ),
+                        )}
                       </div>
                     ),
                   },
