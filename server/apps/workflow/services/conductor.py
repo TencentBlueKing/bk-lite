@@ -72,6 +72,7 @@ _TASK_DEFAULTS = {
     "forkTasks": [],
     "joinOn": [],
     "loopOver": [],
+    "inputParameters": {},
     "metadata": {},
     "onStateChange": {},
 }
@@ -94,9 +95,7 @@ def _comparable_workflow_definition(definition: dict[str, Any]) -> dict[str, Any
         embedded = task.get("taskDefinition")
         if isinstance(embedded, dict):
             normalized = {
-                key: embedded[key]
-                for key in ("name", "retryCount", "timeoutSeconds", "timeoutPolicy", "responseTimeoutSeconds")
-                if key in embedded
+                key: embedded[key] for key in ("name", "retryCount", "timeoutSeconds", "timeoutPolicy", "responseTimeoutSeconds") if key in embedded
             }
             # 引擎读回时总会补 totalTimeoutSeconds=0；0 表示仍使用 timeoutSeconds。
             normalized["totalTimeoutSeconds"] = embedded.get("totalTimeoutSeconds", 0)

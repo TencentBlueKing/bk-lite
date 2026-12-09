@@ -1096,9 +1096,9 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     });
   };
 
-  const changeJoinTimeout = (timeoutSeconds: number) => {
+  const changeJoinConfig = (timeoutSeconds: number, timeoutPolicy: 'TIME_OUT_WF' | 'ALERT_ONLY' | 'CONTINUE') => {
     if (readOnly || !definition || !selectedTask || !isExplicitJoinTask(selectedTask)) return;
-    commit(configureJoinTask(definition, selectedTask.taskReferenceName, timeoutSeconds));
+    commit(configureJoinTask(definition, selectedTask.taskReferenceName, timeoutSeconds, timeoutPolicy));
   };
 
   const changeApproval = (patch: Partial<{ title: string; description: string; candidates: string[]; publicContext: Record<string, string> }>) => {
@@ -1912,7 +1912,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
               }))}
               readOnly={formReadOnly}
               nodeTitle={resolveEditableNodeTitle(t('workflowOrchestration.editor.joinNode', '汇聚'))}
-              onTimeoutChange={changeJoinTimeout}
+              onConfigChange={changeJoinConfig}
               onNodeTitleChange={changeTaskTitle}
             />}
             {selectedTask.type === 'HUMAN' && <Form className="flex flex-col gap-5" layout="vertical">

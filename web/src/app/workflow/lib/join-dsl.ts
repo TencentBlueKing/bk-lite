@@ -53,7 +53,7 @@ function canvasNodeTitle(nodeTitles: Record<string, string> | undefined, referen
 export function mutexJoinMessage(joinId: string, conditionId: string, nodeTitles?: Record<string, string>): string {
   const joinTitle = canvasNodeTitle(nodeTitles, joinId);
   const conditionTitle = canvasNodeTitle(nodeTitles, conditionId);
-  return `汇聚『${joinTitle}』不能同时接入条件『${conditionTitle}』的多条互斥出口。请让各支路分别连到同一个业务节点，不要用汇聚节点等互斥出口。`;
+  return `汇聚『${joinTitle}』不能同时接入『${conditionTitle}』的多条互斥出口。请让各支路分别连到同一个业务节点，不要用汇聚节点等互斥出口。`;
 }
 
 export interface JoinLane {
@@ -82,7 +82,20 @@ export function joinTimeoutSeconds(task: ConductorTask): number | undefined {
   return undefined;
 }
 
-export function configureJoinTask(definition: ConductorDefinition, reference: string, timeoutSeconds: number): ConductorDefinition {
+export type JoinTimeoutPolicy = 'TIME_OUT_WF' | 'ALERT_ONLY' | 'CONTINUE';
+
+export function joinTimeoutPolicy(task: ConductorTask): JoinTimeoutPolicy {
+  const value = task.inputParameters?.timeoutPolicy ?? task.timeoutPolicy;
+  if (value === 'ALERT_ONLY' || value === 'CONTINUE' || value === 'TIME_OUT_WF') return value;
+  return 'TIME_OUT_WF';
+}
+
+export function configureJoinTask(
+  definition: ConductorDefinition,
+  reference: string,
+  timeoutSeconds: number,
+  timeoutPolicy: JoinTimeoutPolicy = 'TIME_OUT_WF',
+): ConductorDefinition {
   return {
     ...definition,
     tasks: definition.tasks.map((task) => {
@@ -91,8 +104,10 @@ export function configureJoinTask(definition: ConductorDefinition, reference: st
       return {
         ...task,
         timeoutSeconds,
-        timeoutPolicy: 'TIME_OUT_WF' as const,
-        inputParameters: { ...(task.inputParameters || {}), timeoutSeconds },
+        timeoutPolicy,
+        optional: timeoutPolicy === 'CONTINUE',
+        permissive: timeoutPolicy === 'ALERT_ONLY',
+        inputParameters: { ...(task.inputParameters || {}), timeoutSeconds, timeoutPolicy },
       };
     }),
   };
@@ -144,7 +159,7 @@ export function mutexJoinIssues(
   edges: CanvasEdgeRef[],
   nodeTitles?: Record<string, string>,
 ): string[] {
-  const conditionIds = new Set(definition.tasks.filter((task) => task.type === 'SWITCH' && task.name === 'condition').map((task) => task.taskReferenceName));
+  const conditionIds = new Set(definition.tasks.filter((task) => task.type === 'SWITCH').map((task) => task.taskReferenceName));
   const joins = definition.tasks.filter(isExplicitJoinTask).map((task) => task.taskReferenceName);
   if (!conditionIds.size || !joins.length) return [];
   const incoming = new Map<string, CanvasEdgeRef[]>();
@@ -188,8 +203,9 @@ export function explicitJoinSaveIssues(
     const outgoing = edges.filter((edge) => edge.source === reference);
     if (incoming.length < 2) issues.push(`汇聚节点 ${reference} 至少需要两条入边`);
     if (outgoing.length > 1) issues.push(`汇聚节点 ${reference} 只能有一条出边`);
-    if (joinTimeoutSeconds(task) === undefined) issues.push(`汇聚节点 ${reference} 必须配置 1 到 ${JOIN_TIMEOUT_MAX_SECONDS} 秒的超时，超时后失败`);
-    if (task.timeoutPolicy && task.timeoutPolicy !== 'TIME_OUT_WF') issues.push(`汇聚节点 ${reference} 超时后只能失败`);
+    if (joinTimeoutSeconds(task) === undefined) issues.push(`汇聚节点 ${reference} 必须配置 1 到 ${JOIN_TIMEOUT_MAX_SECONDS} 秒的超时`);
+    const policy = task.inputParameters?.timeoutPolicy ?? task.timeoutPolicy;
+    if (policy && !['TIME_OUT_WF', 'ALERT_ONLY', 'CONTINUE'].includes(String(policy))) issues.push(`汇聚节点 ${reference} 的超时策略只能是失败、告警或继续`);
   }
   issues.push(...mutexJoinIssues(definition, edges, nodeTitles));
   return issues;
@@ -211,6 +227,23 @@ export function collectCanvasControlIssues(
   }
   issues.push(...explicitJoinSaveIssues(definition, edges, metadata.node_titles));
   return issues;
+}
+
+export function executionJoinLanes(
+  joinOn: unknown,
+  nodes: Array<{ reference: string; name: string; state: ExecutionNodeState }>,
+  joinState: ExecutionNodeState | undefined,
+): JoinLane[] {
+  if (!Array.isArray(joinOn)) return [];
+  const ids = joinOn.filter((item): item is string => typeof item === 'string' && item.length > 0 && !item.startsWith('__auto_'));
+  const labels = ids.map((id) => nodes.find((node) => node.reference === id)?.name || id);
+  const counts = new Map<string, number>();
+  labels.forEach((label) => counts.set(label, (counts.get(label) || 0) + 1));
+  return ids.map((id, index) => ({
+    id,
+    label: (counts.get(labels[index]) || 0) > 1 ? `${labels[index]} · ${id}` : labels[index],
+    status: joinLaneStatus(nodes.find((node) => node.reference === id)?.state, joinState, true),
+  }));
 }
 
 export function joinLaneStatus(

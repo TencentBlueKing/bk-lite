@@ -74,20 +74,21 @@ function conditionCanvasBranches(task: ConductorTask, metadata: WorkflowCanvasMe
 
 function explicitJoinLanes(task: ConductorTask, metadata: WorkflowCanvasMetadata): JoinLane[] | undefined {
   if (!isExplicitJoinTask(task)) return undefined;
-  const seen = new Set<string>();
-  const lanes: JoinLane[] = [];
+  const sources: string[] = [];
   for (const edge of metadata.edges || []) {
     if (edge.target !== task.taskReferenceName) continue;
     const source = String(edge.source);
-    if (seen.has(source)) continue;
-    seen.add(source);
-    lanes.push({
-      id: source,
-      label: resolveCanvasNodeTitle(metadata.node_titles?.[source], source),
-      status: 'idle',
-    });
+    if (sources.includes(source)) continue;
+    sources.push(source);
   }
-  return lanes;
+  const labels = sources.map((source) => resolveCanvasNodeTitle(metadata.node_titles?.[source], source));
+  const counts = new Map<string, number>();
+  labels.forEach((label) => counts.set(label, (counts.get(label) || 0) + 1));
+  return sources.map((source, index) => ({
+    id: source,
+    label: (counts.get(labels[index]) || 0) > 1 ? `${labels[index]} · ${source}` : labels[index],
+    status: 'idle' as const,
+  }));
 }
 
 export function projectApprovalCanvasEdges(definition: ConductorDefinition, edges: Edge[]): Edge[] {

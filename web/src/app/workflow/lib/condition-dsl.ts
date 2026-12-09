@@ -356,8 +356,25 @@ function andExitCovers(earlier: ConditionExit, later: ConditionExit): boolean {
   });
 }
 
+function singleRuleExit(exit: ConditionExit, rule: ConditionRule): ConditionExit {
+  return {
+    ...exit,
+    groupsRelation: 'AND',
+    groups: [{ id: `${exit.id}_coverage`, logic: 'AND', rules: [rule] }],
+  };
+}
+
+function orExitCovers(earlier: ConditionExit, later: ConditionExit): boolean {
+  const [group] = earlier.groups;
+  if (earlier.groupsRelation !== 'AND' || earlier.groups.length !== 1 || group?.logic !== 'OR') return false;
+  return group.rules.some((rule) => {
+    const candidate = singleRuleExit(earlier, rule);
+    return exitsStructurallyEqual(candidate, later) || andExitCovers(candidate, later);
+  });
+}
+
 function exitCovers(earlier: ConditionExit, later: ConditionExit): boolean {
-  return exitsStructurallyEqual(earlier, later) || andExitCovers(earlier, later);
+  return exitsStructurallyEqual(earlier, later) || andExitCovers(earlier, later) || orExitCovers(earlier, later);
 }
 
 function numericIntervalEmpty(rules: Array<ConditionRule & { right: number }>): boolean {
@@ -414,17 +431,24 @@ function andGroupContradicts(rules: ConditionRule[]): boolean {
       typeof rule.right === 'number' && ['EQ', 'GT', 'GTE', 'LT', 'LTE'].includes(rule.operator)
     ));
     if (numericIntervalEmpty(numbers)) return true;
-    if (equals.length === 1 && typeof equals[0].right === 'number' && numbers.some((rule) => !ruleSatisfies(rule, equals[0].right))) return true;
+    const equalRight = equals[0]?.right;
+    if (equals.length === 1 && typeof equalRight === 'number' && numbers.some((rule) => !ruleSatisfies(rule, equalRight))) return true;
   }
   return false;
 }
 
-/** 同一 AND 组里明显不可能同时成立的规则。只提示，不挡住保存。 */
+function exitContradicts(exit: ConditionExit): boolean {
+  if (exit.groups.some((group) => group.logic === 'AND' && andGroupContradicts(group.rules))) return true;
+  if (exit.groupsRelation !== 'AND') return false;
+  const rules = exit.groups.filter((group) => group.logic === 'AND').flatMap((group) => group.rules);
+  return andGroupContradicts(rules);
+}
+
+/** 同一 AND 组合里明显不可能同时成立的规则。只提示，不挡住保存。 */
 export function conditionConflictWarnings(config: ConditionConfiguration | undefined): string[] {
   const names: string[] = [];
   for (const exit of normalizeConditionConfiguration(config).exits) {
-    const conflict = exit.groups.some((group) => group.logic === 'AND' && andGroupContradicts(group.rules));
-    if (conflict) names.push(exit.name.trim() || exit.id);
+    if (exitContradicts(exit)) names.push(exit.name.trim() || exit.id);
   }
   return [...new Set(names)];
 }
