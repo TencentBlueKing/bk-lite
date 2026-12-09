@@ -38,6 +38,9 @@ const node: ApplicationTopologyBandNode = {
   monitorId: '',
   badge: null,
   category: 'host',
+  processes: [],
+  processOverflow: 0,
+  boxHeight: 68,
   x: 0,
   y: 0,
 };

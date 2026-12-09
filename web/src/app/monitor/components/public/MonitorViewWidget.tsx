@@ -15,6 +15,7 @@ import { useEmbeddedOpenAction } from './useEmbeddedOpenLink';
 export interface MonitorViewWidgetProps {
   monitorId: string;
   metricKey?: string;
+  processName?: string;
   onHeaderAction?: (action: React.ReactNode) => void;
   hideOpenLink?: boolean;
 }
@@ -22,6 +23,7 @@ export interface MonitorViewWidgetProps {
 const MonitorViewWidget = ({
   monitorId,
   metricKey,
+  processName,
   onHeaderAction,
   hideOpenLink,
 }: MonitorViewWidgetProps) => {
@@ -118,6 +120,7 @@ const MonitorViewWidget = ({
         plugins={context.plugins}
         form={context.form}
         preferredMetricKey={metricKey}
+        preferredProcessName={processName}
       />
     </div>,
   );
