@@ -483,6 +483,14 @@ class CollectConfigUpdateService:
             raise HandEditedCollectConfigError("采集配置已手改，禁止一键覆盖")
         template = CollectConfigUpdateService._resolve_template(config_obj)
         context = CollectConfigUpdateService._build_render_context(config_obj, payload)
+        from apps.monitor.services.collect_config_rerender import (
+            merged_env_for_redispatch,
+            restore_disk_template_variables,
+        )
+
+        restore_disk_template_variables(template.content, context, original, config_obj.monitor_instance)
+        stored_env = payload.get("env_config") if isinstance(payload.get("env_config"), dict) else None
+        env_to_write = merged_env_for_redispatch(config_obj, stored_env)
         controller = Controller(
             {
                 "collector": config_obj.collector,
@@ -501,10 +509,10 @@ class CollectConfigUpdateService:
         if config_obj.vault_credential_id:
             rendered = _retain_vault_template_content(config_obj, original, rendered)
         try:
-            CollectConfigUpdateService._write_content(node_mgmt, config_obj, rendered)
+            CollectConfigUpdateService._write_content(node_mgmt, config_obj, rendered, env_to_write)
         except Exception as exc:
             try:
-                CollectConfigUpdateService._write_content(node_mgmt, config_obj, original)
+                CollectConfigUpdateService._write_content(node_mgmt, config_obj, original, stored_env if env_to_write is not None else None)
             except Exception:
                 logger.exception(
                     "event=collect_config_update_rollback_failed config_id=%s failed_stage=rollback error_type=rollback_error",
