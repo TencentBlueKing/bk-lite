@@ -1559,7 +1559,10 @@
       "deactivateAll": "取消",
       "pinColumn": "冻结此列",
       "unpinColumn": "取消冻结",
-      "clearQuery": "清空查询"
+      "clearQuery": "清空查询",
+      "batchSelect": "批量选择",
+      "batchSelectTitle": "批量选择资产",
+      "batchSelectKeyword": "搜索名称或实例 ID"
     },
     "monitorObject": "对象",
     "object": {

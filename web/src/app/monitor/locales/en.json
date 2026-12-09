@@ -1559,7 +1559,10 @@
       "deactivateAll": "Off",
       "pinColumn": "Freeze column",
       "unpinColumn": "Unfreeze",
-      "clearQuery": "Clear Query"
+      "clearQuery": "Clear Query",
+      "batchSelect": "Batch select",
+      "batchSelectTitle": "Batch select assets",
+      "batchSelectKeyword": "Search name or instance ID"
     },
     "monitorObject": "Object",
     "object": {
