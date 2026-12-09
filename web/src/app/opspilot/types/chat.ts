@@ -62,6 +62,7 @@ export interface UserChoiceRequestValue {
   node_id: string;
   choice_id: string;
   purpose?: 'job_target' | 'job_confirmation';
+  job_targets?: string[];
   a2ui?: A2UIReportContract;
   title: string;
   description?: string;

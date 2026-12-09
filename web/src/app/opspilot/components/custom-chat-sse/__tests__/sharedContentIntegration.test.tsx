@@ -76,6 +76,17 @@ const events = [
   },
   {
     type: "CUSTOM",
+    name: "user_choice_request",
+    value: {
+      choice_id: "job-confirmation",
+      purpose: "job_confirmation",
+      title: "待确认作业",
+      options: ["确认执行", "取消"],
+      job_targets: ["节点 A 192.0.2.1", "节点 B 192.0.2.2"],
+    },
+  },
+  {
+    type: "CUSTOM",
     name: "planned_execution_step",
     value: { phase: "start", step_index: 1, total_steps: 1, objective: "扫描" },
   },
@@ -94,6 +105,9 @@ describe("one content model across live and both history adapters", () => {
     );
     const history = replayChatContent(events);
     expect(live).toEqual(history);
+    expect(history.userChoiceRequests?.find((request) => request.choice_id === "job-confirmation")?.job_targets).toEqual([
+      "节点 A 192.0.2.1", "节点 B 192.0.2.2",
+    ]);
     const debug = processHistoryMessageWithExtras(events, "bot");
     const platform = mapPlatformMessages([
       { id: "m1", role: "assistant", content: events },
