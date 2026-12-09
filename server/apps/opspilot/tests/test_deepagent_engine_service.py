@@ -332,6 +332,7 @@ class _FakeGraphBuilder:
 
 def test_should_use_lightweight_direct_reply():
     from apps.opspilot.metis.llm.chain.node import ToolsNodes
+    from apps.opspilot.metis.llm.tools.resident_builtins import forced_resident_steps
 
     assert ToolsNodes._should_use_lightweight_direct_reply([], []) is True
     assert ToolsNodes._should_use_lightweight_direct_reply([], None) is True
@@ -339,9 +340,10 @@ def test_should_use_lightweight_direct_reply():
     assert ToolsNodes._should_use_lightweight_direct_reply([_tool("shell")], []) is False
     assert ToolsNodes._should_use_lightweight_direct_reply([_tool("shell"), _tool("request_user_choice")], []) is False
     assert ToolsNodes._should_use_lightweight_direct_reply([], ["/skills/"]) is False
-    assert ToolsNodes._attachment_request_needs_planner([_tool("generate_attachment_file")], "生成一个excel文件") is True
-    assert ToolsNodes._attachment_request_needs_planner([_tool("generate_attachment_file")], "你好") is False
+    assert bool(forced_resident_steps("生成一个excel文件", {"generate_attachment_file"})) is True
+    assert bool(forced_resident_steps("你好", {"generate_attachment_file"})) is False
     assert ToolsNodes._should_use_lightweight_direct_reply([_tool("generate_attachment_file")], []) is True
+    assert ToolsNodes._should_use_lightweight_direct_reply([_tool("get_current_time")], []) is True
 
 
 def test_should_use_lightweight_after_empty_plan():
@@ -663,9 +665,9 @@ class TestBuildDeepagentNodes:
         assert captured["create_kwargs"]["skills"] == ["/skills/"]
 
     def test_empty_plan_with_registered_tools_lists_them(self):
-        """寒暄式空计划仍要带上已配置工具名，不能对用户说没有工具。"""
+        """寒暄式空计划仍要带上已配置的业务工具名，不能对用户说没有工具。"""
         node = ToolsNodes()
-        node.all_tools = [_tool("get_current_time")]
+        node.all_tools = [_tool("shell")]
         req = _request(user_message="你当前有哪些可以调用的工具")
         captured = {}
 
@@ -675,13 +677,13 @@ class TestBuildDeepagentNodes:
                 req,
                 captured,
                 plan_payload={"goal": "说明可用工具", "steps": []},
-                direct_reply_content="可以调用 get_current_time。",
+                direct_reply_content="可以调用 shell。",
             )
 
         system_text = str(captured["direct_reply_calls"][0][0].content)
         assert "当前没有可用工具与技能" not in system_text
         assert "当前可用工具:" in system_text
-        assert "get_current_time" in system_text
+        assert "shell" in system_text
 
     def test_empty_plan_does_not_list_resident_attachment_tool(self):
         node = ToolsNodes()
@@ -701,6 +703,25 @@ class TestBuildDeepagentNodes:
         system_text = str(captured["direct_reply_calls"][0][0].content)
         assert "当前可用工具:" not in system_text
         assert "generate_attachment_file" not in system_text
+
+    def test_empty_plan_does_not_list_resident_clock_tool(self):
+        node = ToolsNodes()
+        node.all_tools = [_tool("get_current_time")]
+        req = _request(user_message="你好")
+        captured = {}
+
+        with patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None):
+            self._run_wrapper(
+                node,
+                req,
+                captured,
+                plan_payload={"goal": "问候", "steps": []},
+                direct_reply_content="你好！",
+            )
+
+        system_text = str(captured["direct_reply_calls"][0][0].content)
+        assert "当前可用工具:" not in system_text
+        assert "get_current_time" not in system_text
 
     def test_use_skills_step_materializes_sandbox_and_enables_fs(self):
         node = ToolsNodes()
