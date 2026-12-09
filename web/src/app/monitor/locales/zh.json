@@ -70,6 +70,8 @@
         "locked": "这轮没有扫描，锁还被占着"
       },
       "scanProblemsOnly": "只看异常",
+      "batchDeleteConfirm": "确定删除选中的 {count} 条策略？",
+      "batchDeletePartial": "已删除 {succeeded} 条，{failed} 条删除失败",
       "noticeSetting": "通知设置",
       "noticeResult": "通知结果",
       "noticeFailedOnly": "只看通知失败",

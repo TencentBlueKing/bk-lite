@@ -70,6 +70,8 @@
       },
       "lockedRounds": "Skipped {rounds} rounds in a row",
       "scanProblemsOnly": "Problems only",
+      "batchDeleteConfirm": "Delete the {count} selected policies?",
+      "batchDeletePartial": "Deleted {succeeded}, {failed} failed",
       "noticeSetting": "Notification setting",
       "noticeResult": "Notification result",
       "noticeFailedOnly": "Failed notifications only",
