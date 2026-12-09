@@ -1,4 +1,4 @@
-"""按团队幂等写入条件组 / 汇聚学习用内置流程。
+"""按团队幂等写入条件组 / 汇聚 Demo 实例内置流程。
 
 画布上保存的是编排草稿（顶层节点 + edges + condition_nodes），
 发布版本保存编译后的 Conductor 定义。模版市场复制走草稿，侧栏才能点开。
@@ -230,10 +230,10 @@ def _condition_exits_workflow() -> dict[str, Any]:
         _notice("send_alert", "发告警（学习占位）"),
         _notice("manual_review", "人工复核（学习占位）"),
     ]
-    description = "学习用条件组示例。成功出口判断结果码等于 0；失败出口组内 OR（结果码不等于 0，或错误信息包含 failed）；其余走不匹配。复制后打开条件侧栏可看到规则组。"
+    description = "Demo 实例，条件组示例。成功出口判断结果码等于 0；失败出口组内 OR（结果码不等于 0，或错误信息包含 failed）；其余走不匹配。复制后打开条件侧栏可看到规则组。"
     return {
         "key": LEARNING_CONDITION_EXITS_KEY,
-        "name": "学习用：条件组多出口分流",
+        "name": "Demo 实例：条件组多出口分流",
         "description": description,
         "definition": _definition(description, tasks),
         "metadata": _metadata(
@@ -295,10 +295,10 @@ def _groups_relation_workflow() -> dict[str, Any]:
         _notice("run_release", "执行发布（学习占位）"),
         _notice("manual_review", "人工复核（学习占位）"),
     ]
-    description = "学习用条件组示例。同一出口两组、组间 OR：（环境等于 prod 且区域等于 cn）或强制放行。复制后打开条件侧栏可看到组间关系与预览。"
+    description = "Demo 实例，条件组示例。同一出口两组、组间 OR：（环境等于 prod 且区域等于 cn）或强制放行。复制后打开条件侧栏可看到组间关系与预览。"
     return {
         "key": LEARNING_GROUPS_RELATION_KEY,
-        "name": "学习用：条件组间 OR",
+        "name": "Demo 实例：条件组间 OR",
         "description": description,
         "definition": _definition(description, tasks),
         "metadata": _metadata(
@@ -341,10 +341,10 @@ def _explicit_join_workflow() -> dict[str, Any]:
         _join("join_z", ["pull_hosts", "pull_ticket", "confirm_backup"]),
         _notice("apply_change", "执行变更（学习占位）"),
     ]
-    description = "学习用汇聚示例。主机清单、变更单、备份确认三路汇入显式汇聚，全到齐后执行变更；超时 30 分钟按失败处理。复制后打开汇聚侧栏可看到超时。"
+    description = "Demo 实例，汇聚示例。主机清单、变更单、备份确认三路汇入显式汇聚，全到齐后执行变更；超时 30 分钟按失败处理。复制后打开汇聚侧栏可看到超时。"
     return {
         "key": LEARNING_JOIN_KEY,
-        "name": "学习用：汇聚三入一出",
+        "name": "Demo 实例：汇聚三入一出",
         "description": description,
         "definition": _definition(description, tasks),
         "metadata": _metadata(
@@ -401,10 +401,10 @@ def _branch_then_join_workflow() -> dict[str, Any]:
         _notice("publish_release", "发布（学习占位）"),
         _notice("notify_skip", "发通知（学习占位）"),
     ]
-    description = "学习用条件组与汇聚示例。prod 出口后审批和备份并行汇聚再发布；不匹配出口单独通知，互斥出口不直连同一汇聚。"
+    description = "Demo 实例，条件组与汇聚示例。prod 出口后审批和备份并行汇聚再发布；不匹配出口单独通知，互斥出口不直连同一汇聚。"
     return {
         "key": LEARNING_BRANCH_JOIN_KEY,
-        "name": "学习用：条件组分支后再汇聚",
+        "name": "Demo 实例：条件组分支后再汇聚",
         "description": description,
         "definition": _definition(description, tasks),
         "metadata": _metadata(

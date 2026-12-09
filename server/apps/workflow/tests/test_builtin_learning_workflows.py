@@ -39,12 +39,13 @@ def _join_ons(tasks):
 def test_learning_templates_keep_group_relation_and_join_shape():
     items = _by_key()
     assert [item["name"] for item in build_builtin_learning_workflows()] == [
-        "学习用：条件组多出口分流",
-        "学习用：条件组间 OR",
-        "学习用：汇聚三入一出",
-        "学习用：条件组分支后再汇聚",
+        "Demo 实例：条件组多出口分流",
+        "Demo 实例：条件组间 OR",
+        "Demo 实例：汇聚三入一出",
+        "Demo 实例：条件组分支后再汇聚",
     ]
-    assert all("[TDD/BDD]" not in item["name"] and "学习用" in item["name"] for item in items.values())
+    assert all("[TDD/BDD]" not in item["name"] and "学习用" not in item["name"] for item in items.values())
+    assert all(item["description"].startswith("Demo 实例，") for item in items.values())
     assert all(len(item["description"]) <= 500 for item in items.values())
 
     exits = items[LEARNING_CONDITION_EXITS_KEY]
@@ -95,9 +96,26 @@ def test_ensure_builtin_learning_workflows_are_idempotent_and_copyable(mocker):
     second = ensure_builtin_learning_workflows(team_id=1, username="admin", domain="domain.com")
 
     assert [item.pk for item in first] == [item.pk for item in second]
+    assert [item.name for item in second] == [
+        "Demo 实例：条件组多出口分流",
+        "Demo 实例：条件组间 OR",
+        "Demo 实例：汇聚三入一出",
+        "Demo 实例：条件组分支后再汇聚",
+    ]
     assert Workflow.objects.filter(is_builtin=True, team=[1]).count() == 4
     assert {item.current_version for item in second} == {1}
     assert conductor.register_workflow.call_count == 8
+
+    stale = Workflow.objects.get(engine_name=builtin_engine_name(1, LEARNING_CONDITION_EXITS_KEY))
+    stale.name = "学习用：条件组多出口分流"
+    stale.description = "学习用条件组示例。旧文案"
+    stale.save(update_fields=["name", "description"])
+    third = ensure_builtin_learning_workflows(team_id=1, username="admin", domain="domain.com")
+    assert [item.pk for item in third] == [item.pk for item in second]
+    assert Workflow.objects.filter(is_builtin=True, team=[1], name__contains="学习用").count() == 0
+    refreshed = Workflow.objects.get(pk=stale.pk)
+    assert refreshed.name == "Demo 实例：条件组多出口分流"
+    assert refreshed.description.startswith("Demo 实例，")
     registered = {call.args[0]["name"] for call in conductor.register_workflow.call_args_list}
     assert builtin_engine_name(1, LEARNING_JOIN_KEY) in registered
 
