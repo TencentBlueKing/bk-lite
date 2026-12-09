@@ -1,7 +1,6 @@
 import hashlib
 import ipaddress
 import json
-import re
 from datetime import datetime, timezone
 from string import Template
 
@@ -40,40 +39,6 @@ from apps.node_mgmt.utils.crypto_helper import EncryptedJsonResponse
 from apps.node_mgmt.utils.sidecar import format_tags_dynamic
 from apps.node_mgmt.utils.step_tracker import build_step, now_iso, update_step_by_action
 from apps.node_mgmt.utils.task_result_schema import apply_result_envelope, normalize_task_details
-
-# 启动参数里单独成词的占位符。sidecar 只替换已经存在的环境变量，缺键时会把
-# $IS_ASM 原样传给进程。四个开关在改成占位符之前是写死打开的，旧配置没有键时
-# 仍补上原来的参数。表单明确写入的空串表示关闭，不能覆盖。超时和连接数是后加的，
-# 缺键补空串，让采集程序使用自己的默认值。
-_LEGACY_SWITCH_EXECUTE_ARGS = {
-    "IS_ASM": "--isASM",
-    "IS_RAC": "--isRAC",
-    "IS_ARCHIVELOG": "--isArchiveLog",
-    "IS_DATAGUARD": "--isDataGuard",
-}
-_OPTIONAL_EMPTY_EXECUTE_ARGS = frozenset(
-    {
-        "QUERY_TIMEOUT_ARG",
-        "MAX_OPEN_CONNS_ARG",
-        "MAX_IDLE_CONNS_ARG",
-        "CUSTOM_METRICS_ARG",
-    }
-)
-_BARE_EXECUTE_ARG = re.compile(r"(?:^|\s)\$([A-Za-z_][A-Za-z0-9_]*)(?=\s|$)")
-
-
-def fill_missing_optional_execute_args(execute_parameters, env_config):
-    """补齐启动参数里缺失的可选占位符。已有值，包括表示关闭的空串，保持不变。"""
-    if not isinstance(env_config, dict):
-        return env_config
-    for name in _BARE_EXECUTE_ARG.findall(execute_parameters or ""):
-        if name in env_config:
-            continue
-        if name in _LEGACY_SWITCH_EXECUTE_ARGS:
-            env_config[name] = _LEGACY_SWITCH_EXECUTE_ARGS[name]
-        elif name in _OPTIONAL_EMPTY_EXECUTE_ARGS:
-            env_config[name] = ""
-    return env_config
 
 
 class Sidecar:
@@ -1101,7 +1066,6 @@ class Sidecar:
             node_id,
             configuration_id,
             include_child_configs=True,
-            include_collector=True,
         )
         if error_response:
             return error_response
@@ -1144,7 +1108,6 @@ class Sidecar:
         final_env_config = {}
         final_env_config.update(cloud_region_secret_env)
         final_env_config.update(decrypted_env_config)
-        fill_missing_optional_execute_args(obj.collector.execute_parameters, final_env_config)
 
         logger.debug(
             "Merged env config for configuration %s: %s variables (NATS_PASSWORD from cloud region: %s, NATS_ADMIN_PASSWORD from cloud region: %s)",
