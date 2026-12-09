@@ -17,17 +17,20 @@ from apps.cmdb.collection.constants import (
     K8S_DEPLOYMENT_REPLICAS,
     K8S_JOB_ANNOTATIONS,
     K8S_NODE_INFO,
+    K8S_NODE_LABELS,
     K8S_NODE_ROLE,
     K8S_NODE_STATUS_CAPACITY,
     K8S_POD_CONTAINER_RESOURCE_LIMITS,
     K8S_POD_CONTAINER_RESOURCE_REQUESTS,
     K8S_POD_INFO,
+    K8S_POD_LABELS,
     K8S_REPLICASET_ANNOTATIONS,
     K8S_REPLICASET_REPLICAS,
     K8S_STATEFULSET_ANNOTATIONS,
     K8S_STATEFULSET_REPLICAS,
     K8S_WORKLOAD_REPLICASET,
     K8S_WORKLOAD_REPLICASET_OWNER,
+    LABEL_OBJECT_KEY,
     NAMESPACE_CLUSTER_RELATION,
     NODE_CLUSTER_RELATION,
     POD_NAMESPACE_RELATION,
@@ -40,6 +43,7 @@ from apps.cmdb.collection.constants import (
     WORKLOAD_TYPE_DICT,
 )
 from apps.cmdb.collection.query_vm import Collection
+from apps.cmdb.validators.field_validator import encode_collected_tag
 from apps.core.logger import cmdb_logger as logger
 
 
@@ -171,6 +175,8 @@ class CollectK8sMetrics:
                     inst_name=f"{index_data['namespace']}({self.cluster_name})",
                     self_cluster=self.cluster_name,
                     name=index_data["namespace"],
+                    # 这条样本就是 namespace 的 labels 指标；没有 label_* 表示标签已被清空。
+                    tag=self.collected_tag_values(index_data),
                     assos=[
                         {
                             "self_cluster": self.cluster_name,
@@ -253,6 +259,18 @@ class CollectK8sMetrics:
             pass
         return labels
 
+    @staticmethod
+    def collected_tag_values(metric):
+        """kube-state-metrics 把对象 Label 放在 label_* 上。空列表表示这次看到的对象没有标签。"""
+        tags = []
+        for key, value in metric.items():
+            if not isinstance(key, str) or not key.startswith("label_"):
+                continue
+            encoded = encode_collected_tag(key[len("label_") :], "" if value is None else str(value))
+            if encoded:
+                tags.append(encoded)
+        return sorted(set(tags))
+
     def format_workload_metrics(self):
         """格式化workload，优化关联关系处理和数据完整性"""
         # 用于存储ReplicaSet的所有者信息
@@ -261,6 +279,7 @@ class CollectK8sMetrics:
         replicaset_metrics = []
         workload_metrics = []
         annotations_metrics = []
+        label_rows = []
 
         # 首先对指标进行分类
         for index_data in self.collection_metrics_dict["workload"]:
@@ -270,6 +289,8 @@ class CollectK8sMetrics:
                 # 使用(namespace, replicaset)作为键存储所有者信息
                 key = (index_data["namespace"], index_data["replicaset"])
                 replicaset_owner_dict[key] = {"owner_kind": index_data["owner_kind"].lower(), "owner_name": index_data["owner_name"]}
+            elif index_data["index_key"] in LABEL_OBJECT_KEY:
+                label_rows.append(index_data)
             elif index_data["index_key"] in ANNOTATIONS_METRICS:
                 # 单独存储注解指标
                 index_data.update(_annotation=self.format_annotation_metrics(index_data))
@@ -301,6 +322,21 @@ class CollectK8sMetrics:
             annotations_key_name = annotations_info[replicas_key]
             annotations_map.setdefault(replicas_key, {})[(namespace, annotations_key_name)] = annotations_info["_annotation"]
 
+        tag_map = {}
+        for label_info in label_rows:
+            object_key = LABEL_OBJECT_KEY[label_info["index_key"]]
+            namespace = label_info.get("namespace")
+            name = label_info.get(object_key)
+            if not namespace or not name:
+                continue
+            tag_map.setdefault(object_key, {})[(namespace, name)] = self.collected_tag_values(label_info)
+
+        def attach_tag(payload, object_key, metric_key):
+            tags = tag_map.get(object_key, {}).get(metric_key)
+            if tags is not None:
+                payload["tag"] = tags
+            return payload
+
         replicas_map = self.search_replicas()
         result = []
         # 处理非ReplicaSet的workload
@@ -317,23 +353,27 @@ class CollectK8sMetrics:
             workload_type = WORKLOAD_TYPE_DICT[workload_info["index_key"]]
             name = workload_info[inst_name_key]
             result.append(
-                {
-                    "inst_name": inst_name,
-                    "name": name,
-                    "workload_type": workload_type,
-                    "self_ns": namespace,
-                    "labels": annotations_map.get(inst_name_key, {}).get(metric_key, ""),
-                    "self_cluster": self.cluster_name,
-                    "replicas": int(replicas),
-                    "assos": [
-                        {
-                            "model_id": "k8s_namespace",
-                            "inst_name": f"{workload_info['namespace']}({self.cluster_name})",
-                            "asst_id": "belong",
-                            "model_asst_id": WORKLOAD_NAMESPACE_RELATION,
-                        }
-                    ],
-                }
+                attach_tag(
+                    {
+                        "inst_name": inst_name,
+                        "name": name,
+                        "workload_type": workload_type,
+                        "self_ns": namespace,
+                        "labels": annotations_map.get(inst_name_key, {}).get(metric_key, ""),
+                        "self_cluster": self.cluster_name,
+                        "replicas": int(replicas),
+                        "assos": [
+                            {
+                                "model_id": "k8s_namespace",
+                                "inst_name": f"{workload_info['namespace']}({self.cluster_name})",
+                                "asst_id": "belong",
+                                "model_asst_id": WORKLOAD_NAMESPACE_RELATION,
+                            }
+                        ],
+                    },
+                    inst_name_key,
+                    metric_key,
+                )
             )
 
         # 处理ReplicaSet
@@ -353,25 +393,29 @@ class CollectK8sMetrics:
                 name = owner["owner_name"]
 
                 result.append(
-                    {
-                        "inst_name": inst_name,
-                        "name": name,
-                        "labels": annotations_map.get(inst_name_key, {}).get(metric_key, ""),
-                        "workload_type": workload_type,
-                        "k8s_namespace": namespace,
-                        "replicaset_name": rs_info["replicaset"],
-                        "self_ns": namespace,
-                        "self_cluster": self.cluster_name,
-                        "replicas": int(replicas),
-                        "assos": [
-                            {
-                                "model_id": "k8s_namespace",
-                                "inst_name": f"{rs_info['namespace']}({self.cluster_name})",
-                                "asst_id": "belong",
-                                "model_asst_id": WORKLOAD_NAMESPACE_RELATION,
-                            }
-                        ],
-                    }
+                    attach_tag(
+                        {
+                            "inst_name": inst_name,
+                            "name": name,
+                            "labels": annotations_map.get(inst_name_key, {}).get(metric_key, ""),
+                            "workload_type": workload_type,
+                            "k8s_namespace": namespace,
+                            "replicaset_name": rs_info["replicaset"],
+                            "self_ns": namespace,
+                            "self_cluster": self.cluster_name,
+                            "replicas": int(replicas),
+                            "assos": [
+                                {
+                                    "model_id": "k8s_namespace",
+                                    "inst_name": f"{rs_info['namespace']}({self.cluster_name})",
+                                    "asst_id": "belong",
+                                    "model_asst_id": WORKLOAD_NAMESPACE_RELATION,
+                                }
+                            ],
+                        },
+                        inst_name_key,
+                        metric_key,
+                    )
                 )
             else:
                 # 没有有效所有者的ReplicaSet，作为独立workload处理
@@ -382,25 +426,29 @@ class CollectK8sMetrics:
                 name = rs_info["replicaset"]
 
                 result.append(
-                    {
-                        "inst_name": inst_name,
-                        "name": name,
-                        "labels": annotations_map.get(inst_name_key, {}).get(metric_key, ""),
-                        "workload_type": workload_type,
-                        "k8s_namespace": namespace,
-                        "replicaset_name": rs_info["replicaset"],
-                        "self_ns": namespace,
-                        "self_cluster": self.cluster_name,
-                        "replicas": int(replicas),
-                        "assos": [
-                            {
-                                "model_id": "k8s_namespace",
-                                "inst_name": f"{rs_info['namespace']}({self.cluster_name})",
-                                "asst_id": "belong",
-                                "model_asst_id": WORKLOAD_NAMESPACE_RELATION,
-                            }
-                        ],
-                    }
+                    attach_tag(
+                        {
+                            "inst_name": inst_name,
+                            "name": name,
+                            "labels": annotations_map.get(inst_name_key, {}).get(metric_key, ""),
+                            "workload_type": workload_type,
+                            "k8s_namespace": namespace,
+                            "replicaset_name": rs_info["replicaset"],
+                            "self_ns": namespace,
+                            "self_cluster": self.cluster_name,
+                            "replicas": int(replicas),
+                            "assos": [
+                                {
+                                    "model_id": "k8s_namespace",
+                                    "inst_name": f"{rs_info['namespace']}({self.cluster_name})",
+                                    "asst_id": "belong",
+                                    "model_asst_id": WORKLOAD_NAMESPACE_RELATION,
+                                }
+                            ],
+                        },
+                        inst_name_key,
+                        metric_key,
+                    )
                 )
 
         self.collection_metrics_dict["workload"] = result
@@ -418,11 +466,17 @@ class CollectK8sMetrics:
         pod_info = []
         resource_limits = {}
         resource_requests = {}
+        pod_tags = {}
 
         # 1. 分类处理Pod相关指标
         for index_data in self.collection_metrics_dict["pod"]:
             if index_data["index_key"] == K8S_POD_INFO:
                 pod_info.append(index_data)
+            elif index_data["index_key"] == K8S_POD_LABELS:
+                namespace = index_data.get("namespace")
+                pod_name = index_data.get("pod")
+                if namespace and pod_name:
+                    pod_tags[(namespace, pod_name)] = self.collected_tag_values(index_data)
             elif index_data["index_key"] == K8S_POD_CONTAINER_RESOURCE_LIMITS:
                 namespace = index_data.get("namespace")
                 if namespace:
@@ -455,6 +509,9 @@ class CollectK8sMetrics:
                 "self_ns": namespace,
                 "self_cluster": self.cluster_name,
             }
+            tags = pod_tags.get((pod["namespace"], pod["pod"]))
+            if tags is not None:
+                pod_data["tag"] = tags
 
             # 4. 处理资源配额信息
             for resource_type in ["cpu", "memory"]:
@@ -541,10 +598,13 @@ class CollectK8sMetrics:
 
     def format_node_metrics(self):
         """格式化node"""
-        inst_index_info_list, inst_resource_dict, inst_role_dict = [], {}, {}
+        inst_index_info_list, inst_resource_dict, inst_role_dict, node_tags = [], {}, {}, {}
         for index_data in self.collection_metrics_dict["node"]:
             if index_data["index_key"] == K8S_NODE_INFO:
                 inst_index_info_list.append(index_data)
+            elif index_data["index_key"] == K8S_NODE_LABELS:
+                if index_data.get("node"):
+                    node_tags[index_data["node"]] = self.collected_tag_values(index_data)
             elif index_data["index_key"] == K8S_NODE_ROLE:
                 if index_data["node"] not in inst_role_dict:
                     inst_role_dict[index_data["node"]] = []
@@ -574,6 +634,9 @@ class CollectK8sMetrics:
                 ],
             )
             info = {k: v for k, v in info.items() if v}
+            tags = node_tags.get(inst_index_info["node"])
+            if tags is not None:
+                info["tag"] = tags
             cpu = inst_resource_dict.get((inst_index_info["node"], "cpu"))
             if cpu:
                 info.update(cpu=int(cpu))
