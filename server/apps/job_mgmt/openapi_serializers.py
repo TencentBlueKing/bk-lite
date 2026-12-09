@@ -30,14 +30,95 @@ def _validate_target_source_ids(attrs):
     return attrs
 
 
+_SOURCE_ID_LIMIT = 50
+
+
+def _validate_file_distribute_request(attrs):
+    """两种入口互斥：已上传 file_keys，或按目标来源从源主机拉取。"""
+    attrs = _validate_target_source_ids(attrs)
+    file_keys = attrs.get("file_keys") or []
+    source_node_ids = attrs.get("source_node_ids") or []
+    source_target_ids = attrs.get("source_target_ids") or []
+    source_path = str(attrs.get("source_file_path") or "").strip()
+    has_source = bool(source_node_ids or source_target_ids or source_path or "group_by_source" in attrs)
+    if has_source and file_keys:
+        raise serializers.ValidationError({"file_keys": ["file_keys 与源目标参数只能选一种"]})
+    if not has_source:
+        if not file_keys:
+            raise serializers.ValidationError({"file_keys": ["required"]})
+        return attrs
+
+    errors = {}
+    if not source_path:
+        errors["source_file_path"] = ["required"]
+    else:
+        attrs["source_file_path"] = source_path
+    mismatch = "源目标与当前目标来源不一致，请重新选择"
+    if attrs["target_source"] == "node_mgmt":
+        if source_target_ids:
+            errors["source_target_ids"] = [mismatch]
+        node_ids = [item for item in dict.fromkeys(str(item).strip() for item in source_node_ids) if item]
+        if not node_ids:
+            errors["source_node_ids"] = ["required"]
+        else:
+            attrs["source_node_ids"] = node_ids
+            attrs.pop("source_target_ids", None)
+            if "group_by_source" not in attrs:
+                attrs["group_by_source"] = len(node_ids) > 1
+    else:
+        if source_node_ids:
+            errors["source_node_ids"] = [mismatch]
+        target_ids = list(dict.fromkeys(source_target_ids))
+        if not target_ids:
+            errors["source_target_ids"] = ["required"]
+        else:
+            attrs["source_target_ids"] = target_ids
+            attrs.pop("source_node_ids", None)
+            if "group_by_source" not in attrs:
+                attrs["group_by_source"] = len(target_ids) > 1
+    if errors:
+        raise serializers.ValidationError(errors)
+    return attrs
+
+
 class FileDistributeRequestSerializer(OpenAPIRequestSerializer):
-    """可信身份文件分发请求；团队身份只允许由网关注入。"""
+    """可信身份文件分发请求；团队身份只允许由网关注入。
+
+    已上传文件传 file_keys。从源主机拉取时不传 file_keys，改为
+    source_file_path，以及与 target_source 对应的 source_node_ids 或 source_target_ids。
+    """
 
     name = serializers.CharField(max_length=256)
     file_keys = serializers.ListField(
         child=serializers.CharField(max_length=512),
+        required=False,
         min_length=1,
         max_length=100,
+        help_text="已上传文件的 file_key。与源主机拉取二选一",
+    )
+    source_node_ids = serializers.ListField(
+        child=serializers.CharField(max_length=100),
+        required=False,
+        allow_empty=False,
+        max_length=_SOURCE_ID_LIMIT,
+        help_text="节点管理源主机 ID。target_source=node_mgmt 时使用",
+    )
+    source_target_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=False,
+        max_length=_SOURCE_ID_LIMIT,
+        help_text="目标管理源主机 ID。target_source=manual 时使用",
+    )
+    source_file_path = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=512,
+        help_text="源主机上的文件绝对路径。从源主机拉取时必填",
+    )
+    group_by_source = serializers.BooleanField(
+        required=False,
+        help_text="多源时是否在目标路径下按源主机建子目录。未传时，多源为 true，单源为 false",
     )
     target_source = serializers.ChoiceField(choices=["node_mgmt", "manual"])
     target_list = serializers.ListField(
@@ -54,7 +135,7 @@ class FileDistributeRequestSerializer(OpenAPIRequestSerializer):
     timeout = serializers.IntegerField(required=False, default=600, min_value=1, max_value=86400)
 
     def validate(self, attrs):
-        return _validate_target_source_ids(attrs)
+        return _validate_file_distribute_request(attrs)
 
 
 class ScriptExecuteParamSerializer(OpenAPIRequestSerializer):
