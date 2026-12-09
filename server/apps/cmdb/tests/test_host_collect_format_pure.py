@@ -76,6 +76,34 @@ def test_format_data_skips_failed_status(runner):
     assert runner.collection_metrics_dict["host_info_gauge"] == []
 
 
+def test_shared_task_instance_id_keeps_each_host_process_list(runner):
+    """一个任务的 instance_id 是 cmdb_{task_id}，不能把多台主机的进程并成一份。"""
+    rows = []
+    for ip, pid, name in (
+        ("10.0.0.1", "101", "nginx"),
+        ("10.0.0.2", "202", "snmptrapd"),
+    ):
+        rows.append(_metric_row("host_info_gauge", ip_addr=ip, host=ip, hostname=ip, instance_id="cmdb_1"))
+        proc = _metric_row(
+            "host_proc_usage_info_gauge",
+            ip_addr=ip,
+            host=ip,
+            instance_id="cmdb_1",
+            pid=pid,
+            arg=name,
+        )
+        proc["metric"]["name"] = name
+        rows.append(proc)
+
+    runner.format_data({"result": rows})
+    runner.format_metrics()
+    by_ip = {item["ip_addr"]: json.loads(item["proc"]) for item in runner.result["host"]}
+
+    assert [proc["name"] for proc in by_ip["10.0.0.1"]] == ["nginx"]
+    assert [proc["name"] for proc in by_ip["10.0.0.2"]] == ["snmptrapd"]
+    assert "cmdb_1" not in runner.host_proc_map
+
+
 def test_format_metrics_keeps_redis_process_when_metric_uses_ip(runner):
     proc_row = _metric_row("host_proc_usage_info_gauge", ip="10.0.0.9", pid="6379", arg="*:6379", ports="6379")
     proc_row["metric"]["name"] = "redis-server"
