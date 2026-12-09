@@ -21,6 +21,7 @@ export function namePlaceholderForType(typeKey: string | undefined, fallback: st
   const placeholders: Record<string, string> = {
     ssh: '例如：生产跳板机 SSH',
     sql: '例如：生产 MySQL 只读',
+    jenkins: '例如：生产 Jenkins',
     snmp: '例如：核心交换机 SNMP',
     cloud: '例如：华为云只读 AK',
     winrm: '例如：Windows Server 凭据',

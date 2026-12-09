@@ -103,6 +103,27 @@ TOOL_FAILURE_CONFIG = "config"
 TOOL_FAILURE_INTERNAL = "internal"
 TOOL_FAILURE_OTHER = "other"
 
+# 与 chat.plannedStep.abortedByCredentials 同一句。配置正则认不出它。
+CHAT_VAULT_STOP_ZH = "步骤因凭据、权限或配置失败已中止"
+CHAT_VAULT_STOP_EN = "Step aborted due to credentials, permissions or configuration"
+_CHAT_VAULT_STOPS = (CHAT_VAULT_STOP_ZH, CHAT_VAULT_STOP_EN)
+
+
+def chat_vault_stop_sentence(locale: str | None = None) -> str:
+    if str(locale or "").lower().startswith("zh"):
+        return CHAT_VAULT_STOP_ZH
+    return CHAT_VAULT_STOP_EN
+
+
+def chat_vault_stop_in(text: str) -> str:
+    if not text:
+        return ""
+    for sentence in _CHAT_VAULT_STOPS:
+        if sentence in text:
+            return sentence
+    return ""
+
+
 _AUTHN_FAILURE_RE = re.compile(
     r"\b401\b|unauthorized|invalid[_\s-]token|\binvalid token\b|"
     r"expired[_\s-]token|\bexpired token\b|"
@@ -140,6 +161,9 @@ def classify_tool_failure_kind(content: Any, status: str = "") -> str:
     """把工具/技能脚本失败分成凭据/权限/配置/其它，供外层决定是否重规划。"""
     if is_control_guidance(content):
         return TOOL_FAILURE_OTHER
+    # 这句现有中止文案不匹配配置正则。先认它，避免落成其它类型后继续重规划。
+    if chat_vault_stop_in(_tool_failure_text(content)):
+        return TOOL_FAILURE_CONFIG
     payload = content
     if isinstance(content, str):
         try:
@@ -159,6 +183,22 @@ def classify_tool_failure_kind(content: Any, status: str = "") -> str:
     if _CONFIG_FAILURE_RE.search(text):
         return TOOL_FAILURE_CONFIG
     return TOOL_FAILURE_OTHER
+
+
+def planned_step_abort(failure_text: str) -> tuple[str, str]:
+    """规划步收口时的状态和给用户看的错误。仓库解析失败只留现有那一句。"""
+    kind = classify_tool_failure_kind(failure_text)
+    if kind == TOOL_FAILURE_AUTHZ:
+        status = "failed_permission"
+    elif kind == TOOL_FAILURE_CONFIG:
+        status = "failed_config"
+    elif kind == TOOL_FAILURE_INTERNAL:
+        status = "failed_internal"
+    else:
+        status = "failed_auth"
+    sentence = chat_vault_stop_in(failure_text)
+    error = sentence if sentence else str(failure_text or "")[:800]
+    return status, error
 
 
 def is_non_replanable_tool_failure(content: Any, status: str = "") -> bool:

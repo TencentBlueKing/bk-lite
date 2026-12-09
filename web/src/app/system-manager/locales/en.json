@@ -1810,6 +1810,7 @@
       "refCmdb": "CMDB {count}",
       "refJob": "Job {count}",
       "refMonitor": "Monitor {count}",
+      "refOpspilot": "OpsPilot {count}",
       "inUse": "This credential is still referenced by other modules, so it cannot be deleted or moved.",
       "enabled": "Enabled",
       "disableConfirm": "Disable this credential?",

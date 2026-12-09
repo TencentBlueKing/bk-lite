@@ -56,6 +56,7 @@ from apps.opspilot.services.history_service import history_service
 from apps.opspilot.services.llm_context_budget import DEFAULT_CHAT_SCENE_OUTPUT_TOKENS, working_budget_for_model
 from apps.opspilot.services.skill_channel_tool_organization import TOOL_ACTOR_KEY, OrganizationChoiceRequired, server_tool_actor_payload
 from apps.opspilot.services.skill_memory_service import append_skill_memory_block
+from apps.opspilot.services.tool_connection_vault import bind_chat_tools, omit_slot_keys, without_slot_keys
 from apps.opspilot.services.wiki.active_generation_query_service import ActiveGenerationReadError
 from apps.opspilot.services.wiki.chat_material_service import (
     apply_wiki_material_runtime,
@@ -497,7 +498,7 @@ class ChatService:
     @staticmethod
     def _process_tools_and_extra_config(kwargs, chat_kwargs, extra_config):  # noqa: C901
         """处理工具配置和 extra_config 构建"""
-        selected_tools = kwargs.get("tools", [])
+        selected_tools = bind_chat_tools(kwargs.get("tools", []), kwargs.get("skill_id"))
         selected_builtin_kwargs = {}
         builtin_tool_names = {
             BUILTIN_ATTACHMENT_FILE_TOOL_NAME: None,
@@ -589,6 +590,7 @@ class ChatService:
             else:
                 tool_params = skill_tool.params.copy()
                 tool_params.pop("kwargs", None)
+                omit_slot_keys(tool_params)
 
             if is_builtin and skill_tool.name not in IDENTITY_ONLY_BUILTIN_TOOLS.values():
                 tool_params["url"] = f"langchain:{skill_tool.name}"
@@ -653,7 +655,8 @@ class ChatService:
 
         binding_keys = {item.config_key for item in MLOPS_BINDINGS}
         for item in tool_map.values():
-            extra_config.update({key: value for key, value in item.items() if key not in binding_keys})
+            published = {key: value for key, value in item.items() if key not in binding_keys}
+            extra_config.update(without_slot_keys(published))
         mlops_source = {}
         for skill_tool in skill_tools_queryset:
             if skill_tool.name == BUILTIN_MLOPS_TOOL_NAME:
