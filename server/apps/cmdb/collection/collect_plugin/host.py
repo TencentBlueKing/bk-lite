@@ -345,16 +345,25 @@ class HostCollectMetrics(CollectBase):
     _HOST_IDENTITY_FIELDS = ("ip_addr", "ip", "host", "instance_id")
 
     @classmethod
-    def host_identity_keys(cls, data):
-        """进程、挂载、网卡和主机指标用来对上同一台机器的地址键。"""
+    def host_identity_keys(cls, data, shared_instance_id=""):
+        """进程、挂载、网卡和主机指标用来对上同一台机器的地址键。
+
+        同一采集任务的 instance_id 都是 cmdb_{task_id}。它标识任务，不标识主机。
+        """
         if not isinstance(data, dict):
             return []
+        shared = str(shared_instance_id or "").strip()
         keys = []
         for field in cls._HOST_IDENTITY_FIELDS:
             text = str(data.get(field) or "").strip()
+            if field == "instance_id" and shared and text == shared:
+                continue
             if text and text not in keys:
                 keys.append(text)
         return keys
+
+    def _host_keys(self, data):
+        return self.host_identity_keys(data, shared_instance_id=getattr(self, "_instance_id", ""))
 
     @classmethod
     def get_host_proc_key(cls, data):
@@ -365,7 +374,7 @@ class HostCollectMetrics(CollectBase):
         seen = set()
         rows = []
         store = getattr(self, store_name)
-        for key in self.host_identity_keys(data):
+        for key in self._host_keys(data):
             for row in store.get(key, []):
                 if identity:
                     marker = ("id", row.get(identity))
@@ -381,7 +390,7 @@ class HostCollectMetrics(CollectBase):
         return json.dumps(self._rows_for_host(store_name, data, identity))
 
     def _append_table_row(self, spec, data):
-        host_keys = self.host_identity_keys(data)
+        host_keys = self._host_keys(data)
         if not host_keys:
             return
         row = {}
