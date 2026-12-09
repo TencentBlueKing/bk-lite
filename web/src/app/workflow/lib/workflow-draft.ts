@@ -45,6 +45,7 @@ export function createUnsavedWorkflowDraft(name: string, labels: { riskSummary: 
   };
   const inputSchema = { type: 'object' as const, properties: {}, required: [] as string[], additionalProperties: false };
   const metadata: WorkflowCanvasMetadata = {
+    control_flow_mode: 'EDGES',
     trigger_nodes: [],
     return_nodes: [],
     edges: [],

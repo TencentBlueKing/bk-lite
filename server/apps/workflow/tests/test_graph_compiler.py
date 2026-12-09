@@ -70,6 +70,71 @@ def test_parallel_edges_generate_hidden_conductor_fork_and_join():
     assert all(not task["taskReferenceName"].startswith("__auto_") for task in definition["tasks"])
 
 
+def test_explicit_join_replaces_hidden_join_and_fails_on_timeout():
+    definition = _definition("start", "left", "right", "gate", "finish")
+    definition["tasks"][3].update(
+        name="join",
+        type="JOIN",
+        joinOn=[],
+        timeoutSeconds=1800,
+        timeoutPolicy="TIME_OUT_WF",
+        inputParameters={"timeoutSeconds": 1800},
+    )
+    metadata = _metadata(
+        [
+            {"source": "trigger_form", "target": "start"},
+            {"source": "start", "target": "left"},
+            {"source": "start", "target": "right"},
+            {"source": "left", "target": "gate"},
+            {"source": "right", "target": "gate"},
+            {"source": "gate", "target": "finish"},
+        ]
+    )
+
+    compiled = compile_canvas_graph(definition, metadata)
+
+    assert [task["taskReferenceName"] for task in compiled["tasks"]] == ["start", "__auto_fork_start", "gate", "finish"]
+    assert compiled["tasks"][2]["joinOn"] == ["left", "right"]
+    assert compiled["tasks"][2]["timeoutSeconds"] == 1800
+    assert compiled["tasks"][2]["timeoutPolicy"] == "TIME_OUT_WF"
+    assert compiled["tasks"][2]["taskDefinition"]["timeoutSeconds"] == 1800
+    assert compiled["tasks"][2]["taskDefinition"]["timeoutPolicy"] == "TIME_OUT_WF"
+    assert compiled["tasks"][2]["taskDefinition"]["responseTimeoutSeconds"] == 0
+    assert all(not task["taskReferenceName"].startswith("__auto_join") for task in compiled["tasks"])
+
+
+def test_explicit_join_rejects_mutex_condition_exits():
+    definition = _definition("condition", "archive", "alert", "gate")
+    definition["tasks"][0].update(
+        name="condition",
+        type="SWITCH",
+        inputParameters={"left_0": "${workflow.input.matches}", "right_0": True},
+        evaluatorType="javascript",
+        expression="($.left_0 == $.right_0) ? 'true' : 'false'",
+        decisionCases={"true": [], "false": []},
+        defaultCase=[],
+    )
+    definition["tasks"][3].update(
+        name="join",
+        type="JOIN",
+        joinOn=[],
+        timeoutSeconds=1800,
+        inputParameters={"timeoutSeconds": 1800},
+    )
+    metadata = _metadata(
+        [
+            {"source": "trigger_form", "target": "condition"},
+            {"source": "condition", "sourceHandle": "true", "target": "archive"},
+            {"source": "condition", "sourceHandle": "false", "target": "alert"},
+            {"source": "archive", "target": "gate"},
+            {"source": "alert", "target": "gate"},
+        ]
+    )
+
+    with pytest.raises(DefinitionValidationError, match="互斥"):
+        compile_canvas_graph(definition, metadata)
+
+
 def test_edge_mode_rejects_hand_authored_engine_fork_nodes():
     definition = _definition("start")
     definition["tasks"][0]["type"] = "FORK_JOIN"
@@ -180,3 +245,117 @@ def test_switch_keeps_a_branch_that_finishes_directly_at_webhook_return_node():
     condition = compiled["tasks"][0]
     assert [task["taskReferenceName"] for task in condition["decisionCases"]["true"]] == ["notify"]
     assert condition["decisionCases"]["false"] == []
+
+
+def _join_ons(tasks):
+    found = []
+    for task in tasks:
+        if task.get("type") == "JOIN":
+            found.append((task["taskReferenceName"], task.get("joinOn")))
+        for branch in task.get("forkTasks") or []:
+            found.extend(_join_ons(branch))
+        for branch in (task.get("decisionCases") or {}).values():
+            found.extend(_join_ons(branch))
+        found.extend(_join_ons(task.get("defaultCase") or []))
+    return found
+
+
+def test_explicit_join_on_one_exit_waits_only_for_tasks_that_can_reach_it():
+    definition = _definition("condition", "splitter", "approval", "backup", "gate", "publish", "notify")
+    definition["tasks"][0].update(
+        name="condition",
+        type="SWITCH",
+        inputParameters={"left_0": "${workflow.input.env}", "right_0": "prod"},
+        evaluatorType="javascript",
+        expression="($.left_0 == $.right_0) ? 'prod' : 'false'",
+        decisionCases={"prod": []},
+        defaultCase=[],
+    )
+    definition["tasks"][4].update(
+        name="join",
+        type="JOIN",
+        joinOn=[],
+        timeoutSeconds=1800,
+        timeoutPolicy="TIME_OUT_WF",
+        inputParameters={"timeoutSeconds": 1800},
+    )
+    metadata = _metadata(
+        [
+            {"source": "trigger_form", "target": "condition"},
+            {"source": "condition", "sourceHandle": "prod", "target": "splitter"},
+            {"source": "splitter", "target": "approval"},
+            {"source": "splitter", "target": "backup"},
+            {"source": "approval", "target": "gate"},
+            {"source": "backup", "target": "gate"},
+            {"source": "gate", "target": "publish"},
+            {"source": "condition", "sourceHandle": "false", "target": "notify"},
+        ]
+    )
+
+    compiled = compile_canvas_graph(definition, metadata)
+
+    assert _join_ons(compiled["tasks"]) == [("gate", ["approval", "backup"])]
+    condition = compiled["tasks"][0]
+    assert [task["taskReferenceName"] for task in condition["defaultCase"]] == ["notify"]
+    assert all(task["type"] != "JOIN" or task["name"] == "join" for task in compiled["tasks"])
+
+
+def _condition_task(expression, decision_cases, inputs):
+    definition = _definition("condition")
+    definition["tasks"][0].update(
+        name="condition",
+        type="SWITCH",
+        inputParameters=inputs,
+        evaluatorType="javascript",
+        expression=expression,
+        decisionCases=decision_cases,
+        defaultCase=[],
+    )
+    return definition
+
+
+def test_named_exit_string_operators_gain_missing_field_guards():
+    expression = (
+        "($.left_0.indexOf($.right_0) < 0) ? 'miss' : "
+        "($.left_1.indexOf($.right_1) == 0) ? 'prefix' : "
+        "($.left_2.slice($.left_2.length - $.right_2.length) == $.right_2) ? 'suffix' : 'false'"
+    )
+    inputs = {
+        "left_0": "${workflow.input.message}",
+        "right_0": "error",
+        "left_1": "${workflow.input.message}",
+        "right_1": "error",
+        "left_2": "${workflow.input.message}",
+        "right_2": "error",
+    }
+    compiled = compile_canvas_graph(
+        _condition_task(expression, {"miss": [], "prefix": [], "suffix": []}, inputs),
+        _metadata([{"source": "trigger_form", "target": "condition"}]),
+    )
+    compiled_expression = compiled["tasks"][0]["expression"]
+    assert "($.left_0 != null && $.right_0 != null && $.left_0.indexOf($.right_0) < 0)" in compiled_expression
+    assert "($.left_1 != null && $.right_1 != null && $.left_1.indexOf($.right_1) == 0)" in compiled_expression
+    assert "($.left_2 != null && $.right_2 != null && $.left_2.slice($.left_2.length - $.right_2.length) == $.right_2)" in compiled_expression
+    validate_conductor_definition(compiled)
+
+
+def test_legacy_string_operators_stay_unguarded_when_field_missing():
+    expression = (
+        "($.left_0.indexOf($.right_0) < 0 && $.left_1.indexOf($.right_1) == 0"
+        " && $.left_2.slice($.left_2.length - $.right_2.length) == $.right_2) ? 'true' : 'false'"
+    )
+    inputs = {
+        "left_0": "${workflow.input.message}",
+        "right_0": "error",
+        "left_1": "${workflow.input.message}",
+        "right_1": "error",
+        "left_2": "${workflow.input.message}",
+        "right_2": "error",
+    }
+    compiled = compile_canvas_graph(
+        _condition_task(expression, {"true": [], "false": []}, inputs),
+        _metadata([{"source": "trigger_form", "target": "condition"}]),
+    )
+    assert compiled["tasks"][0]["expression"] == expression
+    assert set(compiled["tasks"][0]["decisionCases"]) == {"true", "false"}
+    validate_conductor_definition(compiled)

@@ -86,7 +86,7 @@ from apps.workflow.services.execution_details import build_execution_node_detail
 from apps.workflow.services.execution_job_cancellation import cancel_linked_job_tasks
 from apps.workflow.services.executions import TERMINAL_STATUSES, apply_remote_execution
 from apps.workflow.services.file_distribute_assets import renew_workflow_file_distribute_assets
-from apps.workflow.services.graph_compiler import compile_canvas_graph
+from apps.workflow.services.graph_compiler import compile_canvas_graph, restore_authored_definition
 from apps.workflow.services.interactions import InteractionConflict, InteractionForbidden, decide_interaction
 from apps.workflow.services.launch_plans import (
     LaunchPlanTokenError,
@@ -1253,7 +1253,10 @@ class WorkflowViewSet(AuthViewSet):
                     status=status.HTTP_409_CONFLICT,
                 )
             record = get_object_or_404(workflow.versions.all(), version=version)
-            workflow.definition = restore_job_execution_inputs(record.definition)
+            workflow.definition = restore_authored_definition(
+                restore_job_execution_inputs(record.definition),
+                record.canvas_metadata,
+            )
             workflow.canvas_metadata = copy.deepcopy(record.canvas_metadata)
             workflow.has_draft = True
             workflow.draft_base_version = record.version

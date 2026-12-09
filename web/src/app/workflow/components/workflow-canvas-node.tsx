@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 
 import { useTranslation } from '@/utils/i18n';
 import type { WorkflowCanvasNodeData } from '../lib/canvas-dsl';
+import { joinLaneStatusPresentation } from '../lib/join-dsl';
 import { AtomIcon } from './atom-icon';
 import { WorkflowPermission } from './workflow-permission';
 
@@ -26,6 +27,7 @@ function NodeIcon({ data }: { data: InteractiveWorkflowNodeData }) {
   if (data.kind === 'control') {
     if (data.taskType === 'HUMAN') return <AtomIcon nodeType="CONTROL" controlKind="approval" className="text-5xl" />;
     if (data.taskType === 'SWITCH') return <AtomIcon nodeType="CONTROL" controlKind="condition" className="text-5xl" />;
+    if (data.taskType === 'JOIN') return <AtomIcon nodeType="CONTROL" controlKind="join" className="text-5xl" />;
     return <AtomIcon nodeType="CONTROL" className="text-5xl" />;
   }
   return <AtomIcon nodeType="ACTION" category={data.atomCategory} atomKey={data.atomKey} className="text-5xl" />;
@@ -111,7 +113,7 @@ export function WorkflowCanvasNode({ id, data, selected }: NodeProps<WorkflowNod
           : branch.label === '满足' || (data.taskType === 'SWITCH' && branch.id === 'true')
             ? t('workflowOrchestration.editor.conditionBranchMatch', '满足')
             : branch.label === '不满足' || (data.taskType === 'SWITCH' && branch.id === 'false')
-              ? t('workflowOrchestration.editor.conditionBranchMiss', '不满足')
+              ? t('workflowOrchestration.editor.conditionBranchMiss', '不匹配')
               : data.taskType === 'HUMAN' && branch.id === 'true'
                 ? t('workflowOrchestration.editor.approvalBranchPass', '通过')
                 : data.taskType === 'HUMAN' && branch.id === 'false'
@@ -151,6 +153,15 @@ export function WorkflowCanvasNode({ id, data, selected }: NodeProps<WorkflowNod
       title={data.title}
       onDoubleClick={(event) => { event.stopPropagation(); act('configure'); }}
     >{data.title}</div>
+    {(data.joinLanes || []).some((lane) => lane.status !== 'idle') ? <ul aria-label={t('workflowOrchestration.editor.joinReadiness', '汇聚就绪')} className="absolute left-1/2 top-[148px] z-10 m-0 w-56 -translate-x-1/2 list-none rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg)] p-2 text-left">
+      {data.joinLanes.map((lane) => {
+        const presentation = joinLaneStatusPresentation(lane.status);
+        return <li key={lane.id} className="flex items-center justify-between gap-2 py-0.5 text-xs leading-5" data-join-lane={lane.status}>
+          <span className="min-w-0 truncate text-[var(--color-text-2)]" title={lane.label}>{lane.label}</span>
+          {presentation ? <span className={`shrink-0 ${presentation.className}`}>{t(presentation.id, presentation.fallback)}</span> : null}
+        </li>;
+      })}
+    </ul> : null}
     {data.testState === 'started' && <span className="absolute right-1 top-1 h-2.5 w-2.5 rounded-full border-2 border-[var(--color-bg)] bg-[var(--color-success)]" title={t('workflowOrchestration.editor.singleStepStarted', '单步执行已启动')} />}
     <NodeExecutionBadge state={data.testState} />
     {branches.length ? <>{branches.map((branch, index) => {
