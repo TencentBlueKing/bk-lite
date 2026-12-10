@@ -193,7 +193,7 @@ def _dispatch_restarts(grouped):
 def restart_failed_collector_on_nodes(node_ids, collector_name) -> int:
     """指定节点上这个采集器心跳仍是失败时立即 restart，规则与定时任务相同。返回下发的任务数。
 
-    失败的采集器原本要等整点定时任务才 restart。改好启动配置后由调用方立即补一次。
+    探针连续启动失败后不会自己再拉起，改好启动配置的调用方要立即补一次 restart。
     """
     nodes = [node_id for node_id in node_ids or [] if node_id]
     name = str(collector_name or "").strip()

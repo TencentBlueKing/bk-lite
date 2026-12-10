@@ -109,19 +109,14 @@ def missing_launch_placeholders(placeholders, env) -> list[str]:
     return missing
 
 
-def assert_launch_env_complete(placeholders, env, config_id) -> None:
+def assert_launch_env_complete(placeholders, env) -> None:
     """写进进程配置的 env 必须覆盖全部启动占位符。缺了就记失败，不当成已经下发好。"""
     missing = missing_launch_placeholders(placeholders, env)
     if not missing:
         return
-    logger.warning(
-        "event=collect_config_launch_env_incomplete config_id=%s failed_stage=check_env error_type=missing_placeholder missing=%s",
-        config_id,
-        ",".join(sorted(missing)),
-    )
     from apps.core.exceptions.base_app_exception import BaseAppException
 
-    raise BaseAppException("采集器启动参数缺少取值")
+    raise BaseAppException(f"采集器启动参数缺少取值: {','.join(sorted(missing))}")
 
 
 def merge_missing_env(stored_env, additions) -> dict | None:
@@ -358,7 +353,7 @@ def write_process_target_env(node_mgmt, config_obj, target, sibling_envs=None) -
         sibling_envs=sibling_envs,
     )
     merged = merge_missing_env(env, additions)
-    assert_launch_env_complete(placeholders, merged if merged is not None else env, target.get("id"))
+    assert_launch_env_complete(placeholders, merged if merged is not None else env)
     if merged is None:
         return
     try:
@@ -441,7 +436,7 @@ def match_process_configurations(config_obj, node_ids, collector_names, sibling_
 
     节点心跳里的 configuration_id 就是这份配置的 id。已有主配置行、正文 instance_id、
     挂在这份进程上且打着本实例标签的子配置，都不需要进程上已经有待补的裸键。
-    对上多份时只用非地址的已存值缩小到一份。缩不到一份就不猜，也不按地址或「只剩一份」去选。
+    对上多份时只用非地址的已存值缩小到一份。缩不到一份就不选。主机地址可能多个实例共用，不能单独用来认进程。
     """
     from apps.monitor.models import CollectConfig
     from apps.node_mgmt.models.sidecar import ChildConfig, CollectorConfiguration
@@ -488,7 +483,6 @@ def match_process_configurations(config_obj, node_ids, collector_names, sibling_
     chosen = select_process_rows(
         rows,
         instance_id,
-        instance,
         names,
         sibling_envs,
         base_ids=base_ids,
@@ -502,7 +496,7 @@ def match_process_configurations(config_obj, node_ids, collector_names, sibling_
 _ADDRESS_BARE_NAMES = frozenset({"HOST", "IP"})
 
 
-def select_process_rows(rows, instance_id, _instance, collector_names, sibling_envs, *, base_ids, attached_ids, owners, claimed_ids):
+def select_process_rows(rows, instance_id, collector_names, sibling_envs, *, base_ids, attached_ids, owners, claimed_ids):
     """在已经查出的进程配置里选本实例的那一份。对上多份或只有地址时返回空，不整组写。"""
     rows = list(rows or [])
     if not rows:
@@ -824,7 +818,9 @@ def _env_bare_value(env, name):
     for key, value in env.items():
         if _bare_env_name(key) != wanted:
             continue
-        return _scalar_text(value)
+        text = _scalar_text(value)
+        if text is not None:
+            return text
     return None
 
 

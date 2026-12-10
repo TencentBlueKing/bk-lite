@@ -553,14 +553,17 @@ class CollectConfigUpdateService:
         instance_id = getattr(source, "monitor_instance_id", None) or getattr(instance, "id", None)
         rows = ChildConfig.objects.filter(collector_config__nodes__id=node_id, config_type=template.type)
         if getattr(source, "collect_type", None):
-            typed = rows.filter(collect_type=source.collect_type)
-            if typed.exists():
-                rows = typed
+            rows = rows.filter(collect_type=source.collect_type)
         row_list = list(rows)
-        owners = dict(
-            CollectConfig.objects.filter(id__in=[row.id for row in row_list]).values_list("id", "monitor_instance_id")
+        owner_rows = CollectConfig.objects.filter(id__in=[row.id for row in row_list]).values_list(
+            "id", "monitor_instance_id", "monitor_plugin_id"
         )
-        candidates = [(row.id, row.content, row.env_config, owners.get(row.id)) for row in row_list]
+        other_plugin_ids = {config_id for config_id, _owner, plugin_id in owner_rows if plugin_id != source.monitor_plugin_id}
+        owners = {config_id: owner for config_id, owner, _plugin_id in owner_rows}
+        # 已归别的插件的子配置不能挂回，也不能当成本插件已有。
+        candidates = [
+            (row.id, row.content, row.env_config, owners.get(row.id)) for row in row_list if row.id not in other_plugin_ids
+        ]
         host = _recover_host(instance)
         _host, port = _recover_endpoint(instance)
         config_id, action = choose_missing_child(candidates, instance_id, host=host, port=port)
@@ -723,7 +726,7 @@ class CollectConfigUpdateService:
         placeholder.monitor_plugin_id = plugin.id
         placeholder.monitor_instance_id = instance.id
         placeholder.monitor_instance = instance
-        # 新建任务时主配置拿全部裸键、子配置拿同一批键加后缀。补建按同样形状从另一半拷，不只补启动占位符。
+        # 进程还要读不在启动参数里的键（账号、密码、服务名），只补占位符会让进程连不上。
         base_env = creation_env_from_counterpart(stored_env, source.id, to_child=is_child, new_id=config_id)
         env_config = merged_env_for_redispatch(
             placeholder,
@@ -732,7 +735,7 @@ class CollectConfigUpdateService:
         ) or base_env
         env_config = drop_blank_oracle_restart_interval(env_config, collector=plugin.collector, config_type=template.type)
         if not is_child:
-            assert_launch_env_complete(_placeholders_for_names([collector_name]), env_config, config_id)
+            assert_launch_env_complete(_placeholders_for_names([collector_name]), env_config)
         env_config = plaintext_secrets_for_create(env_config)
         try:
             if not is_child and not CollectorConfiguration.objects.filter(id=config_id).exists():
@@ -868,7 +871,6 @@ class CollectConfigUpdateService:
             assert_launch_env_complete(
                 _placeholders_for_names([config_obj.collector]),
                 env_to_write if env_to_write is not None else stored_env,
-                config_obj.id,
             )
         controller = Controller(
             {
@@ -1210,6 +1212,9 @@ class CollectConfigUpdateService:
                 skipped.append({"instance_id": instance_id, "reason": "unauthorized"})
                 continue
             should_fill_rows = bool(force_redispatch or discard_hand_edited or any(is_config_stale(row, plugin) for row in instance_configs))
+            instance_updated = False
+            instance_edited = False
+            instance_failed = False
             if should_fill_rows:
                 try:
                     instance_configs = list(instance_configs) + CollectConfigUpdateService._ensure_missing_rows(
@@ -1218,16 +1223,14 @@ class CollectConfigUpdateService:
                         instance_configs,
                     )
                 except Exception as exc:
+                    # 缺的那行补不上要记失败，但已有的行照常重渲，进程缺的启动参数仍要补上。
+                    instance_failed = True
                     logger.warning(
                         "event=collect_config_update_item_failed instance_id=%s failed_stage=ensure_rows error_type=%s",
                         instance_id,
                         type(exc).__name__,
                     )
                     failed.append({"instance_id": instance_id, "error_type": type(exc).__name__})
-                    continue
-            instance_updated = False
-            instance_edited = False
-            instance_failed = False
             vault_rows = [config_obj for config_obj in instance_configs if config_obj.vault_credential_id]
             plain_rows = [config_obj for config_obj in instance_configs if not config_obj.vault_credential_id]
 
@@ -1308,12 +1311,13 @@ class CollectConfigUpdateService:
                             )
             for config_obj in plain_rows:
                 _rerender_row(config_obj)
+            if instance_updated:
+                CollectConfigUpdateService._restart_failed_process(instance_id, plugin)
             if instance_failed:
                 # 同实例部分配置写入失败：不记入 updated，避免前端显示「已升级」
                 continue
             if instance_updated:
                 updated.append(instance_id)
-                CollectConfigUpdateService._restart_failed_process(instance_id, plugin)
             elif instance_edited:
                 skipped.append({"instance_id": instance_id, "reason": "hand_edited"})
             else:
