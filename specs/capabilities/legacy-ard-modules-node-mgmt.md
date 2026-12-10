@@ -48,6 +48,7 @@ NATS handlers（`@nats_client.register`，`nats/node.py`）：
 - `get_config_updated_at_by_ids` / `get_collector_process_fact` / `get_collector_process_facts`：给日志接收状态用的窄读取。时间只返回配置 id 与 `updated_at`。进程按节点一次返回展示状态和心跳是否过期，不返回配置正文或环境变量。
 
 ## 4. 通信机制【已实现/已存在】
+- Sidecar 心跳：`202` 的 `update_interval` 由节点 id 固定算出，范围 30 到 39 秒。`304` 没有响应体。
 - NATS：`nats/{node,permission}.py` 节点数据同步与权限。安装日志事件流走 NATS core 订阅：`installer.py` 通过 `subscribe_lines_sync` 订阅普通 subject `executor.stream.{execution_id}`，并未使用 JetStream 持久消费者（`tasks/installer.py:591-604`）。`subscribe_lines_sync` 定义在服务端顶层包 `server/nats_client/clients.py:256-285`（用 `nc.subscribe(subject, cb=...)` 即 core 订阅）；同文件另有 JetStream 原语 `ensure_stream`/`iter_jetstream_subject`（`server/nats_client/clients.py:304,332`），但 node_mgmt installer 未引用。
 - **CMDB 身份依赖**【已实现】：`Node.cmdb_id` 的规范值为 CMDB `inst_uuid`（UUIDv4）；节点管理直接 import CMDB 的身份工具来识别 UUID、数字图 ID 与候选别名。upsert 与 lifecycle 均以节点 ID 优先，并可按 CMDB UUID 及其旧数字 alias 定位既有关联；存量数字 `cmdb_id` 可被入站 UUID 升级。除数字升级路径外，不同现值按冲突处理并不回填；数字升级在 aliases 为空时未强制验证同一性，边界见 §5。安装请求中的推送目标仅对已存在的节点立即生效；首次 Sidecar 注册后的延迟推送尚未接线，不能表述为“安装完成即自动同步”的闭环。产品行为见 [[legacy-prd-节点管理-云区域.md#3.1 节点]]，交付范围见 [[legacy-fuctionlist-06-节点管理-功能清单.md#4. 节点管理]]。
 
