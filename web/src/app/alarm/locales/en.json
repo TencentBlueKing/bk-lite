@@ -340,6 +340,8 @@
     "notified": "Notified",
     "unnotified": "Unnotified",
     "alertName": "Alert Name",
+    "alertObject": "Alert object",
+    "alertObjectPlaceholder": "Type an object name and press Enter",
     "source": "Integration source",
     "activeAlarms": "Active Alarms",
     "historicalAlarms": "Historical Alarms",

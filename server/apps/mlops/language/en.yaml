@@ -118,6 +118,7 @@ error:
   nats_unknown_child_module: "Unknown submodule: {module}/{child_module}"
   nats_predict_user_not_found: "Caller user was not found"
   nats_predict_permission_denied: "Missing time series predict permission"
+  nats_log_clustering_predict_permission_denied: "Missing log clustering predict permission"
   nats_predict_serving_not_found: "Predict serving was not found"
   nats_predict_serving_access_denied: "Predict serving is outside the current organization"
   serving_port_not_configured: "Service port is not configured. Please confirm the service has started"

@@ -19,6 +19,13 @@
     当 我校验自动关联规则 payload={"match_pairs":[{"src_field_id":"port","dst_field_id":"listen_port","matching_rule":"exact"}]}
     那么 校验应当通过
 
+  场景: 正常路径 - 字符串字段对 tag+key 通过校验，返回的 dst_tag_key 为清洗后的 key
+    假设 源模型属性 [{"attr_id":"inst_name","attr_type":"str"}]
+    并且 目标模型属性 [{"attr_id":"tag","attr_type":"tag"}]
+    当 我校验自动关联规则 payload={"match_pairs":[{"src_field_id":"inst_name","dst_field_id":"tag","dst_tag_key":"app.kubernetes.io/name"}]}
+    那么 校验应当通过
+    并且 返回的 dst_tag_key 应当为 "app_kubernetes_io_name"
+
   # ---------- Corner Case ----------
 
   场景: 边界 - match_pairs 为空时被拒
@@ -50,3 +57,15 @@
     并且 目标模型属性 []
     当 我校验自动关联规则 payload=null
     那么 应当抛出业务异常，消息包含 "配置不合法"
+
+  场景: 边界 - tag 目标缺 key 被拒
+    假设 源模型属性 [{"attr_id":"inst_name","attr_type":"str"}]
+    并且 目标模型属性 [{"attr_id":"tag","attr_type":"tag"}]
+    当 我校验自动关联规则 payload={"match_pairs":[{"src_field_id":"inst_name","dst_field_id":"tag"}]}
+    那么 应当抛出业务异常，消息包含 "dst_tag_key"
+
+  场景: 边界 - 源字段类型为 tag 被拒
+    假设 源模型属性 [{"attr_id":"tag","attr_type":"tag"}]
+    并且 目标模型属性 [{"attr_id":"name","attr_type":"str"}]
+    当 我校验自动关联规则 payload={"match_pairs":[{"src_field_id":"tag","dst_field_id":"name","dst_tag_key":"app"}]}
+    那么 应当抛出业务异常，消息包含 "不支持"

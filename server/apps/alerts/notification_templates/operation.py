@@ -16,6 +16,7 @@ SUPPORTED_CHANNEL_TYPES = {
     ChannelChoices.ENTERPRISE_WECHAT_BOT,
     ChannelChoices.DINGTALK_BOT,
     ChannelChoices.FEISHU_BOT,
+    ChannelChoices.TEAMS_BOT,
     ChannelChoices.CUSTOM_WEBHOOK,
     ChannelChoices.NATS,
 }

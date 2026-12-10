@@ -53,21 +53,23 @@ describe('platform identity granting', () => {
   });
 });
 
-describe('application-specific module role display names', () => {
+describe('module role display names', () => {
   it.each([
-    { messages: zh, appName: '监控中心', adminLabel: '监控中心管理员', auditorLabel: '监控中心审计员' },
-    { messages: en, appName: 'Monitor Center', adminLabel: 'Monitor Center Administrator', auditorLabel: 'Monitor Center Auditor' },
-  ])('uses the real locale template and app display name', ({ messages, appName, adminLabel, auditorLabel }) => {
-    const t = (key: string, fallback?: string, values?: { app: string }) => {
-      const template = key === 'system.role.moduleAdminName'
-        ? messages.system.role.moduleAdminName
-        : key === 'system.role.moduleAuditorName'
-          ? messages.system.role.moduleAuditorName
+    { messages: zh, adminLabel: '模块管理员', auditorLabel: '模块审计员' },
+    { messages: en, adminLabel: 'Module admin', auditorLabel: 'Module auditor' },
+  ])('uses the fixed locale label and leaves other role names unchanged', ({ messages, adminLabel, auditorLabel }) => {
+    const t = (key: string, fallback?: string) => {
+      const template = key === 'system.role.moduleAdmin'
+        ? messages.system.role.moduleAdmin
+        : key === 'system.role.moduleAuditor'
+          ? messages.system.role.moduleAuditor
           : fallback || key;
-      return template.replace('{app}', values?.app || '');
+      return template;
     };
-    expect(moduleRoleLabel('module_admin', t, appName)).toBe(adminLabel);
-    expect(moduleRoleLabel('module_auditor', t, appName)).toBe(auditorLabel);
-    expect(moduleRoleLabel('normal', t, appName)).toBe('normal');
+    expect(moduleRoleLabel('module_admin', t)).toBe(adminLabel);
+    expect(moduleRoleLabel('module_auditor', t)).toBe(auditorLabel);
+    expect(moduleRoleLabel('admin', t)).toBe('admin');
+    expect(moduleRoleLabel('normal', t)).toBe('normal');
+    expect(moduleRoleLabel('manager', t)).toBe('manager');
   });
 });

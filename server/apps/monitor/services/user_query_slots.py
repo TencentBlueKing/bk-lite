@@ -43,7 +43,7 @@ def _semaphore_for(user_key: str, group: str) -> threading.BoundedSemaphore:
 def _release_open_connections():
     """排队前释放已打开的连接，未打开则不动（避免无 DB 测试被 pytest-django 拦截）。"""
     for conn in connections.all():
-        if conn.connection is not None:
+        if conn.connection is not None and not conn.in_atomic_block:
             conn.close()
 
 

@@ -262,7 +262,11 @@ def _kafka_first(*values, default=0):
 
 
 def _kafka_is_serverless(data):
-    return data.get("PaidType") in (3, "3")
+    if data.get("PaidType") in (3, "3"):
+        return True
+    if str(data.get("Series") or "").strip().lower() == "v3":
+        return True
+    return "serverless" in str(data.get("InstanceId") or "").lower()
 
 
 def _kafka_instance_class(data):
@@ -1500,15 +1504,44 @@ serverless"""
 
     def list_kafka(self):
         """
-        查询kafka实例列表
+        查询kafka实例列表。GetInstanceList 不传 Series 时默认只返回 v2 专享实例，
+        Serverless 在 v3、Confluent 在 confluent，需按系列分别拉取后合并。
         """
-        get_instance_list_request = alikafka_20190916_models.GetInstanceListRequest()
         runtime = util_models.RuntimeOptions()
-        get_instance_list_request.region_id = self.RegionId
+        kafka_instances = []
+        seen_ids = set()
+        last_error = None
+        any_success = False
         try:
-            resp = self.kafka_client.get_instance_list_with_options(get_instance_list_request, runtime)
-            result = TeaCore.to_map(resp.body)
-            kafka_instances = result.get("InstanceList", {}).get("InstanceVO", [])
+            for series in ("v2", "v3", "confluent"):
+                get_instance_list_request = alikafka_20190916_models.GetInstanceListRequest()
+                get_instance_list_request.region_id = self.RegionId
+                get_instance_list_request.series = series
+                try:
+                    resp = self.kafka_client.get_instance_list_with_options(get_instance_list_request, runtime)
+                    result = TeaCore.to_map(resp.body) or {}
+                    instances = result.get("InstanceList", {}).get("InstanceVO", []) or []
+                    for instance in instances:
+                        instance_id = instance.get("InstanceId")
+                        if instance_id and instance_id in seen_ids:
+                            continue
+                        if instance_id:
+                            seen_ids.add(instance_id)
+                        kafka_instances.append(instance)
+                    any_success = True
+                except Exception as error:
+                    last_error = error
+                    logger.warning(
+                        "event=aliyun_list_kafka_series_failed host=%s region=%s task_id=%s series=%s error_type=%s",
+                        self.custom_endpoint,
+                        self.RegionId,
+                        self.collection_task_id,
+                        series,
+                        type(error).__name__,
+                        exc_info=True,
+                    )
+            if not any_success:
+                return {"result": False, "message": repr(last_error)}
             self._overlay_service_tags(kafka_instances, "kafka", "InstanceId")
             return {"result": True, "data": kafka_instances}
         except Exception as e:

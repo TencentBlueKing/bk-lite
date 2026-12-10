@@ -121,7 +121,7 @@ error:
   no_group_id: No Group ID
   no_view_permission: User does not have permission to view this instance
   model_in_use: Cannot delete because it is still in use by {count} knowledge graph(s).
-  vendor_in_use: Cannot delete because it is still in use by {count} model(s).
+  vendor_model_delete_denied: You do not have permission to delete some models under this provider.
   delete_failed: delete failed
   knowledge_graph_not_completed: Knowledge graph is not completed
   llm_model_name_exists: A LLM Model with the same name already exists in group {validate_msg}.
@@ -283,10 +283,12 @@ tools:
   mlops:
     name: MLOps
     description: |
-      Call a bound MLOps time series forecast serving. The model queries monitor data or uses a pasted series, then asks the forecast service instead of extrapolating by itself.
+      Call a bound MLOps time series forecast serving, or cluster logs with a bound log clustering release. The model does not extrapolate and does not pick an unbound serving.
     tools:
       mlops_predict_timeseries:
         description: Forecast a bound serving over a future horizon. summary compares many series; trend returns points for one series.
+      mlops_predict_log_clustering:
+        description: Cluster logs with a bound log clustering release. A txt attachment is read first, otherwise the user's own text, otherwise the log center when the log tool is selected.
   job_mgmt:
     name: Job management
     description: |

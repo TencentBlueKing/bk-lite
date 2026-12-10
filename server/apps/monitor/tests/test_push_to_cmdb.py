@@ -115,6 +115,10 @@ def test_push_to_cmdb_creates_via_real_ingest_without_node_id(mocker, monitor_in
         "apps.cmdb.services.module_ingest.ensure_model_node_id_attr",
         return_value=True,
     )
+    mocker.patch(
+        "apps.cmdb.services.module_ingest.ensure_model_monitor_id_attr",
+        return_value=True,
+    )
     mocker.patch.object(CmdbModuleIngestService, "_find_by_node_id", return_value=None)
     mocker.patch.object(CmdbModuleIngestService, "_find_host_by_ip_cloud", return_value=None)
     mocker.patch.object(

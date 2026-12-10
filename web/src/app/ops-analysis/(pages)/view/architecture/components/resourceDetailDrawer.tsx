@@ -1,13 +1,17 @@
 'use client';
 
-import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import { useState, type ComponentType, type ReactNode } from 'react';
 import { Button, Spin, Tabs, Tag } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
 import OperateDrawer from '@/components/operate-drawer';
 import { useAppWidget, useLazyAppWidget } from '@/context/appCapabilities';
 import { useTranslation } from '@/utils/i18n';
 import { fullscreenPopupContainer } from '@/utils/fullscreenPopupContainer';
-import { buildAlarmHref, buildMonitorHrefFromContext, monitorObjectIdFromContext } from '../binding/links';
+import {
+  buildEmbeddedAlarmHref,
+  buildMonitorHrefFromContext,
+  monitorObjectIdFromContext,
+} from '../binding/links';
 import { useArchitectureMonitorLink } from '../binding/useMonitorLink';
 import type { ArchitectureNodeStatusItem } from '../binding/model';
 import {
@@ -345,23 +349,30 @@ const ResourceBody = ({
   }> | null;
   const MonitorView = monitorWidget.Widget as ComponentType<{
     monitorId: string;
+    hideOpenLink?: boolean;
   }> | null;
   const AlertList = alertWidget.Widget as ComponentType<{
     monitorId: string;
+    hideOpenLink?: boolean;
   }> | null;
-  const monitorHref = activeTab === 'monitor' ? buildMonitorHrefFromContext(linkContext) : '';
-  const alarmHref = activeTab === 'alerts' && linkContext && monitorId
-    ? buildAlarmHref(monitorId, monitorObjectIdFromContext(linkContext))
+  const monitorHref = activeTab === 'monitor'
+    ? buildMonitorHrefFromContext(linkContext)
+    : '';
+  const alarmHref = activeTab === 'alerts'
+    ? buildEmbeddedAlarmHref(monitorId, monitorObjectIdFromContext(linkContext) || undefined)
     : '';
   const openHref = monitorHref || alarmHref;
-  const openLabel = monitorHref
+  const monitorLocatePending = activeTab === 'monitor' && Boolean(monitorId) && !monitorHref;
+  const openLabel = activeTab === 'monitor'
     ? t('opsAnalysis.architecture.linkOpenMonitor')
     : t('opsAnalysis.architecture.linkOpenAlarm');
 
-  useEffect(() => {
+  const [assetScope, setAssetScope] = useState(instUuid);
+  if (assetScope !== instUuid) {
+    setAssetScope(instUuid);
     setHeaderAction(null);
     setTab('cmdb');
-  }, [instUuid]);
+  }
 
   if (blocked) {
     return (
@@ -392,7 +403,15 @@ const ResourceBody = ({
               setTab(value as DetailTab);
             }}
             tabBarExtraContent={activeTab === 'cmdb' ? headerAction : (
-              openHref ? <Button type="link" href={openHref}>{openLabel}</Button> : null
+              monitorLocatePending ? (
+                <Button type="link" disabled>
+                  {openLabel}
+                </Button>
+              ) : openHref ? (
+                <Button type="link" href={openHref} target="_blank" rel="noopener noreferrer">
+                  {openLabel}
+                </Button>
+              ) : null
             )}
           />
           <div className="min-h-0 flex-1 overflow-auto px-4 pt-3 pb-4">
@@ -423,10 +442,10 @@ const ResourceBody = ({
                   failed={activeTab === 'monitor' ? monitorWidget.loadFailed : alertWidget.loadFailed}
                 >
                   {activeTab === 'monitor' && MonitorView ? (
-                    <MonitorView monitorId={monitorId} />
+                    <MonitorView monitorId={monitorId} hideOpenLink />
                   ) : null}
                   {activeTab === 'alerts' && AlertList ? (
-                    <AlertList monitorId={monitorId} />
+                    <AlertList monitorId={monitorId} hideOpenLink />
                   ) : null}
                 </WidgetSlot>
               ) : (

@@ -178,7 +178,7 @@ const SourceDevice = () => {
         columns={columns}
         dataSource={tableData}
         loading={tableLoading}
-        scroll={{ y: 'calc(100vh - 320px)', x: 'max-content' }}
+        scroll={{ y: 'calc(100vh - 301px)', x: 'max-content' }}
         pagination={{
           ...pagination,
           showSizeChanger: true,

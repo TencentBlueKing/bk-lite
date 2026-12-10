@@ -3,8 +3,11 @@ import pytest
 
 XLSX = "apps/cmdb/support-files/model_config.xlsx"
 DEVICE_SHEETS = [
-    "attr-switch", "attr-router", "attr-firewall",
-    "attr-loadbalance", "attr-physcial_server",
+    "attr-switch",
+    "attr-router",
+    "attr-firewall",
+    "attr-loadbalance",
+    "attr-physcial_server",
 ]
 
 
@@ -17,11 +20,10 @@ def _attr_ids(sheet):
 
 
 @pytest.mark.unit
-def test_rack_has_row_and_col():
+def test_rack_has_location_for_row_and_col_parsing():
     wb = openpyxl.load_workbook(XLSX, read_only=True)
     ids = _attr_ids(wb["attr-rack"])
-    assert "row" in ids
-    assert "col" in ids
+    assert "location" in ids
 
 
 @pytest.mark.unit

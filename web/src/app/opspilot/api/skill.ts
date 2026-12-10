@@ -82,6 +82,13 @@ export const useSkillApi = () => {
     return items.map((item: { id: number; name: string }) => ({ id: item.id, name: item.name }));
   };
 
+  const fetchLogClusteringServings = async (): Promise<{ id: number; name: string }[]> => {
+    const res = await get('/opspilot/model_provider_mgmt/skill_tools/log_clustering_servings/');
+    const payload = res?.data ?? res;
+    const items = Array.isArray(payload?.items) ? payload.items : [];
+    return items.map((item: { id: number; name: string }) => ({ id: item.id, name: item.name }));
+  };
+
   const testRedisConnection = async (instance: Omit<RedisInstanceFormValue, 'testStatus'>): Promise<void> => {
     await post('/opspilot/model_provider_mgmt/skill_tools/test_redis_connection/', instance);
   };
@@ -295,6 +302,7 @@ export const useSkillApi = () => {
     saveSkillDetail,
     fetchSkillTools,
     fetchTimeseriesPredictServings,
+    fetchLogClusteringServings,
     testRedisConnection,
     testMysqlConnection,
     testOracleConnection,

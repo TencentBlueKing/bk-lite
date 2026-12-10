@@ -39,6 +39,10 @@ class FeishuChannelError(Exception):
         self.status = status
 
 
+def speaker_session_id(chat_id: str, sender_open_id: str) -> str:
+    return f"feishu:{chat_id}:{sender_open_id}"
+
+
 def normalize_feishu_channel_config(config: dict[str, Any] | None) -> dict[str, Any]:
     config = dict(config or {})
     out = dict(config)
@@ -259,7 +263,7 @@ class SkillChannelFeishuUtils(BaseChatFlowUtils):
             msg_id=message_id,
             text_content=text,
             sender_id=sender_id,
-            config=config,
+            config={**config, "message_session_id": _webhook_session_id(message, sender_id)},
         )
         return JsonResponse({})
 
@@ -335,6 +339,17 @@ class SkillChannelFeishuUtils(BaseChatFlowUtils):
         expire = int(payload.get("expire") or 7200)
         cache.set(cache_key, token, max(60, expire - 120))
         return token
+
+
+def _webhook_session_id(message: dict, sender_id: str) -> str | None:
+    chat_id = message.get("chat_id")
+    if not sender_id or not isinstance(chat_id, str) or not chat_id:
+        return None
+    if message.get("chat_type") == "p2p":
+        return sender_id
+    if message.get("chat_type") == "group":
+        return speaker_session_id(chat_id, sender_id)
+    return None
 
 
 def _message_text(content: Any) -> str:

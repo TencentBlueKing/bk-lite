@@ -121,6 +121,10 @@ const useEventApi = () => {
     return await del(`/monitor/api/monitor_policy/${String(id)}/`);
   };
 
+  const batchDeleteMonitorPolicy = async (ids: React.Key[]) => {
+    return await post('/monitor/api/monitor_policy/batch_delete/', ids);
+  };
+
   const getTemplateObjects = async () => {
     return await get('/monitor/api/monitor_policy/template/monitor_object/');
   };
@@ -158,6 +162,7 @@ const useEventApi = () => {
     getSystemChannelList,
     patchMonitorPolicy,
     deleteMonitorPolicy,
+    batchDeleteMonitorPolicy,
     getTemplateObjects,
     getSnapshot,
     getUnitList,

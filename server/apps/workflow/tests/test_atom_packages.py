@@ -123,6 +123,7 @@ def test_job_atom_exposes_script_contract_only():
         "script_type",
         "script_content",
         "execution_params",
+        "execution_param_bindings",
         "timeout_seconds",
     }
     assert "capability_selector" not in job["ui_schema"]

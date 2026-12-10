@@ -41,11 +41,11 @@ def test_system_manager_menu_json_keeps_stable_ids_and_new_order():
     names = [item["name"] for item in payload["menus"]]
     assert names == [
         "Organization",
-        "Security",
-        "Credential",
         "Application",
         "Channel",
         "Integration Center",
+        "Credential",
+        "Security",
         "Setting",
     ]
 

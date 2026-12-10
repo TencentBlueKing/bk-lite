@@ -51,7 +51,7 @@ const SystemManagerRoleAssignmentTabShell: React.FC<SystemManagerRoleAssignmentT
   cancelText = 'Cancel',
   modalOpen,
   modalLoading = false,
-  tableScrollY = 'calc(100vh - 435px)',
+  tableScrollY = 'calc(100vh - 416px)',
   columns,
   dataSource,
   rowKey,

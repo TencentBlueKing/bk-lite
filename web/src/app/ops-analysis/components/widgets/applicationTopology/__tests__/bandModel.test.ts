@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ALERT_LEVEL_COLORS } from '@/constants/observabilityChart';
 import {
+  applicationTopologyProcessOverflow,
   applicationTopologyToneColor,
   APPLICATION_TOPOLOGY_LAYOUT,
   APPLICATION_TOPOLOGY_NODE,
@@ -8,6 +9,7 @@ import {
   formatAlertBadge,
   resolveApplicationTopologyHover,
   resolveApplicationTopologyTone,
+  visibleApplicationTopologyProcesses,
 } from '../bandModel';
 
 const CENTER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -105,6 +107,55 @@ describe('application topology bands', () => {
     expect(byId[CACHE].tone).toBe('normal');
     expect(byId[HIDDEN]).toBeUndefined();
     expect(layout.edges.map((edge) => edge.id)).toEqual(['a', 'b']);
+  });
+
+  it('grows only hosts that have monitor processes and starts edges at the new bottom', () => {
+    const layout = buildApplicationTopologyLayout({
+      centerId: CENTER,
+      laneWidth: 900,
+      nodes: [
+        {
+          id: CENTER,
+          name: '系统甲',
+          model_id: 'system',
+          app_topo_layer: 'system',
+        },
+        {
+          id: HOST,
+          name: 'host-01',
+          model_id: 'host',
+          app_topo_layer: 'host',
+          processes: [{ id: 'proc-java', name: 'java', alert_count: 1, max_level: 'critical' }],
+          process_overflow: 2,
+        },
+        {
+          id: CACHE,
+          name: 'redis-01',
+          model_id: 'redis',
+          app_topo_layer: 'appService',
+        },
+      ],
+      links: [{ id: 'down', source: HOST, target: CACHE }],
+    });
+    const byId = Object.fromEntries(layout.nodes.map((node) => [node.id, node]));
+    expect(byId[HOST].boxHeight).toBe(APPLICATION_TOPOLOGY_NODE.height + 28);
+    expect(byId[CACHE].boxHeight).toBe(APPLICATION_TOPOLOGY_NODE.height);
+    expect(byId[CENTER].boxHeight).toBe(APPLICATION_TOPOLOGY_NODE.height);
+    const edge = layout.edges.find((item) => item.id === 'down');
+    expect(edge?.points[0]?.y).toBe(byId[HOST].y + byId[HOST].boxHeight);
+  });
+
+  it('keeps the last slot for +N when more than 12 processes arrive', () => {
+    const processes = Array.from({ length: 12 }, (_, index) => ({
+      id: `p${index}`,
+      name: `p${index}`,
+      alert_count: 0,
+      max_level: null,
+    }));
+    expect(visibleApplicationTopologyProcesses(processes, 2)).toHaveLength(11);
+    expect(applicationTopologyProcessOverflow(processes, 2)).toBe(3);
+    expect(visibleApplicationTopologyProcesses(processes, 0)).toHaveLength(12);
+    expect(applicationTopologyProcessOverflow(processes.slice(0, 11), 3)).toBe(3);
   });
 
   it('keeps catalog model display names on band nodes', () => {

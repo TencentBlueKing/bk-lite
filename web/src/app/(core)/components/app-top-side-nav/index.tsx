@@ -24,7 +24,7 @@ interface AppTopSideNavProps {
 }
 
 const itemClassName = (active: boolean, showLabels: boolean) => (
-  `flex h-10 items-center rounded-[10px] text-sm ${showLabels ? 'px-2.5' : 'justify-center px-0'} ${
+  `flex h-8 items-center rounded-[10px] text-[13px] leading-5 ${showLabels ? 'px-2.5' : 'justify-center px-0'} ${
     active
       ? 'bg-[var(--color-components-nav-button-bg-active)] text-[var(--color-components-nav-button-text-active)]'
       : 'text-[var(--color-components-nav-button-text)] hover:bg-[var(--color-components-nav-button-bg-hover)]'
@@ -101,7 +101,7 @@ const AppTopSideNav = ({ menus, pathname }: AppTopSideNavProps) => {
       >
         <nav
           data-testid="app-top-side-nav-menu"
-          className="main-content min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-4"
+          className="main-content min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-3"
         >
           <ul className="flex flex-col gap-1.5">
             {groups.map((group) => {

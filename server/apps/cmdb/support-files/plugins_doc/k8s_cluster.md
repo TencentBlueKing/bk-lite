@@ -48,6 +48,7 @@
 | memory | 内存总量 |
 | storage | 存储容量 |
 | role | 节点角色 |
+| tag | 节点 Label，覆盖写入模型标签字段 |
 
 **Pod（k8s_pod）**
 
@@ -63,6 +64,7 @@
 | limit_memory | 内存 Limit |
 | request_cpu | CPU Request |
 | request_memory | 内存 Request |
+| tag | Pod Label，覆盖写入模型标签字段 |
 
 **工作负载（k8s_workload）**
 
@@ -71,13 +73,15 @@
 | name | 工作负载名称 |
 | workload_type | 工作负载类型（deployment / daemonset / statefulset / job / cronjob / replicaset） |
 | replicas | 副本数 |
-| labels | 标签 |
+| labels | Pod 模板标签（来自 last-applied-configuration） |
+| tag | 工作负载自身 Label，覆盖写入模型标签字段 |
 
 **命名空间（k8s_namespace）**
 
 | Key 名称 | 含义 |
 | :--- | :--- |
 | name | 命名空间名称 |
+| tag | 命名空间 Label，覆盖写入模型标签字段 |
 
 **关联关系**
 - `namespace belong cluster`：命名空间归属集群。

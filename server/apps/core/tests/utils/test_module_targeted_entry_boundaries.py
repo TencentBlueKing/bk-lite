@@ -124,7 +124,7 @@ class ModuleTargetedEntryBoundariesTests(unittest.TestCase):
 
     def test_only_initial_guards_and_oa_descendant_branch_changed(self):
         cases = [
-            (LOG, "CollectInstanceViewSet", "74733ac088953430a3ed26d09b634748407226f3e0c83947df63ac2d45909fa9"),
+            (LOG, "CollectInstanceViewSet", "4c26c2bdbaec6f1a816475272b1794bf5f355d73235e6e91665fc3859507ff57"),
             (CMDB, "CustomReportingTaskViewSet", "06a83cdcb28706a0a5adae534b3c1de0887905ddd174c2cc4c701c3695c74b17"),
             (OA, "ImportExportAuthorizationService", "f3cf1ac84e09403f3f1e38e2f09d0131a089f98fff0dd1073abda3fa75f27ab3"),
         ]

@@ -64,12 +64,12 @@ def test_background_publish_failure_is_bounded_logged_and_releases_capacity(publ
     assert str(error) == "PRIVATE-PUBLISH-SENTINEL"
 
 
-def test_transfer_publication_routes_to_existing_default_worker(monkeypatch):
+def test_transfer_publication_routes_to_background_worker(monkeypatch):
     connection = Connection("memory://")
     factory = Mock(return_value=connection)
     monkeypatch.setattr(execute_transfer.app, "connection_for_write", factory)
     with Connection("memory://") as consumer:
-        normal = Queue("celery", Exchange("celery"), routing_key="celery")(consumer)
+        normal = Queue("background", Exchange("background"), routing_key="background")(consumer)
         dedicated = Queue("cmdb_transfer", Exchange("cmdb_transfer"), routing_key="cmdb_transfer")(consumer)
         normal.declare()
         dedicated.declare()
@@ -98,7 +98,7 @@ def test_unavailable_broker_does_not_retry_inside_one_publication(monkeypatch):
 
 
 @pytest.mark.parametrize("kind", ["import", "export"])
-def test_old_queued_task_is_republished_to_default_worker(transfer_owner, monkeypatch, kind):
+def test_old_queued_task_is_republished_to_background_worker(transfer_owner, monkeypatch, kind):
     from datetime import timedelta
 
     from django.utils.timezone import now
@@ -114,7 +114,7 @@ def test_old_queued_task_is_republished_to_default_worker(transfer_owner, monkey
     execute = Mock()
     monkeypatch.setattr("apps.cmdb.tasks.transfer.TransferExecution.run", execute)
     with Connection("memory://") as consumer:
-        queue = Queue("celery", Exchange("celery"), routing_key="celery")(consumer)
+        queue = Queue("background", Exchange("background"), routing_key="background")(consumer)
         queue.declare()
         queue.purge()
         maintain_transfers.run()

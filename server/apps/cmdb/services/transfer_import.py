@@ -21,6 +21,8 @@ class TransferImport:
     def _public_reason(field_id, reason):
         if field_id in ENCRYPTED_KEY:
             return "凭据字段格式不正确"
+        if "的值" in str(reason) and "格式错误" in str(reason):
+            return "字段值格式错误"
         return reason
 
     @staticmethod

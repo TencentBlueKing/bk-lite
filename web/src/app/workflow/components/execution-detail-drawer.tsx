@@ -10,6 +10,7 @@ import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import { downloadExecutionArtifact } from '../lib/download-artifact';
+import { executionJoinLanes, joinLaneStatusPresentation } from '../lib/join-dsl';
 import { executionOrganizationText } from '../lib/organization-display';
 import { executionStatusPresentation, formatDuration, formatStartedBy, formatTriggerTypeLabel, presentExecutionInfoItem, formatJson } from '../lib/presentation';
 import { useAutoRequest, useRequestCoordinator } from '../lib/use-request-coordinator';
@@ -134,7 +135,26 @@ function LiveDuration({ startedAt }: { startedAt: string }) {
   return formatDuration(Math.max(0, now - Date.parse(startedAt)));
 }
 
-function NodeDetail({ detail, executionActive, instancePermissions, onChanged }: { detail: ExecutionNodeDetail; executionActive: boolean; instancePermissions?: string[]; onChanged: () => Promise<void> }) {
+function JoinReadiness({ detail, nodes }: { detail: ExecutionNodeDetail; nodes: ExecutionNodeSummary[] }) {
+  const { t } = useTranslation();
+  if (detail.node.task_type !== 'JOIN') return null;
+  const lanes = executionJoinLanes(detail.control.join_on, nodes, detail.node.state);
+  if (!lanes.length) return null;
+  return <section aria-label={t('workflowOrchestration.editor.joinReadiness', '汇聚就绪')}>
+    <div className="mb-2 text-sm font-medium text-[var(--color-text-1)]">{t('workflowOrchestration.editor.joinReadiness', '汇聚就绪')}</div>
+    <ul className="m-0 flex list-none flex-col gap-1 p-0">
+      {lanes.map((lane) => {
+        const presentation = joinLaneStatusPresentation(lane.status);
+        return <li key={lane.id} className="flex items-center justify-between gap-3 rounded-md border border-[var(--color-border-1)] px-3 py-2 text-sm" data-join-lane={lane.status}>
+          <span className="min-w-0 truncate text-[var(--color-text-1)]" title={lane.label}>{lane.label}</span>
+          {presentation ? <span className={`shrink-0 ${presentation.className}`}>{t(presentation.id, presentation.fallback)}</span> : null}
+        </li>;
+      })}
+    </ul>
+  </section>;
+}
+
+function NodeDetail({ detail, nodes, executionActive, instancePermissions, onChanged }: { detail: ExecutionNodeDetail; nodes: ExecutionNodeSummary[]; executionActive: boolean; instancePermissions?: string[]; onChanged: () => Promise<void> }) {
   const { post } = useApiClient();
   const { message } = App.useApp();
   const { t } = useTranslation();
@@ -181,6 +201,7 @@ function NodeDetail({ detail, executionActive, instancePermissions, onChanged }:
           return { key, label: item.label, children: key === 'duration_ms' ? liveDuration ?? item.children : item.children };
         })} />
       </section>
+      <JoinReadiness detail={detail} nodes={nodes} />
       {detail.artifacts.length ? <section className="flex flex-col gap-3"><h3 className="m-0 text-sm font-medium">{t('workflowOrchestration.node.artifacts', '产物')}</h3><div className="space-y-2">{detail.artifacts.map((artifact) => <div key={artifact.id} className="flex items-center justify-between gap-3 rounded-md border border-[var(--color-border-1)] p-3"><div className="min-w-0"><div className="truncate">{artifact.filename}</div><div className="mt-1 text-xs text-[var(--color-text-3)]">{artifact.format.toUpperCase()} · {(artifact.size / 1024).toFixed(1)} KiB</div></div><WorkflowPermission operation="View" area="executions" instancePermissions={instancePermissions}><ArtifactDownloadButton artifact={artifact} /></WorkflowPermission></div>)}</div></section> : null}
       {approval ? (
         <section className="flex flex-col gap-4">
@@ -462,6 +483,7 @@ export function ExecutionDetailDrawer({ executionId, initialNodeReference, initi
                       <NodeDetail
                         key={selectedNode.reference}
                         detail={selectedNodeDetail}
+                        nodes={nodes}
                         executionActive={executionActive}
                         instancePermissions={execution.permission}
                         onChanged={async () => { await load(true); onExecutionChanged?.(); }}

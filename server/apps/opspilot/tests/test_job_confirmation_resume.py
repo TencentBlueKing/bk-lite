@@ -165,6 +165,20 @@ def local_cache():
 
 
 @pytest.fixture(autouse=True)
+def offline_tokenizer(monkeypatch):
+    class Encoding:
+        def encode(self, text):
+            return [ord(char) for char in text]
+
+        def decode(self, tokens):
+            return "".join(chr(token) for token in tokens)
+
+    encoding = Encoding()
+    monkeypatch.setattr("apps.opspilot.metis.llm.chain.token_utils.get_encoding", lambda _model="gpt-4o": encoding)
+    monkeypatch.setattr("apps.opspilot.metis.llm.chain.message_trim._get_encoding", lambda _model="gpt-4o": encoding)
+
+
+@pytest.fixture(autouse=True)
 def draft_reviewer_model(monkeypatch):
     """Stub only the semantic verdict in tests for target binding and authorization."""
     reviewer = Mock()
@@ -287,12 +301,21 @@ def test_library_only_replays_receipts_for_choosing_a_script(options, can_replay
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("accept", [True, False])
-async def test_registered_library_tool_consumes_selected_card_without_model_reconstructing_arguments(accept, graph_job_inventory):
+@pytest.mark.parametrize(
+    ("reply_mode", "accept"),
+    [("card", True), ("card", False), ("label", True), ("number", True), ("number", False), ("paste", True), ("switched", True)],
+)
+async def test_registered_library_tool_consumes_selected_card_without_model_reconstructing_arguments(
+    accept, reply_mode, graph_job_inventory, monkeypatch
+):
     from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_library
+    from apps.opspilot.services.chat_service import ChatService
+    from apps.opspilot.services.skill_channel_feishu import speaker_session_id
+    from apps.opspilot.services.skill_channel_tool_organization import TOOL_ACTOR_KEY, attach_server_tool_actor, server_tool_actor_payload
     from apps.opspilot.tests.test_deepagent_engine_service import _FakeGraphBuilder, _request
+    from apps.opspilot.tests.test_skill_channel_tool_organization import _execute_style, _llm_model
 
-    thread = f"native-library-{accept}"
+    thread = speaker_session_id(f"native-library-{reply_mode}-{accept}", "ou_sender")
     args = {
         "script_id": 11,
         "target_ids": "machine-a",
@@ -300,7 +323,17 @@ async def test_registered_library_tool_consumes_selected_card_without_model_reco
         "params_json": '[{"name":"sample","value":"kept"}]',
         "danger_confirmed": True,
     }
-    context = {"thread_id": thread, "skill_session_id": thread, "caller_identity": {**OWNER, "include_children": False}, "user_message": "在选中的机器上处理"}
+    identity = {**OWNER, "include_children": False}
+    context = {"thread_id": thread, "skill_session_id": thread, "user_message": "在选中的机器上处理"}
+    transport_params = {}
+    if reply_mode == "card":
+        context["caller_identity"] = identity
+    else:
+        attach_server_tool_actor(transport_params, channel_id=10, user_id=20, conversation_id=30)
+        transport_params["feishu_text_choice"] = True
+        context[TOOL_ACTOR_KEY] = server_tool_actor_payload(transport_params[TOOL_ACTOR_KEY])
+        context["feishu_text_choice"] = True
+        monkeypatch.setattr("apps.opspilot.metis.llm.tools.rpc_identity.resolve_skill_channel_tool_caller", lambda config: identity)
     call = {"id": "offer", "name": job_mgmt_run_library.name, "args": args}
     nodes = ToolsNodes()
     nodes.all_tools = [job_mgmt_run_library]
@@ -318,14 +351,30 @@ async def test_registered_library_tool_consumes_selected_card_without_model_reco
         evidence = [AIMessage(content="", tool_calls=[call]), receipt]
         finalize_tool_question(messages=evidence, config={"configurable": context})
         card = peek_pending_question(f"skill:{thread}")
-        choice = card["options"][0 if accept else 1]["key"]
-        chat = {}
-        _attach_pending_question(chat, {"skill_session_id": thread, "choice_id": card["choice_id"], "choice_option": choice})
-        req = _request(user_message=choice, extra_config=chat["extra_config"])
+        option = card["options"][0 if accept else 1]
+        reply = option["label"]
+        if reply_mode in {"number", "switched"}:
+            reply = "1" if accept else "２"
+        elif reply_mode == "paste":
+            reply = reply.replace(" ", "\u00a0")
+        incoming = {**transport_params, "skill_session_id": thread, "user_message": reply}
+        if reply_mode == "card":
+            incoming.update(choice_id=card["choice_id"], choice_option=option["key"])
+        if reply_mode == "switched":
+            identity = {**identity, "team_id": 2}
+        params = {**_execute_style(context.get("caller_identity"), None), **incoming}
+        llm_model = _llm_model()
+        llm_model.context_window_tokens = 16000
+        chat, _, _ = ChatService.format_chat_server_kwargs(params, llm_model)
+        req = _request(user_message=chat["user_message"], extra_config=chat["extra_config"])
         result = await graph.nodes[name](
-            {"messages": [*evidence, HumanMessage(content=choice)]}, {"configurable": {**context, "user_message": choice, "graph_request": req}}
+            {"messages": [*evidence, HumanMessage(content=chat["user_message"])]},
+            {"configurable": {**context, "user_message": chat["user_message"], "graph_request": req}},
         )
-    if accept:
+    if reply_mode == "switched":
+        submit.assert_not_called()
+        assert any(isinstance(message, ToolMessage) and "脚本选择已失效" in message.content for message in result["messages"])
+    elif accept:
         submit.assert_called_once()
         bound = submit.call_args.args[2]
         assert (bound["script_id"], bound["target_source"], bound["target_ids"]) == (11, "node_mgmt", "machine-a")
@@ -379,6 +428,9 @@ async def test_classifier_uses_only_current_options_targets_and_verbatim_reply()
     classifier.with_structured_output.return_value.ainvoke = AsyncMock(return_value=JobReplyIntent(intent="confirm"))
     for conditional in ("如果没问题就跑。", "能否解释一下？", "同意，但是改成 B。"):
         assert await resolve_job_reply(conditional, options, {}, lambda: classifier) == "unclear"
+    batch = {"target_ids": "A,B"}
+    assert await resolve_job_reply("请先运行 ls。", options, batch, lambda: classifier, allow_model_confirmation=False) == "unclear"
+    assert await resolve_job_reply("确认执行", options, batch, lambda: classifier, allow_model_confirmation=False) == "confirm"
     classifier.with_structured_output.return_value.ainvoke = AsyncMock(side_effect=TimeoutError)
     assert await resolve_job_reply("我想想再说。", options, {}, lambda: classifier) == "unclear"
 
@@ -524,11 +576,11 @@ async def test_failed_target_recovers_through_same_source_before_any_dependent_s
     card = peek_pending_question("skill:" + session)
     if outcome == "list":
         assert "选择本次作业的目标" in card["question"]
-        assert len(card["options"]) == 1 and "node_mgmt:A" in card["options"][0]["label"]
+        assert len(card["options"]) == 1 and card["options"][0]["label"] == "节点（192.0.2.8）"
         assert "job_confirmation" not in card
     elif outcome in {"found", "preflight"}:
         assert visible[2] == [JOB_TOOL]
-        assert "作业目标：node_mgmt 目标 A\n" in card["question"]
+        assert "作业目标编号：A\n" in card["question"]
         if outcome == "found":
             assert "df -h" in card["question"]
         else:
@@ -674,14 +726,14 @@ async def test_changed_target_and_ambiguous_reply_require_fresh_card_before_subm
             assert peek_pending_question(key) is None
             submit.assert_not_called()
             return
-        assert "目标 B" in response
+        assert "作业目标编号：B" in response
         assert peek_pending_question(key)["user_requests"] == ["检查 A", revision]
         replacement_id = peek_pending_question(key)["job_confirmation"]["id"]
         assert replacement_id != original_id
-        assert "目标 B" in await turn("1", summary_model, reply_to_choice_id="")
+        assert "作业目标编号：B" in await turn("1", summary_model, reply_to_choice_id="")
         assert peek_pending_question(key)["job_confirmation"]["id"] != replacement_id
         replacement_id = peek_pending_question(key)["job_confirmation"]["id"]
-        assert "目标 B" in await turn("看看再说？", summary_model)
+        assert "作业目标编号：B" in await turn("看看再说？", summary_model)
         assert peek_pending_question(key)["user_requests"] == ["检查 A", revision]
         assert peek_pending_question(key)["job_confirmation"]["id"] != replacement_id
         submit.assert_not_called()
@@ -978,6 +1030,198 @@ async def test_confirmed_formal_job_answers_with_task_outcome_without_repeating_
         assert "3601" in answer and "3770" in answer
     assert "作业 #103" not in answer
     assert "结束时间" not in answer and "查看作业记录" not in answer
+
+
+@pytest.mark.asyncio
+async def test_confirmed_directory_query_answers_from_the_complete_job_receipt(graph_job_inventory):
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_custom
+    from apps.opspilot.tests.test_deepagent_engine_service import _FakeGraphBuilder, _request
+
+    target_ip = "192.0.2.54"
+    goal = f"查看{target_ip}的/tmp有哪些文件"
+    filename = "sidecar-1796722699104153018.zip"
+    stdout = (
+        "总用量 10548\n"
+        "drwxrwxrwt.  9 root root      234 12月  8 17:54 .\n"
+        "-rw-r--r--   1 root root        6 12月  8 17:54 123\n"
+        "drwxrwxrwt.  2 root root        6 5月   8 2025 .ICE-unix\n"
+        f"-rw-------   1 root root 10793469 12月  8 17:38 {filename}\n"
+    )
+    arguments = {
+        "script_type": "shell",
+        "script_content": "ls -la /tmp/",
+        "target_source": "node_mgmt",
+        "target_ids": "A",
+        "name": "查看 /tmp 文件",
+    }
+    target = {"name": target_ip, "ip": target_ip}
+    graph_job_inventory["node_mgmt", "A"] = target
+    scope = {"caller_identity": {**OWNER, "include_children": False}, "skill_session_id": uuid4().hex}
+    config = {"configurable": {**scope, "user_requests": [goal], "user_message": goal}}
+    proposal = {"name": JOB_TOOL, "id": "directory-list-proposal", "type": "tool_call", "args": arguments}
+    draft = await job_mgmt_run_custom.ainvoke(proposal, config=config)
+    finalize_tool_question(messages=[AIMessage(content="", tool_calls=[proposal]), draft], config=config)
+    key = f"skill:{scope['skill_session_id']}"
+    card = peek_pending_question(key)
+    assert card and card["job_confirmation"]
+
+    choice = card["options"][0]
+    chat = {"extra_config": dict(scope)}
+    _attach_pending_question(chat, {**scope, "user_message": choice["label"], "choice_id": card["choice_id"], "choice_option": choice["key"]})
+    request = _request(user_message=choice["label"], extra_config=chat["extra_config"])
+    payload = {
+        "task_id": 146,
+        "job_name": arguments["name"],
+        "status": "成功",
+        "execution_status": "success",
+        "targets": [{**target, "exit_code": 0, "stdout": stdout, "stderr": ""}],
+    }
+    calls = []
+
+    class DirectoryAnswerModel(Model):
+        def bind_tools(self, tools, **kwargs):
+            assert not tools
+            return super().bind_tools(tools, **kwargs)
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            calls.append(messages)
+            return super()._generate(messages, stop, run_manager, **kwargs)
+
+        def with_structured_output(self, schema, **kwargs):
+            if "entire_script_read_only" in schema.model_fields:
+                verdict = schema(entire_script_read_only=True, provided_prerequisite=False, pending_action_quote="")
+                return Mock(ainvoke=AsyncMock(return_value=verdict))
+            return super().with_structured_output(schema, **kwargs)
+
+    nodes = ToolsNodes()
+    nodes.all_tools = [job_mgmt_run_custom]
+    graph = _FakeGraphBuilder()
+    node = await nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+    model = DirectoryAnswerModel(responses=[AIMessage(content=f"普通文件有 `123`（6 字节）和 `{filename}`（10,793,469 字节）。")])
+    with (
+        patch.object(nodes, "get_llm_client", return_value=model),
+        patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
+        patch("apps.opspilot.services.job_tool_service._submit_script", return_value=json.dumps(payload, ensure_ascii=False)) as submit,
+    ):
+        result = await graph.nodes[node]({"messages": [HumanMessage(content=choice["label"])]}, {"configurable": {**scope, "graph_request": request}})
+    submit.assert_called_once()
+    assert submit.call_args.args[2]["script_content"] == "ls -la /tmp/"
+    answer = result["messages"][-1].content
+    assert len(calls) == 1, answer
+    assert any(isinstance(message, HumanMessage) and goal in message.content for message in calls[0])
+    receipts = [json.loads(message.content) for message in calls[0] if isinstance(message, ToolMessage) and message.name == JOB_TOOL]
+    assert any(receipt.get("task_id") == 146 and receipt["targets"][0]["stdout"] == stdout for receipt in receipts)
+    assert "`123`（6 字节）" in answer and filename in answer
+    assert "总用量 10548" not in answer
+    assert peek_pending_question(key) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("partial", "verified", "answer_mode"),
+    [
+        (True, False, "query"),
+        (True, True, "query"),
+        (False, True, "query"),
+        (True, True, "unavailable"),
+        (True, True, "not_query"),
+        (True, True, "pending_action"),
+    ],
+)
+async def test_terminal_batch_uses_real_read_results_or_the_partial_summary(partial, verified, answer_mode):
+    from langchain.agents import create_agent
+
+    from apps.opspilot.metis.llm.middleware.job_confirmation import ToolCallReplayMiddleware
+
+    pending_action = "随后将文件清单保存到 /tmp/data-files" if answer_mode == "pending_action" else ""
+    goal = "查看两台主机 /data 下有哪些文件" + (f"，{pending_action}" if pending_action else "")
+    arguments = {"target_source": "node_mgmt", "target_ids": "A,B", "script_type": "shell", "script_content": "ls -a /data"}
+    if verified:
+        arguments["verification_script"] = "test -d /data"
+    success = "total 4\n.\n..\n子目录一\n子目录二\n子目录三\nrelease.txt"
+    failure = "主机连接超时" if pending_action else "异常: /data 目录不存在"
+
+    def target_stdout(output, code):
+        return f"{output}\n[主操作退出码] {code}\n已核对目录状态\n[必需核验退出码] {code}\n" if verified else output
+
+    data = {
+        "task_id": 149,
+        "job_name": "查看作业数据目录",
+        "status": "部分失败" if partial else "成功",
+        "execution_status": "failed" if partial else "success",
+        "targets": [
+            {"name": "主机甲", "ip": "192.0.2.1", "exit_code": 0, "stdout": target_stdout(success, 0)},
+            {
+                "name": "主机乙",
+                "ip": "192.0.2.2",
+                "exit_code": None if pending_action else 1 if partial else 0,
+                "timed_out": bool(pending_action),
+                "stdout": failure
+                if pending_action
+                else target_stdout(
+                    "\n".join(["主机乙", "目标目录 /data", "属性查询", ".", "..", "无法访问", failure]) if partial else "notes.txt", 1 if partial else 0
+                ),
+            },
+        ],
+    }
+    executions = []
+    model_calls = []
+    classification_calls = []
+    model_answer = f"主机甲：release.txt。主机乙：{failure if partial else 'notes.txt'}。"
+    if pending_action:
+        model_answer += "尚未保存文件清单。"
+
+    @tool(JOB_TOOL, response_format="content_and_artifact")
+    def run(target_source: str, target_ids: str, script_type: str, script_content: str, verification_script: str = ""):
+        """返回已提交批次的实际回执。"""
+        executions.append(target_ids)
+        artifact = {"task_id": 149}
+        if not partial or pending_action:
+            artifact["execution_status"] = data["execution_status"]
+        return json.dumps(data, ensure_ascii=False), artifact
+
+    class ReceiptModel(Model):
+        def bind_tools(self, tools, **kwargs):
+            assert not tools
+            return super().bind_tools(tools, **kwargs)
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            model_calls.append(messages)
+            assert any(isinstance(message, ToolMessage) and json.loads(message.content) == data for message in messages)
+            assert any(isinstance(message, HumanMessage) and goal in message.content for message in messages)
+            if answer_mode == "unavailable":
+                raise TimeoutError
+            return super()._generate(messages, stop, run_manager, **kwargs)
+
+        def with_structured_output(self, schema, **kwargs):
+            async def classify(messages, config):
+                classification_calls.append(messages)
+                return schema(entire_script_read_only=answer_mode != "not_query", provided_prerequisite=False, pending_action_quote=pending_action)
+
+            return Mock(ainvoke=classify)
+
+    model = ReceiptModel(responses=[AIMessage(content=model_answer)])
+    middleware = ToolCallReplayMiddleware(JOB_TOOL, arguments, user_requests=[goal])
+    agent = create_agent(model, tools=[run], middleware=[middleware])
+    result = await agent.ainvoke({"messages": [HumanMessage(content="确认执行")]})
+
+    assert executions == ["A,B"]
+    assert len(classification_calls) == 1
+    review_receipt = json.loads(classification_calls[0][-1].content)["receipt"]
+    assert review_receipt == {
+        "status": data["status"],
+        "targets": [{"exit_code": target.get("exit_code"), "timed_out": target.get("timed_out")} for target in data["targets"]],
+    }
+    assert len(model_calls) == (answer_mode != "not_query")
+    answer = result["messages"][-1].content
+    assert "release.txt" in answer
+    if partial:
+        assert failure in answer and ("部分失败" in answer or "仅部分目标" in answer)
+        if pending_action:
+            assert "尚未保存文件清单" in answer
+    else:
+        assert "notes.txt" in answer
+    assert not any((message.artifact or {}).get("job_confirmation") for message in result["messages"] if isinstance(message, ToolMessage))
 
 
 @pytest.mark.asyncio
@@ -1671,7 +1915,7 @@ async def test_unverified_operation_can_propose_only_new_read_only_evidence_in_s
         assert len(cards) == 1, state["messages"][-1].content
         assert cards[0].artifact["job_confirmation"]["id"] != first_id
         assert next_script in cards[0].content
-        assert "manual 目标 7" in cards[0].content
+        assert "作业目标编号：7" in cards[0].content
         assert "探测" in cards[0].content
     else:
         assert not cards
@@ -1710,6 +1954,7 @@ async def test_unmarked_success_only_audited_read_only_preparation_may_propose_a
         "targets": [{"ip": "192.0.2.20", "stdout": "354 staged", "exit_code": 0}],
     }
     fake_card = "下面就是变更确认卡，请确认执行。"
+    query_answer = "暂存文件的大小为 354 字节。"
     classifications = []
 
     class ReceiptModel(Model):
@@ -1744,7 +1989,7 @@ async def test_unmarked_success_only_audited_read_only_preparation_may_propose_a
 
     revised = {"script_type": "shell", "script_content": "cp staged archive", "verification_script": "cmp staged archive"}
     responses = [
-        AIMessage(content=fake_card),
+        AIMessage(content=query_answer if case == "query" else fake_card),
         AIMessage(content="", tool_calls=[{"id": "new", "name": JOB_TOOL, "args": revised}]),
         AIMessage(content="结束"),
     ]
@@ -1760,13 +2005,16 @@ async def test_unmarked_success_only_audited_read_only_preparation_may_propose_a
     if case == "preparation":
         assert len(cards) == 1
         assert cards[0].artifact["job_confirmation"]["id"] != first_id
-        assert "manual 目标 7" in cards[0].content and revised["script_content"] in cards[0].content
+        assert "作业目标编号：7" in cards[0].content and revised["script_content"] in cards[0].content
     else:
         assert not cards
         text = state["messages"][-1].content
         assert fake_card not in text
-        for value in ["#87", "成功", "192.0.2.20", "退出码 0", evidence["started_at"], evidence["finished_at"]]:
-            assert value in text
+        if case == "query":
+            assert query_answer in text
+        else:
+            for value in ["#87", "成功", "192.0.2.20", "退出码 0", evidence["started_at"], evidence["finished_at"]]:
+                assert value in text
     if case in {"missing_request", "verified_change"}:
         assert not classifications
     else:
@@ -1881,6 +2129,118 @@ async def test_clicking_inventory_target_binds_subsequent_script(proposed_source
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("reply_mode", "missing_display"), [("card", False), ("text", False), ("card", True)])
+async def test_job_target_picker_binds_a_batch_until_execution_confirmation(reply_mode, missing_display, graph_job_inventory):
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, ToolExecutionStep
+    from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_job_target_choice
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_custom
+    from apps.opspilot.tests.test_deepagent_engine_service import _FakeGraphBuilder, _request
+
+    scope = {"skill_session_id": uuid4().hex, "caller_identity": {**OWNER, "include_children": False}}
+    conversation = "skill:" + scope["skill_session_id"]
+    original = "检查所选节点的磁盘"
+    targets = [
+        {"source": "node_mgmt", "id": "A", "name": "192.0.2.1", "ip": "192.0.2.1"},
+        {"source": "node_mgmt", "id": "B", "name": "节点B", "ip": "192.0.2.2"},
+    ]
+    if missing_display:
+        graph_job_inventory["node_mgmt", "A"] = {"name": "192.0.2.1", "ip": "192.0.2.1"}
+        graph_job_inventory["node_mgmt", "B"] = {"name": "", "ip": ""}
+    with patch("apps.opspilot.metis.llm.middleware.terminal_user_choice.emit_choice_request") as emit:
+        visible = finalize_job_target_choice(targets, [], {"configurable": {**scope, "user_requests": [original]}})
+    request_options = emit.call_args.args[1]
+    assert request_options["multiple"] is True
+    assert "node_mgmt:" not in visible.content
+    labels = ["192.0.2.1", "节点B（192.0.2.2）"]
+    assert [option["label"] for option in request_options["options"][:2]] == labels
+    card = peek_pending_question(conversation)
+    keys = [option["key"] for option in card["options"][:2]]
+    assert keys == ["192.0.2.1 192.0.2.1 (node_mgmt:A)", "节点B 192.0.2.2 (node_mgmt:B)"]
+    if reply_mode == "card":
+        keys.reverse()
+        labels.reverse()
+        reply = {"choice_id": card["choice_id"], "choice_option": keys[0], "choice_options": keys, "user_message": ", ".join(labels)}
+    else:
+        reply = {"user_message": "1、2"}
+    chat = {"extra_config": dict(scope)}
+    _attach_pending_question(chat, {**scope, **reply})
+    assert chat["user_message"] == ", ".join(labels)
+    req = _request(user_message=chat["user_message"], extra_config=chat["extra_config"])
+
+    nodes = ToolsNodes()
+    nodes.all_tools = [job_mgmt_run_custom]
+    graph = _FakeGraphBuilder()
+    node = await nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+    plan = ToolExecutionPlan(goal=original, steps=[ToolExecutionStep(objective=original, tools=[JOB_TOOL])])
+    script = "df -h"
+    args = {"script_type": "shell", "script_content": script, "target_source": "node_mgmt", "target_ids": "B,A"}
+    proposal = AIMessage(content="", tool_calls=[{"name": JOB_TOOL, "id": "draft", "args": args}])
+    with (
+        patch.object(nodes, "get_llm_client", return_value=Model(responses=[proposal, AIMessage(content="已处理。")])),
+        patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
+        patch("apps.opspilot.metis.llm.agent.tool_execution_planner.ToolExecutionPlanner.plan", new=AsyncMock(return_value=plan)),
+        patch("apps.opspilot.services.job_tool_service._submit_script") as submit,
+    ):
+        draft_result = await graph.nodes[node](
+            {"messages": [HumanMessage(content=chat["user_message"])]}, {"configurable": {**scope, "graph_request": req}}
+        )
+        submit.assert_not_called()
+
+    approval = peek_pending_question(conversation)
+    assert approval and approval.get("job_confirmation"), draft_result["messages"]
+    assert "192.0.2.1" in approval["question"]
+    assert ("目标编号 B" if missing_display else "节点B（192.0.2.2）") in approval["question"]
+    assert "node_mgmt:" not in approval["question"]
+    assert script in approval["question"]
+    execute = approval["options"][0]
+    approved = {"extra_config": dict(scope)}
+    _attach_pending_question(
+        approved, {**scope, "user_message": execute["label"], "choice_id": approval["choice_id"], "choice_option": execute["key"]}
+    )
+    request = _request(user_message=execute["label"], extra_config=approved["extra_config"])
+    with (
+        patch.object(nodes, "get_llm_client", return_value=Model(responses=[AIMessage(content="已完成。")])),
+        patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
+        patch("apps.opspilot.services.job_tool_service._submit_script", return_value={"result": True}) as submit,
+    ):
+        await graph.nodes[node]({"messages": [HumanMessage(content=execute["label"])]}, {"configurable": {**scope, "graph_request": request}})
+    submit.assert_called_once()
+    payload = submit.call_args.args[2]
+    assert payload["target_source"] == "node_mgmt" and payload["target_ids"] == "A,B"
+
+
+@pytest.mark.parametrize(
+    "invalid", ["unknown", "duplicate", "mixed_source", "cancel_with_target", "different_owner", "wrong_first_key", "stale_keys", "stale_labels"]
+)
+def test_job_target_picker_keeps_card_pending_when_a_batch_reply_is_invalid(invalid):
+    from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_job_target_choice
+
+    scope = {"skill_session_id": uuid4().hex, "caller_identity": OWNER}
+    conversation = "skill:" + scope["skill_session_id"]
+    targets = [
+        {"source": source, "id": target_id, "name": f"节点{target_id}", "ip": f"192.0.2.{index}"}
+        for index, (source, target_id) in enumerate((("node_mgmt", "A"), ("node_mgmt", "B"), ("manual", "7")), 1)
+    ]
+    finalize_job_target_choice(targets, [], {"configurable": scope})
+    card = peek_pending_question(conversation)
+    first, second, manual = [option["key"] for option in card["options"][:3]]
+    if invalid == "different_owner":
+        scope = {**scope, "caller_identity": {**OWNER, "team_id": 2}}
+    last = {"unknown": "伪造目标", "duplicate": first, "mixed_source": manual, "cancel_with_target": "取消"}.get(invalid, second)
+    chat = {"extra_config": dict(scope)}
+    reply = {**scope, "choice_id": card["choice_id"], "choice_option": second if invalid == "wrong_first_key" else first}
+    if invalid in {"stale_keys", "stale_labels"}:
+        field = "key" if invalid == "stale_keys" else "label"
+        reply["user_message"] = ", ".join(option[field] for option in card["options"][:2])
+    else:
+        reply["choice_options"] = [first, last]
+    _attach_pending_question(chat, reply)
+    assert not chat["extra_config"].get("pending_question")
+    assert chat["extra_config"].get("target_choice_hint") or chat["extra_config"].get("stale_choice")
+    assert peek_pending_question(conversation)["choice_id"] == card["choice_id"]
+
+
+@pytest.mark.asyncio
 async def test_ambiguous_confirmation_requires_inventory_picker_before_a_write(graph_job_inventory):
     from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, ToolExecutionStep
     from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_user_choice
@@ -1918,7 +2278,7 @@ async def test_ambiguous_confirmation_requires_inventory_picker_before_a_write(g
         submit.assert_not_called()
     picker = peek_pending_question(session)
     assert "job_confirmation" not in picker
-    assert [opt["label"] for opt in picker["options"]] == ["同名主机 192.0.2.1 (node_mgmt:A)", "同名主机 192.0.2.2 (node_mgmt:B)", "取消"]
+    assert [opt["label"] for opt in picker["options"]] == ["同名主机（192.0.2.1）", "同名主机（192.0.2.2）", "取消"]
     incoming = {**scope, "choice_id": picker["choice_id"], "choice_option": picker["options"][0]["key"], "user_message": "选择"}
     foreign = {"extra_config": {**scope, "caller_identity": {**OWNER, "team_id": 2}}}
     _attach_pending_question(foreign, incoming)
@@ -2320,7 +2680,7 @@ async def test_target_lookup_resolves_a_silent_execution_step(outcome):
     if outcome == "node-after-empty-manual":
         assert card and final.response_metadata["opspilot_terminal_choice"] == card["choice_id"]
         assert steps[-1]["status"] == "awaiting_user_choice"
-        assert [o["label"] for o in card["options"]] == ["数据节点 192.0.2.42 (node_mgmt:storage)", "指定其他主机", "取消"]
+        assert [o["label"] for o in card["options"]] == ["数据节点（192.0.2.42）", "指定其他主机", "取消"]
         opt = card["options"][0]
         chat = {"extra_config": dict(scope)}
         _attach_pending_question(chat, {**scope, "user_message": opt["label"], "choice_id": card["choice_id"], "choice_option": opt["key"]})
@@ -2393,7 +2753,7 @@ async def test_inventory_step_shows_bound_targets_for_long_model_options(selecti
         assert [o["label"] for o in card["options"]] == ["MB", "GB"]
         assert "job_target_choice" not in card
         return
-    assert [o["label"] for o in card["options"]] == ["数据节点 192.0.2.54 (node_mgmt:data-node-7)", "指定其他主机", "取消"]
+    assert [o["label"] for o in card["options"]] == ["数据节点（192.0.2.54）", "指定其他主机", "取消"]
     accepted = card["options"][{"target": 0, "other": 1, "cancel": 2, "singleton": 0}[selection]]
     chat = {"extra_config": dict(scope)}
     _attach_pending_question(chat, {**scope, "user_message": accepted["label"], "choice_id": card["choice_id"], "choice_option": accepted["key"]})

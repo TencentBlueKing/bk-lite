@@ -8,6 +8,8 @@ check_metrics 断言。aliyun/qcloud：inst_name 拼接、belong 关联、check_
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from apps.cmdb.collection.collect_plugin.base import CollectBase
 from apps.cmdb.collection.collect_util import timestamp_gt_one_day_ago
 from apps.cmdb.collection.metrics_cannula import MetricsCannula
@@ -79,6 +81,7 @@ def test_pc_metric_buckets_accept_vm_series_name():
     assert software["pc_software_info"] is software["pc_software_info_gauge"]
 
 
+@pytest.mark.django_db
 def test_pc_run_writes_gauge_rows_when_round_metadata_is_missing(monkeypatch):
     from apps.cmdb.tests.test_pc_reconcile_service import InMemoryGraph
 
@@ -129,11 +132,13 @@ def test_pc_run_writes_gauge_rows_when_round_metadata_is_missing(monkeypatch):
     assert result["__task_format_data__"]["delete"] == []
 
 
+@pytest.mark.django_db
 def test_complete_windows_round_keeps_the_pc_it_just_wrote(monkeypatch):
     """插件先写入 PC，再把模型结果交给通用对账。完整快照不能把刚写入的那台删掉。"""
     from apps.cmdb.constants.constants import DataCleanupStrategy
     from apps.cmdb.tests.test_pc_reconcile_service import InMemoryGraph
-    from apps.cmdb_enterprise.collect.pc import PCCollectionPlugin
+
+    PCCollectionPlugin = pytest.importorskip("apps.cmdb_enterprise.collect.pc").PCCollectionPlugin
 
     graph = InMemoryGraph()
     monkeypatch.setattr("apps.cmdb.services.pc_discovery.GraphClient", lambda *a, **k: graph)
@@ -241,6 +246,7 @@ def test_failed_gauge_row_is_not_written(monkeypatch):
     assert plugin._MODEL_ID is None
 
 
+@pytest.mark.django_db
 def test_failed_pc_keeps_successful_peer_and_skips_software_only_failure(monkeypatch):
     from apps.cmdb.constants.constants import CollectRunStatusType
     from apps.cmdb.services.pc_discovery import publish_pc_collected_metrics

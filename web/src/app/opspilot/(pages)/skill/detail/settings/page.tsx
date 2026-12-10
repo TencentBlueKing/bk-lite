@@ -6,11 +6,13 @@ import { PlusOutlined, DeleteOutlined, SendOutlined, SearchOutlined, FullscreenO
 import { useTranslation } from '@/utils/i18n';
 import { useSearchParams } from 'next/navigation';
 import CustomChatSSE from '@/app/opspilot/components/custom-chat-sse';
+import { buildChoiceReplyPayload } from '@/app/opspilot/components/custom-chat-sse/userChoiceOptions';
 import CompactEmptyState from '@/components/compact-empty-state';
 import OperateModal from '@/components/operate-modal';
 import PermissionWrapper from '@/components/permission';
 import GroupTreeSelect from '@/components/group-tree-select';
 import { SkillPackage, SkillPackageParam } from '@/app/opspilot/types/skill';
+import type { CustomChatMessage } from '@/app/opspilot/types/global';
 import { SelectTool } from '@/app/opspilot/types/tool';
 import SkillMemorySettingsFields, {
   SKILL_CAPABILITY_TRAILING_SLOT_CLASS,
@@ -367,7 +369,7 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
     }
   };
 
-  const handleSendMessage = async (userMessage: string, currentMessages: any[] = [], userMessageObj?: any): Promise<{
+  const handleSendMessage = async (userMessage: string, currentMessages: CustomChatMessage[] = [], userMessageObj?: CustomChatMessage): Promise<{
     url: string;
     payload: any;
     interruptRequest?: {
@@ -423,10 +425,7 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
         skill_type: 1,
         group: values.group?.[0],
         thread_id: debugThreadId,
-        ...(userMessageObj?.choiceId ? {
-          choice_id: userMessageObj.choiceId,
-          choice_option: userMessageObj.choiceOption || '',
-        } : { reply_to_choice_id: userMessageObj?.replyToChoiceId || '' }),
+        ...buildChoiceReplyPayload(userMessageObj),
       };
 
       return {

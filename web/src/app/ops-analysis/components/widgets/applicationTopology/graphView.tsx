@@ -26,9 +26,13 @@ import {
 import { relatedTopologyCanvasStyle } from '@/app/ops-analysis/components/widgets/relatedTopology/visual';
 import {
   APPLICATION_TOPOLOGY_NODE,
+  applicationTopologyProcessOverflow,
   buildApplicationTopologyLayout,
   resolveApplicationTopologyHover,
+  resolveApplicationTopologyTone,
+  visibleApplicationTopologyProcesses,
   type ApplicationTopologyBandNode,
+  type ApplicationTopologyProcess,
   type ApplicationTopologyEdge,
   type ApplicationTopologyHover,
   type ApplicationTopologySourceLink,
@@ -229,6 +233,7 @@ const ApplicationTopologyGraphView = ({
     visualHeight: 480,
   }));
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedProcessId, setSelectedProcessId] = useState<string | null>(null);
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   const [hover, setHover] = useState<ApplicationTopologyHover>(null);
   const labelNodes = useRef(new Map<string, SVGTextElement>());
@@ -301,6 +306,7 @@ const ApplicationTopologyGraphView = ({
     userAdjustedRef.current = false;
   }
   const selected = layout.nodes.find((node) => node.id === selectedId) || null;
+  const selectedProcess = selected?.processes.find((item) => item.id === selectedProcessId) || null;
   const hoverFocus = useMemo(
     () => resolveApplicationTopologyHover(hover, layout.edges),
     [hover, layout.edges],
@@ -403,6 +409,7 @@ const ApplicationTopologyGraphView = ({
   useEffect(() => {
     if (selectedId && !layout.nodes.some((node) => node.id === selectedId)) {
       setSelectedId(null);
+      setSelectedProcessId(null);
     }
   }, [layout.nodes, selectedId]);
 
@@ -590,7 +597,8 @@ const ApplicationTopologyGraphView = ({
           style={{
             width: layout.width,
             height: layout.height,
-            zoom: view.scale,
+            transform: `scale(${view.scale})`,
+            transformOrigin: 'top left',
           }}
         >
           {layout.bands.map((band) => (
@@ -706,17 +714,25 @@ const ApplicationTopologyGraphView = ({
             const pressed = node.id === selectedId;
             const highlighted = hoverFocus.nodeIds.has(node.id);
             const muted = muteRest && !highlighted;
+            const processDots = visibleApplicationTopologyProcesses(
+              node.processes,
+              node.processOverflow,
+            );
+            const processOverflow = applicationTopologyProcessOverflow(
+              node.processes,
+              node.processOverflow,
+            );
             return (
               <button
                 key={node.id}
                 type="button"
                 aria-pressed={pressed}
-                className="absolute flex cursor-pointer rounded-md border-2 text-left shadow-sm transition-[border-color,box-shadow] hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                className="absolute flex items-start cursor-pointer rounded-md border-2 text-left shadow-sm transition-[border-color,box-shadow] hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
                 style={{
                   left: node.x,
                   top: node.y,
                   width: APPLICATION_TOPOLOGY_NODE.width,
-                  height: APPLICATION_TOPOLOGY_NODE.height,
+                  height: node.boxHeight,
                   zIndex: highlighted ? 3 : 1,
                   opacity: muted ? HOVER_MUTE_OPACITY : 1,
                   outlineWidth: highlighted ? 2 : undefined,
@@ -738,7 +754,10 @@ const ApplicationTopologyGraphView = ({
                     current?.kind === 'node' && current.id === node.id ? null : current
                   ));
                 }}
-                onClick={() => setSelectedId(node.id)}
+                onClick={() => {
+                  setSelectedId(node.id);
+                  setSelectedProcessId(null);
+                }}
                 onContextMenu={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
@@ -757,14 +776,14 @@ const ApplicationTopologyGraphView = ({
                   });
                 }}
               >
-                <span className="flex w-10 shrink-0 items-center justify-center">
+                <span className="flex h-[68px] w-10 shrink-0 items-center justify-center">
                   <img
                     src={getIconUrl({ icn: '', model_id: node.modelId })}
                     alt=""
                     className="h-[34px] w-[34px]"
                   />
                 </span>
-                <span className="flex min-w-0 flex-1 flex-col justify-center pr-3 pl-1">
+                <span className="flex h-[68px] min-w-0 flex-1 flex-col justify-center pr-3 pl-1">
                   <span
                     className="block truncate text-base font-semibold"
                     style={{ color: nodePalette.title }}
@@ -779,6 +798,29 @@ const ApplicationTopologyGraphView = ({
                   </span>
                 </span>
                 <StatusMark tone={node.tone} badge={node.badge} />
+                {processDots.length || processOverflow ? (
+                  <span className="absolute right-3 bottom-2 left-10 flex items-center gap-1.5">
+                    {processDots.map((process) => (
+                      <Tooltip key={process.id} title={process.name} mouseEnterDelay={0.1}>
+                        <span className="inline-flex">
+                          <ProcessDot
+                            process={process}
+                            active={selectedId === node.id && selectedProcessId === process.id}
+                            onSelect={() => {
+                              setSelectedId(node.id);
+                              setSelectedProcessId(process.id);
+                            }}
+                          />
+                        </span>
+                      </Tooltip>
+                    ))}
+                    {processOverflow > 0 ? (
+                      <span className="text-xs" style={{ color: nodePalette.meta }}>
+                        +{processOverflow}
+                      </span>
+                    ) : null}
+                  </span>
+                ) : null}
               </button>
             );
           })}
@@ -799,13 +841,52 @@ const ApplicationTopologyGraphView = ({
       {selected ? (
         <ApplicationTopologyDetailPanel
           node={selected}
+          process={selectedProcess}
           statusLabel={statusLabel(selected)}
           shareMode={shareMode}
           chartThemeMode={chartThemeMode}
-          onClose={() => setSelectedId(null)}
+          onClose={() => {
+            setSelectedId(null);
+            setSelectedProcessId(null);
+          }}
         />
       ) : null}
     </div>
+  );
+};
+
+const ProcessDot = ({
+  process,
+  active,
+  onSelect,
+}: {
+  process: ApplicationTopologyProcess;
+  active: boolean;
+  onSelect: () => void;
+}) => {
+  const tone = resolveApplicationTopologyTone(process.alert_count, process.max_level);
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      aria-label={process.name}
+      className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+      style={{
+        background: STATUS_MARK[tone],
+        outline: active ? `1px solid ${STATUS_MARK[tone]}` : undefined,
+        outlineOffset: active ? 2 : undefined,
+      }}
+      onClick={(event) => {
+        event.stopPropagation();
+        onSelect();
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        event.stopPropagation();
+        onSelect();
+      }}
+    />
   );
 };
 

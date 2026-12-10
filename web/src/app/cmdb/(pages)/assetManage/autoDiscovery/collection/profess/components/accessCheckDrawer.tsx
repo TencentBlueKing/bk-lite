@@ -172,7 +172,7 @@ const AccessCheckDrawer: React.FC<AccessCheckDrawerProps> = ({
           dataSource={payload.rows}
           pagination={false}
           size="small"
-          scroll={{ y: 'calc(100vh - 220px)' }}
+          scroll={{ y: 'calc(100vh - 201px)' }}
         />
       ) : (
         <div>{t('Collection.accessCheck.empty')}</div>

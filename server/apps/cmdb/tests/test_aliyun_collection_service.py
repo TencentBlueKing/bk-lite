@@ -194,6 +194,7 @@ def test_partial_snapshot_preserves_successes_and_prevents_deletion(monkeypatch,
     management.model_id = failed_model
     management.collect_plugin = runner
     management.data_cleanup_strategy = DataCleanupStrategy.IMMEDIATELY
+    management.reconcile = False
     _, _, _, deleted = management.contrast({("existing",): {"_id": 9, "collect_task": "42"}}, {})
     assert deleted == []
 
@@ -216,6 +217,7 @@ def test_complete_snapshot_still_allows_cleanup(monkeypatch):
     management.expire_days = 3
     management.collect_plugin = runner
     management.data_cleanup_strategy = DataCleanupStrategy.IMMEDIATELY
+    management.reconcile = False
     assert management.contrast({("existing",): {"_id": 9, "collect_task": "42"}}, {})[3] == [
         {"_id": 9, "collect_task": "42", "model_id": "aliyun_mysql"}
     ]

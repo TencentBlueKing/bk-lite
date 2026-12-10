@@ -1,12 +1,12 @@
 'use client';
 
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from 'react';
-import { Input, Button, Form, Spin, Select, Radio, Alert, Space, DatePicker } from 'antd';
+import { Input, Button, Form, Spin, Select, Space, DatePicker, Drawer, Tabs } from 'antd';
 import { EditOutlined, CheckOutlined, CloseOutlined } from '@ant-design/icons';
-import OperateModal from '@/components/operate-modal';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
+import usePermissions from '@/hooks/usePermissions';
 import { ZONEINFO_OPTIONS, LOCALE_OPTIONS } from '@/app/system-manager/constants/userDropdowns';
 import RoleTransfer from '@/app/system-manager/components/user/roleTransfer';
 import { useUserModalData } from '@/app/system-manager/hooks/useUserModalData';
@@ -16,8 +16,27 @@ import {
   transformTreeDataForSelect,
 } from '@/app/system-manager/utils/userFormUtils';
 import type { TreeSelectNode } from '@/app/system-manager/utils/userFormUtils';
+import UserRolePermissionTab from '@/app/system-manager/components/user/userRolePermissionTab';
+import UserInstancePermissionTab from '@/app/system-manager/components/user/userInstancePermissionTab';
+import CompactEmptyState from '@/components/compact-empty-state';
+import { USER_EDIT_DRAWER_WIDTH, USER_ORG_TRANSFER_HEIGHT, USER_SECTION_TITLE } from '@/app/system-manager/components/user/userDrawerVisual';
 
 const EMPTY_GROUP_IDS: React.Key[] = [];
+const DATA_RULE_PERMISSION_PATH = '/system-manager/application/manage/data';
+
+function groupPath(nodes: TreeSelectNode[], target: React.Key, trail: string[] = []): string | null {
+  for (const node of nodes) {
+    const next = [...trail, node.title];
+    if (String(node.key) === String(target)) {
+      return next.join(' / ');
+    }
+    const nested = groupPath(node.children, target, next);
+    if (nested) {
+      return nested;
+    }
+  }
+  return null;
+}
 
 interface CustomFieldDefinition {
   key: string;
@@ -46,9 +65,12 @@ export interface ModalRef {
 const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref) => {
   const { t } = useTranslation();
   const { get } = useApiClient();
+  const { hasPermission: hasDataRulePermission } = usePermissions(DATA_RULE_PERMISSION_PATH);
   const [customFields, setCustomFields] = useState<CustomFieldDefinition[]>([]);
   const [managerUsers, setManagerUsers] = useState<Array<{ id: string | number; username: string; display_name?: string }>>([]);
   const [managerLoading, setManagerLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState('basic');
+  const [focusOrgId, setFocusOrgId] = useState<string>();
 
   const {
     formRef,
@@ -59,9 +81,8 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
     type,
     roleTreeData,
     selectedGroups,
-    selectedRoles,
     personalRoleIds,
-    groupRules,
+    ruleAssignments,
     organizationRoleIds,
     organizationRoleSourceMap,
     userKind,
@@ -73,13 +94,31 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
     handleGroupChange,
     handleRoleChange,
     handleUserKindChange,
-    handleChangeRule,
+    handleReplaceApp,
+    handleRemoveApp,
+    handleApplyOrgRules,
+    refreshRoleTree,
+    ensureRoleTabData,
     canEditPlatformIdentities,
     sensitiveBehavior,
   } = useUserModalData();
 
+  const canViewRules = hasDataRulePermission(['View']);
+  const canAddRules = hasDataRulePermission(['Add']);
+  const canEditRules = hasDataRulePermission(['Edit']);
+
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      return;
+    }
+    setActiveTab('basic');
+    setFocusOrgId(undefined);
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible) {
+      return;
+    }
     let cancelled = false;
     get('/system_mgmt/user_field/search/')
       .then((rows: CustomFieldDefinition[]) => {
@@ -103,6 +142,13 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
       cancelled = true;
     };
   }, [get, visible]);
+
+  useEffect(() => {
+    if (!visible || activeTab !== 'roles') {
+      return;
+    }
+    void ensureRoleTabData();
+  }, [activeTab, ensureRoleTabData, selectedGroups, visible]);
 
   const filteredTreeData = useMemo(
     () => (treeData ? transformTreeDataForSelect(treeData) : []),
@@ -129,6 +175,10 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
   );
 
   const isGroupSelectionLocked = isSyncedUser || historicalSyncedGroupIds.length > 0;
+  const selectedOrgNodes = useMemo(() => {
+    const groupMap = new Map(flattenTreeSelectNodes(filteredTreeData).map((node) => [String(node.key), node]));
+    return selectedGroups.map((id) => groupMap.get(String(id))).filter(Boolean) as TreeSelectNode[];
+  }, [filteredTreeData, selectedGroups]);
 
   useImperativeHandle(ref, () => ({
     showModal: (config) => showModal({
@@ -158,17 +208,17 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
           <Space>
             {!isEditing ? (
               <EditOutlined
-                style={{ cursor: 'pointer', color: '#3a84ff' }}
+                style={{ cursor: 'pointer', color: 'var(--color-primary)' }}
                 onClick={() => sensitiveBehavior.handleEditClick(fieldName)}
               />
             ) : (
               <>
                 <CheckOutlined
-                  style={{ cursor: 'pointer', color: '#2dcb56' }}
+                  style={{ cursor: 'pointer', color: 'var(--color-success)' }}
                   onClick={() => sensitiveBehavior.handleConfirmEdit(fieldName)}
                 />
                 <CloseOutlined
-                  style={{ cursor: 'pointer', color: '#ea3636' }}
+                  style={{ cursor: 'pointer', color: 'var(--color-error)' }}
                   onClick={() => sensitiveBehavior.handleCancelEdit(fieldName)}
                 />
               </>
@@ -179,204 +229,288 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
     );
   };
 
-  return (
-    <OperateModal
-      title={type === 'add' ? t('common.add') : t('common.edit')}
-      width={860}
-      open={visible}
-      onCancel={handleCancel}
-      footer={[
-        <Button key="cancel" onClick={handleCancel}>
-          {t('common.cancel')}
-        </Button>,
-        <Button
-          key="submit"
-          type="primary"
-          onClick={() => handleConfirm(onSuccess)}
-          loading={isSubmitting || loading}
+  const fieldGridClass = 'grid grid-cols-2 gap-x-4';
+
+  const basicFields = (
+    <>
+      {type === 'edit' && isSyncedUser && (
+        <p className="mb-3 text-xs leading-5 text-[var(--color-text-3)]">
+          {t('system.user.form.syncedContactOverwriteTip')}
+        </p>
+      )}
+      <div className={USER_SECTION_TITLE}>{t('system.user.detail.basic')}</div>
+      <div className={fieldGridClass}>
+        <Form.Item
+          name="username"
+          label={t('system.user.form.username')}
+          rules={[{ required: true, message: t('common.inputRequired') }]}
         >
-          {t('common.confirm')}
-        </Button>,
-      ]}
+          <Input
+            placeholder={`${t('common.inputMsg')}${t('system.user.form.username')}`}
+            disabled={type === 'edit'}
+          />
+        </Form.Item>
+        <Form.Item
+          name="lastName"
+          label={t('system.user.form.lastName')}
+          rules={[{ required: true, message: t('common.inputRequired') }]}
+        >
+          <Input placeholder={`${t('common.inputMsg')}${t('system.user.form.lastName')}`} disabled={type === 'edit' && isSyncedUser} />
+        </Form.Item>
+        <Form.Item
+          name="email"
+          label={t('system.user.form.email')}
+          rules={[{ required: true, message: t('common.inputRequired') }]}
+        >
+          {renderSensitiveInput('email', `${t('common.inputMsg')}${t('system.user.form.email')}`)}
+        </Form.Item>
+        <Form.Item name="phone" label={t('system.user.form.phone')}>
+          {renderSensitiveInput('phone', `${t('common.inputMsg')}${t('system.user.form.phone')}`)}
+        </Form.Item>
+        <Form.Item
+          name="zoneinfo"
+          label={t('system.user.form.zoneinfo')}
+          rules={[{ required: true, message: t('common.inputRequired') }]}
+        >
+          <Select
+            showSearch
+            placeholder={`${t('common.selectMsg')}${t('system.user.form.zoneinfo')}`}
+          >
+            {ZONEINFO_OPTIONS.map((option) => (
+              <Select.Option key={option.value} value={option.value}>
+                {t(option.label)}
+              </Select.Option>
+            ))}
+          </Select>
+        </Form.Item>
+        <Form.Item
+          name="locale"
+          label={t('system.user.form.locale')}
+          rules={[{ required: true, message: t('common.inputRequired') }]}
+        >
+          <Select placeholder={`${t('common.selectMsg')}${t('system.user.form.locale')}`}>
+            {LOCALE_OPTIONS.map((option) => (
+              <Select.Option key={option.value} value={option.value}>
+                {t(option.label)}
+              </Select.Option>
+            ))}
+          </Select>
+        </Form.Item>
+      </div>
+      <div className={`${USER_SECTION_TITLE} mt-3.5`}>{t('system.user.detail.employment')}</div>
+      <div className={fieldGridClass}>
+        <Form.Item name="employment_status" label={t('system.user.form.employmentStatus')} initialValue="unspecified">
+          <Select
+            options={[
+              { value: 'unspecified', label: t('system.user.form.employmentUnspecified') },
+              { value: 'employed', label: t('system.user.form.employmentEmployed') },
+              { value: 'resigned', label: t('system.user.form.employmentResigned') },
+            ]}
+          />
+        </Form.Item>
+        <Form.Item
+          name="manager_username"
+          label={t('system.user.form.manager')}
+          getValueProps={(value) => ({ value: value || undefined })}
+        >
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            loading={managerLoading}
+            placeholder={t('system.user.form.managerPlaceholder')}
+            options={managerUsers
+              .filter((user) => type !== 'edit' || String(user.id) !== String(currentUserId))
+              .map((user) => ({
+                value: user.username,
+                label: `${user.display_name || user.username} (${user.username})`,
+              }))}
+          />
+        </Form.Item>
+        <Form.Item name="job_title" label={t('system.user.form.jobTitle')}>
+          <Input />
+        </Form.Item>
+        <Form.Item name="job_level" label={t('system.user.form.jobLevel')}>
+          <Input />
+        </Form.Item>
+        <Form.Item name="employee_no" label={t('system.user.form.employeeNo')}>
+          <Input />
+        </Form.Item>
+        <Form.Item name="account_expires_at" label={t('system.user.form.accountExpiresAt')} extra={t('system.user.form.accountPermanent')}>
+          <DatePicker showTime className="w-full" />
+        </Form.Item>
+      </div>
+      {customFields.length > 0 ? (
+        <>
+          <div className={`${USER_SECTION_TITLE} mt-3.5`}>{t('system.user.detail.custom')}</div>
+          <div className={fieldGridClass}>
+            {customFields.map((field) => (
+              <Form.Item key={field.key} name={['custom_fields', field.key]} label={field.name} extra={field.description}>
+                {field.field_type === 'date' ? (
+                  <DatePicker className="w-full" disabled={!field.is_enabled} />
+                ) : (
+                  <Input disabled={!field.is_enabled} />
+                )}
+              </Form.Item>
+            ))}
+          </div>
+        </>
+      ) : null}
+    </>
+  );
+
+  return (
+    <Drawer
+      title={type === 'add' ? t('common.add') : t('common.edit')}
+      width={USER_EDIT_DRAWER_WIDTH}
+      open={visible}
+      onClose={handleCancel}
+      destroyOnClose
+      classNames={{
+        wrapper: '!shadow-none',
+        header: '!px-5 !pt-4 !pb-0 [&_.ant-drawer-title]:text-base [&_.ant-drawer-title]:font-semibold',
+        body: '!px-5 !pt-3 !pb-5',
+        footer: '!px-5 !py-3 border-t border-[var(--color-border-1)]',
+      }}
+      footer={(
+        <div className="flex justify-end gap-2">
+          <Button onClick={handleCancel}>{t('common.cancel')}</Button>
+          <Button
+            type="primary"
+            onClick={() => handleConfirm(onSuccess)}
+            loading={isSubmitting || loading}
+          >
+            {t('common.confirm')}
+          </Button>
+        </div>
+      )}
     >
       <Spin spinning={loading}>
-        <Form ref={formRef} layout="vertical">
-          {type === 'edit' && isSyncedUser && (
-            <Alert
-              message={t('system.user.form.syncedContactOverwriteTip')}
-              type="info"
-              showIcon
-              className="mb-4"
-            />
-          )}
-          <Form.Item
-            name="username"
-            label={t('system.user.form.username')}
-            rules={[{ required: true, message: t('common.inputRequired') }]}
-          >
-            <Input
-              placeholder={`${t('common.inputMsg')}${t('system.user.form.username')}`}
-              disabled={type === 'edit'}
-            />
-          </Form.Item>
-          <Form.Item
-            name="email"
-            label={t('system.user.form.email')}
-            rules={[{ required: true, message: t('common.inputRequired') }]}
-          >
-            {renderSensitiveInput('email', `${t('common.inputMsg')}${t('system.user.form.email')}`)}
-          </Form.Item>
-          <Form.Item
-            name="phone"
-            label={t('system.user.form.phone')}
-          >
-            {renderSensitiveInput('phone', `${t('common.inputMsg')}${t('system.user.form.phone')}`)}
-          </Form.Item>
-          <Form.Item
-            name="lastName"
-            label={t('system.user.form.lastName')}
-            rules={[{ required: true, message: t('common.inputRequired') }]}
-          >
-            <Input placeholder={`${t('common.inputMsg')}${t('system.user.form.lastName')}`} disabled={type === 'edit' && isSyncedUser} />
-          </Form.Item>
-          <Form.Item
-            name="manager_username"
-            label={t('system.user.form.manager')}
-            getValueProps={(value) => ({ value: value || undefined })}
-          >
-            <Select
-              allowClear
-              showSearch
-              optionFilterProp="label"
-              loading={managerLoading}
-              placeholder={t('system.user.form.managerPlaceholder')}
-              options={managerUsers
-                .filter((user) => type !== 'edit' || String(user.id) !== String(currentUserId))
-                .map((user) => ({
-                  value: user.username,
-                  label: `${user.display_name || user.username} (${user.username})`,
-                }))}
-            />
-          </Form.Item>
-          <Form.Item name="employment_status" label={t('system.user.form.employmentStatus')} initialValue="unspecified">
-            <Select
-              options={[
-                { value: 'unspecified', label: t('system.user.form.employmentUnspecified') },
-                { value: 'employed', label: t('system.user.form.employmentEmployed') },
-                { value: 'resigned', label: t('system.user.form.employmentResigned') },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item name="job_title" label={t('system.user.form.jobTitle')}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="job_level" label={t('system.user.form.jobLevel')}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="employee_no" label={t('system.user.form.employeeNo')}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="account_expires_at" label={t('system.user.form.accountExpiresAt')} extra={t('system.user.form.accountPermanent')}>
-            <DatePicker showTime className="w-full" />
-          </Form.Item>
-          {customFields.map((field) => (
-            <Form.Item key={field.key} name={['custom_fields', field.key]} label={field.name} extra={field.description}>
-              {field.field_type === 'date' ? (
-                <DatePicker className="w-full" disabled={!field.is_enabled} />
-              ) : (
-                <Input disabled={!field.is_enabled} />
-              )}
-            </Form.Item>
-          ))}
-          <Form.Item
-            name="zoneinfo"
-            label={t('system.user.form.zoneinfo')}
-            rules={[{ required: true, message: t('common.inputRequired') }]}
-          >
-            <Select
-              showSearch
-              placeholder={`${t('common.selectMsg')}${t('system.user.form.zoneinfo')}`}
-            >
-              {ZONEINFO_OPTIONS.map((option) => (
-                <Select.Option key={option.value} value={option.value}>
-                  {t(option.label)}
-                </Select.Option>
-              ))}
-            </Select>
-          </Form.Item>
-          <Form.Item
-            name="locale"
-            label={t('system.user.form.locale')}
-            rules={[{ required: true, message: t('common.inputRequired') }]}
-          >
-            <Select placeholder={`${t('common.selectMsg')}${t('system.user.form.locale')}`}>
-              {LOCALE_OPTIONS.map((option) => (
-                <Select.Option key={option.value} value={option.value}>
-                  {t(option.label)}
-                </Select.Option>
-              ))}
-            </Select>
-          </Form.Item>
-          <Form.Item
-            label={t('common.organization')}
-            required={userKind === 'normal'}
-          >
-            {visible && (type !== 'edit' || !loading) ? (
-              <RoleTransfer
-                mode="group"
-                enableSubGroupSelect={true}
-                groupRules={groupRules}
-                treeData={selectableGroupTreeData}
-                selectedKeys={selectedGroups}
-                onChange={handleGroupChange}
-                onChangeRule={handleChangeRule}
-                disabled={isGroupSelectionLocked}
-              />
-            ) : null}
-          </Form.Item>
-          <Form.Item
-            label={t('system.user.form.role')}
-            tooltip={t('system.user.form.rolePermissionTip')}
-            required={type === 'edit' && userKind === 'normal'}
-          >
-            {canEditPlatformIdentities ? (
-              <Form.Item name="user_kind" style={{ marginBottom: 8 }}>
-                <Radio.Group onChange={(e) => handleUserKindChange(e.target.value)}>
-                  <Radio value="normal">{t('system.user.form.normalUser')}</Radio>
-                  <Radio value="superuser">{t('system.user.form.superuser')}</Radio>
-                  <Radio value="auditor">{t('system.user.form.auditor')}</Radio>
-                </Radio.Group>
-              </Form.Item>
-            ) : null}
-            {userKind === 'normal' ? (
-              visible ? (
-                <RoleTransfer
-                  groupRules={groupRules}
-                  treeData={roleTreeData}
-                  selectedKeys={selectedRoles}
-                  personalRoleIds={personalRoleIds}
-                  loading={roleLoading}
-                  forceOrganizationRole={false}
-                  organizationRoleIds={organizationRoleIds}
-                  organizationRoleSourceMap={organizationRoleSourceMap}
-                  onChange={handleRoleChange}
-                />
-              ) : null
-            ) : (
-              <div>{userKind === 'auditor' ? t('system.user.form.auditor') : t('system.user.form.superuser')}</div>
-            )}
-            {(userKind === 'superuser' || userKind === 'auditor') && (
-              <Alert
-                message={userKind === 'auditor' ? t('system.user.form.auditorTip') : t('system.user.form.superuserTip')}
-                type="info"
-                showIcon
-                style={{ marginTop: 8 }}
-              />
-            )}
-          </Form.Item>
+        <Form
+          ref={formRef}
+          layout="vertical"
+          className="[&_.ant-form-item]:mb-3 [&_.ant-form-item-label]:pb-2 [&_.ant-form-item-label>label]:text-[var(--color-text-2)]"
+        >
+          <Tabs
+            activeKey={activeTab}
+            onChange={setActiveTab}
+            className="[&_.ant-tabs-nav]:mb-4 [&_.ant-tabs-tab]:px-0 [&_.ant-tabs-tab+.ant-tabs-tab]:ml-[22px]"
+            items={[
+              {
+                key: 'basic',
+                label: t('system.user.form.tabBasic'),
+                children: basicFields,
+              },
+              {
+                key: 'orgs',
+                label: t('system.user.form.tabOrganizations'),
+                children: (
+                  visible && (type !== 'edit' || !loading) ? (
+                    <RoleTransfer
+                      mode="group"
+                      enableSubGroupSelect={true}
+                      treeHeight={USER_ORG_TRANSFER_HEIGHT}
+                      searchInHeader
+                      defaultExpandAll
+                      treeData={selectableGroupTreeData}
+                      selectedKeys={selectedGroups}
+                      onChange={handleGroupChange}
+                      disabled={isGroupSelectionLocked}
+                      titles={[
+                        null,
+                        `${t('system.user.form.joinedOrganizations')} ${selectedOrgNodes.length}`,
+                      ]}
+                        targetContent={(
+                          <div
+                            data-testid="user-joined-orgs"
+                            className="flex flex-col overflow-auto"
+                            style={{ height: USER_ORG_TRANSFER_HEIGHT }}
+                          >
+                            {selectedOrgNodes.length === 0 ? (
+                              <div className="flex min-h-0 flex-1 items-center justify-center">
+                                <CompactEmptyState description={t('system.user.form.noJoinedOrganizations')} />
+                              </div>
+                            ) : (
+                              <div className="flex flex-col px-1 pb-1 pt-3">
+                                {selectedOrgNodes.map((org) => {
+                                  const path = groupPath(filteredTreeData, org.key) || org.title;
+                                  const chipLabel = org.syncSource != null
+                                    ? t('system.user.detail.syncedGroup')
+                                    : org.isVirtual
+                                      ? t('system.user.detail.virtualGroup')
+                                      : t('system.user.detail.normalGroup');
+                                  return (
+                                    <div key={String(org.key)} className="flex h-8 min-w-0 items-center gap-2 px-2">
+                                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                                        <span title={path} className="min-w-0 truncate text-sm leading-5 text-[var(--color-text-1)]">
+                                          {path}
+                                        </span>
+                                        <span className="shrink-0 whitespace-nowrap rounded bg-[var(--color-fill-2)] px-1.5 py-px text-[11px] font-normal leading-4 text-[var(--color-text-3)]">
+                                          {chipLabel}
+                                        </span>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        className="shrink-0 cursor-pointer border-0 bg-transparent p-0 text-[13px] leading-5 text-[color-mix(in_srgb,var(--color-primary)_78%,white)] hover:text-[var(--color-primary)]"
+                                        onClick={() => {
+                                          setFocusOrgId(String(org.key));
+                                          setActiveTab('instance');
+                                        }}
+                                      >
+                                        {t('system.user.form.assignInstancePermissions')} →
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                    />
+                  ) : null
+                ),
+              },
+              {
+                key: 'roles',
+                label: t('system.user.form.tabRolePermissions'),
+                children: activeTab === 'roles' ? (
+                  <UserRolePermissionTab
+                    userKind={userKind}
+                    canEditPlatformIdentities={canEditPlatformIdentities}
+                    roleTreeData={roleTreeData}
+                    personalRoleIds={personalRoleIds}
+                    organizationRoleIds={organizationRoleIds}
+                    organizationRoleSourceMap={organizationRoleSourceMap}
+                    roleLoading={roleLoading}
+                    onUserKindChange={handleUserKindChange}
+                    onRoleChange={handleRoleChange}
+                    onRefreshRoleTree={refreshRoleTree}
+                  />
+                ) : null,
+              },
+              {
+                key: 'instance',
+                label: t('system.user.form.tabInstancePermissions'),
+                children: activeTab === 'instance' ? (
+                  <UserInstancePermissionTab
+                    selectedGroups={selectedGroups}
+                    treeData={filteredTreeData}
+                    ruleAssignments={ruleAssignments}
+                    focusOrgId={focusOrgId}
+                    canViewRules={canViewRules}
+                    canAddRules={canAddRules}
+                    canEditRules={canEditRules}
+                    onReplaceApp={handleReplaceApp}
+                    onRemoveApp={handleRemoveApp}
+                    onApplyOrgRules={handleApplyOrgRules}
+                  />
+                ) : null,
+              },
+            ]}
+          />
         </Form>
       </Spin>
-    </OperateModal>
+    </Drawer>
   );
 });
 

@@ -889,6 +889,7 @@ class TestModelMigrateWithDB:
             "model_id": "sangforscp",
             "model_name": "深信服云平台",
             "classification_id": "sangforscp",
+            "app_topo_layer": "none",
             "icn": "existing-icon",
             "attrs": "[]",
         }
@@ -909,10 +910,7 @@ class TestModelMigrateWithDB:
 
         update_calls = [call for call in fake.calls if call[0] == "set_entity_properties"]
         assert len(update_calls) == 1
-        assert update_calls[0][1][2] == {
-            "model_name": "SCP云平台",
-            "app_topo_layer": "infrastructure",
-        }
+        assert update_calls[0][1][2] == {"model_name": "SCP云平台"}
         assert "icn" not in update_calls[0][1][2]
 
     def test_migrate_models_keeps_user_renamed_builtin_model(self, monkeypatch):
@@ -1180,6 +1178,7 @@ class TestModelMigrateWithDB:
             "model_id": "sangforscp",
             "model_name": "SCP云平台",
             "classification_id": "sangforscp",
+            "app_topo_layer": "none",
             "icn": "existing-icon",
             "attrs": "[]",
         }

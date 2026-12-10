@@ -22,7 +22,7 @@ from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.models.action import CollectorActionTask, CollectorActionTaskNode
 from apps.node_mgmt.models.cloud_region import CloudRegion
 from apps.node_mgmt.models.installer import ControllerTaskNode
-from apps.node_mgmt.models.sidecar import Collector, CollectorConfiguration, Node, NodeCollectorConfiguration, NodeOrganization
+from apps.node_mgmt.models.sidecar import Collector, CollectorConfiguration, CollectorDispatchHold, Node, NodeCollectorConfiguration, NodeOrganization
 from apps.node_mgmt.services.cloudregion import RegionService
 from apps.node_mgmt.services.converge_slot import action_slot_key, claim_converge_slot, install_slot_key, new_claim_token, release_converge_slot
 from apps.node_mgmt.services.node_host_metadata import NodeHostMetadataRenderContext
@@ -36,6 +36,7 @@ from apps.node_mgmt.tasks.installer import (
 )
 from apps.node_mgmt.utils.architecture import normalize_cpu_architecture
 from apps.node_mgmt.utils.crypto_helper import EncryptedJsonResponse
+from apps.node_mgmt.utils.heartbeat_interval import heartbeat_interval_for
 from apps.node_mgmt.utils.sidecar import format_tags_dynamic
 from apps.node_mgmt.utils.step_tracker import build_step, now_iso, update_step_by_action
 from apps.node_mgmt.utils.task_result_schema import apply_result_envelope, normalize_task_details
@@ -683,10 +684,26 @@ class Sidecar:
             invalidate_node_configuration_etags([node_id])
 
     @staticmethod
+    def _supplement_held_collector_stops(node_id, node_details):
+        """心跳补一次停止。失败只记日志，不打断这份心跳。"""
+        status_payload = node_details.get("status") if isinstance(node_details, dict) else None
+        try:
+            from apps.node_mgmt.services.collector_dispatch import supplement_held_collector_stops
+
+            supplement_held_collector_stops(node_id, status_payload)
+        except Exception as exc:
+            logger.warning(
+                "held collector stop supplement failed, node_id=%s, failed_stage=supplement_stop, error_type=%s",
+                node_id,
+                type(exc).__name__,
+            )
+
+    @staticmethod
     def update_node_client(request, node_id):
         """更新sidecar客户端信息"""
 
         node_details = Sidecar._filter_reported_node_details(node_id, request.data.get("node_details", {}))
+        Sidecar._supplement_held_collector_stops(node_id, node_details)
 
         # 获取客户端发送的ETag
         if_none_match = request.headers.get("If-None-Match")
@@ -804,9 +821,9 @@ class Sidecar:
         # 构造响应数据
         response_data = dict(
             configuration={
-                "update_interval": ControllerConstants.DEFAULT_UPDATE_INTERVAL,
+                "update_interval": heartbeat_interval_for(node_id),
                 "send_status": True,
-            },  # 配置信息, DEFAULT_UPDATE_INTERVAL s更新一次
+            },  # 配置信息, 按节点 id 固定在 30 到 39 秒
             configuration_override=True,  # 是否覆盖配置
             actions=[],  # 采集器状态
             assignments=[],  # 采集器配置
@@ -904,8 +921,9 @@ class Sidecar:
 
             action_obj.delete()
 
-        # 节点配置信息
-        assignments = new_obj.collectorconfiguration_set.all()
+        # 节点配置信息。暂不下发的采集器留在库里，但不进入这份清单。
+        held_collector_ids = set(CollectorDispatchHold.objects.filter(node_id=node_id).values_list("collector_id", flat=True))
+        assignments = [item for item in new_obj.collectorconfiguration_set.all() if item.collector_id not in held_collector_ids]
         if assignments:
             response_data.update(assignments=[{"collector_id": i.collector_id, "configuration_id": i.id} for i in assignments])
 

@@ -109,7 +109,7 @@ const TrainTaskHistory = ({
     <div className="w-full h-full p-2">
       <CustomTable
         rowKey="run_id"
-        scroll={{ x: '100%', y: 'calc(100vh - 250px)' }}
+        scroll={{ x: '100%', y: 'calc(100vh - 231px)' }}
         columns={columns}
         dataSource={data}
         pagination={pagination}

@@ -1,4 +1,7 @@
 """LLMClientFactory：协议路由、thinking 参数、隔离客户端。"""
+import asyncio
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -249,3 +252,40 @@ def test_invoke_isolated_anthropic_system_and_plain_messages(monkeypatch):
     assert kwargs["max_tokens"] == 4096
     assert kwargs["messages"][0] == {"role": "user", "content": "hi"}
     assert anthro_cls.call_args.kwargs["base_url"] == "https://api.anthropic.com"
+
+
+class _KeepAliveHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):
+        body = b"ok"
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, fmt, *args):
+        return
+
+
+def test_openai_client_reconnects_after_the_event_loop_closes():
+    """每轮对话关掉事件循环。下一轮还用上一轮的连接会在关闭时失败。"""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _KeepAliveHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+    url = base_url + "/models"
+
+    async def fetch(client):
+        response = await client.get(url)
+        await response.aread()
+        return response.status_code
+
+    try:
+        first = LLMClientFactory.create_client(_request(openai_api_base=base_url, openai_api_key="test-key"), timeout=180)
+        assert asyncio.run(fetch(first.root_async_client._client)) == 200
+        second = LLMClientFactory.create_client(_request(openai_api_base=base_url, openai_api_key="test-key"), timeout=180)
+        assert asyncio.run(fetch(second.root_async_client._client)) == 200
+    finally:
+        server.shutdown()

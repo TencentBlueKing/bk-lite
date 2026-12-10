@@ -229,6 +229,7 @@ const SearchTable: React.FC<SearchTableProps> = ({
 
   return (
     <CustomTable
+      size="small"
       className="w-full min-w-0 max-w-full"
       columns={activeColumns}
       dataSource={dataSource}

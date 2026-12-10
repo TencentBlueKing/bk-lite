@@ -14,6 +14,7 @@ from apps.job_mgmt.models import JobExecution
 from apps.job_mgmt.nats_api import ansible_task_callback
 from apps.job_mgmt.services.file_distribution_runner import FileDistributionRunner
 from apps.job_mgmt.services.script_execution_runner import ScriptExecutionRunner
+from apps.job_mgmt.tests.callback_helpers import authorize_execution, with_callback_identity
 from apps.rpc.ansible import AnsibleExecutor
 from apps.system_mgmt import nats_api
 from apps.system_mgmt.models import User
@@ -76,19 +77,28 @@ def _load_target_view(monkeypatch):
     _install_module(monkeypatch, "rest_framework.response", Response=Response)
     _install_module(monkeypatch, "apps.core.decorators.api_permission", HasPermission=has_permission)
     _install_module(monkeypatch, "apps.core.exceptions.base_app_exception", BaseAppException=BaseAppException)
-    _install_module(monkeypatch, "apps.core.logger", job_logger=types.SimpleNamespace(exception=lambda *args, **kwargs: None))
+    _install_module(
+        monkeypatch,
+        "apps.core.logger",
+        job_logger=types.SimpleNamespace(exception=lambda *args, **kwargs: None),
+        logger=types.SimpleNamespace(warning=lambda *args, **kwargs: None),
+        safe_exception_info=lambda error: None,
+    )
     _install_module(monkeypatch, "apps.core.utils.viewset_utils", AuthViewSet=AuthViewSet)
     _install_module(
         monkeypatch,
         "apps.job_mgmt.constants",
         OSType=object(),
+        CredentialSource=types.SimpleNamespace(MANUAL="manual"),
         SSHCredentialType=object(),
         WinRMTransport=object(),
         DangerousLevel=object(),
         MatchType=object(),
     )
     _install_module(monkeypatch, "apps.job_mgmt.filters.target", TargetFilter=object)
-    _install_module(monkeypatch, "apps.job_mgmt.models", Target=_Target)
+    _install_module(
+        monkeypatch, "apps.job_mgmt.models", Target=_Target, TargetTeamConcurrentUpdateError=type("TargetTeamConcurrentUpdateError", (Exception,), {})
+    )
     _install_module(
         monkeypatch,
         "apps.job_mgmt.serializers.target",
@@ -103,13 +113,38 @@ def _load_target_view(monkeypatch):
 
     # 忠实复刻 exception_to_response 对 BaseAppException 的处理：返回 400 + 规范化外壳
     # （生产 CustomRenderer 会把 {"message": ...} 包装为 {"result": False, "message": ...}）
-    def _fake_exception_to_response(e, context="", default_message="查询失败"):
+    def _fake_exception_to_response(e, context="", default_message="查询失败", request=None):
         if isinstance(e, BaseAppException):
             return Response({"result": False, "message": str(e)}, status=400)
-        return Response({"result": False, "message": default_message}, status=500)
+        return Response({"result": False, "message": str(e)}, status=500)
 
     _install_module(monkeypatch, "apps.job_mgmt.services.error_response", exception_to_response=_fake_exception_to_response)
     _install_module(monkeypatch, "apps.job_mgmt.services.execution_base_service", ExecutionTaskBaseService=object)
+    _install_module(monkeypatch, "apps.job_mgmt.serializers.organization_batch", OrganizationAdjustmentSerializer=object)
+    _install_module(
+        monkeypatch,
+        "apps.job_mgmt.services.manual_target_secret",
+        is_unconfigured_manual_message=lambda value: False,
+        manual_secret_ready=lambda *args, **kwargs: True,
+        manual_unconfigured_message=lambda *args, **kwargs: "",
+    )
+    _install_module(
+        monkeypatch,
+        "apps.job_mgmt.services.target_import",
+        TargetImportRowError=type("TargetImportRowError", (Exception,), {}),
+        import_target_workbook=lambda *args, **kwargs: None,
+    )
+    _install_module(
+        monkeypatch,
+        "apps.job_mgmt.services.target_import_excel",
+        TEMPLATE_FILENAME="test.xlsx",
+        TargetImportFileError=type("TargetImportFileError", (Exception,), {}),
+        build_target_import_template=lambda *args, **kwargs: None,
+    )
+    _install_module(monkeypatch, "apps.job_mgmt.services.target_vault", request_credential_actor=lambda *args, **kwargs: None)
+    _install_module(monkeypatch, "apps.job_mgmt.utils.i18n", job_message=lambda *args, **kwargs: "")
+    _install_module(monkeypatch, "apps.job_mgmt.views.organization_batch", OrganizationBatchMixin=type("OrganizationBatchMixin", (), {}))
+    _install_module(monkeypatch, "apps.system_mgmt.services.instance_rule_cleanup", remove_organization_instance_rules=lambda *args, **kwargs: None)
     _install_module(monkeypatch, "apps.system_mgmt.utils.operation_log_utils", log_operation=lambda *a, **k: None)
     # 使用真实 get_current_team（从 request.COOKIES 读取），不 stub
     # 预置 views 包及 mixins 子模块，避免 from apps.job_mgmt.views.mixins import ...
@@ -378,11 +413,12 @@ def test_target_query_nodes_propagates_authorized_scope_and_include_children(mon
 
     response = module.TargetViewSet().query_nodes(request)
 
-    assert response.data["result"] is True
+    assert response.data["result"] is True, response.data
     assert captured["actor_context"] == {
         "username": "job-user",
         "domain": "domain.com",
         "current_team": 3,
+        "app": "",
         "include_children": True,
         "is_superuser": False,
     }
@@ -471,8 +507,7 @@ def parse_data(data):
 
 @pytest.mark.django_db
 def test_ansible_task_callback_records_ansible_failure_payload(monkeypatch):
-    # 屏蔽 NATS 流推送（外部边界），仅验证回调对 JobExecution 的 DB 副作用
-    monkeypatch.setattr("apps.job_mgmt.nats_api.publish_done_sentinel", lambda *a, **k: None)
+    # 回调终态经事务性 outbox 投递，此处仅验证 JobExecution 的 DB 副作用。
     execution = JobExecution.objects.create(
         name="ansible failure callback",
         job_type="script",
@@ -480,6 +515,7 @@ def test_ansible_task_callback_records_ansible_failure_payload(monkeypatch):
         target_list=[{"target_id": 1, "name": "host-1", "ip": "10.10.41.149"}],
         started_at=timezone.now(),
     )
+    authorize_execution(execution)
     payload = {
         "task_id": str(execution.id),
         "task_type": "adhoc",
@@ -501,7 +537,7 @@ def test_ansible_task_callback_records_ansible_failure_payload(monkeypatch):
         "finished_at": "2026-03-27T09:50:11.536357+00:00",
     }
 
-    result = ansible_task_callback(payload)
+    result = ansible_task_callback(with_callback_identity(execution, payload))
 
     execution.refresh_from_db()
 
@@ -519,8 +555,7 @@ def test_ansible_task_callback_records_ansible_failure_payload(monkeypatch):
 
 @pytest.mark.django_db
 def test_ansible_task_callback_consumes_per_host_result_array(monkeypatch):
-    # 屏蔽 NATS 流推送（外部边界），仅验证回调对 JobExecution 的 DB 副作用
-    monkeypatch.setattr("apps.job_mgmt.nats_api.publish_done_sentinel", lambda *a, **k: None)
+    # 回调终态经事务性 outbox 投递，此处仅验证 JobExecution 的 DB 副作用。
     execution = JobExecution.objects.create(
         name="ansible host array callback",
         job_type="script",
@@ -531,6 +566,7 @@ def test_ansible_task_callback_consumes_per_host_result_array(monkeypatch):
         ],
         started_at=timezone.now(),
     )
+    authorize_execution(execution)
     payload = {
         "task_id": str(execution.id),
         "task_type": "adhoc",
@@ -561,7 +597,7 @@ def test_ansible_task_callback_consumes_per_host_result_array(monkeypatch):
         "finished_at": "2026-03-27T09:50:11.536357+00:00",
     }
 
-    result = ansible_task_callback(payload)
+    result = ansible_task_callback(with_callback_identity(execution, payload))
 
     execution.refresh_from_db()
 
@@ -612,6 +648,7 @@ def test_file_distribution_normalizes_windows_target_path_before_remote_download
                         (),
                         {
                             "driver": "executor",
+                            "credential_source": "manual",
                             "cloud_region_id": None,
                             "os_type": OSType.WINDOWS,
                             "ip": "10.10.41.149",
@@ -699,6 +736,7 @@ def test_file_distribution_uses_winrm_password_for_windows_manual_target(monkeyp
                         (),
                         {
                             "driver": "executor",
+                            "credential_source": "manual",
                             "cloud_region_id": None,
                             "os_type": OSType.WINDOWS,
                             "ip": "10.10.41.149",
@@ -761,7 +799,7 @@ def test_manual_windows_script_execution_routes_to_ansible(monkeypatch):
         ScriptExecutionRunner,
         "_execute_script_via_ansible",
         classmethod(
-            lambda cls, execution, target_list, script_content, script_type: captured.update(
+            lambda cls, execution, target_list, script_content, script_type, bat_args=None: captured.update(
                 {
                     "called": True,
                     "target_list": target_list,
@@ -1212,7 +1250,7 @@ def test_send_msg_with_channel_nats_passthrough_for_alert_center(monkeypatch):
     )
     monkeypatch.setattr("apps.system_mgmt.nats_api.send_nats_message", fake_send_nats_message)
 
-    payload = {"source_id": "nats", "pusher": "lite-monitor", "events": [{"title": "x", "organizations": [3]}]}
+    payload = {"source_id": "nats", "pusher": "test-producer", "events": [{"title": "x", "organizations": [3]}]}
     result = send_msg_with_channel(channel.id, "", payload, [])
 
     assert result == {"result": True}

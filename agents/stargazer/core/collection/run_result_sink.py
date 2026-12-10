@@ -122,6 +122,7 @@ class RunResultSink:
             publish_unknown=self._publish_counts["unknown"],
             publish_event_failed=self._publish_counts["event_failed"],
             publish_permanent_failed=self._publish_counts["permanent_failed"],
+            collection_error_code=_single_failure_code(self._failure_counts),
         )
         ordered_publish_samples = sorted(self._publish_failure_samples)
         return RunResultReport(
@@ -210,6 +211,13 @@ class RunResultSink:
         self._publish_failure_samples.append((index, f"{safe_log_value(target, max_length=255)}|{safe_log_value(reason)}"))
         self._publish_failure_samples.sort(key=lambda item: item[0])
         del self._publish_failure_samples[_FAILURE_SAMPLE_LIMIT:]
+
+
+def _single_failure_code(failure_counts: Counter[str]) -> str:
+    codes = [code for code, count in failure_counts.items() if code != "other" and count]
+    if len(codes) == 1 and not failure_counts.get("other"):
+        return str(codes[0])
+    return ""
 
 
 def _bounded_failure_counts(failure_counts: Counter[str]) -> str:

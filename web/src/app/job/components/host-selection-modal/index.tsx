@@ -66,6 +66,8 @@ export interface JobHostSelectionModalProps {
   selectedHosts?: HostItem[];
   singleSelect?: boolean;
   source?: TargetSourceType;
+  title?: string;
+  emptyText?: string;
   onConfirm: (keys: string[], hosts: HostItem[]) => void;
   onCancel: () => void;
   fetchHosts: (params: FetchHostsParams) => Promise<FetchHostsResult>;
@@ -79,6 +81,8 @@ const JobHostSelectionModal: React.FC<JobHostSelectionModalProps> = ({
   selectedHosts = [],
   singleSelect = false,
   source = 'target_manager',
+  title,
+  emptyText,
   onConfirm,
   onCancel,
   fetchHosts,
@@ -302,7 +306,7 @@ const JobHostSelectionModal: React.FC<JobHostSelectionModalProps> = ({
 
   return (
     <OperateFormModal
-      title={t('job.selectTargetHost')}
+      title={title || t('job.selectTargetHost')}
       open={open}
       width={960}
       onCancel={onCancel}
@@ -340,6 +344,7 @@ const JobHostSelectionModal: React.FC<JobHostSelectionModalProps> = ({
                 rowKey="key"
                 scroll={{}}
                 loading={loading}
+                locale={emptyText ? { emptyText } : undefined}
                 pagination={{
                   current: currentPage,
                   pageSize,
