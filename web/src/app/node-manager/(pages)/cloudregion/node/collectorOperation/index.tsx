@@ -2,6 +2,7 @@
 import React, { useState, useMemo } from 'react';
 import { Steps, Result, Button } from 'antd';
 import { useTranslation } from '@/utils/i18n';
+import { COLLECTOR_ACTION_LABEL_KEY } from '@/app/node-manager/utils/collectorConfig';
 import OperationProgress, { OperationType } from '../operationProgress';
 
 import { useScreenAwareRouter } from '@/console-layout';
@@ -33,13 +34,19 @@ const CollectorOperation: React.FC<CollectorOperationProps> = ({
   const operationName = useMemo(() => {
     const nameMap: Record<string, string> = {
       installCollector: t('node-manager.cloudregion.node.installCollector'),
-      startCollector: t('node-manager.cloudregion.node.startCollector'),
-      restartCollector: t('node-manager.cloudregion.node.restartCollector'),
-      stopCollector: t('node-manager.cloudregion.node.stopCollector'),
+      startProcess: t('node-manager.cloudregion.node.startProcess'),
+      pauseProcess: t('node-manager.cloudregion.node.pauseProcess'),
+      restartProcess: t('node-manager.cloudregion.node.restartProcess'),
+      startComponent: t('node-manager.cloudregion.node.startComponent'),
+      stopComponent: t('node-manager.cloudregion.node.stopComponent'),
+      uninstallCollector: t('node-manager.cloudregion.node.uninstallCollector'),
       uninstallController: t(
         'node-manager.cloudregion.node.uninstallController'
       )
     };
+    Object.entries(COLLECTOR_ACTION_LABEL_KEY).forEach(([action, labelKey]) => {
+      nameMap[action] = t(`node-manager.cloudregion.node.${labelKey}`);
+    });
     return nameMap[operationType] || operationType;
   }, [operationType, t]);
 

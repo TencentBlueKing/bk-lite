@@ -35,6 +35,7 @@ const IncidentsPage: React.FC = () => {
     state: [],
     alarm_source: [],
     push_source_ids: [],
+    resource_names: [],
   });
   const [pagination, setPagination] = useState<Pagination>({
     current: 1,

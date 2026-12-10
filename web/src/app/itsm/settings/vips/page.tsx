@@ -43,7 +43,7 @@ export default function Page() {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
       <div className="flex min-h-0 flex-1 flex-col">
-        <ItsmListToolbar search={{value:keyword,onChange:setKeyword,placeholder:'搜索用户'}} actions={<ItsmCreateButton onClick={() => { setUserError(''); setOpen(true); }} />} />
+        <ItsmListToolbar search={{value:keyword,onChange:setKeyword,placeholder:t('itsm.admin.searchUser')}} actions={<ItsmCreateButton onClick={() => { setUserError(''); setOpen(true); }} />} />
         <CustomTable fill queryKey={keyword}
           rowKey="id"
           dataSource={items.filter(item => `${item.username}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
@@ -58,8 +58,8 @@ export default function Page() {
           ]}
         />
       </div>
-      <OperateModal formValue={username} title="新建" open={open} onCancel={() => setOpen(false)} confirmLoading={saving} onOk={async () => {
-        if (!username[0]) { setUserError('请选择用户'); return; }
+      <OperateModal formValue={username} title={t('itsm.settings.vips.newVip')} open={open} onCancel={() => setOpen(false)} confirmLoading={saving} onOk={async () => {
+        if (!username[0]) { setUserError(t('itsm.settings.vips.chooseUser')); return; }
         setSaving(true);
         try { await api.createResource('vips',{username:username[0]}); setOpen(false);setUsername([]);await load(); } catch(error) { showItsmError(error, t('itsm.common.saveFailed'), message.error); } finally { setSaving(false); }
       }}><div className="flex flex-col gap-4"><FieldRow label={t('itsm.admin.username')} required error={userError}><UserSelector ariaLabel={t('itsm.admin.username')} status={userError ? 'error' : undefined} multiple={false} value={username} onChange={value => { setUsername(value); setUserError(''); }} /></FieldRow></div></OperateModal>

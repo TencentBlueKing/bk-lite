@@ -143,8 +143,8 @@ export default function ServiceManagePage() {
   };
 
   const saveService = async () => {
-    const nextName = serviceName.trim() ? '' : '请填写服务名称';
-    const nextWorkflow = workflowId ? '' : '请选择已发布流程';
+    const nextName = serviceName.trim() ? '' : t('itsm.portal.nameRequired');
+    const nextWorkflow = workflowId ? '' : t('itsm.portal.workflowRequired');
     setServiceError(nextName);
     setWorkflowError(nextWorkflow);
     if (nextName || nextWorkflow) return;
@@ -174,9 +174,9 @@ export default function ServiceManagePage() {
     return !keyword.trim() || item.name.includes(keyword.trim());
   });
 
-  if (canManage === false) return <Alert type="warning" message="你没有服务目录管理权限" />;
+  if (canManage === false) return <Alert type="warning" message={t('itsm.portal.noManagePermission')} />;
   if (canManage === undefined) {
-    return <div role="status" aria-busy="true" aria-label="服务管理加载中" className="flex h-full min-h-0 gap-4">
+    return <div role="status" aria-busy="true" aria-label={t('itsm.portal.servicesLoading')} className="flex h-full min-h-0 gap-4">
       <div aria-hidden="true" className="h-full w-64 shrink-0 rounded-md bg-[var(--color-bg)]" />
       <div aria-hidden="true" className="h-full min-w-0 flex-1 rounded-md bg-[var(--color-bg)] px-4 pt-3">
         <div className="mb-4 ml-auto h-8 w-60 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)] motion-reduce:animate-none" />
@@ -324,12 +324,12 @@ export default function ServiceManagePage() {
           <FieldRow label={t('itsm.portal.description')} align="start">
             <Input.TextArea rows={3} placeholder={t('itsm.portal.description')} value={description} onChange={(event) => setDescription(event.target.value)} />
           </FieldRow>
-          <FieldRow label="可见范围" tip={visibility === 'restricted' ? '用户或组内成员、负责人满足任意一项即可访问。均未选择时，仅超管可见。' : undefined}>
-            <Select className="w-full" aria-label="服务可见范围" value={visibility} onChange={setVisibility} options={[{ value: 'all', label: '全部用户' }, { value: 'restricted', label: '指定用户或组' }]} />
+          <FieldRow label={t('itsm.portal.visibility')} tip={visibility === 'restricted' ? t('itsm.portal.visibilityHelp') : undefined}>
+            <Select className="w-full" aria-label={t('itsm.portal.visibility')} value={visibility} onChange={setVisibility} options={[{ value: 'all', label: t('itsm.portal.allUsers') }, { value: 'restricted', label: t('itsm.portal.selectedUsersGroups') }]} />
           </FieldRow>
           {visibility === 'restricted' && <>
-            <FieldRow label="用户"><UserSelector ariaLabel="可见用户" value={visibleUsers} onChange={setVisibleUsers} allowClear /></FieldRow>
-            <FieldRow label="用户组"><Select className="w-full" aria-label="可见用户组" mode="multiple" showSearch optionFilterProp="label" value={visibleGroups} onChange={setVisibleGroups} options={groups.map(item => ({ value: item.id, label: item.name }))} /></FieldRow>
+            <FieldRow label={t('itsm.portal.users')}><UserSelector ariaLabel={t('itsm.portal.visibleUsers')} value={visibleUsers} onChange={setVisibleUsers} allowClear /></FieldRow>
+            <FieldRow label={t('itsm.portal.userGroups')}><Select className="w-full" aria-label={t('itsm.portal.visibleUserGroups')} mode="multiple" showSearch optionFilterProp="label" value={visibleGroups} onChange={setVisibleGroups} options={groups.map(item => ({ value: item.id, label: item.name }))} /></FieldRow>
           </>}
           <FieldRow label={t('itsm.portal.enabled')}>
             <Switch aria-label={t('itsm.portal.enabled')} checked={isEnabled} onChange={setIsEnabled} />

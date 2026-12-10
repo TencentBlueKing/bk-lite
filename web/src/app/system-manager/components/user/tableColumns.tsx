@@ -13,7 +13,6 @@ import { canDirectlyDeleteUser } from '@/app/system-manager/utils/userDeleteGuar
 interface TableColumnsProps {
   t: (key: string, fallback?: string, values?: { app: string }) => string;
   appIconMap: Map<string, string>;
-  appDisplayNameMap?: Map<string, string>;
   onOpenDetail: (userId: Key) => void;
   onEditUser: (userId: Key) => void;
   onOpenPasswordModal: (userId: Key) => void;
@@ -26,7 +25,6 @@ interface TableColumnsProps {
 export const createUserTableColumns = ({
   t,
   appIconMap,
-  appDisplayNameMap = new Map(),
   onOpenDetail,
   onEditUser,
   onOpenPasswordModal,
@@ -173,8 +171,8 @@ export const createUserTableColumns = ({
           groupRoles: groupRoles[appName] || [],
         }));
 
-        const formatRoles = (names: string[], app: string) => names.map((name) => (
-          moduleRoleLabel(name, t, appDisplayNameMap.get(app))
+        const formatRoles = (names: string[]) => names.map((name) => (
+          moduleRoleLabel(name, t)
         )).join(', ');
 
         const visibleApps = appEntries.slice(0, 2);
@@ -193,11 +191,11 @@ export const createUserTableColumns = ({
                 )}
                 <span className="text-xs">
                   {gRoles.length > 0 && (
-                    <span className="text-[var(--color-success)]">{formatRoles(gRoles, appName)}</span>
+                    <span className="text-[var(--color-success)]">{formatRoles(gRoles)}</span>
                   )}
                   {gRoles.length > 0 && pRoles.length > 0 && <span>, </span>}
                   {pRoles.length > 0 && (
-                    <span className="text-[var(--color-primary)]">{formatRoles(pRoles, appName)}</span>
+                    <span className="text-[var(--color-primary)]">{formatRoles(pRoles)}</span>
                   )}
                 </span>
               </div>
@@ -218,11 +216,11 @@ export const createUserTableColumns = ({
                           )}
                           <span>
                             {gRoles.length > 0 && (
-                              <span className="text-[var(--color-success)]">{formatRoles(gRoles, appName)}</span>
+                              <span className="text-[var(--color-success)]">{formatRoles(gRoles)}</span>
                             )}
                             {gRoles.length > 0 && pRoles.length > 0 && <span>, </span>}
                             {pRoles.length > 0 && (
-                              <span className="text-[var(--color-primary)]">{formatRoles(pRoles, appName)}</span>
+                              <span className="text-[var(--color-primary)]">{formatRoles(pRoles)}</span>
                             )}
                           </span>
                         </div>

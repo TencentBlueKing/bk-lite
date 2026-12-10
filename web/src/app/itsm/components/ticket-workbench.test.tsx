@@ -41,6 +41,13 @@ it('从门户带入的状态会作为列表筛选', async () => {
   await screen.findByRole('button', { name: '测试工单' });
   expect(api.listTickets).toHaveBeenCalledWith(expect.objectContaining({ status: 'new,processing,suspended', tab: 'all' }));
 });
+it('英文环境本地化工单列表控制，同时保留用户工单标题', async () => {
+  render(<TicketWorkbench />, { locale: 'en' });
+  await screen.findByRole('button', { name: '测试工单' });
+  expect(screen.getByRole('tab', { name: 'All tickets' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Batch actions' })).toBeTruthy();
+  expect(screen.getByRole('textbox', { name: 'Ticket keywords' })).toBeTruthy();
+});
 it('读取个人列并按需查询，切换历史分组清空选择', async () => {
   render(<TicketWorkbench />);
   fireEvent.click(await screen.findByRole('button', { name: '测试工单' }));
@@ -113,7 +120,7 @@ it('通过用户组件和标签下拉选择筛选条件', async () => {
   await screen.findByRole('button', { name: '测试工单' });
   fireEvent.click(screen.getByRole('button', { name: '更多筛选' }));
   fireEvent.mouseDown(screen.getByRole('combobox', { name: '筛选提单人' }));
-  fireEvent.click(await screen.findByText('测试提单人 (owner)'));
+  fireEvent.click(await screen.findByText('测试提单人(owner)'));
   fireEvent.mouseDown(screen.getByRole('combobox', { name: '筛选标签' }));
   fireEvent.click(await screen.findByText('数据库', { selector: '.ant-select-item-option-content' }));
   fireEvent.click(screen.getByRole('button', { name: /查\s*询/ }));
@@ -343,7 +350,7 @@ it('在导出时选择系统字段和表单字段，保留原列表筛选', asyn
   fireEvent.click(screen.getByRole('checkbox', { name: '服务' }));
   fireEvent.mouseDown(screen.getByRole('combobox', { name: '导出表单流程' }));
   fireEvent.click(await screen.findByText('金额申请', { selector: '.ant-select-item-option-content' }));
-  fireEvent.mouseDown(screen.getByRole('combobox', { name: '导出表单字段' }));
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: '表单字段' }));
   fireEvent.click(await screen.findByText('联系人', { selector: '.ant-select-item-option-content' }));
   fireEvent.click(screen.getByRole('button', { name: '提交导出' }));
   await waitFor(() => expect(api.exportTickets).toHaveBeenCalledWith(expect.objectContaining({ workflow_id: '' }), ['people'], undefined,
@@ -357,7 +364,7 @@ it('提供批量审批所需的意见后才允许执行', async () => {
   const open = screen.getByRole('button', { name: '批量处理' });
   await waitFor(() => expect(open).toHaveProperty('disabled', false));
   fireEvent.click(open);
-  fireEvent.click(await screen.findByRole('menuitem', { name: '审批通过' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: '同意' }));
   const confirm = await screen.findByRole('button', { name: '确认执行' });
   expect(confirm).toHaveProperty('disabled', true);
   const opinion = screen.getByRole('textbox', { name: '批量操作意见' });

@@ -1,16 +1,17 @@
 'use client';
 
 import { Alert, App, Button, Input } from 'antd';
-import { showItsmError, useItsmErrorText } from '@/app/itsm/components/error-feedback';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 import { HandledRequestError } from '@/utils/request';
 import { useState } from 'react';
 import { useItsmApi } from '../api/useItsmApi';
 import { ticketActionLabel } from '../constants/node-catalog';
 import type { TicketDetail } from '../types';
 import { ItsmModal } from './interaction-surfaces';
+import { useTranslation } from '@/utils/i18n';
 
 export function TicketEngineRecovery({ ticket, refresh }: { ticket: TicketDetail; refresh: () => Promise<void> }) {
-  const t = useItsmErrorText();
+  const { t } = useTranslation();
   const api = useItsmApi();
   const { message } = App.useApp();
   const [busy, setBusy] = useState(false);
@@ -31,32 +32,32 @@ export function TicketEngineRecovery({ ticket, refresh }: { ticket: TicketDetail
         await api.recoverOperation(ticket.id, { decision: 'abandon', token: manual.token, sent_at: manual.sent_at, verified: true, reason: reason.trim() });
       } else {
         const result = await api.recoverOperation(ticket.id);
-        if (result.status === 'pending') message.info('引擎尚未确认，已保留原提交，系统将继续核对。');
+        if (result.status === 'pending') message.info(t('itsm.ticketRecovery.enginePendingRetained'));
       }
       setOpen(false);
       await refresh();
     } catch (error) {
       if (error instanceof HandledRequestError && error.status === 409) {
-        message.info('引擎尚未确认，请稍后再核对。');
+        message.info(t('itsm.ticketRecovery.enginePendingRetry'));
       } else {
-        showItsmError(error, t('itsm.common.operationFailed', '操作失败，请重试'), message.error, true);
+        showItsmError(error, t('itsm.common.operationFailed'), message.error, true);
       }
     } finally {
       setBusy(false);
     }
   };
-  const action = start ? (start.kind === 'reopen' ? '重新打开' : '提单') : manual ? ticketActionLabel(manual.action) : '流程启动';
+  const action = start ? t(start.kind === 'reopen' ? 'itsm.ticketRecovery.reopen' : 'itsm.ticketRecovery.submit') : manual ? ticketActionLabel(manual.action, t) : t('itsm.ticketRecovery.workflowStart');
   return <>
-    <Alert type="warning" showIcon message={`${action}结果待核对`} description="系统正在与流程引擎核对结果。核对完成后可继续处理这张工单。"
+    <Alert type="warning" showIcon message={t('itsm.ticketRecovery.resultPending', undefined, { action })} description={t('itsm.ticketRecovery.description')}
       action={<div className="flex flex-wrap gap-2">
-        {(start || manual?.can_check) && <Button loading={busy} onClick={() => void recover()}>核对引擎结果</Button>}
-        {(start?.can_confirm || manual?.can_abandon) && <Button danger disabled={busy} onClick={() => { setReason(''); setOpen(true); }}>{start ? '确认未启动并重发' : '确认操作未受理'}</Button>}
+        {(start || manual?.can_check) && <Button loading={busy} onClick={() => void recover()}>{t('itsm.ticketRecovery.checkResult')}</Button>}
+        {(start?.can_confirm || manual?.can_abandon) && <Button danger disabled={busy} onClick={() => { setReason(''); setOpen(true); }}>{t(start ? 'itsm.ticketRecovery.confirmNotStarted' : 'itsm.ticketRecovery.confirmNotAccepted')}</Button>}
       </div>} />
-    {(start?.can_confirm || manual?.can_abandon) && <ItsmModal title={start ? '确认流程未启动' : '确认操作未受理'} open={open} formValue={reason} onCancel={() => setOpen(false)}
-      okText={start ? '重新发送启动请求' : '解除待核对状态'} okButtonProps={{ disabled: !reason.trim(), danger: true }} confirmLoading={busy}
+    {(start?.can_confirm || manual?.can_abandon) && <ItsmModal title={t(start ? 'itsm.ticketRecovery.confirmStartTitle' : 'itsm.ticketRecovery.confirmActionTitle')} open={open} formValue={reason} onCancel={() => setOpen(false)}
+      okText={t(start ? 'itsm.ticketRecovery.resendStart' : 'itsm.ticketRecovery.clearPending')} okButtonProps={{ disabled: !reason.trim(), danger: true }} confirmLoading={busy}
       onOk={() => recover(true)}>
-      {start ? <p>请用业务键 <code>{start.business_key}</code> 核对引擎历史与出站请求。确认没有对应实例，且原请求已结束后，再重新发送。</p> : <p>请核对原待办、引擎历史和出站请求。确认原请求已结束且引擎未受理后，可以解除待核对状态，返回工单重新操作。</p>}
-      <label htmlFor="start-recovery-reason">核对依据</label>
+      {start ? <p>{t('itsm.ticketRecovery.startInstructions', undefined, { businessKey: start.business_key })}</p> : <p>{t('itsm.ticketRecovery.actionInstructions')}</p>}
+      <label htmlFor="start-recovery-reason">{t('itsm.ticketRecovery.evidence')}</label>
       <Input.TextArea id="start-recovery-reason" rows={3} value={reason} maxLength={1000} onChange={e => setReason(e.target.value)} />
     </ItsmModal>}
   </>;

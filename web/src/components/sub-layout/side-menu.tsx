@@ -69,7 +69,7 @@ const SideMenu: React.FC<SideMenuProps> = ({
     }
 
     if (!item.icon) return null;
-    return <Icon type={item.icon} className="text-xl pr-1.5" />;
+    return <Icon type={item.icon} className="pr-1.5 text-base leading-none" />;
   };
 
   const renderMenuList = (listPaddingClass = 'p-3') => (
@@ -80,7 +80,7 @@ const SideMenu: React.FC<SideMenuProps> = ({
           <li key={item.url} className={`rounded-md ${active ? sideMenuStyle.active : ''}`}>
             <Link
               href={buildUrlWithParams(item.url)}
-              className={`group flex h-10 items-center rounded-md px-3 py-2 text-sm transition-colors ${
+              className={`group flex h-8 items-center rounded-md px-3 py-1.5 text-[13px] leading-5 transition-colors ${
                 active ? 'font-medium' : 'font-normal'
               }`}
             >

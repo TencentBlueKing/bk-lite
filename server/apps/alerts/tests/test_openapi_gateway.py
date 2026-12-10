@@ -89,7 +89,16 @@ def tenants():
     )
 
 
-def _create_alert(*, tenant, suffix, status=AlertStatus.PENDING, operator=None, resource_type="host", resource_id="host-1"):
+def _create_alert(
+    *,
+    tenant,
+    suffix,
+    status=AlertStatus.PENDING,
+    operator=None,
+    resource_type="host",
+    resource_id="host-1",
+    resource_name="",
+):
     alert_id = f"ALERT-GW-{suffix}-{uuid.uuid4().hex[:8]}"
     return Alert.objects.create(
         alert_id=alert_id,
@@ -102,6 +111,7 @@ def _create_alert(*, tenant, suffix, status=AlertStatus.PENDING, operator=None, 
         operator=operator if operator is not None else [tenant.user.username],
         resource_type=resource_type,
         resource_id=resource_id,
+        resource_name=resource_name,
     )
 
 
@@ -169,6 +179,20 @@ def test_list_filters_resource_type_and_id(tenants):
     assert response.status_code == 200, response.json()
     ids = {item["alert_id"] for item in response.json()["data"]["items"]}
     assert ids == {host.alert_id}
+
+
+def test_list_filters_resource_names(tenants):
+    web = _create_alert(tenant=tenants.a, suffix="web", resource_name="host-ecom-web-01")
+    _create_alert(tenant=tenants.a, suffix="db", resource_name="host-ecom-db-01")
+
+    response = APIClient().get(
+        LIST_URL,
+        {"resource_names": '["host-ecom-web-01"]'},
+        **_auth(tenants.a.token),
+    )
+    assert response.status_code == 200, response.json()
+    ids = {item["alert_id"] for item in response.json()["data"]["items"]}
+    assert ids == {web.alert_id}
 
 
 def test_list_clamps_page_size_to_gateway_limit(tenants):

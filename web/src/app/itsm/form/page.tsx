@@ -49,8 +49,8 @@ export default function FormListPage() {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
       <div className="flex min-h-0 flex-1 flex-col">
-        <ItsmListToolbar search={{value: keyword, onChange: setKeyword, label: '搜索表单', placeholder: '搜索名称或标识'}} actions={<>
-<ItsmCreateButton onClick={() => { setNameError(''); setCreateOpen(true); }}>新建</ItsmCreateButton>
+        <ItsmListToolbar search={{value: keyword, onChange: setKeyword, label: t('itsm.form.page.search'), placeholder: t('itsm.admin.searchName')}} actions={<>
+<ItsmCreateButton onClick={() => { setNameError(''); setCreateOpen(true); }}>{t('itsm.admin.newForm')}</ItsmCreateButton>
 </>} />
         <CustomTable fill queryKey={keyword}
           rowKey="id"
@@ -71,7 +71,7 @@ export default function FormListPage() {
         />
       </div>
       <OperateModal formValue={name} title={t('itsm.admin.newForm')} open={createOpen} onCancel={() => setCreateOpen(false)} onOk={create}>
-        <FieldRow label={t('itsm.admin.formName')} required error={nameError}><Input aria-label="表单名称" status={nameError ? 'error' : undefined} value={name} onChange={event => { setName(event.target.value); setNameError(''); }} placeholder={t('itsm.admin.formName')} /></FieldRow>
+        <FieldRow label={t('itsm.admin.formName')} required error={nameError}><Input aria-label={t('itsm.admin.formName')} status={nameError ? 'error' : undefined} value={name} onChange={event => { setName(event.target.value); setNameError(''); }} placeholder={t('itsm.admin.formName')} /></FieldRow>
       </OperateModal>
     </div>
   );

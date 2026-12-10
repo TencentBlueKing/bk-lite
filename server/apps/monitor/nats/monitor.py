@@ -912,6 +912,37 @@ def list_monitor_objects_by_type(monitor_object_type_ids=None, **kwargs):
 
 
 @nats_client.register
+def list_host_monitor_processes(host_monitor_ids=None, **kwargs):
+    """拓扑圆点：按主机监控实例 ID 返回监控视图可见的 Process 身份。"""
+    from apps.monitor.services.host_process_index import list_processes_for_hosts, parse_host_monitor_ids
+
+    user_info = kwargs.get("user_info")
+    _, _, _, scope_ids, _, error = _get_nats_actor_scope(user_info)
+    if error:
+        return error
+    try:
+        host_ids = parse_host_monitor_ids(host_monitor_ids)
+    except ValueError as exc:
+        return {"result": False, "data": {"items": []}, "message": str(exc)}
+    if not host_ids:
+        return {"result": True, "data": {"items": []}, "message": ""}
+    authorized, error = _get_authorized_monitor_instances(
+        user_info,
+        scope_ids,
+        requested_ids=host_ids,
+        monitor_object_names=[HOST_OBJECT_NAME],
+    )
+    if error:
+        return error
+    allowed = [host_id for host_id in host_ids if host_id in authorized]
+    return {
+        "result": True,
+        "data": {"items": list_processes_for_hosts(allowed)},
+        "message": "",
+    }
+
+
+@nats_client.register
 def monitor_object_instance_count(*args, **kwargs):
     """统计监控对象实例数量。
 

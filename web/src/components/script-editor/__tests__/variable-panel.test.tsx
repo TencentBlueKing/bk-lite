@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { edit } from 'ace-builds';
 import type { ComponentProps } from 'react';
 import { IntlProvider } from 'react-intl';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -109,5 +110,34 @@ describe('ScriptEditor variable panel', () => {
     );
     expect(screen.getByText('BK_JOB_USER')).toBeTruthy();
     expect(screen.queryByText('$BK_JOB_USER')).toBeNull();
+  });
+
+  it('puts a custom drop at the Ace drop point and commits through its caller', () => {
+    const onChange = vi.fn();
+    const onInsert = vi.fn();
+    const { container } = renderEditor({
+      value: { shell: 'message=\nexit 0' },
+      activeLang: 'shell',
+      onChange,
+      textDrop: {
+        mimeType: 'application/x-test-script-reference',
+        resolve: (data) => data === 'message' ? { text: '"$1"', onInsert } : undefined,
+      },
+    });
+    const element = container.querySelector<HTMLElement>('.ace_editor');
+    if (!element) throw new Error('Ace editor is missing');
+    const editor = edit(element);
+    const dropPoint = vi.spyOn(editor.renderer, 'screenToTextCoordinates').mockReturnValue({ row: 0, column: 8 });
+    const dataTransfer = {
+      types: ['application/x-test-script-reference', 'text/plain'],
+      getData: (type: string) => type === 'text/plain' ? 'raw text to suppress' : 'message',
+    };
+    fireEvent.dragOver(element, { dataTransfer });
+    fireEvent.drop(element, { dataTransfer });
+
+    expect(dropPoint).toHaveBeenCalledTimes(1);
+    expect(editor.getValue()).toBe('message="$1"\nexit 0');
+    expect(onInsert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ shell: 'message="$1"\nexit 0' }));
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

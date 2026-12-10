@@ -14,26 +14,29 @@ from apps.core.utils.web_utils import WebUtils
 from apps.itsm.flowable.client import FlowableError
 from apps.itsm.models import Ticket
 from apps.itsm.services.ticket.actions import NodeActionValidationError
+from apps.itsm.utils.i18n import itsm_message, localize_itsm_error_detail, localize_itsm_exception
 
 
 def api_errors(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
+        request = args[0] if args else None
         try:
             return view(*args, **kwargs)
         except (ObjectDoesNotExist, Http404):
-            return WebUtils.response_error("记录不存在", status_code=404)
+            return WebUtils.response_error(itsm_message(request, "error.record_not_found", "记录不存在"), status_code=404)
         except (S3Error, HTTPError):
-            return WebUtils.response_error("附件存储暂不可用，请重试", status_code=502)
+            return WebUtils.response_error(itsm_message(request, "error.attachment_storage_unavailable", "附件存储暂不可用，请重试"), status_code=502)
         except FlowableError:
-            return WebUtils.response_error("流程引擎暂不可用，操作未完成", status_code=502)
+            return WebUtils.response_error(itsm_message(request, "error.flowable_unavailable", "流程引擎暂不可用，操作未完成"), status_code=502)
         except PermissionError:
-            return WebUtils.response_403("无权执行此操作")
+            return WebUtils.response_403(itsm_message(request, "error.permission_denied", "无权执行此操作"))
         except NodeActionValidationError as exc:
-            return WebUtils.response_error(error_message=str(exc))
+            return WebUtils.response_error(error_message=localize_itsm_exception(request, exc))
         except (ValueError, KeyError, TypeError) as exc:
             errors = exc.args[0] if exc.args and isinstance(exc.args[0], dict) else {}
-            return WebUtils.response_error({"errors": errors}, "请求参数或表单校验失败")
+            errors = localize_itsm_error_detail(request, errors)
+            return WebUtils.response_error({"errors": errors}, itsm_message(request, "error.request_validation_failed", "请求参数或表单校验失败"))
 
     return wrapped
 

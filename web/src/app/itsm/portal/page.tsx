@@ -9,7 +9,6 @@ import { useItsmApi } from '../api/useItsmApi';
 import { defaultBasicSettings, useItsmRuntimeSettings } from '../settings/runtime-settings';
 import type { PortalData } from '../types';
 import { groupPortalRows } from './portal-row';
-import { widgetNames } from './workbench-types';
 import type { PortalDashboard, PortalLayout, WidgetType } from './workbench-types';
 import { useTranslation } from '@/utils/i18n';
 import { PortalStatsGrid, QuickEntries, ServiceBrowser, ServiceListRows, TicketRows, TrendChart } from './workbench-widgets';
@@ -18,6 +17,11 @@ import './portal.css';
 const bone = 'animate-neutral-pulse motion-reduce:animate-none bg-[var(--color-fill-2)]';
 const heroBone = 'portal-hero-bone animate-neutral-pulse motion-reduce:animate-none';
 const titleIcons: Record<WidgetType, ReactNode> = { stats: <AppstoreOutlined />, services: <AppstoreOutlined />, todo: <ClockCircleOutlined />, tickets: <FileTextOutlined />, trend: <CheckCircleOutlined />, announcements: <BellOutlined />, quick: <ThunderboltOutlined />, recents: <ClockCircleOutlined />, favorites: <StarOutlined /> };
+const widgetNameKeys: Record<WidgetType, string> = {
+  stats: 'itsm.portalWidget.stats', services: 'itsm.portalWidget.services', todo: 'itsm.portalWidget.todo',
+  tickets: 'itsm.portalWidget.tickets', trend: 'itsm.portalWidget.trend', announcements: 'itsm.portalWidget.announcements',
+  quick: 'itsm.portalWidget.quick', recents: 'itsm.portalWidget.recents', favorites: 'itsm.portalWidget.favorites',
+};
 
 function Bone({ className, hero = false }: { className: string; hero?: boolean }) {
   return <div className={`${hero ? heroBone : bone} ${className}`} />;
@@ -57,8 +61,8 @@ function PortalWidgetSkeleton({ kind }: { kind: 'rows' | 'tiles' }) {
   </section>;
 }
 
-function PortalSkeleton() {
-  return <div role="status" aria-busy="true" aria-label="门户加载中…" className="itsm-portal is-blue flex flex-col gap-4">
+function PortalSkeleton({ label }: { label: string }) {
+  return <div role="status" aria-busy="true" aria-label={label} className="itsm-portal is-blue flex flex-col gap-4">
     <div aria-hidden="true" className="portal-hero">
       <Bone hero className="h-3 w-36 rounded-md" />
       <Bone hero className="mt-3 h-8 w-48 rounded-md" />
@@ -92,6 +96,7 @@ export default function PortalPage() {
   const api = useItsmApi();
   const { settings } = useItsmRuntimeSettings();
   const { t } = useTranslation();
+  const widgetName = (type: WidgetType) => t(widgetNameKeys[type]);
   const { message } = App.useApp();
   const fail = (error: unknown) => showItsmError(error, errorText('itsm.common.operationFailed', '操作失败，请重试'), message.error);
   const [portal, setPortal] = useState<PortalData>();
@@ -122,10 +127,10 @@ export default function PortalPage() {
     try { await api.toggleFavorite(id); setPortal(await api.portal() as PortalData); } catch (reason) { fail(reason); } finally { setFavoriteBusy(undefined); }
   };
   const save = async () => {
-    if (!draft?.title.trim()) { setTitleError('请填写门户标题'); return; }
+    if (!draft?.title.trim()) { setTitleError(t('itsm.portalPage.titleRequired')); return; }
     setTitleError('');
     setBusy(true);
-    try { setLayout(await api.savePortalLayout(draft) as PortalLayout); setDraft(undefined); message.success('门户布局已发布'); } catch (reason) { fail(reason); } finally { setBusy(false); }
+    try { setLayout(await api.savePortalLayout(draft) as PortalLayout); setDraft(undefined); message.success(t('itsm.portalPage.layoutPublished')); } catch (reason) { fail(reason); } finally { setBusy(false); }
   };
   const move = (from: number, to: number) => {
     if (!draft || to < 0 || to >= draft.widgets.length) return;
@@ -133,14 +138,14 @@ export default function PortalPage() {
   };
   const upload = (file?: File) => {
     if (!file || !draft) return;
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 1024 * 1024) { message.warning('请选择 1 MB 以内的 PNG、JPEG 或 WebP 图片'); return; }
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 1024 * 1024) { message.warning(t('itsm.portalPage.imageValidation')); return; }
     const reader = new FileReader();
     reader.onload = () => setDraft(value => value ? { ...value, background: String(reader.result) } : value);
-    reader.onerror = () => message.error('图片读取失败');
+    reader.onerror = () => message.error(t('itsm.portalPage.imageReadFailed'));
     reader.readAsDataURL(file);
   };
-  if (error) return <div className="itsm-portal is-plain"><Alert type="error" message={error} action={<Button onClick={() => void load()}>重试</Button>} /></div>;
-  if (!portal || !layout || !dashboard) return <PortalSkeleton />;
+  if (error) return <div className="itsm-portal is-plain"><Alert type="error" message={error} action={<Button onClick={() => void load()}>{t('itsm.common.retry')}</Button>} /></div>;
+  if (!portal || !layout || !dashboard) return <PortalSkeleton label={t('itsm.portalPage.loading')} />;
   const current = draft || layout;
   const isImage = current.background.startsWith('data:image/');
   const canvas = isImage ? 'is-image' : current.background === 'blue' || current.background === 'violet' || current.background === 'mint' ? `is-${current.background}` : 'is-plain';
@@ -152,7 +157,7 @@ export default function PortalPage() {
       case 'favorites': return <ServiceListRows variant="memory" empty={t('itsm.quickSubmit.emptyFavorites')} portal={portal} items={portal.favorites} onFavorite={favorite} pending={favoriteBusy} />;
       case 'todo': case 'tickets': return <TicketRows items={dashboard[type]} allowed={dashboard.can_view_tickets} />;
       case 'trend': return <TrendChart data={dashboard.trend} />;
-      case 'announcements': return dashboard.announcements.length ? <div className="portal-announce-list">{dashboard.announcements.map(item => <details key={item.id} className="portal-announce"><summary><CaretRightOutlined className="portal-announce-arrow" aria-hidden /><span className="portal-name truncate">{item.title}</span><time className="portal-meta shrink-0 tabular-nums">{item.created_at.slice(0, 10)}</time></summary><p className="portal-desc portal-announce-body mb-0 whitespace-pre-wrap break-words">{item.content}</p></details>)}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无公告" />;
+      case 'announcements': return dashboard.announcements.length ? <div className="portal-announce-list">{dashboard.announcements.map(item => <details key={item.id} className="portal-announce"><summary><CaretRightOutlined className="portal-announce-arrow" aria-hidden /><span className="portal-name truncate">{item.title}</span><time className="portal-meta shrink-0 tabular-nums">{item.created_at.slice(0, 10)}</time></summary><p className="portal-desc portal-announce-body mb-0 whitespace-pre-wrap break-words">{item.content}</p></details>)}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('itsm.portalWidget.emptyAnnouncements')} />;
       case 'stats': return <PortalStatsGrid stats={dashboard.stats} half={half} />;
     }
   };
@@ -167,29 +172,29 @@ export default function PortalPage() {
           <p className="portal-hero-desc mb-0 mt-2 line-clamp-2">{current.subtitle}</p>
         </div>
         <div className="portal-hero-actions">
-          {!draft && <Tooltip title="刷新门户"><Button aria-label="刷新门户" icon={<ReloadOutlined />} onClick={() => void load()} /></Tooltip>}
-          {portal.can_manage && !draft && <><Link href="/itsp/portal/services"><Button icon={<SettingOutlined />}>管理服务</Button></Link><Button className="portal-hero-edit" icon={<EditOutlined />} onClick={() => { setSearch(''); setAppliedSearch(''); setDraft(structuredClone(layout)); }}>编排门户</Button></>}
-          {draft && <><Button disabled={busy} onClick={() => setDraft(undefined)}>取消编辑</Button><Button type="primary" loading={busy} onClick={() => void save()}>发布布局</Button></>}
+          {!draft && <Tooltip title={t('itsm.portalPage.reload')}><Button aria-label={t('itsm.portalPage.reload')} icon={<ReloadOutlined />} onClick={() => void load()} /></Tooltip>}
+          {portal.can_manage && !draft && <><Link href="/itsp/portal/services"><Button icon={<SettingOutlined aria-hidden="true" />}>{t('itsm.portalPage.manageServices')}</Button></Link><Button className="portal-hero-edit" icon={<EditOutlined aria-hidden="true" />} onClick={() => { setSearch(''); setAppliedSearch(''); setDraft(structuredClone(layout)); }}>{t('itsm.portalPage.arrange')}</Button></>}
+          {draft && <><Button disabled={busy} onClick={() => setDraft(undefined)}>{t('itsm.portalPage.cancelEdit')}</Button><Button type="primary" loading={busy} onClick={() => void save()}>{t('itsm.portalPage.publishLayout')}</Button></>}
         </div>
       </div>
-      <Input aria-label="搜索服务" name="service-search" autoComplete="off" className="portal-search mt-4" prefix={<SearchOutlined />} placeholder="搜索服务名称、描述或流程，回车搜索" allowClear value={search} onChange={event => { const value = event.target.value; setSearch(value); if (!value.trim()) setAppliedSearch(''); }} onPressEnter={event => setAppliedSearch(event.currentTarget.value.trim())} />
+      <Input aria-label={t('itsm.portalPage.searchServices')} name="service-search" autoComplete="off" className="portal-search mt-4" prefix={<SearchOutlined />} placeholder={t('itsm.portalPage.searchPlaceholder')} allowClear value={search} onChange={event => { const value = event.target.value; setSearch(value); if (!value.trim()) setAppliedSearch(''); }} onPressEnter={event => setAppliedSearch(event.currentTarget.value.trim())} />
     </section>
-    {draft && <section aria-label="门户配置" className="portal-card p-5">
-      <p className="portal-desc mb-4">调整组件顺序和宽度，发布后对当前域用户生效。可拖动组件，或使用上下箭头排序。</p>
+    {draft && <section aria-label={t('itsm.portalPage.configuration')} className="portal-card p-5">
+      <p className="portal-desc mb-4">{t('itsm.portalPage.layoutInstructions')}</p>
       <div className="grid gap-4 md:grid-cols-3">
-        <label className="portal-desc flex flex-col gap-2"><span><span className="mr-1 text-[var(--color-fail)]" aria-hidden="true">*</span>门户标题</span><Input aria-label="门户标题" status={titleError ? 'error' : undefined} maxLength={60} value={draft.title} onChange={event => { setTitleError(''); setDraft({ ...draft, title: event.target.value }); }} />{titleError && <p role="alert" className="m-0 text-xs leading-5 text-[var(--color-fail)]">{titleError}</p>}</label>
-        <label className="portal-desc flex flex-col gap-2">欢迎文案<Input aria-label="欢迎文案" maxLength={160} value={draft.subtitle} onChange={event => setDraft({ ...draft, subtitle: event.target.value })} /></label>
-        <div className="flex min-w-0 flex-col gap-2"><span className="portal-desc">背景</span><div className="flex gap-2"><Select aria-label="背景样式" className="min-w-0 flex-1" value={isImage ? 'custom' : draft.background} options={[{ value: '', label: '无背景' }, { value: 'blue', label: '晴空蓝' }, { value: 'violet', label: '浅紫' }, { value: 'mint', label: '薄荷' }, ...(isImage ? [{ value: 'custom', label: '自定义图片' }] : [])]} onChange={value => setDraft({ ...draft, background: value === 'custom' ? draft.background : value })} /><label className="portal-name flex shrink-0 cursor-pointer items-center rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg-1)] px-3 focus-within:ring-2 focus-within:ring-[var(--color-primary)]">上传图片<input aria-label="上传背景图" type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={event => { upload(event.target.files?.[0]); event.target.value = ''; }} /></label></div><span className="portal-meta">PNG / JPEG / WebP，最大 1 MB</span></div>
+        <label className="portal-desc flex flex-col gap-2"><span><span className="mr-1 text-[var(--color-fail)]" aria-hidden="true">*</span>{t('itsm.portalPage.title')}</span><Input aria-label={t('itsm.portalPage.title')} status={titleError ? 'error' : undefined} maxLength={60} value={draft.title} onChange={event => { setTitleError(''); setDraft({ ...draft, title: event.target.value }); }} />{titleError && <p role="alert" className="m-0 text-xs leading-5 text-[var(--color-fail)]">{titleError}</p>}</label>
+        <label className="portal-desc flex flex-col gap-2">{t('itsm.portalPage.welcomeText')}<Input aria-label={t('itsm.portalPage.welcomeText')} maxLength={160} value={draft.subtitle} onChange={event => setDraft({ ...draft, subtitle: event.target.value })} /></label>
+        <div className="flex min-w-0 flex-col gap-2"><span className="portal-desc">{t('itsm.portalPage.background')}</span><div className="flex gap-2"><Select aria-label={t('itsm.portalPage.backgroundStyle')} className="min-w-0 flex-1" value={isImage ? 'custom' : draft.background} options={[{ value: '', label: t('itsm.portalPage.noBackground') }, { value: 'blue', label: t('itsm.portalPage.blueBackground') }, { value: 'violet', label: t('itsm.portalPage.violetBackground') }, { value: 'mint', label: t('itsm.portalPage.mintBackground') }, ...(isImage ? [{ value: 'custom', label: t('itsm.portalPage.customImage') }] : [])]} onChange={value => setDraft({ ...draft, background: value === 'custom' ? draft.background : value })} /><label className="portal-name flex shrink-0 cursor-pointer items-center rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg-1)] px-3 focus-within:ring-2 focus-within:ring-[var(--color-primary)]">{t('itsm.portalPage.uploadImage')}<input aria-label={t('itsm.portalPage.uploadBackground')} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={event => { upload(event.target.files?.[0]); event.target.value = ''; }} /></label></div><span className="portal-meta">{t('itsm.portalPage.imageFormatLimit')}</span></div>
       </div>
-      <div className="mt-4 flex flex-wrap gap-2">{(Object.keys(widgetNames) as WidgetType[]).filter(type => !draft.widgets.some(item => item.type === type)).map(type => <Button key={type} size="small" icon={<PlusOutlined />} onClick={() => setDraft({ ...draft, widgets: [...draft.widgets, { type, width: 6 }] })}>{widgetNames[type]}</Button>)}</div>
+      <div className="mt-4 flex flex-wrap gap-2">{(Object.keys(widgetNameKeys) as WidgetType[]).filter(type => !draft.widgets.some(item => item.type === type)).map(type => <Button key={type} size="small" icon={<PlusOutlined />} onClick={() => setDraft({ ...draft, widgets: [...draft.widgets, { type, width: 6 }] })}>{widgetName(type)}</Button>)}</div>
     </section>}
     <div className="portal-grid flex flex-col gap-4">
       {groupPortalRows(visibleWidgets.map((item, index) => ({ ...item, index }))).map(row => <div key={row.map(item => item.type).join('-')} className="portal-row-line">
       {row.map(item => {
         const index = item.index;
         const half = item.width === 6;
-        const name = widgetNames[item.type];
-        const layoutOps = draft && !appliedSearch ? <div className="portal-layout-ops"><Tooltip title={`拖动${name}`}><button type="button" aria-label={`拖动${name}`} draggable className="portal-layout-handle" onDragStart={event => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', item.type); setDragged(index); }} onDragEnd={() => { setDragged(undefined); setDropIndex(undefined); }}><HolderOutlined aria-hidden /></button></Tooltip><div className="portal-layout-bar"><Select aria-label={`${name}宽度`} size="small" className="portal-layout-width" popupMatchSelectWidth={false} value={item.width} options={[{ value: 6, label: '半宽' }, { value: 12, label: '整行' }]} onChange={width => { const next = Number(width) === 12 ? 12 : 6; setDraft({ ...draft, widgets: draft.widgets.map((w, i) => i === index ? { ...w, width: next } : w) }); }} /><span className="portal-layout-rule" aria-hidden /><Tooltip title={`上移${name}`}><span className="inline-flex"><Button type="text" aria-label={`上移${name}`} disabled={index === 0} icon={<ArrowUpOutlined />} onClick={() => move(index, index - 1)} /></span></Tooltip><Tooltip title={`下移${name}`}><span className="inline-flex"><Button type="text" aria-label={`下移${name}`} disabled={index === draft.widgets.length - 1} icon={<ArrowDownOutlined />} onClick={() => move(index, index + 1)} /></span></Tooltip><Tooltip title={`移除${name}`}><span className="inline-flex"><Button type="text" className="is-remove" aria-label={`移除${name}`} icon={<DeleteOutlined />} onClick={() => setDraft({ ...draft, widgets: draft.widgets.filter((_, i) => i !== index) })} /></span></Tooltip></div></div> : null;
+        const name = widgetName(item.type);
+        const layoutOps = draft && !appliedSearch ? <div className="portal-layout-ops"><Tooltip title={t('itsm.portalPage.dragWidget', undefined, { name })}><button type="button" aria-label={t('itsm.portalPage.dragWidget', undefined, { name })} draggable className="portal-layout-handle" onDragStart={event => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', item.type); setDragged(index); }} onDragEnd={() => { setDragged(undefined); setDropIndex(undefined); }}><HolderOutlined aria-hidden /></button></Tooltip><div className="portal-layout-bar"><Select aria-label={t('itsm.portalPage.widgetWidth', undefined, { name })} size="small" className="portal-layout-width" popupMatchSelectWidth={false} value={item.width} options={[{ value: 6, label: t('itsm.portalPage.halfWidth') }, { value: 12, label: t('itsm.portalPage.fullRow') }]} onChange={width => { const next = Number(width) === 12 ? 12 : 6; setDraft({ ...draft, widgets: draft.widgets.map((w, i) => i === index ? { ...w, width: next } : w) }); }} /><span className="portal-layout-rule" aria-hidden /><Tooltip title={t('itsm.portalPage.moveWidgetUp', undefined, { name })}><span className="inline-flex"><Button type="text" aria-label={t('itsm.portalPage.moveWidgetUp', undefined, { name })} disabled={index === 0} icon={<ArrowUpOutlined />} onClick={() => move(index, index - 1)} /></span></Tooltip><Tooltip title={t('itsm.portalPage.moveWidgetDown', undefined, { name })}><span className="inline-flex"><Button type="text" aria-label={t('itsm.portalPage.moveWidgetDown', undefined, { name })} disabled={index === draft.widgets.length - 1} icon={<ArrowDownOutlined />} onClick={() => move(index, index + 1)} /></span></Tooltip><Tooltip title={t('itsm.portalPage.removeWidget', undefined, { name })}><span className="inline-flex"><Button type="text" className="is-remove" aria-label={t('itsm.portalPage.removeWidget', undefined, { name })} icon={<DeleteOutlined />} onClick={() => setDraft({ ...draft, widgets: draft.widgets.filter((_, i) => i !== index) })} /></span></Tooltip></div></div> : null;
         const dropMark = dropIndex === index && dragged !== index ? 'outline outline-2 outline-[var(--color-primary)]' : '';
         if (item.type === 'stats') return <section key={item.type} onDragOver={event => { if (draft && dragged !== undefined) { event.preventDefault(); setDropIndex(index); } }} onDrop={event => { event.preventDefault(); if (dragged !== undefined) move(dragged, index); setDragged(undefined); setDropIndex(undefined); }} className={`portal-stats col-span-12 min-h-0 min-w-0 ${half ? 'lg:col-span-6' : ''} ${dropMark}`}>
           {draft ? <div className="mb-2 flex h-8 items-center justify-end">{layoutOps}</div> : null}
@@ -199,12 +204,12 @@ export default function PortalPage() {
           <div className={`portal-head flex shrink-0 justify-between gap-3 ${item.type === 'services' ? 'min-h-8 items-start' : 'h-8 items-center'}`}>
             {item.type === 'services' ? <div className="portal-head-copy min-w-0">
               <span className="portal-title-icon" aria-hidden>{titleIcons[item.type]}</span>
-              <h2 className="portal-card-title min-w-0 truncate">{widgetNames[item.type]}</h2>
+              <h2 className="portal-card-title min-w-0 truncate">{widgetName(item.type)}</h2>
               <div ref={setServicePromptSlot} className="portal-head-slot" />
-            </div> : <h2 className="portal-card-title flex min-w-0 items-center"><span className="portal-title-icon" aria-hidden>{titleIcons[item.type]}</span><span className="truncate">{widgetNames[item.type]}</span></h2>}
+            </div> : <h2 className="portal-card-title flex min-w-0 items-center"><span className="portal-title-icon" aria-hidden>{titleIcons[item.type]}</span><span className="truncate">{widgetName(item.type)}</span></h2>}
             <div className="flex shrink-0 items-center gap-1">
               {item.type === 'services' ? <div ref={setServiceFilterSlot} /> : null}
-              {layoutOps ?? ((item.type === 'todo' || item.type === 'tickets') && dashboard.can_view_tickets ? <Link className="portal-link inline-flex items-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]" href={item.type === 'todo' ? '/itsp/tickets?tab=mine' : '/itsp/tickets'}>查看全部</Link> : null)}
+              {layoutOps ?? ((item.type === 'todo' || item.type === 'tickets') && dashboard.can_view_tickets ? <Link className="portal-link inline-flex items-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]" href={item.type === 'todo' ? '/itsp/tickets?tab=mine' : '/itsp/tickets'}>{t('itsm.portalWidget.viewAll')}</Link> : null)}
             </div>
           </div>
           <div className="portal-body flex min-h-0 flex-1 flex-col">{widget(item.type, half)}</div>
@@ -212,6 +217,6 @@ export default function PortalPage() {
       })}
       </div>)}
     </div>
-    {!visibleWidgets.length && <Empty description="暂无工作台组件" />}
+    {!visibleWidgets.length && <Empty description={t('itsm.portalWidget.emptyWidgets')} />}
   </div>;
 }

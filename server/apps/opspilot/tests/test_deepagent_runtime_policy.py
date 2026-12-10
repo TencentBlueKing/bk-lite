@@ -1479,10 +1479,11 @@ async def test_planner_catalog_respects_char_budget():
     planner = ToolExecutionPlanner(llm, catalog_description_limit=48, catalog_char_budget=800)
     await planner.plan("查一下", tools)
     catalog = "\n".join(str(message.content) for message in llm.messages)
-    # 预算内不应接近旧版 61 工具 × 120 字那种近万字符目录
+    # 预算内不应接近旧版 61 工具 × 120 字那种近万字符目录。
+    # 常驻报时规则写在系统说明里，整段提示比纯目录大约一百字。
     assert "紧凑工具目录" in catalog
     assert catalog.count("- tool_") == 40
-    assert len(catalog) < 2500
+    assert len(catalog) < 2700
 
 
 @pytest.mark.asyncio
@@ -1597,8 +1598,13 @@ def test_is_llm_upstream_error_detects_gateway_failures():
     text = llm_upstream_user_message(gateway)
     assert text == ("upstream error: do request failed (request id: 202609051131219225871028268d9d61rWfvQV9)")
     assert "uvx" not in text
+    assert "上游请求失败" not in text
+    assert "InternalServerError" not in text
     assert is_llm_upstream_error(RateLimitError("rate limited"))
-    assert "上游请求失败" in llm_upstream_user_message(RateLimitError("rate limited"))
+    limited = llm_upstream_user_message(RateLimitError("rate limited"))
+    assert "上游请求失败" in limited
+    assert "rate limited" in limited
+    assert "Traceback" not in limited
     tpm = RateLimitError(
         "Error code: 429 - {'error': {'code': 'ModelAccountTpmRateLimitExceeded', "
         "'message': 'TPM (Tokens Per Minute) limit of the model deepseek-v4-flash is exceeded. "
@@ -1608,6 +1614,34 @@ def test_is_llm_upstream_error_detects_gateway_failures():
     assert not is_llm_upstream_error("connection refused")
     assert not is_llm_upstream_error("BadRequestError: request exceeds the available context size")
     assert not is_llm_upstream_error('{"error": "Pod not found", "code": 500}')
+
+    class APIConnectionError(Exception):
+        pass
+
+    fixed = "模型服务暂时不可用（上游请求失败），不是本地工具或沙箱命令被拦截。请稍后重试。"
+    connection = llm_upstream_user_message(APIConnectionError("Connection error."))
+    assert connection == f"{fixed}\nConnection error."
+
+    class Traced(Exception):
+        def __str__(self):
+            return (
+                'Connection error.\nTraceback (most recent call last):\n  File "openai/_base_client.py", line 1564, in request\n'
+                "    raise APIConnectionError(request=request) from err\n"
+            )
+
+    traced = llm_upstream_user_message(Traced())
+    assert "Connection error." in traced
+    assert "Traceback" not in traced
+    assert "line 1564" not in traced
+    assert "raise APIConnectionError" not in traced
+    long_body = "x" * 600
+    long_message = llm_upstream_user_message(long_body)
+    head, separator, tail = long_message.partition("\n")
+    assert separator == "\n"
+    assert head == fixed
+    assert tail == long_body[:500]
+    assert len(tail) == 500
+    assert llm_upstream_user_message("") == fixed
 
 
 def test_is_tool_result_failure_detects_json_error_payload():
@@ -2548,7 +2582,8 @@ async def test_empty_plan_names_skill_forces_runtime():
 def test_attachment_step_produced_file_requires_download_url():
     from langchain_core.messages import ToolMessage
 
-    from apps.opspilot.metis.llm.agent.tool_execution_planner import attachment_step_produced_file, looks_like_attachment_file_task
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import attachment_step_produced_file
+    from apps.opspilot.metis.llm.tools.resident_builtins import looks_like_attachment_file_task
 
     prose = [AIMessage(content="已完成 v1.1 重新生成：主机磁盘资源_v1.1.docx")]
     skipped = [
@@ -2576,11 +2611,11 @@ def test_enforce_generate_attachment_file_injects_when_empty_plan():
     from apps.opspilot.metis.llm.agent.tool_execution_planner import (
         GENERATE_ATTACHMENT_FILE_TOOL_NAME,
         ToolExecutionPlan,
+        _ensure_forced_steps,
         collect_generated_attachment_filenames,
         conversation_has_generated_attachment,
-        enforce_generate_attachment_file,
-        looks_like_attachment_file_task,
     )
+    from apps.opspilot.metis.llm.tools.resident_builtins import forced_resident_steps, looks_like_attachment_file_task
 
     assert looks_like_attachment_file_task("RC 数据", "你是月报生成器，输出 .md 文件") is False
     assert looks_like_attachment_file_task("你好", "月报生成器") is False
@@ -2631,19 +2666,17 @@ def test_enforce_generate_attachment_file_injects_when_empty_plan():
     assert conversation_has_generated_attachment(example_history) is False
     assert collect_generated_attachment_filenames(example_history) == []
     assert collect_generated_attachment_filenames(prior_file) == ["报告.docx"]
-    revised = enforce_generate_attachment_file(
+    revised = _ensure_forced_steps(
         ToolExecutionPlan(goal="改报告", steps=[]),
-        {GENERATE_ATTACHMENT_FILE_TOOL_NAME},
-        user_message=revision,
-        conversation_messages=prior_file,
+        forced_resident_steps(revision, {GENERATE_ATTACHMENT_FILE_TOOL_NAME}, conversation_messages=prior_file),
+        max_steps=4,
     )
     assert revised.steps[0].tools == [GENERATE_ATTACHMENT_FILE_TOOL_NAME]
 
-    fixed = enforce_generate_attachment_file(
+    fixed = _ensure_forced_steps(
         ToolExecutionPlan(goal="写月报", steps=[]),
-        {GENERATE_ATTACHMENT_FILE_TOOL_NAME},
-        user_message="请把 2026-06 运维月报导出成 md 文件",
-        agent_system_prompt="你是助手",
+        forced_resident_steps("请把 2026-06 运维月报导出成 md 文件", {GENERATE_ATTACHMENT_FILE_TOOL_NAME}),
+        max_steps=4,
     )
     assert len(fixed.steps) == 1
     assert fixed.steps[0].tools == [GENERATE_ATTACHMENT_FILE_TOOL_NAME]

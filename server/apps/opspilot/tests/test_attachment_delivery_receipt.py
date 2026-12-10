@@ -6,11 +6,11 @@ from langchain_core.messages import AIMessage, ToolMessage
 from apps.opspilot.metis.llm.agent.tool_execution_planner import (
     GENERATE_ATTACHMENT_FILE_TOOL_NAME,
     ToolExecutionPlan,
+    _ensure_forced_steps,
     attachment_delivery_receipt,
-    enforce_generate_attachment_file,
-    looks_like_attachment_file_task,
     requested_attachment_file_type,
 )
+from apps.opspilot.metis.llm.tools.resident_builtins import forced_resident_steps, looks_like_attachment_file_task
 
 pytestmark = pytest.mark.unit
 
@@ -41,10 +41,10 @@ def test_explicit_attachment_format(question, file_type):
     ],
 )
 def test_production_phrasing_adds_attachment_step(question, file_type):
-    plan = enforce_generate_attachment_file(
+    plan = _ensure_forced_steps(
         ToolExecutionPlan(goal="整理结果", steps=[]),
-        {GENERATE_ATTACHMENT_FILE_TOOL_NAME},
-        user_message=question,
+        forced_resident_steps(question, {GENERATE_ATTACHMENT_FILE_TOOL_NAME}),
+        max_steps=4,
     )
 
     assert requested_attachment_file_type(question) == file_type

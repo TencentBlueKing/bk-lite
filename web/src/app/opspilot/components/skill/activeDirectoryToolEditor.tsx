@@ -8,10 +8,19 @@ import { useTranslation } from '@/utils/i18n';
 import ToolConnectionStatusTag from '@/app/opspilot/components/opspilot-tool-editor/tool-connection-status-tag';
 import { ToolVariable } from '@/app/opspilot/types/tool';
 import { useSkillApi } from '@/app/opspilot/api/skill';
+import {
+  accountChoicePatch,
+  blankSlotFields,
+  incompleteVaultSlot,
+  readSlotFields,
+  sealConnectionRecord,
+  type SlotFields,
+} from '@/app/opspilot/utils/toolCredentialSlots';
+import { ConnectionAccountFields, useConnectionTargetLock } from './toolCredentialPicker';
 
 export type ActiveDirectoryTestStatus = 'untested' | 'success' | 'failed';
 
-export interface ActiveDirectoryInstanceFormValue {
+export interface ActiveDirectoryInstanceFormValue extends SlotFields {
   id: string;
   name: string;
   host: string;
@@ -47,6 +56,7 @@ const getDefaultInstance = (name: string): ActiveDirectoryInstanceFormValue => (
   bind_password: '',
   base_dn: '',
   fetch_limit: null,
+  ...blankSlotFields(),
   testStatus: 'untested',
 });
 
@@ -113,6 +123,7 @@ const mapRawInstance = (
     bind_password: String(item.bind_password || item.ad_bind_password || ''),
     base_dn: String(item.base_dn || item.ad_base_dn || ''),
     fetch_limit: parseFetchLimit(item.fetch_limit) ?? legacyFetchLimit,
+    ...readSlotFields(item),
     testStatus: 'untested',
   };
 };
@@ -151,12 +162,11 @@ export const parseActiveDirectoryToolConfig = (kwargs: ToolVariable[] = []): Act
 
 const serializeActiveDirectoryToolConfig = (instances: ActiveDirectoryInstanceFormValue[]): ToolVariable[] => {
   const normalized = instances.map((inst) => {
-    const copy = { ...inst } as Partial<ActiveDirectoryInstanceFormValue>;
-    delete copy.testStatus;
+    const copy = sealConnectionRecord('activedirectory', inst);
     if (copy.fetch_limit == null) {
       delete copy.fetch_limit;
     } else {
-      copy.fetch_limit = Math.min(Math.trunc(copy.fetch_limit), AD_FETCH_LIMIT_CEILING);
+      copy.fetch_limit = Math.min(Math.trunc(Number(copy.fetch_limit)), AD_FETCH_LIMIT_CEILING);
     }
     return copy;
   });
@@ -187,6 +197,10 @@ const ActiveDirectoryToolEditor = forwardRef<ActiveDirectoryToolEditorHandle, Ac
     );
     const [testing, setTesting] = useState(false);
     const selectedInstance = instances.find((inst) => inst.id === selectedId) ?? null;
+    const { locked, report } = useConnectionTargetLock(selectedId);
+    const applyPatch = (id: string, patch: Partial<ActiveDirectoryInstanceFormValue>) => {
+      setInstances((prev) => prev.map((inst) => (inst.id === id ? { ...inst, ...patch, testStatus: 'untested' } : inst)));
+    };
 
     const listRef = useRef<HTMLDivElement>(null);
     const prevLengthRef = useRef(instances.length);
@@ -216,11 +230,15 @@ const ActiveDirectoryToolEditor = forwardRef<ActiveDirectoryToolEditorHandle, Ac
           message.error(t('tool.activedirectory.hostRequired'));
           return false;
         }
-        if (instances.some((inst) => !inst.bind_dn.trim())) {
+        if (instances.some((inst) => incompleteVaultSlot('activedirectory', inst))) {
+          message.error(t('tool.credential.required', '请选择凭据'));
+          return false;
+        }
+        if (instances.some((inst) => inst.credential_source !== 'vault' && !inst.bind_dn.trim())) {
           message.error(t('tool.activedirectory.bindDnRequired'));
           return false;
         }
-        if (instances.some((inst) => !inst.bind_password)) {
+        if (instances.some((inst) => inst.credential_source !== 'vault' && !inst.bind_password)) {
           message.error(t('tool.activedirectory.passwordRequired'));
           return false;
         }
@@ -282,9 +300,7 @@ const ActiveDirectoryToolEditor = forwardRef<ActiveDirectoryToolEditorHandle, Ac
       if (!selectedInstance) return;
       setTesting(true);
       try {
-        const payload = { ...selectedInstance } as Partial<ActiveDirectoryInstanceFormValue>;
-        delete payload.testStatus;
-        await testAdConnection(payload as Omit<ActiveDirectoryInstanceFormValue, 'testStatus'>);
+        await testAdConnection(sealConnectionRecord('activedirectory', selectedInstance) as Omit<ActiveDirectoryInstanceFormValue, 'testStatus'>);
         message.success(t('tool.activedirectory.status.success'));
         setInstances((prev) =>
           prev.map((inst) => (inst.id === selectedInstance.id ? { ...inst, testStatus: 'success' } : inst))
@@ -386,6 +402,7 @@ const ActiveDirectoryToolEditor = forwardRef<ActiveDirectoryToolEditorHandle, Ac
                 <div>
                   <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.activedirectory.host')}</div>
                   <Input
+                    disabled={locked}
                     value={selectedInstance.host}
                     onChange={(e) => handleChange(selectedInstance.id, 'host', e.target.value)}
                     placeholder={t('tool.activedirectory.hostPlaceholder')}
@@ -394,6 +411,7 @@ const ActiveDirectoryToolEditor = forwardRef<ActiveDirectoryToolEditorHandle, Ac
                 <div>
                   <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.activedirectory.port')}</div>
                   <InputNumber
+                    disabled={locked}
                     style={{ width: '100%' }}
                     value={selectedInstance.port}
                     min={1}
@@ -439,25 +457,35 @@ const ActiveDirectoryToolEditor = forwardRef<ActiveDirectoryToolEditorHandle, Ac
                   ) : null}
                 </>
               ) : null}
-              <div>
-                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.activedirectory.bindDn')}</div>
-                <Input
-                  value={selectedInstance.bind_dn}
-                  onChange={(e) => handleChange(selectedInstance.id, 'bind_dn', e.target.value)}
-                  placeholder={t('tool.activedirectory.bindDnPlaceholder')}
-                />
-              </div>
-              <div>
-                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.activedirectory.password')}</div>
-                <Input.Password
-                  value={selectedInstance.bind_password}
-                  onChange={(e) => handleChange(selectedInstance.id, 'bind_password', e.target.value)}
-                  placeholder={t('tool.activedirectory.passwordPlaceholder')}
-                />
-              </div>
+              <ConnectionAccountFields
+                tool="activedirectory"
+                source={selectedInstance.credential_source}
+                credentialId={selectedInstance.credential_id}
+                credentialName={selectedInstance.credential_name}
+                onChoice={(choice) => applyPatch(selectedInstance.id, accountChoicePatch('activedirectory', choice) as Partial<ActiveDirectoryInstanceFormValue>)}
+                onUnavailable={(value) => report('account', value)}
+              >
+                <div>
+                  <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.activedirectory.bindDn')}</div>
+                  <Input
+                    value={selectedInstance.bind_dn}
+                    onChange={(e) => handleChange(selectedInstance.id, 'bind_dn', e.target.value)}
+                    placeholder={t('tool.activedirectory.bindDnPlaceholder')}
+                  />
+                </div>
+                <div>
+                  <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.activedirectory.password')}</div>
+                  <Input.Password
+                    value={selectedInstance.bind_password}
+                    onChange={(e) => handleChange(selectedInstance.id, 'bind_password', e.target.value)}
+                    placeholder={t('tool.activedirectory.passwordPlaceholder')}
+                  />
+                </div>
+              </ConnectionAccountFields>
               <div>
                 <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.activedirectory.baseDn')}</div>
                 <Input
+                  disabled={locked}
                   value={selectedInstance.base_dn}
                   onChange={(e) => handleChange(selectedInstance.id, 'base_dn', e.target.value)}
                   placeholder={t('tool.activedirectory.baseDnPlaceholder')}

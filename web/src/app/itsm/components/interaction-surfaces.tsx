@@ -36,7 +36,7 @@ export function ItsmModal({ formValue, onCancel, onOk, confirmLoading, open, chi
   const busy=!!confirmLoading || saving;
   return <OperateModal zIndex={1300} onOk={async event=>{if(busy)return;setSaving(true);setError('');try{await onOk?.(event);}catch(error){reportSaveError(error, t('itsm.ticket.operateFailed', '操作失败'), setError);}finally{setSaving(false);}}} okText={t('itsm.common.save', '保存')} cancelText={t('itsm.common.cancel', '取消')} {...props} open={open} confirmLoading={busy} cancelButtonProps={{...props.cancelButtonProps,disabled:busy || props.cancelButtonProps?.disabled}}
     closable={busy ? false : props.closable} keyboard={!busy && props.keyboard !== false} maskClosable={false}
-    onCancel={event => { if (!busy) confirmLeave(dirty, () => onCancel?.(event)); }}>{error && <Alert className="mb-4" type="error" message={error} />}{children}</OperateModal>;
+    onCancel={event => { if (!busy) confirmLeave(dirty, () => onCancel?.(event), id => t(id, id)); }}>{error && <Alert className="mb-4" type="error" message={error} />}{children}</OperateModal>;
 }
 
 type DrawerProps = Omit<ModalProps, 'styles' | 'classNames' | 'onCancel' | 'onOk' | 'footer' | 'width'> & {
@@ -53,7 +53,7 @@ export function ItsmDrawer({ title, subTitle, open, onCancel, onOk, formValue, c
   useEffect(()=>{if(open)setError('');},[open]);
   const busy=!!confirmLoading || saving;
   const save=async()=>{if(busy)return;setSaving(true);setError('');try{await onOk?.();}catch(error){reportSaveError(error, t('itsm.ticket.operateFailed', '操作失败'), setError);}finally{setSaving(false);}};
-  const close = () => { if (!busy) confirmLeave(dirty, () => onCancel?.()); };
+  const close = () => { if (!busy) confirmLeave(dirty, () => onCancel?.(), id => t(id, id)); };
   return <OperateDrawer zIndex={1300} title={title} subTitle={subTitle} open={open} width={width} onClose={close}
     styles={{
       ...styles,

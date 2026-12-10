@@ -343,6 +343,25 @@ def operate_collector(*, team, user_info, node_ids, collector_id, operation):
     return _run(action, "采集器操作失败")
 
 
+def uninstall_collector(*, team, user_info, node_ids, collector_id):
+    from apps.node_mgmt.services.installer import InstallerService
+    from apps.node_mgmt.tasks.installer import uninstall_collector as uninstall_collector_task
+
+    actor = _actor(team, user_info)
+    if actor is None:
+        return _rejected("节点不存在")
+    requested, owned = _owned_node_ids(actor["organization_ids"], node_ids)
+    if not requested or set(requested) - owned:
+        return _rejected("节点不存在")
+
+    def action():
+        task_id = InstallerService.uninstall_collector(collector_id, requested)
+        uninstall_collector_task.delay(task_id)
+        return {"task_id": task_id}
+
+    return _run(action, "采集器卸载失败")
+
+
 def bind_configuration(*, team, node_ids, collector_configuration_id):
     from apps.node_mgmt.services.node import NodeService
 

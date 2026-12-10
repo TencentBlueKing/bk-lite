@@ -61,7 +61,7 @@ export default function DataTablesWorkspace({ tableId }: { tableId?: number }) {
       if(seq!==rowsRequest.current)return;
       setRowPage({current:data.page, pageSize, total:data.total});
       setRows(data.items||[]);setFields(data.fields||[]);setCanEditRows(data.can_edit===true);
-    }catch(error){if(seq===rowsRequest.current)setRowsError(getItsmInlineError(error, '加载数据失败，请重试') || '');}
+    }catch(error){if(seq===rowsRequest.current)setRowsError(getItsmInlineError(error, t('itsm.form.tables.loadRowsFailed')) || '');}
     finally{if(seq===rowsRequest.current)setRowsLoading(false);}
   };
   useEffect(()=>{
@@ -69,32 +69,32 @@ export default function DataTablesWorkspace({ tableId }: { tableId?: number }) {
     let live=true;
     void api.getDataTable(tableId).then(value=>{if(live)void openRows(value as TableItem, 1, 20);}).catch(error=>{if(live)setRowsError(getItsmInlineError(error, t('itsm.ticket.loadFailed')) || '');});
     return ()=>{live=false;rowsRequest.current++;};
-  },[api.ready,tableId,api.getDataTable]);
+  },[api.ready,tableId,api.getDataTable,t]);
   const editFields=async(item:TableItem)=>{
     try{const data=await api.getDataTable(item.id) as TableItem;setFormError('');setBaseline(JSON.stringify({...data,fields:data.fields||[],fixedKeys:(data.fields||[]).map(f=>f.key)}));setDraft({...data,fields:data.fields||[],fixedKeys:(data.fields||[]).map(f=>f.key)});}catch(error){notify(error);}
   };
   const saveTable=async()=>{
     if(!draft)return;
-    const nameError=draft.name.trim() ? '' : '请填写名称';
-    const keyError=draft.key.trim() ? '' : '请填写标识';
+    const nameError=draft.name.trim() ? '' : t('itsm.form.tables.nameRequired');
+    const keyError=draft.key.trim() ? '' : t('itsm.form.tables.keyRequired');
     const seen=new Set<string>();
     const rows=draft.fields.map(field=>{
       const error: FieldRowError={};
-      if(!field.label.trim()) error.label='请填写字段名称';
+      if(!field.label.trim()) error.label=t('itsm.form.tables.fieldNameRequired');
       const key=field.key.trim();
-      if(!(/^[A-Za-z][A-Za-z0-9_]{0,63}$/).test(key)) error.key='请填写有效的字段标识';
-      else if(seen.has(key)) error.key='标识不能重复';
+      if(!(/^[A-Za-z][A-Za-z0-9_]{0,63}$/).test(key)) error.key=t('itsm.form.tables.invalidFieldKey');
+      else if(seen.has(key)) error.key=t('itsm.form.tables.duplicateFieldKey');
       else seen.add(key);
       return error;
     });
     setTableErrors({name:nameError,key:keyError,rows});
-    setFormError(draft.fields.length ? '' : '至少配置一个字段');
+    setFormError(draft.fields.length ? '' : t('itsm.form.tables.atLeastOneField'));
     if(nameError||keyError||!draft.fields.length||rows.some(row=>row.label||row.key))return;
     setBusy(true);
     try{
       const payload={name:draft.name.trim(),key:draft.key.trim(),fields:draft.fields};
       if(draft.id)await api.saveDataTable(draft.id,payload);else await api.createDataTable(payload);
-      setDraft(undefined);await load();message.success('已保存数据表');
+      setDraft(undefined);await load();message.success(t('itsm.form.tables.tableSaved'));
     }catch(error){showItsmError(error, t('itsm.common.saveFailed'), message.error);}finally{setBusy(false);}
   };
   const saveRow=async()=>{
@@ -104,15 +104,15 @@ export default function DataTablesWorkspace({ tableId }: { tableId?: number }) {
     for(const f of fields){
       if(['object','array'].includes(f.type)&&typeof data[f.key]==='string'){
         if(data[f.key]==='')data[f.key]=null;
-        else try{data[f.key]=JSON.parse(data[f.key] as string);}catch{invalid[f.key]='请填写有效的 JSON';}
+        else try{data[f.key]=JSON.parse(data[f.key] as string);}catch{invalid[f.key]=t('itsm.form.tables.invalidJson');}
       }
     }
     setRowFieldErrors(invalid);
     if(Object.keys(invalid).length)return;
     setBusy(true);setFormError('');
     try{
-      await api.saveDataRow(active.id,data,rowDraft.id);setRowDraft(undefined);await openRows(active);message.success('已保存数据');
-    }catch(error){showItsmError(error, '请检查数据格式', message.error);}finally{setBusy(false);}
+      await api.saveDataRow(active.id,data,rowDraft.id);setRowDraft(undefined);await openRows(active);message.success(t('itsm.form.tables.rowSaved'));
+    }catch(error){showItsmError(error, t('itsm.form.tables.checkDataFormat'), message.error);}finally{setBusy(false);}
   };
   const download=async(id:number)=>{
     try{const data=await api.exportDataTable(id) as {filename:string;content_base64:string};const bytes=Uint8Array.from(atob(data.content_base64),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes]));const link=document.createElement('a');link.href=url;link.download=data.filename;link.click();URL.revokeObjectURL(url);}catch(error){notify(error);}
@@ -120,9 +120,9 @@ export default function DataTablesWorkspace({ tableId }: { tableId?: number }) {
   const upload=async(file:File)=>{
     setBusy(true);
     try{
-      if(!file.name.toLowerCase().endsWith('.xlsx')||file.size>20*1024*1024)throw new ItsmInputError('请选择20MB以内的 xlsx 文件');
+      if(!file.name.toLowerCase().endsWith('.xlsx')||file.size>20*1024*1024)throw new ItsmInputError(t('itsm.form.tables.selectXlsxWithinLimit'));
       const content=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||'').split(',')[1]||'');reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file);});
-      const created=await api.importDataTable(content,file.name) as TableItem;await load();router.push(`/itsp/form/tables/${created.id}`);message.success(`已导入：${created.name}`);return true;
+      const created=await api.importDataTable(content,file.name) as TableItem;await load();router.push(`/itsp/form/tables/${created.id}`);message.success(t('itsm.form.tables.tableImported', undefined, { name: created.name }));return true;
     }catch(error){notify(error);return false;}finally{setBusy(false);}
   };
   const beginRow=(row?:RowItem)=>{
@@ -131,34 +131,34 @@ export default function DataTablesWorkspace({ tableId }: { tableId?: number }) {
   };
   const visibleFields=fields.length?fields:Array.from(new Set(rows.flatMap(r=>Object.keys(r.data)))).map(key=>({key,label:key,type:'string'}));
   return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
-    {!tableId && <><ItsmListToolbar search={{value: keyword, onChange: search, label: '搜索数据表', placeholder: '搜索名称或标识'}} actions={<>
-{permissions.can_add&&<><ImportDialog accept=".xlsx" onImport={upload} /><ItsmCreateButton onClick={()=>{setFormError('');setBaseline(JSON.stringify({name:'',key:'',fields:[{key:'name',label:'名称',type:'string'}],fixedKeys:[]}));setDraft({name:'',key:'',fields:[{key:'name',label:'名称',type:'string'}],fixedKeys:[]});}}>新建</ItsmCreateButton></>}
+    {!tableId && <><ItsmListToolbar search={{value: keyword, onChange: search, label: t('itsm.form.tables.searchTables'), placeholder: t('itsm.admin.searchName')}} actions={<>
+{permissions.can_add&&<><ImportDialog accept=".xlsx" onImport={upload} /><ItsmCreateButton onClick={()=>{const initial={name:'',key:'',fields:[{key:'name',label:t('itsm.form.tables.defaultNameField'),type:'string'}],fixedKeys:[]};setFormError('');setBaseline(JSON.stringify(initial));setDraft(initial);}}>{t('itsm.common.create')}</ItsmCreateButton></>}
 </>} />
     <CustomTable fill storageKey="itsm:tables:position" queryKey={keyword} rowKey="id" dataSource={items.filter(i=>`${i.name} ${i.key}`.toLowerCase().includes(keyword.trim().toLowerCase()))} columns={[
-      {title:'名称',dataIndex:'name',key:'name',render:(value:string,item:TableItem)=><ItsmListEntry href={`/itsp/form/tables/${item.id}`}>{value}</ItsmListEntry>},{title:'标识',dataIndex:'key',key:'key'},
-      { fixed: 'right' as const, width: 220,title:'操作',key:'actions',render:(_:unknown,item:TableItem)=><ItsmRowActions items={[{key: 'action-0', label: t('itsm.admin.data'), kind: 'data' as const, onClick: ()=>router.push(`/itsp/form/tables/${item.id}`)},
-        ...(permissions.can_edit ? [{key: 'action-1', label: "字段配置", kind: 'configure' as const, onClick: ()=>void editFields(item)}] : []),
-        {key: 'action-2', label: "导出", kind: 'export' as const, onClick: ()=>void download(item.id), more: true}]} />},
+      {title:t('itsm.form.tables.name'),dataIndex:'name',key:'name',render:(value:string,item:TableItem)=><ItsmListEntry href={`/itsp/form/tables/${item.id}`}>{value}</ItsmListEntry>},{title:t('itsm.admin.key'),dataIndex:'key',key:'key'},
+      { fixed: 'right' as const, width: 220,title:t('itsm.common.action'),key:'actions',render:(_:unknown,item:TableItem)=><ItsmRowActions items={[{key: 'action-0', label: t('itsm.admin.data'), kind: 'data' as const, onClick: ()=>router.push(`/itsp/form/tables/${item.id}`)},
+        ...(permissions.can_edit ? [{key: 'action-1', label: t('itsm.form.tables.fieldSettings'), kind: 'configure' as const, onClick: ()=>void editFields(item)}] : []),
+        {key: 'action-2', label: t('itsm.admin.export'), kind: 'export' as const, onClick: ()=>void download(item.id), more: true}]} />},
     ]}/>
     </>}
-    {tableId && <section aria-label="数据表数据" className="flex min-h-0 flex-1 flex-col">
-      <div className="mb-4 flex items-center gap-3"><ItsmBackButton label="返回数据表列表" onClick={()=>leave(()=>router.push('/itsp/form/tables'))} /><span className="text-base font-semibold">{active?.name || '数据表'} · 数据</span><span className="text-xs text-[var(--color-text-3)]">{active?.key}</span></div>
-      {rowsError?<Alert type="error" message={rowsError} action={<Button onClick={()=>{if(active)void openRows(active);else if(tableId)void api.getDataTable(tableId).then(value=>openRows(value as TableItem)).catch(notify);}}>重试</Button>}/>:<>
-        {canEditRows&&<ItsmListToolbar actions={<ItsmCreateButton onClick={()=>beginRow()}>新增数据</ItsmCreateButton>} />}
+    {tableId && <section aria-label={t('itsm.form.tables.tableData')} className="flex min-h-0 flex-1 flex-col">
+      <div className="mb-4 flex items-center gap-3"><ItsmBackButton label={t('itsm.form.tables.backToTables')} onClick={()=>leave(()=>router.push('/itsp/form/tables'))} /><span className="text-base font-semibold">{active?.name || t('itsm.form.tables.dataTable')} · {t('itsm.admin.data')}</span><span className="text-xs text-[var(--color-text-3)]">{active?.key}</span></div>
+      {rowsError?<Alert type="error" message={rowsError} action={<Button onClick={()=>{if(active)void openRows(active);else if(tableId)void api.getDataTable(tableId).then(value=>openRows(value as TableItem)).catch(notify);}}>{t('itsm.common.tryAgain')}</Button>}/>:<>
+        {canEditRows&&<ItsmListToolbar actions={<ItsmCreateButton onClick={()=>beginRow()}>{t('itsm.form.tables.addData')}</ItsmCreateButton>} />}
         <div className="min-h-0 flex-1"><CustomTable serverPagination={{ ...rowPage, onChange: (page, size) => { if (active) void openRows(active, size === rowPage.pageSize ? page : 1, size); } }} rowKey="id" loading={rowsLoading} dataSource={rows} scroll={{ x: 'max-content' }} columns={[
-          ...visibleFields.map(f=>({title:f.label||f.key,key:f.key,render:(_:unknown,row:RowItem)=>row.data[f.key]==null?'':typeof row.data[f.key]==='boolean'?(row.data[f.key]?'是':'否'):typeof row.data[f.key]==='object'?JSON.stringify(row.data[f.key]):String(row.data[f.key])})),
-          ...(canEditRows?[{ fixed: 'right' as const, width: 160,title:'操作',key:'actions',render:(_:unknown,row:RowItem)=><ItsmRowActions items={[{key: 'action-3', label: "编辑", kind: 'edit' as const, onClick: ()=>beginRow(row)},
-            {key: 'action-4', label: t('itsm.common.delete'), kind: 'delete' as const, danger: true, confirm: {title: '确定删除这条数据？'}, onClick: ()=>{const seq=rowsRequest.current;void api.deleteDataRows(active!.id,[row.id]).then(()=>{if(seq===rowsRequest.current)active && void openRows(active);}).catch(notify);}}]} />}]:[]),
+          ...visibleFields.map(f=>({title:f.label||f.key,key:f.key,render:(_:unknown,row:RowItem)=>row.data[f.key]==null?'':typeof row.data[f.key]==='boolean'?(row.data[f.key]?t('itsm.common.yes'):t('itsm.common.no')):typeof row.data[f.key]==='object'?JSON.stringify(row.data[f.key]):String(row.data[f.key])})),
+          ...(canEditRows?[{ fixed: 'right' as const, width: 160,title:t('itsm.common.action'),key:'actions',render:(_:unknown,row:RowItem)=><ItsmRowActions items={[{key: 'action-3', label: t('itsm.common.edit'), kind: 'edit' as const, onClick: ()=>beginRow(row)},
+            {key: 'action-4', label: t('itsm.common.delete'), kind: 'delete' as const, danger: true, confirm: {title: t('itsm.form.tables.deleteRowConfirm')}, onClick: ()=>{const seq=rowsRequest.current;void api.deleteDataRows(active!.id,[row.id]).then(()=>{if(seq===rowsRequest.current)active && void openRows(active);}).catch(notify);}}]} />}]:[]),
         ]}/></div>
       </>}
     </section>}
-    {draft&&<ItsmDrawer formValue={draft} title={draft.id?'字段配置':'新建数据表'} open width={850} onCancel={()=>setDraft(undefined)} onOk={()=>void saveTable()} confirmLoading={busy} destroyOnHidden>
-      <div className="flex flex-col gap-6"><FieldRow label="名称" required error={tableErrors.name}><Input aria-label="数据表名称" status={tableErrors.name ? 'error' : undefined} value={draft.name} onChange={e=>{setTableErrors({rows:[]});setDraft({...draft,name:e.target.value});}}/></FieldRow><FieldRow label="标识" required error={tableErrors.key}><Input aria-label="数据表标识" status={tableErrors.key ? 'error' : undefined} disabled={!!draft.id} value={draft.key} onChange={e=>{setTableErrors({rows:[]});setDraft({...draft,key:e.target.value});}}/></FieldRow>
+    {draft&&<ItsmDrawer formValue={draft} title={draft.id?t('itsm.form.tables.fieldSettings'):t('itsm.form.tables.newTable')} open width={850} onCancel={()=>setDraft(undefined)} onOk={()=>void saveTable()} confirmLoading={busy} destroyOnHidden>
+      <div className="flex flex-col gap-6"><FieldRow label={t('itsm.form.tables.name')} required error={tableErrors.name}><Input aria-label={t('itsm.form.tables.tableName')} status={tableErrors.name ? 'error' : undefined} value={draft.name} onChange={e=>{setTableErrors({rows:[]});setDraft({...draft,name:e.target.value});}}/></FieldRow><FieldRow label={t('itsm.admin.key')} required error={tableErrors.key}><Input aria-label={t('itsm.form.tables.tableKey')} status={tableErrors.key ? 'error' : undefined} disabled={!!draft.id} value={draft.key} onChange={e=>{setTableErrors({rows:[]});setDraft({...draft,key:e.target.value});}}/></FieldRow>
       <FieldEditor fields={draft.fields} fixedKeys={draft.fixedKeys} errors={tableErrors.rows} onChange={newFields=>{setTableErrors({rows:[]});setDraft({...draft,fields:newFields});}}/>{formError&&<p role="alert" className="m-0 text-xs leading-5 text-[var(--color-fail)]">{formError}</p>}</div>
     </ItsmDrawer>}
-    {rowDraft&&<ItsmDrawer formValue={rowDraft} title={rowDraft.id?'编辑数据':'新增数据'} open width={650} onCancel={()=>setRowDraft(undefined)} onOk={()=>void saveRow()} confirmLoading={busy} destroyOnHidden><div className="flex flex-col gap-6">
+    {rowDraft&&<ItsmDrawer formValue={rowDraft} title={rowDraft.id?t('itsm.form.tables.editData'):t('itsm.form.tables.addData')} open width={650} onCancel={()=>setRowDraft(undefined)} onOk={()=>void saveRow()} confirmLoading={busy} destroyOnHidden><div className="flex flex-col gap-6">
       {fields.map(f=>{const value=rowDraft.data[f.key];const change=(next:unknown)=>{setRowFieldErrors(current=>{const nextErrors={...current};delete nextErrors[f.key];return nextErrors;});setRowDraft({...rowDraft,data:{...rowDraft.data,[f.key]:next}});};return <FieldRow key={f.key} label={f.label||f.key} error={rowFieldErrors[f.key]}>
-        {f.type==='number'?<InputNumber aria-label={f.label||f.key} value={value as number} onChange={change} className="!w-full"/>:f.type==='boolean'?<Select aria-label={f.label||f.key} className="w-full" allowClear value={value==null?undefined:String(value)} options={[{value:'true',label:'是'},{value:'false',label:'否'}]} onChange={v=>change(v==null?null:v==='true')}/>:['object','array'].includes(f.type)?<Input.TextArea aria-label={f.label||f.key} status={rowFieldErrors[f.key]?'error':undefined} value={String(value??'')} rows={4} placeholder={f.type==='object'?'例如 {"name":"示例"}':'例如 ["示例"]'} onChange={e=>change(e.target.value)}/>:<Input aria-label={f.label||f.key} type={f.type==='date'?'date':f.type==='datetime'?'datetime-local':'text'} value={String(value??'')} onChange={e=>change(e.target.value||null)}/>}
+        {f.type==='number'?<InputNumber aria-label={f.label||f.key} value={value as number} onChange={change} className="!w-full"/>:f.type==='boolean'?<Select aria-label={f.label||f.key} className="w-full" allowClear value={value==null?undefined:String(value)} options={[{value:'true',label:t('itsm.common.yes')},{value:'false',label:t('itsm.common.no')}]} onChange={v=>change(v==null?null:v==='true')}/>:['object','array'].includes(f.type)?<Input.TextArea aria-label={f.label||f.key} status={rowFieldErrors[f.key]?'error':undefined} value={String(value??'')} rows={4} placeholder={f.type==='object'?t('itsm.form.tables.exampleObjectJson'):t('itsm.form.tables.exampleArrayJson')} onChange={e=>change(e.target.value)}/>:<Input aria-label={f.label||f.key} type={f.type==='date'?'date':f.type==='datetime'?'datetime-local':'text'} value={String(value??'')} onChange={e=>change(e.target.value||null)}/>}
       </FieldRow>;})}</div></ItsmDrawer>}
   </div>;
 }

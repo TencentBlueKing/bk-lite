@@ -1,6 +1,7 @@
 """使用任务实例和操作记录还原流转，不把技术动作名作为步骤名。"""
 
 from apps.itsm.services.ticket.actions import SIDE_OPINION_ACTIONS, TASK_ACTIONS
+from apps.itsm.utils.i18n import localize_itsm_exception
 from apps.job_mgmt.constants import ExecutionStatus
 
 JOB_STATUSES = frozenset(status for status, _ in ExecutionStatus.CHOICES)
@@ -55,7 +56,7 @@ def job_execution_progress(delivery):
     return {"job_progress": progress, "job_records": records}
 
 
-def ticket_history(ticket, tasks, design):
+def ticket_history(ticket, tasks, design, source=None):
     task_map = {task.id: task for task in tasks}
     nodes = {node.get("id"): node for node in design.get("nodes", [])}
     rows = []
@@ -95,6 +96,8 @@ def ticket_history(ticket, tasks, design):
         node_id = execution.detail.get("node_id", "")
         failed = execution.status in {"unknown", "failed"} or (execution.status == "executed" and bool(execution.detail.get("reason")))
         queued = execution.status == "queued" or execution.detail.get("retry_requested")
+        reason = execution.detail.get("reason") or ("执行结果未确认，请先核对外部系统" if failed else "")
+        message = localize_itsm_exception(source, reason) if reason else ""
         rows.append(
             {
                 "id": f"auto-{execution.id}",
@@ -106,7 +109,7 @@ def ticket_history(ticket, tasks, design):
                 "state": "done" if execution.status == "done" else "failed" if failed and not queued else "current",
                 "started_at": execution.created_at.isoformat(),
                 "finished_at": execution.updated_at.isoformat() if execution.status == "done" or failed else "",
-                "message": execution.detail.get("reason") or ("执行结果未确认，请先核对外部系统" if failed else ""),
+                "message": message,
                 "execution_id": execution.id,
                 **({"job_template": True} if "job_template" in execution.detail else {}),
                 **job_execution_progress(execution.detail.get("job_template") or {}),

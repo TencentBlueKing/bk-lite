@@ -356,7 +356,7 @@ const ServingPage = () => {
       <div className="flex-1 relative">
         <div className="absolute w-full">
           <CustomTable
-            scroll={{ x: '100%', y: 'calc(100vh - 420px)' }}
+            scroll={{ x: '100%', y: 'calc(100vh - 401px)' }}
             columns={columns}
             dataSource={tableData}
             loading={loading}

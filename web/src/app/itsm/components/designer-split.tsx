@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useTranslation } from '@/utils/i18n';
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
@@ -47,6 +48,7 @@ export function SplitEdge({
   onWidth: (value: number) => void;
   onToggle: () => void;
 }) {
+  const { t } = useTranslation();
   const [dragging, setDragging] = useState(false);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
@@ -82,7 +84,7 @@ export function SplitEdge({
   return (
     <div
       role={open ? 'separator' : undefined}
-      aria-label={open ? '调整宽度' : undefined}
+      aria-label={open ? t('itsm.designerSplit.resize') : undefined}
       aria-orientation={open ? 'vertical' : undefined}
       aria-valuemin={open ? min : undefined}
       aria-valuemax={open ? max : undefined}

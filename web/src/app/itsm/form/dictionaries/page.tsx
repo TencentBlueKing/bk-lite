@@ -1,7 +1,7 @@
 'use client';
 
 import { ItsmListEntry } from '@/app/itsm/components/list-entry';
-import { showItsmError } from '@/app/itsm/components/error-feedback';
+import { ItsmInputError, showItsmError } from '@/app/itsm/components/error-feedback';
 
 import { ImportDialog } from '../../components/import-dialog';
 import { ExportOutlined } from '@ant-design/icons';
@@ -69,15 +69,15 @@ export default function DictionariesPage() {
     setOrder(entry?.order || 0); setEnabled(entry?.is_enabled ?? true); setEntryNameError(''); setEntryKeyError(''); setEntryOpen(true);
   };
   const saveEntry = async () => {
-    const nextName = entryLabel.trim() ? '' : '请填写名称';
-    const nextKey = entryKey.trim() ? '' : '请填写标识';
+    const nextName = entryLabel.trim() ? '' : t('itsm.form.dictionaries.nameRequired');
+    const nextKey = entryKey.trim() ? '' : t('itsm.form.dictionaries.keyRequired');
     setEntryNameError(nextName);
     setEntryKeyError(nextKey);
     if (!current || nextName || nextKey) return;
     setBusy(true);
     try {
       await api.createDictionaryItem(current.id, { id: editingEntry?.id, key: entryKey.trim(), label: entryLabel.trim(), order, is_enabled: enabled });
-      setEntryOpen(false); await openItems(current); message.success('字典项已保存');
+      setEntryOpen(false); await openItems(current); message.success(t('itsm.form.dictionaries.itemSaved'));
     } catch (error) { showError(error); } finally { setBusy(false); }
   };
 
@@ -92,7 +92,7 @@ export default function DictionariesPage() {
       return;
     }
     void load().catch((error: unknown) => showItsmError(error, t('itsm.ticket.loadFailed'), message.error));
-  }, [api.ready, load]);
+  }, [api.ready, load, t]);
 
   const openItems = async (item: DictionaryItem) => {
     const seq = ++sequence.current;
@@ -102,7 +102,7 @@ export default function DictionariesPage() {
       if (seq !== sequence.current) return;
       setEntries(data.items || []); setCanEditEntries(Boolean(data.can_edit));
     } catch (error) {
-      if (seq === sequence.current) setError(error instanceof Error ? error.message : '加载失败');
+      if (seq === sequence.current) setError(error instanceof Error ? error.message : t('itsm.common.operationFailed'));
     } finally { if (seq === sequence.current) setLoading(false); }
   };
 
@@ -117,8 +117,8 @@ export default function DictionariesPage() {
   };
 
   const create = async () => {
-    const nextName = name.trim() ? '' : '请填写字典名称';
-    const nextKey = editing || dictKey.trim() ? '' : '请填写标识';
+    const nextName = name.trim() ? '' : t('itsm.form.dictionaries.dictionaryNameRequired');
+    const nextKey = editing || dictKey.trim() ? '' : t('itsm.form.dictionaries.keyRequired');
     setNameError(nextName);
     setKeyError(nextKey);
     if (nextName || nextKey) return;
@@ -137,20 +137,20 @@ export default function DictionariesPage() {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
       <div className="flex min-h-0 flex-1 flex-col">
-        <ItsmListToolbar search={{value: keyword, onChange: setKeyword, label: '搜索数据字典', placeholder: '搜索名称或标识'}} actions={<>
+        <ItsmListToolbar search={{value: keyword, onChange: setKeyword, label: t('itsm.form.dictionaries.searchDictionaries'), placeholder: t('itsm.admin.searchName')}} actions={<>
 <Button icon={<ExportOutlined />} onClick={() => { void exportFile().catch(showError); }}>{t('itsm.admin.exportAll')}</Button>
 {canImport && <ImportDialog accept=".json,application/json" onImport={async (file) => {
-  if (file.size > 10 * 1024 * 1024) { message.error('文件不能超过 10 MB'); return false; }
+  if (file.size > 10 * 1024 * 1024) { message.error(t('itsm.form.dictionaries.fileTooLarge')); return false; }
   setImporting(true);
   try {
     const rows: unknown = JSON.parse(await file.text());
-    if (!Array.isArray(rows)) throw new Error('请选择导出的字典 JSON 文件');
+    if (!Array.isArray(rows)) throw new ItsmInputError(t('itsm.form.dictionaries.selectExportedJson'));
     const result = await api.importDictionaries(rows) as { created: number };
-    await load(); message.success(`已导入 ${result.created} 个字典`);return true;
+    await load(); message.success(t('itsm.form.dictionaries.dictionariesImported', undefined, { count: result.created }));return true;
   } catch (error) { showError(error); } finally { setImporting(false); }
   return false;
 }} />}
-{canEdit && <ItsmCreateButton onClick={() => { setEditing(null); setName(''); setDictKey(''); setNameError(''); setKeyError(''); setCreateOpen(true); }}>新建</ItsmCreateButton>}
+{canEdit && <ItsmCreateButton onClick={() => { setEditing(null); setName(''); setDictKey(''); setNameError(''); setKeyError(''); setCreateOpen(true); }}>{t('itsm.common.create')}</ItsmCreateButton>}
 </>} />
         <CustomTable fill queryKey={keyword}
           rowKey="id"
@@ -178,20 +178,20 @@ export default function DictionariesPage() {
           </FieldRow>
         </div>
       </OperateModal>
-      <ItsmDrawer fill={!entryOpen} title={entryOpen ? `${editingEntry ? '编辑' : '新增'}字典项` : `字典项 · ${current?.name || ''}`} open={Boolean(current)} width={900}
-        confirmLoading={busy} footer={entryOpen ? <><Button disabled={busy} onClick={()=>confirmLeave(entryBaseline!==JSON.stringify([entryKey,entryLabel,order,enabled]),()=>setEntryOpen(false))}>返回字典项列表</Button><Button type="primary" loading={busy} onClick={()=>void saveEntry()}>保存</Button></> : null}
-        onCancel={() => confirmLeave(entryOpen && entryBaseline!==JSON.stringify([entryKey,entryLabel,order,enabled]),()=>{ sequence.current++; setCurrent(null); setEntries([]); setEntryOpen(false); })}>
+      <ItsmDrawer fill={!entryOpen} title={entryOpen ? `${editingEntry ? t('itsm.common.edit') : t('itsm.common.create')} ${t('itsm.form.dictionaries.dictionaryItem')}` : `${t('itsm.form.dictionaries.dictionaryItems')} · ${current?.name || ''}`} open={Boolean(current)} width={900}
+        confirmLoading={busy} footer={entryOpen ? <><Button disabled={busy} onClick={()=>confirmLeave(entryBaseline!==JSON.stringify([entryKey,entryLabel,order,enabled]),()=>setEntryOpen(false), t)}>{t('itsm.form.dictionaries.backToItems')}</Button><Button type="primary" loading={busy} onClick={()=>void saveEntry()}>{t('itsm.common.save')}</Button></> : null}
+        onCancel={() => confirmLeave(entryOpen && entryBaseline!==JSON.stringify([entryKey,entryLabel,order,enabled]),()=>{ sequence.current++; setCurrent(null); setEntries([]); setEntryOpen(false); }, t)}>
         {!entryOpen && <>
-        {canEditEntries && <div className="shrink-0"><ItsmListToolbar actions={<ItsmCreateButton onClick={() => editEntry(null)}>新增字典项</ItsmCreateButton>} /></div>}
-        {error ? <Alert type="error" message={error} action={<Button onClick={() => { if (current) void openItems(current); }}>重试</Button>} /> :
+        {canEditEntries && <div className="shrink-0"><ItsmListToolbar actions={<ItsmCreateButton onClick={() => editEntry(null)}>{t('itsm.form.dictionaries.addItem')}</ItsmCreateButton>} /></div>}
+        {error ? <Alert type="error" message={error} action={<Button onClick={() => { if (current) void openItems(current); }}>{t('itsm.common.tryAgain')}</Button>} /> :
           <div className="min-h-0 flex-1"><CustomTable fill queryKey={keyword} rowKey="id" loading={loading} dataSource={entries} columns={[
-            { title: '名称', dataIndex: 'label', key: 'label' },
-            { title: '标识', dataIndex: 'key', key: 'key' },
-            { title: '上级字典项', key: 'parent', render: (_: unknown, item: EntryItem) => entries.find(parent => parent.id === item.parent_id)?.label || '—' },
-            { title: '排序', dataIndex: 'order', key: 'order' },
-            { title: '状态', key: 'status', render: (_: unknown, item: EntryItem) => <Tag color={item.is_enabled === false ? 'default' : 'green'}>{item.is_enabled === false ? '已停用' : '已启用'}</Tag> },
-            ...(canEditEntries ? [{ fixed: 'right' as const, width: 160, title: '操作', key: 'actions', render: (_: unknown, item: EntryItem) => <ItsmRowActions items={[{key: 'action-2', label: "编辑", kind: 'edit' as const, onClick: () => editEntry(item)},
-              {key: 'action-3', label: "删除", kind: 'delete' as const, disabled: entries.some(child => child.parent_id === item.id), danger: true, confirm: {title: "确认删除该字典项？", content: undefined }, onClick: async () => {
+            { title: t('itsm.form.dictionaries.name'), dataIndex: 'label', key: 'label' },
+            { title: t('itsm.admin.key'), dataIndex: 'key', key: 'key' },
+            { title: t('itsm.form.dictionaries.parentItem'), key: 'parent', render: (_: unknown, item: EntryItem) => entries.find(parent => parent.id === item.parent_id)?.label || '—' },
+            { title: t('itsm.form.dictionaries.order'), dataIndex: 'order', key: 'order' },
+            { title: t('itsm.admin.state'), key: 'status', render: (_: unknown, item: EntryItem) => <Tag color={item.is_enabled === false ? 'default' : 'green'}>{item.is_enabled === false ? t('itsm.integration.disabled') : t('itsm.admin.enabled')}</Tag> },
+            ...(canEditEntries ? [{ fixed: 'right' as const, width: 160, title: t('itsm.common.action'), key: 'actions', render: (_: unknown, item: EntryItem) => <ItsmRowActions items={[{key: 'action-2', label: t('itsm.common.edit'), kind: 'edit' as const, onClick: () => editEntry(item)},
+              {key: 'action-3', label: t('itsm.common.delete'), kind: 'delete' as const, disabled: entries.some(child => child.parent_id === item.id), danger: true, confirm: {title: t('itsm.form.dictionaries.deleteItemConfirm'), content: undefined }, onClick: async () => {
                 if (!current) return;
                 try { await api.deleteDictionaryItem(current.id, item.id); await openItems(current); } catch (error) { showError(error); }
               }}]} /> }] : []),
@@ -199,10 +199,10 @@ export default function DictionariesPage() {
         </>}
       {entryOpen && <>
         <div className="flex flex-col gap-6">
-          <FieldRow label="名称" required error={entryNameError}><Input aria-label="字典项名称" status={entryNameError ? 'error' : undefined} maxLength={128} value={entryLabel} onChange={event => { setEntryLabel(event.target.value); setEntryNameError(''); }} /></FieldRow>
-          <FieldRow label="标识" required={!editingEntry} error={entryKeyError} tip="标识用于表单存储，创建后不可修改。"><Input aria-label="字典项标识" status={entryKeyError ? 'error' : undefined} maxLength={64} disabled={Boolean(editingEntry)} value={entryKey} onChange={event => { setEntryKey(event.target.value); setEntryKeyError(''); }} /></FieldRow>
-          <FieldRow label="排序"><InputNumber aria-label="排序" min={0} max={2147483647} precision={0} value={order} onChange={value => setOrder(value ?? 0)} /></FieldRow>
-          <FieldRow label="启用"><Switch aria-label="启用" checked={enabled} onChange={setEnabled} /></FieldRow>
+          <FieldRow label={t('itsm.form.dictionaries.name')} required error={entryNameError}><Input aria-label={t('itsm.form.dictionaries.itemName')} status={entryNameError ? 'error' : undefined} maxLength={128} value={entryLabel} onChange={event => { setEntryLabel(event.target.value); setEntryNameError(''); }} /></FieldRow>
+          <FieldRow label={t('itsm.admin.key')} required={!editingEntry} error={entryKeyError} tip={t('itsm.form.dictionaries.itemKeyHint')}><Input aria-label={t('itsm.form.dictionaries.itemKey')} status={entryKeyError ? 'error' : undefined} maxLength={64} disabled={Boolean(editingEntry)} value={entryKey} onChange={event => { setEntryKey(event.target.value); setEntryKeyError(''); }} /></FieldRow>
+          <FieldRow label={t('itsm.form.dictionaries.order')}><InputNumber aria-label={t('itsm.form.dictionaries.order')} min={0} max={2147483647} precision={0} value={order} onChange={value => setOrder(value ?? 0)} /></FieldRow>
+          <FieldRow label={t('itsm.admin.enabled')}><Switch aria-label={t('itsm.admin.enabled')} checked={enabled} onChange={setEnabled} /></FieldRow>
         </div>
       </>}
       </ItsmDrawer>

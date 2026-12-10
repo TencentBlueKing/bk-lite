@@ -3,8 +3,9 @@ package 路径构建与架构解析、版本升级映射、NodeSerializer 序列
 
 仅 mock 真实外部边界（requests/Executor RPC）。其余断言真实输出与 DB 副作用。
 """
-import pytest
 from unittest.mock import MagicMock
+
+import pytest
 
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.node_mgmt.constants.controller import ControllerConstants
@@ -34,9 +35,7 @@ def test_get_install_command_linux_renders_all_placeholders():
     )
 
     # 真实命令尾部携带所有渲染后的参数，且无残留占位符
-    assert command.endswith(
-        "https://srv.example.com/api/v1/node_mgmt/open_api/node tok-123 7 1,2 node-a node-id-a"
-    )
+    assert command.endswith("https://srv.example.com/api/v1/node_mgmt/open_api/node tok-123 7 1,2 node-a node-id-a")
     assert "{server_token}" not in command
     assert "{node_id}" not in command
     assert command.startswith(ControllerConstants.RUN_COMMAND[NodeConstants.LINUX_OS][:10])
@@ -233,16 +232,12 @@ def test_normalize_collector_tags_does_not_duplicate_existing_os_tag():
 
 
 def test_split_collector_tags_groups_by_category():
-    grouped = collector_tags.split_collector_tags(
-        [NodeConstants.LINUX_OS, NodeConstants.X86_64_ARCH, "", "  ", "totally-unknown-tag"]
-    )
+    grouped = collector_tags.split_collector_tags([NodeConstants.LINUX_OS, NodeConstants.X86_64_ARCH, "", "  ", "totally-unknown-tag"])
     assert grouped["os"] == [NodeConstants.LINUX_OS]
     assert grouped["architecture"] == [NodeConstants.X86_64_ARCH]
     assert grouped["other"] == ["totally-unknown-tag"]
     # 空白/空字符串被跳过
-    assert all(
-        "" not in bucket and "  " not in bucket for bucket in grouped.values()
-    )
+    assert all("" not in bucket and "  " not in bucket for bucket in grouped.values())
 
 
 # --------------------------------------------------------------------------- #
@@ -322,9 +317,7 @@ def test_resolve_collector_by_architecture_prefers_exact_arch_match():
     _make_collector("tg_x86", NodeConstants.X86_64_ARCH)
     arm = _make_collector("tg_arm", NodeConstants.ARM64_ARCH)
 
-    resolved = PackageService.resolve_collector_by_architecture(
-        NodeConstants.LINUX_OS, "Telegraf", "aarch64"
-    )
+    resolved = PackageService.resolve_collector_by_architecture(NodeConstants.LINUX_OS, "Telegraf", "aarch64")
     assert resolved is not None
     assert resolved.id == arm.id
 
@@ -333,9 +326,7 @@ def test_resolve_collector_by_architecture_prefers_exact_arch_match():
 def test_resolve_collector_by_architecture_x86_falls_back_to_legacy_x86_record():
     legacy = _make_collector("tg_x86_only", NodeConstants.X86_64_ARCH)
 
-    resolved = PackageService.resolve_collector_by_architecture(
-        NodeConstants.LINUX_OS, "Telegraf", "x86_64"
-    )
+    resolved = PackageService.resolve_collector_by_architecture(NodeConstants.LINUX_OS, "Telegraf", "x86_64")
     assert resolved is not None
     assert resolved.id == legacy.id
 
@@ -416,8 +407,11 @@ def _make_node_with_org(node_id, region, org=1):
 @pytest.mark.django_db
 def test_node_serializer_get_organization_returns_org_ids():
     region = CloudRegion.objects.create(
-        name="ser-region", created_by="tester", updated_by="tester",
-        domain="domain.com", updated_by_domain="domain.com",
+        name="ser-region",
+        created_by="tester",
+        updated_by="tester",
+        domain="domain.com",
+        updated_by_domain="domain.com",
     )
     node = _make_node_with_org("ser-node-1", region, org=7)
 
@@ -428,10 +422,13 @@ def test_node_serializer_get_organization_returns_org_ids():
 
 
 @pytest.mark.django_db
-def test_node_serializer_get_versions_only_controller_with_unknown_fallback():
+def test_node_serializer_get_controller_and_collector_versions_with_unknown_fallback():
     region = CloudRegion.objects.create(
-        name="ver-region", created_by="tester", updated_by="tester",
-        domain="domain.com", updated_by_domain="domain.com",
+        name="ver-region",
+        created_by="tester",
+        updated_by="tester",
+        domain="domain.com",
+        updated_by_domain="domain.com",
     )
     node = _make_node_with_org("ver-node-1", region)
 
@@ -448,7 +445,7 @@ def test_node_serializer_get_versions_only_controller_with_unknown_fallback():
     )
     NodeComponentVersion.objects.create(
         node=node,
-        component_type="collector",  # 非 controller，应被过滤
+        component_type="collector",
         component_id="9",
         version="2.0.0",
         latest_version="2.1.0",
@@ -460,9 +457,12 @@ def test_node_serializer_get_versions_only_controller_with_unknown_fallback():
 
     data = NodeSerializer(node).data
 
-    assert len(data["versions"]) == 1
+    assert len(data["versions"]) == 2
     version = data["versions"][0]
     assert version["component_type"] == "controller"
     assert version["component_id"] == "5"
     assert version["latest_version"] == "unknown"
     assert version["upgradeable"] is False
+    collector_version = data["versions"][1]
+    assert collector_version["component_type"] == "collector"
+    assert collector_version["latest_version"] == "2.1.0"

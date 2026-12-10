@@ -1,8 +1,9 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Page from './page';
 import Workspace from './workspace';
+import { renderItsm as render, renderItsm } from '../../test-utils';
 const router=vi.hoisted(()=>({push:vi.fn(),replace:vi.fn()}));
 vi.mock('next/navigation',()=>({useRouter:()=>router}));
 import type { IntegrationItem } from './helpers';
@@ -44,7 +45,7 @@ it('只读用户不能新增或执行', async () => {
 });
 it('调试提交 JSON 参数并显示结果', async () => {
   render(<Page />); await screen.findByText('查询工单');
-  fireEvent.click(screen.getByRole('button', { name: '调试 / 记录' }));
+  fireEvent.click(screen.getByRole('button', { name: '调试与记录' }));
   expect(router.push).toHaveBeenCalledWith('/itsp/form/integrations/1/records');cleanup();render(<Workspace integrationId="1" mode="records" />);
   const input = await screen.findByRole('textbox', { name: '调试参数' });
   fireEvent.change(input, { target: { value: '{"q":"申请"}' } });
@@ -71,6 +72,13 @@ it('列表不预加载网关目录，调试页仅加载一次所需目录', asyn
   cleanup(); render(<Workspace integrationId="1" mode="records" />);
   await screen.findByRole('textbox', { name: '调试参数' });
   await waitFor(() => expect(api.integrationCatalog).toHaveBeenCalledTimes(1));
+});
+
+it('英文集成配置显示本地化标签', async () => {
+  renderItsm(<Workspace integrationId="new-api" />, { locale: 'en' });
+  expect(await screen.findByRole('textbox', { name: 'Integration name' })).toBeTruthy();
+  expect(screen.getByRole('combobox', { name: 'API source' })).toBeTruthy();
+  expect(screen.getByText('Platform gateway')).toBeTruthy();
 });
 it('Python 调试不读取无关的网关目录', async () => {
   api.getIntegration.mockResolvedValue({ ...item, kind: 'python', config: { script: '' }, runs: [], deliveries: [] });

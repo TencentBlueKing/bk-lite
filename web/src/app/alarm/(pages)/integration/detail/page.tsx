@@ -1069,7 +1069,7 @@ const IntegrationDetail: FC = () => {
                               dataSource={eventList}
                               loading={eventLoading}
                               pagination={pagination}
-                              tableScrollY="calc(100vh - 540px)"
+                              tableScrollY="calc(100vh - 521px)"
                               onChange={(pag) =>
                                 setPagination({
                                   current: pag.current || 1,
@@ -1106,7 +1106,7 @@ const IntegrationDetail: FC = () => {
                         dataSource={eventList}
                         loading={eventLoading}
                         pagination={pagination}
-                        tableScrollY="calc(100vh - 490px)"
+                        tableScrollY="calc(100vh - 471px)"
                         onChange={(pag) =>
                           setPagination({
                             current: pag.current || 1,

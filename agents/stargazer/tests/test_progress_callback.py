@@ -27,6 +27,25 @@ def test_periodic_round_without_progress_subject_emits_nothing():
     assert messages == []
 
 
+def test_single_snmp_failure_reports_that_code():
+    messages = build_progress_messages(
+        params={"progress_subject": "receive_collection_progress", "collect_task_id": 57, "tags": {"instance_id": "cmdb_57"}},
+        round_key="round-57",
+        summary={
+            "total": 1,
+            "collection_succeeded": 0,
+            "collection_failed": 1,
+            "collection_error_code": "snmp_no_response",
+        },
+        status="completed_with_errors",
+    )
+
+    assert len(messages) == 1
+    assert messages[0]["stage"] == "collect"
+    assert messages[0]["result"] == "failed"
+    assert messages[0]["error_code"] == "snmp_no_response"
+
+
 def test_config_file_round_stops_after_collect_progress():
     messages = build_progress_messages(
         params={

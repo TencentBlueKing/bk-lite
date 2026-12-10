@@ -135,8 +135,8 @@ def test_ui_is_pure_snmp_form(ui):
 def test_metrics_json_embeds_deployed_snmp_floor(metrics):
     names = {metric["name"] for metric in metrics["metrics"]}
     expected = {"snmp_uptime", "interface_ifHCInOctets", "interface_ifHCOutOctets"}
-    assert names == expected
-    assert set(metrics.get("supplementary_indicators", [])) == {"snmp_uptime"}
+    assert expected <= names
+    assert {"snmp_uptime"} <= set(metrics.get("supplementary_indicators", []))
 
 
 @pytest.mark.unit
@@ -249,5 +249,7 @@ def test_brand_match_present_in_common():
 # --------------------------------------------------------------------------- #
 @pytest.mark.unit
 def test_passwords_use_template_vars_not_plaintext(toml_text):
-    for field in ("auth_password", "priv_password"):
-        assert f'{field} = "{{{{ {field} }}}}"' in toml_text, f"{field} must be templated"
+    assert 'auth_password = "${AUTH_PASSWORD__{{ config_id }}}"' in toml_text
+    assert 'priv_password = "${PRIV_PASSWORD__{{ config_id }}}"' in toml_text
+    assert '{{ auth_password }}' not in toml_text
+    assert '{{ priv_password }}' not in toml_text

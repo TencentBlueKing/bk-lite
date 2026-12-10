@@ -36,6 +36,14 @@ it('启用服务从有效处理组选取办理人，保留独立的服务可见�
     id: 1, handler_group: 7, is_enabled: true, visible_groups: [6],
   })));
 });
+it('英文环境本地化服务可见范围设置，保留服务名称', async () => {
+  renderItsm(<ServiceManagePage />, { locale: 'en' });
+  fireEvent.click(await screen.findByRole('button', { name: '事件管理' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText('Visibility')).toBeTruthy();
+  expect(within(dialog).getByRole('button', { name: 'A user can access the service if they belong to a selected user group or are a selected user. If neither is selected, only super administrators can see it.' })).toBeTruthy();
+  expect(within(dialog).getByText('User groups')).toBeTruthy();
+});
 it('没有有效处理组时显示配置路径，普通流程仍可直接启用', async () => {
   api.listServices.mockResolvedValue({ ...catalog, eligible_handler_groups: [], items: [preset,
     { id: 2, name: '通用申请', workflow_id: 4, is_enabled: false, requires_handler_group: false },

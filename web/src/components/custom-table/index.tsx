@@ -1,5 +1,5 @@
-import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
-import { Button, Table, TableProps, Pagination } from 'antd';
+import React, { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
+import { Button, ConfigProvider, Table, TableProps, Pagination } from 'antd';
 import { SettingFilled, HolderOutlined } from '@ant-design/icons';
 import customTableStyle from './index.module.scss';
 import FieldSettingModal from './fieldSettingModal';
@@ -9,7 +9,13 @@ import { cloneDeep } from 'lodash';
 import EllipsisWithTooltip from '../ellipsis-with-tooltip';
 import { useTranslation } from '@/utils/i18n';
 import ResizableTitle from './resizableTitle';
-import { createRafScheduler, resolveTableDimensions } from './tableHeight';
+import {
+  createRafScheduler,
+  measureParentContentSlack,
+  resolveTableDimensions,
+  shouldCopyParentHeight,
+  tablePaginationControlHeight,
+} from './tableHeight';
 import { getColumnKey, resolveColumnLayout, resolveSelectionColumnWidth } from './columnLayout';
 import { resolveTableScroll } from './tableScroll';
 
@@ -85,6 +91,27 @@ const CustomTable = <T extends object>({
   const scrollY = scroll?.y;
   const hasPagination = Boolean(pagination);
   const hasData = Boolean(TableProps.dataSource?.length);
+  const parentFillLockedRef = useRef(false);
+  const parentFillSuppressedRef = useRef(false);
+  const appliedContainerHeightRef = useRef<number | undefined>(undefined);
+  const pendingParentHeightRef = useRef<number | undefined>(undefined);
+
+  useLayoutEffect(() => {
+    const baseline = pendingParentHeightRef.current;
+    if (baseline === undefined) return;
+    pendingParentHeightRef.current = undefined;
+    const parent = containerRef.current?.parentElement;
+    if (!parent) return;
+    if (parent.clientHeight > baseline + 4) {
+      parentFillSuppressedRef.current = true;
+      parentFillLockedRef.current = false;
+      appliedContainerHeightRef.current = undefined;
+      setTableHeight(undefined);
+      setContainerHeight(undefined);
+      return;
+    }
+    parentFillLockedRef.current = true;
+  }, [containerHeight]);
 
   // 监听父容器高度与自身宽度：横向按列宽定死会让短表缩在左侧，铺不满工作区
   useEffect(() => {
@@ -96,20 +123,34 @@ const CustomTable = <T extends object>({
     const updateTableLayout = () => {
       const nextWidth = container.clientWidth;
       setContainerWidth(previous => (previous === nextWidth ? previous : nextWidth));
+      const flexGrow = Number.parseFloat(getComputedStyle(parentElement).flexGrow) || 0;
+      const copyParentHeight = shouldCopyParentHeight({
+        scrollY,
+        hasPagination,
+        flexGrow,
+        slack: measureParentContentSlack(parentElement),
+        locked: parentFillLockedRef.current,
+        suppressed: parentFillSuppressedRef.current,
+      });
       const dimensions = resolveTableDimensions({
         scrollY,
         viewportHeight: window.innerHeight,
-        parentHeight: parentElement.clientHeight,
+        parentHeight: copyParentHeight ? parentElement.clientHeight : 0,
         size,
         hasPagination,
       });
+      const nextContainerHeight = dimensions.containerHeight;
+      if (nextContainerHeight !== appliedContainerHeightRef.current) {
+        appliedContainerHeightRef.current = nextContainerHeight;
+        pendingParentHeightRef.current = copyParentHeight && nextContainerHeight !== undefined
+          ? parentElement.clientHeight
+          : undefined;
+      }
       setTableHeight(previous =>
         previous === dimensions.tableHeight ? previous : dimensions.tableHeight
       );
       setContainerHeight(previous =>
-        previous === dimensions.containerHeight
-          ? previous
-          : dimensions.containerHeight
+        previous === nextContainerHeight ? previous : nextContainerHeight
       );
     };
 
@@ -327,6 +368,8 @@ const CustomTable = <T extends object>({
     },
   };
   const lockVerticalSize = containerHeight !== undefined && hasPagination;
+  const pagerHeight = tablePaginationControlHeight(size);
+  const pagerFontSize = size === 'small' ? 13 : 14;
   const mergedScroll: TableProps<T>['scroll'] = resolveTableScroll({
     calculatedScrollX: columnLayout.scrollX,
     containerWidth,
@@ -368,25 +411,37 @@ const CustomTable = <T extends object>({
         }
       />
       {pagination && !loading && !!pagination.total && (
-        <div className={lockVerticalSize ? 'absolute right-0 bottom-0 flex justify-end' : 'mt-3 flex justify-end'}>
-          <Pagination
-            total={pagination?.total}
-            showSizeChanger={pagination?.showSizeChanger ?? true}
-            current={pagination?.current}
-            pageSize={pagination?.pageSize}
-            pageSizeOptions={pagination?.pageSizeOptions ?? [10, 20, 50, 100]}
-            onChange={handlePageChange}
-            showTotal={(total) => (
-              <div className="flex items-center">
-                <span>{`${t('common.total')} ${total} ${t('common.items')}`}</span>
-                {rowSelection ? (
-                  <div className="text-sm h-[32px] flex items-center px-4">
-                    {`${t('common.checked')} ${rowSelection?.selectedRowKeys?.length} ${t('common.items')}`}
-                  </div>
-                ) : null}
-              </div>
-            )}
-          />
+        <div
+          className={`${customTableStyle.pager} ${lockVerticalSize ? 'absolute right-0 bottom-0 flex justify-end pb-px' : 'mt-3 flex justify-end'}`}
+          style={{ ['--table-pager-height' as string]: `${pagerHeight}px` }}
+        >
+          <ConfigProvider
+            theme={{
+              components: {
+                Pagination: { itemSize: pagerHeight, fontSize: pagerFontSize },
+                Select: { controlHeight: pagerHeight, fontSize: pagerFontSize },
+              },
+            }}
+          >
+            <Pagination
+              total={pagination?.total}
+              showSizeChanger={pagination?.showSizeChanger ?? true}
+              current={pagination?.current}
+              pageSize={pagination?.pageSize}
+              pageSizeOptions={pagination?.pageSizeOptions ?? [10, 20, 50, 100]}
+              onChange={handlePageChange}
+              showTotal={(total) => (
+                <div className="flex items-center">
+                  <span>{`${t('common.total')} ${total} ${t('common.items')}`}</span>
+                  {rowSelection ? (
+                    <div className="flex items-center px-4" style={{ height: pagerHeight, fontSize: pagerFontSize }}>
+                      {`${t('common.checked')} ${rowSelection?.selectedRowKeys?.length} ${t('common.items')}`}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            />
+          </ConfigProvider>
         </div>
       )}
       {fieldSetting.showSetting || onSettingClick ? (
@@ -394,7 +449,7 @@ const CustomTable = <T extends object>({
           type="text"
           aria-label={settingLabel || t('cutomTable.fieldSetting')}
           title={settingLabel || t('cutomTable.fieldSetting')}
-          style={{ top: size === 'small' ? 19 : size === 'middle' ? 23 : 27 }}
+          style={{ top: size === 'large' ? 22 : 18 }}
           className={customTableStyle.setting}
           onClick={onSettingClick ?? showFieldSetting}
           icon={<SettingFilled aria-hidden="true" />}

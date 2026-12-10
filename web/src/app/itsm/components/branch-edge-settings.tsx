@@ -3,6 +3,7 @@ import type { CanvasEdge } from '../constants/demo-flow';
 import type { ConditionGroup, FormFieldSchema } from '../types';
 import { ConditionBuilder } from './condition-builder';
 import { FieldTip } from './field-row';
+import { useTranslation } from '@/utils/i18n';
 
 interface Props {
   edge: CanvasEdge;
@@ -19,24 +20,25 @@ interface Props {
 }
 
 export function BranchEdgeSettings({ edge, parallel, index, total, fields, formFields, fieldTypes, onChange, onDefault, onClearDefault, handoff }: Props) {
+  const { t } = useTranslation();
   const isDefault = Boolean(edge.data?.isDefault);
   const onlyExit = isDefault && total < 2;
-  const toggle = <Switch aria-label="默认分支" checked={isDefault} disabled={onlyExit} onChange={checked => { if (checked) onDefault(); else onClearDefault(); }} />;
+  const toggle = <Switch aria-label={t('itsm.branch.default')} checked={isDefault} disabled={onlyExit} onChange={checked => { if (checked) onDefault(); else onClearDefault(); }} />;
   return <div className="flex flex-col gap-4">
     <div className="flex flex-col gap-2">
-      <span className="text-xs font-medium text-[var(--color-text-2)]">分支名称</span>
-      <Input aria-label="分支名称" value={edge.data?.name || ''} placeholder={isDefault ? '其他情况' : `${parallel ? '并行条件' : '分支'}${index + 1}`}
+      <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.branch.name')}</span>
+      <Input aria-label={t('itsm.branch.name')} value={edge.data?.name || ''} placeholder={isDefault ? t('itsm.branch.other') : `${t(parallel ? 'itsm.branch.parallelCondition' : 'itsm.branch.branch')}${index + 1}`}
         onChange={event => onChange({ name: event.target.value })} />
     </div>
     <div className="flex flex-col gap-2">
-      <span className="text-xs font-medium text-[var(--color-text-2)]">默认分支</span>
-      {onlyExit ? <Tooltip title="只有这一条出口，不能取消默认"><span className="inline-flex w-fit">{toggle}</span></Tooltip> : <span className="inline-flex w-fit">{toggle}</span>}
+      <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.branch.default')}</span>
+      {onlyExit ? <Tooltip title={t('itsm.branch.onlyExit')}><span className="inline-flex w-fit">{toggle}</span></Tooltip> : <span className="inline-flex w-fit">{toggle}</span>}
       {handoff && !isDefault ? <span role="status" className="text-xs text-[var(--color-text-3)]">{handoff}</span> : null}
     </div>
     <div className="flex flex-col gap-2">
       <span className="inline-flex items-center text-xs font-medium text-[var(--color-text-2)]">
-        条件
-        {isDefault ? <FieldTip tip="其他条件都不满足时走这里" /> : parallel ? <FieldTip tip="可与其他条件同时命中。" /> : null}
+        {t('itsm.branch.condition')}
+        {isDefault ? <FieldTip tip={t('itsm.branch.otherHint')} /> : parallel ? <FieldTip tip={t('itsm.branch.parallelHint')} /> : null}
       </span>
       {isDefault ? null : <>
         <ConditionBuilder compact fields={fields} fieldTypes={fieldTypes} formFields={formFields} value={edge.data?.condition}

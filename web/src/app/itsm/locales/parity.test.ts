@@ -1,4 +1,7 @@
 import { expect, it } from 'vitest';
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import en from './en.json';
 import zh from './zh.json';
 
@@ -22,5 +25,26 @@ it('ITSM 中英文词条和插值变量保持一致', () => {
     const placeholders = (text: string) =>
       [...text.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map(match => match[1]).sort();
     expect(placeholders(english[key]), key).toEqual(placeholders(chinese[key]));
+    expect(english[key], key).not.toMatch(/[\u3400-\u9fff]/);
   }
+});
+
+it('ITSM 源码中使用的静态词条都有中英文翻译', () => {
+  const keys = new Set(Object.keys(flatten(en)));
+  const nonTranslationKeys = new Set(['itsm.ticketListView']);
+  const root = dirname(dirname(fileURLToPath(import.meta.url)));
+  const missing: string[] = [];
+  const visit = (directory: string) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) { visit(path); continue; }
+      if (!/\.(ts|tsx)$/.test(entry.name) || /\.test\.(ts|tsx)$/.test(entry.name)) continue;
+      const source = readFileSync(path, 'utf8');
+      for (const match of source.matchAll(/['"](itsm\.[A-Za-z][A-Za-z0-9_.]*)['"]/g)) {
+        if (!keys.has(match[1]) && !nonTranslationKeys.has(match[1])) missing.push(`${path}: ${match[1]}`);
+      }
+    }
+  };
+  visit(root);
+  expect(missing).toEqual([]);
 });

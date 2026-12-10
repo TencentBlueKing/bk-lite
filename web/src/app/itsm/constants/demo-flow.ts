@@ -122,9 +122,24 @@ export const DEMO_FLOW: FlowDesign = {
   ],
 };
 
+export function createDemoFlow(t: (id: string, defaultMessage?: string) => string): FlowDesign {
+  const names: Record<string, [string, string]> = {
+    start: ['itsm.node.start', '开始'],
+    submit: ['itsm.demoFlow.submit', '提单'],
+    approve: ['itsm.demoFlow.approval', '部门审批'],
+    handle: ['itsm.demoFlow.handle', '处理'],
+    end: ['itsm.node.end', '结束'],
+  };
+  return {
+    nodes: DEMO_FLOW.nodes.map(node => ({ ...node, name: t(...names[node.id]) })),
+    edges: DEMO_FLOW.edges.map(edge => ({ ...edge })),
+  };
+}
+
 const branchGateway = (type?: string) => ['branch', 'branch_condition', 'exclusive', 'parallel_condition'].includes(type || '');
 
-export const canvasFromDesign = (design: FlowDesign): { nodes: CanvasNode[]; edges: CanvasEdge[] } => {
+export const canvasFromDesign = (design: FlowDesign, t?: (key: string, fallback?: string) => string): { nodes: CanvasNode[]; edges: CanvasEdge[] } => {
+  const label = (key: string, fallback: string) => t?.(key, fallback) || fallback;
   const nodes: CanvasNode[] = design.nodes.map((node, index) => ({
     id: node.id,
     type: 'itsm',
@@ -155,7 +170,7 @@ export const canvasFromDesign = (design: FlowDesign): { nodes: CanvasNode[]; edg
       const target = nodeById.get(edge.to);
       const position = { x: edge.branch_x ?? (source.position.x + (target ? target.position.x - source.position.x : 300) / 2),
         y: edge.branch_y ?? (target?.position.y ?? source.position.y) };
-      nodes.push({ id, type: 'itsm', position, data: { label: edge.name || (edge.default ? '其他情况' : `分支${index + 1}`),
+      nodes.push({ id, type: 'itsm', position, data: { label: edge.name || (edge.default ? label('itsm.branch.other', '其他情况') : `${label('itsm.branch.branch', '分支')}${index + 1}`),
         nodeType: 'branch_route', assignees: [], orSign: false } });
       edges.push({ id: `e${index}_route`, source: edge.from, target: id, data: { name: edge.name, condition: edge.condition,
         isDefault: edge.default, routeOffsetX: edge.route_offset_x, routeOffsetY: edge.route_offset_y } });
@@ -175,7 +190,7 @@ export const canvasFromDesign = (design: FlowDesign): { nodes: CanvasNode[]; edg
   (design.settings?.pending_branches || []).forEach(branch => {
     if (!nodeById.has(branch.gateway_id)) return;
     nodes.push({ id: branch.id, type: 'itsm', position: { x: branch.x, y: branch.y },
-      data: { label: branch.name || (branch.default ? '其他情况' : '分支'), nodeType: 'branch_route', assignees: [], orSign: false } });
+      data: { label: branch.name || (branch.default ? label('itsm.branch.other', '其他情况') : label('itsm.branch.branch', '分支')), nodeType: 'branch_route', assignees: [], orSign: false } });
     edges.push({ id: `e_${branch.gateway_id}_${branch.id}`, source: branch.gateway_id, target: branch.id,
       data: { name: branch.name, condition: branch.condition, isDefault: branch.default } });
   });

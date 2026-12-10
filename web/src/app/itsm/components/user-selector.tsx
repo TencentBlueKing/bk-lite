@@ -92,7 +92,7 @@ export function UserSelector({ id, value = [], onChange, multiple = true, placeh
   }, [api.ready, api.searchUsers, api.searchTransferCandidates, opened, disabled]);
 
   const emptyText = transfer
-    ? (failed ? '接收人加载失败，请重新搜索' : '没有可转交的人员')
+    ? (failed ? t('itsm.userSelector.transferLoadFailed') : t('itsm.userSelector.noTransferCandidates'))
     : t('itsm.admin.noUsers');
 
   return (

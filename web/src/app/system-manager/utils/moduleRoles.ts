@@ -139,17 +139,12 @@ export function moduleRoleDescription(
 export function moduleRoleLabel(
   name: string | null | undefined,
   t: (key: string, fallback?: string, values?: { app: string }) => string,
-  appName?: string,
 ): string {
   if (name === MODULE_ADMIN_ROLE) {
-    return appName
-      ? t('system.role.moduleAdminName', '{app}管理员', { app: appName })
-      : t('system.role.moduleAdmin', '模块管理员');
+    return t('system.role.moduleAdmin', '模块管理员');
   }
   if (name === MODULE_AUDITOR_ROLE) {
-    return appName
-      ? t('system.role.moduleAuditorName', '{app}审计员', { app: appName })
-      : t('system.role.moduleAuditor', '模块审计员');
+    return t('system.role.moduleAuditor', '模块审计员');
   }
   return name || '';
 }

@@ -11,6 +11,7 @@ import { TableOptionCell } from './table-option-cell';
 import { Button, Form, Input, Tag, Tooltip } from 'antd';
 import { CopyOutlined, DeleteOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import type { FormChoice, FormFieldSchema } from '../types';
+import { useTranslation } from '@/utils/i18n';
 
 export function isRequiredColumn(column: FormFieldSchema, permissions: Record<string, string>) {
   const mode = permissions[column.key] || permissions['*'] || 'edit';
@@ -42,11 +43,12 @@ function cellLabels(column: FormFieldSchema, row: Record<string, unknown>, label
   );
 }
 
-function displayCell(column: FormFieldSchema, row: Record<string, unknown>, labels: RowLabels) {
-  return cellLabels(column, row, labels).join(column.type === 'dateRange' ? ' 至 ' : '、') || '—';
+function displayCell(column: FormFieldSchema, row: Record<string, unknown>, labels: RowLabels, separator: string, rangeSeparator: string) {
+  return cellLabels(column, row, labels).join(column.type === 'dateRange' ? rangeSeparator : separator) || '—';
 }
 
 function RowDetailValue({ column, row, labels }: { column: FormFieldSchema; row: Record<string, unknown>; labels: RowLabels }) {
+  const { t } = useTranslation();
   const parts = cellLabels(column, row, labels);
   if (!parts.length) return <span className="text-[var(--color-text-3)]">—</span>;
   if (column.type === 'richtext') return <div className="max-w-full overflow-x-auto"><MarkdownRenderer content={parts[0]} /></div>;
@@ -55,7 +57,7 @@ function RowDetailValue({ column, row, labels }: { column: FormFieldSchema; row:
       <Tag key={index} bordered={false} className="m-0 max-w-full whitespace-normal [overflow-wrap:anywhere]">{part}</Tag>
     ))}</div>;
   }
-  return <span className="whitespace-pre-wrap tabular-nums">{parts.join(column.type === 'dateRange' ? ' 至 ' : '、')}</span>;
+  return <span className="whitespace-pre-wrap tabular-nums">{parts.join(column.type === 'dateRange' ? t('itsm.table.rangeSeparator') : t('itsm.table.separator'))}</span>;
 }
 
 export function TableField({ field, value = [], onChange, disabled = false, context, fieldPerm = {} }: {
@@ -66,11 +68,12 @@ export function TableField({ field, value = [], onChange, disabled = false, cont
   onChange?: (value: Array<Record<string, unknown>>) => void;
   disabled?: boolean;
 }) {
+  const { t } = useTranslation();
   const { errors } = Form.Item.useStatus();
   const form = Form.useFormInstance();
   const touched = useRef(new Map<number, Set<string>>());
   const sharedFetches = useRef<SharedFieldFetches>(new Map());
-  const configured = subformColumns(field);
+  const configured = subformColumns(field, t);
   const permission = (column: FormFieldSchema) => fieldPerm[column.key] || fieldPerm['*'];
   const columns = configured.filter(column => column.state !== 'hidden' && permission(column) !== 'hidden');
   const rows = Array.isArray(value) ? value : [];
@@ -144,10 +147,10 @@ export function TableField({ field, value = [], onChange, disabled = false, cont
       <thead><tr>{columns.map(column => {
         const required = !disabled && isRequiredColumn(column, fieldPerm)
           && (!column.visibleWhen || rows.some(row => matches(column.visibleWhen, row)));
-        return <th key={column.key} scope="col" aria-description={required ? '必填' : undefined}>
-          {required && <span aria-hidden="true" title="必填" className="mr-1 text-[var(--color-fail)]">*</span>}{column.label}
+        return <th key={column.key} scope="col" aria-description={required ? t('itsm.table.required') : undefined}>
+          {required && <span aria-hidden="true" title={t('itsm.table.required')} className="mr-1 text-[var(--color-fail)]">*</span>}{column.label}
         </th>;
-      })}<th scope="col" className="sticky right-0 z-10">操作</th></tr></thead>
+      })}<th scope="col" className="sticky right-0 z-10">{t('itsm.table.actions')}</th></tr></thead>
       <tbody>{rows.map((row, index) => <tr key={keys[index]}>
         {columns.map((column) => {
           if (!matches(column.visibleWhen, row)) return <td key={column.key} />;
@@ -167,7 +170,7 @@ export function TableField({ field, value = [], onChange, disabled = false, cont
             const input = next && typeof next === 'object' && 'target' in next ? (next.target as HTMLInputElement).value : next;
             set(column.key, date.normalize ? date.normalize(input) : input);
           };
-          const cell = cloneElement(basicFieldControl(column, locked) as ReactElement<Record<string, unknown>>, {
+          const cell = cloneElement(basicFieldControl(column, locked, t('itsm.common.pleaseSelect')) as ReactElement<Record<string, unknown>>, {
             value: cellValue, onChange: edit,
             ...(column.type === 'user' || column.type === 'multiUser' ? { ariaLabel: label } : { 'aria-label': label }),
           });
@@ -183,7 +186,7 @@ export function TableField({ field, value = [], onChange, disabled = false, cont
                 requestValues: () => ({ [field.key]: [Object.fromEntries(Object.entries(read()).filter(([key]) => !['_field_receipts', '_field_labels'].includes(key)))] }),
               }}>{cell}</ScopedFetchControl>;
           } else if (locked && (column.type === 'select' || column.fetch?.mode === 'options')) {
-            control = <span>{displayCell(column, row, labelsAt(index))}</span>;
+            control = <span>{displayCell(column, row, labelsAt(index), t('itsm.table.separator'), t('itsm.table.rangeSeparator'))}</span>;
           } else if (column.type === 'select') {
             control = <TableOptionCell column={column} row={row} index={index} onChange={choice => edit(choice.value)} />;
           }
@@ -192,32 +195,32 @@ export function TableField({ field, value = [], onChange, disabled = false, cont
           const showValueTip = locked || (column.fetch?.mode === 'value' && column.fetch.enforce);
           return <td key={column.key} className={column.type === 'richtext' ? 'min-w-96' : 'min-w-36'}>
             <Form.Item noStyle validateStatus={invalid ? 'error' : ''}>
-              {showValueTip ? <Tooltip trigger={['hover', 'focus']} title={<span className="block max-h-[50vh] overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{displayCell(column, row, labelsAt(index))}</span>}>
+              {showValueTip ? <Tooltip trigger={['hover', 'focus']} title={<span className="block max-h-[50vh] overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{displayCell(column, row, labelsAt(index), t('itsm.table.separator'), t('itsm.table.rangeSeparator'))}</span>}>
                 <div tabIndex={0} aria-label={label} className="rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
                   <div className={locked ? 'pointer-events-none' : undefined}>{control}</div>
                 </div>
               </Tooltip> : control}
             </Form.Item>
-            {invalid && <div role="alert" className="text-xs text-[var(--color-fail)]">请填写{column.label}</div>}
+            {invalid && <div role="alert" className="text-xs text-[var(--color-fail)]">{t('itsm.table.requiredField', undefined, { name: column.label })}</div>}
           </td>;
         })}
         <td className="sticky right-0 z-10 w-px whitespace-nowrap bg-[var(--color-bg)]">
-          <Tooltip title={`查看第 ${index + 1} 行`}><Button disabled={false} aria-label={`查看第 ${index + 1} 行`} type="text" size="small" icon={<SearchOutlined />} onClick={event => { viewTrigger.current = event.currentTarget; setViewKey(keys[index]); }} /></Tooltip>
+          <Tooltip title={t('itsm.table.viewRow', undefined, { row: index + 1 })}><Button disabled={false} aria-label={t('itsm.table.viewRow', undefined, { row: index + 1 })} type="text" size="small" icon={<SearchOutlined />} onClick={event => { viewTrigger.current = event.currentTarget; setViewKey(keys[index]); }} /></Tooltip>
           {!disabled && <>
-            <Tooltip title="在下方添加行"><Button aria-label="添加行" type="text" size="small" icon={<PlusOutlined />} disabled={rows.length >= maxRows} onClick={() => insert(index)} /></Tooltip>
-            <Tooltip title="复制到下方"><Button aria-label="复制行" type="text" size="small" icon={<CopyOutlined />} disabled={rows.length >= maxRows} onClick={() => insert(index, true)} /></Tooltip>
-            <Tooltip title="删除行"><Button aria-label="删除行" type="text" size="small" danger icon={<DeleteOutlined />} onClick={() => remove(index)} /></Tooltip>
+            <Tooltip title={t('itsm.table.addBelow')}><Button aria-label={t('itsm.table.addRow')} type="text" size="small" icon={<PlusOutlined />} disabled={rows.length >= maxRows} onClick={() => insert(index)} /></Tooltip>
+            <Tooltip title={t('itsm.table.copyBelow')}><Button aria-label={t('itsm.table.copyRow')} type="text" size="small" icon={<CopyOutlined />} disabled={rows.length >= maxRows} onClick={() => insert(index, true)} /></Tooltip>
+            <Tooltip title={t('itsm.table.deleteRow')}><Button aria-label={t('itsm.table.deleteRow')} type="text" size="small" danger icon={<DeleteOutlined />} onClick={() => remove(index)} /></Tooltip>
           </>}
         </td>
       </tr>)}
-        {!rows.length && <tr><td colSpan={columns.length + 1} className="text-center text-[var(--color-text-3)]">暂无数据</td></tr>}
+        {!rows.length && <tr><td colSpan={columns.length + 1} className="text-center text-[var(--color-text-3)]">{t('itsm.table.empty')}</td></tr>}
       </tbody>
     </table>
     <ItsmModal
       open={viewIndex >= 0} destroyOnHidden centered width={800}
-      title={field.label} subTitle={viewIndex >= 0 ? `第 ${viewIndex + 1} 行` : undefined}
+      title={field.label} subTitle={viewIndex >= 0 ? t('itsm.table.rowNumber', undefined, { row: viewIndex + 1 }) : undefined}
       onCancel={() => setViewKey(null)} afterClose={() => viewTrigger.current?.focus({ preventScroll: true })}
-      footer={<Button disabled={false} onClick={() => setViewKey(null)}>关闭</Button>}
+      footer={<Button disabled={false} onClick={() => setViewKey(null)}>{t('itsm.table.close')}</Button>}
     >
       {viewIndex >= 0 && <dl className="m-0 grid grid-cols-1 gap-2 py-1 sm:grid-cols-2">
         {columns.filter(column => matches(column.visibleWhen, rows[viewIndex])).map(column => (
@@ -230,10 +233,11 @@ export function TableField({ field, value = [], onChange, disabled = false, cont
         ))}
       </dl>}
     </ItsmModal>
-    {!disabled && !rows.length && <Button className="mt-2" size="small" icon={<PlusOutlined />} onClick={() => insert(-1)}>添加行</Button>}
+    {!disabled && !rows.length && <Button className="mt-2" size="small" icon={<PlusOutlined />} onClick={() => insert(-1)}>{t('itsm.table.addRow')}</Button>}
   </div>;
 }
 
 export function SignatureField({ value, onChange, disabled }: { value?: string; onChange?: (value: string) => void; disabled?: boolean }) {
-  return <Input aria-label="签名" maxLength={100} placeholder="请输入签名姓名" value={value} disabled={disabled} onChange={(event) => onChange?.(event.target.value)} />;
+  const { t } = useTranslation();
+  return <Input aria-label={t('itsm.table.signature')} maxLength={100} placeholder={t('itsm.table.signatureName')} value={value} disabled={disabled} onChange={(event) => onChange?.(event.target.value)} />;
 }

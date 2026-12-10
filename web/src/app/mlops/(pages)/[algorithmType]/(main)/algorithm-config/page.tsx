@@ -258,7 +258,7 @@ const AlgorithmConfigPage = () => {
         <div className="absolute w-full">
           <CustomTable
             rowKey="id"
-            scroll={{ x: '100%', y: 'calc(100vh - 410px)' }}
+            scroll={{ x: '100%', y: 'calc(100vh - 391px)' }}
             dataSource={tableData}
             columns={columns}
             pagination={pagination}

@@ -7,10 +7,11 @@ import { Button, Modal, Popover, Select, Tag, Tooltip } from 'antd';
 import { AimOutlined, CompressOutlined, DownOutlined, ExpandOutlined, FullscreenOutlined, UpOutlined, UserOutlined, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons';
 import { NodeGlyph } from './node-glyph';
 import { jobProgressLabel, TicketJobRecords } from './ticket-job-progress';
-import { NODE_PALETTE, runningNodeLabel } from '../constants/node-catalog';
+import { nodeLabelId, runningNodeLabel } from '../constants/node-catalog';
 import { formatTicketTime } from './ticket-collaboration';
 import { useMemo, useState } from 'react';
 import type { TicketProgressEdge, TicketProgressNode } from '../types';
+import { useTranslation } from '@/utils/i18n';
 
 const NODE_WIDTH = 148;
 const NODE_HEIGHT = 56;
@@ -38,15 +39,20 @@ const NODE_STATE_CLASS: Record<string, string> = {
   current: 'border-[1px] border-[var(--color-warning)] bg-[color-mix(in_srgb,var(--color-warning)_6%,var(--color-bg))]',
   waiting: 'border-[1px] border-[var(--color-border)] bg-[var(--color-bg)]',
 };
-const STATE_LABEL = { passed: '已流转', accepted: '接受', rejected: '拒绝', failed: '执行失败', current: '待处理', waiting: '未到达' };
+const STATE_LABEL_KEYS: Record<string, string> = {
+  passed: 'itsm.ticketFlow.passed', accepted: 'itsm.ticketFlow.accepted', rejected: 'itsm.ticketFlow.rejected',
+  failed: 'itsm.ticketFlow.failed', current: 'itsm.ticketFlow.current', waiting: 'itsm.ticketFlow.waiting',
+};
 
 export function ProgressNode({ data }: NodeProps<Node<FlowNodeData, 'progress'>>) {
+  const { t, locale } = useTranslation();
   const outcome = data.state === 'done' ? data.outcome || 'passed' : data.state;
-  const statusLabel = data.executing ? runningNodeLabel(data.nodeType) : STATE_LABEL[outcome];
-  const marker = data.executing ? statusLabel : data.state === 'failed' ? '执行失败' : '';
+  const statusLabel = data.executing ? runningNodeLabel(data.nodeType, t) : t(STATE_LABEL_KEYS[outcome] || STATE_LABEL_KEYS.waiting);
+  const marker = data.executing ? statusLabel : data.state === 'failed' ? t('itsm.ticketFlow.failed') : '';
   const currentMark = data.state === 'current' && !data.executing;
-  const progress = data.job_progress && jobProgressLabel(data.job_progress, data.job_records || []);
-  const typeLabel = NODE_PALETTE.find((item) => item.type === (data.nodeType === 'handle' ? 'manual' : data.nodeType))?.label || '流程节点';
+  const progress = data.job_progress && jobProgressLabel(data.job_progress, data.job_records || [], t);
+  const type = data.nodeType === 'handle' ? 'manual' : data.nodeType;
+  const typeLabel = t(nodeLabelId(type), t('itsm.ticketFlow.nodeType'));
   return (
     <Popover trigger={data.job_progress ? ['click', 'focus'] : ['hover', 'focus']} title={data.label} content={
       <div className="flex max-w-xs flex-col gap-2 text-xs">
@@ -54,17 +60,17 @@ export function ProgressNode({ data }: NodeProps<Node<FlowNodeData, 'progress'>>
         {data.assignees.length ? <div className="flex flex-wrap gap-1">{data.assignees.map((name) => <Tag key={name} icon={<UserOutlined />}>{name}</Tag>)}</div> : null}
         {progress && <span>{progress}</span>}
         {data.job_progress && !!data.job_progress.total && <TicketJobRecords progress={data.job_progress} records={data.job_records || []} />}
-        {data.started_at ? <span>到达时间 {formatTicketTime(data.started_at)}</span> : null}
-        {data.finished_at ? <span>处理时间 {formatTicketTime(data.finished_at)}</span> : null}
+        {data.started_at ? <span>{t('itsm.ticketFlow.arrivalTime', undefined, { time: formatTicketTime(data.started_at, locale) })}</span> : null}
+        {data.finished_at ? <span>{t('itsm.ticketFlow.processedAt', undefined, { time: formatTicketTime(data.finished_at, locale) })}</span> : null}
       </div>
     }>
-      <div tabIndex={0} aria-current={data.state === 'current' || data.state === 'failed' ? 'step' : undefined} aria-label={`${data.label}，${statusLabel}`} style={{ width: NODE_WIDTH, height: NODE_HEIGHT }} className={`relative flex items-center gap-2.5 rounded-lg border-solid px-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] ${NODE_STATE_CLASS[outcome] || NODE_STATE_CLASS.waiting}`}>
+      <div tabIndex={0} aria-current={data.state === 'current' || data.state === 'failed' ? 'step' : undefined} aria-label={t('itsm.ticketFlow.nodeStatus', undefined, { name: data.label, status: statusLabel })} style={{ width: NODE_WIDTH, height: NODE_HEIGHT }} className={`relative flex items-center gap-2.5 rounded-lg border-solid px-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] ${NODE_STATE_CLASS[outcome] || NODE_STATE_CLASS.waiting}`}>
         <Handle type="target" position={Position.Left} className="!h-2.5 !w-2.5 !rounded-full !border-2 !border-[var(--color-bg)] !bg-[var(--color-primary)]" />
         <NodeGlyph type={data.nodeType} />
         <div className="flex min-w-0 flex-1 flex-col justify-center">
           <span className="flex min-w-0 items-center gap-1">
             <span className="truncate text-xs font-semibold text-[var(--color-text-1)]">{data.label}</span>
-            {currentMark ? <span className="shrink-0 text-[11px] font-normal text-[var(--color-warning)]">当前节点</span> : null}
+            {currentMark ? <span className="shrink-0 text-[11px] font-normal text-[var(--color-warning)]">{t('itsm.ticketFlow.currentNode')}</span> : null}
           </span>
           <span className="flex min-w-0 items-center gap-1 truncate text-[11px] text-[var(--color-text-3)]">
             {marker ? <span className={`shrink-0 ${data.state === 'failed' ? 'text-[var(--color-fail)]' : 'text-[var(--color-warning)]'}`}>{marker}</span> : null}
@@ -155,31 +161,34 @@ const focusOptions = (ids: string[]) => ({
 });
 
 function FlowCanvasTools({ fullscreen, onToggle }: { fullscreen: boolean; onToggle: () => void }) {
+  const { t } = useTranslation();
   const { zoomIn, zoomOut, fitView } = useReactFlow();
   return (
     <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1 rounded-lg border-[1px] border-solid border-[var(--color-border)] bg-[color-mix(in_srgb,var(--color-bg)_90%,transparent)] p-1 shadow-[0_1px_2px_rgba(0,0,0,0.04)] backdrop-blur-[8px]">
-      <Tooltip title="缩小"><Button size="small" aria-label="缩小" icon={<ZoomOutOutlined />} onClick={() => void zoomOut({ duration: 150 })} /></Tooltip>
-      <Tooltip title="放大"><Button size="small" aria-label="放大" icon={<ZoomInOutlined />} onClick={() => void zoomIn({ duration: 150 })} /></Tooltip>
-      <Tooltip title="适应画面"><Button size="small" aria-label="适应画面" icon={<FullscreenOutlined />} onClick={() => void fitView({ padding: 0.2, maxZoom: 1, duration: 200 })} /></Tooltip>
-      <Tooltip title={fullscreen ? '退出全屏' : '全屏查看流程'}><Button size="small" aria-label={fullscreen ? '退出全屏' : '全屏查看流程'} icon={fullscreen ? <CompressOutlined /> : <ExpandOutlined />} onClick={onToggle} /></Tooltip>
+      <Tooltip title={t('itsm.ticketFlow.zoomOut')}><Button size="small" aria-label={t('itsm.ticketFlow.zoomOut')} icon={<ZoomOutOutlined />} onClick={() => void zoomOut({ duration: 150 })} /></Tooltip>
+      <Tooltip title={t('itsm.ticketFlow.zoomIn')}><Button size="small" aria-label={t('itsm.ticketFlow.zoomIn')} icon={<ZoomInOutlined />} onClick={() => void zoomIn({ duration: 150 })} /></Tooltip>
+      <Tooltip title={t('itsm.ticketFlow.fitView')}><Button size="small" aria-label={t('itsm.ticketFlow.fitView')} icon={<FullscreenOutlined />} onClick={() => void fitView({ padding: 0.2, maxZoom: 1, duration: 200 })} /></Tooltip>
+      <Tooltip title={t(fullscreen ? 'itsm.ticketFlow.exitFullscreen' : 'itsm.ticketFlow.viewFullscreen')}><Button size="small" aria-label={t(fullscreen ? 'itsm.ticketFlow.exitFullscreen' : 'itsm.ticketFlow.viewFullscreen')} icon={fullscreen ? <CompressOutlined /> : <ExpandOutlined />} onClick={onToggle} /></Tooltip>
     </div>
   );
 }
 
 function FlowNavigation({ nodes, focusIds }: { nodes: TicketProgressNode[]; focusIds: string[] }) {
+  const { t } = useTranslation();
   const { fitView } = useReactFlow();
   const focus = (ids: string[]) => { void fitView({ ...focusOptions(ids), duration: 250 }); };
   return <div className="flex w-full shrink-0 flex-wrap items-center gap-x-3 gap-y-1">
-    <Select aria-label="定位流程节点" placeholder="搜索并定位节点" className="w-64 shrink-0" showSearch optionFilterProp="label" value={null}
+    <Select aria-label={t('itsm.ticketFlow.locateNode')} placeholder={t('itsm.ticketFlow.searchNode')} className="w-64 shrink-0" showSearch optionFilterProp="label" value={null}
       options={nodes.map(node => ({ value: node.id, label: node.name }))} onChange={id => focus([id])} />
-    <Button size="small" className="shrink-0 !text-[var(--color-text-2)] disabled:!text-[var(--color-text-3)]" aria-label="定位当前节点" disabled={!focusIds.length} onClick={() => focus(focusIds)} icon={<AimOutlined />}>定位当前</Button>
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--color-text-3)]" aria-label="节点状态图例">
-      {(['waiting', 'passed', 'accepted', 'rejected', 'current', 'failed'] as const).map((state) => <span key={state} className="flex items-center gap-1"><span className={`h-3 w-4 rounded-sm border-solid ${NODE_STATE_CLASS[state]}`} />{STATE_LABEL[state]}</span>)}
+    <Button size="small" className="shrink-0 !text-[var(--color-text-2)] disabled:!text-[var(--color-text-3)]" aria-label={t('itsm.ticketFlow.locateCurrent')} disabled={!focusIds.length} onClick={() => focus(focusIds)} icon={<AimOutlined />}>{t('itsm.ticketFlow.locateCurrent')}</Button>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--color-text-3)]" aria-label={t('itsm.ticketFlow.stateLegend')}>
+      {(['waiting', 'passed', 'accepted', 'rejected', 'current', 'failed'] as const).map((state) => <span key={state} className="flex items-center gap-1"><span className={`h-3 w-4 rounded-sm border-solid ${NODE_STATE_CLASS[state]}`} />{t(STATE_LABEL_KEYS[state])}</span>)}
     </div>
   </div>;
 }
 
 export function TicketFlowBoard({ nodes, edges, open: openProp, onOpenChange }: { nodes: TicketProgressNode[]; edges: TicketProgressEdge[]; open?: boolean; onOpenChange?: (open: boolean) => void }) {
+  const { t } = useTranslation();
   const [innerOpen, setInnerOpen] = useState(false);
   const open = openProp ?? innerOpen;
   const setOpen = (next: boolean) => { onOpenChange?.(next); if (openProp === undefined) setInnerOpen(next); };
@@ -206,15 +215,15 @@ export function TicketFlowBoard({ nodes, edges, open: openProp, onOpenChange }: 
   return (
     <div className={openProp === undefined ? undefined : 'h-full'}>
       {openProp === undefined ? <div className="mb-3 flex justify-center">
-        <Button type="text" className="cursor-pointer" onClick={() => setOpen(!open)} aria-label={open ? '收起流程图' : '展开流程图'} aria-expanded={open}>
-          {open ? '收起流程图' : '展开流程图'} {open ? <UpOutlined /> : <DownOutlined />}
+        <Button type="text" className="cursor-pointer" onClick={() => setOpen(!open)} aria-label={t(open ? 'itsm.ticketFlow.collapse' : 'itsm.ticketFlow.expand')} aria-expanded={open}>
+          {t(open ? 'itsm.ticketFlow.collapse' : 'itsm.ticketFlow.expand')} {open ? <UpOutlined /> : <DownOutlined />}
         </Button>
       </div> : null}
-      {open ? <section aria-label="工单流程图" className={`flex min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] ${openProp === undefined ? 'h-96 max-h-[42vh]' : 'h-full'}`}>
+      {open ? <section aria-label={t('itsm.ticketFlow.diagram')} className={`flex min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] ${openProp === undefined ? 'h-96 max-h-[42vh]' : 'h-full'}`}>
         <div className="min-h-0 flex-1">{!fullscreen ? canvas : null}</div>
       </section> : null}
       <Modal
-        title="工单流程"
+        title={t('itsm.ticketFlow.title')}
         open={fullscreen}
         onCancel={() => setFullscreen(false)}
         footer={null}

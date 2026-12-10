@@ -4,6 +4,8 @@ import {
   areAllRelationshipsExpanded,
   buildRelationshipMenuSections,
   getDefaultExpandedRelationshipKeys,
+  isAssociationTableLoading,
+  retainRelationshipExpandedKeys,
   uniqueRelationshipTargetModelIds,
   visibleRelationshipAssociations,
 } from '../relationshipMenuData';
@@ -72,6 +74,34 @@ describe('relationship menu data', () => {
       { model_asst_id: 'empty', inst_list: [] },
       { model_asst_id: 'definition-only' },
     ])).toEqual(['has-data']);
+  });
+
+  it('关联实例请求未结束时表格处于加载中', () => {
+    expect(isAssociationTableLoading('host-run-app', ['host-run-app'], 0, 0, false)).toBe(true);
+    expect(isAssociationTableLoading('host-run-app', [], 1, 0, true)).toBe(true);
+    expect(isAssociationTableLoading('host-run-app', [], 1, 1, false)).toBe(false);
+    expect(isAssociationTableLoading('host-run-app', [], 0, 0, false)).toBe(false);
+  });
+
+  it('用户展开过之后，回填数据不再打回默认分组', () => {
+    expect(retainRelationshipExpandedKeys(
+      ['host-run-app'],
+      ['host-run-mysql', 'host-run-app'],
+      ['host-run-mysql'],
+      true,
+    )).toEqual(['host-run-app']);
+    expect(retainRelationshipExpandedKeys(
+      [],
+      ['host-run-mysql', 'host-run-app'],
+      ['host-run-mysql'],
+      true,
+    )).toEqual([]);
+    expect(retainRelationshipExpandedKeys(
+      ['host-run-app'],
+      ['host-run-mysql', 'host-run-app'],
+      ['host-run-mysql'],
+      false,
+    )).toEqual(['host-run-mysql']);
   });
 
   it('全部分组展开时才进入全部收起状态', () => {

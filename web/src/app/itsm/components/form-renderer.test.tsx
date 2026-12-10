@@ -1,6 +1,7 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { renderItsm, renderItsm as render } from '../test-utils';
 import { FormRenderer } from './form-renderer';
 
 vi.mock('@/app/opspilot/components/ai-editor', () => ({ default: () => null }));
@@ -10,6 +11,11 @@ vi.mock('./subprocess-field', () => ({ SubProcessField: () => null }));
 const mockPresign = vi.hoisted(() => vi.fn());
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => ({ ready: false, presignAttachment: mockPresign }) }));
 Object.defineProperty(window, 'matchMedia', { writable: true, value: vi.fn().mockImplementation(() => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn() })) });
+
+it('英文空表单显示英文提示', () => {
+  renderItsm(<FormRenderer schema={{ version: 1, fields: [] }} onSubmit={vi.fn()} />, { locale: 'en' });
+  expect(screen.getByText('No fields to display in this form')).toBeTruthy();
+});
 
 describe('嵌套表单渲染', () => {
   it('标签页中的分组字段参与同一表单提交', async () => {

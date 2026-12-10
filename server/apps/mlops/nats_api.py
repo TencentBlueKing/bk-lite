@@ -44,6 +44,7 @@ from apps.mlops.models.timeseries_predict import (
     TimeSeriesPredictTrainJob,
 )
 from apps.mlops.utils.i18n import mlops_message_for_locale
+from apps.mlops.views.log_clustering import execute_log_clustering_predict
 from apps.mlops.views.timeseries_predict import execute_timeseries_predict
 from apps.system_mgmt.models.user import User as SystemUser
 from apps.system_mgmt.nats.auth import build_user_authorization_context
@@ -296,7 +297,7 @@ def get_mlops_module_data(
 
         queryset = exclude_hidden_builtin(queryset)
     # 数据权限等共享目录走默认结果。只有智能体绑定显式传入时才按可预测端口过滤。
-    if predictable_only is True and child_module == "timeseries_predict_serving":
+    if predictable_only is True and child_module in {"timeseries_predict_serving", "log_clustering_serving"}:
         queryset = _predictable_timeseries_servings(queryset)
 
     total_count = queryset.count()
@@ -308,6 +309,7 @@ def get_mlops_module_data(
 
 
 TIMESERIES_PREDICT_PERMISSION = "timeseries_predict-Predict"
+LOG_CLUSTERING_PREDICT_PERMISSION = "log_clustering-Predict"
 
 
 def _load_predict_actor(actor_context, locale):
@@ -325,12 +327,12 @@ def _load_predict_actor(actor_context, locale):
     return build_user_authorization_context(user), ""
 
 
-def _actor_may_predict(context, team_id):
+def _actor_may_predict(context, team_id, permission=TIMESERIES_PREDICT_PERMISSION):
     if context.get("is_superuser"):
         return True, ""
     permissions = context.get("permission") or {}
     names = permissions.get("mlops") or []
-    if TIMESERIES_PREDICT_PERMISSION not in names:
+    if permission not in names:
         return False, "permission"
     group_ids = set()
     for group in context.get("group_list") or []:
@@ -362,7 +364,7 @@ def predict_timeseries_serving(serving_id, data, steps=5, actor_context=None, lo
     except (TypeError, ValueError):
         return {"result": False, "message": _nats_message(locale, "error.nats_invalid_group_id")}
 
-    allowed, reason = _actor_may_predict(context, team_id)
+    allowed, reason = _actor_may_predict(context, team_id, TIMESERIES_PREDICT_PERMISSION)
     if not allowed and reason == "permission":
         return {"result": False, "message": _nats_message(locale, "error.nats_predict_permission_denied")}
     if not allowed:
@@ -383,6 +385,50 @@ def predict_timeseries_serving(serving_id, data, steps=5, actor_context=None, lo
         serving,
         data,
         steps,
+        lambda key, **values: _nats_message(locale, key, **values),
+    )
+    if http_status == 200:
+        return {"result": True, "data": body}
+    return {"result": False, "message": body.get("error") or "", "status": http_status, "data": body}
+
+
+@nats_client.register
+def predict_log_clustering_serving(serving_id, data, config=None, actor_context=None, locale=None):
+    """转调现有日志聚类预测。先核对权限和组织，再请求容器。"""
+    locale = _resolve_nats_locale(locale=locale, actor_context=actor_context)
+    context, message = _load_predict_actor(actor_context, locale)
+    if context is None:
+        return {"result": False, "message": message}
+
+    try:
+        serving_id = int(serving_id)
+    except (TypeError, ValueError):
+        return {"result": False, "message": _nats_message(locale, "error.nats_predict_serving_not_found")}
+
+    try:
+        team_id = int((actor_context or {}).get("team_id"))
+    except (TypeError, ValueError):
+        return {"result": False, "message": _nats_message(locale, "error.nats_invalid_group_id")}
+
+    allowed, reason = _actor_may_predict(context, team_id, LOG_CLUSTERING_PREDICT_PERMISSION)
+    if not allowed and reason == "permission":
+        return {"result": False, "message": _nats_message(locale, "error.nats_log_clustering_predict_permission_denied")}
+    if not allowed:
+        return {"result": False, "message": _nats_message(locale, "error.nats_group_access_denied")}
+
+    serving = LogClusteringServing.objects.filter(id=serving_id).first()
+    if serving is None:
+        return {"result": False, "message": _nats_message(locale, "error.nats_predict_serving_not_found")}
+
+    if not context.get("is_superuser"):
+        teams = serving.team or []
+        if team_id not in teams and str(team_id) not in {str(item) for item in teams}:
+            return {"result": False, "message": _nats_message(locale, "error.nats_predict_serving_access_denied")}
+
+    body, http_status = execute_log_clustering_predict(
+        serving,
+        data,
+        config,
         lambda key, **values: _nats_message(locale, key, **values),
     )
     if http_status == 200:

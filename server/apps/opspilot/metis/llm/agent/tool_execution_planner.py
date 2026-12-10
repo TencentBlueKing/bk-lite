@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import json
 import re
 from collections.abc import Iterator, Sequence
@@ -15,6 +14,7 @@ from pydantic import BaseModel, Field
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.agent.stage_timing import elapsed_ms, log_stage_timing, monotonic_ms
 from apps.opspilot.metis.llm.common.job_target_choice import INVENTORY_TOOLS
+from apps.opspilot.metis.llm.common.llm_error_diagnostics import append_exception_content, provider_error_message
 from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
 from apps.opspilot.metis.llm.common.tool_failure import (  # noqa: F401
     MISSING_PARAMS_CHOICE_HINT,
@@ -37,6 +37,17 @@ from apps.opspilot.metis.llm.common.tool_failure import (  # noqa: F401
     step_has_unasked_missing_params,
     tool_graph_failure_plain_text,
     tool_graph_failure_user_prompt,
+)
+from apps.opspilot.metis.llm.tools.resident_builtins import collect_generated_attachment_filenames  # noqa: F401
+from apps.opspilot.metis.llm.tools.resident_builtins import conversation_has_generated_attachment  # noqa: F401
+from apps.opspilot.metis.llm.tools.resident_builtins import requested_attachment_file_type  # noqa: F401
+from apps.opspilot.metis.llm.tools.resident_builtins import (
+    _ATTACHMENT_CHITCHAT_RE,
+    ForcedStep,
+    forced_resident_steps,
+    looks_like_attachment_file_task,
+    resident_catalog_hints,
+    resident_planner_rules,
 )
 from apps.opspilot.services.conversation_skill_package import PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL, user_requested_skill_package
 from apps.opspilot.services.ppt_master_runtime import packages_include_ppt_master
@@ -94,8 +105,10 @@ _TARGET_COMMAND_ACTION = re.compile(
 )
 
 
-def requests_target_command(text: str) -> bool:
+def requests_target_command(text: str, *, explicit_targets: bool = False) -> bool:
     """Recognize explicit requests to act inside a node before tool selection."""
+    if explicit_targets:
+        return bool(_TARGET_COMMAND_ACTION.search(text))
     location_command = (_TARGET_COMMAND_ZH.search(text) or _TARGET_COMMAND_EN.search(text)) and _TARGET_COMMAND_ACTION.search(text)
     return bool(_TARGET_COMMAND_SUBJECT.search(text) and (location_command or _TARGET_READ_ZH.search(text)))
 
@@ -414,55 +427,6 @@ _DECLARED_SOURCE_TOOL_HINT = "能力导读：当前技能包已声明报告 sour
 
 # 工作流附件常驻。只有用户本轮明确要文件时才规划落盘。
 GENERATE_ATTACHMENT_FILE_TOOL_NAME = "generate_attachment_file"
-_ATTACHMENT_CATALOG_HINT = (
-    "能力导读：目录含 generate_attachment_file。仅当用户本轮明确要求生成、导出、保存或写入"
-    "一份新的报告、文档或可下载附件时，才规划 generate_attachment_file。"
-    "若本会话已经生成过文件，用户要求修改、补充或调整该报告/文件的内容时，也要再规划该工具并写出完整新文件。"
-    "只是提到文件，或询问已有、已上传文件的内容时，不要规划该工具。寒暄问候返回空 steps。"
-)
-_ATTACHMENT_FORMAT_ALIASES = {"markdown": "md", "excel": "xlsx"}
-_ATTACHMENT_FORMATS = {
-    name: config["extension"] for name, config in ATTACHMENT_FILE_TYPE_CONFIG.items() if name != "text"
-} | _ATTACHMENT_FORMAT_ALIASES
-_ATTACHMENT_FORMAT_PATTERN = rf"(?<![a-z0-9_])(?:{'|'.join(sorted(_ATTACHMENT_FORMATS, key=len, reverse=True))})(?![a-z0-9_])"
-_ATTACHMENT_FORMAT_RE = re.compile(_ATTACHMENT_FORMAT_PATTERN, re.IGNORECASE)
-_FILE_GENERATION_INTENT_RE = re.compile(
-    r"(?:(?:^|[，,。；;！!\s]|并(?:且)?|然后|再|后|技能包?|帮我|为我|(?:请|麻烦|能否|可以)(?:帮我|为我)?)制作"
-    r"|生成|导出|保存|写入|写成|输出成|做成|整理成|梳理成|产出|写一份|写个|写一个|出一份|另存为|下载成"
-    r"|\b(?:write|export|save|generate|create)\b).{0,24}?"
-    rf"(?:文件|文档|报告|月报|附件|表格|\b(?:file|report|document|attachment)s?\b|{_ATTACHMENT_FORMAT_PATTERN})",
-    re.IGNORECASE,
-)
-_ATTACHMENT_CLAUSE_SPLIT_RE = re.compile(r"[，,。；;！!？?\n]+")
-_ATTACHMENT_NON_GENERATION_RE = re.compile(
-    r"不要|不用|无需|不必|不需要|请勿|禁止|别再|别给|(?:^|\s)别|不(?:再|用)?\s*$|如何|怎么|怎样|" r"\b(?:do not|don't|never|no need to|how (?:to|do|can))\b",
-    re.IGNORECASE,
-)
-_ATTACHMENT_CHITCHAT_RE = re.compile(
-    r"^(你好|您好|hello|hi|hey|谢谢|thanks|thank you|在吗|早上好|晚上好)[\s!！.。?？～~]*$",
-    re.IGNORECASE,
-)
-_ATTACHMENT_REVISION_RE = re.compile(
-    r"(?:报告|文档|附件|文件|表格|word|excel|ppt)"
-    r".{0,48}"
-    r"(?:要有|加上|增加|补充|改成|改为|修改|更新|调整|去掉|删除|换成|重写|重新生成|再生成|完善|补上|加入)"
-    r"|(?:要有|加上|增加|补充|改成|改为|修改|更新|调整|去掉|删除|换成|重写|重新生成|再生成|完善|补上|加入)"
-    r".{0,48}"
-    r"(?:报告|文档|附件|文件|表格|word|excel|ppt|docx|xlsx|pptx|pdf)",
-    re.IGNORECASE,
-)
-_ATTACHMENT_READONLY_RE = re.compile(r"内容是什么|讲了什么|说了什么|什么意思|打开看看|看一下|预览")
-_ATTACHMENT_FOLLOWUP_EDIT_RE = re.compile(
-    r"字体|排版|配色|字号|幻灯片|润色|重点介绍|写详细|写具体|再改|改一版|这一版|新版本" r"|调整.{0,16}(?:字体|内容|结构|章节|标题|排版|正文)" r"|(?:字体|内容|结构|章节|标题|排版|正文).{0,16}调整",
-)
-_GENERATED_ATTACHMENT_NAME_RE = re.compile(
-    r"[\w\u4e00-\u9fff][\w\u4e00-\u9fff ._-]{0,80}\.(?:docx|xlsx|pptx|pdf|csv|txt|md|html|gif|png|jpe?g|webp|svg|zip)\b",
-    re.IGNORECASE,
-)
-_ASSISTANT_GENERATED_ROLES = frozenset({"ai", "aimessage", "assistant", "bot"})
-# 举例紧挨文件名时不当成已生成。下一轮历史只有可见正文，真正的「已生成 …报告.docx」仍要认。
-_ATTACHMENT_EXAMPLE_CUE_RE = re.compile(r"例如|比如|譬如|举例|样例|示例|比方|e\.g\.|for example", re.IGNORECASE)
-_EXAMPLE_CUE_LOOKBEHIND = 32
 # chat_service 注入的强制规则模板含「附件/generate_attachment_file」字样，匹配前需剥离。
 _ATTACHMENT_FORCE_RULE_BLOCK_RE = re.compile(
     r"【附件生成强制规则[\s\S]*?(?=【|$)",
@@ -523,31 +487,9 @@ def extract_llm_upstream_request_id(exc: BaseException | str) -> str:
     return match.group(1)[:80]
 
 
-_LLM_ERROR_MESSAGE_RE = re.compile(
-    r"""['"]message['"]\s*:\s*['"]([^'"]{1,500})['"]""",
-    re.IGNORECASE,
-)
-
-
 def _llm_upstream_error_message(exc: BaseException | str) -> str:
     """取出上游 error.message。没有该字段时返回空字符串。"""
-    text = str(exc or "")
-    start = text.find("{")
-    if start >= 0:
-        try:
-            payload = ast.literal_eval(text[start:])
-        except (SyntaxError, ValueError):
-            payload = None
-        if isinstance(payload, dict):
-            error = payload.get("error", payload)
-            if isinstance(error, dict):
-                message = error.get("message")
-                if isinstance(message, str) and message.strip():
-                    return " ".join(message.split())[:500]
-    match = _LLM_ERROR_MESSAGE_RE.search(text)
-    if not match:
-        return ""
-    return " ".join(match.group(1).split())[:500]
+    return provider_error_message(str(exc or ""))
 
 
 def llm_upstream_user_message(exc: BaseException | str) -> str:
@@ -557,8 +499,8 @@ def llm_upstream_user_message(exc: BaseException | str) -> str:
     request_id = extract_llm_upstream_request_id(exc)
     text = "模型服务暂时不可用（上游请求失败），不是本地工具或沙箱命令被拦截。请稍后重试。"
     if request_id:
-        return f"{text} request_id={request_id}"
-    return text
+        text = f"{text} request_id={request_id}"
+    return append_exception_content(text, exc)
 
 
 def _coerce_positive_int(value: Any) -> int | None:
@@ -1657,98 +1599,6 @@ def _agent_task_brief(agent_system_prompt: str, *, limit: int = _DEFAULT_AGENT_P
     return text[:limit].rstrip() + "…"
 
 
-def _history_message_parts(message: Any) -> tuple[str, str, list[Any], str]:
-    """返回 role、工具名、tool_calls、正文。系统提示里的格式说明不当成已生成文件。"""
-    if isinstance(message, dict):
-        role = str(message.get("role") or message.get("type") or "")
-        name = str(message.get("name") or "")
-        tool_calls = list(message.get("tool_calls") or [])
-        content = message.get("content") or ""
-    else:
-        role = message.__class__.__name__.lower()
-        name = str(getattr(message, "name", "") or "")
-        tool_calls = list(getattr(message, "tool_calls", None) or [])
-        content = getattr(message, "content", "") or ""
-    if not isinstance(content, str):
-        content = str(content)
-    return role, name, tool_calls, content
-
-
-def _tool_call_name(call: Any) -> str:
-    if isinstance(call, dict):
-        return str(call.get("name") or "")
-    return str(getattr(call, "name", "") or "")
-
-
-def _message_records_generated_attachment(name: str, tool_calls: list[Any], content: str) -> bool:
-    """工具消息、下载链接，或同时带 file_url 与 filename 的结果。"""
-    if name == GENERATE_ATTACHMENT_FILE_TOOL_NAME:
-        return True
-    if any(_tool_call_name(call) == GENERATE_ATTACHMENT_FILE_TOOL_NAME for call in tool_calls):
-        return True
-    if "workflow_attachment/download/" in content:
-        return True
-    return "file_url" in content and "filename" in content
-
-
-def _assistant_generated_filenames(content: str) -> list[str]:
-    """助手可见正文里的已生成文件名。紧挨「例如/比如」的举例不算。
-
-    文件名正则会吃进前面的汉字和空格，举例用语可能落在匹配串内部，不能只看匹配起点之前。
-    """
-    names: list[str] = []
-    for match in _GENERATED_ATTACHMENT_NAME_RE.finditer(content or ""):
-        prefix_start = max(0, match.start() - _EXAMPLE_CUE_LOOKBEHIND)
-        prefix = content[prefix_start : match.start()]
-        if _ATTACHMENT_EXAMPLE_CUE_RE.search(prefix) or _ATTACHMENT_EXAMPLE_CUE_RE.search(match.group(0)):
-            continue
-        name = match.group(0).strip()
-        if name:
-            names.append(name)
-    return names
-
-
-def conversation_has_generated_attachment(messages: Sequence[Any] | None) -> bool:
-    """本会话是否已经生成过附件。
-
-    下一轮进规划器的历史经过 visible_assistant_text，工具事件和 file_url 会被丢掉，
-    只剩「已生成 Word 报告：xxx.docx」这类正文。助手正文里的文件名因此要算已生成；
-    紧挨举例用语的文件名不算。同轮仍留在状态里的工具消息和下载链接也算。
-    """
-    for message in messages or []:
-        role, name, tool_calls, content = _history_message_parts(message)
-        if "system" in role:
-            continue
-        if _message_records_generated_attachment(name, tool_calls, content):
-            return True
-        if role in _ASSISTANT_GENERATED_ROLES and _assistant_generated_filenames(content):
-            return True
-    return False
-
-
-def collect_generated_attachment_filenames(messages: Sequence[Any] | None) -> list[str]:
-    """按出现顺序收集本会话已生成的文件名，供下一次改文件时递增版本。"""
-    found: list[str] = []
-    for message in messages or []:
-        role, name, tool_calls, content = _history_message_parts(message)
-        if "system" in role or role in {"human", "humanmessage", "user"}:
-            continue
-        if _message_records_generated_attachment(name, tool_calls, content) or role in {"tool", "toolmessage"}:
-            found.extend(_GENERATED_ATTACHMENT_NAME_RE.findall(content))
-            continue
-        if role in _ASSISTANT_GENERATED_ROLES:
-            found.extend(_assistant_generated_filenames(content))
-    deduped: list[str] = []
-    seen: set[str] = set()
-    for name in found:
-        key = name.strip()
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        deduped.append(key)
-    return deduped
-
-
 def attachment_step_produced_file(messages: Sequence[Any] | None) -> bool:
     """本步是否已经成功写出带下载地址的新文件。只说改好了不算。"""
     return next(_published_attachment_payloads(messages), None) is not None
@@ -1798,46 +1648,6 @@ def attachment_delivery_receipt(messages: Sequence[Any] | None, file_type: str |
             continue
         return AttachmentDeliveryReceipt(asset_id, attachment_id, filename, file_url, mime_type)
     return None
-
-
-def _attachment_generation_targets(text: str) -> Iterator[str]:
-    for clause in _ATTACHMENT_CLAUSE_SPLIT_RE.split(text):
-        intent = _FILE_GENERATION_INTENT_RE.search(clause)
-        if intent and not _ATTACHMENT_READONLY_RE.search(clause) and not _ATTACHMENT_NON_GENERATION_RE.search(clause[: intent.start()]):
-            yield clause[intent.start() :]
-
-
-def requested_attachment_file_type(user_message: str) -> str | None:
-    """明确要求生成一种格式时，返回该格式的规范扩展名。"""
-    formats = {
-        _ATTACHMENT_FORMATS[match.group().lower()]
-        for clause in _attachment_generation_targets(user_message or "")
-        for match in _ATTACHMENT_FORMAT_RE.finditer(clause)
-    }
-    return formats.pop() if len(formats) == 1 else None
-
-
-def looks_like_attachment_file_task(
-    user_message: str = "",
-    agent_system_prompt: str = "",
-    conversation_messages: Sequence[Any] | None = None,
-) -> bool:
-    """是否应落盘。明确要求生成文件，或本会话已有文件且用户在改这份报告。
-
-    附件工具常驻后，提示词里的「月报 / 报告 / 文件」不能单独触发落盘。
-    agent_system_prompt 保留是为了兼容既有调用签名。
-    """
-    del agent_system_prompt
-    text = (user_message or "").strip()
-    if not text or _ATTACHMENT_CHITCHAT_RE.match(text):
-        return False
-    if next(_attachment_generation_targets(text), None) is not None:
-        return True
-    if _ATTACHMENT_READONLY_RE.search(text) or _ATTACHMENT_NON_GENERATION_RE.search(text):
-        return False
-    if not conversation_has_generated_attachment(conversation_messages):
-        return False
-    return bool(_ATTACHMENT_REVISION_RE.search(text) or _ATTACHMENT_FOLLOWUP_EDIT_RE.search(text))
 
 
 def declared_report_source_tools(skill_packages: Sequence[Any] = ()) -> list[str]:
@@ -1938,46 +1748,45 @@ def _without_generate_attachment_file(plan: ToolExecutionPlan) -> ToolExecutionP
     )
 
 
-def enforce_generate_attachment_file(
+def _ensure_forced_steps(
     plan: ToolExecutionPlan,
-    available_names: set[str],
+    forced: Sequence[ForcedStep],
     *,
-    user_message: str = "",
-    agent_system_prompt: str = "",
-    conversation_messages: Sequence[Any] | None = None,
-    max_steps: int = 4,
+    max_steps: int,
 ) -> ToolExecutionPlan:
-    """若可用且任务像「生成或改写报告/文件」，确保计划包含 generate_attachment_file。"""
-    if GENERATE_ATTACHMENT_FILE_TOOL_NAME not in available_names:
-        return plan
-    if not looks_like_attachment_file_task(user_message, agent_system_prompt, conversation_messages):
-        return plan
-    if any(GENERATE_ATTACHMENT_FILE_TOOL_NAME in (step.tools or []) for step in (plan.steps or [])):
-        return plan
-
-    priors = collect_generated_attachment_filenames(conversation_messages)
-    prior_ext = priors[-1].rsplit(".", 1)[-1].lower() if priors and "." in priors[-1] else ""
-    objective = "生成可下载的报告/文档附件"
-    requested_type = requested_attachment_file_type(user_message)
-    if prior_ext:
-        objective = f"按上一份 .{prior_ext} 生成修改后的新版本，禁止改成其他格式"
-    elif requested_type:
-        objective = f"生成可下载的 .{requested_type} 文件"
-    attachment_step = ToolExecutionStep(
-        objective=objective,
-        tools=[GENERATE_ATTACHMENT_FILE_TOOL_NAME],
-    )
+    """补上缺失的常驻步骤。已有同名步骤保持原目标。满员时先去掉非强制步骤。"""
     steps = list(plan.steps or [])
-    if len(steps) >= max_steps > 0:
-        # 保留既有步骤的同时保证附件步在场：替换最后一步。
-        steps = [*steps[: max_steps - 1], attachment_step]
-    else:
-        steps = [*steps, attachment_step]
-    logger.info(
-        "DeepAgent 规划硬校验：已注入 generate_attachment_file（原 steps=%s）",
-        len(plan.steps or []),
-    )
-    return ToolExecutionPlan(goal=plan.goal or "生成报告附件", steps=steps)
+    forced_names = {item.invoke_name for item in forced}
+    inserted = False
+    for item in forced:
+        if any(item.invoke_name in (step.tools or []) for step in steps):
+            continue
+        made = ToolExecutionStep(objective=item.objective, tools=[str(item.invoke_name)])
+        inserted = True
+        if max_steps <= 0 or len(steps) < max_steps:
+            steps.append(made)
+            continue
+        last_tools = set(steps[-1].tools or []) if steps else set()
+        if steps and last_tools.isdisjoint(forced_names):
+            steps = [*steps[: max_steps - 1], made]
+            continue
+        drop_at = next(
+            (index for index in range(len(steps) - 2, -1, -1) if forced_names.isdisjoint(steps[index].tools or [])),
+            None,
+        )
+        if drop_at is None:
+            steps = [*steps, made][-max_steps:] if max_steps > 0 else [*steps, made]
+        else:
+            steps = [*steps[:drop_at], *steps[drop_at + 1 :], made]
+    if not inserted:
+        return plan
+    goal = plan.goal
+    if not goal:
+        for item in forced:
+            if item.goal_if_empty:
+                goal = item.goal_if_empty
+                break
+    return ToolExecutionPlan(goal=goal, steps=steps, target_operation=plan.target_operation)
 
 
 def enforce_prepare_conversation_skill_package(
@@ -2328,7 +2137,6 @@ class ToolExecutionPlanner:
         has_pod_diagnose = False
         has_restart_evidence = False
         has_restart_time_sort = False
-        has_attachment = False
         has_alerts = False
         used = 0
         skill_block = self._skill_catalog(skill_packages)
@@ -2354,8 +2162,6 @@ class ToolExecutionPlanner:
                 has_restart_evidence = True
             if name in {_K8S_RECENTLY_RESTARTED_TOOL, _K8S_HIGH_RESTART_TOOL}:
                 has_restart_time_sort = True
-            if name == GENERATE_ATTACHMENT_FILE_TOOL_NAME:
-                has_attachment = True
             remaining = max(0, self._catalog_char_budget - used)
             desc_limit = min(self._catalog_description_limit, remaining // (len(named_tools) - index))
             description = _tool_description(tool)[:desc_limit]
@@ -2390,8 +2196,7 @@ class ToolExecutionPlanner:
             hints.append(_K8S_POD_RESTART_RCA_HINT)
         if has_restart_time_sort:
             hints.append(_K8S_RESTART_TIME_SORT_HINT)
-        if has_attachment:
-            hints.append(_ATTACHMENT_CATALOG_HINT)
+        hints.extend(resident_catalog_hints(available_names))
         if declared_source_tools:
             hints.append(_DECLARED_SOURCE_TOOL_HINT + f" 已声明: {', '.join(declared_source_tools)}。")
         parts: list[str] = []
@@ -2482,14 +2287,17 @@ class ToolExecutionPlanner:
             skill_packages=skill_packages,
         )
         hit_packages = skill_packages if ppt_master_packages is None else ppt_master_packages
-        if packages_include_ppt_master(hit_packages):
-            return _without_generate_attachment_file(plan)
-        plan = enforce_generate_attachment_file(
+        ppt = packages_include_ppt_master(hit_packages)
+        if ppt:
+            plan = _without_generate_attachment_file(plan)
+        plan = _ensure_forced_steps(
             plan,
-            available_names,
-            user_message=user_message,
-            agent_system_prompt=agent_system_prompt,
-            conversation_messages=conversation_messages,
+            forced_resident_steps(
+                user_message,
+                available_names,
+                conversation_messages=conversation_messages,
+                ppt_master=ppt,
+            ),
             max_steps=self._max_steps,
         )
         return enforce_prepare_conversation_skill_package(
@@ -2562,12 +2370,7 @@ class ToolExecutionPlanner:
             "若用户点名 nginx/mysql/redis 等中间件且规划 cmdb_search_instances，"
             "步骤目标须写明 model_id 用该模型，禁止默认 host。"
             "禁止把尚未发生的兜底（查不到再换数据源）写成后续步骤；只规划现在必须执行的步骤。"
-            "若目录含 generate_attachment_file，仅当用户本轮明确要求生成、导出、保存或写入新文件时才规划该步骤；"
-            "本会话已经生成过文件、用户要求修改内容、字体或排版时，也要规划该步骤并写出完整新文件。"
-            "上一轮已经生成过，不能当作本轮禁止再生成；用户新的修改要求必须重新规划该工具。"
-            "修改已有文件时保持原格式，上一份是 pptx 就继续规划 pptx。"
-            "询问已有或上传文件的内容时不要规划 generate_attachment_file。"
-            "没有调用 generate_attachment_file 成功时，禁止回复已经改好文件。"
+            f"{resident_planner_rules()}"
             "若能力导读列出了技能包声明的 source_tool，优先规划这些业务工具。"
             f"若任务需要技能运行时且无对应业务工具，tools 可含 {USE_SKILLS_TOOL_NAME}；"
             "若给出了近期会话，必须同时依据窗口内的历史和本轮用户话规划，禁止只看本轮短句。"

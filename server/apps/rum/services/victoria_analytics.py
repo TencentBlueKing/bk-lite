@@ -62,6 +62,27 @@ class VictoriaAnalytics:
     def available(self) -> bool:
         return self.client is not None
 
+    def trace_link_observation(self, tenant_id: str, application: str) -> dict:
+        """Whether this app's network rows in the last hour carried a trace id."""
+
+        end = datetime.now(timezone.utc)
+        rows = self._stats(
+            tenant_id,
+            logsql_stats.trace_link_query(self._tenant(tenant_id), application),
+            {"from": end - timedelta(hours=1), "to": end},
+            limit=1,
+        )
+        row = rows[0] if rows else {}
+        requests = _count(row.get("requests"))
+        linked = _count(row.get("linked"))
+        if linked > 0:
+            state = "linked"
+        elif requests > 0:
+            state = "unlinked"
+        else:
+            state = "no_traffic"
+        return {"state": state, "window": "1h"}
+
     def _tenant(self, tenant_id: str) -> str:
         return (tenant_id or "").strip() or "core"
 
@@ -495,6 +516,13 @@ class VictoriaAnalytics:
         if limit <= 0:
             limit = 0
         return self.client.query_logs(query, opts.get("from"), opts.get("to"), limit)
+
+
+def _count(value: object) -> int:
+    try:
+        return max(0, int(float(value or 0)))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _fmt(value: datetime | None) -> str | None:

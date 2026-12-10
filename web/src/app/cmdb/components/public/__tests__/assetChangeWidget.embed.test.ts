@@ -21,16 +21,16 @@ describe('cmdb.assetChange public widget', () => {
     expect(widgetSource).not.toContain('styles.statsBar');
     expect(widgetSource).not.toContain('styles.filterChips');
     expect(widgetSource).not.toContain('useSearchParams');
-    expect(widgetSource).not.toContain('useCommon');
   });
 
   it('bootstraps model_id from instance detail, keeps the CMDB open link, and fills the host instead of 100vh', () => {
     expect(widgetSource).toContain('getInstanceDetail');
     expect(widgetSource).toContain('getChangeRecords');
     expect(widgetSource).toContain("t('Model.openInCmdb')");
-    expect(widgetSource).toContain('/cmdb/assetData/detail/changeRecords');
-    expect(widgetSource).toContain('inst_uuid');
-    expect(widgetSource).toContain('model_id');
+    expect(widgetSource).toContain('target="_blank"');
+    expect(widgetSource).toContain('rel="noopener noreferrer"');
+    expect(widgetSource).toContain("buildCmdbDetailOpenHref(\n      'changeRecords',");
+    expect(widgetSource).toContain('readCmdbInstanceOpenFields(currentInstance)');
     expect(widgetSource).toContain('styles.embedded');
     expect(widgetSource).toContain('h-full');
     expect(widgetSource).not.toContain('100vh');

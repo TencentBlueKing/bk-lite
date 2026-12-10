@@ -47,7 +47,7 @@ export default function Page() {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
       <div className="flex min-h-0 flex-1 flex-col">
-        <ItsmListToolbar search={{value:keyword,onChange:setKeyword,placeholder:'搜索用户'}} actions={<ItsmCreateButton onClick={() => { setPrincipalError(''); setAgentError(''); setOpen(true); }} />} />
+        <ItsmListToolbar search={{value:keyword,onChange:setKeyword,placeholder:t('itsm.admin.searchUser')}} actions={<ItsmCreateButton onClick={() => { setPrincipalError(''); setAgentError(''); setOpen(true); }} />} />
         <CustomTable fill queryKey={keyword}
           rowKey="id"
           dataSource={items.filter(item => `${item.principal} ${item.agent}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
@@ -67,9 +67,9 @@ export default function Page() {
           ]}
         />
       </div>
-      <OperateModal formValue={{principal,agent}} title="新建" open={open} onCancel={() => setOpen(false)} confirmLoading={saving} onOk={async () => {
-        const nextPrincipal = principal[0] ? '' : '请选择委托人';
-        const nextAgent = agent[0] ? '' : '请选择代理人';
+      <OperateModal formValue={{principal,agent}} title={t('itsm.settings.proxies.newProxy')} open={open} onCancel={() => setOpen(false)} confirmLoading={saving} onOk={async () => {
+        const nextPrincipal = principal[0] ? '' : t('itsm.settings.proxies.choosePrincipal');
+        const nextAgent = agent[0] ? '' : t('itsm.settings.proxies.chooseAgent');
         setPrincipalError(nextPrincipal);
         setAgentError(nextAgent);
         if (nextPrincipal || nextAgent) return;

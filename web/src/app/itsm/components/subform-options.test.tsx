@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
+import { renderItsm as render } from '../test-utils';
 import { expect, it } from 'vitest';
 import type { FormChoice } from '../types';
 import { SubformOptions } from './subform-options';

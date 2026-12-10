@@ -3,7 +3,10 @@
 对照 specs/capabilities/legacy-prd-告警中心-告警.md：列表支持按级别/状态/告警源等多条件过滤。
 """
 
+import json
+
 import pytest
+from rest_framework.exceptions import ValidationError
 
 from apps.alerts.constants.constants import AlertStatus
 from apps.alerts.filters.alert import AlertModelFilter
@@ -120,6 +123,62 @@ def test_alert_filter_resource_type_and_id_exact():
 
     assert set(by_type.values_list("alert_id", flat=True)) == {"A1"}
     assert set(by_id.values_list("alert_id", flat=True)) == {"A2"}
+
+
+@pytest.mark.django_db
+def test_alert_filter_resource_names_matches_object_name():
+    Alert.objects.create(
+        alert_id="A-web",
+        level="0",
+        title="t",
+        content="c",
+        fingerprint="fp-web",
+        resource_name="host-ecom-web-01",
+    )
+    Alert.objects.create(
+        alert_id="A-db",
+        level="0",
+        title="t",
+        content="c",
+        fingerprint="fp-db",
+        resource_name="host-ecom-db-01",
+    )
+    Alert.objects.create(
+        alert_id="A-empty",
+        level="0",
+        title="t",
+        content="c",
+        fingerprint="fp-empty",
+        resource_name="",
+    )
+
+    matched = AlertModelFilter(
+        data={"resource_names": '["HOST-ECOM-WEB-01", " host-ecom-db-01 "]'},
+        queryset=Alert.objects.all(),
+    ).qs
+    assert set(matched.values_list("alert_id", flat=True)) == {"A-web", "A-db"}
+
+    narrowed = AlertModelFilter(
+        data={"resource_names": '["host-ecom-web-01"]', "level": "1"},
+        queryset=Alert.objects.all(),
+    ).qs
+    assert set(narrowed.values_list("alert_id", flat=True)) == set()
+
+    untouched = AlertModelFilter(data={"resource_names": "[]"}, queryset=Alert.objects.all()).qs
+    assert set(untouched.values_list("alert_id", flat=True)) == {"A-web", "A-db", "A-empty"}
+
+    searched = AlertModelFilter(data={"resource_name": "WEB-01"}, queryset=Alert.objects.all()).qs
+    assert set(searched.values_list("alert_id", flat=True)) == {"A-web"}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "payload",
+    ['"host"', "[1]", '["' + ("x" * 129) + '"]', json.dumps([f"n{i}" for i in range(51)])],
+)
+def test_alert_filter_resource_names_rejects_invalid_payload(payload):
+    with pytest.raises(ValidationError):
+        AlertModelFilter(data={"resource_names": payload}, queryset=Alert.objects.all()).qs
 
 
 @pytest.mark.django_db

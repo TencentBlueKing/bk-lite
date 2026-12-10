@@ -1,5 +1,8 @@
 export const MIN_TABLE_BODY_HEIGHT = 160;
 
+// 父级比子元素高出这么多，说明高度是外面给定的，而不是被内容撑开的。
+const IMPOSED_PARENT_SLACK_PX = 8;
+
 type TableSize = 'small' | 'middle' | 'large';
 
 interface ResolveTableDimensionsOptions {
@@ -15,11 +18,34 @@ interface TableDimensions {
   containerHeight: number | undefined;
 }
 
+// 行框 22px，再加 1px 底边。small 上下 6，middle 上下 6，large 上下 10。
 const TABLE_HEADER_HEIGHT: Record<TableSize, number> = {
+  small: 35,
+  middle: 35,
+  large: 43,
+};
+
+// 既有页面按收紧前的表头扣过视口（middle 55、small 47）。差额补进表体，外框高度不变。
+const TABLE_HEADER_BOX: Record<TableSize, number> = {
   small: 47,
   middle: 55,
   large: 63,
 };
+
+// small、middle 的页码和「条/页」高 28。large 保持 32。槽再加上面 8、下面 1。
+const PAGER_CONTROL_HEIGHT: Record<TableSize, number> = {
+  small: 28,
+  middle: 28,
+  large: 32,
+};
+const PAGER_GAP_ABOVE = 8;
+const PAGER_GAP_BELOW = 1;
+
+export const tablePaginationControlHeight = (size: TableSize): number =>
+  PAGER_CONTROL_HEIGHT[size];
+
+const paginationSlotHeight = (size: TableSize): number =>
+  PAGER_CONTROL_HEIGHT[size] + PAGER_GAP_ABOVE + PAGER_GAP_BELOW;
 
 const parseScrollY = (
   value: number | string,
@@ -51,8 +77,9 @@ export const resolveTableDimensions = ({
   hasPagination,
 }: ResolveTableDimensionsOptions): TableDimensions => {
   const headerHeight = TABLE_HEADER_HEIGHT[size];
-  const paginationHeight = hasPagination ? 56 : 0;
+  const paginationHeight = hasPagination ? paginationSlotHeight(size) : 0;
   const fixedHeight = headerHeight + paginationHeight;
+  const bodyExtra = TABLE_HEADER_BOX[size] - headerHeight;
 
   if (scrollY === 'auto') {
     return { tableHeight: undefined, containerHeight: undefined };
@@ -67,9 +94,10 @@ export const resolveTableDimensions = ({
     // 数字是调用方按父容器量好的表体高度。再抬到 160 会让矮卡片里的
     // 滚动容器高出 overflow:hidden 的父级，滚动条落到可见区域外面。
     // vh/px 字符串仍保留下限，避免把历史的视口估算收成一条缝。
+    // bodyExtra 只补回变矮的表头，外框仍是「调用方表体 + 旧表头 + 分页」。
     const tableHeight = typeof scrollY === 'number'
-      ? Math.max(0, parsedHeight)
-      : Math.max(MIN_TABLE_BODY_HEIGHT, parsedHeight);
+      ? Math.max(0, parsedHeight + bodyExtra)
+      : Math.max(MIN_TABLE_BODY_HEIGHT, parsedHeight) + bodyExtra;
     return {
       tableHeight,
       containerHeight: tableHeight + fixedHeight,
@@ -89,6 +117,54 @@ export const resolveTableDimensions = ({
     tableHeight: Math.max(0, parentHeight - fixedHeight),
     containerHeight: parentHeight,
   };
+};
+
+interface ParentHeightCopyInput {
+  scrollY: number | string | undefined | null;
+  hasPagination: boolean;
+  flexGrow: number;
+  slack: number;
+  locked: boolean;
+  suppressed: boolean;
+}
+
+// 带分页且没写 scroll.y 时，表格会把高度设成父级 clientHeight。
+// 父级若按内容撑开，这次赋值会把标题、内边距再算进去，下一帧父级更高，滚动条一直往下长。
+// flex-grow 或已经高出内容的父级，高度来自外层，赋值不会把父级撑高。
+export const shouldCopyParentHeight = ({
+  scrollY,
+  hasPagination,
+  flexGrow,
+  slack,
+  locked,
+  suppressed,
+}: ParentHeightCopyInput): boolean => {
+  if (suppressed || !hasPagination) return false;
+  if (scrollY !== undefined && scrollY !== null) return false;
+  if (locked || flexGrow > 0) return true;
+  return slack >= IMPOSED_PARENT_SLACK_PX;
+};
+
+const readPx = (value: string): number => {
+  const parsed = Number.parseFloat(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+export const measureParentContentSlack = (parent: HTMLElement): number => {
+  const style = getComputedStyle(parent);
+  const contentBox = parent.clientHeight - readPx(style.paddingTop) - readPx(style.paddingBottom);
+  const children = Array.from(parent.children);
+  let used = 0;
+  for (const node of children) {
+    if (!(node instanceof HTMLElement)) continue;
+    const childStyle = getComputedStyle(node);
+    used += node.offsetHeight + readPx(childStyle.marginTop) + readPx(childStyle.marginBottom);
+  }
+  const rowGap = readPx(style.rowGap);
+  if (rowGap > 0 && children.length > 1) {
+    used += rowGap * (children.length - 1);
+  }
+  return contentBox - used;
 };
 
 export const createRafScheduler = (

@@ -39,13 +39,43 @@ def _silence_logs():
 
 
 def test_search_role_list(super_client):
-    Role.objects.create(name="r1", app="cmdb")
+    Role.objects.create(name="r1", app="cmdb", description="cmdb role")
     Role.objects.create(name="r2", app="monitor")
     resp = super_client.post(f"{BASE}/search_role_list/", {"client_id": ["cmdb"]}, format="json")
     assert resp.status_code == 200
     data = resp.json()["data"]
     names = {r["name"] for r in data}
     assert names == {"r1"}
+    assert data[0]["description"] == "cmdb role"
+
+
+def test_search_role_list_orders_by_creation(super_client):
+    early = Role.objects.create(name="zzz", app="cmdb")
+    late = Role.objects.create(name="aaa", app="cmdb")
+    resp = super_client.post(f"{BASE}/search_role_list/", {"client_id": ["cmdb"]}, format="json")
+    assert resp.status_code == 200
+    assert [row["id"] for row in resp.json()["data"]] == [early.id, late.id]
+
+
+def test_search_role_list_pins_module_roles_before_creation_order(super_client):
+    custom = Role.objects.create(name="admin", app="cmdb")
+    module_admin = Role.objects.create(name="module_admin", app="cmdb")
+    later = Role.objects.create(name="normal", app="cmdb")
+    module_auditor = Role.objects.create(name="module_auditor", app="cmdb")
+    resp = super_client.post(f"{BASE}/search_role_list/", {"client_id": ["cmdb"]}, format="json")
+    assert resp.status_code == 200
+    assert [row["name"] for row in resp.json()["data"]] == [
+        "module_admin",
+        "module_auditor",
+        custom.name,
+        later.name,
+    ]
+    assert [row["id"] for row in resp.json()["data"]] == [
+        module_admin.id,
+        module_auditor.id,
+        custom.id,
+        later.id,
+    ]
 
 
 def test_get_role_tree(super_client):
@@ -84,15 +114,58 @@ def test_create_role(super_client):
     resp = super_client.post(f"{BASE}/create_role/", {"client_id": "cmdb", "name": "新角色"}, format="json")
     assert resp.status_code == 200
     assert resp.json()["result"] is True
-    assert Role.objects.filter(name="新角色", app="cmdb").exists()
+    role = Role.objects.get(name="新角色", app="cmdb")
+    assert not role.description
+
+
+def test_create_role_with_description(super_client):
+    resp = super_client.post(
+        f"{BASE}/create_role/",
+        {"client_id": "cmdb", "name": "带描述角色", "description": "用于区分相近名称"},
+        format="json",
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["result"] is True
+    assert body["data"]["description"] == "用于区分相近名称"
+    role = Role.objects.get(id=body["data"]["id"])
+    role.refresh_from_db()
+    assert role.description == "用于区分相近名称"
+
+
+def test_get_role_tree_includes_description(super_client):
+    Role.objects.create(name="ra", app="cmdb", description="tree desc")
+    resp = super_client.post(
+        f"{BASE}/get_role_tree/",
+        {"client_list": [{"id": 2, "name": "cmdb", "is_build_in": False, "display_name": "CMDB"}]},
+        format="json",
+    )
+    assert resp.status_code == 200
+    child = resp.json()["data"][0]["children"][0]
+    assert child["description"] == "tree desc"
+    assert "display_name" not in child
 
 
 def test_update_role(super_client):
-    role = Role.objects.create(name="old", app="cmdb")
+    role = Role.objects.create(name="old", app="cmdb", description="keep me")
     resp = super_client.post(f"{BASE}/update_role/", {"role_id": role.id, "role_name": "new"}, format="json")
     assert resp.status_code == 200
     role.refresh_from_db()
     assert role.name == "new"
+    assert role.description == "keep me"
+
+
+def test_update_role_description_keeps_menu_list(super_client):
+    role = Role.objects.create(name="old", app="cmdb", description="before", menu_list=[11, 22])
+    resp = super_client.post(
+        f"{BASE}/update_role/",
+        {"role_id": role.id, "role_name": "old", "description": "after"},
+        format="json",
+    )
+    assert resp.status_code == 200
+    role.refresh_from_db()
+    assert role.description == "after"
+    assert role.menu_list == [11, 22]
 
 
 def test_delete_role_protected(super_client):

@@ -62,6 +62,11 @@
   --bk-webchat-dock-width: 0px;
 }
 
+/* 行框锁 22px。middle、large 字号 14px，small 字号 13px。 */
+.ant-table-wrapper .ant-table {
+  line-height: 22px;
+}
+
 /* application3D Screen chrome — dark-scene values; identical in both themes. */
 :root,
 html.dark {

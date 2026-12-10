@@ -6,6 +6,7 @@ import { EditOutlined, EyeOutlined, ExportOutlined, DeleteOutlined, SettingOutli
 import ToolbarSplitShell from '@/components/toolbar-split-shell';
 import PermissionWrapper from '@/components/permission';
 import MoreActionsDropdown, { type MoreActionsDropdownItem } from '@/components/more-actions-dropdown';
+import { useTranslation } from '@/utils/i18n';
 
 const icons = {
   edit: <EditOutlined />, view: <EyeOutlined />, export: <ExportOutlined />,
@@ -47,22 +48,24 @@ function RowAction({ item }: { item: ItsmRowAction }) {
 
 /** 调用方保留权限、节点条件及业务回调；这里只统一呈现。两个及以下用文字并排，更多只在至少收进两项时出现。 */
 export function ItsmRowActions({ items }: { items: ItsmRowAction[] }) {
+  const { t } = useTranslation();
   const visible = items.filter(item => !item.hidden);
   const { direct, overflow } = splitRowActions(visible);
   if (!visible.length) return null;
   return <span className="inline-flex items-center gap-3 whitespace-nowrap">
     {direct.map(item => <RowAction key={item.key} item={item} />)}
-    {overflow.length > 0 && <MoreActionsDropdown ariaLabel="更多操作" stopPropagation items={overflow.map(item => ({ ...item, icon: item.icon || (item.kind ? icons[item.kind] : undefined) }))} />}
+    {overflow.length > 0 && <MoreActionsDropdown ariaLabel={t('itsm.common.moreActions')} stopPropagation items={overflow.map(item => ({ ...item, icon: item.icon || (item.kind ? icons[item.kind] : undefined) }))} />}
   </span>;
 }
 
 function ItsmListSearch({ search }: {
   search: { value: string; onChange: (value: string) => void; placeholder?: string; label?: string };
 }) {
+  const { t } = useTranslation();
   const [draft, setDraft] = useState(search.value);
   useEffect(() => { setDraft(search.value); }, [search.value]);
-  return <Input.Search className="w-60 max-w-full" aria-label={search.label || search.placeholder || '搜索'}
-    placeholder={search.placeholder || '搜索名称或标识'} allowClear value={draft}
+  return <Input.Search className="w-60 max-w-full" aria-label={search.label || search.placeholder || t('itsm.common.search')}
+    placeholder={search.placeholder || t('itsm.common.searchNameOrKey')} allowClear value={draft}
     onChange={event => {
       const next = event.target.value;
       setDraft(next);
@@ -97,5 +100,6 @@ export function ItsmListTabs(props: Pick<TabsProps, 'activeKey' | 'onChange' | '
 }
 
 export function ItsmCreateButton(props: Omit<ComponentProps<typeof Button>, 'icon' | 'type'>) {
-  return <Button aria-label={typeof props.children === 'string' ? props.children : '新建'} {...props} type="primary" icon={<PlusOutlined />}>{props.children || '新建'}</Button>;
+  const { t } = useTranslation();
+  return <Button aria-label={typeof props.children === 'string' ? props.children : t('itsm.common.create')} {...props} type="primary" icon={<PlusOutlined />}>{props.children || t('itsm.common.create')}</Button>;
 }

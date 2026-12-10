@@ -14,6 +14,7 @@ import { seriesMarkerColor } from './readings';
 import type { TabAlertLevel } from './tab-level';
 import { clipChartDataToWindow } from '../../../shared/utils/pro-chart-window';
 import { describeFocusAxis, seriesSampleValues } from './focus-axis';
+import { dedupeAxisLabels } from '../../../shared/utils/axis-label';
 import { useProTimeWindow } from './pro-time-window';
 import { useThemeColors } from './theme-color';
 import ProDashLoading from './pro-dash-loading';
@@ -37,6 +38,11 @@ export interface ThinLegend {
    * 只在 independentAxes 时分别格式化左右轴和 tooltip。
    */
   unit?: MetricUnit;
+  /**
+   * 高亮其它线时，把这条降透明。缺省不传，线宽、颜色和透明度都保持原样。
+   * 只有 Docker 动态多容器趋势会设；主机 / MySQL / Redis / Nginx 不传。
+   */
+  muted?: boolean;
 }
 
 interface ThinTimeSeriesProps {
@@ -791,7 +797,7 @@ export default function ThinTimeSeries({
   const mutedColor = theme['--color-text-3'];
   const textColor = theme['--color-text-1'];
   const panelColor = theme['--color-bg'];
-  const legendKey = legends.map((item) => `${item.label}\0${item.title || ''}\0${item.color}\0${item.reading || ''}\0${item.dashed ? '1' : '0'}\0${item.unit || ''}`).join('\n');
+  const legendKey = legends.map((item) => `${item.label}\0${item.title || ''}\0${item.color}\0${item.reading || ''}\0${item.dashed ? '1' : '0'}\0${item.unit || ''}\0${item.muted ? '1' : '0'}`).join('\n');
   const legendBoxRef = useRef<HTMLDivElement>(null);
   const legendWidthRef = useRef(0);
   const [legendCompact, setLegendCompact] = useState(false);
@@ -851,12 +857,12 @@ export default function ThinTimeSeries({
       });
     }
     const timeSpan = Number.isFinite(minTime) && Number.isFinite(maxTime) ? maxTime - minTime : 0;
-    const formatAxisTime = (value: number) => {
+    const formatAxisTime = dedupeAxisLabels((value: number) => {
       const stamp = dayjs(value * 1000);
       if (!stamp.isValid()) return '';
       if (timeSpan <= 36 * 3600) return stamp.format('HH:mm');
       return stamp.format('MM-DD');
-    };
+    });
     const focusAxis = numericAxis
       ? describeFocusAxis(unit, seriesSampleValues(plotted))
       : null;
@@ -969,14 +975,7 @@ export default function ThinTimeSeries({
           showMinLabel: true,
           showMaxLabel: true,
           margin: 6,
-          formatter: (value: number) => {
-            const stamp = Number(value);
-            const text = formatAxisTime(stamp);
-            if (!text || !Number.isFinite(maxTime)) return text;
-            // 窗口末端强制画出的刻度，和前一格落在同一分钟时会叠成两个 15:45。
-            if (text === formatAxisTime(maxTime) && Math.abs(stamp - maxTime) > 1) return '';
-            return text;
-          }
+          formatter: (value: number, index?: number) => formatAxisTime(Number(value), index)
         },
         axisTick: { show: true, length: 3, lineStyle: { color: axisColor } },
         axisLine: { lineStyle: { color: axisColor } },
@@ -1028,10 +1027,10 @@ export default function ThinTimeSeries({
               const name = item.seriesName || '';
               const color = seriesMarkerColor(legends, name, item.seriesIndex, item.color);
               const seriesUnit = typeof item.seriesIndex === 'number' ? unitAt(item.seriesIndex) : unit;
-              const numeric = typeof raw === 'number' ? raw : Number(raw);
-              const readingText = formatReading
-                ? formatReading(numeric)
-                : formatTooltipReading(raw, seriesUnit);
+              const numeric = typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
+              const readingText = numeric == null
+                ? '--'
+                : (formatReading ? formatReading(numeric) : formatTooltipReading(numeric, seriesUnit));
               return `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px"><span style="display:flex;align-items:center;gap:6px"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${color}"></span><span>${name}</span></span><span style="font-variant-numeric:tabular-nums;font-weight:600;color:${color}">${readingText}</span></div>`;
             })
             .join('');
@@ -1041,6 +1040,8 @@ export default function ThinTimeSeries({
       series: keys.map((key, index) => {
         const color = seriesColors[index];
         const dashed = Boolean(legends[index]?.dashed);
+        const seriesMuted = Boolean(legends[index]?.muted);
+        const highlightOn = legends.some((item) => item.muted);
         const samples = seriesAxisValues(plotted, key);
         const extent = splitAxes ? extentOf(samples, unitAt(index)) : sharedExtent;
         const liftPx = floorStrokeLiftPx && floorStrokeLiftPx > 0 ? floorStrokeLiftPx : 0;
@@ -1062,7 +1063,7 @@ export default function ThinTimeSeries({
             smooth: 0.15,
             connectNulls: true,
             clip: false as const,
-            z: 5,
+            z: highlightOn ? (seriesMuted ? 3 : 6) : 5,
             itemStyle: { color },
             emphasis: { scale: true },
             data: plotted.map((point) => {
@@ -1072,7 +1073,8 @@ export default function ThinTimeSeries({
             lineStyle: {
               width: 2,
               color,
-              type: dashed ? 'dashed' as const : 'solid' as const
+              type: dashed ? 'dashed' as const : 'solid' as const,
+              ...(seriesMuted ? { opacity: 0.22 } : {})
             }
           };
         }
@@ -1102,12 +1104,15 @@ export default function ThinTimeSeries({
           ...(onFloor ? { clip: false as const, z: 8 } : {}),
           ...(coloredFloor ? { clip: false as const, z: 5 } : {}),
           ...(zeroCountLine ? { clip: false as const, z: 4 } : {}),
+          ...(highlightOn ? { z: seriesMuted ? 2 : 6 } : {}),
           itemStyle: { color },
           data: plotted.map((point) => {
             const value = point[key];
             return [point.time, typeof value === 'number' ? value : null];
           }),
-          ...(showArea ? { areaStyle: { color, opacity: areaOpacity } } : {}),
+          ...(showArea ? {
+            areaStyle: { color, opacity: seriesMuted ? areaOpacity * 0.25 : areaOpacity }
+          } : {}),
           lineStyle: onFloor
             ? {
               width: dashed ? 1.2 : 2,
@@ -1115,7 +1120,8 @@ export default function ThinTimeSeries({
               type: dashed ? 'dashed' as const : 'solid' as const,
               shadowColor: color,
               shadowBlur: 0,
-              shadowOffsetY: floorLineLift(index)
+              shadowOffsetY: floorLineLift(index),
+              ...(seriesMuted ? { opacity: 0.22 } : {})
             }
             : coloredFloor
               ? {
@@ -1124,12 +1130,13 @@ export default function ThinTimeSeries({
                 type: dashed ? 'dashed' as const : 'solid' as const,
                 shadowColor: color,
                 shadowBlur: 0,
-                shadowOffsetY: -2
+                shadowOffsetY: -2,
+                ...(seriesMuted ? { opacity: 0.22 } : {})
               }
               : {
                 width: zeroCountLine ? ZERO_COUNT_LINE_WIDTH : (dashed ? 1.2 : 1.6),
                 color,
-                ...(showArea ? { opacity: 1 } : {}),
+                ...(seriesMuted ? { opacity: 0.22 } : (showArea ? { opacity: 1 } : {})),
                 type: dashed ? 'dashed' as const : 'solid' as const
               }
         };

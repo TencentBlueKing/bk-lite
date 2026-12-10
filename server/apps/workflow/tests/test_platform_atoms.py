@@ -11,6 +11,7 @@ from apps.workflow.services.atoms import execute_atom, http_atom, notification_a
         ("WECOM_BOT", "enterprise_wechat_bot"),
         ("FEISHU_BOT", "feishu_bot"),
         ("DINGTALK_BOT", "dingtalk_bot"),
+        ("TEAMS_BOT", "teams_bot"),
         ("CUSTOM_WEBHOOK", "custom_webhook"),
     ],
 )

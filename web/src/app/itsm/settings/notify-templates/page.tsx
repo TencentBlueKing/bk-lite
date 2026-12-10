@@ -22,11 +22,6 @@ interface TemplateItem {
   is_builtin: boolean;
 }
 
-const channels = [
-  { value: 'site' as const, label: '站内通知' },
-  { value: 'im' as const, label: '即时消息' },
-];
-
 export default function NotifyTemplatesPage() {
   const { t } = useTranslation();
   const api = useItsmApi();
@@ -42,6 +37,10 @@ export default function NotifyTemplatesPage() {
   const [content, setContent] = useState('');
   const [eventError, setEventError] = useState('');
   const [titleError, setTitleError] = useState('');
+  const channels = [
+    { value: 'site' as const, label: t('itsm.settings.notifyTemplates.siteChannel') },
+    { value: 'im' as const, label: t('itsm.settings.notifyTemplates.imChannel') },
+  ];
 
   const load = useCallback(async () => {
     const data = await api.listNotifyTemplates() as { items?: TemplateItem[]; can_edit?: boolean };
@@ -68,8 +67,8 @@ export default function NotifyTemplatesPage() {
   };
 
   const save = async () => {
-    const nextEvent = event.trim() ? '' : '请填写事件';
-    const nextTitle = title.trim() ? '' : '请填写标题';
+    const nextEvent = event.trim() ? '' : t('itsm.settings.notifyTemplates.eventRequired');
+    const nextTitle = title.trim() ? '' : t('itsm.settings.notifyTemplates.titleRequired');
     setEventError(nextEvent);
     setTitleError(nextTitle);
     if (nextEvent || nextTitle) return;
@@ -98,14 +97,14 @@ export default function NotifyTemplatesPage() {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
       <div className="flex min-h-0 flex-1 flex-col">
-        <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: '搜索名称或标识' }} actions={canEdit && <ItsmCreateButton onClick={() => start()} />} />
+        <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: t('itsm.admin.searchName') }} actions={canEdit && <ItsmCreateButton onClick={() => start()} />} />
         <CustomTable fill queryKey={keyword}
           rowKey="id"
           dataSource={items.filter(item => `${item.event} ${item.title_tpl}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
           locale={{ emptyText: t('itsm.admin.emptyNotify') }}
           columns={[
             { title: t('itsm.admin.event'), dataIndex: 'event', key: 'event', render: (value: string) => <Tag>{value}</Tag> },
-            { title: '通知渠道', dataIndex: 'channel_type', key: 'channel_type', render: (value: string) => channels.find(item => item.value === value)?.label || value },
+            { title: t('itsm.settings.notifyTemplates.channel'), dataIndex: 'channel_type', key: 'channel_type', render: (value: string) => channels.find(item => item.value === value)?.label || value },
             { title: t('itsm.admin.noticeTitle'), dataIndex: 'title_tpl', key: 'title_tpl', render: (value: string, item: TemplateItem) => canEdit ? <ItsmListEntry onClick={() => start(item)}>{value}</ItsmListEntry> : value },
             ...(canEdit ? [{ fixed: 'right' as const, width: 160,
               title: t('itsm.ticket.action'),
@@ -119,16 +118,16 @@ export default function NotifyTemplatesPage() {
       <OperateModal formValue={{event,channel,title,content}} title={editing ? t('itsm.admin.editNotify') : t('itsm.admin.newNotify')} open={open} onCancel={() => setOpen(false)} confirmLoading={saving} onOk={save}>
         <div className="flex flex-col gap-6">
           <FieldRow label={t('itsm.admin.event')} required error={eventError}>
-            <Input aria-label="事件标识" status={eventError ? 'error' : undefined} disabled={editing?.is_builtin} placeholder={t('itsm.admin.eventKey')} value={event} onChange={(input) => { setEvent(input.target.value); setEventError(''); }} />
+            <Input aria-label={t('itsm.admin.eventKey')} status={eventError ? 'error' : undefined} disabled={editing?.is_builtin} placeholder={t('itsm.admin.eventKey')} value={event} onChange={(input) => { setEvent(input.target.value); setEventError(''); }} />
           </FieldRow>
-          <FieldRow label="通知渠道">
-            <Select aria-label="通知渠道" className="w-full" disabled={editing?.is_builtin} value={channel} options={channels} onChange={setChannel} />
+          <FieldRow label={t('itsm.settings.notifyTemplates.channel')}>
+            <Select aria-label={t('itsm.settings.notifyTemplates.channel')} className="w-full" disabled={editing?.is_builtin} value={channel} options={channels} onChange={setChannel} />
           </FieldRow>
           <FieldRow label={t('itsm.admin.noticeTitle')} required error={titleError}>
-            <Input aria-label="通知标题" status={titleError ? 'error' : undefined} placeholder={t('itsm.admin.titleTpl')} value={title} onChange={(input) => { setTitle(input.target.value); setTitleError(''); }} />
+            <Input aria-label={t('itsm.admin.noticeTitle')} status={titleError ? 'error' : undefined} placeholder={t('itsm.admin.titleTpl')} value={title} onChange={(input) => { setTitle(input.target.value); setTitleError(''); }} />
           </FieldRow>
-          <FieldRow label={t('itsm.admin.content')} tip="用 {{ title }}、{{ content }} 或 {{ url }} 引用事件提供的内容。">
-            <Input.TextArea aria-label="通知内容" rows={4} placeholder={t('itsm.admin.contentTpl')} value={content} onChange={(input) => setContent(input.target.value)} />
+          <FieldRow label={t('itsm.admin.content')} tip={t('itsm.settings.notifyTemplates.contentHint')}>
+            <Input.TextArea aria-label={t('itsm.admin.content')} rows={4} placeholder={t('itsm.admin.contentTpl')} value={content} onChange={(input) => setContent(input.target.value)} />
           </FieldRow>
         </div>
       </OperateModal>

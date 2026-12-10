@@ -73,8 +73,8 @@ export default function Page() {
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
       <div className="flex min-h-0 flex-1 flex-col">
         <ItsmListToolbar leading={<ItsmListTabs activeKey={status} onChange={setStatus} items={[
-          {key:'all',label:'全部'}, {key:'enabled',label:'启用'}, {key:'disabled',label:'停用'},
-        ]} />} search={{ value: keyword, onChange: setKeyword, placeholder: '搜索公告标题' }} actions={<ItsmCreateButton onClick={() => start()} />} />
+          {key:'all',label:t('itsm.settings.announcements.all')}, {key:'enabled',label:t('itsm.admin.enable')}, {key:'disabled',label:t('itsm.admin.disable')},
+        ]} />} search={{ value: keyword, onChange: setKeyword, placeholder: t('itsm.settings.announcements.searchTitle') }} actions={<ItsmCreateButton onClick={() => start()} />} />
         <CustomTable fill queryKey={`${status}:${keyword}`}
           rowKey="id"
           dataSource={items.filter(item => (status === 'all' || (status === 'enabled' ? item.is_enabled : !item.is_enabled)) && item.title.toLowerCase().includes(keyword.trim().toLowerCase()))}

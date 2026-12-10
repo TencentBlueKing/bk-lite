@@ -7,7 +7,7 @@ from apps.opspilot.models.model_provider_mgmt import LLMModel, ModelVendor
 from apps.opspilot.services.chat_attachment_service import attachment_token_budget, render_document
 from apps.opspilot.services.chat_service import ChatService
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("deterministic_tokenizer")]
 
 
 def _vendor():
@@ -87,6 +87,7 @@ def test_non_knowledge_chat_always_includes_attachment_tool():
 
     names = [item.get("name") for item in chat_kwargs["tools_servers"]]
     assert names.count("attachment_file") == 1
+    assert names.count("current_time") == 1
     assert "【附件生成】" in chat_kwargs["system_message_prompt"]
     assert "附件生成强制规则" not in chat_kwargs["system_message_prompt"]
 
@@ -96,7 +97,9 @@ def test_knowledge_chat_does_not_include_attachment_tool():
 
     chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(_kwargs([]), model)
 
-    assert not chat_kwargs.get("tools_servers")
+    names = [item.get("name") for item in chat_kwargs.get("tools_servers") or []]
+    assert names == ["current_time"]
+    assert "【当前时间】" in chat_kwargs["system_message_prompt"]
     assert "【附件生成】" not in chat_kwargs["system_message_prompt"]
 
 

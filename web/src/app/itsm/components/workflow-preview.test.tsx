@@ -1,11 +1,18 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { renderItsm, renderItsm as render } from '../test-utils';
 import { WorkflowPreview } from './workflow-preview';
 import type { DesignNode } from '../constants/demo-flow';
 vi.mock('./form-renderer',()=>({FormRenderer:({fieldPerm}: {fieldPerm:Record<string,string>})=><div data-testid="permissions">{JSON.stringify(fieldPerm)}</div>}));
 Object.defineProperty(window,'matchMedia',{writable:true,value:()=>({matches:false,addListener:vi.fn(),removeListener:vi.fn()})});
 afterEach(cleanup);
+it('英文预览保留节点名称并翻译操作', () => {
+  renderItsm(<WorkflowPreview schema={{ version: 1, fields: [] }} design={{ nodes: [{ id: 'a', type: 'approval', name: 'Finance approval', actions: ['approve'] }], edges: [] }} />, { locale: 'en' });
+  expect(screen.getByText('Node preview')).toBeTruthy();
+  expect(screen.getByText('Approve')).toBeTruthy();
+  expect(screen.getAllByText('Finance approval').length).toBeGreaterThan(0);
+});
 it('默认预览提单节点，切换节点使用对应字段权限和按钮',()=>{
   render(<WorkflowPreview schema={{version:1,fields:[]}} design={{nodes:[{id:'s',type:'submit',name:'申请',field_perm:{amount:'edit'},actions:['submit']},{id:'a',type:'approval',name:'审批',field_perm:{amount:'read'},actions:['approve']}],edges:[]}} />);
   expect(screen.getByTestId('permissions').textContent).toContain('edit');

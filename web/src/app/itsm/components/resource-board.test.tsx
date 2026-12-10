@@ -1,7 +1,8 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ResourceBoard } from './resource-board';
+import { renderItsm as render } from '../test-utils';
 const api = vi.hoisted(() => ({ ready: true, listResources: vi.fn(), createResource: vi.fn(), updateResource: vi.fn() }));
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => api }));
 vi.mock('@/components/custom-table', () => ({ default: ({ dataSource }: { dataSource: {name:string}[] }) => <div>{dataSource.map(row => <p key={row.name}>{row.name}</p>)}</div> }));
@@ -34,4 +35,16 @@ it('应用列表搜索过滤且无配置的操作不会出现', async () => {
   fireEvent.keyUp(search,{key:'Enter',code:'Enter',charCode:13});
   expect(screen.queryByText('已有设置')).toBeNull();
   expect(screen.queryByRole('button',{name:'编辑'})).toBeNull();
+});
+
+it('英文环境翻译资源目录操作并保留已有资源名称', async () => {
+  render(<ResourceBoard title="AI 设置" kind="ai" fields={['name', 'kind']} />, { locale: 'en' });
+  await screen.findByText('已有设置');
+  fireEvent.click(screen.getByRole('button', { name: 'New' }));
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).getByText('Create AI settings')).toBeTruthy();
+  expect(within(dialog).getByRole('textbox', { name: 'Name' })).toBeTruthy();
+  expect(within(dialog).getByRole('textbox', { name: 'Type' })).toBeTruthy();
+  expect(screen.getByRole('searchbox', { name: 'Search AI settings' })).toBeTruthy();
+  expect(screen.getByText('已有设置')).toBeTruthy();
 });

@@ -243,7 +243,7 @@ export function updateNestedSpecificData(
     }
 
     const specificData = [...subConfig.specificData];
-    const dataIndex = specificData.findIndex(item => item.id === record.id);
+    const dataIndex = specificData.findIndex((item) => String(item.id) === String(record.id));
 
     if (dataIndex === -1) {
       specificData.push({

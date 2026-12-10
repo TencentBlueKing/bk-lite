@@ -22,6 +22,7 @@ from apps.opspilot.metis.llm.agent.tool_execution_planner import (
     attachment_step_produced_file,
     compact_planned_execution_messages,
 )
+from apps.opspilot.metis.llm.common.job_target_choice import selected_job_targets
 from apps.opspilot.metis.llm.common.tool_failure import POLICY_RESULT_MARKER, is_non_replanable_tool_failure, is_tool_result_failure
 from apps.opspilot.metis.llm.common.tool_input import tool_input_request
 
@@ -302,14 +303,30 @@ def _job_target_choice_answered(configurable, extra, pending, message: ToolMessa
         return False
     options = choice.get("options")
     option_key = extra.get("choice_option")
-    if not isinstance(options, dict) or not isinstance(option_key, str):
+    option_keys = extra.get("choice_options", [option_key])
+    selected_targets = selected_job_targets(selected)
+    if (
+        not isinstance(options, dict)
+        or not isinstance(option_keys, list)
+        or not option_keys
+        or option_keys[0] != option_key
+        or not all(isinstance(key, str) for key in option_keys)
+        or len(option_keys) != len(set(option_keys))
+        or len(option_keys) != len(selected_targets)
+    ):
         return False
-    selected_identity = _job_target_identity(selected)
-    if not selected_identity or selected_identity != _job_target_identity(options.get(option_key)):
+    selected_identities = {_job_target_identity(target) for target in selected_targets}
+    answered_identities = {_job_target_identity(options.get(key)) for key in option_keys}
+    if None in selected_identities or len(selected_identities) != len(selected_targets) or selected_identities != answered_identities:
         return False
     issued_targets = {_job_target_identity(target) for target in targets}
     card_targets = {_job_target_identity(target) for target in options.values()}
-    return None not in issued_targets and selected_identity in issued_targets and issued_targets == card_targets
+    return (
+        None not in issued_targets
+        and all(source == selected.get("source") for source, _ in selected_identities)
+        and selected_identities <= issued_targets
+        and issued_targets == card_targets
+    )
 
 
 def _input_was_answered(request: Any, message: ToolMessage) -> bool:

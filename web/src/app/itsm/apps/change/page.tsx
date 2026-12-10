@@ -1,6 +1,9 @@
 'use client';
 
 import { DatePicker } from 'antd';
+import enUS from 'antd/es/date-picker/locale/en_US';
+import zhCN from 'antd/es/date-picker/locale/zh_CN';
+import { useTranslation } from '@/utils/i18n';
 import dayjs from 'dayjs';
 import { FieldRow } from '../../components/field-row';
 import { WorkScheduleBoard } from '../../components/work-schedule-board';
@@ -19,9 +22,11 @@ function localTime(value: string | null | undefined, format: string) {
 const timestamp = (value: string | null) => localTime(value, 'YYYY-MM-DD HH:mm:ss') || '—';
 
 export default function Page() {
-  return <WorkScheduleBoard kind="changes" title="变更窗口" columns={[
-    { title: '开始时间', dataIndex: 'start_at', key: 'start_at', render: timestamp },
-    { title: '结束时间', dataIndex: 'end_at', key: 'end_at', render: timestamp },
+  const { t, locale } = useTranslation();
+  const antdLocale = locale.toLowerCase().startsWith('zh') ? zhCN : enUS;
+  return <WorkScheduleBoard kind="changes" title={t('itsm.workSchedule.changeWindows')} columns={[
+    { title: t('itsm.changeWindows.startTime'), dataIndex: 'start_at', key: 'start_at', render: timestamp },
+    { title: t('itsm.changeWindows.endTime'), dataIndex: 'end_at', key: 'end_at', render: timestamp },
   ]}
     toDraft={(row?: ChangeWindow) => ({
       name: row?.name ?? '', startAt: localTime(row?.start_at, 'YYYY-MM-DDTHH:mm:ss'), endAt: localTime(row?.end_at, 'YYYY-MM-DDTHH:mm:ss'),
@@ -30,9 +35,9 @@ export default function Page() {
       const start = dayjs(draft.startAt);
       const end = dayjs(draft.endAt);
       return {
-        ...(start.isValid() ? {} : { startAt: '请选择开始时间' }),
-        ...(end.isValid() ? {} : { endAt: '请选择结束时间' }),
-        ...(start.isValid() && end.isValid() && !end.isAfter(start) ? { endAt: '结束时间须晚于开始时间' } : {}),
+        ...(start.isValid() ? {} : { startAt: t('itsm.changeWindows.startRequired') }),
+        ...(end.isValid() ? {} : { endAt: t('itsm.changeWindows.endRequired') }),
+        ...(start.isValid() && end.isValid() && !end.isAfter(start) ? { endAt: t('itsm.changeWindows.endAfterStart') } : {}),
       };
     }}
     toPayload={draft => ({
@@ -40,10 +45,10 @@ export default function Page() {
     })}
     searchValues={row => [timestamp(row.start_at), timestamp(row.end_at)]}
     renderFields={(draft, setDraft, errors) => <>
-      <FieldRow label="开始时间" required error={errors.startAt}><DatePicker showTime aria-label="开始时间" status={errors.startAt ? 'error' : undefined} className="w-full"
+      <FieldRow label={t('itsm.changeWindows.startTime')} required error={errors.startAt}><DatePicker locale={antdLocale} showTime aria-label={t('itsm.changeWindows.startTime')} status={errors.startAt ? 'error' : undefined} className="w-full"
         value={draft.startAt ? dayjs(draft.startAt) : null} styles={{ popup: { root: { zIndex: 1350 } } }}
         onChange={value => setDraft({ ...draft, startAt: value ? value.format('YYYY-MM-DDTHH:mm:ss') : '' })} /></FieldRow>
-      <FieldRow label="结束时间" required error={errors.endAt}><DatePicker showTime aria-label="结束时间" status={errors.endAt ? 'error' : undefined} className="w-full"
+      <FieldRow label={t('itsm.changeWindows.endTime')} required error={errors.endAt}><DatePicker locale={antdLocale} showTime aria-label={t('itsm.changeWindows.endTime')} status={errors.endAt ? 'error' : undefined} className="w-full"
         value={draft.endAt ? dayjs(draft.endAt) : null} styles={{ popup: { root: { zIndex: 1350 } } }}
         onChange={value => setDraft({ ...draft, endAt: value ? value.format('YYYY-MM-DDTHH:mm:ss') : '' })} /></FieldRow>
     </>} />;

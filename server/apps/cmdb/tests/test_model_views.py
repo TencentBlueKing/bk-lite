@@ -257,7 +257,7 @@ def test_destroy_ok(superuser, monkeypatch):
     )
     monkeypatch.setattr(f"{VIEWS}.ModelManage.check_model_exist_association", lambda pk: None)
     monkeypatch.setattr(f"{VIEWS}.ModelManage.check_model_exist_inst", lambda pk: None)
-    monkeypatch.setattr(f"{VIEWS}.ModelManage.delete_model", lambda _id: None)
+    monkeypatch.setattr(f"{VIEWS}.ModelManage.delete_model", lambda _id, model_id: None)
     response = ModelViewSet.as_view({"delete": "destroy"})(_req("delete", superuser), pk="host")
     assert response.status_code == status.HTTP_200_OK
 

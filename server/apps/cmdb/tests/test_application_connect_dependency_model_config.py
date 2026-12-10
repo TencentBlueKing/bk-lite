@@ -81,6 +81,11 @@ APPLICATION_CONNECT_TARGETS = frozenset(
 APPLICATION_CONNECT_EXCLUDED = frozenset(
     {
         "host",
+        "k8s_workload",
+        "k8s_pod",
+        "k8s_namespace",
+        "k8s_node",
+        "k8s_cluster",
         "apache",
         "tomcat",
         "nginx",
@@ -130,6 +135,7 @@ def test_application_keeps_run_host_and_connects_dependencies():
     rows = _rows("asso-application")
     pairs = {(row.src_model_id, row.dst_model_id, row.asst_id, row.mapping) for row in rows.itertuples()}
     assert ("application", "host", "run", "n:n") in pairs
+    assert ("application", "k8s_workload", "run", "n:n") in pairs
     connect_dst = {dst for src, dst, asst, mapping in pairs if src == "application" and asst == "connect" and mapping == "n:n"}
     assert connect_dst == APPLICATION_CONNECT_TARGETS
     assert connect_dst.isdisjoint(APPLICATION_CONNECT_EXCLUDED)

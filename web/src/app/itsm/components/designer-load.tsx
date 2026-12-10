@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button } from 'antd';
 import { ItsmBackButton } from './back-button';
+import { useTranslation } from '@/utils/i18n';
 
 const pulse = 'animate-neutral-pulse motion-reduce:animate-none rounded-md bg-[var(--color-fill-1)]';
 
 function DesignerSkeleton({ className = 'h-full' }: { className?: string }) {
-  return <div role="status" aria-busy="true" aria-label="正在加载设计" className={`flex min-h-0 w-full flex-col overflow-hidden rounded-lg bg-[var(--color-bg)] ${className}`}>
+  const { t } = useTranslation();
+  return <div role="status" aria-busy="true" aria-label={t('itsm.designerLoad.loading')} className={`flex min-h-0 w-full flex-col overflow-hidden rounded-lg bg-[var(--color-bg)] ${className}`}>
     <div aria-hidden="true" className="flex shrink-0 items-center justify-between gap-4 border-b border-[var(--color-border)] px-4 py-2">
       <div className="flex items-center gap-2.5">
         <div className={`h-8 w-8 ${pulse}`} />
@@ -49,6 +51,7 @@ function DesignerSkeleton({ className = 'h-full' }: { className?: string }) {
 }
 
 export function useDesignerLoad<T>(enabled: boolean, read: () => Promise<T>, apply: (data: T) => void) {
+  const { t } = useTranslation();
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
   const sequence = useRef(0);
@@ -62,9 +65,9 @@ export function useDesignerLoad<T>(enabled: boolean, read: () => Promise<T>, app
       apply(data);
       setReady(true);
     } catch (cause) {
-      if (request === sequence.current) setError(cause instanceof Error ? cause.message : '加载失败');
+      if (request === sequence.current) setError(cause instanceof Error ? cause.message : t('itsm.designerLoad.failed'));
     }
-  }, [read, apply]);
+  }, [read, apply, t]);
 
   useEffect(() => {
     if (enabled) void load();
@@ -75,8 +78,9 @@ export function useDesignerLoad<T>(enabled: boolean, read: () => Promise<T>, app
 }
 
 export function DesignerLoadStatus({ error, retry, href, label, className }: { error: string; retry: () => void; href: string; label: string; className?: string }) {
+  const { t } = useTranslation();
   if (!error) return <DesignerSkeleton className={className} />;
   return <Alert type="error" message={error} action={<div className="flex gap-2">
-    <ItsmBackButton href={href} label={label} /><Button onClick={retry}>重试</Button>
+    <ItsmBackButton href={href} label={label} /><Button onClick={retry}>{t('itsm.designerLoad.retry')}</Button>
   </div>} />;
 }

@@ -9,7 +9,3 @@ export interface PortalDashboard {
   announcements: { id: number; title: string; content: string; created_at: string }[];
   can_view_tickets?: boolean;
 }
-export const widgetNames: Record<WidgetType, string> = {
-  stats: '工单统计', services: '服务目录', todo: '我的待办', tickets: '工单列表', trend: '完成情况趋势',
-  announcements: '公告', quick: '快速提单', recents: '最近使用', favorites: '我的收藏',
-};

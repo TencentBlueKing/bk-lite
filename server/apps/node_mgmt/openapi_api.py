@@ -5,6 +5,7 @@ from apps.node_mgmt.openapi_serializers import (
     NodeCloudRegionQuerySerializer,
     NodeCollectorInstallSerializer,
     NodeCollectorOperateSerializer,
+    NodeCollectorUninstallSerializer,
     NodeConfigurationBindSerializer,
     NodeControllerInstallSerializer,
     NodeDetailQuerySerializer,
@@ -24,6 +25,7 @@ from apps.node_mgmt.openapi_service import (
     list_nodes,
     list_packages,
     operate_collector,
+    uninstall_collector,
 )
 
 _ORG_SCOPE = "组织口径：API 令牌绑定组织精确匹配，不级联子组织"
@@ -191,7 +193,7 @@ def openapi_install_collector(package_id, node_ids, *, team=None, user_info=None
     inject="team_list_with_user",
     permission="cloud_region_node-OperateCollector",
     permission_app="node",
-    summary=f"启停本组织节点上的采集器（{_ORG_SCOPE}）",
+    summary=f"操作本组织节点上的采集器。start/stop/restart 只动进程；start_component 恢复下发，stop_component 留下暂不下发（{_ORG_SCOPE}）",
 )
 def openapi_operate_collector(node_ids, collector_id, operation, *, team=None, user_info=None):
     return operate_collector(
@@ -200,6 +202,24 @@ def openapi_operate_collector(node_ids, collector_id, operation, *, team=None, u
         node_ids=node_ids,
         collector_id=collector_id,
         operation=operation,
+    )
+
+
+@openapi_expose(
+    path="node/collectors/uninstall",
+    method="POST",
+    schema=NodeCollectorUninstallSerializer,
+    inject="team_list_with_user",
+    permission="cloud_region_node-OperateCollector",
+    permission_app="node",
+    summary=f"卸载本组织节点上的采集器并返回任务号（{_ORG_SCOPE}）",
+)
+def openapi_uninstall_collector(node_ids, collector_id, *, team=None, user_info=None):
+    return uninstall_collector(
+        team=team,
+        user_info=user_info,
+        node_ids=node_ids,
+        collector_id=collector_id,
     )
 
 

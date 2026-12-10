@@ -46,6 +46,19 @@ it('变更窗口保存带时区的时间范围，逆序输入留在弹窗', asyn
   }));
 });
 
+it('英文环境翻译变更窗口表格和编辑表单，保留记录名称', async () => {
+  api.listResources.mockResolvedValue({ items: [{ id: 4, name: 'Quarterly maintenance', start_at: '2026-12-01T10:00:00Z', end_at: '2026-12-01T11:00:00Z' }], ...mutable });
+  render(<ChangePage />, { locale: 'en' });
+  await screen.findByText('Quarterly maintenance');
+  expect(screen.getByPlaceholderText('Search change windows')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'New change window' }));
+  const dialog = screen.getByRole('dialog');
+  expect(dialog.textContent).toContain('New change window');
+  expect(screen.getByLabelText('Start time')).toBeTruthy();
+  expect(screen.getByLabelText('End time')).toBeTruthy();
+  expect(screen.getByText('Quarterly maintenance')).toBeTruthy();
+});
+
 it('值班管理可以编辑日期和人员，列表按值班日期搜索', async () => {
   api.listResources.mockResolvedValue({ items: [{ id: 1, name: '白班', day: '2026-12-01', members: ['alice'] }], ...mutable });
   render(<DutyPage />);
@@ -79,7 +92,7 @@ it('只读值班角色只能查看排班和人员', async () => {
 it('变更列表失败时展示错误和重试，重试后展示真实空状态', async () => {
   api.listResources.mockRejectedValueOnce(new Error('窗口暂时不可用')).mockResolvedValueOnce({ items: [], ...mutable });
   render(<ChangePage />);
-  expect((await screen.findByRole('alert')).textContent).toContain('窗口暂时不可用');
+  expect((await screen.findByRole('alert')).textContent).toContain('加载失败');
   expect(screen.queryByText('暂无变更窗口')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
   await screen.findByText('暂无变更窗口');

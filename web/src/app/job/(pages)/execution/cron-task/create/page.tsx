@@ -24,6 +24,7 @@ import { JobType, ScheduleType, ScheduledTaskFormData, Script, Playbook, ScriptP
 import { useRouter } from 'next/navigation';
 import dayjs from 'dayjs';
 import HostSelectionModal, { HostItem, TargetSourceType } from '@/app/job/components/jobHostSelectionModalRuntime';
+import { executionStageFormClassName } from '@/app/job/components/execution-stage-form';
 import { AddTargetHostButton, TargetSourceSelector } from '@/app/job/components/target-selection-controls';
 import { createDefaultExecutionName } from '@/app/job/utils/execution-name';
 import { buildScheduledTaskTemplatePayload, buildTemplateParamsPayload, resolveScheduledTaskConcurrencyPolicy, toSingleScheduledTeam } from '@/app/job/utils/scheduledTaskPayload';
@@ -318,7 +319,7 @@ const CreateCronTaskPage = () => {
         <Form
           form={form}
           layout="vertical"
-          className="w-full"
+          className={`max-w-xl ${executionStageFormClassName}`}
           initialValues={{
             name: defaultTaskName,
             timeout: 300,

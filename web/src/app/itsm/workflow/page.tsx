@@ -19,7 +19,6 @@ import { getItsmInlineError } from '../components/error-feedback';
 
 interface Version { id: number; version_no: number; is_current: boolean; is_published: boolean; ticket_count: number }
 interface ListResult { items?: WorkflowListItem[]; can_add?: boolean; can_edit?: boolean; can_publish?: boolean }
-const report = (error: unknown) => showItsmError(error, '操作失败，请重试', message.error);
 
 export default function WorkflowListPage() {
   const api = useItsmApi();
@@ -36,6 +35,7 @@ export default function WorkflowListPage() {
   const [versionError, setVersionError] = useState('');
   const [busy, setBusy] = useState(false);
   const [switching, setSwitching] = useState<number>();
+  const report = (error: unknown) => showItsmError(error, t('itsm.common.operationFailed'), message.error);
   const load = useCallback(async () => {
     setLoadError('');
     try { setData(await api.listWorkflows(true) as ListResult); }
@@ -53,18 +53,18 @@ export default function WorkflowListPage() {
   };
   const create = async () => {
     setBusy(true);
-    try { const created = await api.createWorkflow({name:'新建流程',key:`flow_${Date.now()}`}) as {id:number}; router.push(`/itsp/workflow/designer/${created.id}`); }
+    try { const created = await api.createWorkflow({name:t('itsm.admin.newWorkflow'),key:`flow_${Date.now()}`}) as {id:number}; router.push(`/itsp/workflow/designer/${created.id}`); }
     catch(error) { report(error); } finally { setBusy(false); }
   };
   const importFile = async (file: File) => {
     setBusy(true);
     try {
-      if (file.size > 5 * 1024 * 1024) throw new ItsmInputError('流程文件不能超过 5MB');
+      if (file.size > 5 * 1024 * 1024) throw new ItsmInputError(t('itsm.admin.workflowFileTooLarge'));
       const parsed: unknown = JSON.parse(await file.text());
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new ItsmInputError('请选择有效的流程 JSON 文件');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new ItsmInputError(t('itsm.admin.invalidWorkflowFile'));
       const bundle = parsed as Record<string, unknown>;
       await api.importWorkflow(bundle.design ? bundle : {design:bundle});
-      await load(); message.success('导入成功'); return true;
+      await load(); message.success(t('itsm.admin.imported')); return true;
     } catch (error) { report(error); return false; } finally { setBusy(false); }
   };
   const exportFile = async (record: WorkflowListItem) => {
@@ -77,45 +77,45 @@ export default function WorkflowListPage() {
   const enable = async (version: Version) => {
     if (!selected) return;
     const record = selected; const token = requestId.current; setSwitching(version.id);
-    try { await api.enableWorkflowVersion(record.id,version.id); message.success('版本已启用'); await load(); if (requestId.current === token) await loadVersions(record); }
+    try { await api.enableWorkflowVersion(record.id,version.id); message.success(t('itsm.admin.versionEnabled')); await load(); if (requestId.current === token) await loadVersions(record); }
     catch(error) { report(error); } finally { setSwitching(undefined); }
   };
   return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
     {loadError && <Alert type="error" showIcon className="mb-3 shrink-0" message={loadError} action={<Button onClick={() => void load()}>{t('itsm.common.retry')}</Button>} />}
     <ItsmListToolbar leading={<ItsmListTabs activeKey={status} onChange={setStatus} items={[
-      {key:'all',label:'全部'}, {key:'published',label:'已发布'}, {key:'unpublished',label:'未发布'},
-    ]} />} search={{value: keyword, onChange: setKeyword, label: '搜索流程', placeholder: '搜索名称或标识'}} actions={<>
+      {key:'all',label:t('itsm.admin.allWorkflows')}, {key:'published',label:t('itsm.admin.publishedWorkflows')}, {key:'unpublished',label:t('itsm.admin.unpublishedWorkflows')},
+    ]} />} search={{value: keyword, onChange: setKeyword, label: t('itsm.admin.searchWorkflow'), placeholder: t('itsm.admin.searchName')}} actions={<>
 {data.can_add && <>
   <ImportDialog accept=".json,application/json" onImport={importFile} />
-  <ItsmCreateButton aria-label="新建流程" loading={busy} onClick={() => void create()} />
+  <ItsmCreateButton aria-label={t('itsm.admin.newWorkflow')} loading={busy} onClick={() => void create()} />
 </>}
 </>} />
     <CustomTable fill queryKey={`${status}:${keyword}`} rowKey="id" dataSource={(data.items || []).filter(item=>(status === 'all' || (status === 'published' ? !!item.current_version_id : !item.current_version_id)) && `${item.name} ${item.key}`.toLowerCase().includes(keyword.trim().toLowerCase()))} columns={[
-      {title:'流程名称',dataIndex:'name',key:'name',render:(value:string,row:WorkflowListItem)=><ItsmListEntry allowed={Boolean(data.can_edit)} href={`/itsp/workflow/designer/${row.id}`}>{value}</ItsmListEntry>}, {title:'标识',dataIndex:'key',key:'key'},
-      {title:'最新发布版本',key:'published_version',render:(_,row:WorkflowListItem)=><Tag color={row.published_version_no?'processing':'default'}>{row.published_version_no?`V${row.published_version_no}`:'未发布'}</Tag>},
-      {title:'当前预览版本',key:'preview_version',render:(_,row:WorkflowListItem)=>row.draft_version_no
-        ? <Tag color="warning">V{row.draft_version_no} 草稿</Tag>
+      {title:t('itsm.admin.workflow'),dataIndex:'name',key:'name',render:(value:string,row:WorkflowListItem)=><ItsmListEntry allowed={Boolean(data.can_edit)} href={`/itsp/workflow/designer/${row.id}`}>{value}</ItsmListEntry>}, {title:t('itsm.admin.key'),dataIndex:'key',key:'key'},
+      {title:t('itsm.admin.latestPublishedVersion'),key:'published_version',render:(_,row:WorkflowListItem)=><Tag color={row.published_version_no?'processing':'default'}>{row.published_version_no?`V${row.published_version_no} ${t('itsm.design.publishedTag')}`:t('itsm.admin.unpublished')}</Tag>},
+      {title:t('itsm.admin.currentPreviewVersion'),key:'preview_version',render:(_,row:WorkflowListItem)=>row.draft_version_no
+        ? <Tag color="warning">V{row.draft_version_no} {t('itsm.design.draft')}</Tag>
         : <Tag color={row.current_version_id || row.published_version_no?'processing':'default'}>{row.current_version_id
-          ? `V${row.current_version_no} 已启用` : row.published_version_no ? `V${row.published_version_no} 已发布` : '无设计版本'}</Tag>},
-      {title:'操作',key:'action',fixed:'right',width:200,render:(_,row:WorkflowListItem)=><ItsmRowActions items={[
-        {key:'design',label:'设计',kind:'edit',hidden:!data.can_edit,onClick:()=>router.push(`/itsp/workflow/designer/${row.id}`)},
-        {key:'versions',label:'版本管理',kind:'history',onClick:()=>void loadVersions(row)},
-        {key:'export',label:'导出',kind:'export',more:true,onClick:()=>void exportFile(row)},
+          ? `V${row.current_version_no} ${t('itsm.design.active')}` : row.published_version_no ? `V${row.published_version_no} ${t('itsm.design.publishedTag')}` : t('itsm.admin.noDesignVersion')}</Tag>},
+      {title:t('itsm.common.action'),key:'action',fixed:'right',width:200,render:(_,row:WorkflowListItem)=><ItsmRowActions items={[
+        {key:'design',label:t('itsm.admin.design'),kind:'edit',hidden:!data.can_edit,onClick:()=>router.push(`/itsp/workflow/designer/${row.id}`)},
+        {key:'versions',label:t('itsm.admin.versions'),kind:'history',onClick:()=>void loadVersions(row)},
+        {key:'export',label:t('itsm.admin.export'),kind:'export',more:true,onClick:()=>void exportFile(row)},
       ]} />}
 
     ]} />
-    <OperateModal fill title={`${selected?.name || ''} · 版本管理`} width={760} open={!!selected} footer={null} onCancel={()=>{requestId.current++;setSelected(null);}}>
-      <Alert type="info" showIcon className="mb-4 shrink-0" message="草稿可编辑，发布后锁定。点击设计进入当前预览版本；启用历史版本仅影响新工单。" />
-      {versionError ? <Alert type="error" message={versionError} action={<Button onClick={()=>selected && void loadVersions(selected)}>重试</Button>} /> : versionLoading ? <div role="status" aria-busy="true" aria-label="正在加载版本" className="flex min-h-0 flex-1 flex-col gap-2">
+    <OperateModal fill title={`${selected?.name || ''} · ${t('itsm.admin.versions')}`} width={760} open={!!selected} footer={null} onCancel={()=>{requestId.current++;setSelected(null);}}>
+      <Alert type="info" showIcon className="mb-4 shrink-0" message={t('itsm.admin.workflowVersionHint')} />
+      {versionError ? <Alert type="error" message={versionError} action={<Button onClick={()=>selected && void loadVersions(selected)}>{t('itsm.common.retry')}</Button>} /> : versionLoading ? <div role="status" aria-busy="true" aria-label={t('itsm.admin.loadingVersions')} className="flex min-h-0 flex-1 flex-col gap-2">
         <div aria-hidden="true" className="h-8 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)] motion-reduce:animate-none" />
         {Array.from({ length: 4 }, (_, index) => <div key={index} aria-hidden="true" className="h-10 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)] motion-reduce:animate-none" />)}
-      </div> : <div className="min-h-0 flex-1"><CustomTable<Version> fill rowKey="id" size="small" dataSource={versions} locale={{emptyText:<Empty description="暂无版本，保存设计后生成草稿" />}} columns={[
-        {title:'版本',dataIndex:'version_no',render:value=>`V${value}`},
-        {title:'状态',render:(_,row)=><Tag color={row.is_current?'processing':row.is_published?'default':'warning'}>{row.is_current?'当前版本':row.is_published?'历史版本':'草稿'}</Tag>},
-        {title:'工单数',dataIndex:'ticket_count'},
-        {title:'操作',render:(_,row)=><div className="flex items-center gap-1">
-          {row.is_published && data.can_edit && <Tooltip title="查看此版本"><Button type="text" icon={<EyeOutlined />} aria-label="查看此版本" onClick={()=>router.push(`/itsp/workflow/designer/${selected?.id}?version=${row.version_no}`)} /></Tooltip>}
-          {row.is_published && !row.is_current && data.can_publish && <Popconfirm title={`启用 V${row.version_no}？`} description="新工单将使用该版本，已有工单不受影响。" okText="确认启用" cancelText="取消" onConfirm={()=>enable(row)}><Tooltip title="启用此版本"><Button type="text" icon={<PlayCircleOutlined />} loading={switching===row.id} disabled={switching!==undefined} aria-label="启用此版本" /></Tooltip></Popconfirm>}
+      </div> : <div className="min-h-0 flex-1"><CustomTable<Version> fill rowKey="id" size="small" dataSource={versions} locale={{emptyText:<Empty description={t('itsm.admin.noVersion')} />}} columns={[
+        {title:t('itsm.admin.version'),dataIndex:'version_no',render:value=>`V${value}`},
+        {title:t('itsm.admin.state'),render:(_,row)=><Tag color={row.is_current?'processing':row.is_published?'default':'warning'}>{row.is_current?t('itsm.admin.currentVersion'):row.is_published?t('itsm.admin.historicalVersion'):t('itsm.design.draft')}</Tag>},
+        {title:t('itsm.admin.ticketCount'),dataIndex:'ticket_count'},
+        {title:t('itsm.common.action'),render:(_,row)=><div className="flex items-center gap-1">
+          {row.is_published && data.can_edit && <Tooltip title={t('itsm.admin.viewVersion')}><Button type="text" icon={<EyeOutlined />} aria-label={t('itsm.admin.viewVersion')} onClick={()=>router.push(`/itsp/workflow/designer/${selected?.id}?version=${row.version_no}`)} /></Tooltip>}
+          {row.is_published && !row.is_current && data.can_publish && <Popconfirm title={t('itsm.admin.enableVersionConfirm', undefined, { version: String(row.version_no) })} description={t('itsm.admin.enableVersionHint')} okText={t('itsm.admin.enable')} cancelText={t('itsm.common.cancel')} onConfirm={()=>enable(row)}><Tooltip title={t('itsm.admin.enableVersion')}><Button type="text" icon={<PlayCircleOutlined />} loading={switching===row.id} disabled={switching!==undefined} aria-label={t('itsm.admin.enableVersion')} /></Tooltip></Popconfirm>}
         </div>}
       ]} /></div>}
     </OperateModal>
