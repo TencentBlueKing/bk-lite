@@ -78,7 +78,7 @@ def _in_flight_restart_pairs(pairs):
     return set(rows)
 
 
-def _collect_restart_candidates():
+def _collect_restart_candidates(node_ids=None, collector_ids=None):
     collector_names = _load_collector_names()
     heartbeat_since = timezone.now() - HEARTBEAT_ACTIVE_WINDOW
     scanned_nodes = 0
@@ -89,8 +89,12 @@ def _collect_restart_candidates():
         SKIP_IN_FLIGHT: 0,
     }
     potential_hits = []
+    wanted_collectors = None if collector_ids is None else {str(item) for item in collector_ids}
+    nodes = Node.objects.order_by("id").only("id", "status", "updated_at")
+    if node_ids is not None:
+        nodes = nodes.filter(id__in=list(node_ids))
 
-    for node in Node.objects.order_by("id").only("id", "status", "updated_at").iterator(chunk_size=200):
+    for node in nodes.iterator(chunk_size=200):
         online = node.updated_at is not None and node.updated_at >= heartbeat_since
         if online:
             scanned_nodes += 1
@@ -98,6 +102,8 @@ def _collect_restart_candidates():
         for collector_item in _iter_collector_items(node.status):
             collector_id = collector_item.get("collector_id")
             if not collector_id:
+                continue
+            if wanted_collectors is not None and str(collector_id) not in wanted_collectors:
                 continue
             status = _coerce_status(collector_item.get("status"))
             if status in STOPPED_STATUSES:
@@ -182,6 +188,22 @@ def _dispatch_restarts(grouped):
         dispatched_tasks += 1
         logger.debug(DISPATCHED_LOG, safe_log_value(collector_id), len(node_ids), task_id)
     return dispatched_tasks
+
+
+def restart_failed_collector_on_nodes(node_ids, collector_name) -> int:
+    """指定节点上这个采集器心跳仍是失败时立即 restart，规则与定时任务相同。返回下发的任务数。
+
+    探针连续启动失败后不会自己再拉起，改好启动配置的调用方要立即补一次 restart。
+    """
+    nodes = [node_id for node_id in node_ids or [] if node_id]
+    name = str(collector_name or "").strip()
+    if not nodes or not name:
+        return 0
+    collector_ids = list(Collector.objects.filter(name=name).values_list("id", flat=True))
+    if not collector_ids:
+        return 0
+    _scanned, hits, _skips = _collect_restart_candidates(node_ids=nodes, collector_ids=collector_ids)
+    return _dispatch_restarts(_group_hits_by_collector(hits))
 
 
 @shared_task
