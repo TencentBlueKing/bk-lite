@@ -14,8 +14,8 @@
       "type": "input",
       "required": true,
       "description": "用于访问接口的用户名",
-      "guide_short": "使用专用监控账号。默认指标始终需要授权；RAC、ASM、归档和 Data Guard 视图仅在对应开关打开时按接入指南授予。",
-      "guide_short_en": "Use a dedicated monitoring account. Always grant the views for the default metrics. Grant the RAC, ASM, archive, and Data Guard views only when the matching switch is on.",
+      "guide_short": "使用专用监控账号。默认指标始终需要授权；RAC、ASM、归档和 Data Guard 视图仅在对应开关打开时按接入指南授予。物理备库不能在本地授权，要在配对主库的同一容器执行。",
+      "guide_short_en": "Use a dedicated monitoring account. Always grant the views for the default metrics. Grant the RAC, ASM, archive, and Data Guard views only when the matching switch is on. A physical standby cannot be granted locally; grant in the same container on the paired primary.",
       "widget_props": {
         "placeholder": "用户名",
         "placeholder_en": "Username"
@@ -266,10 +266,10 @@
       "type": "switch",
       "required": false,
       "default_value": false,
-      "description": "仅在数据库配置了 Data Guard 时开启。",
-      "description_en": "Turn this on only when Data Guard is configured.",
-      "guide_short": "默认关闭。单实例未部署 Data Guard 时保持关闭。开启前需为监控账号授予 Data Guard 视图权限，避免无效查询和额外开销。",
-      "guide_short_en": "Off by default. Keep it off when Data Guard is not deployed, including a single instance. Grant the monitoring account the Data Guard views before turning it on, to avoid useless queries and extra overhead.",
+      "description": "传输延迟和应用延迟只在物理备库上采集。授权在配对主库的同一容器执行。",
+      "description_en": "Transport lag and apply lag are collected on the physical standby. Grant them in the same container on the paired primary.",
+      "guide_short": "默认关闭。未部署 Data Guard 时保持关闭。延迟指标连到物理备库采集；账号在配对主库、同一容器授权，等日志应用到备库后再打开。备库保持 MOUNT 时没有表空间，这是库未打开，不是漏授权。",
+      "guide_short_en": "Off by default. Keep it off when Data Guard is not deployed. Collect lag on the physical standby. Grant the account in the same container on the paired primary, and turn this on after that redo is applied. A mounted standby has no tablespace metrics because the database is not open.",
       "transform_on_create": {
         "mapping": {
           "true": "--isDataGuard",
