@@ -22,7 +22,7 @@ from apps.node_mgmt.serializers.installer import (
     InstallCommandRequestSerializer,
     InstallerArtifactQuerySerializer,
 )
-from apps.node_mgmt.serializers.node import TaskNodesQuerySerializer
+from apps.node_mgmt.serializers.node import CollectorUninstallSerializer, TaskNodesQuerySerializer
 from apps.node_mgmt.services.bulk_install import BulkInstallService
 from apps.node_mgmt.services.install_page import (
     ADJUST_SUCCESS_COUNTS,
@@ -34,7 +34,7 @@ from apps.node_mgmt.services.install_page import (
 )
 from apps.node_mgmt.services.installer import InstallerService
 from apps.node_mgmt.services.module_push import ModulePushService, build_module_push_actor_scope, normalize_push_targets
-from apps.node_mgmt.tasks.installer import install_collector, install_controller, retry_controller, uninstall_controller
+from apps.node_mgmt.tasks.installer import install_collector, install_controller, retry_controller, uninstall_collector, uninstall_controller
 from apps.node_mgmt.utils.permission import authorize_node_ids, get_authorized_node_queryset
 from apps.node_mgmt.utils.task_result_schema import normalize_task_result_for_read, project_task_status_from_summary
 from apps.system_mgmt.models.operation_log import OperationLog
@@ -736,6 +736,20 @@ class InstallerViewSet(ViewSet):
                 return error_response
         task_id = InstallerService.install_collector(request.data["collector_package"], request.data["nodes"])
         install_collector.delay(task_id)
+        return WebUtils.response_success(dict(task_id=task_id))
+
+    @action(detail=False, methods=["post"], url_path="collector/uninstall")
+    @HasPermission("cloud_region_node-OperateCollector")
+    def collector_uninstall(self, request):
+        serializer = CollectorUninstallSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        collector_id = serializer.validated_data["collector_id"]
+        node_ids = serializer.validated_data["node_ids"]
+        _, error_response = authorize_node_ids(request, node_ids)
+        if error_response:
+            return error_response
+        task_id = InstallerService.uninstall_collector(collector_id, node_ids)
+        uninstall_collector.delay(task_id)
         return WebUtils.response_success(dict(task_id=task_id))
 
     @action(

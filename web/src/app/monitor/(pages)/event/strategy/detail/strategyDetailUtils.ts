@@ -1730,16 +1730,57 @@ export const shouldDrawPreviewThreshold = ({
   );
 };
 
+export interface MetricSelectOption {
+  displayLabel: string;
+  name: string;
+  value: string;
+}
+
+/** 策略指标下拉叶子：选中框用展示名，value 与 name 都保持 metric.name。 */
 export const buildMetricSelectOption = (
   metric: MetricItem,
   unitList: UnitListItem[]
-): { label: string; value: string } => {
+): MetricSelectOption => {
   const displayName = metric.display_name || metric.name;
   const displayUnit = resolveMetricDisplayUnit(metric.unit, unitList);
+  const displayLabel = displayUnit
+    ? `${displayName}（${displayUnit}）`
+    : displayName;
   return {
-    label: displayUnit ? `${displayName}（${displayUnit}）` : displayName,
+    displayLabel,
+    name: metric.name,
     value: metric.name
   };
+};
+
+const metricSelectSearchText = (value: unknown): string =>
+  typeof value === 'string' ? value.toLowerCase() : '';
+
+/**
+ * 叶子按展示名或 metric.name 做忽略大小写的子串匹配。
+ * 带 options 的分组返回 false，避免分组名命中后 Ant Design 留下全部子项。
+ */
+export const metricSelectOptionMatches = (
+  option:
+    | {
+        displayLabel?: unknown;
+        name?: unknown;
+        options?: unknown;
+      }
+    | undefined,
+  input: string
+): boolean => {
+  if (!option || Array.isArray(option.options)) {
+    return false;
+  }
+  const query = input.trim().toLowerCase();
+  if (!query) {
+    return true;
+  }
+  return (
+    metricSelectSearchText(option.displayLabel).includes(query) ||
+    metricSelectSearchText(option.name).includes(query)
+  );
 };
 
 // 现有 page.tsx 的 filterInvalidUnit 逻辑上提到 utils(行为完全一致,签名兼容)

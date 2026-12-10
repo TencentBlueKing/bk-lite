@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { jobBadge, upstreamJobOutputs } from './job-node-config';
 import { JobNodeSettings } from './job-node-settings';
+import { renderItsm as render } from '../test-utils';
 
 const listJobOptions = vi.hoisted(() => vi.fn());
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => ({ ready: true, listJobOptions }) }));
@@ -83,6 +84,14 @@ it('设计画布区分单次、逐项及分批执行，并兼容旧逐行配置'
   expect(jobBadge({ table_key: 'vms' })).toContain('逐项');
   expect(jobBadge({ mode: 'each', batch_size: 2 })).toContain('每批 2 项');
   expect(jobBadge({ mode: 'each', dispatch_mode: 'parallel' })).toContain('并发');
+});
+
+it('作业节点徽标可按界面语言翻译', () => {
+  const translations: Record<string, string> = {
+    'itsm.design.jobBadge.job': 'Job',
+    'itsm.design.jobBadge.once': 'Single run',
+  };
+  expect(jobBadge({ mode: 'once' }, id => translations[id] || id)).toBe('Job · Single run');
 });
 
 it('仅提供有向上游集成结果，排除当前、下游及孤立节点', () => {

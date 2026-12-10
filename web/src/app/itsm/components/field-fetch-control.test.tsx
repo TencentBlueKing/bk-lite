@@ -1,5 +1,6 @@
 import React from 'react';
-import { cleanup, render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { cleanup, screen, waitFor, fireEvent } from '@testing-library/react';
+import { renderItsm as render } from '../test-utils';
 import { Form, Input, Radio, TreeSelect } from 'antd';
 import { afterEach, expect, it, vi } from 'vitest';
 import { FieldFetchControl, ScopedFetchControl } from './field-fetch-control';

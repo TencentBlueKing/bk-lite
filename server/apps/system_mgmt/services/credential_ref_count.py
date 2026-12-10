@@ -11,10 +11,12 @@ REF_QUERY_MAX_IDS = 100
 REF_MODULE_CMDB = "cmdb"
 REF_MODULE_MONITOR = "monitor"
 REF_MODULE_JOB = "job"
+REF_MODULE_OPSPILOT = "opspilot"
 REF_NATS_METHODS = {
     REF_MODULE_CMDB: "cmdb_count_credential_refs",
     REF_MODULE_MONITOR: "monitor_count_credential_refs",
     REF_MODULE_JOB: "job_count_credential_refs",
+    REF_MODULE_OPSPILOT: "opspilot_count_credential_refs",
 }
 INQUIRY_STARTED_TEMPLATE = "event=credential_ref_count_inquiry_started method=%s module=%s id_count=%s"
 INQUIRY_FINISHED_TEMPLATE = "event=credential_ref_count_inquiry_finished method=%s module=%s outcome=%s id_count=%s"
@@ -33,6 +35,7 @@ def _live_queriers():
         (REF_MODULE_CMDB, _nats_querier(REF_NATS_METHODS[REF_MODULE_CMDB])),
         (REF_MODULE_MONITOR, _nats_querier(REF_NATS_METHODS[REF_MODULE_MONITOR])),
         (REF_MODULE_JOB, _nats_querier(REF_NATS_METHODS[REF_MODULE_JOB])),
+        (REF_MODULE_OPSPILOT, _nats_querier(REF_NATS_METHODS[REF_MODULE_OPSPILOT])),
     )
 
 

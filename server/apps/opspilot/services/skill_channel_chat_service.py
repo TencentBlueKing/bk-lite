@@ -55,6 +55,7 @@ from apps.opspilot.services.skill_memory_service import (
     snapshot_pending_messages,
 )
 from apps.opspilot.services.skill_package.runtime import build_skill_package_prompt, build_skill_package_strategy, hydrate_skill_packages
+from apps.opspilot.services.user_text_limit import refusal_for_user_text
 from apps.opspilot.services.wiki.chat_material_service import actor_for_platform_user, external_actor
 from apps.opspilot.services.wiki.parsed_media_service import (
     _STORED_MEDIA_PROXY_URL_RE,
@@ -1587,6 +1588,16 @@ def _store_im_assistant(conversation: SkillConversation, content: str) -> str:
     return content
 
 
+# 这些渠道只回纯文本。序号选择沿用 feishu_text_choice，飞书 webhook 仍由调用方按会话决定。
+PLAIN_TEXT_CHOICE_CHANNEL_TYPES = frozenset(
+    {
+        SkillChannelChoices.ENTERPRISE_WECHAT,
+        SkillChannelChoices.ENTERPRISE_WECHAT_AIBOT,
+        SkillChannelChoices.DINGTALK,
+    }
+)
+
+
 def execute_skill_channel_im_sync(
     *,
     channel: SkillChannel,
@@ -1594,6 +1605,7 @@ def execute_skill_channel_im_sync(
     external_user_id: str,
     session_id: str | None = None,
     download_origin: str = "",
+    feishu_text_choice: bool = False,
 ) -> str:
     """IM 异步任务内同步执行单 Agent，落库后返回纯文本回复。"""
     from apps.opspilot.services.chat_service import chat_service
@@ -1615,6 +1627,10 @@ def execute_skill_channel_im_sync(
     decision = begin_im_turn(channel, actor, user_message)
     if decision.action == "reply":
         return _store_im_assistant(conversation, decision.reply)
+
+    refusal = refusal_for_user_text(user_message)
+    if refusal:
+        return refusal
 
     prompt = user_message
     history = None
@@ -1641,6 +1657,8 @@ def execute_skill_channel_im_sync(
         history = _history_from_conversation(target, skill.conversation_window_size or 10)
     params["chat_history"] = history
     params["skill_session_id"] = target.session_id
+    if feishu_text_choice or getattr(channel, "channel_type", "") in PLAIN_TEXT_CHOICE_CHANNEL_TYPES:
+        params["feishu_text_choice"] = True
     if actor is not None:
         attach_server_tool_actor(params, channel_id=channel.id, user_id=actor.id, conversation_id=target.id)
     from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY, issue_attachment_grant
@@ -1665,6 +1683,26 @@ def execute_skill_channel_im_sync(
     return _store_im_assistant(target, content)
 
 
+def _turn_material(user_message, attachment_ids, distribute_file_ids, external_user_id, request):
+    """收下本轮原文和已授权附件。超长文本或空消息在这里拒绝。"""
+    persist_text = persistable_user_message_text(user_message)
+    try:
+        ids = normalize_attachment_ids(attachment_ids)
+        attachments = []
+        if ids:
+            attachments = load_sendable_attachments(ids, external_user_id, str(get_current_team(request, "0")))
+    except ChatAttachmentError as exc:
+        raise SkillChannelChatError(exc.message, status=exc.status) from exc
+    refusal = refusal_for_user_text(persist_text)
+    if refusal:
+        raise SkillChannelChatError(refusal)
+    if not (persist_text or "").strip() and not attachments and not distribute_file_ids:
+        raise SkillChannelChatError("message 必填", status=400)
+    if not (persist_text or "").strip() and distribute_file_ids:
+        persist_text = "请分发刚才上传的文件"
+    return persist_text, attachments
+
+
 def stream_skill_channel_chat(
     *,
     channel: SkillChannel,
@@ -1679,6 +1717,7 @@ def stream_skill_channel_chat(
     include_message_receipt: bool = False,
     choice_id: str | None = None,
     choice_option: str | None = None,
+    choice_options: list[str] | None = None,
     reply_to_choice_id: str | None = None,
 ) -> StreamingHttpResponse:
     skill = channel.skill
@@ -1692,18 +1731,7 @@ def stream_skill_channel_chat(
         except CallerIdentityError as e:
             return create_error_stream_response(str(e))
         organization_id = caller["team_id"]
-    persist_text = persistable_user_message_text(user_message)
-    try:
-        ids = normalize_attachment_ids(attachment_ids)
-        attachments = []
-        if ids:
-            attachments = load_sendable_attachments(ids, external_user_id, str(get_current_team(request, "0")))
-    except ChatAttachmentError as exc:
-        raise SkillChannelChatError(exc.message, status=exc.status) from exc
-    if not (persist_text or "").strip() and not attachments and not distribute_file_ids:
-        raise SkillChannelChatError("message 必填", status=400)
-    if not (persist_text or "").strip() and distribute_file_ids:
-        persist_text = "请分发刚才上传的文件"
+    persist_text, attachments = _turn_material(user_message, attachment_ids, distribute_file_ids, external_user_id, request)
     conversation = get_or_create_conversation(channel, external_user_id, session_id)
     user_row = append_message(conversation, SkillConversationMessage.ROLE_USER, persist_text, organization_id=organization_id)
     if attachments:
@@ -1723,6 +1751,8 @@ def stream_skill_channel_chat(
     llm_model = getattr(skill, "llm_model", None)
     token_budget = attachment_token_budget(llm_model)
     include_images = llm_model is None or getattr(llm_model, "is_multimodal", True)
+    params["cluster_user_text"] = persist_text
+    params["cluster_attachment_ids"] = [attachment.id for attachment in attachments]
     injected_message, remaining_budget = compose_user_message(
         user_message,
         attachments,
@@ -1797,11 +1827,8 @@ def stream_skill_channel_chat(
         session_key=conversation.session_id,
     )
 
-    current_ip = request.META.get("HTTP_X_FORWARDED_FOR")
-    if current_ip:
-        current_ip = current_ip.split(",")[0].strip()
-    else:
-        current_ip = request.META.get("REMOTE_ADDR", "")
+    forwarded_ip = request.META.get("HTTP_X_FORWARDED_FOR")
+    current_ip = forwarded_ip.split(",")[0].strip() if forwarded_ip else request.META.get("REMOTE_ADDR", "")
 
     if channel.channel_type in PLATFORM_OR_WEB:
         params[AUTHORING_EXTRA_KEY] = authoring_context(user, channel.channel_type)
@@ -1809,6 +1836,8 @@ def stream_skill_channel_chat(
         params["choice_id"] = str(choice_id)
     if choice_option:
         params["choice_option"] = str(choice_option)
+    if choice_options is not None:
+        params["choice_options"] = choice_options
     if reply_to_choice_id is not None:
         params["reply_to_choice_id"] = reply_to_choice_id
     base_response = stream_agui_chat(params, skill.name, ingest_kwargs, current_ip, persist_text, skill_id=skill.id)

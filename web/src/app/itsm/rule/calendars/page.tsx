@@ -75,7 +75,7 @@ export default function CalendarsPage() {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
       <div className="flex min-h-0 flex-1 flex-col">
-        <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: '搜索名称或标识' }} actions={<ItsmCreateButton onClick={() => startEdit()} />} />
+        <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, label: t('itsm.rule.calendarPage.search'), placeholder: t('itsm.admin.searchName') }} actions={<ItsmCreateButton onClick={() => startEdit()}>{t('itsm.rule.calendarPage.newCalendar')}</ItsmCreateButton>} />
         <CustomTable fill queryKey={keyword}
           rowKey="id"
           dataSource={items.filter(item => `${item.name}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
@@ -84,7 +84,7 @@ export default function CalendarsPage() {
             { title: t('itsm.portal.name'), dataIndex: 'name', key: 'name', render: (value: string, item: CalendarItem) => <ItsmListEntry onClick={() => startEdit(item)}>{value}</ItsmListEntry> },
             { title: t('itsm.rule.workdays'), dataIndex: 'work_days', key: 'work_days', render: (value: number[]) => (value || []).map((day) => daysOptions.find((item) => item.value === day)?.label).filter(Boolean).join('、') },
             { title: t('itsm.rule.range'), key: 'range', render: (_value: unknown, item: CalendarItem) => `${item.work_start}-${item.work_end}` },
-            { title: '时区', dataIndex: 'timezone', key: 'timezone' },
+            { title: t('itsm.rule.calendarPage.timezone'), dataIndex: 'timezone', key: 'timezone' },
             { fixed: 'right' as const, width: 120, title: t('itsm.ticket.action'), key: 'actions', render: (_value: unknown, item: CalendarItem) => <ItsmRowActions items={[{key: 'action-0', label: t('itsm.common.edit'), kind: 'edit' as const, onClick: () => startEdit(item)}]} /> },
           ]}
         />
@@ -97,7 +97,7 @@ export default function CalendarsPage() {
           <FieldRow label={t('itsm.rule.workdays')} align="start">
             <Checkbox.Group options={daysOptions} value={days} onChange={(value) => setDays(value as number[])} />
           </FieldRow>
-          <FieldRow label="时区"><Input aria-label="服务窗口时区" placeholder="例如 Asia/Shanghai" value={zone} onChange={event => setZone(event.target.value)} /></FieldRow>
+          <FieldRow label={t('itsm.rule.calendarPage.timezone')}><Input aria-label={t('itsm.rule.calendarPage.timezone')} placeholder={t('itsm.rule.calendarPage.timezoneExample')} value={zone} onChange={event => setZone(event.target.value)} /></FieldRow>
           <FieldRow label={t('itsm.rule.range')}>
             <div className="flex gap-2">
               <Input placeholder={t('itsm.rule.start')} value={start} onChange={(event) => setStart(event.target.value)} />

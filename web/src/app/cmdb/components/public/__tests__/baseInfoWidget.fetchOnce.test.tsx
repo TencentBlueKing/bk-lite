@@ -11,6 +11,7 @@ const apis = vi.hoisted(() => ({
     inst_name: 'web-1',
   })),
   getModelAttrGroupsFullInfo: vi.fn(async () => ({
+    model_name: '主机',
     groups: [{ id: 1, name: 'base', attrs: [] }],
   })),
 }));
@@ -32,6 +33,9 @@ vi.mock('@/app/cmdb/api', () => ({
 
 vi.mock('@/app/cmdb/context/common', () => ({
   useCmdbUserList: () => [],
+  useCommon: () => ({
+    modelList: [{ model_id: 'host', model_name: '目录主机', icn: 'cc-host' }],
+  }),
 }));
 
 vi.mock('@/app/cmdb/(pages)/assetData/detail/baseInfo/list', () => ({
@@ -91,8 +95,42 @@ describe('cmdb base info public widget fetch once', () => {
 
   it('renders open-in-cmdb link in self when onHeaderAction is absent', async () => {
     render(<BaseInfoWidget instUuid={INST_UUID} />);
+    const link = await screen.findByRole('link', { name: 'Model.openInCmdb' });
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
     await waitFor(() => {
-      expect(screen.getByRole('link', { name: 'Model.openInCmdb' })).toBeTruthy();
+      const query = new URL(link.getAttribute('href') || '', 'http://localhost').searchParams;
+      expect(query.get('inst_uuid')).toBe(INST_UUID);
+      expect(query.get('inst_name')).toBe('web-1');
+      expect(query.get('model_id')).toBe('host');
+      expect(query.get('model_name')).toBe('主机');
+      expect(query.get('icn')).toBe('cc-host');
+      expect(query.get('screen')).toBeNull();
     });
+  });
+
+  it('uses ip_addr on the href when the instance has no name', async () => {
+    apis.getInstanceDetail.mockResolvedValueOnce({
+      inst_uuid: INST_UUID,
+      model_id: 'host',
+      ip_addr: '10.24.10.13',
+    });
+    render(<BaseInfoWidget instUuid={INST_UUID} />);
+    const link = await screen.findByRole('link', { name: 'Model.openInCmdb' });
+    await waitFor(() => {
+      const query = new URL(link.getAttribute('href') || '', 'http://localhost').searchParams;
+      expect(query.get('inst_name')).toBeNull();
+      expect(query.get('ip_addr')).toBe('10.24.10.13');
+      expect(query.get('model_name')).toBe('主机');
+    });
+  });
+
+  it('keeps the new-tab link when instance detail fails', async () => {
+    apis.getInstanceDetail.mockRejectedValueOnce(new Error('missing'));
+    render(<BaseInfoWidget instUuid={INST_UUID} />);
+    const link = await screen.findByRole('link', { name: 'Model.openInCmdb' });
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('href')).toContain(`inst_uuid=${INST_UUID}`);
+    expect(screen.getByText('common.loadFailed')).toBeTruthy();
   });
 });

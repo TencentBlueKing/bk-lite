@@ -1,5 +1,6 @@
 import React from 'react';
-import { fireEvent, render, screen, cleanup } from '@testing-library/react';
+import { fireEvent, screen, cleanup } from '@testing-library/react';
+import { renderItsm as render } from '../test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ItsmRowActions, ItsmListToolbar } from './list-controls';
 vi.mock('@/components/more-actions-dropdown', () => ({ default: ({ items }: { items: Array<{key:string;label:React.ReactNode;disabled?:boolean;onClick?:()=>void;confirm?:{title:React.ReactNode}}> }) => <div aria-label="更多操作">{items.map(item => <button key={item.key} disabled={item.disabled} onClick={item.onClick}>{item.label}{item.confirm && <span>需确认</span>}</button>)}</div> }));

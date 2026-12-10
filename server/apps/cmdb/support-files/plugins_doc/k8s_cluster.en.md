@@ -48,6 +48,7 @@ This plugin does not require username/password credentials. Key points:
 | memory | Total memory |
 | storage | Storage capacity |
 | role | Node role |
+| tag | Node labels, written over the model tag field |
 
 **Pod (k8s_pod)**
 
@@ -63,6 +64,7 @@ This plugin does not require username/password credentials. Key points:
 | limit_memory | Memory Limit |
 | request_cpu | CPU Request |
 | request_memory | Memory Request |
+| tag | Pod labels, written over the model tag field |
 
 **Workload (k8s_workload)**
 
@@ -71,13 +73,15 @@ This plugin does not require username/password credentials. Key points:
 | name | Workload name |
 | workload_type | Workload type (deployment / daemonset / statefulset / job / cronjob / replicaset) |
 | replicas | Replica count |
-| labels | Labels |
+| labels | Pod template labels from last-applied-configuration |
+| tag | Workload labels, written over the model tag field |
 
 **Namespace (k8s_namespace)**
 
 | Key | Description |
 | :--- | :--- |
 | name | Namespace name |
+| tag | Namespace labels, written over the model tag field |
 
 **Relationships**
 - `namespace belong cluster`: Namespace belongs to the cluster.

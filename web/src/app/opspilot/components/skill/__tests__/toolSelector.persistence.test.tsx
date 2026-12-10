@@ -15,6 +15,11 @@ const { fetchSkillTools } = vi.hoisted(() => ({
   ]),
 }));
 vi.mock('@/app/opspilot/api/skill', () => ({ useSkillApi: () => ({ fetchSkillTools }) }));
+vi.mock('@/components/credential-picker', () => ({
+  default: ({ onChange }: { onChange?: (value: string) => void }) => (
+    <button type="button" onClick={() => onChange?.('crd-vault-1')}>pick vault</button>
+  ),
+}));
 vi.mock('../operateModal', () => ({ default: ({ visible, onOk }: { visible: boolean; onOk: (ids: number[]) => void }) => visible ? <>
   <button onClick={() => onOk([1, 2])}>select SSH</button>
   <button onClick={() => onOk([5])}>select MCP</button>
@@ -32,7 +37,7 @@ it('preserves the newly saved Kubernetes instances when adding another tool', as
   const initial = [{ id: 1, name: 'K8s', rawName: 'kubernetes', kwargs: [{ key: 'kubernetes_instances', value: JSON.stringify([{ id: 'first', name: 'First', kubeconfig_data: 'first-config' }]) }] }];
   render(<Editor initial={initial} onChange={onChange} />);
   await screen.findByText('K8s');
-  fireEvent.click(screen.getByText('skill.configureTool'));
+  fireEvent.click(screen.getByRole('button', { name: 'skill.configureTool' }));
   fireEvent.click(screen.getByRole('button', { name: /common.add/ }));
   fireEvent.change(screen.getByPlaceholderText('tool.kubernetes.kubeconfigDataPlaceholder'), { target: { value: 'second-config' } });
   fireEvent.click(screen.getByText('save config'));
@@ -104,6 +109,77 @@ it('does not attach saved connection parameters to another tool now occupying it
   expect(skillToolUpdate(onChange.mock.lastCall![0], original).tools).toEqual([
     original[0], { id: 2, name: 'ssh', icon: 'gongjuji', kwargs: [] },
   ]);
+});
+
+it('keeps a vault ssh credential on the saved tool and the skill payload', async () => {
+  window.matchMedia = vi.fn().mockReturnValue({
+    matches: false,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  const onChange = vi.fn();
+  const initial: SelectTool[] = [{
+    id: 2,
+    name: 'SSH',
+    rawName: 'ssh',
+    kwargs: [{ key: 'ssh_key_path', value: '/tmp/manual-key' }],
+  }];
+  render(<Editor initial={initial} onChange={onChange} />);
+  await screen.findByText('SSH');
+  fireEvent.click(screen.getByRole('button', { name: 'skill.configureTool' }));
+  fireEvent.mouseDown(screen.getByRole('combobox'));
+  fireEvent.click(await screen.findByText('凭据管理'));
+  fireEvent.click(screen.getByText('pick vault'));
+  fireEvent.click(screen.getByText('save config'));
+  await waitFor(() => expect(onChange).toHaveBeenCalled());
+  const saved = onChange.mock.lastCall![0][0];
+  expect(saved.credential_source).toBe('vault');
+  expect(saved.credential_id).toBe('crd-vault-1');
+  expect(saved.kwargs).toEqual([expect.objectContaining({ key: 'ssh_key_path', value: '/tmp/manual-key' })]);
+  expect(JSON.stringify(saved)).not.toContain('credential_actor');
+  const payload = skillToolUpdate(onChange.mock.lastCall![0], []).tools?.[0];
+  expect(payload).toEqual(expect.objectContaining({
+    name: 'ssh',
+    credential_source: 'vault',
+    credential_id: 'crd-vault-1',
+  }));
+  expect(payload?.kwargs).toEqual([expect.objectContaining({ key: 'ssh_key_path', value: '/tmp/manual-key' })]);
+  expect(JSON.stringify(payload)).not.toContain('credential_actor');
+});
+
+it('keeps a vault choice on a custom password when the config is saved', async () => {
+  window.matchMedia = vi.fn().mockReturnValue({
+    matches: false,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  const onChange = vi.fn();
+  const initial: SelectTool[] = [{
+    id: 9,
+    name: 'custom',
+    kwargs: [{ key: 'password', type: 'password', value: 'typed-secret', isRequired: true }],
+  }];
+  render(<Editor initial={initial} onChange={onChange} />);
+  await screen.findByText('custom');
+  fireEvent.click(screen.getByRole('button', { name: 'skill.configureTool' }));
+  fireEvent.mouseDown(screen.getByRole('combobox'));
+  fireEvent.click(await screen.findByText('凭据管理'));
+  fireEvent.click(screen.getByText('pick vault'));
+  fireEvent.click(screen.getByText('save config'));
+  await waitFor(() => expect(onChange).toHaveBeenCalled());
+  expect(onChange.mock.lastCall![0][0].kwargs).toEqual([
+    expect.objectContaining({
+      key: 'password',
+      credential_source: 'vault',
+      credential_id: 'crd-vault-1',
+    }),
+  ]);
+  expect(onChange.mock.lastCall![0][0].kwargs[0]).not.toHaveProperty('value');
+  expect(JSON.stringify(onChange.mock.lastCall![0][0].kwargs)).not.toContain('typed-secret');
 });
 
 it('scrubs historical monitor credentials when an edit retains an unavailable monitor binding', async () => {

@@ -3,8 +3,10 @@
 import { useEffect, useState } from 'react';
 import { Select, Spin } from 'antd';
 import { useItsmApi } from '../api/useItsmApi';
+import { useTranslation } from '@/utils/i18n';
 
 export function TicketTagSelector({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const { t } = useTranslation();
   const api = useItsmApi();
   const [keyword, setKeyword] = useState('');
   const [options, setOptions] = useState<{ value: string; label: string }[]>([]);
@@ -22,8 +24,8 @@ export function TicketTagSelector({ value, onChange }: { value: string; onChange
     }, 250);
     return () => { active = false; window.clearTimeout(timer); };
   }, [api.ready, api.searchTicketTags, keyword, refresh]);
-  return <Select aria-label="筛选标签" className="w-full" showSearch allowClear filterOption={false} placeholder="搜索并选择标签"
+  return <Select aria-label={t('itsm.ticketSocial.filterTags')} className="w-full" showSearch allowClear filterOption={false} placeholder={t('itsm.ticketSocial.searchTags')}
     value={value || undefined} options={options} loading={loading} onSearch={setKeyword} onChange={next => onChange(next || '')}
     onOpenChange={open => { if (open) setRefresh(current => current + 1); }}
-    notFoundContent={loading ? <Spin size="small" /> : error ? '加载失败，请重新展开重试' : '暂无可选标签'} />;
+    notFoundContent={loading ? <Spin size="small" /> : error ? t('itsm.ticketSocial.loadTagsFailed') : t('itsm.ticketSocial.noAvailableTags')} />;
 }

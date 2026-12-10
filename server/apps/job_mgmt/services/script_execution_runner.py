@@ -225,8 +225,15 @@ class ScriptExecutionRunner(ExecutionTaskBaseService):
             return script_content, None
 
         if script_type == ScriptType.SHELL:
-            escaped_params = " ".join(shlex.quote(token) for token in tokens)
-            return f"set -- {escaped_params}\n{script_content}", None
+            if any("\r" in token for token in tokens):
+                # The executor normalizes source line endings. Restore CR only after the script starts.
+                cr = '"$__bklite_job_arg_cr"'
+                escaped_params = " ".join(cr.join(shlex.quote(part) for part in token.split("\r")) for token in tokens)
+                preamble = f"__bklite_job_arg_cr=$(printf '\\r')\nset -- {escaped_params}\nunset __bklite_job_arg_cr\n"
+            else:
+                escaped_params = " ".join(shlex.quote(token) for token in tokens)
+                preamble = f"set -- {escaped_params}\n"
+            return preamble + script_content, None
 
         if script_type == ScriptType.PYTHON:
             # json 数组同时是合法的 Python 列表字面量，可安全注入空值/特殊字符

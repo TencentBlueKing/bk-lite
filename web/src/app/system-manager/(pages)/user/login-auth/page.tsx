@@ -25,6 +25,7 @@ import SystemManagerWorkbenchShell, {
   SystemManagerWorkbenchPanel,
 } from '@/app/system-manager/components/system-manager-workbench-shell';
 import IconFontSelector from '@/app/system-manager/components/user/IconFontSelector';
+import GroupTreeSelect from '@/components/group-tree-select';
 import { useIntegrationCenterApi } from '@/app/system-manager/api/integration-center';
 import {
   useLoginAuthApi,
@@ -43,7 +44,9 @@ import {
   getLoginAuthInstanceNotFoundContent,
   resolveLoginAuthProviderKey,
   resolveLoginAuthTemplate,
+  allowsEmptyLoginAuthDefaultGroup,
   isBuiltinLoginAuthBinding,
+  isLoginAuthDefaultGroupLocked,
   shouldShowLoginAuthUnmatchedUserAction,
 } from '@/app/system-manager/utils/loginAuthFormUtils';
 
@@ -71,6 +74,7 @@ const LoginAuthPage: React.FC = () => {
   const [availableInstancesLoading, setAvailableInstancesLoading] = useState(false);
   const [providers, setProviders] = useState<ProviderManifest[]>([]);
   const watchedIntegrationInstance = Form.useWatch('integration_instance', form);
+  const watchedUnmatchedUserAction = Form.useWatch('unmatched_user_action', form);
   const [pagination, setPagination] = useState({
     current: 1,
     total: 0,
@@ -123,6 +127,11 @@ const LoginAuthPage: React.FC = () => {
     [availableInstances, editingBinding, watchedIntegrationInstance],
   );
   const showUnmatchedUserAction = shouldShowLoginAuthUnmatchedUserAction(currentProviderKey);
+  const defaultGroupLocked = isLoginAuthDefaultGroupLocked(currentProviderKey);
+  const requireDefaultGroup = showUnmatchedUserAction
+    && watchedUnmatchedUserAction === 'create'
+    && !allowsEmptyLoginAuthDefaultGroup(currentProviderKey)
+    && !defaultGroupLocked;
   const unavailableEditingInstance = useMemo(
     () => getLoginAuthUnavailableEditingInstance(availableInstances, editingBinding),
     [availableInstances, editingBinding],
@@ -220,7 +229,9 @@ const LoginAuthPage: React.FC = () => {
       external_field: record.external_field,
       platform_field: record.platform_field,
       unmatched_user_action: record.unmatched_user_action,
-      default_group_name: record.default_group_name,
+      default_group_id: isLoginAuthDefaultGroupLocked(record.provider_key)
+        ? null
+        : (record.default_group_id ?? null),
     });
     fetchAvailableInstances();
     setModalVisible(true);
@@ -268,7 +279,10 @@ const LoginAuthPage: React.FC = () => {
         );
         message.success(t('common.saveSuccess'));
       } else {
-        const payload: LoginAuthBindingPayload = buildLoginAuthBindingPayload(values, currentProviderKey);
+        const payload: LoginAuthBindingPayload = buildLoginAuthBindingPayload(
+          values,
+          currentProviderKey,
+        );
         await createLoginAuthBinding(payload);
         message.success(t('common.addSuccess'));
         await fetchBindings();
@@ -297,8 +311,7 @@ const LoginAuthPage: React.FC = () => {
     const template = resolveLoginAuthTemplate(instanceId, availableInstances, providers);
     const nextIcon = providerKey;
     const nextExternalField = resolveLoginAuthDefaultExternalField(template);
-    // 微信新建绑定默认创建用户。飞书、企微、蓝鲸默认拒绝。
-    // 这四家都不在表单里填默认组织，空组织由后端进入 OpsPilotGuest。
+    // 微信新建绑定默认创建用户。其它登录认证默认拒绝。
     const nextUnmatchedAction = providerKey === 'wechat' ? 'create' : 'deny';
     setSelectedIcon(nextIcon);
     // Select onChange 同步写其它 Form 字段会触发 antd「circular references」警告
@@ -306,15 +319,15 @@ const LoginAuthPage: React.FC = () => {
       form.setFieldValue('icon', nextIcon);
       form.setFieldValue('external_field', nextExternalField);
       form.setFieldValue('unmatched_user_action', nextUnmatchedAction);
-      if (nextUnmatchedAction !== 'create') {
-        form.setFieldValue('default_group_name', '');
+      if (nextUnmatchedAction !== 'create' || isLoginAuthDefaultGroupLocked(providerKey)) {
+        form.setFieldValue('default_group_id', null);
       }
     });
   };
 
   const handleUnmatchedActionChange = (value: string) => {
     if (value !== 'create') {
-      form.setFieldValue('default_group_name', '');
+      form.setFieldValue('default_group_id', null);
     }
   };
 
@@ -606,6 +619,21 @@ const LoginAuthPage: React.FC = () => {
                       onChange={handleUnmatchedActionChange}
                     />
                   </Form.Item>
+                  {watchedUnmatchedUserAction === 'create' ? (
+                    <Form.Item
+                      name="default_group_id"
+                      label={t('system.user.loginAuthPage.defaultGroup')}
+                      rules={requireDefaultGroup ? [{ required: true, message: t('system.user.loginAuthPage.defaultGroupPlaceholder') }] : []}
+                      extra={defaultGroupLocked ? t('system.user.loginAuthPage.wechatDefaultGroupLocked') : undefined}
+                    >
+                      <GroupTreeSelect
+                        multiple={false}
+                        allowClear={!defaultGroupLocked}
+                        disabled={defaultGroupLocked}
+                        placeholder={t('system.user.loginAuthPage.defaultGroupPlaceholder')}
+                      />
+                    </Form.Item>
+                  ) : null}
                 </>
               ) : null}
             </div>

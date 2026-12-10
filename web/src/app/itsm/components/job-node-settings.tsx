@@ -7,17 +7,11 @@ import type { FormFieldSchema } from '../types';
 import { subformColumns } from './subform-columns';
 import { jobBindings, jobFormFields, jobMode, type Binding, type BindingSource, type Option } from './job-node-config';
 import { getItsmInlineError, useItsmErrorText } from './error-feedback';
+import { useTranslation } from '@/utils/i18n';
 
 const tableTypes = new Set(['table', 'nestedTable', 'task', 'cab']);
 const collectionTypes = new Set([...tableTypes, 'checkbox', 'multiselect', 'user', 'group', 'attachment', 'multiUser',
   'multiCascade', 'userGroup', 'multiUserGroup', 'dateRange', 'multiCmdb', 'associateConfig', 'subProcessForm']);
-const sources: Option[] = [
-  { value: 'item', label: '当前项' }, { value: 'form', label: '表单字段' }, { value: 'system', label: '系统变量' },
-  { value: 'output', label: '上游输出' }, { value: 'literal', label: '固定值' },
-];
-const systemOptions = [
-  { value: 'id', label: '工单 ID' }, { value: 'sn', label: '工单号' }, { value: 'title', label: '工单标题' }, { value: 'creator', label: '提单人' },
-];
 export function JobNodeSettings({ config, fields, outputs = [], onChange }: {
   config: Record<string, unknown>;
   fields: FormFieldSchema[];
@@ -25,7 +19,15 @@ export function JobNodeSettings({ config, fields, outputs = [], onChange }: {
   onChange: (config: Record<string, unknown>) => void;
 }) {
   const t = useItsmErrorText();
+  const { t: translate } = useTranslation();
   const loadFailed = t('itsm.design.jobOptionsLoadFailed', '无法加载作业和执行目标');
+  const sources: Option[] = [
+    { value: 'item', label: t('itsm.design.jobSettings.currentItem', '当前项') }, { value: 'form', label: t('itsm.design.jobSettings.formField', '表单字段') }, { value: 'system', label: t('itsm.design.jobSettings.systemVariable', '系统变量') },
+    { value: 'output', label: t('itsm.design.jobSettings.upstreamOutput', '上游输出') }, { value: 'literal', label: t('itsm.design.jobSettings.fixedValue', '固定值') },
+  ];
+  const systemOptions = [
+    { value: 'id', label: t('itsm.design.jobSettings.ticketId', '工单 ID') }, { value: 'sn', label: t('itsm.design.jobSettings.ticketNumber', '工单号') }, { value: 'title', label: t('itsm.design.jobSettings.ticketTitle', '工单标题') }, { value: 'creator', label: t('itsm.design.jobSettings.creator', '提单人') },
+  ];
   const { ready, listJobOptions } = useItsmApi();
   const [options, setOptions] = useState<WorkflowJobOptions>();
   const [error, setError] = useState('');
@@ -49,8 +51,8 @@ export function JobNodeSettings({ config, fields, outputs = [], onChange }: {
   const selectedField = form.find(field => `form.${field.key}` === collection);
   const table = selectedField && tableTypes.has(selectedField.type) ? selectedField : undefined;
   const itemOptions = table
-    ? subformColumns(table).filter(field => !collectionTypes.has(field.type)).map(field => ({ value: field.key, label: field.label }))
-    : [{ value: '', label: '当前项整体' }];
+    ? subformColumns(table, translate).filter(field => !collectionTypes.has(field.type)).map(field => ({ value: field.key, label: field.label }))
+    : [{ value: '', label: t('itsm.design.jobSettings.currentItemWhole', '当前项整体') }];
   const variables = { item: itemOptions, form: fieldOptions, output: outputs, system: systemOptions };
   const params = jobBindings(config);
   const script = options?.scripts.find(item => item.id === config.script_id);
@@ -71,31 +73,31 @@ export function JobNodeSettings({ config, fields, outputs = [], onChange }: {
   }
   const stableParams = Object.fromEntries(Object.entries(params).filter(([, binding]) => binding.source !== 'item'));
   return <>
-    {error && <Alert type="error" message={error} action={<Button size="small" onClick={() => { setError(''); setAttempt(value => value + 1); }}>重新加载</Button>} />}
-    <span className="text-xs">已有作业</span>
-    <Select {...common} aria-label="已有作业" placeholder="选择作业平台脚本" value={config.script_id as number | undefined}
+    {error && <Alert type="error" message={error} action={<Button size="small" onClick={() => { setError(''); setAttempt(value => value + 1); }}>{t('itsm.design.jobSettings.reload', '重新加载')}</Button>} />}
+    <span className="text-xs">{t('itsm.design.jobSettings.existingJob', '已有作业')}</span>
+    <Select {...common} aria-label={t('itsm.design.jobSettings.existingJob', '已有作业')} placeholder={t('itsm.design.jobSettings.chooseJobScript', '选择作业平台脚本')} value={config.script_id as number | undefined}
       loading={!options && !error} options={options?.scripts.map(({ id, name }) => ({ value: id, label: name }))}
       onChange={script_id => update({ script_id, params: {} })} />
-    <span className="text-xs">执行目标</span>
-    <Select {...common} aria-label="执行目标" placeholder="选择目标主机" value={config.target_id as number | undefined}
+    <span className="text-xs">{t('itsm.design.jobSettings.executionTarget', '执行目标')}</span>
+    <Select {...common} aria-label={t('itsm.design.jobSettings.executionTarget', '执行目标')} placeholder={t('itsm.design.jobSettings.chooseTargetHost', '选择目标主机')} value={config.target_id as number | undefined}
       loading={!options && !error} options={options?.targets.map(({ id, name }) => ({ value: id, label: name }))}
       onChange={target_id => update({ target_id })} />
-    <span className="text-xs">执行方式</span>
-    <Select aria-label="执行方式" value={mode} options={[{ value: 'once', label: '单次执行' }, { value: 'each', label: '逐项执行' }]}
+    <span className="text-xs">{t('itsm.design.jobSettings.executionMode', '执行方式')}</span>
+    <Select aria-label={t('itsm.design.jobSettings.executionMode', '执行方式')} value={mode} options={[{ value: 'once', label: t('itsm.design.jobSettings.runOnce', '单次执行') }, { value: 'each', label: t('itsm.design.jobSettings.forEachItem', '逐项执行') }]}
       onChange={mode => update({ mode, params: stableParams })} />
     {mode === 'each' && <>
-      <span className="text-xs">执行集合</span>
-      <Select {...common} aria-label="执行集合" placeholder="选择集合字段或上游输出" value={collection || undefined}
+      <span className="text-xs">{t('itsm.design.jobSettings.executionCollection', '执行集合')}</span>
+      <Select {...common} aria-label={t('itsm.design.jobSettings.executionCollection', '执行集合')} placeholder={t('itsm.design.jobSettings.chooseCollectionOrOutput', '选择集合字段或上游输出')} value={collection || undefined}
         options={[
-          { label: '表单字段', options: form.filter(field => collectionTypes.has(field.type)).map(field => ({ value: `form.${field.key}`, label: field.label })) },
-          { label: '上游输出', options: outputs.map(option => ({ ...option, value: `output.${option.value}` })) },
+          { label: t('itsm.design.jobSettings.formField', '表单字段'), options: form.filter(field => collectionTypes.has(field.type)).map(field => ({ value: `form.${field.key}`, label: field.label })) },
+          { label: t('itsm.design.jobSettings.upstreamOutput', '上游输出'), options: outputs.map(option => ({ ...option, value: `output.${option.value}` })) },
         ]}
         onChange={collection => update({ collection, params: stableParams })} />
-      <span className="text-xs">调度方式</span>
-      <Select aria-label="调度方式" value={dispatchMode} options={[{ value: 'parallel', label: '并发执行全部项' }, { value: 'batch', label: '分批执行' }]}
+      <span className="text-xs">{t('itsm.design.jobSettings.scheduleMode', '调度方式')}</span>
+      <Select aria-label={t('itsm.design.jobSettings.scheduleMode', '调度方式')} value={dispatchMode} options={[{ value: 'parallel', label: t('itsm.design.jobSettings.parallelAll', '并发执行全部项') }, { value: 'batch', label: t('itsm.design.jobSettings.runInBatches', '分批执行') }]}
         onChange={dispatch_mode => update({ dispatch_mode, ...(dispatch_mode === 'batch' ? { batch_size: 1 } : {}) })} />
-      {dispatchMode === 'batch' && <><span className="text-xs">每批项数</span>
-      <InputNumber aria-label="每批项数" className="!w-full" min={1} max={100} precision={0} placeholder="可选，1 至 100"
+      {dispatchMode === 'batch' && <><span className="text-xs">{t('itsm.design.jobSettings.itemsPerBatch', '每批项数')}</span>
+      <InputNumber aria-label={t('itsm.design.jobSettings.itemsPerBatch', '每批项数')} className="!w-full" min={1} max={100} precision={0} placeholder={t('itsm.design.jobSettings.optionalBatchSizeHint', '可选，1 至 100')}
         value={config.batch_size as number | undefined} onChange={batch_size => {
           if (batch_size == null || (Number.isInteger(batch_size) && batch_size >= 1 && batch_size <= 100)) update({ batch_size });
         }} /></>}
@@ -105,15 +107,15 @@ export function JobNodeSettings({ config, fields, outputs = [], onChange }: {
       const source = binding?.source;
       return <React.Fragment key={param.name}>
         <span className="text-xs">{param.is_required && <span className="text-[var(--color-fail)]">* </span>}{param.label || param.name}</span>
-        <Select aria-label={`${param.name} 参数来源`} placeholder="选择参数来源" allowClear value={source}
+        <Select aria-label={translate('itsm.design.jobSettings.parameterSource', undefined, { name: param.label || param.name })} placeholder={t('itsm.design.jobSettings.chooseParameterSource', '选择参数来源')} allowClear value={source}
           options={sources.filter(option => option.value !== 'item' || mode === 'each')}
           onChange={(source?: BindingSource) => bind(param.name, source ? { source, key: '' } : undefined)} />
         {source && (source === 'literal' || (source === 'item' && collection.startsWith('output.'))
-          ? <Input aria-label={`参数 ${param.name}`} value={binding.key}
-              placeholder={source === 'literal' ? '输入固定值' : '输入属性名，留空传入当前项整体'}
+          ? <Input aria-label={translate('itsm.design.jobSettings.parameterLabel', undefined, { name: param.label || param.name })} value={binding.key}
+              placeholder={source === 'literal' ? t('itsm.design.jobSettings.enterFixedValue', '输入固定值') : t('itsm.design.jobSettings.enterPropertyNameOrWholeItem', '输入属性名，留空传入当前项整体')}
               onChange={event => bind(param.name, { source, key: event.target.value })} />
-          : <Select {...common} aria-label={`参数 ${param.name}`} value={binding.key || (source === 'item' && !table ? '' : undefined)}
-              placeholder="选择变量" options={variables[source]} onChange={key => bind(param.name, { source, key })} />)}
+          : <Select {...common} aria-label={translate('itsm.design.jobSettings.parameterLabel', undefined, { name: param.label || param.name })} value={binding.key || (source === 'item' && !table ? '' : undefined)}
+              placeholder={t('itsm.design.jobSettings.chooseVariable', '选择变量')} options={variables[source]} onChange={key => bind(param.name, { source, key })} />)}
       </React.Fragment>;
     })}
   </>;

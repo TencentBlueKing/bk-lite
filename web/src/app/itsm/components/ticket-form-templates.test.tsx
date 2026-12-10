@@ -1,8 +1,9 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App, Form, Input } from 'antd';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { TicketFormTemplates } from './ticket-form-templates';
+import { renderItsm } from '../test-utils';
 
 const api = vi.hoisted(() => ({
   ready: true,
@@ -36,7 +37,7 @@ beforeEach(() => {
 });
 
 it('未填完仍可保存当前内容为同流程模板', async () => {
-  render(<Example />);
+  renderItsm(<Example />);
   fireEvent.click(screen.getByRole('button', { name: '保存为模板' }));
   const dialog = screen.getByRole('dialog');
   fireEvent.change(within(dialog).getByRole('textbox', { name: '模板名称' }), { target: { value: '我的模板' } });
@@ -45,8 +46,8 @@ it('未填完仍可保存当前内容为同流程模板', async () => {
 });
 
 it('套用模板覆盖已填字段并清空未保存字段，再次打开仍可复用', async () => {
-  render(<Example />);
-  fireEvent.click(screen.getByRole('button', { name: '套用模板' }));
+  renderItsm(<Example />);
+  fireEvent.click(screen.getByRole('button', { name: '套用' }));
   const dialog = await screen.findByRole('dialog');
   expect(dialog.closest('.ant-modal-wrap')?.classList.contains('ant-modal-centered')).toBe(true);
   await within(dialog).findByText('常用申请');
@@ -55,6 +56,15 @@ it('套用模板覆盖已填字段并清空未保存字段，再次打开仍可�
   expect((screen.getByRole('textbox', { name: '数量' }) as HTMLInputElement).value).toBe('');
   expect((screen.getByRole('textbox', { name: '动态选项' }) as HTMLInputElement).value).toBe('');
   expect((screen.getByRole('textbox', { name: '明细' }) as HTMLInputElement).value).toBe('');
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '套用模板' })); });
+  await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '套用' })[0]); });
   expect(await screen.findByText('常用申请')).toBeTruthy();
+});
+
+it('英文环境本地化提单模板入口并保留用户模板名称', async () => {
+  renderItsm(<Example />, { locale: 'en' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Save as template' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText('Save request template')).toBeTruthy();
+  expect(within(dialog).getByRole('textbox', { name: 'Template name' })).toBeTruthy();
+  expect(within(dialog).getByRole('button', { name: 'Save template' })).toBeTruthy();
 });

@@ -118,9 +118,9 @@ export default function Page() {
       if (!workflowId) errors.workflow = t('itsm.rule.needWorkflow');
       try {
         values = JSON.parse(formData);
-        if (!values || Array.isArray(values) || typeof values !== 'object') errors.form = '表单参数需填写为 JSON 对象';
+        if (!values || Array.isArray(values) || typeof values !== 'object') errors.form = t('itsm.rule.schedulePage.formParametersMustBeObject');
       } catch {
-        errors.form = '表单参数需填写为 JSON 对象';
+        errors.form = t('itsm.rule.schedulePage.formParametersMustBeObject');
       }
     }
     setFieldErrors(errors);
@@ -143,8 +143,8 @@ export default function Page() {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
       <div className="flex min-h-0 flex-1 flex-col">
-        <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: '搜索任务名称' }} actions={<>
-          <Button onClick={() => setHistory({})}>执行记录</Button>
+        <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, label: t('itsm.rule.schedulePage.search'), placeholder: t('itsm.rule.schedulePage.searchPlaceholder') }} actions={<>
+          <Button onClick={() => setHistory({})}>{t('itsm.rule.schedulePage.runHistory')}</Button>
           {permissions.can_add && <ItsmCreateButton onClick={() => start()} />}
         </>} />
         <CustomTable fill queryKey={keyword}
@@ -157,13 +157,13 @@ export default function Page() {
             { title: t('itsm.rule.period'), dataIndex: 'cron', key: 'cron', render: (value: string) => value || '—' },
             { title: t('itsm.rule.taskType'), key: 'task', render: (_value: unknown, item: ScheduleItem) => parseAction(item.action).task === 'remind' ? t('itsm.rule.remind') : t('itsm.rule.createTicket') },
             { title: t('itsm.rule.notifyCol'), key: 'notify', render: (_value: unknown, item: ScheduleItem) => parseAction(item.action).notify ? t('itsm.rule.send') : t('itsm.rule.noSend') },
-            { title: '下次执行', dataIndex: 'next_run_at', render: (value: string | null) => value ? formatTicketTime(value) : '—' },
+            { title: t('itsm.rule.schedulePage.nextRun'), dataIndex: 'next_run_at', render: (value: string | null) => value ? formatTicketTime(value) : '—' },
             {
               title: t('itsm.admin.enable'),
               dataIndex: 'is_enabled',
               key: 'is_enabled',
               render: (value: boolean, item: ScheduleItem) => (
-                <Switch aria-label={`启用${item.name}`} checked={value} disabled={!permissions.can_edit} onChange={(checked) => {
+                <Switch aria-label={t('itsm.rule.schedulePage.enableTask', undefined, { name: item.name })} checked={value} disabled={!permissions.can_edit} onChange={(checked) => {
                   void api.updateResource('schedules', item.id, { is_enabled: checked }).then(load).catch((error: unknown) => showItsmError(error, t('itsm.common.saveFailed'), message.error));
                 }} />
               ),
@@ -173,7 +173,7 @@ export default function Page() {
               key: 'actions',
               render: (_value: unknown, item: ScheduleItem) => <ItsmRowActions items={[
                 { key: 'edit', label: t('itsm.common.edit'), kind: 'edit', hidden: !permissions.can_edit, onClick: () => start(item) },
-                { key: 'history', label: '查看执行记录', kind: 'history', onClick: () => setHistory({ id: item.id, name: item.name }) },
+                { key: 'history', label: t('itsm.rule.schedulePage.viewRunHistory'), kind: 'history', onClick: () => setHistory({ id: item.id, name: item.name }) },
                 { key: 'delete', label: t('itsm.common.delete'), kind: 'delete', hidden: !permissions.can_delete, danger: true, confirm: { title: t('itsm.rule.deleteSchedule') }, onClick: () => api.deleteResource('schedules', item.id).then(load) },
               ]} />,
             },
@@ -184,7 +184,7 @@ export default function Page() {
       <OperateModal formValue={{name,mode,cron,onceAt,task,workflowId,notify,formData}} title={editing ? t('itsm.rule.editSchedule') : t('itsm.rule.newSchedule')} open={open} onCancel={() => setOpen(false)} onOk={save}>
         <div className="flex flex-col gap-6 text-sm">
           <FieldRow label={t('itsm.portal.name')}>
-            <Input aria-label="任务名称" maxLength={128} value={name} onChange={(event) => setName(event.target.value)} />
+            <Input aria-label={t('itsm.rule.schedulePage.taskName')} maxLength={128} value={name} onChange={(event) => setName(event.target.value)} />
           </FieldRow>
           <FieldRow label={t('itsm.rule.mode')}>
             <Radio.Group value={mode} onChange={(event) => setMode(event.target.value)}>
@@ -194,11 +194,11 @@ export default function Page() {
           </FieldRow>
           {mode === 'once' ? (
             <FieldRow label={t('itsm.rule.once')}>
-              <DatePicker aria-label="执行时间" showTime className="w-full" value={onceAt ? dayjs(onceAt) : null} onChange={(value) => setOnceAt(value ? value.toISOString() : '')} />
+              <DatePicker aria-label={t('itsm.rule.schedulePage.runAt')} showTime className="w-full" value={onceAt ? dayjs(onceAt) : null} onChange={(value) => setOnceAt(value ? value.toISOString() : '')} />
             </FieldRow>
           ) : (
             <FieldRow label={t('itsm.rule.period')}>
-              <Input aria-label="Cron 表达式" placeholder={t('itsm.rule.cronHint')} value={cron} onChange={(event) => setCron(event.target.value)} />
+              <Input aria-label={t('itsm.rule.schedulePage.cronExpression')} placeholder={t('itsm.rule.cronHint')} value={cron} onChange={(event) => setCron(event.target.value)} />
             </FieldRow>
           )}
           <FieldRow label={t('itsm.rule.taskType')}>
@@ -206,10 +206,10 @@ export default function Page() {
           </FieldRow>
           {task === 'create_ticket' && <>
             <FieldRow label={t('itsm.ticket.flow')} required error={fieldErrors.workflow}>
-              <Select aria-label="目标流程" status={fieldErrors.workflow ? 'error' : undefined} showSearch optionFilterProp="label" className="w-full" placeholder={t('itsm.rule.pickWorkflow')} value={workflowId} options={workflows.map((item) => ({ value: item.id, label: item.name }))} onChange={value => { setFieldErrors(current => ({ ...current, workflow: undefined })); setWorkflowId(value); }} />
+              <Select aria-label={t('itsm.rule.schedulePage.targetWorkflow')} status={fieldErrors.workflow ? 'error' : undefined} showSearch optionFilterProp="label" className="w-full" placeholder={t('itsm.rule.pickWorkflow')} value={workflowId} options={workflows.map((item) => ({ value: item.id, label: item.name }))} onChange={value => { setFieldErrors(current => ({ ...current, workflow: undefined })); setWorkflowId(value); }} />
             </FieldRow>
-            <FieldRow label="提单参数" required error={fieldErrors.form} tip={'使用字段标识填写 JSON，例如 {"title":"例行巡检","priority":"normal"}。需填写目标流程的必填字段，未填写标题时使用任务名称。'}>
-              <Input.TextArea aria-label="提单参数" status={fieldErrors.form ? 'error' : undefined} rows={4} value={formData} onChange={event => { setFieldErrors(current => ({ ...current, form: undefined })); setFormData(event.target.value); }} />
+            <FieldRow label={t('itsm.rule.schedulePage.formParameters')} required error={fieldErrors.form} tip={t('itsm.rule.schedulePage.formParametersHint')}>
+              <Input.TextArea aria-label={t('itsm.rule.schedulePage.formParameters')} status={fieldErrors.form ? 'error' : undefined} rows={4} value={formData} onChange={event => { setFieldErrors(current => ({ ...current, form: undefined })); setFormData(event.target.value); }} />
             </FieldRow>
             <FieldRow label={t('itsm.rule.notifyCol')}>
               <Switch checked={notify} onChange={setNotify} />

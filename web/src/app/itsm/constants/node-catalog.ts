@@ -92,8 +92,16 @@ export const NODE_ACTIONS = [
 const nodeActionLabels = new Map(NODE_ACTIONS.map(({ value, label }) => [value, label]));
 const ticketActionLabels = new Map(Object.entries({ reject: '驳回', save: '保存', withdraw: '撤回', urge: '催办', suspend: '挂起', resume: '恢复', reopen: '重新打开' }));
 
-export const nodeActionLabel = (action: string) => nodeActionLabels.get(action) ?? action;
-export const ticketActionLabel = (action: string) => ticketActionLabels.get(action) ?? nodeActionLabel(action);
+type Translate = (id: string, defaultMessage?: string) => string;
+
+export const nodeActionLabel = (action: string, t?: Translate) => {
+  const fallback = nodeActionLabels.get(action);
+  return fallback && t ? t(`itsm.action.${action}`, fallback) : fallback ?? action;
+};
+export const ticketActionLabel = (action: string, t?: Translate) => {
+  const fallback = ticketActionLabels.get(action);
+  return fallback && t ? t(`itsm.ticketAction.${action}`, fallback) : fallback ?? nodeActionLabel(action, t);
+};
 export const displayActionLabel = ({ action, label }: NodeActionDisplay, defaultLabel = nodeActionLabel) => label?.trim() || defaultLabel(action);
 
 export function readNodeActionDisplay(value: unknown): NodeActionDisplay[] {
@@ -108,6 +116,8 @@ export function orderedNodeActions(actions: string[], display: NodeActionDisplay
   return [...order].filter(action => enabled.has(action)).map(action => presentation.get(action) ?? { action });
 }
 
-export function runningNodeLabel(type: string) {
-  return ['call', 'subprocess', 'subprocess_submit'].includes(type) ? '等待子流程办理' : '执行中';
+export function runningNodeLabel(type: string, t?: Translate) {
+  return ['call', 'subprocess', 'subprocess_submit'].includes(type)
+    ? t?.('itsm.nodeRunning.subprocess', '等待子流程办理') ?? '等待子流程办理'
+    : t?.('itsm.nodeRunning.running', '执行中') ?? '执行中';
 }

@@ -546,7 +546,7 @@ const AccountAssociationPanel: React.FC<AccountAssociationPanelProps> = ({
         </div>
         <CustomTable
           rowKey="id"
-          scroll={{ x: '100%', y: 'calc(100vh - 280px)' }}
+          scroll={{ x: '100%', y: 'calc(100vh - 261px)' }}
           dataSource={recordRows}
           loading={recordsLoading}
           pagination={{

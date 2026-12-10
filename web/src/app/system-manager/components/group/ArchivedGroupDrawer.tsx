@@ -311,7 +311,7 @@ const ArchivedGroupDrawer: React.FC<ArchivedGroupDrawerProps> = ({
         <CustomTable
           rowKey="id"
           tableLayout="fixed"
-          scroll={{ y: 'calc(100vh - 205px)' }}
+          scroll={{ y: 'calc(100vh - 186px)' }}
           loading={loading}
           dataSource={tableData}
           columns={columns}

@@ -284,7 +284,7 @@ const AlgorithmDetail = ({ datasetType }: AlgorithmDetailProps) => {
           <CustomTable
             rowKey="id"
             className="mt-3"
-            scroll={{ x: '100%', y: 'calc(100vh - 420px)' }}
+            scroll={{ x: '100%', y: 'calc(100vh - 401px)' }}
             dataSource={tableData}
             columns={columns}
             pagination={pagination}

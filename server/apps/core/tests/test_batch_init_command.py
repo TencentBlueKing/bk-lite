@@ -87,7 +87,36 @@ def test_opspilot_init_seeds_workbench_skill_templates(calls):
     names = [name for name, _args, _kwargs in calls]
     assert "init_llm" not in names
     assert names[:2] == ["init_skill_templates", "parse_tools_yml"]
+    assert names[2] == "init_opspilot_credential_types"
     assert "init_chatflow" not in names
+
+
+def test_opspilot_credential_type_command_error_does_not_escape(monkeypatch):
+    names = []
+
+    def fake_call_command(name, *args, **kwargs):
+        names.append(name)
+        if name == "init_opspilot_credential_types":
+            raise CommandError("credential type seed failed")
+
+    monkeypatch.setattr(bi, "call_command", fake_call_command)
+    cmd = _make_command()
+    cmd._init_opspilot()
+
+    assert names[:2] == ["init_skill_templates", "parse_tools_yml"]
+    assert "init_opspilot_credential_types" in names
+    assert "init_skill_packages" in names
+    warnings = [message for message in cmd.stdout.messages if str(message).startswith("WARN:")]
+    assert len(warnings) == 1
+    assert "CommandError" in warnings[0]
+    assert "credential type seed failed" in warnings[0]
+
+
+def test_opspilot_credential_types_are_not_called_without_opspilot(calls):
+    _make_command().handle(apps="log", continue_on_error=False)
+    names = [name for name, _args, _kwargs in calls]
+    assert "log_init" in names
+    assert "init_opspilot_credential_types" not in names
 
 
 class TestHandleDispatch:

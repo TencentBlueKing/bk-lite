@@ -71,7 +71,18 @@ const virtualModules = new Map([
           key: option.key,
           'data-test': option.key,
           onClick: () => onSendMessage(option.label, { choiceId: activeChoiceId, optionKey: option.key }),
-        }, option.label))
+        }, option.label)),
+        activeChoice?.multiple && React.createElement('button', {
+          'data-test': 'submit-multiple',
+          onClick: () => {
+            const selected = activeChoice.options.slice(0, 2);
+            onSendMessage(selected.map(option => option.label).join(', '), {
+              choiceId: activeChoiceId,
+              optionKey: selected[0].key,
+              selectedKeys: selected.map(option => option.key),
+            });
+          },
+        }, 'submit multiple')
       );
     };`,
   ],
@@ -413,6 +424,44 @@ const sendCustomEvent = async (name, value) => {
   const frame = 'data: ' + JSON.stringify({ type: 'CUSTOM', name, value }) + '\n\n';
   await act(async () => globalThis.__chatTest.streamRun.onChunk(new TextEncoder().encode(frame)));
 };
+
+test('the chat request forwards all selected keys and keeps the legacy scalar', async () => {
+  const { root, container } = await mountChat({
+    sseUrl: 'https://example.test/chat',
+    customData: { choice_options: ['from custom data'] },
+  });
+  const originalFetch = globalThis.fetch;
+  const payloads = [];
+  globalThis.fetch = async (_url, init) => {
+    payloads.push(JSON.parse(init.body));
+    return new Response(null);
+  };
+  try {
+    const submit = find(container, node => node.attributes?.['data-test'] === 'submit');
+    await act(async () => Simulate.click(submit));
+    await globalThis.__chatTest.streamRun.request();
+    assert.equal(payloads[0].choice_options, undefined);
+
+    await sendCustomEvent('user_choice_request', {
+      choice_id: 'targets',
+      purpose: 'job_target',
+      title: '请选择本次作业的执行目标。',
+      multiple: true,
+      options: ['节点 A', '节点 B'],
+    });
+    await emit({ type: 'RUN_FINISHED' });
+    const select = find(container, node => node.attributes?.['data-test'] === 'submit-multiple');
+    assert.ok(select);
+    await act(async () => Simulate.click(select));
+    await globalThis.__chatTest.streamRun.request();
+    assert.equal(payloads[1].choice_id, 'targets');
+    assert.equal(payloads[1].choice_option, '节点 A');
+    assert.deepEqual(payloads[1].choice_options, ['节点 A', '节点 B']);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await act(async () => root.unmount());
+  }
+});
 
 test('the composer keeps the current phase visible and waits for a real job number', async () => {
   const { root, container } = await mountChat({ sseUrl: 'https://example.test/chat' });

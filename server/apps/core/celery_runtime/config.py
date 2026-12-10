@@ -23,7 +23,7 @@ POOL_QUEUES = {
     "critical": ("critical",),
     "notification": ("notification",),
     "state": ("state",),
-    "background": ("background", "celery"),
+    "background": ("background", "celery", "job"),
 }
 BEAT_SCHEDULER = "apps.core.celery_runtime.beat_scheduler.FutureLastRunDatabaseScheduler"
 

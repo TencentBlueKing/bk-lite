@@ -1,13 +1,13 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Page from './page';
 import Workspace from './workspace';
+import { renderItsm as render } from '../../test-utils';
 const router=vi.hoisted(()=>({push:vi.fn()}));
 vi.mock('next/navigation',()=>({useRouter:()=>router}));
 const api = vi.hoisted(() => ({ ready: true, listDataTables: vi.fn(), listDataRows: vi.fn(), deleteDataRows: vi.fn(), getDataTable: vi.fn(), saveDataTable: vi.fn(), saveDataRow: vi.fn(), createDataTable: vi.fn() }));
 vi.mock('../../api/useItsmApi', () => ({ useItsmApi: () => api }));
-vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/app/itsm/components/itsm-list-table', () => ({ default: ({ dataSource, columns }: { dataSource: { id: number; name?: string; data?: Record<string, unknown> }[]; columns: { key: string; dataIndex?: string; render?: (v: unknown, row: unknown) => React.ReactNode }[] }) => <div role="table">{dataSource.map(row => <div key={row.id}>{columns.map(col => <span key={col.key}>{col.render ? col.render(undefined, row) : row.name}</span>)}</div>)}</div> }));
 Object.defineProperty(window, 'matchMedia', { writable: true, value: () => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn() }) });
 afterEach(cleanup);
@@ -19,7 +19,7 @@ beforeEach(() => {
 });
 it('点击数据进入独立页面，并允许只读查看', async () => {
   render(<Page />);
-  fireEvent.click(await screen.findByRole('button', { name: 'itsm.admin.data' }));
+  fireEvent.click(await screen.findByRole('button', { name: '数据' }));
   expect(router.push).toHaveBeenCalledWith('/itsp/form/tables/1');cleanup();render(<Workspace tableId={1} />);
   const dialog = await screen.findByRole('region',{name:'数据表数据'});
   expect(await within(dialog).findByText('服务器一')).toBeTruthy();
@@ -28,7 +28,7 @@ it('点击数据进入独立页面，并允许只读查看', async () => {
 it('加载失败保留页面并可重试', async () => {
   api.listDataRows.mockRejectedValueOnce(new Error('读取失败'));
   render(<Page />);
-  fireEvent.click(await screen.findByRole('button', { name: 'itsm.admin.data' }));
+  fireEvent.click(await screen.findByRole('button', { name: '数据' }));
   cleanup();render(<Workspace tableId={1} />);
   expect(await screen.findByText('加载数据失败，请重试')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
@@ -38,7 +38,7 @@ it('离开数据页面后忽略未完成的请求', async () => {
   let finish!: (value: unknown) => void;
   api.listDataRows.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
   render(<Page />);
-  fireEvent.click(await screen.findByRole('button', { name: 'itsm.admin.data' }));
+  fireEvent.click(await screen.findByRole('button', { name: '数据' }));
   cleanup();render(<Workspace tableId={1} />);
   await waitFor(()=>expect(api.listDataRows).toHaveBeenCalled());
   cleanup();
@@ -57,7 +57,7 @@ it('新增与编辑数据提交类型化值，并使用字段显示名称', asyn
   api.listDataRows.mockResolvedValue({ items: [{id:1,data:{amount:12}}], fields:[{key:'amount',label:'金额',type:'number'}],can_edit:true });
   api.saveDataRow.mockResolvedValue({id:2});
   render(<Page />);
-  fireEvent.click(await screen.findByRole('button',{name:'itsm.admin.data'}));
+  fireEvent.click(await screen.findByRole('button',{name:'数据'}));
   cleanup();render(<Workspace tableId={1} />);
   fireEvent.click(await screen.findByRole('button',{name:'新增数据'}));
   fireEvent.change(screen.getByRole('spinbutton',{name:'金额'}),{target:{value:'25'}});

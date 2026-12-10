@@ -105,7 +105,7 @@ export default function HandlerGroupsPage() {
           </FieldRow>
           <FieldRow label={t('itsm.admin.leader')}>
             <Select aria-label={t('itsm.admin.leader')} mode="multiple" className="w-full" value={leaders}
-              placeholder="从组成员中选择负责人" options={members.map(member => ({ value: member, label: member }))}
+              placeholder={t('itsm.settings.handlerGroups.chooseLeader')} options={members.map(member => ({ value: member, label: member }))}
               onChange={setLeaders} />
           </FieldRow>
         </div>

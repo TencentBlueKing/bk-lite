@@ -1,4 +1,6 @@
+import base64
 import copy
+import json
 
 import pytest
 
@@ -7,8 +9,10 @@ from apps.workflow.services.definitions import (
     DefinitionValidationError,
     build_health_inspection_canvas_metadata,
     build_health_inspection_definition,
+    compile_disabled_nodes,
     escape_conductor_literal_text,
     prepare_definition_for_publish,
+    restore_job_execution_inputs,
     validate_conductor_definition,
     validate_user_facing_node_titles,
 )
@@ -79,13 +83,101 @@ def test_escape_conductor_literal_text_doubles_bare_dollar_braces():
     assert escape_conductor_literal_text("no braces $var") == "no braces $var"
 
 
-def test_prepare_definition_escapes_script_content_literals_for_conductor():
+def test_prepare_definition_preserves_script_content_literals_for_conductor():
     definition = build_health_inspection_definition()
-    definition["tasks"][0]["inputParameters"]["script_content"] = 'echo "${HOME}"'
+    script = "echo \"${HOME}\"\nprintf '%s' '$${workflow.input.message}'"
+    definition["tasks"][0]["inputParameters"]["script_content"] = script
     published = prepare_definition_for_publish(definition, engine_name="escape_demo", version=1)
-    assert published["tasks"][0]["inputParameters"]["script_content"] == 'echo "$${HOME}"'
-    # workflow references must stay single-dollar
+    encoded = published["tasks"][0]["inputParameters"]["script_content"]["encoded"]
+    assert "${" not in encoded
+    assert json.loads(base64.b64decode(encoded)) == script
     assert published["tasks"][0]["inputParameters"]["targets"] == "${workflow.input.targets}"
+    restored = restore_job_execution_inputs(published)
+    assert validate_conductor_definition(restored)["tasks"][0]["inputParameters"]["script_content"] == script
+
+
+def test_restoring_and_republishing_a_legacy_job_preserves_the_executed_script():
+    legacy = build_health_inspection_definition()
+    legacy["tasks"][0]["inputParameters"].update(script_content='echo "$${HOME}"', execution_params="$${old}")
+
+    restored = restore_job_execution_inputs(legacy)
+    assert restored["tasks"][0]["inputParameters"]["execution_params"] == "$${old}"
+    republished = prepare_definition_for_publish(restored, engine_name="escape_demo", version=2)
+
+    encoded = republished["tasks"][0]["inputParameters"]["script_content"]["encoded"]
+    assert json.loads(base64.b64decode(encoded)) == 'echo "${HOME}"'
+    assert legacy["tasks"][0]["inputParameters"]["script_content"] == 'echo "$${HOME}"'
+
+
+def test_compile_job_params_keeps_order_and_distinguishes_values_from_references():
+    definition = build_health_inspection_definition()
+    inputs = definition["tasks"][0]["inputParameters"]
+    inputs["execution_param_bindings"] = [
+        {"kind": "literal", "value": {"description": "中文 ${workflow.input.message}"}},
+        {"kind": "reference", "expression": "${system.execution_id}"},
+        {"kind": "literal", "value": ""},
+    ]
+
+    published = prepare_definition_for_publish(definition, engine_name="wf", version=1)
+    first, second, third = published["tasks"][0]["inputParameters"]["execution_param_bindings"]
+
+    assert first["kind"] == third["kind"] == "literal"
+    assert json.loads(base64.b64decode(first["encoded"])) == {"description": "中文 ${workflow.input.message}"}
+    assert second == {"kind": "reference", "value": "${workflow.input.__system.execution_id}"}
+    assert json.loads(base64.b64decode(third["encoded"])) == ""
+    assert inputs["execution_param_bindings"][1]["expression"] == "${system.execution_id}"
+    restored = restore_job_execution_inputs(published)
+    assert validate_conductor_definition(restored)["tasks"][0]["inputParameters"] == inputs
+
+
+@pytest.mark.parametrize(
+    "bindings",
+    [
+        "${workflow.input.params}",
+        [{"kind": "reference", "expression": "prefix ${workflow.input.message}"}],
+        [{"kind": "literal", "value": None}],
+        [{"kind": "literal", "encoded": "ZGF0YQ=="}],
+        [{"kind": "literal", "value": 0}] * 51,
+    ],
+)
+def test_publish_rejects_invalid_job_param_binding_shapes(bindings):
+    definition = build_health_inspection_definition()
+    definition["tasks"][0]["inputParameters"]["execution_param_bindings"] = bindings
+
+    with pytest.raises(DefinitionValidationError, match="execution_param_bindings"):
+        prepare_definition_for_publish(definition, engine_name="wf", version=1)
+
+
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [pytest.param("a\x00b", "执行参数 2 包含空字符", id="nul"), pytest.param("a" * 4001, "长度限制", id="length")],
+)
+def test_publish_reports_invalid_job_parameter_values(value, reason):
+    definition = build_health_inspection_definition()
+    definition["tasks"][0]["inputParameters"]["execution_param_bindings"] = [
+        {"kind": "reference", "expression": "${system.execution_id}"},
+        {"kind": "literal", "value": value},
+    ]
+
+    with pytest.raises(DefinitionValidationError, match=reason) as error:
+        prepare_definition_for_publish(definition, engine_name="wf", version=1)
+    assert error.value.params["field_key"] == "execution_param_bindings"
+
+
+def test_disabled_node_references_check_only_active_job_parameter_bindings():
+    definition = build_health_inspection_definition()
+    job = definition["tasks"][0]
+    inputs = job["inputParameters"]
+    inputs["script_content"] = 'echo "${disabled.output.message}"'
+    inputs["execution_param_bindings"] = [{"kind": "literal", "value": "${disabled.output.message}"}]
+    definition["tasks"] = [{"name": "bklite_agent", "taskReferenceName": "disabled", "type": "SIMPLE", "inputParameters": {}}, job]
+    metadata = {"disabled_nodes": ["disabled"]}
+
+    assert compile_disabled_nodes(definition, metadata)["tasks"] == [job]
+
+    inputs["execution_param_bindings"] = [{"kind": "reference", "expression": "${disabled.output.message}"}]
+    with pytest.raises(DefinitionValidationError, match="停用节点 disabled 的输出仍被引用"):
+        compile_disabled_nodes(definition, metadata)
 
 
 def test_prepare_definition_keeps_notification_body_and_title_workflow_references():

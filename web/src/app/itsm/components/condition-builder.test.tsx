@@ -1,8 +1,14 @@
 import React from 'react';
-import {cleanup,fireEvent,render,screen} from '@testing-library/react';
+import {cleanup,fireEvent,screen} from '@testing-library/react';
 import {afterEach,it,expect,vi} from 'vitest';
+import {renderItsm,renderItsm as render} from '../test-utils';
 import {ConditionBuilder} from './condition-builder';
 afterEach(cleanup);
+it('英文界面显示英文条件和运算符',()=>{
+  renderItsm(<ConditionBuilder fields={['amount']} value={{field:'amount',op:'=',value:'1'}} onChange={vi.fn()}/>,{locale:'en'});
+  expect(screen.getAllByLabelText('Condition field').length).toBeGreaterThan(0);
+  expect(screen.getByText('Equals')).toBeTruthy();
+});
 it('单条已有条件可回显并编辑，不丢失字段和运算符',()=>{
   const change=vi.fn();render(<ConditionBuilder fields={['amount']} value={{field:'amount',op:'>=',value:1000}} onChange={change}/>);
   expect((screen.getByPlaceholderText('比较值') as HTMLInputElement).value).toBe('1000');

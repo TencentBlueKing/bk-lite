@@ -1,6 +1,6 @@
 import { render, type RenderOptions } from '@testing-library/react';
 import { App } from 'antd';
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { IntlProvider } from 'react-intl';
 import en from './locales/en.json';
 import zh from './locales/zh.json';
@@ -18,10 +18,14 @@ function flattenMessages(messages: LocaleMessages, prefix = ''): Record<string, 
 
 const messages = { en: flattenMessages(en), zh: flattenMessages(zh) };
 
+export function ItsmTestProvider({ children, locale = 'zh' }: { children: ReactNode; locale?: 'zh' | 'en' }) {
+  return <IntlProvider locale={locale} messages={messages[locale]}><App>{children}</App></IntlProvider>;
+}
+
 export function renderItsm(ui: ReactElement, options?: Omit<RenderOptions, 'wrapper'> & { locale?: 'zh' | 'en' }) {
   const { locale = 'zh', ...renderOptions } = options ?? {};
   return render(ui, {
     ...renderOptions,
-    wrapper: ({ children }) => <IntlProvider locale={locale} messages={messages[locale]}><App>{children}</App></IntlProvider>,
+    wrapper: ({ children }) => <ItsmTestProvider locale={locale}>{children}</ItsmTestProvider>,
   });
 }

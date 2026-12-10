@@ -13,6 +13,7 @@ from apps.core.utils.web_utils import WebUtils
 from apps.itsm.services.form.schema import LAYOUT_ONLY
 from apps.itsm.services.form.table_columns import TABLE_FIELDS, configured_table_columns
 from apps.itsm.services.form.validator import LIST_TYPES
+from apps.itsm.utils.i18n import itsm_message
 from apps.itsm.views.access import api_errors, domain_of
 
 
@@ -70,7 +71,7 @@ def integration_job_catalog(request):
 
 def _job_catalog(request, *, include_targets):
     if not apps.is_installed("apps.job_mgmt"):
-        return WebUtils.response_error("当前环境未启用作业平台", status_code=503)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.job_platform_not_enabled", "当前环境未启用作业平台"), status_code=503)
     from apps.job_mgmt.views.script import ScriptViewSet
     from apps.job_mgmt.views.target import TargetViewSet
 

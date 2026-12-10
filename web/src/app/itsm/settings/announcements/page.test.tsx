@@ -1,11 +1,11 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import Page from './page';
+import { renderItsm as render } from '../../test-utils';
 
 const api = vi.hoisted(() => ({ ready: true, listResources: vi.fn() }));
 vi.mock('../../api/useItsmApi', () => ({ useItsmApi: () => api }));
-vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/app/itsm/components/itsm-list-table', () => ({ default: ({ dataSource }: { dataSource: { id: number; title: string }[] }) => <div>{dataSource.map(item => <span key={item.id}>{item.title}</span>)}</div> }));
 Object.defineProperty(window, 'matchMedia', { writable: true, value: () => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn() }) });
 afterEach(cleanup);

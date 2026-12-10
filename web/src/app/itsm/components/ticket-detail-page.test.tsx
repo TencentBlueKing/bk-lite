@@ -1,16 +1,13 @@
 import React from 'react';
 import { App } from 'antd';
-import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { cleanup, screen, fireEvent, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import TicketDetailPage from './ticket-detail-page';
+import { renderItsm as render } from '../test-utils';
 
 const api = vi.hoisted(() => ({ ready: true, getTicket: vi.fn(), recoverStart: vi.fn(), recoverOperation: vi.fn(), operateTicket: vi.fn() }));
 vi.mock('next/navigation', () => ({ useParams: () => ({ id: '9' }), useRouter: () => ({}) }));
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => api }));
-vi.mock('@/utils/i18n', () => {
-  const t = (key: string) => key === 'itsm.ticket.unavailable' ? '工单不存在或当前账号没有访问权限' : key;
-  return { useTranslation: () => ({ t }) };
-});
 vi.mock('../settings/runtime-settings', () => ({ useItsmRuntimeSettings: () => ({ settings: {} }) }));
 vi.mock('./ticket-social', () => ({ TicketHeaderSocial: () => null, TicketRelations: () => null }));
 vi.mock('./ticket-collaboration', () => ({ TicketCollaboration: () => null, formatTicketTime: () => '' }));
@@ -33,9 +30,9 @@ const detail = (id: number) => ({
 it('展开流程图时占满一行，拖拽只改当次高度', async () => {
   api.getTicket.mockResolvedValue({ ...detail(1), nodes: [{ id: 'a', name: '处理', type: 'manual', state: 'current' }] });
   render(<App><TicketDetailPage /></App>);
-  fireEvent.click(await screen.findByRole('button', { name: '流程图' }));
+  fireEvent.click(await screen.findByRole('button', { name: '流程' }));
   const board = screen.getByTestId('flow-board');
-  const form = screen.getByRole('region', { name: '工单表单' });
+  const form = screen.getByRole('region', { name: '表单' });
   const aside = screen.getByRole('complementary', { name: '工单协作' });
   const separator = screen.getByRole('separator', { name: '调整流程图高度' });
   expect(form.parentElement).toBe(aside.parentElement);

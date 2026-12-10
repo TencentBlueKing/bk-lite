@@ -1,7 +1,8 @@
 import React from 'react';
-import { fireEvent, render, screen, cleanup } from '@testing-library/react';
+import { fireEvent, screen, cleanup } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TicketFlowBoard } from './ticket-flow-board';
+import { renderItsm as render } from '../test-utils';
 const fitView = vi.hoisted(() => vi.fn());
 vi.mock('@xyflow/react', () => ({
   ReactFlowProvider: ({children}: React.PropsWithChildren) => <>{children}</>,

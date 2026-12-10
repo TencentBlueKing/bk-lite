@@ -2,11 +2,22 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping
 
 from core.logger import logger, safe_exception_info
 
 PROGRESS_SUBJECT = "receive_collection_progress"
+_ERROR_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+
+def _collect_error_code(summary: Mapping[str, Any], collect_failed: bool) -> str:
+    if not collect_failed:
+        return ""
+    code = str(summary.get("collection_error_code") or "").strip()
+    if _ERROR_CODE_RE.fullmatch(code):
+        return code
+    return "collect_failed"
 
 
 def build_progress_messages(*, params: Mapping[str, Any], round_key: str, summary: Mapping[str, Any], status: str) -> list[dict]:
@@ -33,7 +44,7 @@ def build_progress_messages(*, params: Mapping[str, Any], round_key: str, summar
             **base,
             "stage": "collect",
             "result": "failed" if collect_failed else "succeeded",
-            "error_code": "collect_failed" if collect_failed else "",
+            "error_code": _collect_error_code(summary, collect_failed),
         }
     ]
     if collect_failed or str(params.get("callback_subject") or "").strip():

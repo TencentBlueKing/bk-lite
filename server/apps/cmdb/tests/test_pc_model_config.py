@@ -82,4 +82,5 @@ def test_pc_and_software_schema_contract():
         "dst_model_id": "pc",
         "asst_id": "install_on",
         "mapping": "n:1",
+        "quick_filter": False,
     }

@@ -1,15 +1,15 @@
 import React from 'react';
-import { cleanup, render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { cleanup, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import FormPage from '../form/designer/[id]/page';
 import WorkflowPage from '../workflow/designer/[id]/page';
 import type { FormFieldSchema, FormSchema } from '../types';
+import { renderItsm as render } from '../test-utils';
 
 const state = vi.hoisted(() => ({ id: '1', push: vi.fn() }));
 const api = vi.hoisted(() => ({ ready: true, getForm: vi.fn(), getDesign: vi.fn(), saveDesign: vi.fn(), saveForm: vi.fn(), publishForm: vi.fn(), duplicateWorkflow: vi.fn(), discardWorkflowDraft: vi.fn() }));
 vi.mock('next/navigation', () => ({ useParams: () => ({ id: state.id }), useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: state.push }) }));
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => api }));
-vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('./interaction-surfaces', () => ({ ItsmDrawer: () => null, ItsmModal: () => null, usePageLeave: () => {} }));
 vi.mock('./flow-designer', () => ({ FlowDesigner: () => null }));
 vi.mock('./workflow-preview', () => ({ WorkflowPreview: () => null }));
@@ -30,15 +30,15 @@ it('表单编辑加载失败可重试，保存与发布保留布局和规则', a
   api.saveForm.mockResolvedValue({ version_no: 3 });
   api.publishForm.mockResolvedValue({ version_no: 4 });
   render(<FormPage />);
-  expect(screen.queryByText('itsm.design.saveDraft')).toBeNull();
+  expect(screen.queryByText('保存草稿')).toBeNull();
   await screen.findByText('读取失败');
   fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
   fireEvent.click(await screen.findByRole('button', { name: '原名' }));
-  fireEvent.click(screen.getByText('itsm.design.saveDraft'));
+  fireEvent.click(screen.getByText('保存草稿'));
   const expected = { ...schema, fields: [{ ...schema.fields[0], label: '变更' }] };
   await waitFor(() => expect(api.saveForm).toHaveBeenCalledWith(1, expected));
   fireEvent.click(await screen.findByRole('button', { name: '原名' }));
-  fireEvent.click(screen.getByText('itsm.design.publishVersion'));
+  fireEvent.click(screen.getByText('发布版本'));
   await waitFor(() => expect(api.publishForm).toHaveBeenCalledWith(1, expected));
 });
 it('切换流程后等待对应表单读完，旧请求迟到不会覆盖当前设计', async () => {
@@ -47,7 +47,7 @@ it('切换流程后等待对应表单读完，旧请求迟到不会覆盖当前�
   api.getForm.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce({ schema });
   const view = render(<WorkflowPage />);
   await waitFor(() => expect(api.getForm).toHaveBeenCalledWith(1));
-  expect(screen.queryByText('itsm.common.save')).toBeNull();
+  expect(screen.queryByText('保存')).toBeNull();
   state.id = '2';
   view.rerender(<WorkflowPage />);
   await screen.findByText('新流程');
@@ -60,8 +60,8 @@ it('预览使用编辑中的表单配置取数', async () => {
   api.getForm.mockResolvedValue({ schema, versions: [], can_publish: false });
   render(<FormPage />);
   fireEvent.click(await screen.findByRole('button', { name: '原名' }));
-  expect(screen.queryByText('itsm.design.publishVersion')).toBeNull();
-  fireEvent.click(screen.getByText('itsm.design.previewForm'));
+  expect(screen.queryByText('发布版本')).toBeNull();
+  fireEvent.click(screen.getByText('预览表单'));
   expect(screen.getByRole('status').textContent).toBe('变更');
 });
 
@@ -85,13 +85,13 @@ it('草稿右上角可复制为新流程或丢弃后回到已发布版本', asyn
   render(<WorkflowPage />);
   expect(await screen.findByText('V7')).toBeTruthy();
   expect(screen.queryByRole('button', { name: '新建草稿' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '复制为新流程' }));
+  fireEvent.click(screen.getByRole('button', { name: '复制流程' }));
   await waitFor(() => expect(api.duplicateWorkflow).toHaveBeenCalledWith(1, 7));
   expect(state.push).toHaveBeenCalledWith('/itsp/workflow/designer/17');
-  fireEvent.click(await screen.findByRole('button', { name: /丢弃草稿/ }));
-  fireEvent.click(await screen.findByText('确认丢弃'));
+  fireEvent.click(await screen.findByRole('button', { name: /放弃草稿/ }));
+  fireEvent.click(await screen.findByText('确认放弃草稿'));
   await waitFor(() => expect(api.discardWorkflowDraft).toHaveBeenCalledWith(1, 100));
   await screen.findByText('V6');
   expect(screen.getByRole('button', { name: '新建草稿' })).toBeTruthy();
-  expect(screen.queryByRole('button', { name: /丢弃草稿/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /放弃草稿/ })).toBeNull();
 });

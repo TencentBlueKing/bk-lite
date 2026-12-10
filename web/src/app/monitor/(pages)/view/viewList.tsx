@@ -1076,8 +1076,8 @@ const ViewList: React.FC<ViewListProps> = ({
   };
 
   return (
-    <div className="w-full">
-      <div className="mb-[10px] flex justify-between">
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
+      <div className="mb-[10px] flex shrink-0 justify-between">
         <div className="flex items-center gap-2">
           {showTopFilterBar && (
             <div className="flex flex-wrap items-center gap-y-2">
@@ -1228,9 +1228,9 @@ const ViewList: React.FC<ViewListProps> = ({
           </Form.Item>
         </Form>
       </OperateModal>
+      <div className="min-h-0 flex-1 overflow-hidden">
       <CustomTable
         scroll={{
-          y: `calc(100vh - ${showTab ? '330px' : '280px'})`,
           x: 'max-content'
         }}
         columns={displayColumns}
@@ -1257,6 +1257,7 @@ const ViewList: React.FC<ViewListProps> = ({
         onSelectFields={handleSelectFields}
         onChange={handleTableChange}
       ></CustomTable>
+      </div>
       <ViewModal
         ref={viewRef}
         plugins={plugins}

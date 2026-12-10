@@ -1,8 +1,9 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TicketActions } from './ticket-actions';
 import type { TicketDetail } from '../types';
+import { renderItsm as render } from '../test-utils';
 
 vi.mock('./user-selector', () => ({
   UserSelector: ({ onChange, transfer }: {

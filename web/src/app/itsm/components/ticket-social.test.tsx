@@ -1,8 +1,9 @@
 import React from 'react';
 import { App } from 'antd';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CopyTicketNumber, TicketHeaderSocial, TicketRelations } from './ticket-social';
+import { renderItsm as render } from '../test-utils';
 const api = vi.hoisted(() => ({ ready: true, searchTicketTags: vi.fn(), listFollowers: vi.fn(), listTags: vi.fn(), listRelations: vi.fn(), listTickets: vi.fn(), toggleFollow: vi.fn(), addTag: vi.fn(), removeTag: vi.fn(), addRelation: vi.fn(), removeRelation: vi.fn() }));
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => api }));
 vi.mock('next/link', () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }));
@@ -65,7 +66,7 @@ it('顶部标签按钮展开输入并添加标签', async () => {
   api.listTags.mockResolvedValue({ items: [], can_manage: true });
   render(<TicketHeaderSocial ticketId={1} />);
   expect(screen.queryByLabelText('标签名称')).toBeNull();
-  fireEvent.click(await screen.findByRole('button', { name: '标签' }));
+  fireEvent.click(await screen.findByRole('button', { name: '工单标签' }));
   fireEvent.change(await screen.findByRole('textbox', { name: '标签名称' }), { target: { value: '重点工单' } });
   fireEvent.click(screen.getByRole('button', { name: /添\s*加/ }));
   await waitFor(() => expect(api.addTag).toHaveBeenCalledWith(1, '重点工单', '#1677ff'));
@@ -84,9 +85,22 @@ it('三个快捷图标无可见文字，新标签使用选中配色', async () =
   render(<TicketHeaderSocial ticketId={1} sn="REQ1" />);
   const group = await screen.findByRole('group', { name: '工单快捷操作' });
   expect(group.textContent).toBe('');
-  fireEvent.click(screen.getByRole('button', { name: '标签' }));
+  fireEvent.click(screen.getByRole('button', { name: '工单标签' }));
   fireEvent.change(await screen.findByRole('textbox', { name: '标签名称' }), { target: { value: '紫色标签' } });
   fireEvent.click(screen.getByRole('button', { name: '配色 #722ed1' }));
   fireEvent.click(screen.getByRole('button', { name: /添\s*加/ }));
   await waitFor(() => expect(api.addTag).toHaveBeenCalledWith(1, '紫色标签', '#722ed1'));
+});
+
+it('英文环境本地化工单快捷操作和关联入口，保留业务标签', async () => {
+  api.listTags.mockResolvedValue({ items: [{ id: 4, name: '数据库' }], can_manage: true });
+  api.listRelations.mockResolvedValue({ items: [], can_manage: true });
+  render(<><TicketHeaderSocial ticketId={1} /><TicketRelations ticketId={1} /></>, { locale: 'en' });
+
+  expect(await screen.findByRole('group', { name: 'Ticket quick actions' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Follow ticket' })).toBeTruthy();
+  expect(screen.getByText('数据库')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Add related ticket' }));
+  expect(await screen.findByRole('dialog')).toBeTruthy();
+  expect(screen.getByRole('combobox', { name: 'Search related tickets' })).toBeTruthy();
 });

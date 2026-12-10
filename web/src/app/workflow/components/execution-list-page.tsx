@@ -271,7 +271,7 @@ export function ExecutionListPage({ initialExecutionId, initialNodeReference, in
   ];
 
   return (
-    <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg-1)] p-4">
+    <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg-1)] p-3">
       <Tabs
         className="shrink-0 [&_.ant-tabs-nav]:mb-3"
         activeKey={filters.mine ? 'mine' : 'all'}

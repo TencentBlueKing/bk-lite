@@ -72,6 +72,7 @@ _TASK_DEFAULTS = {
     "forkTasks": [],
     "joinOn": [],
     "loopOver": [],
+    "inputParameters": {},
     "metadata": {},
     "onStateChange": {},
 }
@@ -86,6 +87,19 @@ def _comparable_workflow_definition(definition: dict[str, Any]) -> dict[str, Any
     for task in _walk_tasks(comparable.get("tasks") or []):
         for key, default in _TASK_DEFAULTS.items():
             task.setdefault(key, default)
+        if task.get("type") != "JOIN":
+            continue
+        # 引擎读回 JOIN 时丢掉 WorkflowTask 上的超时，并给嵌入定义补上审计字段和默认值。
+        task.pop("timeoutSeconds", None)
+        task.pop("timeoutPolicy", None)
+        embedded = task.get("taskDefinition")
+        if isinstance(embedded, dict):
+            normalized = {
+                key: embedded[key] for key in ("name", "retryCount", "timeoutSeconds", "timeoutPolicy", "responseTimeoutSeconds") if key in embedded
+            }
+            # 引擎读回时总会补 totalTimeoutSeconds=0；0 表示仍使用 timeoutSeconds。
+            normalized["totalTimeoutSeconds"] = embedded.get("totalTimeoutSeconds", 0)
+            task["taskDefinition"] = normalized
     return comparable
 
 

@@ -12,6 +12,7 @@ import { FieldRow } from './field-row';
 import CustomTable from '@/app/itsm/components/itsm-list-table';
 import { useCallback, useEffect, useState } from 'react';
 import { useItsmApi } from '../api/useItsmApi';
+import { useTranslation } from '@/utils/i18n';
 
 interface ResourceBoardProps {
   title: string;
@@ -22,30 +23,33 @@ interface ResourceBoardProps {
   createLabel?: string;
 }
 
-const LABELS: Record<string, string> = {
-  name: '名称',
-  title: '标题',
-  content: '内容',
-  kind: '类型',
-  prompt: '提示词',
-  visitor: '访客',
-  key: '标识',
-  from_user: '交出人',
-  to_user: '接收人',
-  body: '模板内容',
-  event: '事件',
-  action: '动作',
-  cron: '周期',
-  username: '用户名',
-  principal: '委托人',
-  agent: '代理人',
-  status: '状态',
+const FIELD_LABEL_IDS: Record<string, string> = {
+  name: 'itsm.resourceBoard.field.name',
+  title: 'itsm.resourceBoard.field.title',
+  content: 'itsm.resourceBoard.field.content',
+  kind: 'itsm.resourceBoard.field.kind',
+  prompt: 'itsm.resourceBoard.field.prompt',
+  visitor: 'itsm.resourceBoard.field.visitor',
+  key: 'itsm.resourceBoard.field.key',
+  from_user: 'itsm.resourceBoard.field.fromUser',
+  to_user: 'itsm.resourceBoard.field.toUser',
+  body: 'itsm.resourceBoard.field.body',
+  event: 'itsm.resourceBoard.field.event',
+  action: 'itsm.resourceBoard.field.action',
+  cron: 'itsm.resourceBoard.field.cron',
+  username: 'itsm.resourceBoard.field.username',
+  principal: 'itsm.resourceBoard.field.principal',
+  agent: 'itsm.resourceBoard.field.agent',
+  status: 'itsm.resourceBoard.field.status',
 };
 
-const labelOf = (field: string) => LABELS[field] || field;
+const TITLE_IDS: Record<string, string> = { ai: 'itsm.resourceBoard.aiSettings' };
 
-export function ResourceBoard({ title, kind, fields, actions = [], createLabel = '新建' }: ResourceBoardProps) {
+export function ResourceBoard({ title, kind, fields, actions = [] }: ResourceBoardProps) {
+  const { t } = useTranslation();
   const api = useItsmApi();
+  const titleLabel = TITLE_IDS[kind] ? t(TITLE_IDS[kind]) : title;
+  const labelOf = (field: string) => FIELD_LABEL_IDS[field] ? t(FIELD_LABEL_IDS[field]) : field;
   const [items, setItems] = useState<Array<Record<string, unknown>>>([]);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -68,8 +72,8 @@ export function ResourceBoard({ title, kind, fields, actions = [], createLabel =
     if (!api.ready) {
       return;
     }
-    void load().catch((error: unknown) => showItsmError(error, '加载失败', message.error));
-  }, [api.ready, load]);
+    void load().catch((error: unknown) => showItsmError(error, t('itsm.resourceBoard.loadFailed'), message.error));
+  }, [api.ready, load, t]);
 
   const readDraft = () => {
     const body: Record<string, unknown> = {};
@@ -86,7 +90,7 @@ export function ResourceBoard({ title, kind, fields, actions = [], createLabel =
   const save = async () => {
     const body = readDraft();
     if (!Object.keys(body).length) {
-      message.warning('先填写一项再保存');
+      message.warning(t('itsm.resourceBoard.fillBeforeSaving'));
       return;
     }
     setSaving(true);
@@ -96,10 +100,10 @@ export function ResourceBoard({ title, kind, fields, actions = [], createLabel =
       setOpen(false);
       setDraft({});
       setEditingId(null);
-      message.success(editingId == null ? '已新建' : '已保存');
+      message.success(t(editingId == null ? 'itsm.resourceBoard.created' : 'itsm.resourceBoard.saved'));
       await load();
     } catch (error) {
-      showItsmError(error, '保存失败', message.error);
+      showItsmError(error, t('itsm.resourceBoard.saveFailed'), message.error);
     } finally {
       setSaving(false);
     }
@@ -119,14 +123,14 @@ export function ResourceBoard({ title, kind, fields, actions = [], createLabel =
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
       <div className="flex min-h-0 flex-1 flex-col">
-        <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: `搜索${title}` }}
-          actions={<ItsmCreateButton onClick={() => { setDraft({}); setEditingId(null); setOpen(true); }} />} />
+        <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: t('itsm.resourceBoard.search', undefined, { title: titleLabel }) }}
+          actions={<ItsmCreateButton onClick={() => { setDraft({}); setEditingId(null); setOpen(true); }}>{t('itsm.common.create')}</ItsmCreateButton>} />
         <CustomTable fill queryKey={keyword}
           rowKey="id"
           size="middle"
           loading={loading}
           dataSource={items.filter(item => fields.some(field => String(item[field] ?? '').toLowerCase().includes(keyword.trim().toLowerCase())))}
-          locale={{ emptyText: '暂无数据' }}
+          locale={{ emptyText: t('itsm.resourceBoard.empty') }}
           columns={[
             ...fields.map((field) => ({
               title: labelOf(field),
@@ -139,31 +143,31 @@ export function ResourceBoard({ title, kind, fields, actions = [], createLabel =
               },
             })),
             ...(actions.length ? [{ fixed: 'right' as const, width: 200,
-              title: '操作',
+              title: t('itsm.resourceBoard.actions'),
               key: 'actions',
 
-              render: (_value: unknown, item: Record<string, unknown>) => <ItsmRowActions items={[...(actions.includes('edit') ? [{key: 'action-0', label: "编辑", kind: 'edit' as const, onClick: () => startEdit(item)}] : []),
-                ...(actions.includes('enable') ? [{key: 'action-1', label: item.is_enabled ? '停用' : '启用', kind: 'publish' as const, onClick: () => {
+              render: (_value: unknown, item: Record<string, unknown>) => <ItsmRowActions items={[...(actions.includes('edit') ? [{key: 'action-0', label: t('itsm.common.edit'), kind: 'edit' as const, onClick: () => startEdit(item)}] : []),
+                ...(actions.includes('enable') ? [{key: 'action-1', label: t(item.is_enabled ? 'itsm.resourceBoard.disable' : 'itsm.resourceBoard.enable'), kind: 'publish' as const, onClick: () => {
                   void api.updateResource(kind, Number(item.id), { is_enabled: !item.is_enabled }).then(() => {
-                    message.success(item.is_enabled ? '已停用' : '已启用');
+                    message.success(t(item.is_enabled ? 'itsm.resourceBoard.disabled' : 'itsm.resourceBoard.enabled'));
                     return load();
-                  }).catch((error: unknown) => showItsmError(error, '操作失败', message.error));
+                  }).catch((error: unknown) => showItsmError(error, t('itsm.resourceBoard.actionFailed'), message.error));
                 }}] : []),
-                ...(actions.includes('delete') ? [{key: 'action-2', label: "删除", kind: 'delete' as const, danger: true, confirm: {title: "确定删除？", content: undefined }, onClick: () => {
+                ...(actions.includes('delete') ? [{key: 'action-2', label: t('itsm.common.delete'), kind: 'delete' as const, danger: true, confirm: {title: t('itsm.resourceBoard.deleteConfirm'), content: undefined }, onClick: () => {
                   void api.deleteResource(kind, Number(item.id)).then(() => {
                     if (editingId === Number(item.id)) {
                       setEditingId(null);
                       setDraft({});
                     }
-                    message.success('已删除');
+                    message.success(t('itsm.resourceBoard.deleted'));
                     return load();
-                  }).catch((error: unknown) => showItsmError(error, '删除失败', message.error));
+                  }).catch((error: unknown) => showItsmError(error, t('itsm.resourceBoard.deleteFailed'), message.error));
                 }}] : [])]} />,
             }] : []),
           ]}
         />
       </div>
-      <OperateModal formValue={draft} title={editingId == null ? `${createLabel}${title}` : `编辑${title}`} open={open}
+      <OperateModal formValue={draft} title={t(editingId == null ? 'itsm.resourceBoard.createTitle' : 'itsm.resourceBoard.editTitle', undefined, { title: titleLabel })} open={open}
         confirmLoading={saving} onCancel={() => setOpen(false)} onOk={save}>
         <div className="flex flex-col gap-6">{fields.map(field => <FieldRow key={field} label={labelOf(field)}>
           {['content', 'body', 'prompt'].includes(field)

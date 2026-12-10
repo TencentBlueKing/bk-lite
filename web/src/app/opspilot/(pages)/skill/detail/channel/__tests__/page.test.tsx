@@ -289,6 +289,12 @@ describe('SkillChannelPage', () => {
     await waitFor(() => {
       expect(screen.getByPlaceholderText('选填，便于识别不同入口')).toBeTruthy();
     });
+
+    const typeSelect = screen.getAllByRole('combobox').at(-1);
+    fireEvent.mouseDown(typeSelect!);
+    const optionLabels = screen.getAllByRole('option').map((option) => option.textContent);
+    expect(optionLabels).toContain('enterprise_wechat_aibot');
+    expect(optionLabels).not.toContain('enterprise_wechat');
   });
 
   it('toggles channel enabled state', async () => {

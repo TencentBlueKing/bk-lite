@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { Modal } from 'antd';
-import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
+import { screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import type { FormFieldSchema } from '../types';
+import { renderItsm, renderItsm as render } from '../test-utils';
 import { FieldFetchEditor, FieldFetchSettings } from './field-fetch-editor';
 const api = vi.hoisted(() => ({ ready: true, fieldCatalog: vi.fn(), bindFieldGateway: vi.fn(), fetchField: vi.fn() }));
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => api }));
@@ -19,6 +20,10 @@ const capabilities = {
   user: { sources: [], mode: null, fill: false },
 };
 const catalog = { capabilities, integrations: [{ id: 1, name: '查询接口', kind: 'api', request_schema: { properties: { page: { type: 'integer' } } } }, { id: 2, name: '计算动作', kind: 'python' }], tables: [{ key: 'assets', name: '资产表', columns: [{ key: 'amount', type: 'number' }, { key: 'name', type: 'string' }] }], dictionaries: [{ key: 'd', name: '字典一' }] };
+it('英文界面的字段取数入口显示英文', async () => {
+  renderItsm(<FieldFetchEditor field={{ key: 'x', type: 'radio', label: 'sample' }} fields={[]} patch={vi.fn()} />, { locale: 'en' });
+  expect(await screen.findByText('Options source')).toBeTruthy();
+});
 beforeEach(() => { api.fieldCatalog.mockReset().mockResolvedValue(catalog); api.fetchField.mockReset(); });
 afterEach(cleanup);
 function Editor({ type = 'radio' }: { type?: string }) {

@@ -258,6 +258,7 @@ class FileDistributionSerializer(serializers.Serializer):
     file_ids = serializers.ListField(child=serializers.IntegerField(), required=False, default=list, help_text="已上传文件ID列表。本地上传时必填")
     source_target_id = serializers.IntegerField(required=False, help_text="源目标 ID。来源为已有目标时必填")
     source_target_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False, allow_empty=False)
+    source_node_ids = serializers.ListField(child=serializers.CharField(max_length=100), required=False, allow_empty=False)
     group_by_source = serializers.BooleanField(required=False)
     source_file_path = serializers.CharField(required=False, allow_blank=True, max_length=512, help_text="源文件绝对路径。来源为已有目标时必填")
     target_source = serializers.ChoiceField(choices=["node_mgmt", "manual", "sync"], help_text="目标来源: node_mgmt=节点管理, manual=手动添加, sync=同步")
@@ -277,13 +278,28 @@ class FileDistributionSerializer(serializers.Serializer):
         if file_source == "target":
             if attrs.get("file_ids"):
                 raise serializers.ValidationError({"file_ids": serializer_message(self, "error.source_and_upload_exclusive", "源目标和本地上传只能选一种")})
-            ids = attrs.get("source_target_ids", [attrs["source_target_id"]] if attrs.get("source_target_id") else [])
-            if not ids:
-                raise serializers.ValidationError({"source_target_id": serializer_message(self, "error.source_target_required", "请选择一台已有目标作为源")})
             source_path = str(attrs.get("source_file_path") or "").strip()
             if not source_path:
                 raise serializers.ValidationError({"source_file_path": serializer_message(self, "error.source_file_path_required", "请填写源文件路径")})
             attrs["source_file_path"] = source_path
+            mismatch = serializer_message(self, "error.source_target_source_mismatch", "源目标与当前目标来源不一致，请重新选择")
+            if attrs.get("target_source") == "node_mgmt":
+                if attrs.get("source_target_ids") or attrs.get("source_target_id"):
+                    raise serializers.ValidationError({"source_target_ids": mismatch})
+                node_ids = [str(item).strip() for item in attrs.get("source_node_ids") or []]
+                node_ids = [item for item in dict.fromkeys(node_ids) if item]
+                if not node_ids:
+                    raise serializers.ValidationError({"source_node_ids": serializer_message(self, "error.source_target_required", "请选择一台已有目标作为源")})
+                attrs["source_node_ids"] = node_ids
+                attrs.pop("source_target_ids", None)
+                attrs.pop("source_target_id", None)
+                attrs.setdefault("group_by_source", len(node_ids) > 1)
+                return attrs
+            if attrs.get("source_node_ids"):
+                raise serializers.ValidationError({"source_node_ids": mismatch})
+            ids = attrs.get("source_target_ids", [attrs["source_target_id"]] if attrs.get("source_target_id") else [])
+            if not ids:
+                raise serializers.ValidationError({"source_target_id": serializer_message(self, "error.source_target_required", "请选择一台已有目标作为源")})
             attrs["source_target_ids"] = list(dict.fromkeys(ids))
             attrs.setdefault("group_by_source", len(attrs["source_target_ids"]) > 1)
             return attrs

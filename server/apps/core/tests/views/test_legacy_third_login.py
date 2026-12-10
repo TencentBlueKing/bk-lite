@@ -8,7 +8,6 @@ from django.test import RequestFactory, override_settings
 
 from apps.core.views import index_view
 
-
 WHITELIST = "bklite.ai,bklite.cn"
 TOKEN_SENTINEL = "jwt-token-sentinel-value"
 
@@ -165,10 +164,7 @@ class TestLegacyThirdLoginExchangeView:
 
 
 def _bound_auth_request(auth_request_id, extra=None):
-    from apps.core.services.login_auth_request_service import (
-        create_browser_binding_token,
-        _hash_browser_binding_token,
-    )
+    from apps.core.services.login_auth_request_service import _hash_browser_binding_token, create_browser_binding_token
 
     origin_token = create_browser_binding_token()
     auth_request = {
@@ -184,6 +180,7 @@ def _bound_auth_request(auth_request_id, extra=None):
 
 
 @pytest.mark.unit
+@pytest.mark.django_db
 @pytest.mark.usefixtures("allow_bklite_hosts")
 class TestLoginAuthCallbackLegacyRedirect:
     @patch("apps.core.views.index_view.get_auth_request")
@@ -306,4 +303,3 @@ class TestStartLoginAuthLegacyWhitelist:
             response = index_view.start_login_auth(request)
         assert response.status_code == 400
         assert _json(response)["message"] == "legacy_external_callback_url is not allowed"
-

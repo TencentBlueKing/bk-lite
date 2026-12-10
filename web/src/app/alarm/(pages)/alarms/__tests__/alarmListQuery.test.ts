@@ -26,3 +26,11 @@ it('名称搜索仍按字段传给后端', () => {
     value: 'cpu',
   })).toEqual({ ...base, title: 'cpu' });
 });
+
+it('告警对象搜索按 resource_name 传给后端', () => {
+  expect(withAlarmSearchCondition(base, {
+    field: 'resource_name',
+    type: 'str',
+    value: 'host-ecom-web-01',
+  })).toEqual({ ...base, resource_name: 'host-ecom-web-01' });
+});

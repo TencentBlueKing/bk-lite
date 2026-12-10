@@ -113,7 +113,7 @@ const AlertListDrawer: React.FC<AlertListDrawerProps> = ({
         dataSource={alarmTableList}
         pagination={pagination}
         loading={loading}
-        tableScrollY="calc(100vh - 280px)"
+        tableScrollY="calc(100vh - 261px)"
         selectedRowKeys={[]}
         onSelectionChange={() => {}}
         onChange={onTableChange}

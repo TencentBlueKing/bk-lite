@@ -2,6 +2,7 @@
 
 import { usePathname } from 'next/navigation';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { IntlContext } from 'react-intl';
 import useApiClient from '@/utils/request';
 
 export interface BasicSettings {
@@ -29,6 +30,7 @@ const SettingsContext = createContext<RuntimeSettingsContext>({ settings: defaul
 
 export function ItsmRuntimeSettingsProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const intl = useContext(IntlContext);
   const { get, isLoading } = useApiClient();
   const [settings, setSettings] = useState(defaultBasicSettings);
   const revision = useRef(0);
@@ -50,13 +52,16 @@ export function ItsmRuntimeSettingsProvider({ children }: { children: React.Reac
   }, [get, isLoading]);
 
   useEffect(() => {
-    const title = `${settings.tab_title} - BlueKing Lite`;
+    const tabTitle = settings.tab_title === defaultBasicSettings.tab_title
+      ? intl?.formatMessage({ id: 'itsm.appName', defaultMessage: defaultBasicSettings.tab_title }) ?? defaultBasicSettings.tab_title
+      : settings.tab_title;
+    const title = `${tabTitle} - BlueKing Lite`;
     const previousTitle = document.title;
     document.title = title;
     return () => {
       if (document.title === title) document.title = previousTitle;
     };
-  }, [pathname, settings.tab_title]);
+  }, [intl, pathname, settings.tab_title]);
 
   return <SettingsContext.Provider value={{ settings, updateSettings: value => {
     revision.current += 1;

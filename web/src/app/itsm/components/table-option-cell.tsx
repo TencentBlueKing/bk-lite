@@ -3,12 +3,14 @@
 import { useEffect, useEffectEvent } from 'react';
 import { Select } from 'antd';
 import type { FormFieldSchema } from '../types';
+import { useTranslation } from '@/utils/i18n';
 
 export interface CellOption { value: string | number; label: string }
 
 export function TableOptionCell({ column, row, index, onChange }: {
   column: FormFieldSchema; row: Record<string, unknown>; index: number; onChange: (choice: CellOption) => void;
 }) {
+  const { t } = useTranslation();
   const options = column.source?.options || [];
   const value = row[column.key] as CellOption['value'] | undefined;
   const first = options[0];
@@ -19,7 +21,7 @@ export function TableOptionCell({ column, row, index, onChange }: {
   }, [defaultFirst, first]);
   return <Select aria-label={column.label + ' ' + (index + 1)} className="w-full" options={options}
     disabled={Boolean(column.fetch)} value={value === '' ? undefined : value} showSearch optionFilterProp="label"
-    placeholder={column.placeholder || '请选择'} onChange={value => {
+    placeholder={column.placeholder || t('itsm.common.pleaseSelect')} onChange={value => {
       const option = options.find(item => item.value === value);
       if (option) onChange(option);
     }} />;

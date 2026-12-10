@@ -12,6 +12,7 @@ import CustomTable from '../../components/itsm-list-table';
 import { ItsmCreateButton, ItsmListToolbar, ItsmRowActions } from '../../components/list-controls';
 import { ItsmListEntry } from '../../components/list-entry';
 import type { SurveyQuestion, SurveyTemplateSnapshot } from '../../types';
+import { useTranslation } from '@/utils/i18n';
 
 interface Template extends SurveyTemplateSnapshot {
   id: number;
@@ -29,6 +30,7 @@ interface Editor extends SurveyTemplateSnapshot {
 }
 
 export default function SurveyTemplatesPage() {
+  const { t } = useTranslation();
   const { message } = App.useApp();
   const api = useItsmApi();
   const [data, setData] = useState<TemplateList>({ items: [] });
@@ -44,11 +46,11 @@ export default function SurveyTemplatesPage() {
     try {
       setData(await api.listResources('surveys') as unknown as TemplateList);
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : '加载满意度模板失败');
+      setLoadError(error instanceof Error ? error.message : t('itsm.settings.surveyTemplates.loadFailed'));
     } finally {
       setLoaded(true);
     }
-  }, [api.listResources]);
+  }, [api.listResources, t]);
 
   useEffect(() => {
     if (api.ready) void load();
@@ -74,8 +76,8 @@ export default function SurveyTemplatesPage() {
     if (!editor || readOnly) return;
     const name = editor.name.trim();
     const questions = editor.questions.map(question => ({ ...question, title: question.title.trim() }));
-    const nextNameError = name ? '' : '请填写模板名称';
-    const nextQuestionErrors = Object.fromEntries(questions.filter(question => !question.title).map(question => [question.id, '请填写题目']));
+    const nextNameError = name ? '' : t('itsm.settings.surveyTemplates.nameRequired');
+    const nextQuestionErrors = Object.fromEntries(questions.filter(question => !question.title).map(question => [question.id, t('itsm.settings.surveyTemplates.questionRequired')]));
     setNameError(nextNameError);
     setQuestionErrors(nextQuestionErrors);
     if (nextNameError || Object.keys(nextQuestionErrors).length) return;
@@ -87,34 +89,34 @@ export default function SurveyTemplatesPage() {
   };
 
   return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
-    <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: '搜索模板名称' }}
-      filters={<FieldTip tip="工单使用完结时的最新模板。评分和评价意见随问卷一同收集。" />}
+    <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: t('itsm.settings.surveyTemplates.searchTemplates') }}
+      filters={<FieldTip tip={t('itsm.settings.surveyTemplates.latestTemplateHint')} />}
       actions={data.can_add && <ItsmCreateButton onClick={() => open()} />} />
-    {loadError && <Alert className="mb-3" type="error" showIcon message={loadError} action={<Button onClick={() => void load()}>重试</Button>} />}
+    {loadError && <Alert className="mb-3" type="error" showIcon message={loadError} action={<Button onClick={() => void load()}>{t('itsm.common.tryAgain')}</Button>} />}
     <CustomTable<Template> fill rowKey="id" queryKey={keyword} loading={!loaded}
       dataSource={data.items.filter(template => template.name.toLowerCase().includes(keyword.trim().toLowerCase()))}
       columns={[
-        { title: '模板名称', key: 'name', render: (_, template) => <ItsmListEntry onClick={() => open(template)}>{template.name}</ItsmListEntry> },
-        { title: '自定义题数', key: 'count', render: (_, template) => Array.isArray(template.questions) ? template.questions.length : 0 },
-        { title: '应用状态', key: 'active', render: (_, template) => template.id === data.items[0]?.id ? <Tag color="processing">当前模板</Tag> : '—' },
-        { title: '操作', key: 'actions', width: 160, fixed: 'right', render: (_, template) => <ItsmRowActions items={[
-          { key: 'edit', label: '编辑', kind: 'edit', hidden: !data.can_edit, onClick: () => open(template) },
-          { key: 'delete', label: '删除', kind: 'delete', hidden: !data.can_delete, danger: true,
-            confirm: { title: '删除满意度模板', content: template.name }, onClick: () => {
+        { title: t('itsm.settings.surveyTemplates.templateName'), key: 'name', render: (_, template) => <ItsmListEntry onClick={() => open(template)}>{template.name}</ItsmListEntry> },
+        { title: t('itsm.settings.surveyTemplates.customQuestionCount'), key: 'count', render: (_, template) => Array.isArray(template.questions) ? template.questions.length : 0 },
+        { title: t('itsm.settings.surveyTemplates.status'), key: 'active', render: (_, template) => template.id === data.items[0]?.id ? <Tag color="processing">{t('itsm.settings.surveyTemplates.currentTemplate')}</Tag> : '—' },
+        { title: t('itsm.common.action'), key: 'actions', width: 160, fixed: 'right', render: (_, template) => <ItsmRowActions items={[
+          { key: 'edit', label: t('itsm.common.edit'), kind: 'edit', hidden: !data.can_edit, onClick: () => open(template) },
+          { key: 'delete', label: t('itsm.common.delete'), kind: 'delete', hidden: !data.can_delete, danger: true,
+            confirm: { title: t('itsm.settings.surveyTemplates.deleteTitle'), content: template.name }, onClick: () => {
               void api.deleteResource('surveys', template.id).then(load)
-                .catch(error => showItsmError(error, '删除失败', message.error));
+                .catch(error => showItsmError(error, t('itsm.common.operationFailed'), message.error));
             } },
         ]} /> },
       ]} />
     <ItsmDrawer open={Boolean(editor)} width={640} formValue={editor} onCancel={() => setEditor(null)}
-      onOk={readOnly ? undefined : save} title={readOnly ? '查看满意度模板' : editor?.id ? '编辑满意度模板' : '新建满意度模板'}>
+      onOk={readOnly ? undefined : save} title={readOnly ? t('itsm.settings.surveyTemplates.viewTitle') : editor?.id ? t('itsm.settings.surveyTemplates.editTitle') : t('itsm.settings.surveyTemplates.newTitle')}>
       {editor && <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-2">
           <span className="leading-5 text-[var(--color-text-2)]">
             <span className="mr-1 text-[var(--color-fail)]" aria-hidden="true">*</span>
-            模板名称
+            {t('itsm.settings.surveyTemplates.templateName')}
           </span>
-          <Input aria-label="模板名称" value={editor.name} maxLength={128} disabled={readOnly} status={nameError ? 'error' : undefined}
+          <Input aria-label={t('itsm.settings.surveyTemplates.templateName')} value={editor.name} maxLength={128} disabled={readOnly} status={nameError ? 'error' : undefined}
             onChange={event => { setNameError(''); setEditor({ ...editor, name: event.target.value }); }} />
           {nameError && <p role="alert" className="m-0 text-xs leading-5 text-[var(--color-fail)]">{nameError}</p>}
         </div>
@@ -124,19 +126,19 @@ export default function SurveyTemplatesPage() {
             <label className="flex min-w-48 flex-1 flex-col gap-2">
               <span>
                 <span className="mr-1 text-[var(--color-fail)]" aria-hidden="true">*</span>
-                {`题目 ${index + 1}`}
+                {t('itsm.settings.surveyTemplates.questionNumber', undefined, { index: index + 1 })}
               </span>
-              <Input aria-label={`题目 ${index + 1}`} value={question.title} maxLength={200} disabled={readOnly} status={questionErrors[question.id] ? 'error' : undefined}
+              <Input aria-label={t('itsm.settings.surveyTemplates.questionNumber', undefined, { index: index + 1 })} value={question.title} maxLength={200} disabled={readOnly} status={questionErrors[question.id] ? 'error' : undefined}
                 onChange={event => { setQuestionErrors(current => ({ ...current, [question.id]: '' })); updateQuestion(question.id, { title: event.target.value }); }} />
               {questionErrors[question.id] && <p role="alert" className="m-0 text-xs leading-5 text-[var(--color-fail)]">{questionErrors[question.id]}</p>}
             </label>
-            <Checkbox checked={question.required} disabled={readOnly} aria-label={`题目 ${index + 1} 必填`}
-              onChange={event => updateQuestion(question.id, { required: event.target.checked })}>必填</Checkbox>
-            {!readOnly && <Button type="text" danger icon={<DeleteOutlined />} aria-label={`删除题目 ${index + 1}`}
+            <Checkbox checked={question.required} disabled={readOnly} aria-label={t('itsm.settings.surveyTemplates.questionRequired', undefined, { index: index + 1 })}
+              onChange={event => updateQuestion(question.id, { required: event.target.checked })}>{t('itsm.settings.surveyTemplates.required')}</Checkbox>
+            {!readOnly && <Button type="text" danger icon={<DeleteOutlined />} aria-label={t('itsm.settings.surveyTemplates.deleteQuestion', undefined, { index: index + 1 })}
               onClick={() => setEditor({ ...editor, questions: editor.questions.filter(item => item.id !== question.id) })} />}
           </div>)}
           {!readOnly && <Button className="self-start" disabled={editor.questions.length >= 20}
-            onClick={() => setEditor({ ...editor, questions: [...editor.questions, { id: uuidv4(), title: '', required: false }] })}>添加题目</Button>}
+            onClick={() => setEditor({ ...editor, questions: [...editor.questions, { id: uuidv4(), title: '', required: false }] })}>{t('itsm.settings.surveyTemplates.addQuestion')}</Button>}
         </div>
       </div>}
     </ItsmDrawer>

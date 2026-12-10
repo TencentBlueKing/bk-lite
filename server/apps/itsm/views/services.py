@@ -12,6 +12,7 @@ from apps.itsm.serializers import ServiceCatalogSerializer, ServiceSerializer
 from apps.itsm.serializers.service import PortalServiceSerializer
 from apps.itsm.services.service_access import visible_services
 from apps.itsm.services.service_assignment import eligible_handler_groups, has_open_group_tickets, requires_handler_group
+from apps.itsm.utils.i18n import itsm_message
 from apps.itsm.views.access import api_errors, domain_of, has_permission, list_page
 from apps.itsm.views.base import ItsmAPIView
 
@@ -45,9 +46,9 @@ class CatalogView(ItsmAPIView):
             item = ServiceCatalog.objects.filter(domain=domain_of(request)).filter(id=payload["id"]).first()
             if item is None:
                 return self.fail("目录不存在", 404)
-            serializer = ServiceCatalogSerializer(item, data=payload, partial=True)
+            serializer = ServiceCatalogSerializer(item, data=payload, partial=True, context={"request": request})
         else:
-            serializer = ServiceCatalogSerializer(data=payload)
+            serializer = ServiceCatalogSerializer(data=payload, context={"request": request})
         serializer.context["domain"] = domain_of(request)
         serializer.is_valid(raise_exception=True)
         actor = self.actor(request)
@@ -81,7 +82,7 @@ class ServiceView(ItsmAPIView):
         group_workflows = {pk for pk, nodes in workflow_nodes if requires_handler_group({"nodes": nodes or []})}
         return Response(
             {
-                "items": ServiceSerializer(items, many=True, context={"group_workflows": group_workflows}).data,
+                "items": ServiceSerializer(items, many=True, context={"group_workflows": group_workflows, "request": request}).data,
                 "eligible_handler_groups": eligible_handler_groups(domain),
                 "requires_handler_group_workflow_ids": sorted(group_workflows),
             }
@@ -104,9 +105,9 @@ class ServiceView(ItsmAPIView):
                 return self.fail("服务不存在", 404)
             if not payload.get("workflow_id") and item.workflow_id != target_workflow_id:
                 return self.fail("服务绑定的流程已变更，请刷新后重试", 409)
-            serializer = ServiceSerializer(item, data=payload, partial=True)
+            serializer = ServiceSerializer(item, data=payload, partial=True, context={"request": request})
         else:
-            serializer = ServiceSerializer(data=payload)
+            serializer = ServiceSerializer(data=payload, context={"request": request})
         serializer.context["domain"] = domain_of(request)
         serializer.is_valid(raise_exception=True)
         actor = self.actor(request)
@@ -197,7 +198,7 @@ def service_hot(request):
 @HasPermission("portal-View")
 def service_favorite(request, service_id):
     if request.method != "POST":
-        return WebUtils.response_error("不支持的请求方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.request_method_not_supported", "不支持的请求方法"), status_code=405)
     username = _user(request)
     service = visible_services(request, service_id=service_id).get()
     favorite = ServiceFavorite.objects.filter(domain=domain_of(request)).filter(username=username, service=service).first()
@@ -213,7 +214,7 @@ def service_favorite(request, service_id):
 @HasPermission("portal-View")
 def service_use(request, service_id):
     if request.method != "POST":
-        return WebUtils.response_error("不支持的请求方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.request_method_not_supported", "不支持的请求方法"), status_code=405)
     username = _user(request)
     service = visible_services(request, service_id=service_id).get()
     recent, _ = ServiceRecent.objects.get_or_create(
@@ -250,22 +251,22 @@ def service_form_templates(request, service_id):
     if request.method == "DELETE":
         item = owned.filter(id=request.GET.get("id")).first()
         if item is None:
-            return WebUtils.response_error("模板不存在", status_code=404)
+            return WebUtils.response_error(itsm_message(request, "error.view_messages.template_not_found", "模板不存在"), status_code=404)
         item.delete()
         return WebUtils.response_success({"id": item.id})
     if request.method != "POST":
-        return WebUtils.response_error("不支持的请求方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.request_method_not_supported", "不支持的请求方法"), status_code=405)
     payload = _body(request)
     if not isinstance(payload, dict):
-        return WebUtils.response_error("请求体必须为对象")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.request_body_must_be_object", "请求体必须为对象"))
     name = payload.get("name")
     values = payload.get("form_data")
     if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
-        return WebUtils.response_error("模板名称应为 1 至 100 个字符")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.template_name_length_invalid", "模板名称应为 1 至 100 个字符"))
     if not isinstance(values, dict) or len(json.dumps(values, ensure_ascii=False)) > 65536:
-        return WebUtils.response_error("模板表单数据无效或超过 64 KB")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.template_form_invalid_or_too_large", "模板表单数据无效或超过 64 KB"))
     if owned.count() >= 50:
-        return WebUtils.response_error("每个流程最多保存 50 个模板")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.workflow_template_limit_reached", "每个流程最多保存 50 个模板"))
     item = TicketFormTemplate.objects.create(
         **owner,
         name=name.strip(),

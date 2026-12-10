@@ -6,7 +6,14 @@ import { LeftOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import CompactEmptyState from '@/components/compact-empty-state';
 import { useChangeRecordApi, useInstanceApi, useModelApi } from '@/app/cmdb/api';
+import { useCommon } from '@/app/cmdb/context/common';
 import { resolveCmdbInstUuid } from '@/app/cmdb/utils/instUuid';
+import {
+  buildCmdbDetailOpenHref,
+  mergeCmdbOpenFields,
+  modelOpenFieldsFromCatalog,
+  readCmdbInstanceOpenFields,
+} from '@/app/cmdb/utils/detailOpenHref';
 import { publicWidgetErrorMessage } from './publicWidgetError';
 import type { AttrFieldType, InstDetail } from '@/app/cmdb/types/assetManage';
 import { ChangeRecordTimeline } from '@/app/cmdb/(pages)/assetData/detail/changeRecords/ChangeRecordTimeline';
@@ -53,7 +60,13 @@ function AssetChangeDetailToolbar({
       ) : null}
       <div className="min-w-0 flex-1" />
       {openHref ? (
-        <Button type="link" className="shrink-0" href={openHref}>
+        <Button
+          type="link"
+          className="shrink-0"
+          href={openHref}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           {t('Model.openInCmdb')}
         </Button>
       ) : null}
@@ -86,6 +99,7 @@ const AssetChangeWidget = ({
     getInstanceDetail,
     getModelAttrList,
   };
+  const modelList = useCommon()?.modelList;
   const uuid = resolveCmdbInstUuid(instUuid) || '';
   const [records, setRecords] = useState<ChangeRecord[]>([]);
   const [modelId, setModelId] = useState('');
@@ -102,13 +116,16 @@ const AssetChangeWidget = ({
   const [reloadKey, setReloadKey] = useState(0);
 
   const openHref = useMemo(() => {
-    if (!uuid || !modelId) return '';
-    const params = new URLSearchParams({
-      inst_uuid: uuid,
-      model_id: modelId,
-    });
-    return `/cmdb/assetData/detail/changeRecords?${params.toString()}`;
-  }, [modelId, uuid]);
+    const instanceFields = readCmdbInstanceOpenFields(currentInstance);
+    return buildCmdbDetailOpenHref(
+      'changeRecords',
+      uuid,
+      mergeCmdbOpenFields(
+        instanceFields,
+        modelOpenFieldsFromCatalog(modelList, modelId || instanceFields.modelId || ''),
+      ),
+    );
+  }, [currentInstance, modelId, modelList, uuid]);
 
   useEffect(() => {
     let cancelled = false;
@@ -121,6 +138,8 @@ const AssetChangeWidget = ({
     setLoading(true);
     setError(null);
     setPane('list');
+    setModelId('');
+    setCurrentInstance({});
     const {
       getChangeRecords: fetchRecords,
       getChangeRecordEnumData: fetchTypeEnum,
@@ -178,19 +197,19 @@ const AssetChangeWidget = ({
 
   useEffect(() => {
     if (!onHeaderAction) return;
-    if (pane === 'detail' || loading || error || !openHref) {
+    if (pane === 'detail' || !openHref) {
       onHeaderAction(null);
       return;
     }
     onHeaderAction(
-      <Button type="link" href={openHref}>
+      <Button type="link" href={openHref} target="_blank" rel="noopener noreferrer">
         {t('Model.openInCmdb')}
       </Button>,
     );
     return () => {
       onHeaderAction(null);
     };
-  }, [error, loading, onHeaderAction, openHref, pane, t]);
+  }, [onHeaderAction, openHref, pane, t]);
 
   useEffect(() => {
     if (!onEmbedToolbar) return;
@@ -249,42 +268,51 @@ const AssetChangeWidget = ({
     localizedEnumLabel(t, 'OperationLog.operationOpts', key, typeEnum);
   const showModelName = (id: string) => id;
 
+  const openInCmdb = !onHeaderAction && openHref ? (
+    <div className="flex shrink-0 justify-end">
+      <Button type="link" href={openHref} target="_blank" rel="noopener noreferrer">
+        {t('Model.openInCmdb')}
+      </Button>
+    </div>
+  ) : null;
+
   if (loading) {
     return (
-      <div className="flex h-full min-h-[280px] items-center justify-center">
-        <Spin />
+      <div className="flex h-full min-h-[280px] min-w-0 flex-col">
+        {openInCmdb}
+        <div className="flex flex-1 items-center justify-center">
+          <Spin />
+        </div>
       </div>
     );
   }
   if (error) {
     return (
-      <div className="flex h-full min-h-[280px] flex-col items-center justify-center gap-3">
-        <CompactEmptyState description={error} />
-        <Button onClick={() => setReloadKey((current) => current + 1)}>
-          {t('common.retry')}
-        </Button>
+      <div className="flex h-full min-h-[280px] min-w-0 flex-col">
+        {openInCmdb}
+        <div className="flex flex-1 flex-col items-center justify-center gap-3">
+          <CompactEmptyState description={error} />
+          <Button onClick={() => setReloadKey((current) => current + 1)}>
+            {t('common.retry')}
+          </Button>
+        </div>
       </div>
     );
   }
   if (!visibleRecords.length) {
     return (
-      <div className="flex h-full min-h-[280px] items-center justify-center">
-        <CompactEmptyState description={t('common.noData')} />
+      <div className="flex h-full min-h-[280px] min-w-0 flex-col">
+        {openInCmdb}
+        <div className="flex flex-1 items-center justify-center">
+          <CompactEmptyState description={t('common.noData')} />
+        </div>
       </div>
     );
   }
 
-  const openInCmdb = openHref ? (
-    <Button type="link" href={openHref}>
-      {t('Model.openInCmdb')}
-    </Button>
-  ) : null;
-
   return (
     <div className="flex h-full min-h-[280px] min-w-0 flex-col gap-4">
-      {pane === 'list' && !onHeaderAction ? (
-        <div className="flex shrink-0 justify-end">{openInCmdb}</div>
-      ) : null}
+      {pane === 'list' ? openInCmdb : null}
       {pane === 'detail' && !onEmbedToolbar ? (
         <div className="shrink-0">
           <AssetChangeDetailToolbar

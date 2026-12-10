@@ -12,8 +12,9 @@ from apps.base.models import User
 from apps.opspilot.enum import SkillChannelChoices
 from apps.opspilot.models import LLMModel, LLMSkill, ModelVendor, SkillChannel, SkillConversation, SkillConversationMessage
 from apps.opspilot.services import skill_channel_chat_service as chat_svc
+from apps.opspilot.views.skill_channel import execute_skill_channel_chat
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("deterministic_tokenizer")]
 
 
 def _superuser(username="page_ctx_su"):
@@ -458,6 +459,20 @@ class TestInjectPageContext:
 
 
 class TestStreamPageContext:
+    def test_platform_chat_forwards_all_selected_target_keys(self):
+        channel = _channel(_skill())
+        transport_choices = {"choice_id": "target-card", "choice_option": "目标 A", "choice_options": ["目标 A", "目标 B"]}
+        request = APIRequestFactory().post("/", {"message": "目标 A、目标 B", **transport_choices}, format="json")
+        request.user = _superuser()
+        request.COOKIES["current_team"] = "1"
+
+        with _patched_stream() as stream:
+            response = execute_skill_channel_chat(request, channel.id)
+
+        assert response.status_code == 200
+        params = stream.call_args.args[0]
+        assert {key: params[key] for key in transport_choices} == transport_choices
+
     def test_auto_mode_is_preserved_when_page_context_prefixes_the_message(self):
         skill = _skill()
         channel = _channel(skill)
@@ -489,7 +504,7 @@ class TestStreamPageContext:
         with _patched_stream() as mock_stream:
             with patch(
                 "apps.opspilot.services.skill_channel_chat_service.capture_caller_identity",
-                return_value={"username": "page_ctx_su"},
+                return_value={"username": "page_ctx_su", "domain": "domain.com", "team_id": 1},
             ):
                 chat_svc.stream_skill_channel_chat(
                     channel=ch,
@@ -517,7 +532,7 @@ class TestStreamPageContext:
         with _patched_stream() as mock_stream:
             with patch(
                 "apps.opspilot.services.skill_channel_chat_service.capture_caller_identity",
-                return_value={"username": "page_ctx_su2"},
+                return_value={"username": "page_ctx_su2", "domain": "domain.com", "team_id": 1},
             ):
                 chat_svc.stream_skill_channel_chat(
                     channel=ch,
@@ -538,7 +553,7 @@ class TestStreamPageContext:
         with _patched_stream() as mock_stream:
             with patch(
                 "apps.opspilot.services.skill_channel_chat_service.capture_caller_identity",
-                return_value={"username": "page_ctx_su3"},
+                return_value={"username": "page_ctx_su3", "domain": "domain.com", "team_id": 1},
             ):
                 chat_svc.stream_skill_channel_chat(
                     channel=ch,
@@ -585,7 +600,7 @@ class TestStreamPageContext:
         with _patched_stream() as mock_stream:
             with patch(
                 "apps.opspilot.services.skill_channel_chat_service.capture_caller_identity",
-                return_value={"username": "page_ctx_su_focus"},
+                return_value={"username": "page_ctx_su_focus", "domain": "domain.com", "team_id": 1},
             ):
                 chat_svc.stream_skill_channel_chat(
                     channel=ch,
@@ -637,7 +652,7 @@ class TestStreamPageContext:
         with _patched_stream() as mock_stream:
             with patch(
                 "apps.opspilot.services.skill_channel_chat_service.capture_caller_identity",
-                return_value={"username": "page_ctx_su_overview"},
+                return_value={"username": "page_ctx_su_overview", "domain": "domain.com", "team_id": 1},
             ):
                 chat_svc.stream_skill_channel_chat(
                     channel=ch,
@@ -727,7 +742,7 @@ class TestPageContextIngestLog:
         with _patched_stream() as mock_stream:
             with patch(
                 "apps.opspilot.services.skill_channel_chat_service.capture_caller_identity",
-                return_value={"username": "page_ctx_absent_log"},
+                return_value={"username": "page_ctx_absent_log", "domain": "domain.com", "team_id": 1},
             ):
                 resp = chat_svc.stream_skill_channel_chat(
                     channel=ch,
@@ -794,7 +809,7 @@ class TestPageContextIngestLog:
         with _patched_stream() as mock_stream:
             with patch(
                 "apps.opspilot.services.skill_channel_chat_service.capture_caller_identity",
-                return_value={"username": "page_ctx_log"},
+                return_value={"username": "page_ctx_log", "domain": "domain.com", "team_id": 1},
             ):
                 chat_svc.stream_skill_channel_chat(
                     channel=ch,
@@ -843,7 +858,7 @@ class TestPageContextMultimodalAndBudget:
         with _patched_stream() as mock_stream:
             with patch(
                 "apps.opspilot.services.skill_channel_chat_service.capture_caller_identity",
-                return_value={"username": "page_ctx_mm"},
+                return_value={"username": "page_ctx_mm", "domain": "domain.com", "team_id": 1},
             ):
                 chat_svc.stream_skill_channel_chat(
                     channel=ch,
@@ -874,7 +889,7 @@ class TestPageContextMultimodalAndBudget:
         with patch.object(chat_svc, "PAGE_CONTEXT_SINGLE_TURN_MAX_TOKENS", 1):
             with patch(
                 "apps.opspilot.services.skill_channel_chat_service.capture_caller_identity",
-                return_value={"username": "page_ctx_budget"},
+                return_value={"username": "page_ctx_budget", "domain": "domain.com", "team_id": 1},
             ):
                 with patch(
                     "apps.opspilot.services.skill_channel_chat_service.stream_agui_chat",

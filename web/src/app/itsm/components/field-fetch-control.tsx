@@ -4,6 +4,7 @@ import { Button, Form, Space } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useItsmApi } from '../api/useItsmApi';
 import type { FormChoice, FieldFetchBinding, FormFieldSchema, FormSchema } from '../types';
+import { useTranslation } from '@/utils/i18n';
 
 export function fetchDependencies(cfg?: FieldFetchBinding): string[] {
   if (!cfg) return [];
@@ -109,6 +110,7 @@ export function FieldFetchControl(props: FetchProps) {
 export function ScopedFetchControl({ field, context, children, value, onChange, id, store, path, depKey, sharedFetches }: FetchProps & {
   store: FieldStore; path: string; depKey?: string; sharedFetches?: SharedFieldFetches;
 }) {
+  const { t } = useTranslation();
   const api = useItsmApi();
   const currentStore = useRef(store);
   currentStore.current = store;
@@ -190,12 +192,12 @@ export function ScopedFetchControl({ field, context, children, value, onChange, 
         if (cfg.mode === 'options') rememberSelection(form, field, form.getFieldValue(field.key), options);
         if (cfg.mode !== 'options' && (cfg.enforce || (!changed.current && (!first.current || form.getFieldValue(field.key) == null || form.getFieldValue(field.key) === '')))) form.setFieldValue(field.key, next.value);
         first.current = false;
-      }).catch((cause: unknown) => { if (sequence.current === seq) setError(cause instanceof Error ? cause.message : '取数失败，请重试'); })
+      }).catch((cause: unknown) => { if (sequence.current === seq) setError(cause instanceof Error ? cause.message : t('itsm.fetchControl.failed')); })
         .finally(() => { if (sequence.current === seq) setLoading(false); });
     }, 300);
     return () => { clearTimeout(timer); sequence.current++; };
     // 配置和上下文以稳定序列化值参与依赖，避免表单重绘触发重复请求。
-  }, [api.ready, api.fetchField, binding, context.preview, contextKey, depKey, query, page, refresh, path, field.key, defaultFirst, sharedFetches]);
+  }, [api.ready, api.fetchField, binding, context.preview, contextKey, depKey, query, page, refresh, path, field.key, defaultFirst, sharedFetches, t]);
   const refreshCurrent = (nextPage: number) => {
     manualRequest.current = { depKey, contextKey, binding, query, page: nextPage, values: currentStore.current.requestValues() };
     setPage(nextPage);
@@ -222,7 +224,7 @@ export function ScopedFetchControl({ field, context, children, value, onChange, 
   const notice = awaitingRefresh || error || result?.has_more;
   const control = cloneElement(children as ReactElement<Record<string, unknown> & { className?: string }>, props);
   const joined = !LOOSE_FETCH_FIELDS.has(field.type);
-  const refreshButton = <Button type={joined ? 'default' : 'text'} className={joined ? undefined : 'shrink-0'} icon={<ReloadOutlined />} loading={loading} aria-label="刷新取数" title="刷新取数" disabled={loading || missing} onClick={() => refreshCurrent(1)} />;
+  const refreshButton = <Button type={joined ? 'default' : 'text'} className={joined ? undefined : 'shrink-0'} icon={<ReloadOutlined />} loading={loading} aria-label={t('itsm.fetchControl.refresh')} title={t('itsm.fetchControl.refresh')} disabled={loading || missing} onClick={() => refreshCurrent(1)} />;
   return <div className="flex min-w-0 flex-col gap-1">
     {joined ? (
       <Space.Compact block className="min-w-0 w-full">
@@ -236,8 +238,8 @@ export function ScopedFetchControl({ field, context, children, value, onChange, 
       </div>
     )}
     {notice ? <div className="flex items-center gap-2 text-xs text-[var(--color-text-3)]">
-      {result?.has_more && <Button size="small" type="link" className="!px-0" disabled={loading} onClick={() => refreshCurrent(page + 1)}>加载更多</Button>}
-      {awaitingRefresh && !loading && <span>依赖已变化，请刷新取数</span>}
+      {result?.has_more && <Button size="small" type="link" className="!px-0" disabled={loading} onClick={() => refreshCurrent(page + 1)}>{t('itsm.fetchControl.loadMore')}</Button>}
+      {awaitingRefresh && !loading && <span>{t('itsm.fetchControl.dependenciesChanged')}</span>}
       {error && <span role="alert" className="text-[var(--color-fail)]">{error}</span>}
     </div> : null}
   </div>;

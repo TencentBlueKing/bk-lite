@@ -7,6 +7,7 @@ from apps.itsm.services.notify.service import ready_im_channels
 from apps.itsm.services.trigger_config import ENGINE_STATUSES, status_option_queryset
 from apps.itsm.services.trigger_fields import SYSTEM_FIELDS, _catalog_fields, _form_fields, _form_schema_groups, person_form_fields
 from apps.itsm.services.trigger_notice import _ready_channels
+from apps.itsm.utils.i18n import itsm_message
 
 CATALOG_KEYS = {"workflows", "forms", "services", "statuses", "groups", "channels", "templates"}
 MAX_PAGE_SIZE = 50
@@ -69,7 +70,10 @@ def trigger_option_catalog(domain, user, page):
         "status": _options(statuses, "key"),
         "workflow_id": _options(workflows),
         "service_id": _options(services),
-        "is_test": [{"label": "是", "value": True}, {"label": "否", "value": False}],
+        "is_test": [
+            {"label": itsm_message(user, "trigger_catalog.is_test.yes", "是"), "value": True},
+            {"label": itsm_message(user, "trigger_catalog.is_test.no", "否"), "value": False},
+        ],
     }
 
     notice = _notice_options(domain, user, page, schemas)
@@ -79,7 +83,12 @@ def trigger_option_catalog(domain, user, page):
         "services": services,
         "statuses": [{"key": row["key"], "name": row["name"]} for row in statuses if not row["is_terminal"] and row["key"] not in ENGINE_STATUSES],
         "system_fields": [
-            {"key": f"$ticket.{key}", "label": label, "type": kind, **({"options": choices[key]} if key in choices else {})}
+            {
+                "key": f"$ticket.{key}",
+                "label": itsm_message(user, f"trigger_catalog.system_fields.{key}", label),
+                "type": kind,
+                **({"options": choices[key]} if key in choices else {}),
+            }
             for key, (label, kind, _) in SYSTEM_FIELDS.items()
         ],
         "form_field_groups": _catalog_fields(schemas, _form_fields),

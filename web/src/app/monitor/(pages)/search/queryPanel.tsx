@@ -53,6 +53,7 @@ import {
 import { cloneDeep } from 'lodash';
 import SavedQueryDrawer from './savedQueryDrawer';
 import SaveQueryModal from './saveQueryModal';
+import InstanceBatchSelectModal from './instanceBatchSelectModal';
 import { loadSavedQueryResources } from './savedQueryLoading';
 import {
   getMetricsAbortKey,
@@ -168,6 +169,7 @@ const QueryPanel = forwardRef<QueryPanelRef, QueryPanelProps>(
     const [instanceLoading, setInstanceLoading] = useState<
       Record<string, boolean>
     >({});
+    const [batchGroupId, setBatchGroupId] = useState<string | null>(null);
     const pluginAbortControllerRef = useRef<Record<string, AbortController>>(
       {}
     );
@@ -1105,64 +1107,74 @@ const QueryPanel = forwardRef<QueryPanelRef, QueryPanelProps>(
               <label className="text-xs font-medium text-[var(--color-text-3)] mb-[10px] block">
                 {t('monitor.source')}
               </label>
-              <Select
-                mode="multiple"
-                className="w-full"
-                placeholder={t('monitor.instance')}
-                value={group.instanceIds}
-                loading={isInstanceLoading}
-                disabled={!group.object || !group.plugin}
-                maxTagCount="responsive"
-                showSearch
-                optionFilterProp="label"
-                filterOption={matchInstanceSelectOption}
-                optionRender={(option) => (
-                  <Tooltip
-                    title={option.data.title}
-                    styles={INSTANCE_SELECT_TOOLTIP_STYLES}
-                    getPopupContainer={() => document.body}
-                  >
-                    <span className="block min-w-0 truncate">{option.label}</span>
-                  </Tooltip>
-                )}
-                tagRender={({ label, value, closable, onClose }) => {
-                  const item = groupInstances.find(
-                    (row) => row.instance_id === value
-                  );
-                  const title = item
-                    ? getInstanceSelectTooltip(item)
-                    : String(label ?? value);
-                  return (
-                    <Tag
-                      closable={closable}
-                      onClose={onClose}
-                      onMouseDown={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                      }}
-                      className="inline-flex max-w-full items-center"
+              <div className="flex items-start gap-2">
+                <Select
+                  mode="multiple"
+                  className="min-w-0 flex-1"
+                  placeholder={t('monitor.instance')}
+                  value={group.instanceIds}
+                  loading={isInstanceLoading}
+                  disabled={!group.object || !group.plugin}
+                  maxTagCount="responsive"
+                  showSearch
+                  autoClearSearchValue={false}
+                  optionFilterProp="label"
+                  filterOption={matchInstanceSelectOption}
+                  optionRender={(option) => (
+                    <Tooltip
+                      title={option.data.title}
+                      styles={INSTANCE_SELECT_TOOLTIP_STYLES}
+                      getPopupContainer={() => document.body}
                     >
-                      <Tooltip
-                        title={title}
-                        styles={INSTANCE_SELECT_TOOLTIP_STYLES}
-                        getPopupContainer={() => document.body}
+                      <span className="block min-w-0 truncate">{option.label}</span>
+                    </Tooltip>
+                  )}
+                  tagRender={({ label, value, closable, onClose }) => {
+                    const item = groupInstances.find(
+                      (row) => row.instance_id === value
+                    );
+                    const title = item
+                      ? getInstanceSelectTooltip(item)
+                      : String(label ?? value);
+                    return (
+                      <Tag
+                        closable={closable}
+                        onClose={onClose}
+                        onMouseDown={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                        }}
+                        className="inline-flex max-w-full items-center"
                       >
-                        <span className="inline-block max-w-[180px] truncate align-bottom">
-                          {label}
-                        </span>
-                      </Tooltip>
-                    </Tag>
-                  );
-                }}
-                options={groupInstances.map((item) => ({
-                  value: item.instance_id,
-                  label: getInstanceSelectLabel(item),
-                  title: getInstanceSelectTooltip(item),
-                }))}
-                onChange={(val) =>
-                  updateQueryGroup(group.id, { instanceIds: val })
-                }
-              />
+                        <Tooltip
+                          title={title}
+                          styles={INSTANCE_SELECT_TOOLTIP_STYLES}
+                          getPopupContainer={() => document.body}
+                        >
+                          <span className="inline-block max-w-[180px] truncate align-bottom">
+                            {label}
+                          </span>
+                        </Tooltip>
+                      </Tag>
+                    );
+                  }}
+                  options={groupInstances.map((item) => ({
+                    value: item.instance_id,
+                    label: getInstanceSelectLabel(item),
+                    title: getInstanceSelectTooltip(item),
+                  }))}
+                  onChange={(val) =>
+                    updateQueryGroup(group.id, { instanceIds: val })
+                  }
+                />
+                <Button
+                  className="shrink-0"
+                  disabled={!group.object || !group.plugin}
+                  onClick={() => setBatchGroupId(group.id)}
+                >
+                  {t('monitor.search.batchSelect')}
+                </Button>
+              </div>
             </div>
             {/* 指标选择 */}
             <div>
@@ -1353,6 +1365,12 @@ const QueryPanel = forwardRef<QueryPanelRef, QueryPanelProps>(
       );
     };
 
+    const batchGroup =
+      queryGroups.find((group) => group.id === batchGroupId) ?? null;
+    const batchDataKey = batchGroup
+      ? getMetricsMapKey(batchGroup.object, batchGroup.plugin)
+      : '';
+
     return (
       <div className="relative h-full">
         {/* 左侧面板 */}
@@ -1475,6 +1493,18 @@ const QueryPanel = forwardRef<QueryPanelRef, QueryPanelProps>(
           onLoad={handleLoadSavedQuery}
         />
         <SaveQueryModal ref={saveQueryModalRef} />
+        {batchGroup ? (
+          <InstanceBatchSelectModal
+            instances={instancesMap[batchDataKey] || []}
+            loading={instanceLoading[batchDataKey] || false}
+            selectedIds={batchGroup.instanceIds}
+            onConfirm={(instanceIds) => {
+              updateQueryGroup(batchGroup.id, { instanceIds });
+              setBatchGroupId(null);
+            }}
+            onCancel={() => setBatchGroupId(null)}
+          />
+        ) : null}
       </div>
     );
   }

@@ -219,7 +219,7 @@ const InstallStepList = ({ result }: { result: unknown }) => {
   );
 };
 
-const LIST_SCROLL = { x: 'max-content' as const, y: 'calc(100vh - 520px)' };
+const LIST_SCROLL = { x: 'max-content' as const, y: 'calc(100vh - 501px)' };
 const DETAIL_SCROLL = { x: 'max-content' as const, y: 'auto' as const };
 
 const InstallPage = () => {

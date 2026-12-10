@@ -7,16 +7,18 @@ from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_custom
 
 def test_custom_script_guidance_reaches_the_planner_and_the_executor():
     catalog = ToolExecutionPlanner(None)._catalog([job_mgmt_run_custom])
-    assert "环境未知时先只读探测" in catalog
-    assert "失败须以非零退出" in catalog
+    assert "能在正式作业中安全检查的条件，直接写入正式脚本" in catalog
+    assert "仅当操作确实依赖尚未核实的外部管理接口或其他执行前提时，才规划同目标只读预检" in catalog
     assert "prepare_followup=true" in catalog
 
     function = convert_to_openai_tool(job_mgmt_run_custom)["function"]
     assert "prepare_followup" in function["parameters"]["required"]
     parameters = function["parameters"]["properties"]
+    assert "仅需查询的任务填 false" in parameters["prepare_followup"]["description"]
     script_description = parameters["script_content"]["description"]
     assert "只读" in script_description and "管理该对象" in script_description
-    assert "必需核验" in parameters["verification_script"]["description"]
+    assert "检查退出码并传递失败" in script_description
+    assert "独立只读核验" in parameters["verification_script"]["description"]
     assert "非零" in parameters["verification_script"]["description"]
     assert "可选诊断" in parameters["diagnostic_script"]["description"]
     assert "退出码" in parameters["diagnostic_script"]["description"]

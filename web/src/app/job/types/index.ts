@@ -458,7 +458,8 @@ export interface ExecutionTarget {
 
 export interface JobRecordFile {
   source_kind?: 'target';
-  source_target_id?: number;
+  source_target_id?: number | string;
+  source_node_id?: string;
   source_target_name?: string;
   source_target_ip?: string;
   source_region_id?: number;

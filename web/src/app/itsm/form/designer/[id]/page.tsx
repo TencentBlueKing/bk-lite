@@ -77,16 +77,16 @@ function FormEditor({ formId }: { formId: number }) {
   };
 
   const frame = 'h-[var(--custom-height,calc(100vh-90px))] w-full';
-  if (!ready) return <DesignerLoadStatus className={frame} error={error} retry={load} href="/itsp/form" label="返回表单列表" />;
+  if (!ready) return <DesignerLoadStatus className={frame} error={error} retry={load} href="/itsp/form" label={t('itsm.design.formDesignerPage.backToForms')} />;
 
   return (
     <div className={`flex min-h-0 flex-col overflow-hidden rounded-lg bg-[var(--color-bg)] ${frame}`}>
       <div className="sticky top-0 z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2">
         <div className="flex items-center gap-2">
-          <ItsmBackButton href="/itsp/form" label="返回表单列表" />
+          <ItsmBackButton href="/itsp/form" label={t('itsm.design.formDesignerPage.backToForms')} />
           <div className="flex items-center gap-2.5">
             {detail?.can_edit ? (
-              <EditableDesignerName name={detail.name} label="表单名称" fallback={t('itsm.design.formDesigner')} disabled={busy}
+              <EditableDesignerName name={detail.name} label={t('itsm.admin.formName')} fallback={t('itsm.design.formDesigner')} disabled={busy}
                 onSave={async next => {
                   await api.renameForm(formId, next);
                   setDetail(current => current && { ...current, name: next });

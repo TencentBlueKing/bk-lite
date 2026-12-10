@@ -61,6 +61,7 @@ from apps.system_mgmt.utils.channel_utils import (
     send_by_custom_webhook,
     send_by_dingtalk_bot,
     send_by_feishu_bot,
+    send_by_teams_bot,
     send_by_wecom_bot,
     send_email,
     send_email_to_user,

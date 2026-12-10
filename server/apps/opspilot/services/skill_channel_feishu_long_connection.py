@@ -11,9 +11,10 @@ from typing import Any, Callable
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.services.skill_channel_aibot_long_connection import LeaderLock
-from apps.opspilot.services.skill_channel_feishu import feishu_long_connection_credentials
+from apps.opspilot.services.skill_channel_feishu import feishu_long_connection_credentials, speaker_session_id
 from apps.opspilot.services.skill_channel_im_media import FEISHU_IMAGE_FAILED_TEXT, feishu_outbound, strip_markdown_images
 from apps.opspilot.services.skill_channel_tool_organization import actor_or_none, incoming_message_is_org_control
+from apps.opspilot.services.user_text_limit import refusal_for_user_text
 
 LEADER_LOCK_KEY = "opspilot:feishu-long-connection:leader"
 LEADER_LOCK_TTL_SECONDS = 30
@@ -85,10 +86,6 @@ def _feishu_visible_text(text: str) -> str:
         return raw
     visible = strip_markdown_images(raw)
     return visible or "附图"
-
-
-def speaker_session_id(chat_id: str, sender_open_id: str) -> str:
-    return f"feishu:{chat_id}:{sender_open_id}"
 
 
 class AnswerRequest:
@@ -269,12 +266,21 @@ class FeishuConnection:
             request = AnswerRequest(self, turn)
             turn.request = request
             self._turns[event.chat_id] = turn
+            refusal = None
             if not incoming_message_is_org_control(
                 self.channel,
                 actor_or_none(self.channel, turn.external_user_id),
                 turn.user_message,
             ):
-                self._persist_user(turn)
+                refusal = refusal_for_user_text(turn.user_message)
+                if refusal:
+                    turn.closed = True
+                    self._turns.pop(event.chat_id, None)
+                else:
+                    self._persist_user(turn)
+        if refusal:
+            self._reply(turn.user_message_id, refusal)
+            return
         if self.sync_agents:
             self._run_agent(request)
             return

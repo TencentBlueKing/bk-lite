@@ -221,7 +221,7 @@ def test_copy_dashboard_rejects_builtin_target_directory(authenticated_user):
     response, payload = _copy_dashboard(user, source.id, {"directory": builtin_dir.id, "groups": [1]})
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert "不能复制到内置目录" in json.dumps(payload, ensure_ascii=False)
+    assert "Cannot copy into a built-in directory" in json.dumps(payload, ensure_ascii=False)
     assert Dashboard.objects.filter(directory=builtin_dir).count() == 0
 
 
@@ -235,7 +235,7 @@ def test_copy_dashboard_rejects_groups_outside_directory_chain(authenticated_use
     response, payload = _copy_dashboard(user, source.id, {"directory": target_dir.id, "groups": [2]})
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert "超出目录可见范围" in json.dumps(payload, ensure_ascii=False)
+    assert "outside the directory visibility" in json.dumps(payload, ensure_ascii=False)
 
 
 @pytest.mark.django_db
@@ -270,7 +270,7 @@ def test_copy_dashboard_rejects_invisible_source(authenticated_user):
     )
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert "源画布不可见" in json.dumps(payload, ensure_ascii=False)
+    assert "The source canvas is not visible" in json.dumps(payload, ensure_ascii=False)
 
 
 @pytest.mark.django_db
@@ -288,7 +288,7 @@ def test_copy_dashboard_rejects_invisible_target_directory(authenticated_user):
     )
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert "目标目录不可见" in json.dumps(payload, ensure_ascii=False)
+    assert "The target directory is not visible" in json.dumps(payload, ensure_ascii=False)
 
 
 @pytest.mark.django_db

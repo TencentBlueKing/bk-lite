@@ -25,6 +25,7 @@ from apps.itsm.services.ticket.listing import COLUMNS, FILTER_KEYS, filtered_tic
 from apps.itsm.services.ticket.returns import return_targets
 from apps.itsm.services.ticket.service import TicketService, _find_node, applicant_can_submit, workflow_schema
 from apps.itsm.services.ticket.survey import SURVEY_READY, SurveyValidationError, survey_data, survey_snapshot, survey_submission
+from apps.itsm.utils.i18n import itsm_message, localize_itsm_exception
 from apps.itsm.views.access import api_errors, domain_of, get_ticket, has_permission, json_object, ticket_scope
 from apps.itsm.views.users import search_users
 
@@ -70,7 +71,7 @@ def tickets(request):
             filters = validate_filters(params)
             queryset = filtered_tickets(request, ticket_scope(request), filters, prioritize_vip=False)
         except InvalidFormFilter as exc:
-            return WebUtils.response_error(str(exc))
+            return WebUtils.response_error(localize_itsm_exception(request, exc))
         queryset = project_columns(queryset, fields if fields is not None else set(COLUMNS))
         if request.GET.get("relation_for"):
             from apps.itsm.views.m2 import visible_relations
@@ -136,7 +137,10 @@ def operate_ticket(request, ticket_id):
         raise PermissionError()
     ticket = get_ticket(request, ticket_id)
     if payload.get("action") == "reopen" and ticket.process_instance_id and not isinstance(payload.get("reopen_from"), str):
-        return WebUtils.response_error("请刷新工单详情后重新打开当前轮次", status_code=409)
+        return WebUtils.response_error(
+            itsm_message(request, "error.view_messages.refresh_ticket_before_reopening_run", "请刷新工单详情后重新打开当前轮次"),
+            status_code=409,
+        )
     task = TicketTask.objects.get(id=payload["task_id"], ticket=ticket) if payload.get("task_id") else None
     updated = _service(request).operate(
         ticket,
@@ -169,14 +173,14 @@ def operation_recovery(request, ticket_id):
         raise PermissionError()
     operation = active_operations(ticket).first()
     if cancel and operation is None:
-        return WebUtils.response_error("核对记录已变更，请刷新", status_code=409)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.review_record_changed_refresh", "核对记录已变更，请刷新"), status_code=409)
     if operation is None:
         return WebUtils.response_success({"id": ticket.pk, "status": "done"})
     if operation.operator != _user(request) and not getattr(request.user, "is_superuser", False):
         raise PermissionError()
     service = _service(request)
     if not service.client:
-        return WebUtils.response_error("流程引擎暂不可用", status_code=503)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.workflow_engine_unavailable", "流程引擎暂不可用"), status_code=503)
     try:
         if cancel:
             abandon(service, ticket, body, _user(request))
@@ -185,9 +189,12 @@ def operation_recovery(request, ticket_id):
     except ManualReceiptPending:
         return WebUtils.response_success({"id": ticket.pk, "status": "pending"})
     except NodeActionValidationError as exc:
-        return WebUtils.response_error(str(exc), status_code=409)
+        return WebUtils.response_error(localize_itsm_exception(request, exc), status_code=409)
     except FlowableError:
-        return WebUtils.response_error("尚未取得引擎回执，已保留原操作", status_code=409)
+        return WebUtils.response_error(
+            itsm_message(request, "error.view_messages.engine_receipt_missing_action_preserved", "尚未取得引擎回执，已保留原操作"),
+            status_code=409,
+        )
     return WebUtils.response_success({"id": ticket.pk, "status": "done"})
 
 
@@ -211,7 +218,10 @@ def retry_auto_node(request, ticket_id, execution_id):
     if not has_permission(request, "ticket-View") or not has_permission(request, "workflow-Edit"):
         raise PermissionError()
     if not request_retry(get_ticket(request, ticket_id), execution_id, _user(request)):
-        return WebUtils.response_error(error_message="当前执行无法重试，请刷新并核对执行结果", status_code=409)
+        return WebUtils.response_error(
+            error_message=itsm_message(request, "error.view_messages.retry_state_changed", "当前执行无法重试，请刷新并核对执行结果"),
+            status_code=409,
+        )
     return WebUtils.response_success({"id": execution_id})
 
 
@@ -223,7 +233,10 @@ def reconcile_auto_node(request, ticket_id, execution_id):
     if not has_permission(request, "ticket-View") or not has_permission(request, "workflow-Edit"):
         raise PermissionError()
     if not reconcile_execution(get_ticket(request, ticket_id), execution_id, _user(request), json_object(request)):
-        return WebUtils.response_error(error_message="执行状态已变化，请刷新后核对", status_code=409)
+        return WebUtils.response_error(
+            error_message=itsm_message(request, "error.view_messages.execution_state_changed", "执行状态已变化，请刷新后核对"),
+            status_code=409,
+        )
     return WebUtils.response_success({"id": execution_id})
 
 
@@ -239,7 +252,7 @@ def recover_start(request, ticket_id):
     ticket = get_ticket(request, ticket_id)
     payload = _body(request)
     if type(payload.get("id")) is not int:
-        return WebUtils.response_error("请选择当前启动记录", status_code=400)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.current_run_record_required", "请选择当前启动记录"), status_code=400)
     try:
         if payload.get("action") == "confirmed_not_started":
             if not isinstance(payload.get("sent_at"), str) or not payload["sent_at"]:
@@ -251,10 +264,13 @@ def recover_start(request, ticket_id):
             raise ValueError("请选择有效的核对操作")
     except FlowableError as exc:
         if exc.status == 409:
-            return WebUtils.response_error("引擎历史暂未能唯一确认该轮实例，请稍后核对。", status_code=409)
+            return WebUtils.response_error(
+                itsm_message(request, "error.view_messages.engine_history_instance_not_confirmed", "引擎历史暂未能唯一确认该轮实例，请稍后核对。"),
+                status_code=409,
+            )
         raise
     except ValueError as exc:
-        return WebUtils.response_error(str(exc), status_code=409)
+        return WebUtils.response_error(localize_itsm_exception(request, exc), status_code=409)
     return WebUtils.response_success({"id": ticket.pk})
 
 
@@ -370,7 +386,7 @@ def editable_task(request, ticket, task_id):
     return task
 
 
-def _ticket_detail(ticket, username="", privileged=False, can_operate=True, can_retry=False, task_id=None, can_apply=False):
+def _ticket_detail(ticket, username="", privileged=False, can_operate=True, can_retry=False, task_id=None, can_apply=False, source=None):
     from apps.itsm.services.ticket.history import current_round_start
     from apps.itsm.services.ticket.manual_recovery import active_operations, can_abandon
     from apps.itsm.services.ticket.start_recovery import start_recovery_info
@@ -449,7 +465,7 @@ def _ticket_detail(ticket, username="", privileged=False, can_operate=True, can_
             if status_key == "new":
                 allowed_actions.append("respond")
     allowed_actions = [action for action in allowed_actions if can_operate and side_action_enabled(design, tasks, action)]
-    history = ticket_history(ticket, tasks, design)
+    history = ticket_history(ticket, tasks, design, source=source)
     active_executions = {
         execution.id: execution
         for execution in ticket.auto_executions.all()
@@ -597,6 +613,7 @@ def ticket_detail(request, ticket_id):
         can_operate and has_permission(request, "workflow-Edit"),
         task_id=request.GET.get("task_id"),
         can_apply=has_permission(request, "ticket-Add"),
+        source=request,
     )
     _mark_executing_nodes(request, ticket, detail)
     return WebUtils.response_success(detail)
@@ -656,7 +673,7 @@ def rename_ticket(request, ticket_id):
         raise PermissionError()
     title = json_object(request).get("title")
     if not isinstance(title, str) or not 1 <= len(title.strip()) <= 200:
-        return WebUtils.response_error(error_message="工单标题须为 1 至 200 个字符")
+        return WebUtils.response_error(error_message=itsm_message(request, "error.view_messages.ticket_title_length_invalid", "工单标题须为 1 至 200 个字符"))
     title = title.strip()
     if title != ticket.title:
         old_title = ticket.title
@@ -678,18 +695,18 @@ def ticket_survey(request, ticket_id):
         raise PermissionError()
     ticket = Ticket.objects.select_for_update().get(id=ticket.id)
     if not ticket.status_id or ticket.status.key != "finished":
-        return WebUtils.response_error("工单未完成")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.ticket_not_completed", "工单未完成"))
     try:
         submission = survey_submission(_body(request), survey_snapshot(ticket, ticket.logs.filter(action=SURVEY_READY)))
     except SurveyValidationError as exc:
-        return WebUtils.response_error(str(exc))
+        return WebUtils.response_error(localize_itsm_exception(request, exc))
     survey, created = TicketSurvey.objects.get_or_create(
         ticket=ticket,
         defaults={**submission, "domain": ticket.domain, "updated_by": _user(request), "created_by": _user(request)},
     )
     result = survey_data(survey)
     if not created and submission != result:
-        return WebUtils.response_error("满意度已提交", status_code=409)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.satisfaction_already_submitted", "满意度已提交"), status_code=409)
     return WebUtils.response_success(result)
 
 

@@ -72,8 +72,8 @@ def _rule(pairs, enabled=True, rule_id="r1"):
     return AutoRelationRule(rule_id=rule_id, enabled=enabled, match_pairs=pairs)
 
 
-def _pair(src, dst, matching_rule=AUTO_RELATION_MATCHING_RULE_EXACT):
-    return AutoRelationMatchPair(src_field_id=src, dst_field_id=dst, matching_rule=matching_rule)
+def _pair(src, dst, matching_rule=AUTO_RELATION_MATCHING_RULE_EXACT, dst_tag_key=""):
+    return AutoRelationMatchPair(src_field_id=src, dst_field_id=dst, matching_rule=matching_rule, dst_tag_key=dst_tag_key)
 
 
 # --------------------------------------------------------------------------
@@ -104,6 +104,24 @@ def test_matches_pair_contains():
 def test_matches_pair_unknown_rule_returns_false():
     p = _pair("a", "b", "regex_not_supported")
     assert SVC._matches_pair("x", "x", p) is False
+
+
+def test_matches_pair_tag_key_hit_and_encoded_colon():
+    p = _pair("inst_name", "tag", dst_tag_key="owner")
+    assert SVC._matches_pair("acme:net", ["owner:acme%3Anet", "env:prod"], p) is True
+    assert SVC._matches_pair("acme:net", ["owner:other"], p) is False
+
+
+def test_matches_pair_tag_key_missing_or_empty_is_false():
+    p = _pair("inst_name", "tag", dst_tag_key="app")
+    assert SVC._matches_pair("order-api", ["env:prod"], p) is False
+    assert SVC._matches_pair("order-api", ["app:"], p) is False
+    assert SVC._matches_pair("order-api", None, p) is False
+
+
+def test_matches_pair_tag_key_any_duplicate_value():
+    p = _pair("inst_name", "tag", dst_tag_key="app")
+    assert SVC._matches_pair("order-api", ["app:other", "app:order-api"], p) is True
 
 
 # --------------------------------------------------------------------------
@@ -165,6 +183,129 @@ def test_calculate_desired_target_ids_queries_when_targets_not_given(monkeypatch
     rules = [_rule([_pair("ip", "host_ip")])]
     out = SVC._calculate_desired_target_ids(src, {"dst_model_id": "host"}, rules)
     assert out == {99}
+
+
+def test_calculate_desired_target_ids_tag_and_two_keys():
+    src = {"_id": 1, "inst_name": "order-api", "env": "prod"}
+    targets = [
+        {"_id": 11, "tag": ["app_kubernetes_io_name:order-api", "env:prod"]},
+        {"_id": 12, "tag": ["app_kubernetes_io_name:order-api", "env:test"]},
+        {"_id": 13, "tag": ["app_kubernetes_io_name:payment-api", "env:prod"]},
+    ]
+    rules = [
+        _rule(
+            [
+                _pair("inst_name", "tag", dst_tag_key="app_kubernetes_io_name"),
+                _pair("env", "tag", dst_tag_key="env"),
+            ]
+        )
+    ]
+    out = SVC._calculate_desired_target_ids(src, {"dst_model_id": "k8s_workload"}, rules, targets)
+    assert out == {11}
+
+
+def test_calculate_desired_target_ids_tag_one_to_many():
+    src = {"_id": 1, "inst_name": "order-api"}
+    targets = [
+        {"_id": 11, "tag": ["app:order-api"]},
+        {"_id": 12, "tag": ["app:order-api"]},
+    ]
+    rules = [_rule([_pair("inst_name", "tag", dst_tag_key="app")])]
+    out = SVC._calculate_desired_target_ids(src, {"dst_model_id": "k8s_workload", "mapping": "1:n"}, rules, targets)
+    assert out == {11, 12}
+
+
+def test_single_exact_dest_field_none_when_tag_key():
+    rules = [_rule([_pair("inst_name", "tag", dst_tag_key="app")])]
+    assert SVC._single_exact_dest_field(rules) is None
+
+
+def test_exact_tag_lookup_returns_field_and_keys():
+    rules = [
+        _rule(
+            [
+                _pair("inst_name", "tag", dst_tag_key="app"),
+                _pair("env", "tag", dst_tag_key="env"),
+            ]
+        )
+    ]
+    assert SVC._exact_tag_lookup(rules) == ("tag", ("app", "env"))
+
+
+def test_exact_tag_lookup_none_when_mixed_with_scalar_field():
+    rules = [
+        _rule(
+            [
+                _pair("inst_name", "tag", dst_tag_key="app"),
+                _pair("ip", "host_ip"),
+            ]
+        )
+    ]
+    assert SVC._exact_tag_lookup(rules) is None
+
+
+def test_exact_tag_lookup_none_when_not_exact():
+    rules = [_rule([_pair("inst_name", "tag", matching_rule=AUTO_RELATION_MATCHING_RULE_IEXACT, dst_tag_key="app")])]
+    assert SVC._exact_tag_lookup(rules) is None
+
+
+def test_query_instances_by_tag_values_uses_list_any(monkeypatch):
+    seen = []
+
+    def fake_query(cls, conditions, fields=None):
+        seen.append((conditions, fields))
+        return [{"_id": 11, "tag": ["mode:privileged"]}]
+
+    monkeypatch.setattr(SVC, "_query_instances_by_conditions", classmethod(fake_query))
+    out = SVC._query_instances_by_tag_values(
+        "k8s_workload",
+        "tag",
+        ["mode:privileged", "mode:privileged", ""],
+        fields=["tag"],
+    )
+    assert out == [{"_id": 11, "tag": ["mode:privileged"]}]
+    conditions, fields = seen[0]
+    assert conditions == [
+        {"field": "model_id", "type": "str=", "value": "k8s_workload"},
+        {"field": "tag", "type": "list_any[]", "value": ["mode:privileged"]},
+    ]
+    assert fields == ["tag"]
+
+
+def test_query_instances_by_tag_values_empty_short_circuits(monkeypatch):
+    monkeypatch.setattr(
+        SVC,
+        "_query_instances_by_conditions",
+        classmethod(lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no query"))),
+    )
+    assert SVC._query_instances_by_tag_values("k8s_workload", "tag", []) == []
+
+
+def test_prepare_target_snapshots_queries_encoded_tag_not_full_model(monkeypatch):
+    captured = {}
+
+    def fake_tag(cls, model, field, values, fields=None):
+        captured["args"] = (model, field, list(values), fields)
+        return [{"_id": 11, "tag": ["mode:privileged"]}]
+
+    monkeypatch.setattr(SVC, "_query_instances_by_tag_values", classmethod(fake_tag))
+    monkeypatch.setattr(
+        SVC,
+        "_query_instances_by_model",
+        classmethod(lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("should not full scan"))),
+    )
+    monkeypatch.setattr(
+        SVC,
+        "_query_instances_by_values",
+        classmethod(lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("should not field IN"))),
+    )
+    assoc = {"dst_model_id": "k8s_workload", "model_asst_id": "application_run_k8s_workload"}
+    rules = [_rule([_pair("app_id", "tag", dst_tag_key="mode")])]
+    snap = SVC._prepare_target_snapshots({"application": [(assoc, rules)]}, [{"model_id": "application", "app_id": "privileged"}])
+    assert captured["args"][0] == "k8s_workload"
+    assert captured["args"][1] == "tag"
+    assert captured["args"][2] == ["mode:privileged"]
+    assert snap["k8s_workload"].by_id[11]["tag"] == ["mode:privileged"]
 
 
 # --------------------------------------------------------------------------

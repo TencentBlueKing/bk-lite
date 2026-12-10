@@ -51,6 +51,25 @@ it('普通用户没有配置入口', async () => {
   expect(screen.queryByRole('button', { name: /编排门户/ })).toBeNull();
   expect(screen.queryByRole('link', { name: /管理服务/ })).toBeNull();
 });
+it('英文环境使用英文门户操作文案，保留用户配置标题', async () => {
+  render(<App><PortalPage /></App>, { locale: 'en' });
+  expect(await screen.findByText('团队服务台')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Manage services' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Arrange portal' }));
+  expect(screen.getByText(/Adjust widget order and width/)).toBeTruthy();
+});
+it('英文后端工单状态使用对应色彩', async () => {
+  api.portalLayout.mockResolvedValue({ title: 'Team portal', subtitle: '', background: '', widgets: [{ type: 'todo', width: 12 }] });
+  api.portalDashboard.mockResolvedValue({
+    stats: { total: 1, todo: 1, active: 1, finished: 0 },
+    can_view_tickets: true,
+    todo: [{ id: 3, title: 'Request in progress', sn: 'REQ3', status: 'In Progress', node: 'Review', assignees: ['owner'] }],
+    tickets: [], trend: [], announcements: [],
+  });
+  render(<App><PortalPage /></App>, { locale: 'en' });
+  const status = await screen.findByText('In Progress');
+  expect(status.closest('[data-tone="warning"]')).toBeTruthy();
+});
 it('编辑布局取消不会保存，发布提交新标题', async () => {
   api.savePortalLayout.mockImplementation(async value => value);
   render(<App><PortalPage /></App>);
@@ -107,13 +126,14 @@ it('工作台展示真实工单、公告与趋势，移除目录后仍能搜索�
   expect(screen.getByText('审批')).toBeTruthy();
   expect(screen.getByText('owner')).toBeTruthy();
   expect(screen.getByRole('link', { name: /我的待办/ }).getAttribute('href')).toBe('/itsp/tickets?tab=mine');
-  expect(screen.getByRole('link', { name: /进行中/ }).getAttribute('href')).toBe('/itsp/tickets?status=new,processing,suspended');
+  const activeStat = screen.getAllByRole('link').find(link => link.getAttribute('href') === '/itsp/tickets?status=new,processing,suspended');
+  expect(activeStat).toBeTruthy();
   expect(screen.getByRole('link', { name: /^已完成\s+9$/ }).getAttribute('href')).toBe('/itsp/tickets?status=finished');
   expect(screen.getByLabelText('工单统计').parentElement?.className).toContain('lg:col-span-6');
   expect(screen.getByRole('link', { name: /完成的申请/ }).getAttribute('href')).toBe('/itsp/tickets/4');
   expect(screen.getAllByText('已完成').some(node => node.closest('[data-tone="success"]'))).toBe(true);
   expect(screen.getByText('未完成').closest('[data-tone="neutral"]')).toBeTruthy();
-  expect(screen.getByRole('img', { name: '近十四天新建与完成工单趋势' })).toBeTruthy();
+  expect(screen.getByRole('img', { name: '近 14 天新建与完成工单趋势' })).toBeTruthy();
   fireEvent.click(screen.getByText('维护公告'));
   expect(screen.getByText('请提前保存工作')).toBeTruthy();
   const searchBox = screen.getByRole('textbox', { name: '搜索服务' });

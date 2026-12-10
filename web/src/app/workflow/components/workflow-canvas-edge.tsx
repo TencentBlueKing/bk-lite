@@ -24,10 +24,8 @@ export function WorkflowCanvasEdge({ id, sourceX, sourceY, targetX, targetY, sou
   const [path, labelX, labelY] = targetX <= sourceX
     ? getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 16, offset: 40 })
     : getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
-  const branchLabel = typeof data?.branchLabel === 'string' ? data.branchLabel.trim() : '';
   const showDelete = selected && !data?.readOnly;
-  // 文案锚定路径几何中点；删线按钮上移，避免把文案挤离线。
-  const deleteY = branchLabel ? labelY - 22 : labelY;
+  const deleteY = labelY;
 
   return <g onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
     <BaseEdge
@@ -41,16 +39,7 @@ export function WorkflowCanvasEdge({ id, sourceX, sourceY, targetX, targetY, sou
         strokeWidth: 2,
       }}
     />
-    {branchLabel || showDelete ? <EdgeLabelRenderer>
-      {branchLabel ? (
-        <span
-          className="nodrag nopan pointer-events-none absolute z-10 rounded bg-[var(--color-fill-1)] px-1 text-xs leading-4 text-[var(--color-text-3)]"
-          style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
-        >
-          {branchLabel}
-        </span>
-      ) : null}
-      {showDelete ? (
+    {showDelete ? <EdgeLabelRenderer>
         <WorkflowPermission operation="Edit"><button
           type="button"
           aria-label={t('workflowOrchestration.editor.deleteEdge', '删除连线')}
@@ -73,7 +62,6 @@ export function WorkflowCanvasEdge({ id, sourceX, sourceY, targetX, targetY, sou
         >
           <DeleteOutlined style={{ color: deleteHovered ? token.colorError : token.colorText }} />
         </button></WorkflowPermission>
-      ) : null}
     </EdgeLabelRenderer> : null}
   </g>;
 }

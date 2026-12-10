@@ -1,8 +1,9 @@
 import React from 'react';
 import { App } from 'antd';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TicketCollaboration } from './ticket-collaboration';
+import { renderItsm as render } from '../test-utils';
 
 const api = vi.hoisted(() => ({
   ready: true,
@@ -28,7 +29,17 @@ describe('工单评论与附件', () => {
     await screen.findByText('原始问题');
     fireEvent.click(screen.getByRole('tab', { name: '附件 (1)' }));
     expect(await screen.findByText('说明.txt')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /下\s*载/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /下载: 说明\.txt/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /删\s*除/ })).toBeNull();
+  });
+
+  it('英文环境翻译评论和附件界面，保留评论原文', async () => {
+    render(<TicketCollaboration ticketId={1} />, { locale: 'en' });
+    await screen.findByText('原始问题');
+    expect(screen.getByRole('tab', { name: 'Comments (1)' })).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: 'Comment' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Attachments (1)' }));
+    expect(await screen.findByRole('button', { name: /^Download:/ })).toBeTruthy();
+    expect(screen.getByText(/Ticket attachment/)).toBeTruthy();
   });
 });
