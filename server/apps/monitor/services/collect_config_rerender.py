@@ -25,6 +25,11 @@ _SCALAR_ASSIGNMENT = re.compile(
 _VAR_EXPR = re.compile(r"^\{\{\s*(?P<var>[A-Za-z_][A-Za-z0-9_]*)\s*(?:\|(?P<filters>.*?))?\}\}$", re.S)
 _DEFAULT_VAR = re.compile(r"default\(\s*(?P<var>[A-Za-z_][A-Za-z0-9_]*)")
 _PROCESS_COMMENT = re.compile(r"No ports configured for process (.+?);")
+_YAML_SCALAR = re.compile(
+    r"(?m)^(?P<key>[A-Za-z_][A-Za-z0-9_]*)\s*:\s*"
+    r"(?:'\{\{\s*(?P<quoted>[A-Za-z_][A-Za-z0-9_]*)\b.*?\}\}'"
+    r"|\{\{\s*(?P<bare>[A-Za-z_][A-Za-z0-9_]*)\b.*?\}\})"
+)
 _MYSQL_DSN = re.compile(
     r"^(?P<user>[^:@]*):(?P<password>[^@]*)@tcp\((?P<host>.+):(?P<port>\d+)\)"
 )
@@ -44,8 +49,12 @@ def parse_execute_placeholders(execute_parameters) -> list[str]:
     return names
 
 
-def plan_missing_env(placeholders, stored_env, config_id, fields, *, is_child: bool) -> dict:
-    """返回要补进已存 env 的键。已有裸键或后缀键时不覆盖；敏感空默认不写入。"""
+def plan_missing_env(placeholders, stored_env, config_id, fields, *, is_child: bool, sibling_envs=None) -> dict:
+    """返回要补进已存 env 的键。已有裸键或后缀键时不覆盖；敏感空默认不写入。
+
+    主配置补裸键时，同实例子配置上的 ``NAME__<子配置id>`` 也算已有值。
+    子配置没有这个键时，才用 UI 新建默认。
+    """
     stored = stored_env if isinstance(stored_env, dict) else {}
     additions = {}
     for name in placeholders or []:
@@ -62,7 +71,11 @@ def plan_missing_env(placeholders, stored_env, config_id, fields, *, is_child: b
             continue
         if bare_found:
             continue
-        value = suffix_value if suffix_found else _safe_create_value(_field_for(fields, name))
+        if suffix_found:
+            value = suffix_value
+        else:
+            sibling_value = _explicit_sibling_suffix(name, sibling_envs)
+            value = sibling_value if sibling_value is not _MISSING else _safe_create_value(_field_for(fields, name))
         if value is None:
             continue
         additions[name] = value
@@ -86,6 +99,7 @@ def restore_disk_template_variables(template: str, context: dict, raw_content: s
         return
     template = template or ""
     document = _load_toml_document(raw_content)
+    _restore_yaml_scalars(template, context, raw_content)
     _restore_simple_assignments(template, context, instance)
     _lift_http_headers(context)
     _restore_request_fields(template, context)
@@ -98,7 +112,7 @@ def restore_disk_template_variables(template: str, context: dict, raw_content: s
     _drop_unresolved_durations(context)
 
 
-def merged_env_for_redispatch(config_obj, stored_env) -> dict | None:
+def merged_env_for_redispatch(config_obj, stored_env, sibling_envs=None) -> dict | None:
     """按当前采集器启动参数和插件 UI 默认值，算出要写回的完整 env。没有可补的键时返回 None。"""
     if not isinstance(stored_env, dict):
         return None
@@ -111,8 +125,36 @@ def merged_env_for_redispatch(config_obj, stored_env) -> dict | None:
         getattr(config_obj, "id", ""),
         _ui_fields(config_obj),
         is_child=bool(getattr(config_obj, "is_child", False)),
+        sibling_envs=sibling_envs,
     )
     return merge_missing_env(stored_env, additions)
+
+
+def sibling_child_envs(node_mgmt, config_obj) -> list:
+    """同一实例、同一插件的子配置 ``(id, env_config)``。主配置用它们的后缀键补裸键。"""
+    if getattr(config_obj, "is_child", False) or node_mgmt is None:
+        return []
+    from apps.monitor.models import CollectConfig
+
+    instance_id = getattr(config_obj, "monitor_instance_id", None) or getattr(
+        getattr(config_obj, "monitor_instance", None), "id", None
+    )
+    plugin_id = getattr(config_obj, "monitor_plugin_id", None) or getattr(
+        getattr(config_obj, "monitor_plugin", None), "id", None
+    )
+    if not instance_id or not plugin_id:
+        return []
+    ids = list(
+        CollectConfig.objects.filter(
+            monitor_instance_id=instance_id,
+            monitor_plugin_id=plugin_id,
+            is_child=True,
+        ).values_list("id", flat=True)
+    )
+    if not ids:
+        return []
+    rows = node_mgmt.get_child_configs_by_ids(list(ids)) or []
+    return [(row.get("id"), row.get("env_config")) for row in rows if isinstance(row, dict)]
 
 
 def _placeholders_for_config(config_obj) -> list[str]:
@@ -269,6 +311,29 @@ def _format_optional_flag(value, flag: str) -> str:
     return f"{flag} {text}"
 
 
+def _explicit_sibling_suffix(name, sibling_envs):
+    """子配置上的同名后缀键。没有键返回 ``_MISSING``；有键则空串也算明确值。
+
+    多个子配置不一致时，优先用非空值，避免把已经打开的开关补成默认关闭。
+    """
+    if not sibling_envs:
+        return _MISSING
+    found = []
+    for config_id, env in sibling_envs:
+        if not isinstance(env, dict):
+            continue
+        _bare_found, _bare_value, suffix_found, suffix_value = _lookup_env(env, name, config_id)
+        if suffix_found and suffix_value is not None:
+            found.append((str(config_id or ""), suffix_value))
+    if not found:
+        return _MISSING
+    found.sort(key=lambda item: item[0])
+    for _config_id, value in found:
+        if value not in ("",):
+            return value
+    return found[0][1]
+
+
 def _lookup_env(env: dict, name: str, config_id):
     bare_found = False
     suffix_found = False
@@ -297,6 +362,49 @@ def _sensitive_name(name: str) -> bool:
 
 def _is_unresolved(value) -> bool:
     return isinstance(value, str) and bool(_JINJA_PLACEHOLDER.search(value))
+
+
+def _restore_yaml_scalars(template: str, context: dict, raw_content: str):
+    """YAML 顶层 ``key: {{ var }}`` 不在 toml flatten 的 config 段里，要从正文填回。
+
+    密码只认正文里的明文。env 里的同名值是密文，不能写进探针要读的正文，也不在这里加密。
+    已是 ``{{ ... }}`` 的值不代入，也不另编一个密码。
+    """
+    assignments = list(_YAML_SCALAR.finditer(template or ""))
+    if not assignments:
+        return
+    document = _load_yaml_document(raw_content)
+    if not isinstance(document, dict):
+        document = {}
+    for match in assignments:
+        var = match.group("quoted") or match.group("bare")
+        value = document.get(match.group("key"))
+        if _sensitive_name(var):
+            if isinstance(value, str) and not _is_unresolved(value):
+                context[var] = value
+            else:
+                context.pop(var, None)
+            continue
+        if not isinstance(value, str) or not value.strip() or _is_unresolved(value):
+            continue
+        current = context.get(var)
+        if current not in (None, "") and not _is_unresolved(current):
+            continue
+        context[var] = value
+
+
+def _load_yaml_document(raw_content):
+    if not raw_content or not isinstance(raw_content, str):
+        return {}
+    try:
+        import yaml
+    except Exception:
+        return {}
+    try:
+        parsed = yaml.safe_load(raw_content)
+    except Exception:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def _load_toml_document(raw_content):

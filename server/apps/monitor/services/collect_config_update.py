@@ -486,11 +486,16 @@ class CollectConfigUpdateService:
         from apps.monitor.services.collect_config_rerender import (
             merged_env_for_redispatch,
             restore_disk_template_variables,
+            sibling_child_envs,
         )
 
         restore_disk_template_variables(template.content, context, original, config_obj.monitor_instance)
         stored_env = payload.get("env_config") if isinstance(payload.get("env_config"), dict) else None
-        env_to_write = merged_env_for_redispatch(config_obj, stored_env)
+        env_to_write = merged_env_for_redispatch(
+            config_obj,
+            stored_env,
+            sibling_envs=sibling_child_envs(node_mgmt, config_obj),
+        )
         controller = Controller(
             {
                 "collector": config_obj.collector,
