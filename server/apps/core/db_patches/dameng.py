@@ -647,19 +647,74 @@ def _patch_bulk_create_ignore_conflicts():
     logger.debug("QuerySet.bulk_create patched for DamengDB ignore_conflicts compatibility")
 
 
+def _escape_like_fragment(fragment):
+    return fragment.replace("%", r"\%").replace("_", r"\_")
+
+
+def _json_array_element_like_patterns(value):
+    """LIKE fragments for one JSON array element, with and without spaces."""
+    json_value = _escape_like_fragment(json.dumps(value, ensure_ascii=False))
+    return [
+        f"[{json_value}]",
+        f"[{json_value}, %",
+        f"[{json_value},%",
+        f"%, {json_value}, %",
+        f"%,{json_value},%",
+        f"%, {json_value}]",
+        f"%,{json_value}]",
+    ]
+
+
+def _like_any(lhs, lhs_params, patterns):
+    conditions = " OR ".join(f"{lhs} LIKE %s" for _ in patterns)
+    return f"({conditions})", lhs_params * len(patterns) + list(patterns)
+
+
+def _coerce_json_contains_value(value):
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except (json.JSONDecodeError, TypeError):
+            return value
+    return value
+
+
+def _dameng_json_contains_sql(lhs, lhs_params, value):
+    """Compile JSON __contains for Dameng TEXT storage.
+
+    A list of scalars is PostgreSQL ``@>`` array containment: every element must
+    occur in the stored array, in any position. Matching the whole serialized
+    list as one substring drops rows such as ``["network", "storage"]`` when the
+    query is ``["network"]``. Objects and nested arrays stay on a single
+    substring match because Dameng TEXT has no JSON containment operator.
+    """
+    value = _coerce_json_contains_value(value)
+    if isinstance(value, list) and value and all(not isinstance(item, (dict, list)) for item in value):
+        clauses = []
+        params = []
+        for item in value:
+            clause, item_params = _like_any(lhs, lhs_params, _json_array_element_like_patterns(item))
+            clauses.append(clause)
+            params.extend(item_params)
+        return " AND ".join(clauses), params
+    if isinstance(value, (dict, list)):
+        pattern = f"%{_escape_like_fragment(json.dumps(value, ensure_ascii=False))}%"
+        return f"{lhs} LIKE %s", list(lhs_params) + [pattern]
+    return _like_any(lhs, lhs_params, _json_array_element_like_patterns(value))
+
+
 def _patch_jsonfield_contains_lookup():
     """
     修复达梦数据库 JSONField 的 __contains 查询问题。
 
     问题：
     在 PostgreSQL 中，JSONField 使用 @> 操作符进行 JSON 包含查询，
-    例如 team__contains=1 会查询 JSON 数组中包含元素 1 的记录。
+    例如 team__contains=1，或 categories__contains=["network"]，
+    都会命中数组里含有该元素的记录。
 
-    在达梦中，JSONField 存储为 TEXT 类型，需要使用 LIKE 模式匹配。
-
-    修复策略：
-    注册自定义的 Lookup，将 JSON 数组包含查询转换为字符串模式匹配。
-    匹配标准 JSON 格式: [1], [1, 2], [2, 1] 等
+    在达梦中，JSONField 存储为 TEXT 类型，没有 @>，需要用 LIKE 按元素匹配。
+    不能把整个查询数组序列化后做一次子串匹配，否则
+    ["network", "storage"] 匹配不到 ["network"]。
 
     数据库存储格式示例：
     - [1] - 单元素数组
@@ -670,67 +725,15 @@ def _patch_jsonfield_contains_lookup():
     from django.db.models.fields.json import JSONField
 
     class DamengJSONContains(Lookup):
-        """达梦数据库的 JSON 数组包含查询 Lookup"""
+        """达梦数据库的 JSON 包含查询 Lookup。"""
 
         lookup_name = "contains"
 
         def as_sql(self, compiler, connection):
             lhs, lhs_params = self.process_lhs(compiler, connection)
-            # 不调用 process_rhs，因为我们需要原始的 Python 值而非 JSON 序列化后的值
-            # self.rhs 包含原始的查询值（在 get_prep_lookup 之前被保存）
-            value = self.rhs
+            # 不调用 process_rhs。self.rhs 可能仍是 Python 值，也可能已被序列化成 JSON 字符串。
+            return _dameng_json_contains_sql(lhs, lhs_params, self.rhs)
 
-            # 如果值已经是 JSON 字符串（可能被其他地方序列化了），尝试解析
-            if isinstance(value, str):
-                try:
-                    value = json.loads(value)
-                except (json.JSONDecodeError, TypeError):
-                    pass
-
-            # 如果是字典或列表，使用 LIKE 匹配序列化后的字符串
-            if isinstance(value, (dict, list)):
-                json_str = json.dumps(value, ensure_ascii=False)
-                # 转义 LIKE 特殊字符
-                json_str = json_str.replace("%", r"\%").replace("_", r"\_")
-                pattern = f"%{json_str}%"
-                return f"{lhs} LIKE %s", lhs_params + [pattern]
-
-            # 对于简单值（int, str 等），构建精确匹配模式
-            # 匹配 JSON 数组中的元素: [1], [1, 2], [2, 1], [2, 1, 3]
-            # 或字符串数组: ["llm"], ["llm", "embed"], 等
-            #
-            # 数据库中可能的存储格式：
-            # - [1] (单元素数字)
-            # - ["llm"] (单元素字符串)
-            # - [1, 2] (开头，带空格)
-            # - ["llm", "embed"] (字符串数组，带空格)
-            # - [1,2] (开头，不带空格)
-            # - [2, 1] (结尾，带空格)
-            # - [2,1] (结尾，不带空格)
-            # - [2, 1, 3] (中间，带空格)
-            # - [2,1,3] (中间，不带空格)
-            #
-            # 使用 json.dumps 将值序列化为 JSON 格式，
-            # 这样字符串 "llm" 会变成 '"llm"'，数字 1 还是 '1'
-            json_value = json.dumps(value, ensure_ascii=False)
-            # 转义 LIKE 特殊字符
-            json_value_escaped = json_value.replace("%", r"\%").replace("_", r"\_")
-
-            patterns = [
-                f"[{json_value_escaped}]",  # 匹配 [1] 或 ["llm"] 单元素数组
-                f"[{json_value_escaped}, %",  # 匹配 [1, ...] 或 ["llm", ...] 数组开头（带空格）
-                f"[{json_value_escaped},%",  # 匹配 [1,...] 或 ["llm",...] 数组开头（不带空格）
-                f"%, {json_value_escaped}, %",  # 匹配 [..., 1, ...] 中间（带空格）
-                f"%,{json_value_escaped},%",  # 匹配 [...,1,...] 中间（不带空格）
-                f"%, {json_value_escaped}]",  # 匹配 [..., 1] 结尾（带空格）
-                f"%,{json_value_escaped}]",  # 匹配 [...,1] 结尾（不带空格）
-            ]
-
-            # 构建 OR 条件
-            conditions = " OR ".join([f"{lhs} LIKE %s" for _ in patterns])
-            return f"({conditions})", lhs_params * len(patterns) + patterns
-
-    # 注册新的 lookup（覆盖默认的）
     JSONField.register_lookup(DamengJSONContains)
     logger.debug("JSONField.contains lookup patched for DamengDB")
 
