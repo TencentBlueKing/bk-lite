@@ -125,11 +125,14 @@ def creation_env_from_counterpart(source_env, source_id, *, to_child: bool, new_
 
 
 def plaintext_secrets_for_create(env_config) -> dict:
-    """节点新建配置时会把含 password 的键再加密一次。已是密文的先解开，避免套成两层。"""
+    """节点新建配置时会把敏感键再加密一次。已是密文的先解开，避免套成两层。"""
+    from apps.node_mgmt.constants.database import EnvVariableConstants
+
+    keyword = EnvVariableConstants.SENSITIVE_FIELD_KEYWORD
     env = env_config if isinstance(env_config, dict) else {}
     result = {}
     for key, value in env.items():
-        if "password" in str(key).lower() and value:
+        if keyword in str(key).lower() and value:
             plain = _plaintext_from_ciphertext(value)
             result[key] = plain if plain else value
             continue
