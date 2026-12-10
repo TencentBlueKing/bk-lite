@@ -50,19 +50,19 @@
       ]
     },
     {
-      "title": "服务与流程",
+      "title": "流程与服务",
       "icon": "jiqiren2",
       "url": "/itsp/workflow",
       "name": "workflow",
       "children": [
         {
-          "title": "服务管理",
-          "url": "/itsp/portal/services",
+          "title": "流程设计",
+          "url": "/itsp/workflow",
           "name": "workflow"
         },
         {
-          "title": "流程设计",
-          "url": "/itsp/workflow",
+          "title": "服务管理",
+          "url": "/itsp/portal/services",
           "name": "workflow"
         },
         {
@@ -198,13 +198,13 @@
       ]
     },
     {
-      "title": "Services and workflows",
+      "title": "Workflows and services",
       "icon": "jiqiren2",
       "url": "/itsp/workflow",
       "name": "workflow",
       "children": [
-        {"title": "Service management", "url": "/itsp/portal/services", "name": "workflow"},
         {"title": "Workflow design", "url": "/itsp/workflow", "name": "workflow"},
+        {"title": "Service management", "url": "/itsp/portal/services", "name": "workflow"},
         {"title": "Types", "url": "/itsp/workflow/types", "name": "workflow", "isNotMenuItem": true},
         {"title": "Variables", "url": "/itsp/workflow/variables", "name": "workflow", "isNotMenuItem": true}
       ]
