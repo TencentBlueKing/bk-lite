@@ -17,6 +17,19 @@ export function storedMenusToCheckedKeys(menus: string[]): Record<string, string
   }, {});
 }
 
+export function permissionSelectionSignature(checked: Record<string, string[]> | null | undefined): string {
+  if (!checked) {
+    return '';
+  }
+  return Object.keys(checked)
+    .sort()
+    .flatMap((menuName) => {
+      const operations = [...new Set((checked[menuName] || []).filter(Boolean))].sort();
+      return operations.map((operation) => `${menuName}-${operation}`);
+    })
+    .join('\n');
+}
+
 export function checkedKeysToStoredMenus(checked: Record<string, string[]>): string[] {
   return Object.entries(checked).flatMap(([menuName, operations]) =>
     operations.filter(Boolean).map((operation) => `${menuName}-${operation}`),

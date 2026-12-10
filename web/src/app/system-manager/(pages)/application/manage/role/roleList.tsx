@@ -1,6 +1,5 @@
 import React from 'react';
 import { Skeleton, Popconfirm } from 'antd';
-import { CopyOutlined } from '@ant-design/icons';
 import Icon from '@/components/icon';
 import PermissionWrapper from "@/components/permission";
 import { Role } from '@/app/system-manager/types/application';
@@ -9,25 +8,21 @@ import { isModuleBuiltinRole, moduleRoleLabel } from '@/app/system-manager/utils
 type TranslateFunction = (key: string, fallback?: string, values?: { app: string }) => string;
 
 interface RoleListProps {
-  appName?: string;
   loadingRoles: boolean;
   roleList: Role[];
   selectedRole: Role | null;
   onSelectRole: (role: Role) => void;
   showRoleModal: (role: Role | null) => void;
-  onCopyRole: (role: Role) => void;
   onDeleteRole: (role: Role) => void;
   t: TranslateFunction;
 }
 
 const RoleList: React.FC<RoleListProps> = ({
-  appName,
   loadingRoles,
   roleList,
   selectedRole,
   onSelectRole,
   showRoleModal,
-  onCopyRole,
   onDeleteRole,
   t
 }) => {
@@ -35,21 +30,16 @@ const RoleList: React.FC<RoleListProps> = ({
   const renderRoleItem = (role: Role) => (
     <div
       key={role.id}
-      className={`flex items-center rounded-md justify-between p-2 mb-2 hover:bg-[var(--color-fill-1)] group ${selectedRole?.id === role.id ? 'bg-[var(--color-fill-2)] text-[var(--color-primary)]' : ''}`}
+      className={`flex cursor-pointer items-center justify-between rounded-md p-2 mb-2 hover:bg-[var(--color-fill-1)] group ${selectedRole?.id === role.id ? 'bg-[var(--color-fill-2)] text-[var(--color-primary)]' : ''}`}
+      onClick={() => onSelectRole(role)}
     >
-      <div className="cursor-pointer text-sm" onClick={() => onSelectRole(role)}>
-        {moduleRoleLabel(role.name, t, appName)}
+      <div className="min-w-0 flex-1 truncate text-sm">
+        {moduleRoleLabel(role.name, t)}
       </div>
-      <div className="flex h-5 items-center gap-[5px] overflow-hidden text-base leading-none text-[var(--color-text-3)]">
-        <PermissionWrapper requiredPermissions={['Add']} className="inline-flex">
-          <span
-            className="hidden h-4 w-4 items-center justify-center group-hover:inline cursor-pointer hover:text-[var(--color-text-active)]"
-            onClick={() => onCopyRole(role)}
-            aria-label={t('common.copy')}
-          >
-            <CopyOutlined className="text-xs" />
-          </span>
-        </PermissionWrapper>
+      <div
+        className="flex h-5 shrink-0 items-center gap-[5px] overflow-hidden text-base leading-none text-[var(--color-text-3)]"
+        onClick={(event) => event.stopPropagation()}
+      >
         {!isModuleBuiltinRole(role.name) && (
           <>
             <PermissionWrapper requiredPermissions={['Edit']} className="inline-flex">

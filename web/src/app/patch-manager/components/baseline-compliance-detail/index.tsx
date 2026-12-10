@@ -659,7 +659,7 @@ export default function BaselineComplianceDetail({
                     selectedRowKeys: selectedDetailKeys,
                     onChange: setSelectedDetailKeys,
                   }}
-                  scroll={{ x: perspective === 'host' ? 1278 : 935, y: 'calc(100vh - 411px)' }}
+                  scroll={{ x: perspective === 'host' ? 1278 : 935, y: 'calc(100vh - 430px)' }}
                   pagination={false}
                   locale={{ emptyText: <CompactEmptyState description={t('patchManager.baseline.complianceDetail.noDetails')} /> }}
                 />

@@ -241,7 +241,7 @@ const UserRuleFormModal: React.FC<UserRuleFormModalProps> = ({
             placeholder={`${t('common.inputMsg')}${t('system.data.group')}`}
           />
         </Form.Item>
-        {mode !== 'create' ? (
+        {!appLocked && mode !== 'create' ? (
           <Form.Item label={t('system.permission.app')}>
             <Input value={lockedAppLabel} disabled />
           </Form.Item>

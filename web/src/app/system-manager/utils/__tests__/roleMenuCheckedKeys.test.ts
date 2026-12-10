@@ -12,6 +12,7 @@ import {
   implicitRoleAccessTip,
   restrictRowsToGranted,
   roleHasImplicitAllMenus,
+  permissionSelectionSignature,
   storedMenusToCheckedKeys,
   viewOnlyCheckedKeys,
 } from '@/app/system-manager/utils/roleMenuCheckedKeys';
@@ -26,6 +27,13 @@ const menus: Menu[] = [
 ];
 
 describe('roleMenuCheckedKeys', () => {
+  it('treats permission selection as unchanged when only order differs', () => {
+    const saved = { asset: ['Add', 'View'], model: [] };
+    const edited = { model: [''], asset: ['View', 'Add'] };
+    expect(permissionSelectionSignature(saved)).toBe(permissionSelectionSignature(edited));
+    expect(permissionSelectionSignature({ asset: ['View'] })).not.toBe(permissionSelectionSignature(saved));
+  });
+
   it('round-trips stored menus and checked keys', () => {
     const stored = ['asset-View', 'asset-Add', 'model-Operate'];
     const checked = storedMenusToCheckedKeys(stored);
