@@ -506,7 +506,7 @@ class CollectConfigUpdateService:
         """先定新行自己的 id。对上的进程配置不另造一份；对不上也不给节点再加同名进程。"""
         if is_child:
             return uuid.uuid4().hex, "create"
-        from apps.monitor.services.collect_config_rerender import match_process_configurations, sibling_child_envs
+        from apps.monitor.services.collect_config_rerender import child_env_sources, match_process_configurations
         from apps.node_mgmt.models.sidecar import CollectorConfiguration
 
         instance = source.monitor_instance
@@ -514,7 +514,7 @@ class CollectConfigUpdateService:
             source,
             [node_id],
             [collector_name],
-            sibling_child_envs(node_mgmt, source),
+            child_env_sources(node_mgmt, source),
         )
         if len(matched) == 1:
             target = matched[0]
@@ -524,11 +524,15 @@ class CollectConfigUpdateService:
             same_instance = str(existing.monitor_instance_id) == str(getattr(instance, "id", ""))
             same_plugin = existing.monitor_plugin_id == plugin.id
             same_type = existing.config_type == template.type and bool(existing.is_child) == bool(is_child)
-            if same_instance and same_plugin and not same_type:
+            if existing.is_child:
+                return None, "blocked"
+            if same_instance and same_plugin and same_type:
+                return None, "present"
+            if same_instance and same_plugin:
                 return target["id"], "retarget"
-            return None, "skip"
+            return None, "blocked"
         if CollectorConfiguration.objects.filter(nodes__id=node_id, collector__name=collector_name).distinct().exists():
-            return None, "skip"
+            return None, "blocked"
         return uuid.uuid4().hex, "create"
 
     @staticmethod
@@ -561,8 +565,8 @@ class CollectConfigUpdateService:
                     "updated_at",
                 ]
             )
-        except IntegrityError:
-            return None
+        except IntegrityError as exc:
+            raise BaseAppException("采集主配置类型冲突") from exc
         return (
             CollectConfig.objects.select_related("monitor_instance__monitor_object", "monitor_plugin")
             .filter(id=config_id)
@@ -587,6 +591,8 @@ class CollectConfigUpdateService:
         node_id = CollectConfigUpdateService._node_id_for_configs(configs)
         collector_name = "Telegraf" if is_child else str(plugin.collector or plugin.name or "").strip()
         if not node_id or not collector_name:
+            if not is_child:
+                raise BaseAppException("采集主配置未定位")
             return None
         config_id, action = CollectConfigUpdateService._resolve_missing_config_id(
             node_mgmt,
@@ -599,6 +605,8 @@ class CollectConfigUpdateService:
         )
         if action == "retarget":
             return CollectConfigUpdateService._retarget_base_row(config_id, plugin, source, template, collector_name)
+        if action == "blocked":
+            raise BaseAppException("采集主配置未定位")
         if action != "create" or not config_id:
             return None
         try:
@@ -757,12 +765,13 @@ class CollectConfigUpdateService:
             env=stored_env,
             sibling_envs=task_secret_envs(node_mgmt, config_obj),
         )
-        parent_exists = place_process_bare_env(node_mgmt, config_obj, sibling_envs)
+        place_process_bare_env(node_mgmt, config_obj, sibling_envs)
+        # 子 env 只合并进它挂上的父配置。父行不存在时不能把裸键写进这份子配置。
         env_to_write = merged_env_for_redispatch(
             config_obj,
             stored_env,
             sibling_envs=sibling_envs,
-            bare_on_child=bool(getattr(config_obj, "is_child", False) and not parent_exists),
+            bare_on_child=False,
         )
         controller = Controller(
             {
@@ -806,28 +815,56 @@ class CollectConfigUpdateService:
 
     @staticmethod
     def _plugins_tagged_on_instances(instance_ids):
-        """实例已经没有 CollectConfig 时，从节点正文标签或进程 env 里已存的地址找回插件。对不上就不猜。"""
+        """从节点正文标签或本实例节点上的进程 env 找回还没有 CollectConfig 的插件。对不上就不猜。"""
         from apps.monitor.models import MonitorInstance
         from apps.monitor.services.collect_config_rerender import content_tags_instance, matching_process_rows
         from apps.node_mgmt.models.sidecar import ChildConfig
 
         found = {}
         for instance_id in instance_ids or []:
-            if CollectConfig.objects.filter(monitor_instance_id=instance_id).exists():
-                continue
+            present = set(
+                CollectConfig.objects.filter(monitor_instance_id=instance_id).values_list("monitor_plugin_id", flat=True)
+            )
             rows = ChildConfig.objects.filter(content__contains=str(instance_id)).only("content", "config_type", "collect_type")
             for row in rows:
                 if not content_tags_instance(row.content, instance_id):
                     continue
                 plugin = CollectConfigUpdateService._plugin_for_tags(row.config_type, row.collect_type)
-                if plugin is not None:
+                if plugin is not None and plugin.id not in present:
                     found[plugin.id] = plugin
             instance = MonitorInstance.objects.filter(id=instance_id).first()
-            for row in matching_process_rows(instance):
+            node_ids = CollectConfigUpdateService._instance_node_ids(instance_id, instance)
+            for row in matching_process_rows(instance, node_ids=node_ids):
                 plugin = CollectConfigUpdateService._plugin_for_collector(row.collector.name)
-                if plugin is not None:
+                if plugin is not None and plugin.id not in present:
                     found[plugin.id] = plugin
         return list(found.values())
+
+    @staticmethod
+    def _instance_node_ids(instance_id, instance=None):
+        """实例行、已有采集配置和带本实例标签的子配置所在节点。没有这些关联就不扩大到别的节点。"""
+        from apps.monitor.services.collect_config_rerender import content_tags_instance
+        from apps.node_mgmt.models.sidecar import ChildConfig, NodeCollectorConfiguration
+
+        node_ids = set()
+        if getattr(instance, "node_id", None):
+            node_ids.add(instance.node_id)
+        config_rows = list(CollectConfig.objects.filter(monitor_instance_id=instance_id).values_list("id", "is_child"))
+        child_ids = [config_id for config_id, is_child in config_rows if is_child]
+        base_ids = [config_id for config_id, is_child in config_rows if not is_child]
+        if child_ids:
+            base_ids.extend(
+                ChildConfig.objects.filter(id__in=child_ids).values_list("collector_config_id", flat=True)
+            )
+        tagged = ChildConfig.objects.filter(content__contains=str(instance_id)).only("content", "collector_config_id")
+        for row in tagged:
+            if content_tags_instance(row.content, instance_id) and row.collector_config_id:
+                base_ids.append(row.collector_config_id)
+        if base_ids:
+            node_ids.update(
+                NodeCollectorConfiguration.objects.filter(collector_config_id__in=base_ids).values_list("node_id", flat=True)
+            )
+        return [node_id for node_id in node_ids if node_id]
 
     @staticmethod
     def _plugin_for_tags(config_type, collect_type):
@@ -857,6 +894,13 @@ class CollectConfigUpdateService:
         return plugins[0]
 
     @staticmethod
+    def _single_base_template(plugin):
+        templates = list(MonitorPluginConfigTemplate.objects.filter(plugin=plugin).exclude(config_type="child"))
+        if len({template.type for template in templates}) != 1:
+            return None
+        return templates[0]
+
+    @staticmethod
     def _adopt_tagged_rows(instance_id, plugin):
         """把已经打着本实例标签、但监控侧丢了行的节点配置挂回来。不新建节点配置，也不编连接信息。"""
         from apps.monitor.models import MonitorInstance
@@ -869,7 +913,7 @@ class CollectConfigUpdateService:
         if instance is None:
             return []
         created = []
-        children = ChildConfig.objects.filter(content__contains=str(instance_id))
+        children = ChildConfig.objects.filter(content__contains=str(instance_id)).select_related("collector_config__collector")
         for row in children:
             if not content_tags_instance(row.content, instance_id):
                 continue
@@ -883,9 +927,13 @@ class CollectConfigUpdateService:
                 .order_by("id")
                 .first()
             )
+            parent_collector = getattr(getattr(row, "collector_config", None), "collector", None)
+            collector_name = str(getattr(parent_collector, "name", "") or "").strip()
+            if not collector_name:
+                continue
             CollectConfig.objects.create(
                 id=row.id,
-                collector="Telegraf",
+                collector=collector_name,
                 monitor_instance=instance,
                 monitor_plugin=plugin,
                 collect_type=row.collect_type or plugin.collect_type or "",
@@ -898,12 +946,12 @@ class CollectConfigUpdateService:
                 CollectConfig.objects.select_related("monitor_instance__monitor_object", "monitor_plugin").get(id=row.id)
             )
         collector_names = {name for name in (plugin.collector, plugin.name) if name}
-        for row in matching_process_rows(instance, collector_names):
+        node_ids = CollectConfigUpdateService._instance_node_ids(instance_id, instance)
+        base_template = CollectConfigUpdateService._single_base_template(plugin)
+        for row in matching_process_rows(instance, collector_names, node_ids):
             if row.collector.name not in collector_names or CollectConfig.objects.filter(id=row.id).exists():
                 continue
-            template = (
-                MonitorPluginConfigTemplate.objects.filter(plugin=plugin).exclude(config_type="child").order_by("id").first()
-            )
+            template = base_template
             if template is None:
                 continue
             CollectConfig.objects.create(
@@ -928,9 +976,7 @@ class CollectConfigUpdateService:
                 continue
             if CollectConfig.objects.filter(id=row.id).exists():
                 continue
-            template = (
-                MonitorPluginConfigTemplate.objects.filter(plugin=plugin).exclude(config_type="child").order_by("id").first()
-            )
+            template = base_template
             if template is None:
                 continue
             CollectConfig.objects.create(
