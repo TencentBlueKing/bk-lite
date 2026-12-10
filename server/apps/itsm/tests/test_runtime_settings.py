@@ -30,6 +30,60 @@ def test_settings_runtime_is_read_only_tenant_projection():
     assert not ItsmSetting.objects.filter(domain="other.example", key="basic").exists()
 
 
+def test_default_settings_follow_locale_without_persisting_default_names():
+    english_request = request(payload={"runtime": "1"}, permissions=["portal-View"])
+    english_request.user.locale = "en"
+    english = settings_data(basic_settings(english_request))
+    assert english["product_name"] == "IT Service Portal"
+    assert english["tab_title"] == "IT Service Portal"
+    assert not ItsmSetting.objects.filter(domain="domain.com", key="basic").exists()
+
+    editor = request("post", {"attachment_types": "pdf"}, permissions=["setting-Edit"])
+    editor.user.locale = "en"
+    updated = settings_data(basic_settings(editor))
+    assert updated["product_name"] == "IT Service Portal"
+    assert updated["attachment_types"] == "pdf"
+    assert ItsmSetting.objects.get(domain="domain.com", key="basic").value == {"attachment_types": "pdf"}
+
+    chinese_request = request(payload={"runtime": "1"}, permissions=["portal-View"])
+    chinese_request.user.locale = "zh-CN"
+    chinese = settings_data(basic_settings(chinese_request))
+    assert chinese["product_name"] == "IT服务台"
+    assert chinese["tab_title"] == "IT服务台"
+    assert chinese["attachment_types"] == "pdf"
+
+
+def test_full_update_does_not_persist_locale_specific_default_names():
+    ItsmSetting.objects.create(
+        domain="domain.com",
+        key="basic",
+        value={"product_name": "旧服务台", "tab_title": "旧标题", "show_process_log": False},
+    )
+    english_editor = request(
+        "put",
+        {
+            "product_name": "IT Service Portal",
+            "tab_title": "IT Service Portal",
+            "attachment_types": "pdf",
+            "show_process_log": True,
+            "user_display": "display_name",
+        },
+        permissions=["setting-Edit"],
+    )
+    english_editor.user.locale = "en"
+    saved = settings_data(basic_settings(english_editor))
+    assert saved["product_name"] == "IT Service Portal"
+    assert saved["tab_title"] == "IT Service Portal"
+    assert "product_name" not in ItsmSetting.objects.get(domain="domain.com", key="basic").value
+    assert "tab_title" not in ItsmSetting.objects.get(domain="domain.com", key="basic").value
+
+    chinese_request = request(payload={"runtime": "1"}, permissions=["portal-View"])
+    chinese_request.user.locale = "zh-CN"
+    chinese = settings_data(basic_settings(chinese_request))
+    assert chinese["product_name"] == "IT服务台"
+    assert chinese["tab_title"] == "IT服务台"
+
+
 @pytest.mark.parametrize("payload", [{"tab_title": " "}, {"show_process_log": "false"}, {"user_display": "email"}, {"attachment_types": ".*"}])
 def test_invalid_settings_cannot_be_saved(payload):
     response = basic_settings(request("post", payload, permissions=["setting-Edit"]))

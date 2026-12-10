@@ -11,6 +11,7 @@ from apps.itsm.models.extend import AutoExecution, TicketProxy
 from apps.itsm.services.ticket.batch import selection, validate_ids
 from apps.itsm.services.ticket.handover import ACTIVE_STATUSES
 from apps.itsm.services.ticket.printing import PrintTicketContext, render_print_example, render_ticket_print
+from apps.itsm.utils.i18n import itsm_message
 from apps.itsm.views.access import api_errors, domain_of, get_ticket, has_permission, json_object, ticket_scope
 from apps.itsm.views.tickets import _service, _user, ticket_form_view, ticket_principals
 
@@ -20,7 +21,7 @@ from apps.itsm.views.tickets import _service, _user, ticket_form_view, ticket_pr
 @HasPermission("ticket-View")
 def batch_options(request):
     if request.method != "POST":
-        return WebUtils.response_error("不支持的请求方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.request_method_not_supported", "不支持的请求方法"), status_code=405)
     options, _ = selection(request, validate_ids(json_object(request).get("ids")))
     return WebUtils.response_success(options)
 
@@ -30,7 +31,7 @@ def batch_options(request):
 @HasPermission("ticket-View")
 def batch_operate(request):
     if request.method != "POST":
-        return WebUtils.response_error("不支持的请求方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.request_method_not_supported", "不支持的请求方法"), status_code=405)
     payload = json_object(request)
     ids = payload.get("ids")
     action = payload.get("action")

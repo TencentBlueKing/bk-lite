@@ -120,6 +120,23 @@ def test_trigger_permissions_and_same_domain_options():
     assert data["statuses"] == [{"key": "processing", "name": "本域处理中"}]
 
 
+def test_system_field_labels_follow_user_locale():
+    from apps.itsm.views.triggers import trigger_options
+
+    english_request = request("get", permissions=["rule-View"])
+    english_request.user.locale = "en"
+    english = response_data(trigger_options(english_request))
+    fields = {field["key"]: field for field in english["system_fields"]}
+    assert fields["$ticket.sn"]["label"] == "Ticket number"
+    assert fields["$ticket.title"]["label"] == "Ticket title"
+    assert fields["$ticket.status"]["label"] == "Ticket status"
+    assert fields["$ticket.creator"]["label"] == "Requester"
+    assert fields["$ticket.workflow_id"]["label"] == "Workflow ID"
+    assert fields["$ticket.service_id"]["label"] == "Service ID"
+    assert fields["$ticket.is_test"]["label"] == "Test ticket"
+    assert fields["$ticket.is_test"]["options"] == [{"label": "Yes", "value": True}, {"label": "No", "value": False}]
+
+
 def test_condition_field_options_use_published_snapshots_and_domain_metadata():
     form = FormModel.objects.create(name="申请表单", key="apply")
     version = FormVersion.objects.create(
@@ -311,7 +328,9 @@ def test_trigger_catalog_fetches_bounded_pages_and_preserves_saved_choices():
     forms = [FormModel.objects.create(name=f"表单 {i}", key=f"form-{i}") for i in range(4)]
     for i, workflow in enumerate(workflows):
         version = WorkflowVersion.objects.create(
-            workflow=workflow, version_no=1, is_published=True,
+            workflow=workflow,
+            version_no=1,
+            is_published=True,
             design={"form_schema": {"fields": [{"key": f"memo{i}", "type": "input"}]}},
         )
         Workflow.objects.filter(pk=workflow.pk).update(current_version=version, form=forms[i])
@@ -345,7 +364,9 @@ def test_person_field_lookup_reads_selected_published_workflow():
     flows = []
     for key in ("selected", "other"):
         flow = Workflow.objects.create(key=key, name=key)
-        version = WorkflowVersion.objects.create(workflow=flow, version_no=1, is_published=True, design={"form_schema": {"fields": [{"type": "user", "key": key}]}})
+        version = WorkflowVersion.objects.create(
+            workflow=flow, version_no=1, is_published=True, design={"form_schema": {"fields": [{"type": "user", "key": key}]}}
+        )
         flow.current_version = version
         flow.save()
         flows.append(flow)

@@ -17,6 +17,7 @@ from apps.itsm.services.ticket import export_fields as field_config
 from apps.itsm.services.ticket import export_jobs
 from apps.itsm.services.ticket.form_filters import InvalidFormFilter
 from apps.itsm.services.ticket.listing import validate_filters
+from apps.itsm.utils.i18n import itsm_message, localize_itsm_exception
 from apps.itsm.views.access import api_errors, domain_of, ticket_scope
 from apps.itsm.views.tickets import _body
 
@@ -33,7 +34,7 @@ def export_tickets(request):
         selection, queryset, fields = export_jobs.prepare_export(request, _body(request), MAX_ROWS)
         encoded, manifest = export_jobs.workbook(queryset, fields, MAX_ROWS, selection.get("columns"))
     except InvalidFormFilter as exc:
-        return WebUtils.response_error(str(exc))
+        return WebUtils.response_error(localize_itsm_exception(request, exc))
     username = request.user.username
     task = TicketExportTask.objects.create(
         domain=domain_of(request),
@@ -64,7 +65,7 @@ def _submit(request, payload):
     try:
         task = export_jobs.submit(request, payload)
     except InvalidFormFilter as exc:
-        return WebUtils.response_error(str(exc))
+        return WebUtils.response_error(localize_itsm_exception(request, exc))
     return WebUtils.response_success(_item(task))
 
 
@@ -93,7 +94,10 @@ def export_tasks(request):
 def retry_export(request, task_id):
     task = get_object_or_404(export_jobs.owned_exports(request).defer("content_base64", "result_manifest"), pk=task_id)
     if task.status != "failed":
-        return WebUtils.response_error("只有失败的导出任务可以重试", status_code=409)
+        return WebUtils.response_error(
+            itsm_message(request, "error.view_messages.only_failed_exports_can_be_retried", "只有失败的导出任务可以重试"),
+            status_code=409,
+        )
     return _submit(request, task.request_payload)
 
 
@@ -104,11 +108,11 @@ def retry_export(request, task_id):
 def download_export(request, task_id):
     task = get_object_or_404(export_jobs.owned_exports(request).defer("content_base64"), pk=task_id)
     if not export_jobs.file_is_current(task):
-        return WebUtils.response_error("导出文件尚未生成或已过期", status_code=409)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.export_file_not_ready_or_expired", "导出文件尚未生成或已过期"), status_code=409)
     export_jobs.check_file_permissions(request, task)
     content = task.content_base64
     if not content:
-        return WebUtils.response_error("导出文件已过期", status_code=409)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.export_file_expired", "导出文件已过期"), status_code=409)
     response = FileResponse(
         BytesIO(base64.b64decode(content)),
         as_attachment=True,

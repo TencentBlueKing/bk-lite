@@ -28,6 +28,7 @@ from apps.itsm.models import (
     WorkflowVariable,
     WorkflowVersion,
 )
+from apps.itsm.utils.i18n import itsm_message, localize_itsm_exception
 from apps.itsm.views.access import api_errors, domain_of, get_ticket, has_permission, list_page, method_permission, ticket_scope
 
 
@@ -61,7 +62,7 @@ def portal_draft(request):
     payload = _body(request)
     service_id = str(payload.get("service_id") or "")
     if not service_id:
-        return WebUtils.response_error("缺少服务")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.service_required", "缺少服务"))
     if payload.get("clear"):
         mine.pop(service_id, None)
     else:
@@ -94,9 +95,9 @@ def statuses(request):
     if request.method == "DELETE":
         item = TicketStatus.objects.filter(id=request.GET.get("id")).first()
         if item is None:
-            return WebUtils.response_error("状态不存在")
+            return WebUtils.response_error(itsm_message(request, "error.view_messages.status_not_found", "状态不存在"))
         if item.kind == TicketStatus.Kind.BUILTIN:
-            return WebUtils.response_error("内置状态不能删除")
+            return WebUtils.response_error(itsm_message(request, "error.view_messages.built_in_status_cannot_be_deleted", "内置状态不能删除"))
         item.delete()
         return WebUtils.response_success({"id": item.id})
     if request.method == "GET":
@@ -135,7 +136,7 @@ def status_transitions(request):
     if request.method == "DELETE":
         deleted, _rows = StatusTransition.objects.filter(id=request.GET.get("id")).delete()
         if not deleted:
-            return WebUtils.response_error("扭转不存在")
+            return WebUtils.response_error(itsm_message(request, "error.view_messages.transition_not_found", "扭转不存在"))
         return WebUtils.response_success({"id": request.GET.get("id")})
     if request.method == "GET":
         items = [
@@ -168,7 +169,7 @@ def stages(request):
     if request.method == "DELETE":
         deleted, _rows = WorkflowStage.objects.filter(domain=domain_of(request)).filter(id=request.GET.get("id")).delete()
         if not deleted:
-            return WebUtils.response_error("阶段不存在")
+            return WebUtils.response_error(itsm_message(request, "error.view_messages.stage_not_found", "阶段不存在"))
         return WebUtils.response_success({"id": request.GET.get("id")})
     if request.method == "GET":
         workflow_id = request.GET.get("workflow_id")
@@ -211,7 +212,7 @@ def comments(request, ticket_id):
         ]
         return WebUtils.response_success({"items": items})
     if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.method_not_supported", "不支持的方法"), status_code=405)
     payload = _body(request)
     content = str(payload.get("content") or "").strip()
     ids = payload.get("attachment_ids") or []
@@ -248,7 +249,7 @@ def attachments(request, ticket_id):
     if request.method == "GET":
         return WebUtils.response_success({"items": [attachment_data(item, _user(request)) for item in ticket.attachments.order_by("id")]})
     if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.method_not_supported", "不支持的方法"), status_code=405)
     item = register_upload(ticket, _user(request), _body(request))
     return WebUtils.response_success(attachment_data(item, _user(request)))
 
@@ -264,7 +265,7 @@ def attachment_item(request, ticket_id, attachment_id):
     if request.method == "GET":
         return WebUtils.response_success({"url": download_url(item)})
     if request.method != "DELETE":
-        return WebUtils.response_error("不支持的方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.method_not_supported", "不支持的方法"), status_code=405)
     if item.created_by != _user(request):
         raise PermissionError()
     storage_client().remove_object(BUCKET, item.object_name)
@@ -282,10 +283,10 @@ def followers(request, ticket_id):
         names = list(ticket.followers.values_list("username", flat=True))
         return WebUtils.response_success({"items": names, "following": _user(request) in names})
     if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.method_not_supported", "不支持的方法"), status_code=405)
     following = _body(request).get("following")
     if not isinstance(following, bool):
-        return WebUtils.response_error("请指定关注状态", status_code=400)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.follow_status_required", "请指定关注状态"), status_code=400)
     Ticket.objects.select_for_update().get(pk=ticket.pk)
     username = _user(request)
     if following:
@@ -314,10 +315,10 @@ def ticket_tags(request, ticket_id):
         ticket.tags.remove(tag)
         return WebUtils.response_success({"deleted": True})
     if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.method_not_supported", "不支持的方法"), status_code=405)
     name = payload.get("name")
     if not isinstance(name, str) or not name.strip() or len(name.strip()) > 64:
-        return WebUtils.response_error("标签名称需为 1–64 个字符", status_code=400)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.tag_name_length_invalid", "标签名称需为 1–64 个字符"), status_code=400)
     color = payload.get("color") or "#1677ff"
     if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
         raise ValueError("标签颜色须为六位十六进制颜色")
@@ -365,7 +366,10 @@ def relations(request, ticket_id):
     if request.method == "DELETE":
         item = visible_relations(request, ticket).get(pk=payload.get("id"))
         if item.relation_type != "related":
-            return WebUtils.response_error("业务关联需通过对应流程管理，不能在此解除", status_code=400)
+            return WebUtils.response_error(
+                itsm_message(request, "error.view_messages.business_relation_managed_by_workflow", "业务关联需通过对应流程管理，不能在此解除"),
+                status_code=400,
+            )
         list(Ticket.objects.filter(pk__in=[item.ticket_id, item.related_id]).order_by("pk").select_for_update())
         TicketRelation.objects.filter(
             Q(ticket_id=item.ticket_id, related_id=item.related_id) | Q(ticket_id=item.related_id, related_id=item.ticket_id),
@@ -373,19 +377,19 @@ def relations(request, ticket_id):
         ).delete()
         return WebUtils.response_success({"deleted": True})
     if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.method_not_supported", "不支持的方法"), status_code=405)
     related_id = payload.get("related_id")
     if isinstance(related_id, bool) or not isinstance(related_id, int) or related_id <= 0:
-        return WebUtils.response_error("请选择有效工单", status_code=400)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.valid_ticket_required", "请选择有效工单"), status_code=400)
     related = get_ticket(request, related_id)
     if related.pk == ticket.pk:
-        return WebUtils.response_error("不能关联当前工单自身", status_code=400)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.ticket_cannot_be_related_to_itself", "不能关联当前工单自身"), status_code=400)
     if payload.get("relation_type", "related") != "related":
-        return WebUtils.response_error("此入口仅支持普通关联", status_code=400)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.only_standard_relations_supported", "此入口仅支持普通关联"), status_code=400)
     # 固定顺序锁定两端，避免反向并发请求建立重复关系。
     list(Ticket.objects.filter(pk__in=[ticket.pk, related.pk]).order_by("pk").select_for_update())
     if TicketRelation.objects.filter(Q(ticket=ticket, related=related) | Q(ticket=related, related=ticket)).exists():
-        return WebUtils.response_error("这两张工单已经关联", status_code=400)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.tickets_already_related", "这两张工单已经关联"), status_code=400)
     item = TicketRelation.objects.create(
         ticket=ticket, related=related, relation_type="related", domain=ticket.domain, created_by=_user(request), updated_by=_user(request)
     )
@@ -440,7 +444,7 @@ def enable_version(request, workflow_id, version_id):
     from apps.itsm.services.service_assignment import activate_service_version
 
     if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.method_not_supported", "不支持的方法"), status_code=405)
     workflow = Workflow.objects.select_for_update().filter(domain=domain_of(request)).get(id=workflow_id)
     version = WorkflowVersion.objects.get(id=version_id, workflow=workflow, is_published=True)
     activate_service_version(workflow, version)
@@ -503,24 +507,26 @@ def _save_sla_policy(request, payload):
     calendar_id = payload.get("calendar_id", policy.calendar_id)
     target = payload.get("target", policy.target)
     if type(workflow_id) is not int or type(calendar_id) is not int:
-        return WebUtils.response_error("请选择流程和服务窗口")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.workflow_and_service_window_required", "请选择流程和服务窗口"))
     policy.workflow = Workflow.objects.get(domain=org, id=workflow_id)
     policy.calendar = ServiceCalendar.objects.get(domain=org, id=calendar_id)
     try:
         ServiceClock(calendar_config(policy.calendar))
     except (TypeError, ValueError, KeyError):
-        return WebUtils.response_error("服务窗口配置无效")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.service_window_configuration_invalid", "服务窗口配置无效"))
     if target not in SLAPolicy.Target.values:
-        return WebUtils.response_error("请选择有效的计时目标")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.valid_sla_target_required", "请选择有效的计时目标"))
     if policy_id and policy.records.exclude(ticket__workflow_id=workflow_id, target=target).exists():
-        return WebUtils.response_error("已有工单使用此策略，不能更换流程或计时目标")
+        return WebUtils.response_error(
+            itsm_message(request, "error.view_messages.strategy_in_use_cannot_change_workflow_or_target", "已有工单使用此策略，不能更换流程或计时目标")
+        )
     if SLAPolicy.objects.filter(domain=org, workflow_id=workflow_id, target=target).exclude(pk=policy_id).exists():
-        return WebUtils.response_error("该流程已有相同计时目标的策略")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.duplicate_sla_policy_target", "该流程已有相同计时目标的策略"))
     policy.target = target
     minutes = payload.get("minutes", policy.minutes)
     warning = payload.get("warning_minutes", policy.warning_minutes)
     if type(minutes) is not int or type(warning) is not int or not 1 <= minutes <= 525600 or not 0 <= warning < minutes:
-        return WebUtils.response_error("时限须为 1 到 525600 分钟，预警提前量须小于时限，0 表示关闭预警")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.sla_limits_invalid", "时限须为 1 到 525600 分钟，预警提前量须小于时限，0 表示关闭预警"))
     if "escalation_users" in payload:
         recipients = payload["escalation_users"]
         if (
@@ -528,16 +534,18 @@ def _save_sla_policy(request, payload):
             or len(recipients) > 20
             or any(not isinstance(name, str) or not name or len(name) > 100 for name in recipients)
         ):
-            return WebUtils.response_error("最多选择 20 位升级对象")
+            return WebUtils.response_error(itsm_message(request, "error.view_messages.escalation_assignee_limit_exceeded", "最多选择 20 位升级对象"))
         recipients = list(dict.fromkeys(recipients))
         if active_recipients(org, recipients, timezone.now()) != recipients:
-            return WebUtils.response_error("升级对象必须为当前组织内的有效用户")
+            return WebUtils.response_error(
+                itsm_message(request, "error.view_messages.escalation_assignees_must_be_valid_org_users", "升级对象必须为当前组织内的有效用户")
+            )
         policy.escalation_users = recipients
     name = payload.get("name", policy.name)
     category = payload.get("category", policy.category)
     enabled = payload.get("is_enabled", policy.is_enabled)
     if not isinstance(name, str) or not name.strip() or len(name) > 128 or category not in {"sla", "slo", "ola", "uc"} or type(enabled) is not bool:
-        return WebUtils.response_error("策略名称、类别或启用状态无效")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.sla_policy_fields_invalid", "策略名称、类别或启用状态无效"))
     policy.name = name.strip()
     policy.category = category
     policy.is_enabled = enabled
@@ -550,7 +558,7 @@ def _save_sla_policy(request, payload):
         with transaction.atomic():
             policy.save()
     except IntegrityError:
-        return WebUtils.response_error("该流程已有相同计时目标的策略")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.duplicate_sla_policy_target", "该流程已有相同计时目标的策略"))
     if policy_id:
         SLAPolicyLog.objects.create(
             policy=policy,
@@ -589,15 +597,22 @@ def sla_settings(request):
             try:
                 ServiceClock(calendar_config(item))
             except (TypeError, ValueError, KeyError):
-                return WebUtils.response_error("服务窗口的工作日、工作时间或时区无效")
+                return WebUtils.response_error(itsm_message(request, "error.view_messages.service_window_schedule_invalid", "服务窗口的工作日、工作时间或时区无效"))
             if not isinstance(item.name, str) or not item.name.strip() or len(item.name) > 128:
-                return WebUtils.response_error("请输入服务窗口名称")
+                return WebUtils.response_error(itsm_message(request, "error.view_messages.service_window_name_required", "请输入服务窗口名称"))
             item.updated_by = _user(request)
             item.save()
             return WebUtils.response_success({"id": item.id})
         return _save_sla_policy(request, payload)
     calendars = [
-        {"id": item.id, "name": item.name, "work_days": item.work_days, "work_start": item.work_start, "work_end": item.work_end, "timezone": item.timezone}
+        {
+            "id": item.id,
+            "name": item.name,
+            "work_days": item.work_days,
+            "work_start": item.work_start,
+            "work_end": item.work_end,
+            "timezone": item.timezone,
+        }
         for item in ServiceCalendar.objects.filter(domain=domain_of(request)).all()
     ]
     policies = [
@@ -651,7 +666,7 @@ def data_table_errors(view):
         try:
             return view(*args, **kwargs)
         except ValueError as exc:
-            return WebUtils.response_error(error_message=str(exc))
+            return WebUtils.response_error(error_message=localize_itsm_exception(args[0], exc))
 
     return wrapped
 
@@ -789,7 +804,7 @@ def data_table_export(request, table_id):
 @HasPermission("data-Add")
 def data_table_import(request):
     if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.method_not_supported", "不支持的方法"), status_code=405)
     from apps.itsm.services.import_copy import copy_table
 
     return WebUtils.response_success(copy_table(request, _body(request)))
@@ -832,7 +847,7 @@ def workflow_export(request, workflow_id):
 @HasPermission("workflow-Add")
 def workflow_import(request):
     if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.method_not_supported", "不支持的方法"), status_code=405)
     from apps.itsm.services.import_copy import copy_workflow
 
     return WebUtils.response_success(copy_workflow(request, _body(request)))

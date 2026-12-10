@@ -16,6 +16,7 @@ from apps.core.utils.web_utils import WebUtils
 from apps.itsm.models import ItsmSetting, TicketTask
 from apps.itsm.models.extend import Announcement
 from apps.itsm.services.ticket.listing import personal_group
+from apps.itsm.utils.i18n import itsm_message
 from apps.itsm.views.access import api_errors, domain_of, has_permission, method_permission, ticket_scope
 
 WIDGETS = {"stats", "services", "todo", "tickets", "trend", "announcements", "quick", "recents", "favorites"}
@@ -82,9 +83,16 @@ def validate_layout(value):
 def portal_layout(request):
     if request.method == "GET":
         setting = ItsmSetting.objects.filter(domain=domain_of(request), key="portal_layout").first()
-        return WebUtils.response_success(setting.value if setting else DEFAULT_LAYOUT)
+        if setting:
+            return WebUtils.response_success(setting.value)
+        layout = {
+            **DEFAULT_LAYOUT,
+            "title": itsm_message(request, "portal.default_title", DEFAULT_LAYOUT["title"]),
+            "subtitle": itsm_message(request, "portal.default_subtitle", DEFAULT_LAYOUT["subtitle"]),
+        }
+        return WebUtils.response_success(layout)
     if request.method != "PUT":
-        return WebUtils.response_error("不支持的请求方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.request_method_not_supported", "不支持的请求方法"), status_code=405)
     value = validate_layout(json.loads(request.body))
     ItsmSetting.objects.update_or_create(
         domain=domain_of(request), key="portal_layout", defaults={"value": value, "updated_by": request.user.username}

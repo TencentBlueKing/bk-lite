@@ -2,6 +2,7 @@ import re
 from pathlib import PurePath
 
 from apps.itsm.models import ItsmSetting
+from apps.itsm.utils.i18n import itsm_message
 
 BASIC_SETTINGS_DEFAULTS = {
     "product_name": "IT服务台",
@@ -33,8 +34,10 @@ def normalize_setting(key, value):
     return ",".join(dict.fromkeys(extensions))
 
 
-def basic_settings_values(stored):
+def basic_settings_values(stored, locale=None):
     values = dict(BASIC_SETTINGS_DEFAULTS)
+    values["product_name"] = itsm_message(locale, "default.product_name", values["product_name"])
+    values["tab_title"] = itsm_message(locale, "default.tab_title", values["tab_title"])
     if not isinstance(stored, dict):
         return values
     for key in values.keys() & stored.keys():
@@ -45,9 +48,9 @@ def basic_settings_values(stored):
     return values
 
 
-def read_basic_settings(domain):
+def read_basic_settings(domain, locale=None):
     stored = ItsmSetting.objects.filter(domain=domain, key="basic").values_list("value", flat=True).first()
-    return basic_settings_values(stored)
+    return basic_settings_values(stored, locale)
 
 
 def attachment_type_allowed(domain, filename):

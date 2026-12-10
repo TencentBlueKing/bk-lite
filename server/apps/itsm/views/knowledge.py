@@ -17,6 +17,7 @@ from apps.itsm.models.extend import KnowledgeArticle, KnowledgeAttachmentCleanup
 from apps.itsm.services.attachment import BUCKET, download_url, storage_client
 from apps.itsm.services.basic_settings import attachment_type_allowed
 from apps.itsm.services.knowledge_attachments import cleanup_attachment, queue_attachment_cleanup, reserve_upload
+from apps.itsm.utils.i18n import itsm_message
 from apps.itsm.views.access import api_errors, domain_of, has_permission, ticket_scope
 
 PUBLISHED_STATUSES = ("published", "synced")
@@ -145,7 +146,7 @@ def _write_article(request, queryset, domain, username, *, item_id):
     creating = item_id is None
     allowed_methods = {"POST"} if creating else {"PUT", "PATCH", "DELETE"}
     if request.method not in allowed_methods:
-        return WebUtils.response_error("不支持的请求方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.request_method_not_supported", "不支持的请求方法"), status_code=405)
     if creating:
         article = KnowledgeArticle(domain=domain, created_by=username)
     else:
@@ -162,7 +163,7 @@ def _write_article(request, queryset, domain, username, *, item_id):
     if "ticket_ids" in payload:
         raw_ids = payload["ticket_ids"]
         if not isinstance(raw_ids, list) or any(type(ticket_id) is not int or not 1 <= ticket_id <= MAX_TICKET_ID for ticket_id in raw_ids):
-            return WebUtils.response_error(error_message="请选择有效的关联工单")
+            return WebUtils.response_error(error_message=itsm_message(request, "error.view_messages.valid_related_ticket_required", "请选择有效的关联工单"))
         selected_tickets = set(raw_ids)
         if has_permission(request, "ticket-View"):
             visible_tickets = ticket_scope(request)
@@ -198,13 +199,16 @@ def upload_knowledge_attachment(request, article_id):
     article = _require_attachment_editor(request, article_id, lock=False)
     upload = request.FILES.get("file")
     if upload is None:
-        return WebUtils.response_error(error_message="请选择附件")
+        return WebUtils.response_error(error_message=itsm_message(request, "error.view_messages.attachment_required", "请选择附件"))
     if not attachment_type_allowed(article.domain, upload.name):
-        return WebUtils.response_error("文件扩展名不在允许的附件类型中")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.attachment_extension_not_allowed", "文件扩展名不在允许的附件类型中"))
     if upload.size > MAX_ATTACHMENT_SIZE:
-        return WebUtils.response_error(error_message="附件不得超过 20 MB")
+        return WebUtils.response_error(error_message=itsm_message(request, "error.view_messages.attachment_size_limit_exceeded", "附件不得超过 20 MB"))
     if not settings.MINIO_ACCESS_KEY or not settings.MINIO_SECRET_KEY:
-        return WebUtils.response_error(error_message="对象存储未配置", status_code=502)
+        return WebUtils.response_error(
+            error_message=itsm_message(request, "error.view_messages.object_storage_not_configured", "对象存储未配置"),
+            status_code=502,
+        )
     reservation = reserve_upload(f"knowledge/{article.id}/{uuid4().hex}")
     try:
         with transaction.atomic():

@@ -18,6 +18,7 @@ from apps.itsm.services.form.validator import FormValidator, visible_field_keys
 from apps.itsm.services.integrations import request_identity
 from apps.itsm.services.service_access import visible_services
 from apps.itsm.services.ticket.service import _find_node, _normalize_perm, workflow_schema
+from apps.itsm.utils.i18n import localize_itsm_exception
 from apps.itsm.views.access import api_errors, domain_of, get_ticket
 from apps.itsm.views.integrations import payload, require
 
@@ -29,7 +30,7 @@ def field_validation_errors(view):
             return view(*args, **kwargs)
         except ValueError as exc:
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else "请检查字段取数配置"
-            return WebUtils.response_error(message)
+            return WebUtils.response_error(localize_itsm_exception(args[0], message))
 
     return wrapped
 

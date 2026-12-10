@@ -31,6 +31,7 @@ from apps.itsm.serializers import HandlerGroupSerializer, NotifyTemplateSerializ
 from apps.itsm.services.basic_settings import BASIC_SETTINGS_DEFAULTS, basic_settings_values, normalize_setting, read_basic_settings
 from apps.itsm.services.form.validator import FormValidator
 from apps.itsm.services.ticket.transfer import validate_transfer_scopes
+from apps.itsm.utils.i18n import itsm_message, localize_itsm_exception
 from apps.itsm.views.access import api_errors, domain_of, has_permission, json_object, method_permission
 from apps.itsm.views.base import ItsmAPIView
 from apps.system_mgmt.models import User
@@ -222,11 +223,14 @@ def dictionary_items(request, dictionary_id):
     if request.method == "DELETE":
         item = items.get(id=request.GET.get("id"))
         if item.children.exists():
-            return WebUtils.response_error("请先删除子字典项", status_code=400)
+            return WebUtils.response_error(
+                itsm_message(request, "error.view_messages.delete_child_dictionary_items_first", "请先删除子字典项"),
+                status_code=400,
+            )
         item.delete()
         return WebUtils.response_success({"id": request.GET.get("id")})
     if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.method_not_supported", "不支持的方法"), status_code=405)
     payload = _body(request)
     item = items.get(id=payload["id"]) if payload.get("id") else None
     label = payload.get("label")
@@ -234,13 +238,16 @@ def dictionary_items(request, dictionary_id):
     order = payload.get("order", item.order if item else 0)
     enabled = payload.get("is_enabled", item.is_enabled if item else True)
     if not isinstance(label, str) or not label.strip() or len(label.strip()) > 128:
-        return WebUtils.response_error("请输入不超过 128 字的名称", status_code=400)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.name_max_128_characters", "请输入不超过 128 字的名称"), status_code=400)
     if not isinstance(key, str) or not key.strip() or len(key.strip()) > 64:
-        return WebUtils.response_error("请输入不超过 64 字的标识", status_code=400)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.key_max_64_characters", "请输入不超过 64 字的标识"), status_code=400)
     if type(order) is not int or not 0 <= order <= 2147483647 or type(enabled) is not bool:
-        return WebUtils.response_error("排序须为非负整数，启用状态须为布尔值", status_code=400)
+        return WebUtils.response_error(
+            itsm_message(request, "error.view_messages.dictionary_sort_and_enabled_invalid", "排序须为非负整数，启用状态须为布尔值"),
+            status_code=400,
+        )
     if not item and items.filter(key=key.strip()).exists():
-        return WebUtils.response_error("字典项标识已存在", status_code=400)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.dictionary_item_key_already_exists", "字典项标识已存在"), status_code=400)
     if item is None:
         item = DataDictionaryItem(dictionary=dictionary, domain=domain_of(request), key=key.strip(), created_by=_user(request))
     item.label, item.order, item.is_enabled, item.updated_by = label.strip(), order, enabled, _user(request)
@@ -279,7 +286,7 @@ def import_dictionaries(request):
     from apps.itsm.services.import_copy import copy_dictionaries
 
     if request.method != "POST":
-        return WebUtils.response_error("不支持的方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.method_not_supported", "不支持的方法"), status_code=405)
     return WebUtils.response_success(copy_dictionaries(request, _body(request)))
 
 
@@ -339,7 +346,7 @@ def workflows(request):
 def _rename(request, item, label):
     name = json_object(request).get("name")
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 128:
-        return WebUtils.response_error(error_message=f"{label}须为 1 至 128 个字符")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.field_length_invalid", "{label}须为 1 至 128 个字符", label=label))
     item.name = name.strip()
     item.updated_by = _user(request)
     item.save(update_fields=["name", "updated_by", "updated_at"])
@@ -375,7 +382,7 @@ def workflow_design(request, workflow_id):
         requested_version = request.GET.get("version")
         if requested_version is not None:
             if not requested_version.isdecimal() or int(requested_version) < 1:
-                return WebUtils.response_error("版本号无效", status_code=400)
+                return WebUtils.response_error(itsm_message(request, "error.view_messages.version_invalid", "版本号无效"), status_code=400)
             version = workflow.versions.get(version_no=int(requested_version), is_published=True)
         else:
             version = (
@@ -439,13 +446,22 @@ def discard_workflow_draft(request, workflow_id, version_id):
     version = workflow.versions.get(id=version_id)
     latest_id = workflow.versions.order_by("-version_no").values_list("id", flat=True).first()
     if version.is_published or version.id == workflow.current_version_id or version.id != latest_id:
-        return WebUtils.response_error("只能丢弃最新的未发布草稿", status_code=400)
+        return WebUtils.response_error(
+            itsm_message(request, "error.view_messages.only_latest_unpublished_draft_can_be_discarded", "只能丢弃最新的未发布草稿"),
+            status_code=400,
+        )
     if version.tickets.exists():
-        return WebUtils.response_error("已有工单使用该草稿，不能丢弃", status_code=400)
+        return WebUtils.response_error(
+            itsm_message(request, "error.view_messages.draft_in_use_cannot_be_discarded", "已有工单使用该草稿，不能丢弃"),
+            status_code=400,
+        )
     try:
         version.delete()
     except ProtectedError:
-        return WebUtils.response_error("草稿已被引用，不能丢弃", status_code=400)
+        return WebUtils.response_error(
+            itsm_message(request, "error.view_messages.referenced_draft_cannot_be_discarded", "草稿已被引用，不能丢弃"),
+            status_code=400,
+        )
     return WebUtils.response_success({"current_version_no": workflow.current_version.version_no if workflow.current_version_id else None})
 
 
@@ -487,7 +503,7 @@ def publish_workflow(request, workflow_id):
     workflow = Workflow.objects.select_for_update().filter(domain=domain_of(request)).get(id=workflow_id)
     version = workflow.versions.order_by("-version_no").first()
     if version is None:
-        return WebUtils.response_error("没有设计稿")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.workflow_design_missing", "没有设计稿"))
     if version.is_published:
         return WebUtils.response_success({"deployment_id": version.flowable_deployment_id})
     if workflow.form_id and workflow.form.current_version_id:
@@ -510,11 +526,11 @@ def publish_workflow(request, workflow_id):
         validate_subprocesses(version.design, workflow)
         validate_transfer_scopes(version.design, workflow.domain)
     except ValueError as exc:
-        return WebUtils.response_error(str(exc))
+        return WebUtils.response_error(localize_itsm_exception(request, exc))
     try:
         xml = build_bpmn(version.design, workflow.key)
     except BpmnBuildError as exc:
-        return WebUtils.response_error(str(exc))
+        return WebUtils.response_error(localize_itsm_exception(request, exc))
     if not workflow.form_id and version.design.get("form_schema"):
         from apps.itsm.services.form.fetch import freeze_schema
 
@@ -528,7 +544,7 @@ def publish_workflow(request, workflow_id):
             version.save(update_fields=["bpmn_xml", "flowable_deployment_id", "updated_at"])
         version.process_definition_id = client.definition_for_deployment(version.flowable_deployment_id, workflow.key)
     except FlowableError:
-        return WebUtils.response_error("Flowable 部署失败", status_code=502)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.flowable_deployment_failed", "Flowable 部署失败"), status_code=502)
     if workflow.form_id and workflow.form.current_version_id:
         version.design = {**version.design, "form_schema": workflow.form.current_version.schema}
     version.design = {**version.design, "form_model_id": workflow.form_id}
@@ -563,9 +579,9 @@ class HandlerGroupView(ItsmAPIView):
             item = HandlerGroup.objects.select_for_update().filter(domain=domain_of(request), id=payload["id"]).first()
             if item is None:
                 return self.fail("处理组不存在", 404)
-            serializer = HandlerGroupSerializer(item, data=payload, partial=True)
+            serializer = HandlerGroupSerializer(item, data=payload, partial=True, context={"request": request})
         else:
-            serializer = HandlerGroupSerializer(data=payload)
+            serializer = HandlerGroupSerializer(data=payload, context={"request": request})
         serializer.is_valid(raise_exception=True)
         values = serializer.validated_data
         existing = serializer.instance
@@ -618,9 +634,9 @@ class NotifyTemplateView(ItsmAPIView):
             item = NotifyTemplate.objects.filter(domain=domain_of(request)).filter(id=payload["id"]).first()
             if item is None:
                 return self.fail("通知模板不存在", 404)
-            serializer = NotifyTemplateSerializer(item, data=payload, partial=True)
+            serializer = NotifyTemplateSerializer(item, data=payload, partial=True, context={"request": request})
         else:
-            serializer = NotifyTemplateSerializer(data=payload)
+            serializer = NotifyTemplateSerializer(data=payload, context={"request": request})
         serializer.is_valid(raise_exception=True)
         instance = serializer.instance
         values = serializer.validated_data
@@ -659,31 +675,47 @@ BASIC_RUNTIME_PERMISSIONS = (
 
 @HasPermission(BASIC_RUNTIME_PERMISSIONS)
 def _basic_runtime(request):
-    return WebUtils.response_success(read_basic_settings(domain_of(request)))
+    locale = getattr(getattr(request, "user", None), "locale", None) or "zh-Hans"
+    return WebUtils.response_success(read_basic_settings(domain_of(request), locale))
 
 
 @method_permission("setting-View", "setting-Edit")
 @transaction.atomic
 def _basic_admin_settings(request):
     domain = domain_of(request)
+    locale = getattr(getattr(request, "user", None), "locale", None) or "zh-Hans"
     if request.method == "GET":
-        return WebUtils.response_success({**read_basic_settings(domain), "can_edit": has_permission(request, "setting-Edit")})
+        return WebUtils.response_success({**read_basic_settings(domain, locale), "can_edit": has_permission(request, "setting-Edit")})
 
     payload = _body(request)
     if not isinstance(payload, dict):
-        return WebUtils.response_error("基础设置须为对象")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.basic_settings_must_be_object", "基础设置须为对象"))
     try:
         updates = {key: normalize_setting(key, payload[key]) for key in BASIC_SETTINGS_DEFAULTS if key in payload}
     except ValueError as exc:
-        return WebUtils.response_error(str(exc))
+        return WebUtils.response_error(localize_itsm_exception(request, exc))
+
+    defaults = basic_settings_values(None, locale)
+    defaulted_keys = {key for key in ("product_name", "tab_title") if key in updates and updates[key] == defaults[key]}
+    for key in defaulted_keys:
+        updates.pop(key)
 
     setting, _created = ItsmSetting.objects.select_for_update().get_or_create(
         domain=domain, key="basic", defaults={"created_by": _user(request), "updated_by": _user(request)}
     )
-    setting.value = {**basic_settings_values(setting.value), **updates}
+    existing = setting.value if isinstance(setting.value, dict) else {}
+    stored = {}
+    for key in BASIC_SETTINGS_DEFAULTS.keys() & existing.keys():
+        try:
+            stored[key] = normalize_setting(key, existing[key])
+        except ValueError:
+            continue
+    for key in defaulted_keys:
+        stored.pop(key, None)
+    setting.value = {**stored, **updates}
     setting.updated_by = _user(request)
     setting.save(update_fields=["value", "updated_by", "updated_at"])
-    return WebUtils.response_success(setting.value)
+    return WebUtils.response_success(basic_settings_values(setting.value, locale))
 
 
 @csrf_exempt

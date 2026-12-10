@@ -89,6 +89,23 @@ def test_layout_permission_validation_and_roundtrip():
     assert portal_layout(req("put", config, permissions=["workflow-Edit"])).status_code == 400
 
 
+def test_default_portal_layout_uses_locale_but_saved_layout_stays_tenant_owned():
+    from apps.itsm.models import ItsmSetting
+    from apps.itsm.views.portal_workbench import portal_layout
+
+    english = req()
+    english.user.locale = "en"
+    default = data(portal_layout(english))
+    assert default["title"] == "Service Workbench"
+    assert default["subtitle"] == "Find the service you need and make every collaboration more effective."
+
+    saved = {"title": "团队服务台", "subtitle": "按需申请", "background": "", "widgets": []}
+    manager = req("put", saved, permissions=["portal-View", "workflow-Edit"])
+    assert data(portal_layout(manager)) == saved
+    assert data(portal_layout(english)) == saved
+    assert ItsmSetting.objects.get(domain="domain.com", key="portal_layout").value == saved
+
+
 def test_portal_dashboard_does_not_leak_tickets(service):
     from apps.itsm.models import Ticket, TicketStatus
     from apps.itsm.views.portal_workbench import portal_dashboard

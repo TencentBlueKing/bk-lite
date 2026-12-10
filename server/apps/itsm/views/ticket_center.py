@@ -11,6 +11,7 @@ from apps.core.utils.web_utils import WebUtils
 from apps.itsm.models import TicketSavedView, UserPreference, Workflow
 from apps.itsm.services.ticket.form_filters import InvalidFormFilter, field_catalog
 from apps.itsm.services.ticket.listing import DEFAULT_COLUMNS, filtered_tickets, validate_columns, validate_filters
+from apps.itsm.utils.i18n import itsm_message, localize_itsm_exception
 from apps.itsm.views.access import api_errors, domain_of, ticket_scope
 
 
@@ -43,18 +44,18 @@ def center_settings(request):
             if filters.get("form_filters"):
                 filtered_tickets(request, ticket_scope(request), filters)
         except InvalidFormFilter as exc:
-            return WebUtils.response_error(str(exc))
+            return WebUtils.response_error(localize_itsm_exception(request, exc))
         with transaction.atomic():
             pref, _ = UserPreference.objects.get_or_create(**scope)
             UserPreference.objects.select_for_update().get(pk=pref.pk)
             if views.count() >= 20 or views.filter(name=name.strip()).exists():
-                return WebUtils.response_error("分组已存在或已达到20个上限")
+                return WebUtils.response_error(itsm_message(request, "error.view_messages.group_exists_or_limit_reached", "分组已存在或已达到20个上限"))
             item = TicketSavedView.objects.create(**scope, name=name.strip(), filters=filters, created_by=request.user.username)
         return WebUtils.response_success({"id": item.id, "name": item.name, "filters": filters})
     if request.method == "DELETE":
         get_object_or_404(views, pk=payload["id"]).delete()
         return WebUtils.response_success({})
-    return WebUtils.response_error("不支持的请求方法", status_code=405)
+    return WebUtils.response_error(itsm_message(request, "error.view_messages.request_method_not_supported", "不支持的请求方法"), status_code=405)
 
 
 @api_errors
@@ -63,7 +64,7 @@ def filter_tags(request):
     from apps.itsm.models import TicketTag
 
     if request.method != "GET":
-        return WebUtils.response_error("不支持的请求方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.request_method_not_supported", "不支持的请求方法"), status_code=405)
     keyword = (request.GET.get("q") or "").strip()[:64]
     tags = TicketTag.objects.filter(domain=domain_of(request), tickets__in=ticket_scope(request)).distinct()
     if keyword:

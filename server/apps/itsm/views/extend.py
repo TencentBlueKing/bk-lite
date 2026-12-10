@@ -40,6 +40,7 @@ from apps.itsm.services.ticket.service import _find_node
 from apps.itsm.services.ticket.survey import SurveyValidationError, normalize_survey_template
 from apps.itsm.services.trigger_config import TriggerConfigError, normalize_trigger
 from apps.itsm.services.work_schedules import WorkScheduleError, mutate_change_window, save_duty_shift
+from apps.itsm.utils.i18n import itsm_message, localize_itsm_exception
 from apps.itsm.views.access import api_errors, domain_of, has_permission, json_object, ticket_scope
 from apps.itsm.views.knowledge import knowledge_resources
 from apps.itsm.views.tickets import _service, _user
@@ -156,7 +157,12 @@ def _save_schedule(request, values, item=None):
         register_schedule(item, preserve_next=preserve_next and item.next_run_at is not None)
     except (ValueError, TypeError) as exc:
         transaction.set_rollback(True)
-        return WebUtils.response_error(error_message=str(exc) if not isinstance(exc, (json.JSONDecodeError, TypeError)) else "定时任务配置格式错误")
+        error_message = (
+            localize_itsm_exception(request, exc)
+            if not isinstance(exc, (json.JSONDecodeError, TypeError))
+            else itsm_message(request, "error.view_messages.scheduled_job_config_invalid", "定时任务配置格式错误")
+        )
+        return WebUtils.response_error(error_message)
     return WebUtils.response_success(_public(item, KINDS["schedules"][1]))
 
 
@@ -209,14 +215,14 @@ def resources(request, kind):
         return knowledge_resources(request)
     spec = KINDS.get(kind)
     if spec is None:
-        return WebUtils.response_error("未知资源")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.resource_unknown", "未知资源"))
     model, fields = spec
     if request.method == "GET":
         return _list_resources(request, kind, model, fields)
     if kind in {"changes", "duties"}:
         return _write_work_schedule(request, kind, fields)
     if kind in {"surveys", "prints", "triggers"} and request.method != "POST":
-        return WebUtils.response_error("不支持的请求方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.request_method_not_supported", "不支持的请求方法"), status_code=405)
     payload = json_object(request)
     values = {field: payload.get(field) for field in fields if field in payload}
     values["domain"] = domain_of(request)
@@ -240,14 +246,14 @@ def resources(request, kind):
         try:
             values = normalize(values, creating=True)
         except (PrintTemplateError, SurveyValidationError) as exc:
-            return WebUtils.response_error(error_message=str(exc))
+            return WebUtils.response_error(error_message=localize_itsm_exception(request, exc))
     if kind == "vips" and not str(values.get("username") or "").strip():
-        return WebUtils.response_error("请选择用户")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.user_required", "请选择用户"))
     if kind == "proxies" and (not str(values.get("principal") or "").strip() or not str(values.get("agent") or "").strip()):
-        return WebUtils.response_error("请选择被代理人和代理人")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.proxy_principal_and_agent_required", "请选择被代理人和代理人"))
     if kind == "handovers":
         if request.method != "POST":
-            return WebUtils.response_error("不支持的请求方法", status_code=405)
+            return WebUtils.response_error(itsm_message(request, "error.view_messages.request_method_not_supported", "不支持的请求方法"), status_code=405)
         item = Handover(**values, opinion=payload.get("opinion", ""), created_by=_user(request), updated_by=_user(request))
         _apply_handover(item)
         return WebUtils.response_success(_public(item, fields))
@@ -257,7 +263,7 @@ def resources(request, kind):
         from django.db import IntegrityError
 
         if isinstance(exc, IntegrityError):
-            return WebUtils.response_error("记录已存在")
+            return WebUtils.response_error(itsm_message(request, "error.view_messages.record_already_exists", "记录已存在"))
         raise
     if kind == "decisions":
         from apps.itsm.services.dmn import deploy_table
@@ -274,20 +280,23 @@ def resource_item(request, kind, item_id):
         return knowledge_resources(request, item_id=item_id)
     spec = KINDS.get(kind)
     if spec is None:
-        return WebUtils.response_error("未知资源")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.resource_unknown", "未知资源"))
     model, fields = spec
     if kind in {"changes", "duties"}:
         return _write_work_schedule(request, kind, fields, item_id=item_id)
     item = resource_scope(request, kind, model).filter(id=item_id).first()
     if item is None:
-        return WebUtils.response_error("记录不存在", status_code=404) if kind == "prints" else WebUtils.response_error("记录不存在")
+        error_message = itsm_message(request, "error.record_not_found", "记录不存在")
+        return WebUtils.response_error(error_message, status_code=404 if kind == "prints" else 400)
     if kind == "handovers" and item.results:
-        return WebUtils.response_error("交接执行记录不允许修改或删除", status_code=405)
+        return WebUtils.response_error(
+            itsm_message(request, "error.view_messages.handover_execution_record_immutable", "交接执行记录不允许修改或删除"), status_code=405
+        )
     if request.method == "DELETE":
         item.delete()
         return WebUtils.response_success({"id": item_id})
     if request.method not in {"PUT", "PATCH"}:
-        return WebUtils.response_error("不支持的方法")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.method_not_supported", "不支持的方法"))
     payload = json_object(request)
     values = {field: payload.get(field) for field in fields if field in payload}
     values["domain"] = domain_of(request)
@@ -300,7 +309,7 @@ def resource_item(request, kind, item_id):
         try:
             values = normalize(values)
         except (PrintTemplateError, SurveyValidationError) as exc:
-            return WebUtils.response_error(error_message=str(exc))
+            return WebUtils.response_error(error_message=localize_itsm_exception(request, exc))
     for field, value in values.items():
         setattr(item, field, value)
     item.updated_by = _user(request)
@@ -319,7 +328,7 @@ def _save_trigger(request, values, item=None):
         try:
             values = normalize_trigger(values, domain=domain, current=item, user=request.user)
         except TriggerConfigError as exc:
-            return WebUtils.response_error(error_message=str(exc))
+            return WebUtils.response_error(error_message=localize_itsm_exception(request, exc))
     if item is None:
         item = Trigger.objects.create(**values, created_by=username, updated_by=username)
     else:
@@ -333,7 +342,7 @@ def _save_trigger(request, values, item=None):
 def _write_work_schedule(request, kind, fields, *, item_id=None):
     allowed = {"POST"} if item_id is None else {"PUT", "PATCH", "DELETE"}
     if request.method not in allowed:
-        return WebUtils.response_error("不支持的请求方法", status_code=405)
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.request_method_not_supported", "不支持的请求方法"), status_code=405)
     domain, username = domain_of(request), _user(request)
     if request.method == "DELETE":
         if kind == "changes":
@@ -343,13 +352,13 @@ def _write_work_schedule(request, kind, fields, *, item_id=None):
         return WebUtils.response_success({"id": item_id})
     payload = json_object(request)
     if kind == "duties" and "check_in" in payload:
-        return WebUtils.response_error("值班排班不接受签到请求")
+        return WebUtils.response_error(itsm_message(request, "error.view_messages.on_call_schedule_rejects_check_in", "值班排班不接受签到请求"))
     values = {field: payload[field] for field in fields if field in payload}
     save = mutate_change_window if kind == "changes" else save_duty_shift
     try:
         item = save(domain, username, values, item_id=item_id)
     except WorkScheduleError as exc:
-        return WebUtils.response_error(error_message=str(exc))
+        return WebUtils.response_error(error_message=localize_itsm_exception(request, exc))
     return WebUtils.response_success(_public(item, fields))
 
 
