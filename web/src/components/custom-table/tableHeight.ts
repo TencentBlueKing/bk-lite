@@ -18,11 +18,11 @@ interface TableDimensions {
   containerHeight: number | undefined;
 }
 
-// 行框 22px，再加 1px 底边。small 上下 6，middle 上下 6，large 上下 10。
+// 行框 22px，再加 1px 底边。表头比单元格多 1px 上下：small、middle 7，large 11。
 const TABLE_HEADER_HEIGHT: Record<TableSize, number> = {
-  small: 35,
-  middle: 35,
-  large: 43,
+  small: 37,
+  middle: 37,
+  large: 45,
 };
 
 // 既有页面按收紧前的表头扣过视口（middle 55、small 47）。差额补进表体，外框高度不变。
