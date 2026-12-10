@@ -84,7 +84,16 @@ def portal_layout(request):
     if request.method == "GET":
         setting = ItsmSetting.objects.filter(domain=domain_of(request), key="portal_layout").first()
         if setting:
-            return WebUtils.response_success(setting.value)
+            layout = setting.value.copy()
+            # 已保存的默认文案按访问者语言显示；管理员自定义的文案保持原样。
+            for field in ("title", "subtitle"):
+                defaults = {
+                    DEFAULT_LAYOUT[field],
+                    itsm_message("en", f"portal.default_{field}", DEFAULT_LAYOUT[field]),
+                }
+                if layout.get(field) in defaults:
+                    layout[field] = itsm_message(request, f"portal.default_{field}", DEFAULT_LAYOUT[field])
+            return WebUtils.response_success(layout)
         layout = {
             **DEFAULT_LAYOUT,
             "title": itsm_message(request, "portal.default_title", DEFAULT_LAYOUT["title"]),

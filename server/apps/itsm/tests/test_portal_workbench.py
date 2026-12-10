@@ -106,6 +106,25 @@ def test_default_portal_layout_uses_locale_but_saved_layout_stays_tenant_owned()
     assert ItsmSetting.objects.get(domain="domain.com", key="portal_layout").value == saved
 
 
+def test_saved_default_portal_copy_follows_locale_without_changing_custom_copy():
+    from apps.itsm.models import ItsmSetting
+    from apps.itsm.views.portal_workbench import DEFAULT_LAYOUT, portal_layout
+
+    ItsmSetting.objects.create(domain="domain.com", key="portal_layout", value=DEFAULT_LAYOUT.copy())
+    english = req()
+    english.user.locale = "en"
+    localized = data(portal_layout(english))
+    assert localized["title"] == "Service Workbench"
+    assert localized["subtitle"] == "Find the service you need and make every collaboration more effective."
+    assert data(portal_layout(req()))["title"] == "服务工作台"
+
+    saved = ItsmSetting.objects.get(domain="domain.com", key="portal_layout")
+    saved.value = {**saved.value, "title": "我的服务台"}
+    saved.save(update_fields=["value"])
+    assert data(portal_layout(english))["title"] == "我的服务台"
+    assert data(portal_layout(english))["subtitle"] == localized["subtitle"]
+
+
 def test_portal_dashboard_does_not_leak_tickets(service):
     from apps.itsm.models import Ticket, TicketStatus
     from apps.itsm.views.portal_workbench import portal_dashboard
