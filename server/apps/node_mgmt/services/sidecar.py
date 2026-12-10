@@ -36,6 +36,7 @@ from apps.node_mgmt.tasks.installer import (
 )
 from apps.node_mgmt.utils.architecture import normalize_cpu_architecture
 from apps.node_mgmt.utils.crypto_helper import EncryptedJsonResponse
+from apps.node_mgmt.utils.optional_execute_args import fill_missing_optional_execute_args
 from apps.node_mgmt.utils.sidecar import format_tags_dynamic
 from apps.node_mgmt.utils.step_tracker import build_step, now_iso, update_step_by_action
 from apps.node_mgmt.utils.task_result_schema import apply_result_envelope, normalize_task_details
@@ -1066,6 +1067,7 @@ class Sidecar:
             node_id,
             configuration_id,
             include_child_configs=True,
+            include_collector=True,
         )
         if error_response:
             return error_response
@@ -1108,6 +1110,9 @@ class Sidecar:
         final_env_config = {}
         final_env_config.update(cloud_region_secret_env)
         final_env_config.update(decrypted_env_config)
+        collector = getattr(obj, "collector", None)
+        if collector is not None:
+            fill_missing_optional_execute_args(collector.execute_parameters, final_env_config)
 
         logger.debug(
             "Merged env config for configuration %s: %s variables (NATS_PASSWORD from cloud region: %s, NATS_ADMIN_PASSWORD from cloud region: %s)",
