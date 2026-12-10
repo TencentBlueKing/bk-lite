@@ -8,10 +8,24 @@ import { useTranslation } from '@/utils/i18n';
 import ToolConnectionStatusTag from '@/app/opspilot/components/opspilot-tool-editor/tool-connection-status-tag';
 import { ToolVariable } from '@/app/opspilot/types/tool';
 import { useSkillApi } from '@/app/opspilot/api/skill';
+import {
+  accountChoicePatch,
+  blankSlotFields,
+  certificateChoicePatch,
+  incompleteVaultSlot,
+  readSlotFields,
+  sealConnectionRecord,
+  type SlotFields,
+} from '@/app/opspilot/utils/toolCredentialSlots';
+import {
+  ConnectionAccountFields,
+  ConnectionCertificateFields,
+  useConnectionTargetLock,
+} from './toolCredentialPicker';
 
 export type MysqlTestStatus = 'untested' | 'success' | 'failed';
 
-export interface MysqlInstanceFormValue {
+export interface MysqlInstanceFormValue extends SlotFields {
   id: string;
   name: string;
   host: string;
@@ -50,6 +64,7 @@ const getDefaultInstance = (name: string): MysqlInstanceFormValue => ({
   ssl_ca: '',
   ssl_cert: '',
   ssl_key: '',
+  ...blankSlotFields(),
   testStatus: 'untested',
 });
 
@@ -99,6 +114,7 @@ export const parseMysqlToolConfig = (kwargs: ToolVariable[] = []): MysqlInstance
       ssl_ca: String(item.ssl_ca || ''),
       ssl_cert: String(item.ssl_cert || ''),
       ssl_key: String(item.ssl_key || ''),
+      ...readSlotFields(item),
       testStatus: 'untested',
     }));
   }
@@ -111,14 +127,16 @@ export const parseMysqlToolConfig = (kwargs: ToolVariable[] = []): MysqlInstance
       password: String(map.get('password') || ''), charset: String(map.get('charset') || 'utf8mb4'),
       collation: String(map.get('collation') || 'utf8mb4_unicode_ci'), ssl: parseBoolean(map.get('ssl')),
       ssl_ca: String(map.get('ssl_ca') || ''), ssl_cert: String(map.get('ssl_cert') || ''),
-      ssl_key: String(map.get('ssl_key') || ''), testStatus: 'untested',
+      ssl_key: String(map.get('ssl_key') || ''),
+      ...readSlotFields(Object.fromEntries(map)),
+      testStatus: 'untested',
     }];
   }
   return [getDefaultInstance('MySQL - 1')];
 };
 
 const serializeMysqlToolConfig = (instances: MysqlInstanceFormValue[]): ToolVariable[] => {
-  const normalized = instances.map((inst) => { const c = { ...inst } as Partial<MysqlInstanceFormValue>; delete c.testStatus; return c; });
+  const normalized = instances.map((inst) => sealConnectionRecord('mysql', inst));
   return [
     { key: INSTANCES_KEY, value: JSON.stringify(normalized) },
     { key: DEFAULT_INSTANCE_ID_KEY, value: normalized[0]?.id || '' },
@@ -140,6 +158,10 @@ const MysqlToolEditor = forwardRef<MysqlToolEditorHandle, MysqlToolEditorProps>(
   const [selectedId, setSelectedId] = useState<string | null>(() => parseMysqlToolConfig(initialKwargs)[0]?.id ?? null);
   const [testing, setTesting] = useState(false);
   const selectedInstance = instances.find((inst) => inst.id === selectedId) ?? null;
+  const { locked, report } = useConnectionTargetLock(selectedId);
+  const applyPatch = (id: string, patch: Partial<MysqlInstanceFormValue>) => {
+    setInstances((prev) => prev.map((inst) => (inst.id === id ? { ...inst, ...patch, testStatus: 'untested' } : inst)));
+  };
 
   const listRef = useRef<HTMLDivElement>(null);
   const prevLengthRef = useRef(instances.length);
@@ -155,6 +177,14 @@ const MysqlToolEditor = forwardRef<MysqlToolEditorHandle, MysqlToolEditorProps>(
       if (trimmedNames.length !== instances.length) { message.error(t('tool.mysql.instanceNameRequired')); return false; }
       if (new Set(trimmedNames).size !== trimmedNames.length) { message.error(t('tool.mysql.duplicateInstanceName')); return false; }
       if (instances.some((inst) => !inst.host.trim())) { message.error(t('tool.mysql.hostRequired')); return false; }
+      if (instances.some((inst) => incompleteVaultSlot('mysql', inst.ssl ? inst : {
+        ...inst,
+        tls_credential_source: 'manual',
+        tls_credential_id: '',
+      }))) {
+        message.error(t('tool.credential.required', '请选择凭据'));
+        return false;
+      }
       const trimmed = instances.map((inst) => ({ ...inst, name: inst.name.trim(), host: inst.host.trim() }));
       onSave(serializeMysqlToolConfig(trimmed));
       return true;
@@ -172,8 +202,7 @@ const MysqlToolEditor = forwardRef<MysqlToolEditorHandle, MysqlToolEditorProps>(
     if (!selectedInstance) return;
     setTesting(true);
     try {
-      const payload = { ...selectedInstance } as Partial<MysqlInstanceFormValue>; delete payload.testStatus;
-      await testMysqlConnection(payload as Omit<MysqlInstanceFormValue, 'testStatus'>);
+      await testMysqlConnection(sealConnectionRecord('mysql', selectedInstance) as Omit<MysqlInstanceFormValue, 'testStatus'>);
       message.success(t('tool.mysql.status.success'));
       setInstances((p) => p.map((inst) => (inst.id === selectedInstance.id ? { ...inst, testStatus: 'success' } : inst)));
     } catch {
@@ -224,27 +253,36 @@ const MysqlToolEditor = forwardRef<MysqlToolEditorHandle, MysqlToolEditorProps>(
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.mysql.host')}</div>
-                <Input value={selectedInstance.host} onChange={(e) => handleChange(selectedInstance.id, 'host', e.target.value)} placeholder={t('tool.mysql.hostPlaceholder')} />
+                <Input disabled={locked} value={selectedInstance.host} onChange={(e) => handleChange(selectedInstance.id, 'host', e.target.value)} placeholder={t('tool.mysql.hostPlaceholder')} />
               </div>
               <div>
                 <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.mysql.port')}</div>
-                <InputNumber style={{ width: '100%' }} value={selectedInstance.port} min={1} max={65535} onChange={(v) => handleChange(selectedInstance.id, 'port', v ?? 3306)} placeholder="3306" />
+                <InputNumber disabled={locked} style={{ width: '100%' }} value={selectedInstance.port} min={1} max={65535} onChange={(v) => handleChange(selectedInstance.id, 'port', v ?? 3306)} placeholder="3306" />
               </div>
             </div>
             <div>
               <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.mysql.database')}</div>
-              <Input value={selectedInstance.database} onChange={(e) => handleChange(selectedInstance.id, 'database', e.target.value)} placeholder={t('tool.mysql.databasePlaceholder')} />
+              <Input disabled={locked} value={selectedInstance.database} onChange={(e) => handleChange(selectedInstance.id, 'database', e.target.value)} placeholder={t('tool.mysql.databasePlaceholder')} />
             </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.mysql.user')}</div>
-                <Input value={selectedInstance.user} onChange={(e) => handleChange(selectedInstance.id, 'user', e.target.value)} placeholder={t('tool.mysql.userPlaceholder')} />
+            <ConnectionAccountFields
+              tool="mysql"
+              source={selectedInstance.credential_source}
+              credentialId={selectedInstance.credential_id}
+              credentialName={selectedInstance.credential_name}
+              onChoice={(choice) => applyPatch(selectedInstance.id, accountChoicePatch('mysql', choice) as Partial<MysqlInstanceFormValue>)}
+              onUnavailable={(value) => report('account', value)}
+            >
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.mysql.user')}</div>
+                  <Input value={selectedInstance.user} onChange={(e) => handleChange(selectedInstance.id, 'user', e.target.value)} placeholder={t('tool.mysql.userPlaceholder')} />
+                </div>
+                <div>
+                  <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.mysql.password')}</div>
+                  <Input.Password value={selectedInstance.password} onChange={(e) => handleChange(selectedInstance.id, 'password', e.target.value)} placeholder={t('tool.mysql.passwordPlaceholder')} />
+                </div>
               </div>
-              <div>
-                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.mysql.password')}</div>
-                <Input.Password value={selectedInstance.password} onChange={(e) => handleChange(selectedInstance.id, 'password', e.target.value)} placeholder={t('tool.mysql.passwordPlaceholder')} />
-              </div>
-            </div>
+            </ConnectionAccountFields>
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.mysql.charset')}</div>
@@ -259,8 +297,15 @@ const MysqlToolEditor = forwardRef<MysqlToolEditorHandle, MysqlToolEditorProps>(
               <Switch checked={selectedInstance.ssl} onChange={(checked) => handleChange(selectedInstance.id, 'ssl', checked)} />
               <span>{t('tool.mysql.ssl')}</span>
             </div>
-            {selectedInstance.ssl && (
-              <>
+            {selectedInstance.ssl ? (
+              <ConnectionCertificateFields
+                tool="mysql"
+                source={selectedInstance.tls_credential_source}
+                credentialId={selectedInstance.tls_credential_id}
+                credentialName={selectedInstance.tls_credential_name}
+                onChoice={(choice) => applyPatch(selectedInstance.id, certificateChoicePatch('mysql', choice) as Partial<MysqlInstanceFormValue>)}
+                onUnavailable={(value) => report('certificate', value)}
+              >
                 <div>
                   <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.mysql.sslCa')}</div>
                   <Input value={selectedInstance.ssl_ca} onChange={(e) => handleChange(selectedInstance.id, 'ssl_ca', e.target.value)} placeholder={t('tool.mysql.sslCaPlaceholder')} />
@@ -273,8 +318,8 @@ const MysqlToolEditor = forwardRef<MysqlToolEditorHandle, MysqlToolEditorProps>(
                   <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.mysql.sslKey')}</div>
                   <Input value={selectedInstance.ssl_key} onChange={(e) => handleChange(selectedInstance.id, 'ssl_key', e.target.value)} placeholder={t('tool.mysql.sslKeyPlaceholder')} />
                 </div>
-              </>
-            )}
+              </ConnectionCertificateFields>
+            ) : null}
             <div className="flex justify-end">
               <Button loading={testing} onClick={handleTest}>{t('tool.mysql.testConnection')}</Button>
             </div>

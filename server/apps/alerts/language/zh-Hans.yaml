@@ -1,5 +1,6 @@
 error:
   source_names_must_be_json_array: "集成源须为 JSON 名称数组"
+  resource_names_must_be_json_array: "告警对象须为不超过 50 个、每项不超过 128 字的 JSON 字符串数组"
   push_source_ids_must_be_json_array: "监控源须为 JSON 字符串数组"
   team_outside_authorized_scope: "team 必须位于当前授权团队范围内"
   action_config_must_be_object: "action_config 必须是对象"

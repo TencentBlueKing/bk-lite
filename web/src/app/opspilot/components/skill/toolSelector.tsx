@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Alert, Button, Form, Input,  InputNumber, Switch } from 'antd';
+import { Alert, Button, Form, Input, InputNumber, Switch } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
 
 const { TextArea } = Input;
@@ -26,6 +26,96 @@ import JenkinsToolEditor, { JenkinsToolEditorHandle } from './jenkinsToolEditor'
 import KubernetesToolEditor, { KubernetesToolEditorHandle } from './kubernetesToolEditor';
 import ActiveDirectoryToolEditor, { ActiveDirectoryToolEditorHandle } from './activeDirectoryToolEditor';
 import MlopsToolEditor, { MlopsToolEditorHandle } from './mlopsToolEditor';
+import { ToolCredentialPicker } from './toolCredentialPicker';
+import {
+  accountPicker,
+  kwargSlotPlan,
+  kwargValueHidden,
+  sealKwargList,
+  type AccountSlot,
+} from '@/app/opspilot/utils/toolCredentialSlots';
+
+function KwargValueField({
+  name,
+  fieldKey,
+  restField,
+}: {
+  name: number;
+  fieldKey?: number;
+  restField: Record<string, unknown>;
+}) {
+  const { t } = useTranslation();
+  const form = Form.useFormInstance();
+  const kwargs = (Form.useWatch('kwargs', form) || []) as Array<{
+    key?: string;
+    type?: string;
+    isRequired?: boolean;
+    credential_source?: string;
+    credential_id?: string;
+    credential_name?: string;
+  }>;
+  const fieldType = kwargs[name]?.type;
+  const fieldLabel = kwargs[name]?.key || '';
+  const isRequired = Boolean(kwargs[name]?.isRequired);
+  const hidden = kwargValueHidden(kwargs, name);
+  const slot = kwargSlotPlan(kwargs)[name];
+  const source = kwargs[name]?.credential_source === 'vault' ? 'vault' : 'manual';
+
+  const choose = (choice: AccountSlot) => {
+    form.setFieldValue(['kwargs', name, 'credential_source'], choice.source);
+    form.setFieldValue(['kwargs', name, 'credential_id'], choice.source === 'vault' ? choice.credentialId : undefined);
+    form.setFieldValue(['kwargs', name, 'credential_name'], choice.source === 'vault' ? choice.credentialName : undefined);
+    if (choice.source === 'vault' && slot) {
+      slot.secretIndexes.forEach((index) => form.setFieldValue(['kwargs', index, 'value'], ''));
+    }
+  };
+
+  if (hidden && !slot) return null;
+
+  const control = (() => {
+    switch (fieldType) {
+      case 'text':
+        return <Input />;
+      case 'textarea':
+        return <TextArea rows={4} />;
+      case 'password':
+        return <EditablePasswordField />;
+      case 'number':
+        return <InputNumber style={{ width: '100%' }} />;
+      case 'checkbox':
+        return <Switch />;
+      default:
+        return <Input />;
+    }
+  })();
+
+  return (
+    <div className="space-y-3">
+      {slot ? (
+        <ToolCredentialPicker
+          picker={slot.picker}
+          source={source}
+          credentialId={String(kwargs[name]?.credential_id || '')}
+          credentialName={String(kwargs[name]?.credential_name || '')}
+          onChoice={choose}
+          label={fieldLabel}
+        />
+      ) : null}
+      {hidden ? null : (
+        <Form.Item
+          {...restField}
+          name={[name, 'value']}
+          fieldKey={[fieldKey ?? '', 'value']}
+          label={slot ? undefined : fieldLabel}
+          rules={[{ required: isRequired, message: `${t('common.inputMsg')}${fieldLabel}` }]}
+          valuePropName={fieldType === 'checkbox' ? 'checked' : 'value'}
+        >
+          {control}
+        </Form.Item>
+      )}
+    </div>
+  );
+}
 
 // ── tool type guards ──────────────────────────────────────────────────────────
 const REDIS_TOOL_NAME = 'redis';
@@ -52,6 +142,7 @@ const isKubernetesTool = (tool?: SelectTool | null) => {
   const toolName = tool?.rawName || tool?.name;
   return toolName ? KUBERNETES_TOOL_NAMES.has(toolName) : false;
 };
+const isSshTool = (tool?: SelectTool | null) => (tool?.rawName || tool?.name) === 'ssh';
 const isDbTool = (tool?: SelectTool | null) =>
   isRedisTool(tool) || isMysqlTool(tool) || isOracleTool(tool) || isMssqlTool(tool) ||
   isPostgresTool(tool) || isEsTool(tool) || isJenkinsTool(tool) || isKubernetesTool(tool) ||
@@ -60,7 +151,7 @@ const isDbTool = (tool?: SelectTool | null) =>
 /** 连接类工具自带配置表单；其余工具只有声明了 kwargs 才需要打开配置。 */
 export const toolHasConfigurableFields = (tool?: SelectTool | null) => {
   if (!tool || isMonitorToolConfig(tool)) return false;
-  if (isMlopsTool(tool) || isDbTool(tool)) return true;
+  if (isSshTool(tool) || isMlopsTool(tool) || isDbTool(tool)) return true;
   const kwargs = Array.isArray(tool.kwargs) ? tool.kwargs : [];
   return kwargs.some((item) => Boolean(String(item?.key || '').trim()));
 };
@@ -92,11 +183,20 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
   const [editingBinding, setEditingBinding] = useState<SelectTool | null>(null);
   const selections = useMemo(() => defaultTools.map(binding => {
     const catalog = matchCatalogTool(binding, tools);
-    const display = catalog ? { ...catalog, kwargs: binding.kwargs?.length ? binding.kwargs : catalog.kwargs } : binding;
+    const display = catalog ? {
+      ...catalog,
+      kwargs: binding.kwargs?.length ? binding.kwargs : catalog.kwargs,
+      ...(binding.credential_source ? {
+        credential_source: binding.credential_source,
+        credential_id: binding.credential_id,
+        credential_name: binding.credential_name,
+      } : {}),
+    } : binding;
     return { binding, catalog, display };
   }), [defaultTools, tools]);
   const editingTool = selections.find(item => item.binding === editingBinding)?.display;
   const [form] = Form.useForm();
+  const [sshSlot, setSshSlot] = useState({ source: 'manual', credentialId: '', credentialName: '' });
 
   // refs to each DB editor's imperative save handle
   const redisRef = useRef<RedisToolEditorHandle>(null);
@@ -163,7 +263,23 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
       form.setFieldsValue({ kwargs: [] });
     } else if (!isDbTool(normalizedTool)) {
       form.setFieldsValue({
-        kwargs: normalizedTool.kwargs?.map((item) => ({ key: item.key, value: item.value, type: item.type, isRequired: item.isRequired })) || [],
+        kwargs: normalizedTool.kwargs?.map((item) => ({
+          key: item.key,
+          value: item.value,
+          type: item.type,
+          isRequired: item.isRequired,
+          credential_source: item.credential_source,
+          credential_id: item.credential_id,
+          credential_name: item.credential_name,
+        })) || [],
+        ssh_credential_source: normalizedTool.credential_source === 'vault' ? 'vault' : 'manual',
+        ssh_credential_id: normalizedTool.credential_id || '',
+        ssh_credential_name: normalizedTool.credential_name || '',
+      });
+      setSshSlot({
+        source: normalizedTool.credential_source === 'vault' ? 'vault' : 'manual',
+        credentialId: normalizedTool.credential_id || '',
+        credentialName: normalizedTool.credential_name || '',
       });
     }
     setEditModalVisible(true);
@@ -171,7 +287,20 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
 
   const saveToolConfig = (kwargs: ToolVariable[]) => {
     if (editingTool) {
-      commitSelectedTools(defaultTools.map(tool => tool === editingBinding ? { ...editingTool, kwargs } : tool));
+      const next: SelectTool = { ...editingTool, kwargs };
+      if (isSshTool(editingTool)) {
+        const credentialId = String(form.getFieldValue('ssh_credential_id') || '');
+        if (form.getFieldValue('ssh_credential_source') === 'vault' && credentialId) {
+          next.credential_source = 'vault';
+          next.credential_id = credentialId;
+          next.credential_name = String(form.getFieldValue('ssh_credential_name') || '');
+        } else {
+          delete next.credential_source;
+          delete next.credential_id;
+          delete next.credential_name;
+        }
+      }
+      commitSelectedTools(defaultTools.map(tool => tool === editingBinding ? next : tool));
     }
     setEditModalVisible(false);
     setEditingBinding(null);
@@ -196,8 +325,8 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
     if (isMlopsTool(editingTool)) { mlopsRef.current?.save(); return; }
 
     // Generic form-based tool
-    form.validateFields().then((values) => {
-      saveToolConfig(values.kwargs);
+    form.validateFields().then(() => {
+      saveToolConfig(sealKwargList(form.getFieldValue('kwargs') || []));
     });
   };
 
@@ -260,10 +389,10 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
                         type="link"
                         size="small"
                         className="h-6 px-1 text-[11px]"
+                        aria-label={t('skill.configureTool')}
                         onClick={() => openEditModal(binding, tool)}
                       >
                         <EditOutlined className="text-xs" />
-                        <span className="ml-0.5">{t('skill.configureTool')}</span>
                       </Button>
                     )}
                     <DeleteOutlined
@@ -342,51 +471,40 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
           ) : isMlopsTool(editingTool) ? (
             <MlopsToolEditor ref={mlopsRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
           ) : (
-            <Form.List name="kwargs">
-              {(fields) => (
-                <>
-                  {fields.length === 0 && (
-                    <CompactEmptyState description={t('common.noData')} />
-                  )}
-                  {fields.map(({ key, name, fieldKey, ...restField }) => {
-                    const fieldType = form.getFieldValue(['kwargs', name, 'type']);
-                    const fieldLabel = form.getFieldValue(['kwargs', name, 'key']);
-                    const isRequired = form.getFieldValue(['kwargs', name, 'isRequired']);
-
-                    const renderInput = () => {
-                      switch (fieldType) {
-                        case 'text':
-                          return <Input />;
-                        case 'textarea':
-                          return <TextArea rows={4} />;
-                        case 'password':
-                          return <EditablePasswordField />;
-                        case 'number':
-                          return <InputNumber style={{ width: '100%' }} />;
-                        case 'checkbox':
-                          return <Switch />;
-                        default:
-                          return <Input />;
-                      }
-                    };
-
-                    return (
-                      <Form.Item
-                        key={key}
-                        {...restField}
-                        name={[name, 'value']}
-                        fieldKey={[fieldKey ?? '', 'value']}
-                        label={fieldLabel}
-                        rules={[{ required: isRequired, message: `${t('common.inputMsg')}${fieldLabel}` }]}
-                        valuePropName={fieldType === 'checkbox' ? 'checked' : 'value'}
-                      >
-                        {renderInput()}
-                      </Form.Item>
-                    );
-                  })}
-                </>
-              )}
-            </Form.List>
+            <>
+              {isSshTool(editingTool) ? (
+                <ToolCredentialPicker
+                  picker={accountPicker('ssh')}
+                source={sshSlot.source === 'vault' ? 'vault' : 'manual'}
+                credentialId={sshSlot.credentialId}
+                credentialName={sshSlot.credentialName}
+                onChoice={(choice) => {
+                  setSshSlot({
+                    source: choice.source,
+                    credentialId: choice.credentialId,
+                    credentialName: choice.credentialName,
+                  });
+                  form.setFieldsValue({
+                    ssh_credential_source: choice.source,
+                    ssh_credential_id: choice.credentialId,
+                    ssh_credential_name: choice.credentialName,
+                  });
+                }}
+                />
+              ) : null}
+              <Form.List name="kwargs">
+                {(fields) => (
+                  <>
+                    {fields.length === 0 && !isSshTool(editingTool) && (
+                      <CompactEmptyState description={t('common.noData')} />
+                    )}
+                    {fields.map(({ key, name, fieldKey, ...restField }) => (
+                      <KwargValueField key={key} name={name} fieldKey={fieldKey} restField={restField} />
+                    ))}
+                  </>
+                )}
+              </Form.List>
+            </>
           )}
         </Form>
       </OperateModal>

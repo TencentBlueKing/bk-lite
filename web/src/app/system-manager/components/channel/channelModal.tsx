@@ -20,7 +20,7 @@ interface ChannelModalProps {
   onSuccess: () => void;
 }
 
-const WEBHOOK_SUB_TYPES: ChannelType[] = ['enterprise_wechat_bot', 'feishu_bot', 'dingtalk_bot', 'custom_webhook'];
+const WEBHOOK_SUB_TYPES: ChannelType[] = ['enterprise_wechat_bot', 'feishu_bot', 'dingtalk_bot', 'teams_bot', 'custom_webhook'];
 const BUILTIN_CHANNEL_TYPES = new Set<string>([
   'email',
   'enterprise_wechat',
@@ -28,6 +28,7 @@ const BUILTIN_CHANNEL_TYPES = new Set<string>([
   'nats',
   'feishu_bot',
   'dingtalk_bot',
+  'teams_bot',
   'custom_webhook',
   'sms',
   'voice',
@@ -56,6 +57,7 @@ const GROUP_BOT_PROVIDER: Partial<Record<ChannelType, string>> = {
   enterprise_wechat_bot: 'wecom',
   feishu_bot: 'feishu',
   dingtalk_bot: 'dingtalk',
+  teams_bot: 'teams',
 };
 
 interface AccountAssociationOption {
@@ -153,6 +155,8 @@ const getDefaultConfig = (st: ChannelType): Record<string, unknown> => {
     case 'feishu_bot':
     case 'dingtalk_bot':
       return { webhook_url: '', sign_secret: '' };
+    case 'teams_bot':
+      return { webhook_url: '' };
     case 'custom_webhook':
       return { webhook_url: '', request_method: 'POST', headers: '', body_template: '' };
     case 'enterprise_wechat_bot':
@@ -665,6 +669,7 @@ const ChannelModal: React.FC<ChannelModalProps> = ({
           { value: 'enterprise_wechat_bot', label: t('system.channel.settings.subTypeEnterpriseWechat') },
           { value: 'feishu_bot', label: t('system.channel.settings.subTypeFeishu') },
           { value: 'dingtalk_bot', label: t('system.channel.settings.subTypeDingtalk') },
+          { value: 'teams_bot', label: t('system.channel.settings.subTypeTeams') },
           { value: 'custom_webhook', label: t('system.channel.settings.subTypeCustom') },
         ],
       });

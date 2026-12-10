@@ -361,7 +361,7 @@
         "addAutoAssociationRule": "Create Auto Association Rule",
         "editAutoAssociationRule": "Edit Auto Association Rule",
         "uniqueRuleTip": "inst_name is the built-in unique business identity key and always takes effect. This page configures extra unique rules. Limits: each model can have up to 3 extra rules; rule fields must be required fields; inst_name cannot be added to rules; the same field cannot be reused across rules. Existing conflicts are included in overall health on the CMDB Data Health Governance dashboard.",
-        "autoAssociationRuleTip": "This page configures model-level auto association rules. When all configured source-to-target field pairs are equal, the system asynchronously reconciles instance relationships after writes; if any source field is empty, the rule does not match; constraint conflicts are logged only.",
+        "autoAssociationRuleTip": "This page configures model-level auto association rules. When all configured source-to-target field pairs are equal, the system asynchronously reconciles instance relationships after writes; if any source field is empty, the rule does not match; constraint conflicts are logged only. When the target is a tag, fill in the tag key. All conditions must match to associate. To attach applications to workloads, use the seeded application --run--> k8s_workload relation (n:n); do not change it to 1:1 or 1:n.",
         "uniqueRuleFields": "Rule Fields",
         "matchPairs": "Match Pairs",
         "matchPair": "Match Pair",
@@ -369,6 +369,9 @@
         "matchPairCountMismatch": "For each selected field type, source and target counts must match.",
         "matchPairPreview": "Pair Preview",
         "matchPairPreviewEmpty": "Select fields to preview generated match pairs.",
+        "matchPairTagKey": "Tag Key",
+        "matchPairTagKeyRequired": "A tag key is required when the target field is a tag",
+        "matchPairTagKeyPlaceholder": "Enter a tag key, e.g. app_kubernetes_io_name",
         "sourceField": "Source Field",
         "targetField": "Target Field",
         "currentModelFields": "Current Model Fields",
@@ -1178,7 +1181,8 @@
             "unknownSoidType": "Device type",
             "unknownSoidBrand": "Brand",
             "unknownSoidModel": "Model",
-            "unknownSoidPort": "Port"
+            "unknownSoidPort": "Port",
+            "lastSyncTime": "Last sync time"
         },
         "nodeMgmtSync": {
             "entry": "Node Management Sync",

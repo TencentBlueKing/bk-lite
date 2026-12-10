@@ -1,14 +1,25 @@
 """SSH连接管理工具"""
+
+from io import StringIO
+from typing import Any, Dict, Optional
+
 import paramiko
-from typing import Optional, Dict, Any
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
-from apps.opspilot.metis.llm.tools.ssh.utils import (
-    prepare_ssh_config,
-    resolve_key_path,
-    validate_host_params,
-)
+from apps.opspilot.metis.llm.tools.ssh.utils import prepare_ssh_config, resolve_key_path, validate_host_params
+from apps.opspilot.services.tool_connection_vault import ChatVaultFailure, _locale_from_config, caller_stop_sentence, open_ssh_login
+
+
+def _private_key_from_text(text: str, passphrase: str, config) -> paramiko.PKey:
+    password = passphrase if passphrase else None
+    loaders = [getattr(paramiko, name) for name in ("Ed25519Key", "ECDSAKey", "RSAKey") if hasattr(paramiko, name)]
+    for loader in loaders:
+        try:
+            return loader.from_private_key(StringIO(text), password=password)
+        except Exception:
+            continue
+    raise ChatVaultFailure(_locale_from_config(config))
 
 
 def create_ssh_client(
@@ -19,6 +30,7 @@ def create_ssh_client(
     port: int = 22,
     timeout: int = 20,
     look_for_keys: bool = True,
+    config: RunnableConfig = None,
 ) -> paramiko.SSHClient:
     """
     创建并返回已连接的SSH客户端
@@ -40,7 +52,21 @@ def create_ssh_client(
         paramiko.AuthenticationException: 认证失败
         paramiko.SSHException: SSH连接失败
     """
+    # 主机检查先于仓库解析和网络连接。
     validate_host_params(host, username)
+    login = open_ssh_login(config)
+    loaded_key = None
+    if login is not None:
+        username = login.username
+        password = login.password if login.password.strip() else None
+        private_key_path = None
+        look_for_keys = False
+        validate_host_params(host, username)
+        if login.private_key.strip():
+            loaded_key = _private_key_from_text(login.private_key, login.passphrase, config)
+            password = None
+        elif not password:
+            raise ChatVaultFailure(_locale_from_config(config))
 
     # 创建SSH客户端
     client = paramiko.SSHClient()
@@ -50,15 +76,18 @@ def create_ssh_client(
 
     # 准备连接参数
     connect_params = {
-        'hostname': host.strip(),
-        'username': username.strip(),
-        'port': port,
-        'timeout': timeout,
-        'look_for_keys': look_for_keys,
+        "hostname": host.strip(),
+        "username": username.strip(),
+        "port": port,
+        "timeout": timeout,
+        "look_for_keys": look_for_keys,
     }
 
     # 认证方式优先级：私钥 > 密码 > 自动查找密钥
-    if private_key_path:
+    if loaded_key is not None:
+        connect_params["pkey"] = loaded_key
+        connect_params["look_for_keys"] = False
+    elif private_key_path:
         key_path = resolve_key_path(private_key_path)
         if not key_path:
             raise ValueError(f"SSH私钥文件不存在: {private_key_path}")
@@ -66,35 +95,26 @@ def create_ssh_client(
         try:
             # 尝试加载私钥
             private_key = paramiko.RSAKey.from_private_key_file(key_path)
-            connect_params['pkey'] = private_key
-            connect_params['look_for_keys'] = False
+            connect_params["pkey"] = private_key
+            connect_params["look_for_keys"] = False
         except paramiko.PasswordRequiredException:
             raise ValueError(f"私钥文件需要密码: {key_path}")
         except Exception as e:
             raise ValueError(f"加载私钥失败: {str(e)}")
     elif password:
-        connect_params['password'] = password
-        connect_params['look_for_keys'] = False
+        connect_params["password"] = password
+        connect_params["look_for_keys"] = False
 
     # 建立连接
     try:
         client.connect(**connect_params)
         return client
     except paramiko.AuthenticationException as e:
-        raise paramiko.AuthenticationException(
-            f"SSH认证失败 - 主机: {host}, 用户: {username}. "
-            f"请检查密码或密钥是否正确。详细信息: {str(e)}"
-        )
+        raise paramiko.AuthenticationException(f"SSH认证失败 - 主机: {host}, 用户: {username}. " f"请检查密码或密钥是否正确。详细信息: {str(e)}")
     except paramiko.SSHException as e:
-        raise paramiko.SSHException(
-            f"SSH连接失败 - 主机: {host}:{port}. "
-            f"请检查主机地址、端口和网络连接。详细信息: {str(e)}"
-        )
+        raise paramiko.SSHException(f"SSH连接失败 - 主机: {host}:{port}. " f"请检查主机地址、端口和网络连接。详细信息: {str(e)}")
     except Exception as e:
-        raise Exception(
-            f"建立SSH连接时发生未知错误 - 主机: {host}:{port}. "
-            f"详细信息: {str(e)}"
-        )
+        raise Exception(f"建立SSH连接时发生未知错误 - 主机: {host}:{port}. " f"详细信息: {str(e)}")
 
 
 @tool()
@@ -105,7 +125,7 @@ def test_ssh_connection(
     private_key_path: Optional[str] = None,
     port: int = 22,
     timeout: int = 10,
-    config: RunnableConfig = None
+    config: RunnableConfig = None,
 ) -> Dict[str, Any]:
     """
     测试SSH连接是否可用
@@ -153,10 +173,10 @@ def test_ssh_connection(
     ssh_config = prepare_ssh_config(config)
 
     # 配置优先级：参数 > config
-    if port == 22 and ssh_config.get('port'):
-        port = ssh_config['port']
-    if timeout == 10 and ssh_config.get('timeout'):
-        timeout = ssh_config['timeout']
+    if port == 22 and ssh_config.get("port"):
+        port = ssh_config["port"]
+    if timeout == 10 and ssh_config.get("timeout"):
+        timeout = ssh_config["timeout"]
 
     client = None
     try:
@@ -168,26 +188,29 @@ def test_ssh_connection(
             private_key_path=private_key_path,
             port=port,
             timeout=timeout,
+            config=config,
         )
 
         # 获取服务器信息
         transport = client.get_transport()
         server_info = {
-            'hostname': host,
-            'banner': transport.remote_version if transport else 'Unknown',
+            "hostname": host,
+            "banner": transport.remote_version if transport else "Unknown",
         }
 
         return {
-            'success': True,
-            'message': f'成功连接到 {username}@{host}:{port}',
-            'server_info': server_info,
+            "success": True,
+            "message": f"成功连接到 {username}@{host}:{port}",
+            "server_info": server_info,
         }
 
+    except ChatVaultFailure:
+        return caller_stop_sentence(config)
     except Exception as e:
         return {
-            'success': False,
-            'message': f'连接失败: {username}@{host}:{port}',
-            'error': str(e),
+            "success": False,
+            "message": f"连接失败: {username}@{host}:{port}",
+            "error": str(e),
         }
     finally:
         if client:
@@ -196,12 +219,7 @@ def test_ssh_connection(
 
 @tool()
 def get_ssh_server_info(
-    host: str,
-    username: str,
-    password: Optional[str] = None,
-    private_key_path: Optional[str] = None,
-    port: int = 22,
-    config: RunnableConfig = None
+    host: str, username: str, password: Optional[str] = None, private_key_path: Optional[str] = None, port: int = 22, config: RunnableConfig = None
 ) -> Dict[str, Any]:
     """
     获取SSH服务器详细信息
@@ -234,7 +252,7 @@ def get_ssh_server_info(
             - ssh_banner: SSH服务器标识
     """
     ssh_config = prepare_ssh_config(config)
-    timeout = ssh_config.get('timeout', 20)
+    timeout = ssh_config.get("timeout", 20)
 
     client = None
     try:
@@ -245,28 +263,31 @@ def get_ssh_server_info(
             private_key_path=private_key_path,
             port=port,
             timeout=timeout,
+            config=config,
         )
 
         # 获取系统信息
         commands = {
-            'hostname': 'hostname',
-            'os_info': 'cat /etc/os-release 2>/dev/null || uname -s',
-            'kernel': 'uname -r',
-            'architecture': 'uname -m',
+            "hostname": "hostname",
+            "os_info": "cat /etc/os-release 2>/dev/null || uname -s",
+            "kernel": "uname -r",
+            "architecture": "uname -m",
         }
 
         info = {}
         for key, cmd in commands.items():
             stdin, stdout, stderr = client.exec_command(cmd)
-            output = stdout.read().decode('utf-8').strip()
+            output = stdout.read().decode("utf-8").strip()
             info[key] = output
 
         # 获取SSH服务器banner
         transport = client.get_transport()
-        info['ssh_banner'] = transport.remote_version if transport else 'Unknown'
+        info["ssh_banner"] = transport.remote_version if transport else "Unknown"
 
         return info
 
+    except ChatVaultFailure:
+        return caller_stop_sentence(config)
     except Exception as e:
         raise Exception(f"获取服务器信息失败: {str(e)}")
     finally:

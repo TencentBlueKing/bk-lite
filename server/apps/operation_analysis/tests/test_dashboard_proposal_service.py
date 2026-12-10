@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from apps.operation_analysis.services.dashboard_proposal_service import brief_from_source, prepare_dashboard_proposal, search_briefs
 from apps.operation_analysis.services.dashboard_widget_draft import proposal_from_edit_state
 
@@ -191,6 +193,41 @@ def test_search_returns_matching_visualization_candidates():
     assert [item["id"] for item in by_title] == [8]
 
 
+def test_overlay_chart_request_keeps_the_named_line_source():
+    briefs = [
+        {
+            "id": 224,
+            "name": "叠加图验收",
+            "tags": [],
+            "chart_type": ["line", "bar", "table"],
+            "fields": [{"name": "月份", "type": "string"}],
+            "params": [],
+        },
+        {
+            "id": 3,
+            "name": "告警分布",
+            "tags": ["告警"],
+            "chart_type": ["pie"],
+            "fields": [{"name": "count", "type": "number"}],
+            "params": [],
+        },
+    ]
+    text = '"叠加图验收"用这个数据源搭建一下折线图和柱状图叠加的图表给我'
+    for chart_type in ("composedLineBar", "overlay", "折线图和柱状图", ["line", "bar"]):
+        found = search_briefs([{"text": text, "purpose": "visualization", "chartType": chart_type}], briefs)
+        assert [item["id"] for item in found] == [224], chart_type
+
+    pie_only = search_briefs([{"text": "告警分布", "purpose": "visualization", "chartType": "pie"}], briefs)
+    assert [item["id"] for item in pie_only] == [3]
+    unknown = search_briefs([{"text": text, "purpose": "visualization", "chartType": "not-a-chart"}], briefs)
+    assert [item["id"] for item in unknown] == [224]
+    named_in_keyword = search_briefs(
+        [{"keyword": "叠加图验收", "intent": "定位名为叠加图验收的数据源，用于搭建折线图+柱状图叠加图表"}],
+        briefs,
+    )
+    assert [item["id"] for item in named_in_keyword] == [224]
+
+
 def test_log_overview_search_is_scoped_to_the_log_semantic_domain():
     requirements = [
         {
@@ -305,7 +342,7 @@ def test_prepare_drops_alias_used_as_param_value_and_marks_table_columns_visible
     params = {item["name"]: item for item in prepared["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"]}
     assert params["instance_ids"].get("value") in (None, "")
     list_params = {item["name"]: item for item in prepared["proposal"]["layout"][1]["valueConfig"]["dataSourceParams"]}
-    assert list_params["instance_ids"].get("value") == []
+    assert "value" not in list_params["instance_ids"]
     assert params["metric_type"]["value"] == "cpu"
     columns = prepared["proposal"]["layout"][0]["valueConfig"]["tableConfig"]["columns"]
     assert columns[0]["visible"] is True
@@ -583,8 +620,10 @@ def test_capabilities_cover_datasource_widgets_and_exclude_scene_widgets():
     assert payload["schemaVersion"] == "1.0"
     assert "single" in AI_CHART_TYPES
     assert "topologyMap" in AI_CHART_TYPES
+    assert "composedLineBar" in AI_CHART_TYPES
     assert "networkStatusTopology" not in AI_CHART_TYPES
-    assert len(AI_CHART_TYPES) == 14
+    assert payload["gridColumns"] == 24
+    assert len(AI_CHART_TYPES) == 15
 
 
 def test_list_visible_briefs_keeps_only_current_org(monkeypatch):
@@ -1055,7 +1094,12 @@ def test_revise_renames_keeps_position_and_reflows_width():
                 "y": 3,
                 "w": 12,
                 "h": 3,
-                "valueConfig": {"chartType": "table", "dataSource": 4, "selectedFields": ["name"]},
+                "valueConfig": {
+                    "chartType": "table",
+                    "dataSource": 4,
+                    "selectedFields": ["name"],
+                    "tableConfig": {"columns": [{"key": "name"}]},
+                },
             },
         ],
         "filters": [{"id": "org", "name": "组织"}],
@@ -1087,7 +1131,7 @@ def test_revise_renames_keeps_position_and_reflows_width():
         renamed,
         [
             brief,
-            {"id": 3, "name": "分布", "chart_type": ["pie"], "fields": [{"name": "name"}], "params": []},
+            {"id": 3, "name": "分布", "chart_type": ["pie"], "fields": [{"name": "name"}, {"name": "count"}], "params": []},
             {"id": 4, "name": "明细", "chart_type": ["table"], "fields": [{"name": "name"}], "params": []},
         ],
     )
@@ -1114,7 +1158,11 @@ def test_prepare_defaults_extreme_heights_and_keeps_a_requested_height():
             "y": y,
             "w": 4,
             "h": height,
-            "valueConfig": {"chartType": chart, "dataSource": source_id, "selectedFields": ["value"] if chart != "table" else ["name"]},
+            "valueConfig": {
+                "chartType": chart,
+                "dataSource": source_id,
+                **({"tableConfig": {"columns": [{"key": "name"}]}} if chart == "table" else {"selectedFields": ["value"]}),
+            },
         }
 
     prepared = prepare_dashboard_proposal(
@@ -1172,7 +1220,22 @@ def test_overflowing_model_widths_snap_to_the_row_count_and_valid_rows_stay():
         briefs,
     )
     assert overflowing["ok"] is True
-    assert [(item["x"], item["y"], item["w"]) for item in overflowing["proposal"]["layout"]] == [(0, 0, 4), (4, 0, 4), (8, 0, 4)]
+    assert [(item["x"], item["y"], item["w"]) for item in overflowing["proposal"]["layout"]] == [(0, 0, 7), (7, 0, 7), (14, 0, 6)]
+
+    wider = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                widget(1, 2, 0, 0, 10),
+                widget(2, 3, 10, 0, 10),
+                widget(3, 4, 20, 0, 10),
+            ],
+            "filters": [],
+        },
+        briefs,
+    )
+    assert wider["ok"] is True
+    assert [(item["x"], item["w"]) for item in wider["proposal"]["layout"]] == [(0, 8), (8, 8), (16, 8)]
 
     four_wide = fit_layout_to_grid(
         [
@@ -1280,103 +1343,6 @@ def test_classify_implicit_widget_goal_without_chart_noun():
     assert classify_dashboard_request("新增用户") == "none"
 
 
-def test_required_param_uses_a_matching_choice_and_otherwise_asks():
-    from apps.operation_analysis.services.dashboard_proposal_service import fill_confirmed_param_values, proposal_has_param_gaps
-
-    brief = {
-        "id": 9,
-        "params": [
-            {
-                "name": "bucket",
-                "alias_name": "统计口径",
-                "required": True,
-                "filterType": "params",
-                "inputConfig": {
-                    "optionsSource": {
-                        "type": "static",
-                        "staticItems": [
-                            {"label": "按模型", "value": "model"},
-                            {"label": "按分类", "value": "classification"},
-                        ],
-                    }
-                },
-            }
-        ],
-    }
-    proposal = {
-        "schemaVersion": "1.0",
-        "layout": [{"i": "a", "name": "数量图", "valueConfig": {"chartType": "multiValue", "dataSource": 9}}],
-        "filters": [],
-    }
-    filled, gaps, notes = fill_confirmed_param_values(proposal, [brief], "确认")
-    assert gaps == []
-    assert filled["layout"][0]["valueConfig"]["dataSourceParams"][0]["value"] == "model"
-    chosen, gaps, notes = fill_confirmed_param_values(proposal, [brief], "按分类")
-    assert gaps == []
-    assert chosen["layout"][0]["valueConfig"]["dataSourceParams"][0]["value"] == "classification"
-
-    second = {
-        "id": 10,
-        "params": [{"name": "region", "alias_name": "地区", "required": True, "filterType": "params"}],
-    }
-    both = {
-        "schemaVersion": "1.0",
-        "layout": [
-            {"i": "a", "name": "数量图", "valueConfig": {"chartType": "multiValue", "dataSource": 9}},
-            {"i": "b", "name": "地区图", "valueConfig": {"chartType": "multiValue", "dataSource": 10}},
-        ],
-        "filters": [],
-    }
-    partial, gaps, notes = fill_confirmed_param_values(both, [brief, second], "华东")
-    assert gaps == []
-    assert partial["layout"][0]["valueConfig"]["dataSourceParams"][0]["value"] == "model"
-    assert partial["layout"][1]["valueConfig"]["dataSourceParams"][0]["value"] == "华东"
-    assert proposal_has_param_gaps(partial) is False
-
-
-def test_explicit_relative_time_overrides_the_datasource_default():
-    from apps.operation_analysis.services.dashboard_proposal_service import fill_confirmed_param_values
-
-    brief = {
-        "id": 193,
-        "params": [
-            {
-                "name": "time",
-                "alias_name": "时间范围",
-                "type": "timeRange",
-                "filterType": "filter",
-                "required": False,
-                "default": 10080,
-            }
-        ],
-    }
-    proposal = {
-        "schemaVersion": "1.0",
-        "layout": [
-            {
-                "i": "alarm-trend",
-                "name": "告警数量趋势",
-                "valueConfig": {
-                    "chartType": "line",
-                    "dataSource": 193,
-                    "dataSourceParams": [{"name": "time", "type": "timeRange", "value": 10080}],
-                },
-            }
-        ],
-        "filters": [],
-    }
-
-    filled, gaps, notes = fill_confirmed_param_values(
-        proposal,
-        [brief],
-        "我希望新增一个可以按时间范围查看告警数的仪表盘，默认时间为30天",
-    )
-
-    assert gaps == []
-    assert filled["layout"][0]["valueConfig"]["dataSourceParams"][0]["value"] == 43200
-    assert any("30天" in note for note in notes)
-
-
 def test_removal_ignores_the_explanation_after_the_title():
     from apps.operation_analysis.services.dashboard_proposal_service import revise_dashboard_proposal
 
@@ -1393,7 +1359,7 @@ def test_removal_ignores_the_explanation_after_the_title():
     assert revised["filters"][0]["id"] == "org"
 
 
-def test_prepare_uses_first_static_option_and_keeps_display_and_page_settings():
+def test_prepare_keeps_a_written_static_option_and_page_settings():
     brief = brief_from_source(
         {
             "id": 12,
@@ -1421,7 +1387,16 @@ def test_prepare_uses_first_static_option_and_keeps_display_and_page_settings():
     prepared = prepare_dashboard_proposal(
         {
             "schemaVersion": "1.0",
-            "layout": [{"valueConfig": {"chartType": "single", "dataSource": 12, "selectedFields": ["pct"]}}],
+            "layout": [
+                {
+                    "valueConfig": {
+                        "chartType": "single",
+                        "dataSource": 12,
+                        "selectedFields": ["pct"],
+                        "dataSourceParams": [{"name": "region", "value": "north"}],
+                    }
+                }
+            ],
             "filters": [],
             "otherConfig": {"displayMode": "compact"},
             "refreshInterval": 60,
@@ -1430,7 +1405,7 @@ def test_prepare_uses_first_static_option_and_keeps_display_and_page_settings():
     )
     config = prepared["proposal"]["layout"][0]["valueConfig"]
     assert prepared["ok"] is True
-    assert config["dataSourceParams"][0]["value"] == "east"
+    assert config["dataSourceParams"][0]["value"] == "north"
     assert config["unitId"] == "percent"
     assert config["decimalPlaces"] == 2
     assert prepared["proposal"]["otherConfig"] == {"displayMode": "compact"}
@@ -1439,7 +1414,17 @@ def test_prepare_uses_first_static_option_and_keeps_display_and_page_settings():
     dropped = prepare_dashboard_proposal(
         {
             "schemaVersion": "1.0",
-            "layout": [{"valueConfig": {"chartType": "single", "dataSource": 12, "selectedFields": ["pct"], "thresholdColors": "red"}}],
+            "layout": [
+                {
+                    "valueConfig": {
+                        "chartType": "single",
+                        "dataSource": 12,
+                        "selectedFields": ["pct"],
+                        "thresholdColors": "red",
+                        "dataSourceParams": [{"name": "region", "value": "north"}],
+                    }
+                }
+            ],
             "filters": [],
             "otherConfig": {},
             "refreshInterval": 15,
@@ -1551,7 +1536,11 @@ def test_prepare_keeps_the_option_source_the_model_chose_and_rejects_unknown_fie
     kept = prepare_dashboard_proposal(proposal, briefs)
     kept_param = kept["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"][0]
     assert kept["ok"] is True
-    assert "inputConfig" not in kept_param
+    assert kept_param["inputConfig"]["control"] == "select"
+    assert kept_param["inputConfig"]["multiple"] is True
+    assert "optionsSource" not in kept_param["inputConfig"]
+    assert kept["skipped"][0]["reason"] == "options-source-invalid"
+    assert kept["pending"] == []
 
 
 def test_prepare_keeps_a_declared_option_source():
@@ -1644,3 +1633,2477 @@ def test_bare_catalog_question_lists_visible_sources():
     assert is_datasource_catalog_question("帮我搭建一个监控仪表盘") is False
     assert is_datasource_catalog_question("加一张接口流量表") is False
     assert is_datasource_catalog_question("这个数据源有哪些字段") is False
+
+
+def _named_line_brief(source_id, name):
+    return {
+        "id": source_id,
+        "name": name,
+        "chart_type": ["line"],
+        "fields": [
+            {"name": "月份名称", "type": "string"},
+            {"name": "新建工单数", "type": "number"},
+        ],
+        "params": [],
+    }
+
+
+def test_unique_datasource_name_is_resolved_to_its_id():
+    briefs = [_named_line_brief(index, f"源{index}") for index in range(1, 30)]
+    briefs.append(_named_line_brief(224, "叠加图验收"))
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "valueConfig": {
+                        "chartType": "line",
+                        "dataSource": "叠加图验收",
+                        "dimensionField": "月份名称",
+                        "valueField": "新建工单数",
+                    }
+                }
+            ],
+        },
+        briefs,
+    )
+    assert prepared["ok"] is True
+    assert prepared["proposal"]["layout"][0]["valueConfig"]["dataSource"] == 224
+
+
+def test_root_overlay_and_colliding_group_id_reach_the_page_config():
+    brief = {
+        "id": 224,
+        "name": "叠加图验收",
+        "desc": "数据源说明",
+        "chart_type": ["line", "bar"],
+        "fields": [
+            {"name": "月份名称", "type": "string"},
+            {"name": "新建工单数", "type": "number"},
+            {"name": "服务台处理", "type": "number"},
+        ],
+        "params": [],
+    }
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "overlay_line_bar_1",
+                    "type": "chart",
+                    "chartType": "line",
+                    "title": "工单新增与服务台处理（折线+柱状叠加）",
+                    "dataSource": 224,
+                    "dimensionField": "月份名称",
+                    "valueField": "新建工单数",
+                    "overlayFields": ["服务台处理"],
+                    "w": 12,
+                    "h": 4,
+                    "x": 0,
+                    "y": 0,
+                }
+            ],
+            "groups": [{"i": "overlay_line_bar_1", "name": "图表"}],
+        },
+        [brief],
+    )
+    assert prepared["ok"] is True
+    widget = prepared["proposal"]["layout"][0]
+    assert widget["name"] == "工单新增与服务台处理（折线+柱状叠加）"
+    assert widget["valueConfig"]["overlayFields"] == ["服务台处理"]
+    assert widget["valueConfig"]["chartType"] == "line"
+    group = prepared["proposal"]["groups"][0]
+    assert group["name"] == "图表"
+    assert group["i"] != widget["i"]
+    assert widget["groupId"] == group["i"]
+
+
+def test_omitted_geometry_stays_absent_and_an_explicit_size_is_kept():
+    brief = {
+        "id": 224,
+        "name": "叠加图验收",
+        "chart_type": ["line", "bar"],
+        "fields": [
+            {"name": "月份名称", "type": "string"},
+            {"name": "新建工单数", "type": "number"},
+            {"name": "开发修复", "type": "number"},
+        ],
+        "params": [],
+    }
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "chart_overlay_1",
+                    "chartType": "line",
+                    "dataSource": 224,
+                    "dimensionField": "月份名称",
+                    "valueField": "新建工单数",
+                    "overlayFields": ["开发修复"],
+                }
+            ],
+        },
+        [brief],
+    )
+    assert prepared["ok"] is True
+    widget = prepared["proposal"]["layout"][0]
+    assert widget["valueConfig"]["overlayFields"] == ["开发修复"]
+    assert "x" not in widget
+    assert "y" not in widget
+    assert "w" not in widget
+    assert "h" not in widget
+
+    sized = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "chart_overlay_1",
+                    "x": 0,
+                    "y": 0,
+                    "w": 24,
+                    "h": 10,
+                    "groupId": "group-1",
+                    "chartType": "line",
+                    "dataSource": 224,
+                    "dimensionField": "月份名称",
+                    "valueField": "新建工单数",
+                    "overlayFields": ["开发修复"],
+                }
+            ],
+            "groups": [{"i": "group-1", "name": "图表"}],
+        },
+        [brief],
+    )
+    assert sized["ok"] is True
+    placed = sized["proposal"]["layout"][0]
+    assert placed["w"] == 24
+    assert placed["h"] == 10
+    assert placed["groupId"] == "group-1"
+
+
+def test_same_datasource_composed_on_the_root_is_not_applied():
+    brief = _named_line_brief(224, "叠加图验收")
+    brief["chart_type"] = ["line", "bar"]
+    brief["fields"].append({"name": "服务台处理", "type": "number"})
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "composed_overlay_1",
+                    "type": "composedLineBar",
+                    "dataSource": 224,
+                    "sources": [
+                        {"chartType": "bar", "dataSource": 224, "dimensionField": "月份名称", "valueField": "新建工单数"},
+                        {"chartType": "line", "dataSource": 224, "dimensionField": "月份名称", "valueField": "服务台处理"},
+                    ],
+                }
+            ],
+        },
+        [brief],
+    )
+    assert prepared["ok"] is False
+    assert prepared["reason"] == "same_source_composed"
+    assert "proposal" not in prepared
+
+
+def test_duplicate_datasource_name_is_not_guessed_and_stays_in_the_index():
+    from apps.operation_analysis.services.dashboard_proposal_service import _source_index_for_missing
+
+    briefs = [_named_line_brief(index, "源" * 12) for index in range(1, 40)]
+    briefs.extend([_named_line_brief(224, "叠加图验收"), _named_line_brief(225, "叠加图验收")])
+    result = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "valueConfig": {
+                        "chartType": "line",
+                        "dataSource": "叠加图验收",
+                        "dimensionField": "月份名称",
+                        "valueField": "新建工单数",
+                    }
+                }
+            ],
+        },
+        briefs,
+    )
+    assert result["ok"] is False
+    assert result["pending"][0]["reason"] == "datasource_not_found"
+    assert [item["id"] for item in result["sources"][:2]] == [224, 225]
+    indexed = _source_index_for_missing(briefs, [{"reason": "datasource_not_found", "dataSource": "叠加图验收"}])
+    assert [item["id"] for item in indexed[:2]] == [224, 225]
+
+
+def _count_source():
+    return brief_from_source(
+        {
+            "id": 200,
+            "name": "监控实例数量统计",
+            "desc": "不选分类就是全部实例",
+            "chart_type": ["single"],
+            "field_schema": [{"key": "instance_count", "title": "实例数量", "value_type": "number"}],
+            "params": [
+                {
+                    "name": "status",
+                    "alias_name": "状态",
+                    "desc": "实例状态",
+                    "inputConfig": {
+                        "control": "select",
+                        "optionsSource": {
+                            "type": "static",
+                            "staticItems": [{"label": "启用", "value": "active"}, {"label": "停用", "value": "inactive"}],
+                        },
+                    },
+                },
+                {
+                    "name": "monitor_object_type_ids",
+                    "alias_name": "分类",
+                    "inputConfig": {
+                        "control": "select",
+                        "multiple": True,
+                        "optionsSource": {
+                            "type": "dynamic",
+                            "sourceRef": {"type": "rest_api", "value": "monitor/list_monitor_object_type_options"},
+                            "valueField": "id",
+                            "labelField": "display_name",
+                        },
+                    },
+                },
+                {
+                    "name": "monitor_object_id",
+                    "alias_name": "监控对象",
+                    "inputConfig": {
+                        "control": "select",
+                        "optionsSource": {
+                            "type": "dynamic",
+                            "sourceRef": {"type": "rest_api", "value": "monitor/list_monitor_objects_by_type"},
+                            "valueField": "id",
+                            "labelField": "name",
+                            "queryParams": {"monitor_object_type_ids": {"ref": "monitor_object_type_ids"}},
+                        },
+                    },
+                },
+            ],
+        }
+    )
+
+
+def _count_proposal(params, **root):
+    return {
+        "schemaVersion": "1.0",
+        "layout": [
+            {
+                "i": "card-1",
+                **root,
+                "valueConfig": {
+                    "chartType": "single",
+                    "dataSource": 200,
+                    "selectedFields": ["instance_count"],
+                    "dataSourceParams": params,
+                },
+            }
+        ],
+    }
+
+
+def test_param_options_keep_upstream_and_resolve_the_declared_choice():
+    source = _count_source()
+    monitor_object = next(item for item in source["params"] if item["name"] == "monitor_object_id")
+    assert monitor_object["inputConfig"]["optionsSource"]["queryParams"] == {"monitor_object_type_ids": {"ref": "monitor_object_type_ids"}}
+    assert next(item for item in source["params"] if item["name"] == "status")["desc"] == "实例状态"
+
+    labeled = prepare_dashboard_proposal(
+        _count_proposal([{"name": "status", "value": "启用"}]),
+        [source],
+    )
+    assert labeled["ok"] is True
+    status = next(item for item in labeled["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"] if item["name"] == "status")
+    assert status["value"] == "active"
+
+    rejected = prepare_dashboard_proposal(
+        _count_proposal([{"name": "status", "value": "不存在"}]),
+        [source],
+    )
+    assert rejected["ok"] is False
+    assert rejected["reason"] == "param_option"
+    assert rejected["pending"][0]["choices"] == [{"label": "启用", "value": "active"}, {"label": "停用", "value": "inactive"}]
+
+    calls = []
+
+    def option_rows(source_id, source_ref, query):
+        calls.append((source_ref, query))
+        value = source_ref.get("value") if isinstance(source_ref, dict) else source_ref
+        if str(value).endswith("type_options"):
+            return [{"id": 3, "display_name": "主机"}]
+        assert query["monitor_object_type_ids"] == [3]
+        return [{"id": 9, "name": "web"}]
+
+    named = prepare_dashboard_proposal(
+        _count_proposal([{"name": "monitor_object_type_ids", "value": ["主机"]}]),
+        [source],
+        option_rows=option_rows,
+    )
+    assert named["ok"] is True
+    category = next(item for item in named["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"] if item["name"] == "monitor_object_type_ids")
+    assert category["value"] == [3]
+
+    foreign = prepare_dashboard_proposal(
+        _count_proposal([{"name": "monitor_object_type_ids", "value": ["25"]}]),
+        [source],
+        option_rows=option_rows,
+    )
+    assert foreign["ok"] is False
+    assert foreign["pending"][0]["choices"] == [{"label": "主机", "value": 3}]
+    assert "proposal" not in foreign
+
+    blocked = prepare_dashboard_proposal(
+        _count_proposal([{"name": "monitor_object_id", "value": "web"}]),
+        [source],
+        option_rows=option_rows,
+    )
+    assert blocked["ok"] is False
+    assert blocked["pending"][0]["missingUpstream"] == "monitor_object_type_ids"
+    assert all(not str(ref.get("value") if isinstance(ref, dict) else ref).endswith("objects_by_type") for ref, _query in calls)
+
+    calls.clear()
+    both = prepare_dashboard_proposal(
+        _count_proposal(
+            [
+                {"name": "monitor_object_type_ids", "value": ["主机"]},
+                {"name": "monitor_object_id", "value": "web"},
+            ]
+        ),
+        [source],
+        option_rows=option_rows,
+    )
+    assert both["ok"] is True
+    written = {item["name"]: item["value"] for item in both["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"] if "value" in item}
+    assert written["monitor_object_type_ids"] == [3]
+    assert written["monitor_object_id"] == 9
+    assert calls[-1][1] == {"monitor_object_type_ids": [3]}
+
+
+def test_root_chart_config_is_folded_into_value_config():
+    source = _count_source()
+    prepared = prepare_dashboard_proposal(
+        _count_proposal(
+            [],
+            singleStyle={"showIcon": True, "iconKey": "cc-host", "iconPosition": "left", "iconSize": 48},
+            interaction={"kind": "url", "name": "详情", "url": "https://example.test", "openMode": "blank"},
+        ),
+        [source],
+    )
+    config = prepared["proposal"]["layout"][0]["valueConfig"]
+    assert prepared["ok"] is True
+    assert config["singleStyle"] == {
+        "showIcon": True,
+        "iconSource": "builtin",
+        "iconKey": "cc-host",
+        "iconPosition": "left",
+    }
+    assert config["interaction"]["url"] == "https://example.test"
+    assert config["interaction"]["kind"] == "title"
+    assert config["interaction"]["openMode"] == "sameTab"
+    assert "iconSize" not in config["singleStyle"]
+
+
+def test_loose_icon_fields_use_a_catalog_id_and_link_open_mode():
+    source = _count_source()
+    named = prepare_dashboard_proposal(
+        _count_proposal(
+            [],
+            showIcon=True,
+            iconKey="cc-host",
+            iconPosition="left",
+            iconSize="large",
+            interaction={"enable": True, "type": "link", "url": "/ops-analysis/view?type=monitor", "openInNewTab": True, "titleLink": True},
+        ),
+        [source],
+    )
+    config = named["proposal"]["layout"][0]["valueConfig"]
+    assert named["ok"] is True
+    assert config["singleStyle"] == {
+        "showIcon": True,
+        "iconSource": "builtin",
+        "iconKey": "cc-host",
+        "iconPosition": "left",
+        "iconSize": "large",
+    }
+    assert "iconKey" not in named["proposal"]["layout"][0]
+    assert config["interaction"] == {
+        "kind": "title",
+        "name": "",
+        "url": "/ops-analysis/view?type=monitor",
+        "openMode": "newTab",
+    }
+
+    unnamed = prepare_dashboard_proposal(_count_proposal([], showIcon=True), [source])
+    assert unnamed["proposal"]["layout"][0]["valueConfig"]["singleStyle"]["iconKey"] == "cc-default"
+
+    ambiguous = prepare_dashboard_proposal(_count_proposal([], showIcon=True, iconKey="主机"), [source])
+    assert ambiguous["ok"] is False
+    assert ambiguous["reason"] == "icon_key"
+    assert {item["value"] for item in ambiguous["pending"][0]["choices"]} == {"cc-host", "mm-host"}
+
+    rejected = prepare_dashboard_proposal(_count_proposal([], showIcon=True, iconKey="monitor"), [source])
+    assert rejected["ok"] is False
+    assert rejected["reason"] == "icon_key"
+    assert rejected["pending"][0]["iconKey"] == "monitor"
+    assert "proposal" not in rejected
+
+
+def test_sum_uses_the_selected_field_and_unmatched_required_params_are_not_filled():
+    source = _count_source()
+    summed = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "card-1",
+                    "valueConfig": {
+                        "chartType": "single",
+                        "dataSource": 200,
+                        "selectedFields": ["instance_count"],
+                        "scalarCalc": {"method": "sum"},
+                    },
+                }
+            ],
+        },
+        [source],
+    )
+    assert summed["ok"] is True
+    assert summed["proposal"]["layout"][0]["valueConfig"]["scalarCalc"] == {"method": "sum", "field": "instance_count"}
+
+    region = brief_from_source(
+        {
+            "id": 126,
+            "name": "云区域资源分布",
+            "chart_type": ["multiValue"],
+            "field_schema": [{"key": "model_name"}, {"key": "value", "value_type": "number"}],
+            "params": [
+                {
+                    "name": "cloud_region_ids",
+                    "alias_name": "云区域",
+                    "required": True,
+                    "filterType": "params",
+                    "value": [],
+                    "inputConfig": {
+                        "control": "select",
+                        "multiple": True,
+                        "optionsSource": {
+                            "type": "dynamic",
+                            "sourceRef": {"type": "rest_api", "value": "cmdb/get_cloud_region_options"},
+                            "valueField": "id",
+                            "labelField": "name",
+                        },
+                    },
+                },
+                {
+                    "name": "model_asst_ids",
+                    "alias_name": "模型关联",
+                    "required": True,
+                    "filterType": "params",
+                    "value": [],
+                    "inputConfig": {
+                        "control": "select",
+                        "multiple": True,
+                        "optionsSource": {
+                            "type": "dynamic",
+                            "sourceRef": {"type": "rest_api", "value": "cmdb/get_model_association_options"},
+                            "valueField": "model_asst_id",
+                            "labelField": "label",
+                            "queryParams": {"cloud_region_ids": {"ref": "cloud_region_ids"}},
+                        },
+                    },
+                },
+            ],
+        }
+    )
+    calls = []
+
+    def option_rows(source_id, source_ref, query):
+        calls.append(query)
+        value = source_ref.get("value") if isinstance(source_ref, dict) else source_ref
+        if str(value).endswith("region_options"):
+            return [{"id": 7, "name": "默认云区域"}]
+        assert query["cloud_region_ids"] == [7]
+        return [{"model_asst_id": "host_run", "label": "主机"}]
+
+    filled = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "biz",
+                    "valueConfig": {
+                        "chartType": "multiValue",
+                        "dataSource": 126,
+                        "multiValueLabelField": "model_name",
+                        "multiValueValueField": "value",
+                        "dataSourceParams": [
+                            {"name": "cloud_region_ids", "value": []},
+                            {"name": "model_asst_ids", "value": []},
+                        ],
+                    },
+                }
+            ],
+        },
+        [region],
+        option_rows=option_rows,
+    )
+    assert filled["ok"] is False
+    assert filled["reason"] == "pending"
+    assert {item.get("name") for item in filled["pending"] if item.get("reason") == "required_param"} == {
+        "cloud_region_ids",
+        "model_asst_ids",
+    }
+    written = {item["name"]: item.get("value") for item in filled["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"]}
+    assert written["cloud_region_ids"] in (None, "", [])
+    assert written["model_asst_ids"] in (None, "", [])
+    assert "filledParams" not in filled
+
+    empty = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "biz",
+                    "valueConfig": {
+                        "chartType": "multiValue",
+                        "dataSource": 126,
+                        "multiValueLabelField": "model_name",
+                        "multiValueValueField": "value",
+                    },
+                }
+            ],
+        },
+        [region],
+        option_rows=lambda source_id, source_ref, query: [],
+    )
+    assert empty["ok"] is False
+    assert empty["reason"] == "param_option"
+    assert "proposal" not in empty
+
+
+def _resource_proposal():
+    return {
+        "schemaVersion": "1.0",
+        "layout": [
+            {
+                "i": "biz",
+                "valueConfig": {
+                    "chartType": "multiValue",
+                    "dataSource": 126,
+                    "multiValueLabelField": "model_name",
+                    "multiValueValueField": "value",
+                    "dataSourceParams": [
+                        {"name": "cloud_region_ids", "value": []},
+                        {"name": "model_asst_ids", "value": []},
+                    ],
+                },
+            }
+        ],
+    }
+
+
+def test_required_params_follow_a_unique_utterance_match_and_otherwise_ask():
+    region = brief_from_source(
+        {
+            "id": 126,
+            "name": "云区域资源分布",
+            "desc": "默认看华南的主机运行",
+            "chart_type": ["multiValue"],
+            "field_schema": [{"key": "model_name"}, {"key": "value", "value_type": "number"}],
+            "params": [
+                {
+                    "name": "cloud_region_ids",
+                    "alias_name": "云区域",
+                    "required": True,
+                    "filterType": "params",
+                    "inputConfig": {
+                        "control": "select",
+                        "multiple": True,
+                        "optionsSource": {
+                            "type": "dynamic",
+                            "sourceRef": {"type": "rest_api", "value": "cmdb/get_cloud_region_options"},
+                            "valueField": "id",
+                            "labelField": "name",
+                        },
+                    },
+                },
+                {
+                    "name": "model_asst_ids",
+                    "alias_name": "模型关联",
+                    "required": True,
+                    "filterType": "params",
+                    "inputConfig": {
+                        "control": "select",
+                        "multiple": True,
+                        "optionsSource": {
+                            "type": "dynamic",
+                            "sourceRef": {"type": "rest_api", "value": "cmdb/get_model_association_options"},
+                            "valueField": "model_asst_id",
+                            "labelField": "label",
+                            "queryParams": {"cloud_region_ids": {"ref": "cloud_region_ids"}},
+                        },
+                    },
+                },
+            ],
+        }
+    )
+    queries = []
+
+    def option_rows(source_id, source_ref, query):
+        queries.append(dict(query))
+        value = source_ref.get("value") if isinstance(source_ref, dict) else source_ref
+        if str(value).endswith("region_options"):
+            return [{"id": 7, "name": "默认云区域"}, {"id": 8, "name": "华南"}]
+        return [
+            {"model_asst_id": "host_run", "label": "主机运行"},
+            {"model_asst_id": "biz_include", "label": "业务包含"},
+        ]
+
+    named = prepare_dashboard_proposal(_resource_proposal(), [region], option_rows=option_rows, utterance="看华南的业务包含")
+    assert named["ok"] is True
+    named_values = {item["name"]: item["value"] for item in named["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"]}
+    assert named_values == {"cloud_region_ids": [8], "model_asst_ids": ["biz_include"]}
+    assert queries[-1]["cloud_region_ids"] == [8]
+    assert all(item["fromUtterance"] is True for item in named["filledParams"])
+
+    several = prepare_dashboard_proposal(
+        _resource_proposal(),
+        [region],
+        option_rows=option_rows,
+        utterance="默认云区域和华南，只要主机运行",
+    )
+    several_values = {item["name"]: item["value"] for item in several["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"]}
+    assert several_values == {"cloud_region_ids": [7, 8], "model_asst_ids": ["host_run"]}
+    assert queries[-1]["cloud_region_ids"] == [7, 8]
+
+    fallback = prepare_dashboard_proposal(_resource_proposal(), [region], option_rows=option_rows, utterance="搭一个资源总览")
+    assert fallback["ok"] is False
+    assert fallback["reason"] == "pending"
+    assert {item.get("name") for item in fallback["pending"] if item.get("reason") == "required_param"} == {
+        "cloud_region_ids",
+        "model_asst_ids",
+    }
+    fallback_values = {item["name"]: item.get("value") for item in fallback["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"]}
+    assert fallback_values["cloud_region_ids"] in (None, "", [])
+    assert fallback_values["model_asst_ids"] in (None, "", [])
+    assert "filledParams" not in fallback
+
+    status = brief_from_source(
+        {
+            "id": 11,
+            "name": "状态统计",
+            "desc": "停用主机",
+            "chart_type": ["single"],
+            "field_schema": [{"key": "total", "title": "停用", "value_type": "number"}],
+            "params": [
+                {
+                    "name": "status",
+                    "alias_name": "状态",
+                    "required": True,
+                    "filterType": "params",
+                    "inputConfig": {
+                        "control": "select",
+                        "optionsSource": {
+                            "type": "static",
+                            "staticItems": [
+                                {"label": "启用", "value": "active"},
+                                {"label": "停用", "value": "inactive"},
+                            ],
+                        },
+                    },
+                }
+            ],
+        }
+    )
+
+    def status_proposal():
+        return {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "status-card",
+                    "valueConfig": {
+                        "chartType": "single",
+                        "dataSource": 11,
+                        "selectedFields": ["total"],
+                        "dataSourceParams": [{"name": "status", "value": []}],
+                    },
+                }
+            ],
+        }
+
+    picked = prepare_dashboard_proposal(status_proposal(), [status], utterance="看停用的")
+    assert picked["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"][0]["value"] == "inactive"
+    assert picked["filledParams"] == [
+        {"widget": "status-card", "name": "status", "alias": "状态", "label": ["停用"], "value": "inactive", "fromUtterance": True}
+    ]
+    by_value = prepare_dashboard_proposal(status_proposal(), [status], utterance="用 inactive")
+    assert by_value["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"][0]["value"] == "inactive"
+    ambiguous = prepare_dashboard_proposal(status_proposal(), [status], utterance="启用和停用都要")
+    assert ambiguous["ok"] is False
+    assert ambiguous["reason"] == "pending"
+    assert ambiguous["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"][0].get("value") in (None, "", [])
+    ignored_desc = prepare_dashboard_proposal(status_proposal(), [status], utterance="看一下数量")
+    assert ignored_desc["ok"] is False
+    assert ignored_desc["reason"] == "pending"
+    assert ignored_desc["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"][0].get("value") in (None, "", [])
+
+
+def _live_canvas():
+    return {
+        "widgets": [
+            {"i": "mc-instance-status", "name": "监控实例启用与停用分布"},
+            {"i": "mc-plugin-source", "name": "采集插件内置与自定义构成"},
+            {"i": "mc-policy-status", "name": "告警策略启用与禁用分布"},
+            {"i": "mc-kpi-object", "name": "监控对象总数"},
+        ],
+        "groups": [{"i": "group-1", "name": "图表"}],
+    }
+
+
+def test_canvas_targets_come_from_the_page_snapshot():
+    from apps.operation_analysis.services.dashboard_proposal_service import dashboard_canvas_targets
+
+    snapshot = {
+        "snapshotVersion": "1.0",
+        "layout": [
+            {"i": "group-1", "itemType": "group", "name": "图表"},
+            {"i": "mc-instance-status", "name": "监控实例启用与停用分布"},
+        ],
+    }
+    targets = dashboard_canvas_targets({"sections": [{"id": "dashboard-edit-state", "content": json.dumps(snapshot, ensure_ascii=False)}]})
+    assert targets == {
+        "widgets": [{"i": "mc-instance-status", "name": "监控实例启用与停用分布"}],
+        "groups": [{"i": "group-1", "name": "图表"}],
+    }
+
+
+def test_canvas_targets_prefer_the_short_list_when_the_snapshot_is_replaced():
+    from apps.operation_analysis.services.dashboard_proposal_service import dashboard_canvas_targets
+
+    compact = {
+        "widgets": [
+            {"i": "mc-instance-status", "name": "监控实例启用与停用分布"},
+            {"i": "mc-plugin-source", "name": "采集插件内置与自定义构成"},
+            {"i": "mc-policy-status", "name": "告警策略启用与禁用分布"},
+        ],
+        "groups": [{"i": "group-1", "name": "图表"}],
+    }
+    page = {
+        "sections": [
+            {"id": "dashboard-canvas-targets", "content": json.dumps(compact, ensure_ascii=False)},
+            {"id": "dashboard-edit-state", "content": "仪表盘编辑配置过长，本轮无法安全搭盘。请先减少组件后再描述调整。"},
+        ]
+    }
+    assert dashboard_canvas_targets(page) == compact
+    assert dashboard_canvas_targets({"sections": page["sections"][1:]}) is None
+
+
+def test_removed_items_with_only_a_name_retarget_from_the_short_canvas_list():
+    canvas = _live_canvas()
+    deleted = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {"name": "监控实例启用与停用分布", "removed": True},
+                {"name": "采集插件内置与自定义构成", "removed": True},
+                {"name": "告警策略启用与禁用分布", "removed": True},
+            ],
+        },
+        [],
+        utterance="删掉这三个饼图",
+        canvas=canvas,
+    )
+    assert deleted["ok"] is True
+    assert {item["i"] for item in deleted["proposal"]["layout"]} == {
+        "mc-instance-status",
+        "mc-plugin-source",
+        "mc-policy-status",
+    }
+
+
+def test_named_canvas_items_are_retargeted_and_unnamed_items_stay():
+    canvas = _live_canvas()
+    deleted = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {"i": "comp_inst_pie", "removed": True},
+                {"i": "comp_plugin_pie", "removed": True},
+                {"i": "comp_policy_pie", "removed": True},
+            ],
+        },
+        [],
+        utterance="删掉“监控实例启用与停用分布”“采集插件内置与自定义构成”“告警策略启用与禁用分布”这三个组件，其他保留",
+        canvas=canvas,
+    )
+    assert deleted["ok"] is True
+    assert {item["i"] for item in deleted["proposal"]["layout"]} == {
+        "mc-instance-status",
+        "mc-plugin-source",
+        "mc-policy-status",
+    }
+    assert all(item["removed"] is True for item in deleted["proposal"]["layout"])
+    assert "mc-kpi-object" not in {item["i"] for item in deleted["proposal"]["layout"]}
+
+    missed = prepare_dashboard_proposal(
+        {"schemaVersion": "1.0", "layout": [{"i": "comp_inst_pie", "removed": True}]},
+        [],
+        utterance="删掉不存在的图",
+        canvas=canvas,
+    )
+    assert missed["ok"] is False
+    assert missed["reason"] == "canvas_target"
+    assert "proposal" not in missed
+    assert {item["i"] for item in missed["widgets"]} == {
+        "mc-instance-status",
+        "mc-plugin-source",
+        "mc-policy-status",
+        "mc-kpi-object",
+    }
+
+    removed_group = prepare_dashboard_proposal(
+        {"schemaVersion": "1.0", "layout": [], "groups": [{"i": "fake-group", "removed": True}]},
+        [],
+        utterance="删掉图表分组",
+        canvas=canvas,
+    )
+    assert removed_group["ok"] is True
+    assert removed_group["proposal"]["groups"] == [{"i": "group-1", "removed": True}]
+
+    renamed = prepare_dashboard_proposal(
+        {"schemaVersion": "1.0", "layout": [], "groups": [{"i": "fake-group", "name": "趋势"}]},
+        [],
+        utterance="把图表分组改名为趋势",
+        canvas=canvas,
+    )
+    assert renamed["ok"] is True
+    assert renamed["proposal"]["groups"][0]["i"] == "group-1"
+    assert renamed["proposal"]["groups"][0]["name"] == "趋势"
+
+    added_group = prepare_dashboard_proposal(
+        {"schemaVersion": "1.0", "layout": [], "groups": [{"i": "new-group", "name": "备注"}]},
+        [],
+        utterance="新建分组叫备注",
+        canvas=canvas,
+    )
+    assert added_group["proposal"]["groups"][0]["i"] == "new-group"
+
+    edited = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "comp_inst_pie",
+                    "name": "监控实例启用与停用分布",
+                    "h": 20,
+                    "groupId": "图表",
+                    "valueConfig": {
+                        "chartType": "single",
+                        "dataSource": 200,
+                        "selectedFields": ["instance_count"],
+                    },
+                }
+            ],
+        },
+        [_count_source()],
+        utterance="把监控实例启用与停用分布放进图表分组，高度改成20",
+        canvas=canvas,
+    )
+    assert edited["ok"] is True
+    widget = edited["proposal"]["layout"][0]
+    assert widget["i"] == "mc-instance-status"
+    assert widget["h"] == 20
+    assert widget["groupId"] == "group-1"
+
+    added = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "new-card",
+                    "name": "实例数量",
+                    "valueConfig": {
+                        "chartType": "single",
+                        "dataSource": 200,
+                        "selectedFields": ["instance_count"],
+                    },
+                }
+            ],
+        },
+        [_count_source()],
+        utterance="加一张实例数量",
+        canvas=canvas,
+    )
+    assert added["ok"] is True
+    assert added["proposal"]["layout"][0]["i"] == "new-card"
+
+
+def _status_items():
+    return [{"label": "启用", "value": "active"}, {"label": "停用", "value": "inactive"}]
+
+
+def _status_brief(*, required, default=None, filter_type="params", items=_status_items(), desc=""):
+    param = {
+        "name": "status",
+        "alias_name": "状态",
+        "required": required,
+        "filterType": filter_type,
+        "inputConfig": {
+            "control": "select",
+            "optionsSource": {"type": "static", "staticItems": items},
+        },
+    }
+    if default is not None:
+        param["default"] = default
+    if desc:
+        param["desc"] = desc
+    return brief_from_source(
+        {
+            "id": 11,
+            "name": "状态统计",
+            "desc": desc,
+            "chart_type": ["single"],
+            "field_schema": [{"key": "total", "title": "数量", "value_type": "number"}],
+            "params": [param],
+        }
+    )
+
+
+def _status_card(params=None):
+    config = {"chartType": "single", "dataSource": 11, "selectedFields": ["total"]}
+    if params is not None:
+        config["dataSourceParams"] = params
+    return {"schemaVersion": "1.0", "layout": [{"i": "status-card", "valueConfig": config}]}
+
+
+def _param_by_name(result, name):
+    params = result["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"]
+    return next(item for item in params if item["name"] == name)
+
+
+def test_optional_static_param_stays_empty_when_the_utterance_does_not_name_it():
+    brief = _status_brief(required=False)
+    omitted = prepare_dashboard_proposal(_status_card(), [brief], utterance="搭一张数量卡")
+    assert omitted["ok"] is True
+    assert "value" not in _param_by_name(omitted, "status")
+    assert "filledParams" not in omitted
+
+    blank = prepare_dashboard_proposal(_status_card([{"name": "status", "value": ""}]), [brief], utterance="搭一张数量卡")
+    assert blank["ok"] is True
+    assert "value" not in _param_by_name(blank, "status")
+    assert "filledParams" not in blank
+
+    written = prepare_dashboard_proposal(_status_card([{"name": "status", "value": "inactive"}]), [brief], utterance="搭一张数量卡")
+    assert written["ok"] is True
+    assert _param_by_name(written, "status")["value"] == "inactive"
+
+
+def test_optional_declared_default_is_not_written_when_the_utterance_does_not_name_it():
+    brief = _status_brief(required=False, default="inactive")
+    prepared = prepare_dashboard_proposal(_status_card(), [brief], utterance="搭一张数量卡")
+    assert prepared["ok"] is True
+    assert "value" not in _param_by_name(prepared, "status")
+    assert "filledParams" not in prepared
+
+
+def test_required_param_uses_the_only_option_named_in_the_utterance():
+    brief = _status_brief(required=True, default="active")
+    prepared = prepare_dashboard_proposal(_status_card(), [brief], utterance="看停用的")
+    assert prepared["ok"] is True
+    assert _param_by_name(prepared, "status")["value"] == "inactive"
+    assert prepared["filledParams"] == [
+        {"widget": "status-card", "name": "status", "alias": "状态", "label": ["停用"], "value": "inactive", "fromUtterance": True}
+    ]
+
+
+def test_required_param_without_a_match_or_declared_default_asks_instead_of_the_first_option():
+    brief = _status_brief(required=True)
+    missed = prepare_dashboard_proposal(_status_card(), [brief], utterance="看一下数量")
+    assert missed["ok"] is False
+    assert missed["reason"] == "pending"
+    assert missed["pending"][0]["reason"] == "required_param"
+    assert missed["pending"][0]["name"] == "status"
+    assert _param_by_name(missed, "status").get("value") in (None, "", [])
+    assert "filledParams" not in missed
+
+    ambiguous = prepare_dashboard_proposal(_status_card(), [brief], utterance="启用和停用都要")
+    assert ambiguous["ok"] is False
+    assert ambiguous["reason"] == "pending"
+    assert any(item.get("reason") == "required_param" and item.get("name") == "status" for item in ambiguous["pending"])
+    assert _param_by_name(ambiguous, "status").get("value") in (None, "", [])
+
+
+def test_required_param_uses_the_declared_default_when_the_utterance_does_not_match():
+    brief = _status_brief(required=True, default="inactive")
+    prepared = prepare_dashboard_proposal(_status_card(), [brief], utterance="看一下数量")
+    assert prepared["ok"] is True
+    assert _param_by_name(prepared, "status")["value"] == "inactive"
+    assert prepared["filledParams"] == [
+        {"widget": "status-card", "name": "status", "alias": "状态", "label": ["停用"], "value": "inactive", "fromUtterance": False}
+    ]
+
+    ambiguous = prepare_dashboard_proposal(_status_card(), [brief], utterance="启用和停用都要")
+    assert ambiguous["ok"] is True
+    assert _param_by_name(ambiguous, "status")["value"] == "inactive"
+    assert ambiguous["filledParams"][0]["fromUtterance"] is False
+
+
+def test_later_ambiguous_sentence_keeps_the_earlier_unique_choice():
+    with_default = prepare_dashboard_proposal(
+        _status_card(),
+        [_status_brief(required=True, default="inactive")],
+        utterance="状态用启用。再看看启用和停用",
+    )
+    assert with_default["ok"] is True
+    assert _param_by_name(with_default, "status")["value"] == "active"
+    assert with_default["filledParams"][0]["fromUtterance"] is True
+    assert with_default["filledParams"][0]["value"] == "active"
+
+    without_default = prepare_dashboard_proposal(
+        _status_card(),
+        [_status_brief(required=True)],
+        utterance="状态用启用。再看看启用和停用",
+    )
+    assert without_default["ok"] is True
+    assert _param_by_name(without_default, "status")["value"] == "active"
+    assert not any(item.get("reason") == "required_param" for item in without_default.get("pending") or [])
+
+
+def test_later_unique_choice_still_overrides_the_earlier_one():
+    prepared = prepare_dashboard_proposal(
+        _status_card(),
+        [_status_brief(required=True, default="active")],
+        utterance="状态用启用。状态用停用",
+    )
+    assert prepared["ok"] is True
+    assert _param_by_name(prepared, "status")["value"] == "inactive"
+    assert prepared["filledParams"][0]["fromUtterance"] is True
+
+
+def test_later_explicit_rejection_still_wins_over_an_earlier_choice():
+    prepared = prepare_dashboard_proposal(
+        _status_card(),
+        [_status_brief(required=True, default="inactive")],
+        utterance="状态用启用。状态用火星",
+    )
+    assert prepared["ok"] is False
+    assert prepared["reason"] == "param_value_rejected"
+    assert prepared["pending"][0]["rejected"] == "火星"
+
+
+def test_required_filter_param_still_accepts_an_empty_value():
+    brief = _status_brief(required=True, filter_type="filter")
+    prepared = prepare_dashboard_proposal(_status_card(), [brief], utterance="看一下数量")
+    assert prepared["ok"] is True
+    assert _param_by_name(prepared, "status")["value"] == "active"
+    assert "filledParams" not in prepared
+
+
+def test_description_rules_are_not_enforced_by_the_proposal_service():
+    brief = brief_from_source(
+        {
+            "id": 19,
+            "name": "告警趋势",
+            "desc": "必须同时填写时间字段和时间范围，时间都空表示不按时间过滤",
+            "chart_type": ["line"],
+            "field_schema": [{"key": "count", "title": "数量", "value_type": "number"}],
+            "params": [
+                {
+                    "name": "time_field",
+                    "alias_name": "时间字段",
+                    "required": False,
+                    "filterType": "params",
+                    "desc": "必须同时填写时间字段和时间范围，时间都空表示不按时间过滤",
+                },
+                {"name": "time_range", "alias_name": "时间范围", "type": "timeRange", "required": False, "filterType": "params"},
+            ],
+        }
+    )
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "trend",
+                    "valueConfig": {"chartType": "line", "dataSource": 19, "dimensionField": "count", "valueField": "count"},
+                }
+            ],
+        },
+        [brief],
+        utterance="看告警趋势",
+    )
+    assert prepared["ok"] is True
+    params = {item["name"]: item for item in prepared["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"]}
+    assert "value" not in params["time_field"]
+    assert "value" not in params["time_range"]
+    assert "filledParams" not in prepared
+
+
+def _region_brief(*, downstream_default=None):
+    downstream = {
+        "name": "model_asst_ids",
+        "alias_name": "模型关联",
+        "required": True,
+        "filterType": "params",
+        "inputConfig": {
+            "control": "select",
+            "multiple": True,
+            "optionsSource": {
+                "type": "dynamic",
+                "sourceRef": {"type": "rest_api", "value": "cmdb/get_model_association_options"},
+                "valueField": "model_asst_id",
+                "labelField": "label",
+                "queryParams": {"cloud_region_ids": {"ref": "cloud_region_ids"}},
+            },
+        },
+    }
+    if downstream_default is not None:
+        downstream["default"] = downstream_default
+    return brief_from_source(
+        {
+            "id": 126,
+            "name": "云区域资源分布",
+            "chart_type": ["multiValue"],
+            "field_schema": [{"key": "model_name"}, {"key": "value", "value_type": "number"}],
+            "params": [
+                {
+                    "name": "cloud_region_ids",
+                    "alias_name": "云区域",
+                    "required": True,
+                    "filterType": "params",
+                    "inputConfig": {
+                        "control": "select",
+                        "multiple": True,
+                        "optionsSource": {
+                            "type": "dynamic",
+                            "sourceRef": {"type": "rest_api", "value": "cmdb/get_cloud_region_options"},
+                            "valueField": "id",
+                            "labelField": "name",
+                        },
+                    },
+                },
+                downstream,
+            ],
+        }
+    )
+
+
+def _region_rows(calls):
+    def option_rows(source_id, source_ref, query):
+        value = source_ref.get("value") if isinstance(source_ref, dict) else source_ref
+        calls.append((value, dict(query)))
+        if str(value).endswith("region_options"):
+            return [{"id": 7, "name": "默认云区域"}, {"id": 8, "name": "华南"}]
+        return [
+            {"model_asst_id": "host_run", "label": "主机运行"},
+            {"model_asst_id": "biz_include", "label": "业务包含"},
+        ]
+
+    return option_rows
+
+
+def _region_proposal():
+    return {
+        "schemaVersion": "1.0",
+        "layout": [
+            {
+                "i": "biz",
+                "valueConfig": {
+                    "chartType": "multiValue",
+                    "dataSource": 126,
+                    "multiValueLabelField": "model_name",
+                    "multiValueValueField": "value",
+                },
+            }
+        ],
+    }
+
+
+def test_required_dynamic_params_follow_upstream_and_do_not_use_the_first_option():
+    calls = []
+    missed = prepare_dashboard_proposal(
+        _region_proposal(),
+        [_region_brief()],
+        option_rows=_region_rows(calls),
+        utterance="搭一个资源总览",
+    )
+    assert missed["ok"] is False
+    assert missed["reason"] == "pending"
+    assert {item.get("name") for item in missed["pending"] if item.get("reason") == "required_param"} == {
+        "cloud_region_ids",
+        "model_asst_ids",
+    }
+    asked = {item["name"]: item for item in missed["pending"] if item.get("reason") == "required_param"}
+    assert asked["cloud_region_ids"]["choices"] == [{"label": "默认云区域", "value": 7}, {"label": "华南", "value": 8}]
+    assert asked["model_asst_ids"]["missingUpstream"] == "cloud_region_ids"
+    assert "choices" not in asked["model_asst_ids"]
+    written = {item["name"]: item.get("value") for item in missed["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"]}
+    assert written["cloud_region_ids"] in (None, "", [])
+    assert written["model_asst_ids"] in (None, "", [])
+    assert all(query.get("cloud_region_ids") != [7] for _ref, query in calls)
+
+    calls.clear()
+    prepared = prepare_dashboard_proposal(
+        _region_proposal(),
+        [_region_brief(downstream_default="biz_include")],
+        option_rows=_region_rows(calls),
+        utterance="看华南的资源",
+    )
+    assert prepared["ok"] is True
+    values = {item["name"]: item["value"] for item in prepared["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"]}
+    assert values == {"cloud_region_ids": [8], "model_asst_ids": ["biz_include"]}
+    assert calls[-1][1]["cloud_region_ids"] == [8]
+    noted = {item["name"]: item["fromUtterance"] for item in prepared["filledParams"]}
+    assert noted == {"cloud_region_ids": True, "model_asst_ids": False}
+
+
+_TIME_RANGE_PRESETS = [
+    {"label": "最近15分钟", "value": 15},
+    {"label": "最近30分钟", "value": 30},
+    {"label": "最近1小时", "value": 60},
+    {"label": "最近6小时", "value": 360},
+    {"label": "最近12小时", "value": 720},
+    {"label": "最近1天", "value": 1440},
+    {"label": "最近7天", "value": 10080},
+    {"label": "最近30天", "value": 43200},
+]
+
+_DATE_RANGE_PRESETS = [
+    {"label": "今天", "value": {"rangeType": "today"}},
+    {"label": "昨天", "value": {"rangeType": "yesterday"}},
+    {"label": "本周", "value": {"rangeType": "this_week"}},
+    {"label": "上周", "value": {"rangeType": "last_week"}},
+    {"label": "本月", "value": {"rangeType": "this_month"}},
+    {"label": "上月", "value": {"rangeType": "last_month"}},
+    {"label": "最近7天", "value": {"rangeType": "last_7_days"}},
+    {"label": "最近30天", "value": {"rangeType": "last_30_days"}},
+    {"label": "最近90天", "value": {"rangeType": "last_90_days"}},
+]
+
+
+def _alarm_distribution_brief():
+    def static_param(name, alias, items):
+        return {
+            "name": name,
+            "alias_name": alias,
+            "required": True,
+            "filterType": "params",
+            "inputConfig": {"control": "select", "optionsSource": {"type": "static", "staticItems": items}},
+        }
+
+    return brief_from_source(
+        {
+            "id": 178,
+            "name": "告警中心分布",
+            "chart_type": ["bar"],
+            "field_schema": [{"key": "name", "title": "名称"}, {"key": "count", "title": "数量", "value_type": "number"}],
+            "params": [
+                static_param(
+                    "group_by",
+                    "分组",
+                    [
+                        {"label": "级别", "value": "level"},
+                        {"label": "状态", "value": "status"},
+                        {"label": "来源名称", "value": "source_name"},
+                    ],
+                ),
+                static_param(
+                    "time_field",
+                    "时间字段",
+                    [
+                        {"label": "创建时间", "value": "created_at"},
+                        {"label": "更新时间", "value": "updated_at"},
+                        {"label": "首次事件时间", "value": "first_event_at"},
+                        {"label": "最近事件时间", "value": "last_event_at"},
+                        {"label": "关闭时间", "value": "closed_at"},
+                        {"label": "接收时间", "value": "received_at"},
+                        {"label": "开始时间", "value": "started_at"},
+                        {"label": "结束时间", "value": "ended_at"},
+                    ],
+                ),
+                {
+                    "name": "time_range",
+                    "alias_name": "时间范围",
+                    "type": "timeRange",
+                    "required": True,
+                    "filterType": "params",
+                    "desc": "时间范围必填，最长 90 天",
+                },
+            ],
+        }
+    )
+
+
+def _alarm_bar_proposal():
+    return {
+        "schemaVersion": "1.0",
+        "layout": [
+            {
+                "i": "alarm-bar",
+                "name": "告警中心分布",
+                "valueConfig": {
+                    "chartType": "bar",
+                    "dataSource": 178,
+                    "dimensionField": "name",
+                    "valueField": "count",
+                },
+            }
+        ],
+    }
+
+
+def test_alarm_distribution_asks_only_unresolved_params_with_their_own_choices():
+    utterance = "用「告警中心分布」加一张柱状图，按状态分组。"
+    prepared = prepare_dashboard_proposal(_alarm_bar_proposal(), [_alarm_distribution_brief()], utterance=utterance)
+    assert prepared["ok"] is False
+    assert prepared["reason"] == "pending"
+    asked = [item for item in prepared["pending"] if item.get("reason") == "required_param"]
+    assert [item["name"] for item in asked] == ["time_field", "time_range"]
+    time_field = asked[0]
+    assert time_field["alias"] == "时间字段"
+    assert time_field["choices"] == [
+        {"label": "创建时间", "value": "created_at"},
+        {"label": "更新时间", "value": "updated_at"},
+        {"label": "首次事件时间", "value": "first_event_at"},
+        {"label": "最近事件时间", "value": "last_event_at"},
+        {"label": "关闭时间", "value": "closed_at"},
+        {"label": "接收时间", "value": "received_at"},
+        {"label": "开始时间", "value": "started_at"},
+        {"label": "结束时间", "value": "ended_at"},
+    ]
+    assert {"gmt_create", "create_time", "event_time"} & {item["value"] for item in time_field["choices"]} == set()
+    time_range = asked[1]
+    assert time_range["alias"] == "时间范围"
+    assert time_range["choices"] == _TIME_RANGE_PRESETS
+    assert 0 not in {item["value"] for item in time_range["choices"]}
+    assert {"7d", "168h"} & {item["value"] for item in time_range["choices"]} == set()
+    assert prepared["filledParams"] == [
+        {
+            "widget": "alarm-bar",
+            "name": "group_by",
+            "alias": "分组",
+            "label": ["状态"],
+            "value": "status",
+            "fromUtterance": True,
+        }
+    ]
+    params = {item["name"]: item for item in prepared["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"]}
+    assert params["group_by"]["value"] == "status"
+    assert "value" not in params["time_field"]
+    assert "value" not in params["time_range"]
+
+
+def test_required_date_range_asks_with_page_presets_and_not_custom():
+    brief = brief_from_source(
+        {
+            "id": 179,
+            "name": "告警日期分布",
+            "chart_type": ["bar"],
+            "field_schema": [{"key": "name"}, {"key": "count", "value_type": "number"}],
+            "params": [
+                {
+                    "name": "date_range",
+                    "alias_name": "日期范围",
+                    "type": "dateRange",
+                    "required": True,
+                    "filterType": "params",
+                }
+            ],
+        }
+    )
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "dates",
+                    "valueConfig": {"chartType": "bar", "dataSource": 179, "dimensionField": "name", "valueField": "count"},
+                }
+            ],
+        },
+        [brief],
+        utterance="加一张柱状图",
+    )
+    assert prepared["ok"] is False
+    asked = next(item for item in prepared["pending"] if item.get("name") == "date_range")
+    assert asked["choices"] == _DATE_RANGE_PRESETS
+    values = [item["value"] for item in asked["choices"]]
+    assert "custom" not in values
+    assert {"rangeType": "custom"} not in values
+
+
+def _organization_groups():
+    from django.contrib.auth.hashers import make_password
+
+    from apps.system_mgmt.models import Group, Role, User
+
+    company = Group.objects.create(name="AskOrgCompany", parent_id=0)
+    ops = Group.objects.create(name="AskOrgOps", parent_id=company.id)
+    finance = Group.objects.create(name="AskOrgFinance", parent_id=company.id)
+    admin_role = Role.objects.create(name="module_admin", app="ops-analysis", menu_list=[])
+    admin = User.objects.create(
+        username="ask-org-admin",
+        display_name="ask-org-admin",
+        email="ask-org-admin@example.com",
+        password=make_password("password123"),
+        domain="ask-org.example",
+        group_list=[ops.id],
+        role_list=[admin_role.id],
+    )
+    member = User.objects.create(
+        username="ask-org-member",
+        display_name="ask-org-member",
+        email="ask-org-member@example.com",
+        password=make_password("password123"),
+        domain="ask-org.example",
+        group_list=[ops.id],
+        role_list=[],
+    )
+    return company, ops, finance, admin, member
+
+
+def _organization_brief(*, required):
+    return brief_from_source(
+        {
+            "id": 180,
+            "name": "组织数量",
+            "chart_type": ["bar"],
+            "field_schema": [{"key": "name"}, {"key": "count", "value_type": "number"}],
+            "params": [
+                {
+                    "name": "organization",
+                    "alias_name": "组织",
+                    "required": required,
+                    "filterType": "params",
+                    "inputConfig": {
+                        "control": "organization",
+                        "optionsSource": {"type": "static", "staticItems": [{"label": "全部", "value": "all"}]},
+                    },
+                }
+            ],
+        }
+    )
+
+
+def _organization_proposal():
+    return {
+        "schemaVersion": "1.0",
+        "layout": [
+            {
+                "i": "org-bar",
+                "valueConfig": {"chartType": "bar", "dataSource": 180, "dimensionField": "name", "valueField": "count"},
+            }
+        ],
+    }
+
+
+@pytest.mark.django_db
+def test_required_organization_asks_with_page_operable_groups_not_the_current_team():
+    from apps.system_mgmt.nats.users import get_authorized_groups_scoped
+
+    company, ops, finance, admin, member = _organization_groups()
+    admin_result = prepare_dashboard_proposal(
+        _organization_proposal(),
+        [_organization_brief(required=True)],
+        utterance="加一张柱状图",
+        user_info={"user": admin.username, "domain": admin.domain},
+    )
+    assert admin_result["ok"] is False
+    asked = next(item for item in admin_result["pending"] if item.get("name") == "organization")
+    labels = {item["label"] for item in asked["choices"]}
+    values = {item["value"] for item in asked["choices"]}
+    assert {"AskOrgCompany", "AskOrgOps", "AskOrgFinance"} <= labels
+    assert "全部" not in labels
+    assert "all" not in values
+    scoped = get_authorized_groups_scoped(
+        {"username": admin.username, "domain": admin.domain, "current_team": ops.id, "app": "ops-analysis"},
+        include_children=False,
+    )
+    assert scoped["data"] == [ops.id]
+    assert values != set(scoped["data"])
+    assert finance.id in values
+
+    member_result = prepare_dashboard_proposal(
+        _organization_proposal(),
+        [_organization_brief(required=True)],
+        utterance="加一张柱状图",
+        user_info={"user": member.username, "domain": member.domain},
+    )
+    member_asked = next(item for item in member_result["pending"] if item.get("name") == "organization")
+    member_values = {item["value"] for item in member_asked["choices"]}
+    assert member_values == {ops.id}
+    assert company.id not in member_values
+    assert finance.id not in member_values
+
+
+@pytest.mark.django_db
+def test_optional_organization_stays_empty_when_the_utterance_does_not_name_it():
+    _company, _ops, _finance, admin, _member = _organization_groups()
+    prepared = prepare_dashboard_proposal(
+        _organization_proposal(),
+        [_organization_brief(required=False)],
+        utterance="加一张柱状图",
+        user_info={"user": admin.username, "domain": admin.domain},
+    )
+    assert prepared["ok"] is True
+    param = _param_by_name(prepared, "organization")
+    assert "value" not in param
+    assert not any(item.get("name") == "organization" and item.get("reason") == "required_param" for item in prepared.get("pending") or [])
+
+
+def _alarm_brief_with_query_object():
+    brief = _alarm_distribution_brief()
+    brief["params"] = [
+        {
+            "name": "query_object",
+            "alias_name": "查询对象",
+            "type": "string",
+            "filterType": "params",
+            "required": True,
+            "default": "alert",
+            "inputConfig": {
+                "control": "select",
+                "optionsSource": {"type": "static", "staticItems": [{"label": "告警", "value": "alert"}]},
+            },
+        },
+        *brief["params"],
+    ]
+    return brief
+
+
+_ALARM_OBJECT_PARAMS = {
+    "query_object": "alert",
+    "time_field": "created_at",
+    "time_range": 43200,
+    "group_by": "status",
+}
+
+
+def _alarm_widget(**extra):
+    widget = {
+        "i": "alarm-bar",
+        "name": "告警中心分布",
+        "valueConfig": {
+            "chartType": "bar",
+            "dataSource": 178,
+            "dimensionField": "name",
+            "valueField": "count",
+        },
+    }
+    widget.update(extra)
+    return widget
+
+
+def _written_param_values(prepared):
+    params = prepared["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"]
+    assert isinstance(params, list)
+    return {item["name"]: item.get("value") for item in params}
+
+
+@pytest.mark.parametrize("placement", ["value_config", "root", "snake_root", "snake_value_config"])
+def test_object_form_alarm_params_are_read_and_the_proposal_is_ok(placement):
+    widget = _alarm_widget()
+    if placement == "value_config":
+        widget["valueConfig"]["dataSourceParams"] = dict(_ALARM_OBJECT_PARAMS)
+    elif placement == "root":
+        widget["dataSourceParams"] = dict(_ALARM_OBJECT_PARAMS)
+    elif placement == "snake_root":
+        widget["data_source_params"] = dict(_ALARM_OBJECT_PARAMS)
+    else:
+        widget["valueConfig"]["data_source_params"] = dict(_ALARM_OBJECT_PARAMS)
+    prepared = prepare_dashboard_proposal(
+        {"schemaVersion": "1.0", "layout": [widget]},
+        [_alarm_brief_with_query_object()],
+        utterance="创建时间",
+    )
+    assert prepared["ok"] is True
+    assert _written_param_values(prepared) == _ALARM_OBJECT_PARAMS
+    assert not any(item.get("reason") == "required_param" for item in prepared.get("pending") or [])
+
+
+def test_single_param_object_is_not_split_into_its_own_keys():
+    widget = _alarm_widget()
+    widget["valueConfig"]["dataSourceParams"] = {"name": "group_by", "value": "status"}
+    prepared = prepare_dashboard_proposal(
+        {"schemaVersion": "1.0", "layout": [widget]},
+        [_alarm_distribution_brief()],
+        utterance="创建时间",
+    )
+    values = _written_param_values(prepared)
+    assert values["group_by"] == "status"
+    assert "value" not in values
+
+
+def test_array_form_alarm_params_stay_an_array():
+    array = [{"name": name, "value": value} for name, value in _ALARM_OBJECT_PARAMS.items()]
+    widget = _alarm_widget()
+    widget["valueConfig"]["dataSourceParams"] = array
+    prepared = prepare_dashboard_proposal(
+        {"schemaVersion": "1.0", "layout": [widget]},
+        [_alarm_brief_with_query_object()],
+        utterance="创建时间",
+    )
+    assert prepared["ok"] is True
+    assert _written_param_values(prepared) == _ALARM_OBJECT_PARAMS
+
+
+@pytest.mark.parametrize("key", ["dataSourceParams", "data_source_params"])
+def test_composed_source_object_params_are_read(key):
+    other = brief_from_source(
+        {
+            "id": 179,
+            "name": "告警数量",
+            "chart_type": ["line"],
+            "field_schema": [{"key": "name"}, {"key": "count", "value_type": "number"}],
+        }
+    )
+    bar_source = {
+        "chartType": "bar",
+        "dataSource": 178,
+        "dimensionField": "name",
+        "valueField": "count",
+        key: {"group_by": "status", "time_field": "created_at", "time_range": 43200},
+    }
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "composed",
+                    "type": "composedLineBar",
+                    "sources": [
+                        bar_source,
+                        {"chartType": "line", "dataSource": 179, "dimensionField": "name", "valueField": "count"},
+                    ],
+                }
+            ],
+        },
+        [_alarm_distribution_brief(), other],
+        utterance="加一张叠加图",
+    )
+    assert prepared["ok"] is True
+    sources = prepared["proposal"]["layout"][0]["valueConfig"]["sources"]
+    written = sources[0]["dataSourceParams"]
+    assert isinstance(written, list)
+    assert {item["name"]: item.get("value") for item in written} == {
+        "group_by": "status",
+        "time_field": "created_at",
+        "time_range": 43200,
+    }
+
+
+def test_follow_up_utterance_fills_status_and_last_30_days_when_the_proposal_omits_them():
+    brief = _alarm_distribution_brief()
+    brief["params"].append(
+        {
+            "name": "chart_note",
+            "alias_name": "柱状图备注",
+            "type": "string",
+            "filterType": "params",
+            "required": False,
+            "inputConfig": {
+                "control": "select",
+                "optionsSource": {"type": "static", "staticItems": [{"label": "柱状图", "value": "bar"}]},
+            },
+        }
+    )
+    prepared = prepare_dashboard_proposal(
+        _alarm_bar_proposal(),
+        [brief],
+        utterance="用「告警中心分布」加一张柱状图，按状态分组。\n最近30天\n创建时间",
+    )
+    assert prepared["ok"] is True
+    values = _written_param_values(prepared)
+    assert values["group_by"] == "status"
+    assert values["time_field"] == "created_at"
+    assert values["time_range"] == 43200
+    assert "value" not in next(item for item in prepared["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"] if item["name"] == "chart_note")
+    noted = {item["name"]: item["fromUtterance"] for item in prepared["filledParams"]}
+    assert noted["group_by"] is True
+    assert noted["time_range"] is True
+    assert noted["time_field"] is True
+
+
+def test_required_date_range_fills_only_the_preset_the_user_named():
+    brief = brief_from_source(
+        {
+            "id": 179,
+            "name": "告警日期分布",
+            "chart_type": ["bar"],
+            "field_schema": [{"key": "name"}, {"key": "count", "value_type": "number"}],
+            "params": [
+                {
+                    "name": "date_range",
+                    "alias_name": "日期范围",
+                    "type": "dateRange",
+                    "required": True,
+                    "filterType": "params",
+                }
+            ],
+        }
+    )
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "dates",
+                    "valueConfig": {"chartType": "bar", "dataSource": 179, "dimensionField": "name", "valueField": "count"},
+                }
+            ],
+        },
+        [brief],
+        utterance="加一张柱状图，看今天",
+    )
+    assert prepared["ok"] is True
+    assert _param_by_name(prepared, "date_range")["value"] == {"rangeType": "today"}
+    assert prepared["filledParams"][0]["fromUtterance"] is True
+
+
+def test_object_form_date_range_value_is_kept_and_not_split_into_keys():
+    brief = brief_from_source(
+        {
+            "id": 179,
+            "name": "告警日期分布",
+            "chart_type": ["bar"],
+            "field_schema": [{"key": "name"}, {"key": "count", "value_type": "number"}],
+            "params": [
+                {
+                    "name": "date_range",
+                    "alias_name": "日期范围",
+                    "type": "dateRange",
+                    "required": True,
+                    "filterType": "params",
+                }
+            ],
+        }
+    )
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "dates",
+                    "valueConfig": {
+                        "chartType": "bar",
+                        "dataSource": 179,
+                        "dimensionField": "name",
+                        "valueField": "count",
+                        "dataSourceParams": {"date_range": {"rangeType": "yesterday"}},
+                    },
+                }
+            ],
+        },
+        [brief],
+        utterance="今天",
+    )
+    assert prepared["ok"] is True
+    values = _written_param_values(prepared)
+    assert values == {"date_range": {"rangeType": "today"}}
+    assert "rangeType" not in values
+    assert prepared["filledParams"][0]["fromUtterance"] is True
+
+
+def test_written_date_preset_stays_when_the_user_does_not_name_one():
+    brief = brief_from_source(
+        {
+            "id": 179,
+            "name": "告警日期分布",
+            "chart_type": ["bar"],
+            "field_schema": [{"key": "name"}, {"key": "count", "value_type": "number"}],
+            "params": [
+                {
+                    "name": "date_range",
+                    "alias_name": "日期范围",
+                    "type": "dateRange",
+                    "required": True,
+                    "filterType": "params",
+                }
+            ],
+        }
+    )
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "dates",
+                    "valueConfig": {
+                        "chartType": "bar",
+                        "dataSource": 179,
+                        "dimensionField": "name",
+                        "valueField": "count",
+                        "dataSourceParams": {"date_range": {"rangeType": "yesterday"}},
+                    },
+                }
+            ],
+        },
+        [brief],
+        utterance="加一张柱状图",
+    )
+    assert prepared["ok"] is True
+    assert _written_param_values(prepared) == {"date_range": {"rangeType": "yesterday"}}
+
+
+def test_user_time_preset_overrides_a_written_preset():
+    widget = _alarm_widget()
+    widget["valueConfig"]["dataSourceParams"] = [
+        {"name": "group_by", "value": "status"},
+        {"name": "time_field", "value": "created_at"},
+        {"name": "time_range", "value": 10080},
+    ]
+    prepared = prepare_dashboard_proposal(
+        {"schemaVersion": "1.0", "layout": [widget]},
+        [_alarm_distribution_brief()],
+        utterance="最近30天",
+    )
+    assert prepared["ok"] is True
+    assert _written_param_values(prepared)["time_range"] == 43200
+    noted = next(item for item in prepared["filledParams"] if item["name"] == "time_range")
+    assert noted["fromUtterance"] is True
+    assert noted["value"] == 43200
+
+
+def test_custom_zero_is_not_a_writable_time_range():
+    widget = _alarm_widget()
+    widget["valueConfig"]["dataSourceParams"] = [
+        {"name": "group_by", "value": "status"},
+        {"name": "time_field", "value": "created_at"},
+        {"name": "time_range", "value": 0},
+    ]
+    prepared = prepare_dashboard_proposal(
+        {"schemaVersion": "1.0", "layout": [widget]},
+        [_alarm_distribution_brief()],
+        utterance="创建时间",
+    )
+    assert prepared["ok"] is False
+    assert prepared["reason"] == "param_option"
+    assert prepared["pending"][0]["name"] == "time_range"
+
+
+def _alarm_with_optional_note():
+    brief = _alarm_distribution_brief()
+    brief["params"].append(
+        {
+            "name": "chart_note",
+            "alias_name": "柱状图备注",
+            "type": "string",
+            "filterType": "params",
+            "required": False,
+            "inputConfig": {
+                "control": "select",
+                "optionsSource": {"type": "static", "staticItems": [{"label": "柱状图", "value": "bar"}]},
+            },
+        }
+    )
+    return brief
+
+
+def _written_alarm_time(time_value):
+    widget = _alarm_widget()
+    widget["valueConfig"]["dataSourceParams"] = [
+        {"name": "group_by", "value": "status"},
+        {"name": "time_field", "value": "created_at"},
+        {"name": "time_range", "value": time_value},
+    ]
+    return {"schemaVersion": "1.0", "layout": [widget]}
+
+
+def test_written_time_preset_stays_when_the_user_does_not_name_one():
+    prepared = prepare_dashboard_proposal(
+        _written_alarm_time(10080),
+        [_alarm_with_optional_note()],
+        utterance="创建时间",
+    )
+    assert prepared["ok"] is True
+    values = _written_param_values(prepared)
+    assert values["time_range"] == 10080
+    assert "value" not in next(item for item in prepared["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"] if item["name"] == "chart_note")
+    assert not any(item.get("name") == "time_range" for item in prepared.get("filledParams") or [])
+
+
+def test_later_user_time_preset_wins_over_the_earlier_one():
+    prepared = prepare_dashboard_proposal(
+        _written_alarm_time(15),
+        [_alarm_distribution_brief()],
+        utterance="最近7天\n最近30天",
+    )
+    assert prepared["ok"] is True
+    assert _written_param_values(prepared)["time_range"] == 43200
+
+
+def test_unlisted_user_time_value_is_not_applied():
+    prepared = prepare_dashboard_proposal(
+        _written_alarm_time(10080),
+        [_alarm_distribution_brief()],
+        utterance="最近7天\n时间范围用下个世纪",
+    )
+    assert prepared["ok"] is False
+    assert prepared["reason"] == "param_value_rejected"
+    assert "proposal" not in prepared
+    pending = prepared["pending"][0]
+    assert pending["name"] == "time_range"
+    assert pending["alias"] == "时间范围"
+    assert pending["rejected"] == "下个世纪"
+    assert {"label": "最近30天", "value": 43200} in pending["choices"]
+    assert 0 not in {item["value"] for item in pending["choices"]}
+    assert pending["customChoice"] == {"label": "自定义", "requires": "start_end"}
+
+
+def test_custom_time_bounds_are_accepted():
+    bounds = [1767225600000, 1767312000000]
+    kept = prepare_dashboard_proposal(
+        _written_alarm_time(bounds),
+        [_alarm_distribution_brief()],
+        utterance="创建时间",
+    )
+    assert kept["ok"] is True
+    assert _written_param_values(kept)["time_range"] == bounds
+
+    spoken = prepare_dashboard_proposal(
+        _written_alarm_time(10080),
+        [_alarm_distribution_brief()],
+        utterance="时间范围从 2026-01-01 00:00:00 到 2026-01-02 00:00:00",
+    )
+    assert spoken["ok"] is True
+    assert _written_param_values(spoken)["time_range"] == bounds
+
+
+def test_custom_date_bounds_are_accepted():
+    brief = brief_from_source(
+        {
+            "id": 179,
+            "name": "告警日期分布",
+            "chart_type": ["bar"],
+            "field_schema": [{"key": "name"}, {"key": "count", "value_type": "number"}],
+            "params": [
+                {
+                    "name": "date_range",
+                    "alias_name": "日期范围",
+                    "type": "dateRange",
+                    "required": True,
+                    "filterType": "params",
+                }
+            ],
+        }
+    )
+    custom = {"rangeType": "custom", "startDate": "2026-01-01", "endDate": "2026-01-31"}
+    proposal = {
+        "schemaVersion": "1.0",
+        "layout": [
+            {
+                "i": "dates",
+                "valueConfig": {
+                    "chartType": "bar",
+                    "dataSource": 179,
+                    "dimensionField": "name",
+                    "valueField": "count",
+                    "dataSourceParams": [{"name": "date_range", "value": custom}],
+                },
+            }
+        ],
+    }
+    kept = prepare_dashboard_proposal(proposal, [brief], utterance="加一张柱状图")
+    assert kept["ok"] is True
+    assert _written_param_values(kept)["date_range"] == custom
+
+    spoken = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "dates",
+                    "valueConfig": {"chartType": "bar", "dataSource": 179, "dimensionField": "name", "valueField": "count"},
+                }
+            ],
+        },
+        [brief],
+        utterance="日期范围从 2026-01-01 到 2026-01-31",
+    )
+    assert spoken["ok"] is True
+    assert _written_param_values(spoken)["date_range"] == custom
+
+
+def test_custom_without_bounds_asks_and_does_not_write_zero():
+    prepared = prepare_dashboard_proposal(
+        _written_alarm_time(10080),
+        [_alarm_distribution_brief()],
+        utterance="时间范围自定义",
+    )
+    assert prepared["ok"] is False
+    assert prepared["reason"] == "param_value_rejected"
+    assert "proposal" not in prepared
+    pending = prepared["pending"][0]
+    assert pending["rejected"] == "自定义"
+    assert pending["needRange"] is True
+    assert {"label": "最近7天", "value": 10080} in pending["choices"]
+    assert 0 not in {item["value"] for item in pending["choices"]}
+    assert pending["customChoice"]["label"] == "自定义"
+
+
+def test_widget_title_containing_custom_does_not_reject_a_written_time_preset():
+    prepared = prepare_dashboard_proposal(
+        _written_alarm_time(10080),
+        [_alarm_distribution_brief()],
+        utterance="删掉采集插件内置与自定义构成",
+    )
+    assert prepared["ok"] is True
+    assert _written_param_values(prepared)["time_range"] == 10080
+
+
+def _canvas_from_short_list(widgets, groups=None):
+    from apps.operation_analysis.services.dashboard_proposal_service import dashboard_canvas_targets
+
+    page = {
+        "sections": [
+            {
+                "id": "dashboard-canvas-targets",
+                "content": json.dumps({"widgets": widgets, "groups": groups or []}, ensure_ascii=False),
+            }
+        ]
+    }
+    return dashboard_canvas_targets(page)
+
+
+def _saved_alarm_widget(*, ident="alarm-saved", data_source=178, params=None, sources=None):
+    widget = {
+        "i": ident,
+        "name": "告警中心分布",
+        "dataSource": data_source,
+        "params": [{"name": name, "value": value} for name, value in (params or {}).items()],
+    }
+    if sources is not None:
+        widget["sources"] = sources
+    return widget
+
+
+def _saved_alarm_params():
+    return {"time_field": "created_at", "time_range": 10080, "group_by": "level"}
+
+
+def _group_status_proposal(*, ident="alarm-saved", data_source=178, chart="bar", params=None):
+    written = [{"name": "group_by", "value": "status"}]
+    if params:
+        written = params
+    value = {
+        "chartType": chart,
+        "dimensionField": "name",
+        "valueField": "count",
+        "dataSourceParams": written,
+    }
+    if data_source is not None:
+        value["dataSource"] = data_source
+    return {
+        "schemaVersion": "1.0",
+        "layout": [{"i": ident, "name": "告警中心分布", "valueConfig": value}],
+    }
+
+
+def _assert_no_empty_param_value(prepared):
+    params = prepared["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"]
+    for item in params:
+        assert item.get("value") not in (None, "", [])
+
+
+def test_short_list_keeps_saved_datasource_and_param_values():
+    from apps.operation_analysis.services.dashboard_proposal_service import dashboard_canvas_targets
+
+    saved = _saved_alarm_widget(params=_saved_alarm_params())
+    canvas = _canvas_from_short_list([saved])
+    assert canvas["widgets"][0]["dataSource"] == 178
+    assert canvas["widgets"][0]["params"] == saved["params"]
+
+    snapshot = {
+        "snapshotVersion": "1.0",
+        "layout": [
+            {
+                "i": "alarm-saved",
+                "name": "告警中心分布",
+                "valueConfig": {
+                    "chartType": "bar",
+                    "dataSource": 178,
+                    "dataSourceParams": [
+                        {"name": "time_field", "value": "created_at", "alias_name": "时间字段"},
+                        {"name": "time_range", "value": 10080},
+                        {"name": "empty_note", "value": ""},
+                    ],
+                    "selectedFields": ["name"],
+                },
+            }
+        ],
+    }
+    from_snapshot = dashboard_canvas_targets({"sections": [{"id": "dashboard-edit-state", "content": json.dumps(snapshot, ensure_ascii=False)}]})
+    widget = from_snapshot["widgets"][0]
+    assert widget["dataSource"] == 178
+    assert widget["params"] == [
+        {"name": "time_field", "value": "created_at"},
+        {"name": "time_range", "value": 10080},
+    ]
+    assert "selectedFields" not in widget
+    assert "valueConfig" not in widget
+
+
+def test_saved_required_params_are_kept_when_only_the_group_changes():
+    canvas = _canvas_from_short_list([_saved_alarm_widget(params=_saved_alarm_params())])
+    prepared = prepare_dashboard_proposal(
+        _group_status_proposal(),
+        [_alarm_distribution_brief()],
+        utterance="把「告警中心分布」的分组改成状态",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is True
+    assert not any(item.get("reason") == "required_param" for item in prepared.get("pending") or [])
+    values = _written_param_values(prepared)
+    assert values["group_by"] == "status"
+    assert values["time_field"] == "created_at"
+    assert values["time_range"] == 10080
+    _assert_no_empty_param_value(prepared)
+
+
+def test_missing_saved_required_param_is_still_asked():
+    canvas = _canvas_from_short_list([_saved_alarm_widget(params={"time_field": "created_at", "group_by": "level"})])
+    prepared = prepare_dashboard_proposal(
+        _group_status_proposal(),
+        [_alarm_distribution_brief()],
+        utterance="把「告警中心分布」的分组改成状态",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is False
+    asked = [item["name"] for item in prepared["pending"] if item.get("reason") == "required_param"]
+    assert asked == ["time_range"]
+
+
+def test_new_widget_without_saved_params_still_asks():
+    canvas = _canvas_from_short_list([_saved_alarm_widget(params=_saved_alarm_params())])
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "fresh",
+                    "name": "新图",
+                    "valueConfig": {
+                        "chartType": "bar",
+                        "dataSource": 178,
+                        "dimensionField": "name",
+                        "valueField": "count",
+                    },
+                }
+            ],
+        },
+        [_alarm_distribution_brief()],
+        utterance="加一张柱状图",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is False
+    asked = [item["name"] for item in prepared["pending"] if item.get("reason") == "required_param"]
+    assert asked == ["group_by", "time_field", "time_range"]
+
+
+def test_changed_datasource_does_not_reuse_saved_params():
+    other = brief_from_source(
+        {
+            "id": 179,
+            "name": "另一分布",
+            "chart_type": ["bar"],
+            "field_schema": [{"key": "name"}, {"key": "count", "value_type": "number"}],
+            "params": [
+                {
+                    "name": "region",
+                    "alias_name": "区域",
+                    "required": True,
+                    "filterType": "params",
+                    "inputConfig": {
+                        "control": "select",
+                        "optionsSource": {"type": "static", "staticItems": [{"label": "华南", "value": "south"}]},
+                    },
+                }
+            ],
+        }
+    )
+    canvas = _canvas_from_short_list([_saved_alarm_widget(params=_saved_alarm_params())])
+    prepared = prepare_dashboard_proposal(
+        _group_status_proposal(data_source=179, params=[]),
+        [_alarm_distribution_brief(), other],
+        utterance="把「告警中心分布」换成另一分布",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is False
+    assert [item["name"] for item in prepared["pending"] if item.get("reason") == "required_param"] == ["region"]
+    values = _written_param_values(prepared)
+    assert values.get("time_field") != "created_at"
+    assert values.get("region") in (None, "")
+
+
+def test_user_specified_value_overrides_the_saved_value():
+    canvas = _canvas_from_short_list([_saved_alarm_widget(params=_saved_alarm_params())])
+    prepared = prepare_dashboard_proposal(
+        _group_status_proposal(),
+        [_alarm_distribution_brief()],
+        utterance="把分组改成状态，时间范围用最近30天",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is True
+    values = _written_param_values(prepared)
+    assert values["time_range"] == 43200
+    assert values["time_field"] == "created_at"
+    assert values["group_by"] == "status"
+
+
+def test_written_proposal_value_beats_the_saved_value():
+    canvas = _canvas_from_short_list([_saved_alarm_widget(params=_saved_alarm_params())])
+    prepared = prepare_dashboard_proposal(
+        _group_status_proposal(
+            params=[
+                {"name": "group_by", "value": "status"},
+                {"name": "time_range", "value": 15},
+            ]
+        ),
+        [_alarm_distribution_brief()],
+        utterance="把分组改成状态",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is True
+    values = _written_param_values(prepared)
+    assert values["time_range"] == 15
+    assert values["time_field"] == "created_at"
+
+
+def test_saved_value_beats_the_declared_default():
+    brief = _alarm_brief_with_query_object()
+    brief["params"][0]["inputConfig"]["optionsSource"]["staticItems"] = [
+        {"label": "告警", "value": "alert"},
+        {"label": "事件", "value": "incident"},
+    ]
+    params = {**_saved_alarm_params(), "query_object": "incident"}
+    canvas = _canvas_from_short_list([_saved_alarm_widget(params=params)])
+    prepared = prepare_dashboard_proposal(
+        _group_status_proposal(),
+        [brief],
+        utterance="把分组改成状态",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is True
+    assert _written_param_values(prepared)["query_object"] == "incident"
+    assert not any(item.get("name") == "query_object" and item.get("value") == "alert" for item in prepared.get("filledParams") or [])
+
+
+def test_saved_params_apply_after_the_widget_name_is_retargeted():
+    canvas = _canvas_from_short_list([_saved_alarm_widget(params=_saved_alarm_params())])
+    prepared = prepare_dashboard_proposal(
+        _group_status_proposal(ident="draft-1"),
+        [_alarm_distribution_brief()],
+        utterance="把「告警中心分布」的分组改成状态",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is True
+    assert prepared["proposal"]["layout"][0]["i"] == "alarm-saved"
+    values = _written_param_values(prepared)
+    assert values["time_field"] == "created_at"
+    assert values["time_range"] == 10080
+    assert values["group_by"] == "status"
+
+
+def test_omitted_datasource_stays_missing_even_when_the_card_has_one():
+    canvas = _canvas_from_short_list([_saved_alarm_widget(params=_saved_alarm_params())])
+    prepared = prepare_dashboard_proposal(
+        _group_status_proposal(data_source=None),
+        [_alarm_distribution_brief()],
+        utterance="把分组改成状态",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is False
+    assert any(item.get("reason") == "datasource_not_found" for item in prepared["pending"])
+
+
+def test_chart_type_change_keeps_saved_params_for_the_same_datasource():
+    brief = _alarm_distribution_brief()
+    brief["chart_type"] = ["bar", "line"]
+    canvas = _canvas_from_short_list([_saved_alarm_widget(params=_saved_alarm_params())])
+    prepared = prepare_dashboard_proposal(
+        _group_status_proposal(chart="line"),
+        [brief],
+        utterance="把分组改成状态",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is True
+    assert prepared["proposal"]["layout"][0]["valueConfig"]["chartType"] == "line"
+    values = _written_param_values(prepared)
+    assert values["time_field"] == "created_at"
+    assert values["time_range"] == 10080
+
+
+def test_saved_value_stays_when_its_option_source_fails_to_load():
+    brief = brief_from_source(
+        {
+            "id": 180,
+            "name": "区域分布",
+            "chart_type": ["bar"],
+            "field_schema": [{"key": "name"}, {"key": "count", "value_type": "number"}],
+            "params": [
+                {
+                    "name": "region",
+                    "alias_name": "区域",
+                    "required": True,
+                    "filterType": "params",
+                    "inputConfig": {
+                        "control": "select",
+                        "optionsSource": {"type": "dynamic", "sourceId": 9, "valueField": "id", "labelField": "name"},
+                    },
+                }
+            ],
+        }
+    )
+
+    def explode(*_args, **_kwargs):
+        raise RuntimeError("option source down")
+
+    canvas = _canvas_from_short_list(
+        [
+            {
+                "i": "region-card",
+                "name": "区域分布",
+                "dataSource": 180,
+                "params": [{"name": "region", "value": "south"}],
+            }
+        ]
+    )
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "region-card",
+                    "name": "区域分布",
+                    "valueConfig": {"chartType": "bar", "dataSource": 180, "dimensionField": "name", "valueField": "count"},
+                }
+            ],
+        },
+        [brief],
+        option_rows=explode,
+        utterance="看一下区域分布",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is True
+    assert _written_param_values(prepared)["region"] == "south"
+    assert not any(item.get("reason") == "required_param" for item in prepared.get("pending") or [])
+
+
+def test_saved_value_outside_options_is_not_replaced():
+    brief = brief_from_source(
+        {
+            "id": 181,
+            "name": "区域分布",
+            "chart_type": ["bar"],
+            "field_schema": [{"key": "name"}, {"key": "count", "value_type": "number"}],
+            "params": [
+                {
+                    "name": "region",
+                    "alias_name": "区域",
+                    "required": True,
+                    "filterType": "params",
+                    "inputConfig": {
+                        "control": "select",
+                        "optionsSource": {
+                            "type": "static",
+                            "staticItems": [{"label": "华南", "value": "south"}, {"label": "华北", "value": "north"}],
+                        },
+                    },
+                }
+            ],
+        }
+    )
+    canvas = _canvas_from_short_list(
+        [
+            {
+                "i": "region-card",
+                "name": "区域分布",
+                "dataSource": 181,
+                "params": [{"name": "region", "value": "zzz"}],
+            }
+        ]
+    )
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "region-card",
+                    "name": "区域分布",
+                    "valueConfig": {"chartType": "bar", "dataSource": 181, "dimensionField": "name", "valueField": "count"},
+                }
+            ],
+        },
+        [brief],
+        utterance="看一下区域分布",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is False
+    assert prepared["reason"] == "param_option"
+    assert prepared["pending"][0]["name"] == "region"
+    assert prepared.get("proposal", {}).get("layout", [{}])[0].get("valueConfig", {}).get("dataSourceParams", [{}])[0].get("value") != "south"
+
+
+def test_composed_source_reuses_saved_params_for_the_same_datasource():
+    other = brief_from_source(
+        {
+            "id": 182,
+            "name": "数量",
+            "chart_type": ["bar"],
+            "field_schema": [{"key": "name"}, {"key": "count", "value_type": "number"}],
+            "params": [],
+        }
+    )
+    canvas = _canvas_from_short_list(
+        [
+            _saved_alarm_widget(
+                params={},
+                sources=[
+                    {"dataSource": 178, "params": [{"name": name, "value": value} for name, value in _saved_alarm_params().items()]},
+                    {"dataSource": 182, "params": []},
+                ],
+            )
+        ]
+    )
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "alarm-saved",
+                    "name": "告警中心分布",
+                    "valueConfig": {
+                        "chartType": "composedLineBar",
+                        "sources": [
+                            {
+                                "chartType": "bar",
+                                "dataSource": 178,
+                                "dimensionField": "name",
+                                "valueField": "count",
+                                "dataSourceParams": [{"name": "group_by", "value": "status"}],
+                            },
+                            {"chartType": "bar", "dataSource": 182, "dimensionField": "name", "valueField": "count"},
+                        ],
+                    },
+                }
+            ],
+        },
+        [_alarm_distribution_brief(), other],
+        utterance="把分组改成状态",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is True
+    source = prepared["proposal"]["layout"][0]["valueConfig"]["sources"][0]
+    values = {item["name"]: item.get("value") for item in source["dataSourceParams"]}
+    assert values["group_by"] == "status"
+    assert values["time_field"] == "created_at"
+    assert values["time_range"] == 10080
+    assert all(value not in (None, "", []) for value in values.values())

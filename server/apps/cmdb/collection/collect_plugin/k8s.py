@@ -47,6 +47,12 @@ from apps.cmdb.validators.field_validator import encode_collected_tag
 from apps.core.logger import cmdb_logger as logger
 
 
+def _k8s_series_selector(metric_names, identity):
+    """按指标名取并集。PromQL or 按标签对齐、忽略指标名，同标签的不同指标会被丢掉。"""
+    names = "|".join(sorted(metric_names))
+    return f'{{__name__=~"{names}",instance_id={identity}}}'
+
+
 class CollectK8sMetrics:
     _MODEL_ID = "k8s_cluster"
 
@@ -102,15 +108,15 @@ class CollectK8sMetrics:
         markers = collection.query(selector, min_timestamp=now - 600, max_timestamp=now)
         marker_rows = (markers.get("data") or {}).get("result") or []
         metric_names = set(self.get_metrics()) | set(REPLICAS_METRICS)
-        sql = " or ".join(f"{name}{{instance_id={identity}}}" for name in sorted(metric_names))
+        sql = _k8s_series_selector(metric_names, identity)
         self.snapshot_complete = False
         self._snapshot_rows = None
         if not marker_rows:
             data = collection.query(sql, min_timestamp=self.round_ts, max_timestamp=self.round_completed_at)
         else:
             latest = max(float(row["value"][1]) for row in marker_rows)
-            count_selector = f"prometheus_cmdb_k8s_snapshot_count{{instance_id={identity}}}"
-            data = collection.query(sql + " or " + count_selector, min_timestamp=latest, max_timestamp=latest)
+            snapshot_sql = _k8s_series_selector(metric_names | {"prometheus_cmdb_k8s_snapshot_count"}, identity)
+            data = collection.query(snapshot_sql, min_timestamp=latest, max_timestamp=latest)
             all_rows = (data.get("data") or {}).get("result") or []
             current = [row for row in all_rows if row["metric"]["__name__"] == "prometheus_cmdb_k8s_snapshot_count"]
             rows = [row for row in all_rows if row["metric"]["__name__"] in metric_names]

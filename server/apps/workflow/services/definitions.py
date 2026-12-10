@@ -55,6 +55,7 @@ NOTIFICATION_TYPE_TO_CHANNEL_TYPE = {
     "WECOM_BOT": "enterprise_wechat_bot",
     "FEISHU_BOT": "feishu_bot",
     "DINGTALK_BOT": "dingtalk_bot",
+    "TEAMS_BOT": "teams_bot",
     "CUSTOM_WEBHOOK": "custom_webhook",
 }
 

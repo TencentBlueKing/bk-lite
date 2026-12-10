@@ -73,6 +73,13 @@ function ToolbarButton({ label, icon, danger, operation, onClick }: { label: str
   return <WorkflowPermission operation={operation}><Tooltip title={label}><Button className={`h-7! w-7! min-w-7! rounded-sm! p-0! text-xs! text-[var(--color-text-1)]! hover:bg-[var(--color-bg-hover)]! ${danger ? 'hover:text-[var(--color-fail)]!' : ''}`} aria-label={label} type="text" size="small" icon={icon} onClick={(event) => { event.stopPropagation(); onClick(); }} /></Tooltip></WorkflowPermission>;
 }
 
+const BRANCH_PITCH = 32;
+
+export function branchNodeHeight(branchCount: number) {
+  if (branchCount <= 2) return 96;
+  return branchCount * BRANCH_PITCH + 16;
+}
+
 function HandleExtension({ top, label, onClick }: { top: string; label?: string; onClick: () => void }) {
   const { t } = useTranslation();
   return <div className="pointer-events-none absolute left-[104px] z-10 h-6 w-[90px] -translate-y-1/2" style={{ top: `calc(${top} - 1px)` }}>
@@ -122,7 +129,8 @@ export function WorkflowCanvasNode({ id, data, selected }: NodeProps<WorkflowNod
     return { ...branch, label };
   });
   const showToolbar = executableNode || connectable || data.kind === 'atom';
-  return <div className="relative h-24 w-24 text-center" data-workflow-node={data.kind}>
+  const nodeHeight = branchNodeHeight(branches.length);
+  return <div className="relative w-24 text-center" style={{ height: nodeHeight }} data-workflow-node={data.kind}>
     {data.kind !== 'trigger' && <Handle type="target" position={Position.Left} className={handleClassName} isConnectable={connectable} isConnectableStart={connectable} isConnectableEnd={connectable} />}
     {showToolbar ? <NodeToolbar isVisible={selected} position={Position.Top} offset={12}>
       <div className="flex h-7 items-center overflow-hidden rounded bg-[var(--color-fill-2)]">
@@ -136,24 +144,26 @@ export function WorkflowCanvasNode({ id, data, selected }: NodeProps<WorkflowNod
       type="button"
       aria-label={data.title}
       title={data.meta}
-      className={`grid h-24 w-24 place-items-center bg-[var(--color-bg)] text-[var(--color-text-2)] transition-[box-shadow,border-color] duration-150 ${cardShape} ${
+      className={`grid w-24 place-items-center bg-[var(--color-bg)] text-[var(--color-text-2)] transition-[box-shadow,border-color] duration-150 ${cardShape} ${
         data.testState === 'running'
           ? 'border-[1.5px] border-[var(--color-primary)] shadow-[0_0_0_4px_color-mix(in_srgb,var(--color-primary)_20%,transparent)]'
           : selected
             ? 'border border-[var(--color-border-2)] shadow-[0_0_0_6px_color-mix(in_srgb,var(--color-text-2)_10%,transparent)]'
             : 'border-[1.5px] border-[var(--color-border-2)] hover:shadow-[0_0_0_6px_var(--color-bg-hover)]'
       }`}
+      style={{ height: nodeHeight }}
       onDoubleClick={() => act('configure')}
     >
       <NodeIcon data={data} />
     </button></WorkflowPermission>
     <div
       data-workflow-node-title
-      className="nodrag nopan absolute left-1/2 top-[102px] w-48 -translate-x-1/2 text-base font-medium leading-5 text-[var(--color-text-1)]"
+      className="nodrag nopan absolute left-1/2 z-20 w-max max-w-40 -translate-x-1/2 whitespace-nowrap bg-[var(--color-bg)] px-1 text-base font-medium leading-5 text-[var(--color-text-1)]"
+      style={{ top: nodeHeight + 8 }}
       title={data.title}
       onDoubleClick={(event) => { event.stopPropagation(); act('configure'); }}
     >{data.title}</div>
-    {(data.joinLanes || []).some((lane) => lane.status !== 'idle') ? <ul aria-label={t('workflowOrchestration.editor.joinReadiness', '汇聚就绪')} className="absolute left-1/2 top-[148px] z-10 m-0 w-56 -translate-x-1/2 list-none rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg)] p-2 text-left">
+    {(data.joinLanes || []).some((lane) => lane.status !== 'idle') ? <ul aria-label={t('workflowOrchestration.editor.joinReadiness', '汇聚就绪')} className="absolute left-1/2 z-10 m-0 w-56 -translate-x-1/2 list-none rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg)] p-2 text-left" style={{ top: nodeHeight + 40 }}>
       {data.joinLanes.map((lane) => {
         const presentation = joinLaneStatusPresentation(lane.status);
         return <li key={lane.id} className="flex items-center justify-between gap-2 py-0.5 text-xs leading-5" data-join-lane={lane.status}>
@@ -169,6 +179,7 @@ export function WorkflowCanvasNode({ id, data, selected }: NodeProps<WorkflowNod
       const connected = defaultSourceConnections.some((connection) => connection.sourceHandle === branch.id);
       return <div key={branch.id}>
         <Handle id={branch.id} type="source" position={Position.Right} className={handleClassName} style={{ top }} isConnectable={connectable} isConnectableStart={connectable} isConnectableEnd={connectable} />
+        {connected ? <span className="nodrag nopan pointer-events-none absolute left-[108px] z-20 -translate-y-1/2 whitespace-nowrap rounded bg-[var(--color-bg)] px-1 text-xs leading-4 text-[var(--color-text-3)]" style={{ top }}>{branch.label}</span> : null}
         {!connected && !data.readOnly && !data.locked
           ? <HandleExtension top={top} label={branch.label} onClick={() => act('add', branch.id)} />
           : null}

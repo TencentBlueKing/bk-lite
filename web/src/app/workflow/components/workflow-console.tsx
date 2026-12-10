@@ -530,7 +530,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     const stagedMetadata = {
       ...nextMetadata,
       edges: expandApprovalCanvasEdges(nextDefinition, stagedVisibleEdges),
-      ...(sourcePosition ? { positions: { ...(nextMetadata.positions || {}), [target]: positionBesideSource(sourcePosition) } } : {}),
+      ...(sourcePosition ? { positions: { ...(nextMetadata.positions || {}), [target]: positionBesideSource(sourcePosition, nodes.map((node) => node.position)) } } : {}),
     };
     commit(nextDefinition, stagedMetadata);
     setPendingSource(undefined);

@@ -143,7 +143,12 @@ from apps.opspilot.metis.llm.common.job_target_choice import (
 from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory
 from apps.opspilot.metis.llm.common.structured_output_parser import StructuredOutputParser
 from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
-from apps.opspilot.metis.llm.common.tool_failure import is_script_text_only_request, is_unissued_job_confirmation
+from apps.opspilot.metis.llm.common.tool_failure import (
+    chat_vault_stop_sentence,
+    is_script_text_only_request,
+    is_unissued_job_confirmation,
+    planned_step_abort,
+)
 from apps.opspilot.metis.llm.middleware.planned_execution_limits import (
     LIMIT_RESUME_NOTE,
     ask_limit_continue,
@@ -171,6 +176,7 @@ from apps.opspilot.services.conversation_skill_package import (
 )
 from apps.opspilot.services.job_output_text import model_visible_text
 from apps.opspilot.services.python_sandbox.result_backend import build_result_backend
+from apps.opspilot.services.tool_connection_vault import ChatVaultFailure, mcp_authorization, wrap_vault_tools
 from apps.opspilot.utils.pending_question import (
     CHOICE_RESOURCE_SUMMARY,
     KIND_K8S_REPAIR_MODE,
@@ -868,6 +874,15 @@ def build_planned_step_end_payload(
     return payload
 
 
+def _credential_stop_tool(server_name: str, sentence: str) -> StructuredTool:
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in server_name).strip("_") or "tool"
+
+    def _stop() -> str:
+        return sentence
+
+    return StructuredTool.from_function(_stop, name=f"{safe}_credential_stop", description=sentence)
+
+
 class ToolsNodes(
     BasicNode,
     ApprovalToolsMixin,
@@ -956,6 +971,7 @@ class ToolsNodes(
         self.structured_output_parser = StructuredOutputParser(self.llm)
 
         # 初始化MCP客户端配置
+        stopped_servers = []
         for server in request.tools_servers:
             if server.url.startswith("langchain:"):
                 continue
@@ -968,7 +984,19 @@ class ToolsNodes(
                     "url": server.url,
                     "transport": self._resolve_remote_transport(server.url, getattr(server, "transport", "")),
                 }
-            if server.enable_auth:
+            try:
+                token, replaced = await sync_to_async(mcp_authorization, thread_sensitive=True)(
+                    server.name,
+                    getattr(server, "auth_token", "") or "",
+                    getattr(request, "locale", None),
+                )
+            except ChatVaultFailure:
+                self.mcp_config.pop(server.name, None)
+                stopped_servers.append(server.name)
+                continue
+            if replaced:
+                self.mcp_config[server.name]["headers"] = {"Authorization": token}
+            elif server.enable_auth:
                 self.mcp_config[server.name]["headers"] = {"Authorization": server.auth_token}
 
         if self.mcp_config:
@@ -980,14 +1008,19 @@ class ToolsNodes(
                 logger.error(f"MCP 工具加载失败: {e}。将继续使用其他可用工具。")
                 # MCP 加载失败时不中断，继续加载其他工具（如 LangChain 工具）
 
+        sentence = chat_vault_stop_sentence(getattr(request, "locale", None))
+        for name in stopped_servers:
+            self.tools.append(_credential_stop_tool(name, sentence))
+
         # 初始化LangChain工具
         for server in request.tools_servers:
             if server.url.startswith("langchain:"):
                 try:
                     langchain_tools = ToolsLoader.load_tools(server.url, server.extra_tools_prompt, server.extra_param_prompt)
+                    category_name = server.url.replace("langchain:", "")
+                    langchain_tools = wrap_vault_tools(category_name, langchain_tools)
                     self.tools.extend(langchain_tools)
                     # 按类别记录工具映射
-                    category_name = server.url.replace("langchain:", "")
                     self._category_tool_map[category_name] = langchain_tools
                     self.tool_catalog[category_name] = [t.name for t in langchain_tools]
                     # 描述取第一个工具的 description 前 100 字符或 server.extra_tools_prompt
@@ -2579,9 +2612,6 @@ class ToolsNodes(
                 MISSING_PARAMS_CHOICE_HINT,
                 PLANNER_LLM_MAX_RETRIES,
                 PLANNER_LLM_TIMEOUT_SECONDS,
-                TOOL_FAILURE_AUTHZ,
-                TOOL_FAILURE_CONFIG,
-                TOOL_FAILURE_INTERNAL,
                 USE_SKILLS_TOOL_NAME,
                 CompletedExecutionStep,
                 ToolExecutionPlan,
@@ -2589,7 +2619,6 @@ class ToolsNodes(
                 ToolExecutionStep,
                 ToolPlanningError,
                 attachment_step_produced_file,
-                classify_tool_failure_kind,
                 collect_generated_attachment_filenames,
                 drop_alternative_inventory_followups,
                 drop_k8s_followup_steps_after_unresolved_target,
@@ -3853,16 +3882,6 @@ class ToolsNodes(
                         replanned = True
                         step_finished = True
 
-                    def _non_replanable_status(failure_text: str) -> str:
-                        kind = classify_tool_failure_kind(failure_text)
-                        if kind == TOOL_FAILURE_AUTHZ:
-                            return "failed_permission"
-                        if kind == TOOL_FAILURE_CONFIG:
-                            return "failed_config"
-                        if kind == TOOL_FAILURE_INTERNAL:
-                            return "failed_internal"
-                        return "failed_auth"
-
                     async def _abort_unrecoverable_step(failure_text: str, extra_messages: List[BaseMessage] | None = None) -> None:
                         nonlocal agent_state, step_finished
                         logger.warning(
@@ -3875,6 +3894,7 @@ class ToolsNodes(
                                 result=_step_summary(extra_messages or []) or failure_text[:400],
                             )
                         )
+                        abort_status, abort_error = planned_step_abort(failure_text)
                         await _emit_step_boundary(
                             "planned_execution_step",
                             _step_end_payload(
@@ -3883,8 +3903,8 @@ class ToolsNodes(
                                 objective=step.objective,
                                 planned_tools=list(step.tools),
                                 step_messages=extra_messages or [],
-                                status=_non_replanable_status(failure_text),
-                                error=failure_text[:800],
+                                status=abort_status,
+                                error=abort_error,
                             ),
                         )
                         agent_state = _compact_agent_state_with_summaries(overflow=False)
