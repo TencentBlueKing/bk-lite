@@ -6,7 +6,6 @@ import { Alert, App, Button, Empty, Input, Select, Tooltip } from 'antd';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useItsmApi } from '../api/useItsmApi';
-import { defaultBasicSettings, useItsmRuntimeSettings } from '../settings/runtime-settings';
 import type { PortalData } from '../types';
 import { groupPortalRows } from './portal-row';
 import { widgetNames } from './workbench-types';
@@ -60,9 +59,8 @@ function PortalWidgetSkeleton({ kind }: { kind: 'rows' | 'tiles' }) {
 function PortalSkeleton() {
   return <div role="status" aria-busy="true" aria-label="门户加载中…" className="itsm-portal is-blue flex flex-col gap-4">
     <div aria-hidden="true" className="portal-hero">
-      <Bone hero className="h-3 w-36 rounded-md" />
-      <Bone hero className="mt-3 h-8 w-48 rounded-md" />
-      <Bone hero className="mt-3 h-4 w-72 max-w-full rounded-md" />
+      <Bone hero className="h-8 w-48 rounded-md" />
+      <Bone hero className="mt-2 h-4 w-72 max-w-full rounded-md" />
       <Bone hero className="portal-hero-search mt-4 h-10 w-full max-w-[560px] rounded-[10px]" />
     </div>
     <div aria-hidden="true" className="grid grid-cols-2 gap-4 md:grid-cols-4">
@@ -90,7 +88,6 @@ function PortalSkeleton() {
 export default function PortalPage() {
   const errorText = useItsmErrorText();
   const api = useItsmApi();
-  const { settings } = useItsmRuntimeSettings();
   const { t } = useTranslation();
   const { message } = App.useApp();
   const fail = (error: unknown) => showItsmError(error, errorText('itsm.common.operationFailed', '操作失败，请重试'), message.error);
@@ -162,7 +159,6 @@ export default function PortalPage() {
     <section className="portal-hero">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <div className="portal-hero-kicker">{settings.product_name === defaultBasicSettings.product_name ? 'IT SERVICE PORTAL' : settings.product_name}</div>
           <h1 className="portal-hero-title text-pretty">{current.title}</h1>
           <p className="portal-hero-desc mb-0 mt-2 line-clamp-2">{current.subtitle}</p>
         </div>

@@ -44,6 +44,7 @@ it('普通用户没有配置入口', async () => {
   api.portal.mockResolvedValue({ can_manage: false, can_apply: false, catalogs: [], services: [], favorites: [], recents: [], hots: [] });
   render(<App><PortalPage /></App>);
   await screen.findByText('团队服务台');
+  expect(screen.queryByText('IT SERVICE PORTAL')).toBeNull();
   expect(screen.queryByRole('button', { name: /编排门户/ })).toBeNull();
   expect(screen.queryByRole('link', { name: /管理服务/ })).toBeNull();
 });
