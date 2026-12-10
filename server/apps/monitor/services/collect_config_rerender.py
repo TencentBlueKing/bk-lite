@@ -221,6 +221,17 @@ def place_process_bare_env(node_mgmt, config_obj, sibling_envs=None) -> bool:
     sources = _with_own_child_env(node_mgmt, config_obj, sibling_envs)
     parent = _child_parent_configuration(node_mgmt, config_obj)
     separate_names = _plugin_collector_names(config_obj, parent)
+    if parent is not None:
+        from apps.node_mgmt.models.sidecar import NodeCollectorConfiguration
+
+        node_ids = list(
+            NodeCollectorConfiguration.objects.filter(collector_config_id=parent.get("id")).values_list("node_id", flat=True)
+        )
+        instance_id = getattr(config_obj, "monitor_instance_id", None) or getattr(
+            getattr(config_obj, "monitor_instance", None), "id", None
+        )
+        # 子配置挂在 Telegraf 上，不挂在 Oracle-Exporter 进程上。写裸键时仍要用这份子配置里已存的开关。
+        sources = merge_env_sources(sources, tagged_node_child_envs(node_ids, instance_id))
     if parent is None:
         if separate_names and _placeholders_for_names(separate_names):
             from apps.core.exceptions.base_app_exception import BaseAppException
@@ -361,7 +372,8 @@ def match_process_configurations(config_obj, node_ids, collector_names, sibling_
 
     节点心跳里的 configuration_id 就是这份配置的 id。已有主配置行、正文 instance_id、
     挂在这份进程上且打着本实例标签的子配置，都不需要进程上已经有待补的裸键。
-    地址或启动值对上多份时继续用别的已存值缩小，对不上就不猜。
+    同一节点上挂在 Telegraf 等其它采集器下、正文带本实例标签的子配置，也提供已存启动值。
+    对上多份时只用非地址的已存值缩小到一份。缩不到一份就不猜，也不按地址或「只剩一份」去选。
     """
     from apps.monitor.models import CollectConfig
     from apps.node_mgmt.models.sidecar import ChildConfig, CollectorConfiguration
@@ -405,6 +417,7 @@ def match_process_configurations(config_obj, node_ids, collector_names, sibling_
             if content_tags_instance(content, instance_id):
                 attached.add(config_id)
     claimed = _process_ids_claimed_by_others(rows, instance_id, nodes, names, owners, plugin_id)
+    sibling_envs = merge_env_sources(sibling_envs, tagged_node_child_envs(nodes, instance_id))
     chosen = select_process_rows(
         rows,
         instance_id,
@@ -419,45 +432,62 @@ def match_process_configurations(config_obj, node_ids, collector_names, sibling_
     return [_configuration_target(row) for row in chosen]
 
 
-def select_process_rows(rows, instance_id, instance, collector_names, sibling_envs, *, base_ids, attached_ids, owners, claimed_ids):
-    """在已经查出的进程配置里选本实例的那几份。没有肯定关联又不能唯一对上时返回空。"""
+_ADDRESS_BARE_NAMES = frozenset({"HOST", "IP"})
+
+
+def select_process_rows(rows, instance_id, _instance, collector_names, sibling_envs, *, base_ids, attached_ids, owners, claimed_ids):
+    """在已经查出的进程配置里选本实例的那一份。对上多份或只有地址时返回空，不整组写。"""
     rows = list(rows or [])
     if not rows:
         return []
     owned = [row for row in rows if _row_id(row) in set(base_ids or [])]
     if owned:
-        return owned
+        return _one_process_row(owned, collector_names, sibling_envs, claimed_ids)
     attached = [row for row in rows if _row_id(row) in set(attached_ids or [])]
     if attached:
-        return attached
+        return _one_process_row(attached, collector_names, sibling_envs, claimed_ids)
     content_hits = [row for row in rows if content_tags_instance(getattr(row, "config_template", "") or "", instance_id)]
     if content_hits:
-        return content_hits
+        return _one_process_row(content_hits, collector_names, sibling_envs, claimed_ids)
     linked = [row for row in rows if str(owners.get(_row_id(row)) or "") == str(instance_id or "")]
-    if len(linked) == 1:
-        return linked
-    if len(linked) > 1:
-        rows = linked
-    address_hits = [row for row in rows if env_matches_instance(_row_env(row), instance)]
-    if (
-        len(address_hits) == 1
-        and _row_id(address_hits[0]) not in set(claimed_ids or [])
-        and not _row_contradicts_sources(address_hits[0], collector_names, sibling_envs)
-    ):
-        return address_hits
-    if len(address_hits) > 1:
-        rows = [row for row in address_hits if _row_id(row) not in set(claimed_ids or [])]
-    eligible = [row for row in rows if _row_id(row) not in set(claimed_ids or [])]
-    by_value = rows_matching_placeholder_values(eligible, collector_names, sibling_envs)
-    if len(by_value) == 1:
-        return by_value
-    if (
-        len(rows) == 1
-        and _row_id(rows[0]) not in set(claimed_ids or [])
-        and not _row_contradicts_sources(rows[0], collector_names, sibling_envs)
-    ):
-        return rows
+    if linked:
+        return _one_process_row(linked, collector_names, sibling_envs, claimed_ids)
+    eligible = _usable_process_rows(rows, collector_names, sibling_envs, claimed_ids)
+    return rows_matching_placeholder_values(
+        eligible,
+        collector_names,
+        sibling_envs,
+        ignore_names=_ADDRESS_BARE_NAMES,
+    )
+
+
+def _one_process_row(candidates, collector_names, sibling_envs, claimed_ids):
+    """肯定关联多于一份时，只用非地址的已存值缩到一份。缩不到就放弃这一组。"""
+    usable = _usable_process_rows(candidates, collector_names, sibling_envs, claimed_ids)
+    if len(usable) == 1:
+        return usable
+    if len(usable) > 1:
+        narrowed = rows_matching_placeholder_values(
+            usable,
+            collector_names,
+            sibling_envs,
+            ignore_names=_ADDRESS_BARE_NAMES,
+        )
+        if len(narrowed) == 1:
+            return narrowed
     return []
+
+
+def _usable_process_rows(candidates, collector_names, sibling_envs, claimed_ids):
+    claimed = set(claimed_ids or [])
+    usable = []
+    for row in candidates or []:
+        if _row_id(row) in claimed:
+            continue
+        if _row_contradicts_sources(row, collector_names, sibling_envs):
+            continue
+        usable.append(row)
+    return usable
 
 
 def _row_contradicts_sources(row, collector_names, sibling_envs) -> bool:
@@ -535,6 +565,95 @@ def content_tags_instance(content, instance_id) -> bool:
     return wanted in instance_ids_in_content(content)
 
 
+def tagged_node_child_envs(node_ids, instance_id):
+    """同一节点上正文带本实例标签的子配置 env。父采集器是 Telegraf 时也算。"""
+    from apps.node_mgmt.models.sidecar import ChildConfig
+
+    wanted = str(instance_id or "")
+    nodes = [node_id for node_id in node_ids or [] if node_id]
+    if not wanted or not nodes:
+        return []
+    found = []
+    seen = set()
+    query = ChildConfig.objects.filter(collector_config__nodes__id__in=nodes, content__contains=wanted).values_list(
+        "id", "content", "env_config"
+    )
+    for child_id, content, env in query:
+        if child_id in seen or not content_tags_instance(content or "", wanted):
+            continue
+        seen.add(child_id)
+        found.append((child_id, env if isinstance(env, dict) else {}))
+    return found
+
+
+def merge_env_sources(primary, extra):
+    """按配置 id 合并启动值来源。同一行只留先出现的那份。"""
+    merged = []
+    seen = set()
+    for config_id, env in list(primary or []) + list(extra or []):
+        key = str(config_id or "")
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append((config_id, env if isinstance(env, dict) else {}))
+    return merged
+
+
+def choose_missing_child(candidates, instance_id, *, host=None, port=None):
+    """监控侧子配置丢了时，决定挂回哪一份节点子配置。
+
+    ``candidates`` 是 ``(id, content, env, owner_instance_id)``。
+    正文有本实例标签且只有一份时挂回。没有标签时，节点上只剩一份、且已存地址不和本实例冲突，也挂回。
+    有多份对不上，或这一份的地址和本实例不同，就返回 blocked，调用方不得再新建一份。
+    节点上没有这种子配置时返回 create。
+    """
+    wanted = str(instance_id or "")
+    tagged = []
+    tagged_owned_by_other = False
+    ambiguous = []
+    for config_id, content, env, owner in candidates or []:
+        owner_text = "" if owner in (None, "") else str(owner)
+        tags = instance_ids_in_content(content or "")
+        stored = env if isinstance(env, dict) else {}
+        if wanted and wanted in tags:
+            if not owner_text:
+                tagged.append(config_id)
+                continue
+            if owner_text == wanted:
+                return None, "present"
+            tagged_owned_by_other = True
+            continue
+        if tags:
+            continue
+        if owner_text and owner_text != wanted:
+            continue
+        if owner_text == wanted:
+            return None, "present"
+        ambiguous.append((config_id, stored))
+    if len(tagged) == 1:
+        return tagged[0], "adopt"
+    if tagged or tagged_owned_by_other:
+        return None, "blocked"
+    if len(ambiguous) == 1 and not _stored_endpoint_contradicts(ambiguous[0][1], host, port):
+        return ambiguous[0][0], "adopt"
+    if ambiguous:
+        return None, "blocked"
+    return None, "create"
+
+
+def _stored_endpoint_contradicts(env, host, port) -> bool:
+    """子配置里已经写明的主机或端口和本实例不同。缺键不算冲突。"""
+    if host:
+        current = _env_bare_value(env, "HOST") or _env_bare_value(env, "IP")
+        if current is not None and current != str(host).strip():
+            return True
+    if port:
+        current = _env_bare_value(env, "PORT")
+        if current is not None and current != str(port).strip():
+            return True
+    return False
+
+
 def env_matches_instance(env, instance) -> bool:
     """启动 env 里的地址和实例上已经存着的目标一致时，才把这份进程配置算到该实例。"""
     if not isinstance(env, dict) or instance is None:
@@ -559,13 +678,15 @@ def env_matches_instance(env, instance) -> bool:
     return False
 
 
-def rows_matching_placeholder_values(rows, collector_names, sibling_envs):
+def rows_matching_placeholder_values(rows, collector_names, sibling_envs, *, ignore_names=()):
     """用子配置里已经存着的非空启动参数值对上进程配置。
 
     数字和字符串都参与。空串不参与：开关默认关闭时存的就是空串，进程上又还没有这个裸键。
     只接受能唯一区分的值。大家都有的同一个值不能用来选中某一份。多个参数指向不同进程时也不猜。
+    ``ignore_names`` 里的键不参与选择。地址相同不能用来认进程。
     """
     placeholders = {name.upper() for name in _placeholders_for_names(collector_names)}
+    ignored = {str(name).upper() for name in ignore_names or ()}
     if not placeholders:
         return []
     wanted = {}
@@ -577,7 +698,7 @@ def rows_matching_placeholder_values(rows, collector_names, sibling_envs):
             if text is None:
                 continue
             bare = _bare_env_name(key)
-            if bare not in placeholders:
+            if bare not in placeholders or bare in ignored:
                 continue
             wanted.setdefault(bare, set()).add(text)
     if not wanted:

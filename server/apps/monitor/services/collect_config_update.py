@@ -537,35 +537,30 @@ class CollectConfigUpdateService:
 
     @staticmethod
     def _resolve_missing_child_id(source, template, node_id):
-        """子配置的监控行丢了时，先认节点上已带本实例标签的那一份，不再另建一份。"""
-        from apps.monitor.services.collect_config_rerender import content_tags_instance
+        """子配置的监控行丢了时，先挂回节点上已有的那一份，不再另建一份。"""
+        from apps.monitor.services.collect_config_rerender import _recover_endpoint, _recover_host, choose_missing_child
         from apps.node_mgmt.models.sidecar import ChildConfig
 
         if not node_id:
             return None, "blocked"
-        instance_id = getattr(source, "monitor_instance_id", None) or getattr(getattr(source, "monitor_instance", None), "id", None)
+        instance = getattr(source, "monitor_instance", None)
+        instance_id = getattr(source, "monitor_instance_id", None) or getattr(instance, "id", None)
         rows = ChildConfig.objects.filter(collector_config__nodes__id=node_id, config_type=template.type)
         if getattr(source, "collect_type", None):
             typed = rows.filter(collect_type=source.collect_type)
             if typed.exists():
                 rows = typed
-        candidates = []
-        owned_by_other = False
-        for row in rows:
-            if not content_tags_instance(row.content or "", instance_id):
-                continue
-            existing = CollectConfig.objects.filter(id=row.id).first()
-            if existing is None:
-                candidates.append(row.id)
-                continue
-            if str(existing.monitor_instance_id) == str(instance_id):
-                return None, "present"
-            owned_by_other = True
-        if len(candidates) == 1:
-            return candidates[0], "adopt"
-        if len(candidates) > 1 or owned_by_other:
-            return None, "blocked"
-        return uuid.uuid4().hex, "create"
+        row_list = list(rows)
+        owners = dict(
+            CollectConfig.objects.filter(id__in=[row.id for row in row_list]).values_list("id", "monitor_instance_id")
+        )
+        candidates = [(row.id, row.content, row.env_config, owners.get(row.id)) for row in row_list]
+        host = _recover_host(instance)
+        _host, port = _recover_endpoint(instance)
+        config_id, action = choose_missing_child(candidates, instance_id, host=host, port=port)
+        if action == "create":
+            return uuid.uuid4().hex, "create"
+        return config_id, action
 
     @staticmethod
     def _monitor_row_for_existing_node_config(config_id, plugin, source, template, collector_name, is_child):
@@ -666,7 +661,10 @@ class CollectConfigUpdateService:
             collector_name,
         )
         if action == "retarget":
-            return CollectConfigUpdateService._retarget_base_row(config_id, plugin, source, template, collector_name)
+            row = CollectConfigUpdateService._retarget_base_row(config_id, plugin, source, template, collector_name)
+            if row is None:
+                raise BaseAppException("采集主配置未定位")
+            return row
         if action == "blocked":
             raise BaseAppException("采集主配置未定位" if not is_child else "采集子配置未定位")
         if action == "adopt":
@@ -704,9 +702,9 @@ class CollectConfigUpdateService:
                 template.type,
                 type(exc).__name__,
             )
-            return None
+            raise BaseAppException("采集配置未补齐") from exc
         if rendered_blocks_missing_row(rendered, _ui_fields(source)):
-            return None
+            raise BaseAppException("采集配置未补齐")
         placeholder = type("MissingDispatch", (), {})()
         placeholder.id = config_id
         placeholder.is_child = is_child
@@ -759,9 +757,16 @@ class CollectConfigUpdateService:
                 template.type,
                 type(exc).__name__,
             )
-            return None
-        if CollectConfig.objects.filter(id=config_id).exists():
-            return None
+            raise BaseAppException("采集配置未补齐") from exc
+        existing = CollectConfig.objects.filter(id=config_id).first()
+        if existing is not None:
+            if str(existing.monitor_instance_id) != str(instance.id):
+                raise BaseAppException("采集配置未补齐")
+            return (
+                CollectConfig.objects.select_related("monitor_instance__monitor_object", "monitor_plugin")
+                .filter(id=config_id)
+                .first()
+            )
         CollectConfig.objects.create(
             id=config_id,
             collector=collector_name,
