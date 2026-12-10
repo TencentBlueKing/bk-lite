@@ -11,6 +11,8 @@ import ipaddress
 import re
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from apps.core.logger import monitor_logger as logger
+
 _EXECUTE_PLACEHOLDER = re.compile(
     r"\$(?:(?P<escaped>\$)|(?P<named>[_A-Za-z][_A-Za-z0-9]*)|\{(?P<braced>[_A-Za-z][_A-Za-z0-9]*)\})"
 )
@@ -30,6 +32,8 @@ _YAML_SCALAR = re.compile(
     r"(?:'\{\{\s*(?P<quoted>[A-Za-z_][A-Za-z0-9_]*)\b.*?\}\}'"
     r"|\{\{\s*(?P<bare>[A-Za-z_][A-Za-z0-9_]*)\b.*?\}\})"
 )
+_UNQUOTED_JINJA = re.compile(r"(?<!['\"])(\{\{.*?\}\})(?!['\"])")
+_YAML_KEY_LINE = re.compile(r"(?m)^(?P<indent>[ \t]*)(?P<key>[A-Za-z_][A-Za-z0-9_]*)\s*:.*$")
 _MYSQL_DSN = re.compile(
     r"^(?P<user>[^:@]*):(?P<password>[^@]*)@tcp\((?P<host>.+):(?P<port>\d+)\)"
 )
@@ -83,23 +87,35 @@ def plan_missing_env(placeholders, stored_env, config_id, fields, *, is_child: b
 
 
 def merge_missing_env(stored_env, additions) -> dict | None:
-    """带上完整已存 env 再加缺失键。只传缺失键时，合并会按新字典的键丢掉旧键。"""
+    """带上完整已存 env 再加缺失键。只传缺失键时，合并会按新字典的键丢掉旧键。
+
+    已存 env 不是字典时按空字典处理，有可补的键就写回完整字典。
+    """
     if not additions:
         return None
-    if not isinstance(stored_env, dict):
-        return None
-    merged = dict(stored_env)
+    stored = stored_env if isinstance(stored_env, dict) else {}
+    merged = dict(stored)
     merged.update(additions)
     return merged
 
 
-def restore_disk_template_variables(template: str, context: dict, raw_content: str, instance) -> None:
-    """把 flatten 对不上的落盘键填回 Jinja 变量。已是 ``{{ ... }}`` 的值不再代入。"""
+def quote_unquoted_jinja(raw_content: str) -> str:
+    """未加引号的 ``{{ var }}`` 会让 YAML 解析失败。先收成字符串，占位符本身保留。"""
+    if not isinstance(raw_content, str) or "{{" not in raw_content:
+        return raw_content or ""
+    return _UNQUOTED_JINJA.sub(lambda match: f'"{match.group(1)}"', raw_content)
+
+
+def restore_disk_template_variables(template: str, context: dict, raw_content: str, instance, env=None) -> set:
+    """把 flatten 对不上的落盘键填回 Jinja 变量。已是 ``{{ ... }}`` 的值不再代入。
+
+    返回已经从正文或解密后的 env 恢复的敏感变量名。没恢复到的，调用方保留原正文那一行。
+    """
     if not isinstance(context, dict):
-        return
+        return set()
     template = template or ""
     document = _load_toml_document(raw_content)
-    _restore_yaml_scalars(template, context, raw_content)
+    recovered = _restore_yaml_scalars(template, context, raw_content, env)
     _restore_simple_assignments(template, context, instance)
     _lift_http_headers(context)
     _restore_request_fields(template, context)
@@ -110,29 +126,45 @@ def restore_disk_template_variables(template: str, context: dict, raw_content: s
     _restore_endpoint_parts(template, context, instance)
     _restore_interval(context, instance)
     _drop_unresolved_durations(context)
+    return recovered
 
 
-def merged_env_for_redispatch(config_obj, stored_env, sibling_envs=None) -> dict | None:
-    """按当前采集器启动参数和插件 UI 默认值，算出要写回的完整 env。没有可补的键时返回 None。"""
-    if not isinstance(stored_env, dict):
-        return None
+def merged_env_for_redispatch(config_obj, stored_env, sibling_envs=None, *, bare_on_child: bool = False) -> dict | None:
+    """按当前采集器启动参数和插件 UI 默认值，算出要写回的完整 env。没有可补的键时返回 None。
+
+    已存 env 不是字典时按空字典处理。父配置行不存在时，子配置同时写入裸键，
+    因为 ``get_node_config_env`` 合并子 env 且不剥后缀。
+    """
+    stored = stored_env if isinstance(stored_env, dict) else {}
     placeholders = _placeholders_for_config(config_obj)
     if not placeholders:
         return None
+    fields = _ui_fields(config_obj)
+    is_child = bool(getattr(config_obj, "is_child", False))
     additions = plan_missing_env(
         placeholders,
-        stored_env,
+        stored,
         getattr(config_obj, "id", ""),
-        _ui_fields(config_obj),
-        is_child=bool(getattr(config_obj, "is_child", False)),
+        fields,
+        is_child=is_child,
         sibling_envs=sibling_envs,
     )
-    return merge_missing_env(stored_env, additions)
+    if bare_on_child and is_child:
+        bare = plan_missing_env(
+            placeholders,
+            stored,
+            getattr(config_obj, "id", ""),
+            fields,
+            is_child=False,
+            sibling_envs=sibling_envs,
+        )
+        additions = {**(additions or {}), **(bare or {})}
+    return merge_missing_env(stored, additions)
 
 
 def sibling_child_envs(node_mgmt, config_obj) -> list:
-    """同一实例、同一插件的子配置 ``(id, env_config)``。主配置用它们的后缀键补裸键。"""
-    if getattr(config_obj, "is_child", False) or node_mgmt is None:
+    """同一实例、同一插件的子配置 ``(id, env_config)``。主配置和父配置补裸键时都读这些后缀。"""
+    if node_mgmt is None:
         return []
     from apps.monitor.models import CollectConfig
 
@@ -157,9 +189,143 @@ def sibling_child_envs(node_mgmt, config_obj) -> list:
     return [(row.get("id"), row.get("env_config")) for row in rows if isinstance(row, dict)]
 
 
-def _placeholders_for_config(config_obj) -> list[str]:
-    from apps.node_mgmt.models.sidecar import Collector
+def place_process_bare_env(node_mgmt, config_obj, sibling_envs=None) -> bool:
+    """把启动参数里的裸键写进节点 ``get_node_config_env`` 会读到的 CollectorConfiguration。
 
+    子配置在节点侧挂在父配置上。父行已有裸键不覆盖；否则用同实例子配置的后缀值；
+    再没有才用插件 UI 的新建默认。父行确实不存在时返回 False，调用方把裸键写进子 env。
+    """
+    if not bool(getattr(config_obj, "is_child", False)):
+        return True
+    parent = _child_parent_configuration(node_mgmt, config_obj)
+    if parent is None:
+        return False
+    targets = []
+    if _collector_has_placeholders(parent.get("collector_name")):
+        targets.append(parent)
+    for candidate in _process_configurations(config_obj, parent):
+        if all(candidate["id"] != target["id"] for target in targets):
+            targets.append(candidate)
+    fields = _ui_fields(config_obj)
+    for target in targets:
+        placeholders = _placeholders_for_names([target.get("collector_name")])
+        if not placeholders:
+            continue
+        env = target.get("env_config") if isinstance(target.get("env_config"), dict) else {}
+        additions = plan_missing_env(
+            placeholders,
+            env,
+            target.get("id") or "",
+            fields,
+            is_child=False,
+            sibling_envs=sibling_envs,
+        )
+        merged = merge_missing_env(env, additions)
+        if merged is None:
+            continue
+        try:
+            node_mgmt.update_config_content(target["id"], "", merged)
+        except Exception as exc:
+            logger.warning(
+                "event=collect_config_process_env_skipped config_id=%s failed_stage=write_env error_type=%s",
+                target.get("id"),
+                type(exc).__name__,
+            )
+    return True
+
+
+def rendered_blocks_missing_row(rendered: str, fields) -> bool:
+    """补建缺失行时，必填连接信息仍是模板占位符就不创建，避免编造地址或账号。"""
+    holes = set(re.findall(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)", rendered or ""))
+    if not holes:
+        return False
+    required = set()
+    for field in fields or []:
+        if not isinstance(field, dict) or not field.get("required"):
+            continue
+        name = str(field.get("name") or "")
+        if name.upper().startswith("ENV_"):
+            name = name[4:]
+        if name:
+            required.add(name)
+    return bool(holes & required)
+
+
+def _child_parent_configuration(node_mgmt, config_obj):
+    rows = node_mgmt.get_child_configs_by_ids([config_obj.id]) or []
+    row = next((item for item in rows if isinstance(item, dict)), None)
+    parent_id = (row or {}).get("collector_config_id")
+    if not parent_id:
+        return None
+    parents = node_mgmt.get_configs_by_ids([parent_id]) or []
+    parent = next((item for item in parents if isinstance(item, dict)), None)
+    if parent is None:
+        return None
+    env = parent.get("env_config")
+    return {
+        "id": parent_id,
+        "env_config": env if isinstance(env, dict) else {},
+        "collector_name": (row or {}).get("collector_name") or "",
+    }
+
+
+def _process_configurations(config_obj, parent):
+    """插件采集器（不是子配置挂上的 Telegraf）在同一节点上的配置。多份且对不上实例时不猜。"""
+    from apps.monitor.models import CollectConfig
+    from apps.node_mgmt.models.sidecar import CollectorConfiguration, NodeCollectorConfiguration
+
+    plugin = getattr(config_obj, "monitor_plugin", None)
+    names = []
+    for raw in (
+        getattr(plugin, "collector", None) if plugin is not None else None,
+        getattr(plugin, "name", None) if plugin is not None else None,
+    ):
+        text = str(raw or "").strip()
+        if text and text not in names and text != (parent or {}).get("collector_name"):
+            names.append(text)
+    if not names:
+        return []
+    instance_id = getattr(config_obj, "monitor_instance_id", None) or getattr(
+        getattr(config_obj, "monitor_instance", None), "id", None
+    )
+    plugin_id = getattr(config_obj, "monitor_plugin_id", None) or getattr(plugin, "id", None)
+    base_ids = []
+    if instance_id and plugin_id:
+        base_ids = list(
+            CollectConfig.objects.filter(
+                monitor_instance_id=instance_id,
+                monitor_plugin_id=plugin_id,
+                is_child=False,
+            ).values_list("id", flat=True)
+        )
+    if base_ids:
+        rows = CollectorConfiguration.objects.filter(id__in=base_ids, collector__name__in=names).select_related("collector")
+        return [_configuration_target(row) for row in rows]
+    node_ids = list(
+        NodeCollectorConfiguration.objects.filter(collector_config_id=(parent or {}).get("id")).values_list("node_id", flat=True)
+    )
+    if not node_ids:
+        return []
+    rows = list(
+        CollectorConfiguration.objects.filter(nodes__id__in=node_ids, collector__name__in=names)
+        .select_related("collector")
+        .distinct()
+    )
+    if len(rows) != 1:
+        return []
+    return [_configuration_target(rows[0])]
+
+
+def _configuration_target(row):
+    env = row.env_config if isinstance(row.env_config, dict) else {}
+    return {"id": row.id, "env_config": env, "collector_name": row.collector.name}
+
+
+def _collector_has_placeholders(collector_name) -> bool:
+    return bool(_placeholders_for_names([collector_name]))
+
+
+def _placeholders_for_config(config_obj) -> list[str]:
     plugin = getattr(config_obj, "monitor_plugin", None)
     names = []
     for raw in (
@@ -170,9 +336,16 @@ def _placeholders_for_config(config_obj) -> list[str]:
         text = str(raw or "").strip()
         if text and text not in names:
             names.append(text)
-    if not names:
+    return _placeholders_for_names(names)
+
+
+def _placeholders_for_names(names) -> list[str]:
+    from apps.node_mgmt.models.sidecar import Collector
+
+    wanted = [str(name).strip() for name in names or [] if str(name or "").strip()]
+    if not wanted:
         return []
-    texts = Collector.objects.filter(name__in=names).values_list("execute_parameters", flat=True)
+    texts = Collector.objects.filter(name__in=wanted).values_list("execute_parameters", flat=True)
     ordered: list[str] = []
     seen: set[str] = set()
     for text in texts:
@@ -364,24 +537,32 @@ def _is_unresolved(value) -> bool:
     return isinstance(value, str) and bool(_JINJA_PLACEHOLDER.search(value))
 
 
-def _restore_yaml_scalars(template: str, context: dict, raw_content: str):
+def _restore_yaml_scalars(template: str, context: dict, raw_content: str, env=None) -> set:
     """YAML 顶层 ``key: {{ var }}`` 不在 toml flatten 的 config 段里，要从正文填回。
 
-    密码只认正文里的明文。env 里的同名值是密文，不能写进探针要读的正文，也不在这里加密。
-    已是 ``{{ ... }}`` 的值不代入，也不另编一个密码。
+    正文已是明文就用明文。正文是占位符时，若 env 里有密码则解密后放进渲染上下文。
+    解密失败的值视为密文，不写进正文。哪里都没有密码时不编一个，调用方保留原行。
     """
+    recovered: set[str] = set()
     assignments = list(_YAML_SCALAR.finditer(template or ""))
     if not assignments:
-        return
+        return recovered
     document = _load_yaml_document(raw_content)
     if not isinstance(document, dict):
         document = {}
+    config_id = context.get("config_id") or ""
     for match in assignments:
         var = match.group("quoted") or match.group("bare")
         value = document.get(match.group("key"))
         if _sensitive_name(var):
-            if isinstance(value, str) and not _is_unresolved(value):
+            if isinstance(value, str) and value != "" and not _is_unresolved(value):
                 context[var] = value
+                recovered.add(var)
+                continue
+            secret = _decrypted_secret(env, var, config_id) or _decrypted_secret(context, var, config_id)
+            if secret:
+                context[var] = secret
+                recovered.add(var)
             else:
                 context.pop(var, None)
             continue
@@ -391,6 +572,64 @@ def _restore_yaml_scalars(template: str, context: dict, raw_content: str):
         if current not in (None, "") and not _is_unresolved(current):
             continue
         context[var] = value
+    return recovered
+
+
+def retain_unrecovered_yaml_secrets(template: str, original: str, rendered: str, recovered) -> str:
+    """敏感项没有明文可写时，保留原正文那一行，避免重渲染把密码改成空。"""
+    if not template or not original or not rendered:
+        return rendered
+    recovered = recovered or set()
+    for match in _YAML_SCALAR.finditer(template):
+        var = match.group("quoted") or match.group("bare")
+        if not _sensitive_name(var) or var in recovered:
+            continue
+        original_line = _yaml_key_line(original, match.group("key"))
+        if original_line is None:
+            continue
+        rendered = _replace_yaml_key_line(rendered, match.group("key"), original_line)
+    return rendered
+
+
+def _yaml_key_line(content: str, key: str):
+    for match in _YAML_KEY_LINE.finditer(content or ""):
+        if match.group("key") == key:
+            return match.group(0)
+    return None
+
+
+def _replace_yaml_key_line(content: str, key: str, line: str) -> str:
+    match = next((item for item in _YAML_KEY_LINE.finditer(content or "") if item.group("key") == key), None)
+    if match is None:
+        return content
+    return content[: match.start()] + line + content[match.end() :]
+
+
+def _decrypted_secret(mapping, var: str, config_id) -> str | None:
+    if not isinstance(mapping, dict):
+        return None
+    targets = {str(var or "").upper(), _suffix_key(var, config_id)}
+    for key, value in mapping.items():
+        if str(key).upper() not in targets:
+            continue
+        plain = _plaintext_from_ciphertext(value)
+        if plain:
+            return plain
+    return None
+
+
+def _plaintext_from_ciphertext(value) -> str | None:
+    """库里的密码是密文。解不出明文就返回 None，避免把密文写进探针正文。"""
+    if not isinstance(value, str) or not value.strip() or _is_unresolved(value):
+        return None
+    from apps.core.utils.crypto.aes_crypto import AESCryptor
+
+    cryptor = AESCryptor()
+    outer = cryptor.try_decode(value.strip())
+    if not outer:
+        return None
+    inner = cryptor.try_decode(outer)
+    return inner or outer
 
 
 def _load_yaml_document(raw_content):
@@ -401,7 +640,7 @@ def _load_yaml_document(raw_content):
     except Exception:
         return {}
     try:
-        parsed = yaml.safe_load(raw_content)
+        parsed = yaml.safe_load(quote_unquoted_jinja(raw_content))
     except Exception:
         return {}
     return parsed if isinstance(parsed, dict) else {}

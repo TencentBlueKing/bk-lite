@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib
+import uuid
 from collections import defaultdict
 from urllib.parse import urlparse
 
@@ -421,10 +422,13 @@ class CollectConfigUpdateService:
             except Exception as exc:
                 raise BaseAppException("采集配置内容无法解析，无法按新模板重渲染") from exc
         elif config_obj.file_type == "yaml" and raw_content:
+            from apps.monitor.services.collect_config_rerender import quote_unquoted_jinja
+
             try:
-                parsed = ConfigFormat.yaml_to_dict(raw_content) or {}
-            except Exception as exc:
-                raise BaseAppException("采集配置内容无法解析，无法按新模板重渲染") from exc
+                parsed = ConfigFormat.yaml_to_dict(quote_unquoted_jinja(raw_content)) or {}
+            except Exception:
+                # 占位符收成字符串后仍解析不了时，继续用 env 和实例上下文重渲染，不整条跳过。
+                parsed = {}
 
         context = _flatten_parsed_content(parsed)
         context.update(_unwrap_env_config(payload.get("env_config") or {}, config_obj.id))
@@ -468,6 +472,168 @@ class CollectConfigUpdateService:
             node_mgmt.update_config_content(config_obj.id, content, env_config)
 
     @staticmethod
+    def _ensure_missing_rows(node_mgmt, plugin, configs):
+        """插件同时有 base/child 模板、实例却缺一行时，按当前模板补建并挂到已有父配置。"""
+        if not configs:
+            return []
+        templates = list(MonitorPluginConfigTemplate.objects.filter(plugin=plugin))
+        created = []
+        present_base = {row.config_type for row in configs if not row.is_child}
+        present_child = {row.config_type for row in configs if row.is_child}
+        for template in templates:
+            is_child = template.config_type == "child"
+            present = present_child if is_child else present_base
+            if template.type in present:
+                continue
+            row = CollectConfigUpdateService._create_missing_row(node_mgmt, plugin, configs, template, is_child)
+            if row is None:
+                continue
+            created.append(row)
+            present.add(template.type)
+        return created
+
+    @staticmethod
+    def _create_missing_row(node_mgmt, plugin, configs, template, is_child):
+        from apps.monitor.services.collect_config_rerender import (
+            _ui_fields,
+            merged_env_for_redispatch,
+            rendered_blocks_missing_row,
+            restore_disk_template_variables,
+            sibling_child_envs,
+        )
+        from apps.monitor.utils.plugin_controller import Controller
+        from apps.node_mgmt.models.sidecar import CollectorConfiguration
+
+        source = configs[0]
+        node_id = CollectConfigUpdateService._node_id_for_configs(configs)
+        collector_name = "Telegraf" if is_child else str(plugin.collector or plugin.name or "").strip()
+        if not node_id or not collector_name:
+            return None
+        try:
+            payload = CollectConfigUpdateService._load_node_payload(node_mgmt, source)
+            original = CollectConfigUpdateService._raw_content(source, payload)
+            context = CollectConfigUpdateService._build_render_context(source, payload)
+            stored_env = payload.get("env_config") if isinstance(payload.get("env_config"), dict) else {}
+            restore_disk_template_variables(template.content, context, original, source.monitor_instance, env=stored_env)
+            rendered = Controller(
+                {
+                    "collector": collector_name,
+                    "collect_type": source.collect_type,
+                    "monitor_plugin_id": plugin.id,
+                }
+            ).render_template(template.content, context, escape_toml_strings=template.file_type == "toml")
+        except Exception as exc:
+            logger.warning(
+                "event=collect_config_missing_row_skipped plugin_id=%s template_type=%s failed_stage=render error_type=%s",
+                plugin.id,
+                template.type,
+                type(exc).__name__,
+            )
+            return None
+        if rendered_blocks_missing_row(rendered, _ui_fields(source)):
+            return None
+        instance = source.monitor_instance
+        config_id = uuid.uuid4().hex
+        if not is_child:
+            existing = list(
+                CollectorConfiguration.objects.filter(nodes__id=node_id, collector__name=collector_name).distinct()
+            )
+            if len(existing) > 1:
+                return None
+            if len(existing) == 1 and not CollectConfig.objects.filter(id=existing[0].id).exists():
+                config_id = existing[0].id
+            elif len(existing) == 1:
+                return None
+        placeholder = type("MissingDispatch", (), {})()
+        placeholder.id = config_id
+        placeholder.is_child = is_child
+        placeholder.collector = collector_name
+        placeholder.monitor_plugin = plugin
+        placeholder.monitor_plugin_id = plugin.id
+        placeholder.monitor_instance_id = instance.id
+        placeholder.monitor_instance = instance
+        env_config = merged_env_for_redispatch(
+            placeholder,
+            {},
+            sibling_envs=sibling_child_envs(node_mgmt, source),
+        ) or {}
+        try:
+            if not is_child and not CollectorConfiguration.objects.filter(id=config_id).exists():
+                node_mgmt.batch_create_configs_and_child_configs(
+                    [
+                        {
+                            "id": config_id,
+                            "name": f"{collector_name}-{config_id}",
+                            "content": rendered,
+                            "node_id": node_id,
+                            "collector_name": collector_name,
+                            "env_config": env_config,
+                        }
+                    ],
+                    [],
+                )
+            elif is_child:
+                node_mgmt.batch_create_configs_and_child_configs(
+                    [],
+                    [
+                        {
+                            "id": config_id,
+                            "collect_type": source.collect_type,
+                            "type": template.type,
+                            "content": rendered,
+                            "node_id": node_id,
+                            "collector_name": collector_name,
+                            "env_config": env_config,
+                        }
+                    ],
+                )
+        except Exception as exc:
+            logger.warning(
+                "event=collect_config_missing_row_skipped plugin_id=%s template_type=%s failed_stage=create error_type=%s",
+                plugin.id,
+                template.type,
+                type(exc).__name__,
+            )
+            return None
+        if CollectConfig.objects.filter(id=config_id).exists():
+            return None
+        CollectConfig.objects.create(
+            id=config_id,
+            collector=collector_name,
+            monitor_instance=instance,
+            monitor_plugin=plugin,
+            collect_type=source.collect_type,
+            config_type=template.type,
+            file_type=template.file_type,
+            is_child=is_child,
+            content_hand_edited=False,
+        )
+        return (
+            CollectConfig.objects.select_related("monitor_instance__monitor_object", "monitor_plugin")
+            .filter(id=config_id)
+            .first()
+        )
+
+    @staticmethod
+    def _node_id_for_configs(configs):
+        instance = getattr(configs[0], "monitor_instance", None)
+        node_id = getattr(instance, "node_id", None) or ""
+        if node_id:
+            return node_id
+        from apps.node_mgmt.models.sidecar import ChildConfig, NodeCollectorConfiguration
+
+        for config in configs:
+            config_id = config.id
+            if config.is_child:
+                config_id = ChildConfig.objects.filter(id=config.id).values_list("collector_config_id", flat=True).first()
+            if not config_id:
+                continue
+            found = NodeCollectorConfiguration.objects.filter(collector_config_id=config_id).values_list("node_id", flat=True).first()
+            if found:
+                return found
+        return ""
+
+    @staticmethod
     def _rerender_one(
         node_mgmt: NodeMgmt,
         config_obj: CollectConfig,
@@ -485,16 +651,27 @@ class CollectConfigUpdateService:
         context = CollectConfigUpdateService._build_render_context(config_obj, payload)
         from apps.monitor.services.collect_config_rerender import (
             merged_env_for_redispatch,
+            place_process_bare_env,
             restore_disk_template_variables,
+            retain_unrecovered_yaml_secrets,
             sibling_child_envs,
         )
 
-        restore_disk_template_variables(template.content, context, original, config_obj.monitor_instance)
-        stored_env = payload.get("env_config") if isinstance(payload.get("env_config"), dict) else None
+        stored_env = payload.get("env_config") if isinstance(payload.get("env_config"), dict) else {}
+        recovered_secrets = restore_disk_template_variables(
+            template.content,
+            context,
+            original,
+            config_obj.monitor_instance,
+            env=stored_env,
+        )
+        sibling_envs = sibling_child_envs(node_mgmt, config_obj)
+        parent_exists = place_process_bare_env(node_mgmt, config_obj, sibling_envs)
         env_to_write = merged_env_for_redispatch(
             config_obj,
             stored_env,
-            sibling_envs=sibling_child_envs(node_mgmt, config_obj),
+            sibling_envs=sibling_envs,
+            bare_on_child=bool(getattr(config_obj, "is_child", False) and not parent_exists),
         )
         controller = Controller(
             {
@@ -509,6 +686,7 @@ class CollectConfigUpdateService:
                 context,
                 escape_toml_strings=config_obj.file_type == "toml",
             )
+            rendered = retain_unrecovered_yaml_secrets(template.content, original, rendered, recovered_secrets)
         except Exception as exc:
             raise BaseAppException("采集配置重渲染失败") from exc
         if config_obj.vault_credential_id:
@@ -646,6 +824,13 @@ class CollectConfigUpdateService:
                 # 无权限的请求实例按条跳过，避免整批失败。
                 skipped.append({"instance_id": instance_id, "reason": "unauthorized"})
                 continue
+            should_fill_rows = bool(force_redispatch or discard_hand_edited or any(is_config_stale(row, plugin) for row in instance_configs))
+            if should_fill_rows:
+                instance_configs = list(instance_configs) + CollectConfigUpdateService._ensure_missing_rows(
+                    node_mgmt,
+                    plugin,
+                    instance_configs,
+                )
             instance_updated = False
             instance_edited = False
             instance_failed = False
