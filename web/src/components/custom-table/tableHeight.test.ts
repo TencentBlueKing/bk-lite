@@ -64,6 +64,34 @@ describe('resolveTableDimensions', () => {
     expect(dimensions.containerHeight).toBe(712);
   });
 
+  it('keeps an unpaginated middle viewport table on the pre-density outer box', () => {
+    const viewportHeight = 840;
+    const dimensions = resolveTableDimensions({
+      scrollY: 'calc(100vh - 450px)',
+      viewportHeight,
+      parentHeight: 0,
+      size: 'middle',
+      hasPagination: false,
+    });
+    expect(dimensions.tableHeight).toBe(410);
+    expect(viewportHeight - (dimensions.tableHeight ?? 0)).toBe(430);
+    expect(dimensions.containerHeight).toBe(445);
+  });
+
+  it('keeps an unpaginated small viewport table on the pre-density outer box', () => {
+    const viewportHeight = 800;
+    const dimensions = resolveTableDimensions({
+      scrollY: 'calc(100vh - 430px)',
+      viewportHeight,
+      parentHeight: 0,
+      size: 'small',
+      hasPagination: false,
+    });
+    expect(dimensions.tableHeight).toBe(382);
+    expect(viewportHeight - (dimensions.tableHeight ?? 0)).toBe(418);
+    expect(dimensions.containerHeight).toBe(417);
+  });
+
   it('fills the parent with the shorter middle header and does not shrink the container', () => {
     expect(resolveTableDimensions({
       scrollY: undefined,
