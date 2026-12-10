@@ -1,15 +1,15 @@
 import React from 'react';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
-import { App } from 'antd';
 import type { FormInstance } from 'antd';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useServiceDraft } from './use-service-draft';
+import { ItsmTestProvider } from '../test-utils';
 const api = vi.hoisted(() => ({ ready: true, portal: vi.fn(), ticketForm: vi.fn(), loadDrafts: vi.fn(), saveDraft: vi.fn(), createTicket: vi.fn(), useService: vi.fn() }));
 const router = vi.hoisted(() => ({ replace: vi.fn() }));
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => api }));
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
 const form = { setFieldsValue: vi.fn(), validateFields: vi.fn(), getFieldsValue: vi.fn() };
-const wrapper = ({ children }: { children: React.ReactNode }) => <App>{children}</App>;
+const wrapper = ({ children }: { children: React.ReactNode }) => <ItsmTestProvider>{children}</ItsmTestProvider>;
 afterEach(cleanup);
 beforeEach(() => {
   vi.resetAllMocks();

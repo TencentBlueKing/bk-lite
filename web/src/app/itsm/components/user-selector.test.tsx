@@ -1,11 +1,11 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { UserSelector } from './user-selector';
+import { renderItsm as render } from '../test-utils';
 const searchUsers = vi.hoisted(() => vi.fn().mockResolvedValue({ items: [{ username: 'alice', display_name: 'Alice' }], count: 1 }));
 const searchTransferCandidates = vi.hoisted(() => vi.fn());
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => ({ ready: true, searchUsers, searchTransferCandidates }) }));
-vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 it('隐藏或未展开的多个用户选择器不预加载，展开后按需查询', async () => {
   render(<><UserSelector ariaLabel="委托人" /><UserSelector ariaLabel="代理人" /></>);

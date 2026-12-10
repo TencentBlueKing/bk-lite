@@ -4,15 +4,20 @@ type Config = Record<string, unknown>;
 export type BindingSource = 'item' | 'form' | 'system' | 'output' | 'literal';
 export interface Binding { source: BindingSource; key: string }
 export interface Option { value: string; label: string }
+type Translate = (id: string, defaultMessage?: string) => string;
 
 export function jobMode(config: Config) {
   return config.mode === 'each' || (!config.mode && config.table_key) ? 'each' : 'once';
 }
 
-export function jobBadge(config: Config) {
-  if (jobMode(config) === 'once') return '作业 · 单次';
-  return config.dispatch_mode === 'parallel' || (!config.dispatch_mode && !config.batch_size)
-    ? '作业 · 逐项并发' : `作业 · 每批 ${config.batch_size || 1} 项`;
+export function jobBadge(config: Config, t?: Translate) {
+  const job = t ? t('itsm.design.jobBadge.job', '作业') : '作业';
+  if (jobMode(config) === 'once') return `${job} · ${t ? t('itsm.design.jobBadge.once', '单次') : '单次'}`;
+  if (config.dispatch_mode === 'parallel' || (!config.dispatch_mode && !config.batch_size)) {
+    return `${job} · ${t ? t('itsm.design.jobBadge.eachParallel', '逐项并发') : '逐项并发'}`;
+  }
+  const batch = t ? t('itsm.design.jobBadge.batchSize', '每批 {count} 项') : '每批 {count} 项';
+  return `${job} · ${batch.replace('{count}', String(config.batch_size || 1))}`;
 }
 
 export function jobBindings(config: Config): Record<string, Binding> {

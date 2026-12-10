@@ -1,8 +1,9 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TicketHistory } from './ticket-history';
 import type { TicketHistoryItem, TicketProgressNode } from '../types';
+import { renderItsm as render } from '../test-utils';
 
 vi.mock('./ticket-collaboration', () => ({ formatTicketTime: (value: string) => value }));
 afterEach(cleanup);

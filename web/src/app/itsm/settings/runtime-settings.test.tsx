@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultBasicSettings, ItsmRuntimeSettingsProvider, useItsmRuntimeSettings } from './runtime-settings';
+import { renderItsm } from '../test-utils';
 
 const get = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({ usePathname: () => '/itsp/portal' }));
@@ -34,5 +35,15 @@ describe('IT服务台基础设置运行时', () => {
     expect(screen.getByText('运维服务台')).toBeTruthy();
     view.unmount();
     expect(document.title).toBe('BlueKing Lite');
+  });
+
+  it('英文界面翻译默认页签，保留管理员自定义页签', async () => {
+    document.title = 'BlueKing Lite';
+    get.mockResolvedValue(defaultBasicSettings);
+    const view = renderItsm(<ItsmRuntimeSettingsProvider><RuntimeConsumer /></ItsmRuntimeSettingsProvider>, { locale: 'en' });
+    await waitFor(() => expect(document.title).toBe('IT Service Portal - BlueKing Lite'));
+    fireEvent.click(screen.getByRole('button', { name: '应用已保存的设置' }));
+    await waitFor(() => expect(document.title).toBe('运维工作台 - BlueKing Lite'));
+    view.unmount();
   });
 });

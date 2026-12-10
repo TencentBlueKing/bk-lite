@@ -6,6 +6,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import AIEditor from '@/app/opspilot/components/ai-editor';
 import type { FormFieldSchema } from '../types';
 import { UserSelector } from './user-selector';
+import { useTranslation } from '@/utils/i18n';
 
 function RichTextField({
   disabled,
@@ -99,13 +100,14 @@ function CascadeField({ field, treeData = field.source?.options || [], ...props 
   field: FormFieldSchema;
   treeData?: TreeOption[];
 }) {
+  const { t } = useTranslation();
   const nodes = cascadeNodes(treeData, Boolean(field.cascadeAnyLevel));
   return <TreeSelect {...props} treeData={nodes} treeNodeLabelProp={field.showCascadePath === false ? 'label' : 'path'}
     fieldNames={{ label: 'label', value: 'value', children: 'children' }} multiple={field.type === 'multiCascade'}
-    showSearch treeNodeFilterProp="label" placeholder={field.placeholder || '请选择'} />;
+    showSearch treeNodeFilterProp="label" placeholder={field.placeholder || t('itsm.common.pleaseSelect')} />;
 }
 
-export function basicFieldControl(field: FormFieldSchema, disabled: boolean) {
+export function basicFieldControl(field: FormFieldSchema, disabled: boolean, placeholder = '') {
   if (field.type === 'number') {
     return <InputNumber className="w-full" disabled={disabled} placeholder={field.placeholder} min={numericProp(field.props?.min)} max={numericProp(field.props?.max)} precision={numericProp(field.props?.precision)} />;
   }
@@ -133,14 +135,14 @@ export function basicFieldControl(field: FormFieldSchema, disabled: boolean) {
     return <DatePicker.RangePicker className="w-full" disabled={disabled} />;
   }
   if (field.type === 'user' || field.type === 'multiUser') {
-    return <UserSelector multiple={field.type === 'multiUser'} disabled={disabled} placeholder={field.placeholder || '搜索用户'} />;
+    return <UserSelector multiple={field.type === 'multiUser'} disabled={disabled} placeholder={field.placeholder || placeholder} />;
   }
   if (field.type === 'cascade' || field.type === 'multiCascade') {
     return <CascadeField field={field} disabled={disabled} />;
   }
   if (field.type === 'select' || field.type === 'multiselect') {
     const multiple = field.type === 'multiselect';
-    return <Select mode={multiple ? 'multiple' : undefined} disabled={disabled} options={field.source?.options || []} placeholder={field.placeholder || '请选择'} />;
+    return <Select mode={multiple ? 'multiple' : undefined} disabled={disabled} options={field.source?.options || []} placeholder={field.placeholder || placeholder} />;
   }
   if (field.type === 'richtext') {
     return <RichTextField disabled={disabled} placeholder={field.placeholder} />;

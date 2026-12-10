@@ -1,8 +1,9 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { NodeSettings } from './node-settings';
 import type { CanvasNodeData } from '../constants/demo-flow';
+import { renderItsm as render, renderItsm } from '../test-utils';
 const listWorkflowHandlerGroupOptions = vi.hoisted(() => vi.fn().mockResolvedValue({ items: [{ id: 7, name: '服务台' }] }));
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => ({ ready: true, listWorkflowHandlerGroupOptions }) }));
 vi.mock('./user-selector', () => ({
@@ -126,8 +127,8 @@ it('在同一节点编辑按钮名称与顺序，预览生效并移除停用按�
   render(<NodeSettings data={{ ...data, actions: ['approve', 'reject', 'return'], requiredOpinionActions: ['approve'] }} fields={fields} onChange={change} />);
   fireEvent.click(screen.getByRole('button', { name: '配置节点' }));
   fireEvent.click(await screen.findByRole('tab', { name: '操作按钮' }));
-  fireEvent.change(screen.getByRole('textbox', { name: '同意按钮名称' }), { target: { value: '  批准申请  ' } });
-  fireEvent.change(screen.getByRole('textbox', { name: '回退按钮名称' }), { target: { value: '发回补全' } });
+  fireEvent.change(screen.getByRole('textbox', { name: '同意显示名称' }), { target: { value: '  批准申请  ' } });
+  fireEvent.change(screen.getByRole('textbox', { name: '回退显示名称' }), { target: { value: '发回补全' } });
   fireEvent.click(screen.getByRole('button', { name: '上移拒绝' }));
   fireEvent.click(screen.getByRole('checkbox', { name: '回退' }));
   fireEvent.click(screen.getByRole('tab', { name: '节点预览' }));
@@ -149,7 +150,7 @@ it('删除按钮行会停用该操作并清掉名称与必填意见', async () =
   fireEvent.click(screen.getByRole('button', { name: '配置节点' }));
   fireEvent.click(await screen.findByRole('tab', { name: '操作按钮' }));
   fireEvent.click(screen.getByRole('button', { name: '删除回退' }));
-  expect(screen.queryByRole('textbox', { name: '回退按钮名称' })).toBeNull();
+  expect(screen.queryByRole('textbox', { name: '回退显示名称' })).toBeNull();
   expect(screen.getByRole('checkbox', { name: '回退' })).toHaveProperty('checked', false);
   fireEvent.click(screen.getByRole('button', { name: '应用到流程草稿' }));
   await waitFor(() => expect(change).toHaveBeenCalledWith(expect.objectContaining({
@@ -164,7 +165,7 @@ it('只改旧节点名称时保留隐式启用规则，清空名称后恢复默�
   render(<NodeSettings data={data} fields={fields} onChange={change} />);
   fireEvent.click(screen.getByRole('button', { name: '配置节点' }));
   fireEvent.click(await screen.findByRole('tab', { name: '操作按钮' }));
-  const name = screen.getByRole('textbox', { name: '同意按钮名称' });
+  const name = screen.getByRole('textbox', { name: '同意显示名称' });
   fireEvent.change(name, { target: { value: '通过审批' } });
   fireEvent.change(name, { target: { value: ' ' } });
   fireEvent.click(screen.getByRole('tab', { name: '节点预览' }));
@@ -185,4 +186,11 @@ it('服务处理组来源显示在节点抽屉，由服务配置办理人', asyn
   expect(within(drawer).getByText('办理人来自提单服务在服务管理中绑定的处理组。')).toBeTruthy();
   expect(within(drawer).queryByRole('button', { name: '处理人来源说明' })).toBeNull();
   expect(within(drawer).queryByText('用户选择器')).toBeNull();
+});
+
+it('节点设置在英文环境显示本地化控件', async () => {
+  renderItsm(<NodeSettings data={data} fields={fields} onChange={vi.fn()} />, { locale: 'en' });
+  fireEvent.click(screen.getByRole('button', { name: 'Configure node' }));
+  expect(await screen.findByRole('tab', { name: 'Assignees' })).toBeTruthy();
+  expect(screen.getByRole('combobox', { name: 'Assignee source' })).toBeTruthy();
 });

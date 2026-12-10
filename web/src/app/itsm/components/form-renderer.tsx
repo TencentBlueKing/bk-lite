@@ -12,9 +12,11 @@ import { TableField, SignatureField, isRequiredColumn } from './structured-field
 import { FieldFetchControl, type FetchContext } from './field-fetch-control';
 import { matches } from './form-conditions';
 import { SubProcessField } from './subprocess-field';
+import { useTranslation } from '@/utils/i18n';
 
 function AttachmentField({ disabled, value, onChange, field, context }: { field: string; context?: FetchContext; disabled: boolean; value?: string[]; onChange?: (value: string[]) => void }) {
   const api = useItsmApi();
+  const { t } = useTranslation();
   return (
     <Upload
       disabled={disabled}
@@ -24,17 +26,17 @@ function AttachmentField({ disabled, value, onChange, field, context }: { field:
           const signed = await api.presignAttachment(file.name, context?.ticket_id, context?.ticket_id ? { field, task_id: context.task_id } : undefined) as { url: string; object_name: string };
           const response = await fetch(signed.url, { method: 'PUT', body: file });
           if (!response.ok) {
-            throw new Error('上传失败');
+            throw new Error(t('itsm.renderer.uploadFailed'));
           }
           onChange?.([...(value || []), signed.object_name]);
           options.onSuccess?.({});
         } catch (error) {
-          showItsmError(error, '上传失败', message.error);
+          showItsmError(error, t('itsm.renderer.uploadFailed'), message.error);
           options.onError?.(error as Error);
         }
       }}
     >
-      <Button disabled={disabled}>上传附件</Button>
+      <Button disabled={disabled}>{t('itsm.renderer.uploadAttachment')}</Button>
     </Upload>
   );
 }
@@ -51,17 +53,17 @@ interface FormRendererProps {
 }
 
 const TABLE_TYPES = new Set(['table', 'nestedTable', 'task', 'cab']);
-const control = (field: FormFieldSchema, disabled: boolean, context?: FetchContext, fieldPerm?: FormRendererProps['fieldPerm']) => {
+const control = (field: FormFieldSchema, disabled: boolean, t: ReturnType<typeof useTranslation>['t'], context?: FetchContext, fieldPerm?: FormRendererProps['fieldPerm']) => {
   if (field.type === 'calculate') {
     return <InputNumber className="w-full" disabled placeholder={field.placeholder || String(field.props?.expr || '')} />;
   }
   if (field.type === 'organization' || field.type === 'userGroup' || field.type === 'multiUserGroup' || field.type === 'group') {
     const multiple = field.type === 'multiUserGroup' || field.type === 'group';
-    return <GroupTreeSelect multiple={multiple} showSearch disabled={disabled} placeholder={field.placeholder || '选择组织'} />;
+    return <GroupTreeSelect multiple={multiple} showSearch disabled={disabled} placeholder={field.placeholder || t('itsm.renderer.selectOrganization')} />;
   }
   if (field.type === 'cmdb' || field.type === 'multiCmdb' || field.type === 'singleAssociateConfig' || field.type === 'associateConfig') {
     const multiple = field.type === 'multiCmdb' || field.type === 'associateConfig';
-    return <Select mode={multiple ? 'multiple' : undefined} disabled={disabled} options={field.source?.options || []} placeholder={field.placeholder || '请选择'} />;
+    return <Select mode={multiple ? 'multiple' : undefined} disabled={disabled} options={field.source?.options || []} placeholder={field.placeholder || t('itsm.renderer.select')} />;
   }
   if (field.type === 'description') {
     return <div>{field.hint || field.label}</div>;
@@ -77,7 +79,7 @@ const control = (field: FormFieldSchema, disabled: boolean, context?: FetchConte
   }
   if (field.type === 'link') {
     const href = String(field.props?.href || '');
-    return href ? <a className="text-sm text-[var(--color-primary)]" href={href} target="_blank" rel="noreferrer">{field.label || href}</a> : <span className="text-sm text-[var(--color-text-3)]">未设置链接</span>;
+    return href ? <a className="text-sm text-[var(--color-primary)]" href={href} target="_blank" rel="noreferrer">{field.label || href}</a> : <span className="text-sm text-[var(--color-text-3)]">{t('itsm.renderer.linkMissing')}</span>;
   }
   if (field.type === 'subProcessForm') {
     return <SubProcessField field={field} disabled={disabled} />;
@@ -88,7 +90,7 @@ const control = (field: FormFieldSchema, disabled: boolean, context?: FetchConte
   if (field.type === 'tab') {
     return null;
   }
-  return basicFieldControl(field, disabled);
+  return basicFieldControl(field, disabled, t('itsm.common.pleaseSelect'));
 };
 
 const emptyCell = (value: unknown) => value == null || value === '' || (Array.isArray(value) && !value.length);
@@ -101,6 +103,7 @@ function emptyTablePlaceholder(rows: unknown): boolean {
 const SPANS: Record<number, string> = { 3: 'col-span-3', 4: 'col-span-4', 6: 'col-span-6', 8: 'col-span-8', 9: 'col-span-9', 12: 'col-span-12', 24: 'col-span-12' };
 
 function FieldItems({ fields, fieldPerm, readOnly, fetchContext, rules = [] }: { rules?: FormSchema['rules']; fetchContext?: FetchContext; fields: FormFieldSchema[]; fieldPerm: NonNullable<FormRendererProps['fieldPerm']>; readOnly: boolean }) {
+  const { t } = useTranslation();
   return <>{fields.map((field) => <Form.Item key={field.key} noStyle shouldUpdate>
     {({ getFieldsValue }) => {
       const perm = fieldPerm[field.key] || fieldPerm['*'] || 'edit';
@@ -113,7 +116,7 @@ function FieldItems({ fields, fieldPerm, readOnly, fetchContext, rules = [] }: {
       if (field.type === 'tab' || field.type === 'section') {
         const children = <div className="grid grid-cols-12 gap-x-4"><FieldItems rules={rules} fields={field.children || []} fieldPerm={fieldPerm} readOnly={locked} fetchContext={fetchContext} /></div>;
         return <div className="col-span-12 mb-4! rounded-lg border border-[var(--color-border)] p-3">
-          {field.type === 'tab' ? <Tabs items={[{ key: field.key, label: field.label || '标签', children }]} /> : <><div className="mb-4 text-sm font-medium text-[var(--color-text-1)]">{field.label}</div>{children}</>}
+          {field.type === 'tab' ? <Tabs items={[{ key: field.key, label: field.label || t('itsm.renderer.tab'), children }]} /> : <><div className="mb-4 text-sm font-medium text-[var(--color-text-1)]">{field.label}</div>{children}</>}
         </div>;
       }
       const table = TABLE_TYPES.has(field.type);
@@ -123,7 +126,7 @@ function FieldItems({ fields, fieldPerm, readOnly, fetchContext, rules = [] }: {
         name={field.key} label={field.type === 'divider' ? undefined : field.label} extra={field.hint}
         validateTrigger={table ? [] : undefined}
         rules={locked ? [] : [
-          ...(required ? [table ? { type: 'array' as const, required: true, min: 1, message: '请至少添加一行',
+          ...(required ? [table ? { type: 'array' as const, required: true, min: 1, message: t('itsm.renderer.atLeastOneRow'),
             transform: (rows: unknown) => !requiredColumns.length && emptyTablePlaceholder(rows) ? [] : rows,
           } : { required: true }] : []),
           ...(requiredColumns.length ? [{
@@ -131,18 +134,19 @@ function FieldItems({ fields, fieldPerm, readOnly, fetchContext, rules = [] }: {
               if (!required && emptyTablePlaceholder(rows)) return;
               for (const [index, row] of (Array.isArray(rows) ? rows : []).entries()) {
                 const empty = requiredColumns.find(column => matches(column.visibleWhen, row || {}) && emptyCell(row?.[column.key]));
-                if (empty) throw new Error(`请填写第 ${index + 1} 行的${empty.label}`);
+                if (empty) throw new Error(t('itsm.renderer.requiredRowField', undefined, { row: index + 1, field: empty.label }));
               }
             },
           }] : []),
         ]}
         {...dateItemProps(field)}
-      >{field.fetch && fetchContext && !locked ? <FieldFetchControl field={field} context={fetchContext}>{control(field, locked, fetchContext, fieldPerm)!}</FieldFetchControl> : control(field, locked, fetchContext, fieldPerm)}</Form.Item>;
+      >{field.fetch && fetchContext && !locked ? <FieldFetchControl field={field} context={fetchContext}>{control(field, locked, t, fetchContext, fieldPerm)!}</FieldFetchControl> : control(field, locked, t, fetchContext, fieldPerm)}</Form.Item>;
     }}
   </Form.Item>)}</>;
 }
 
 export function FormRenderer({ fetchContext, form, hideSubmit = false, schema, initialValues, fieldPerm = {}, readOnly = false, onSubmit }: FormRendererProps) {
+  const { t } = useTranslation();
   const values = { ...initialValues };
   function initializeFields(fields: FormFieldSchema[]) {
     for (const field of fields) {
@@ -165,7 +169,7 @@ export function FormRenderer({ fetchContext, form, hideSubmit = false, schema, i
   return <Form form={form} layout="vertical" initialValues={values} onFinish={(values) => onSubmit(values as Record<string, unknown>)}>
     <Form.Item name="_field_receipts" hidden><Input /></Form.Item>
     {schema.fields?.length ? <div className="grid grid-cols-12 gap-x-4"><FieldItems rules={schema.rules} fields={schema.fields} fieldPerm={fieldPerm} readOnly={readOnly} fetchContext={fetchContext} /></div>
-    : <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-fill-1)] py-8"><Empty description="当前表单暂无可展示的字段内容" /></div>}
-    {readOnly || hideSubmit || !schema.fields?.length ? null : <div className="mt-2 flex justify-end border-t border-[var(--color-border)] pt-4"><Button type="primary" htmlType="submit">提交</Button></div>}
+    : <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-fill-1)] py-8"><Empty description={t('itsm.renderer.empty')} /></div>}
+    {readOnly || hideSubmit || !schema.fields?.length ? null : <div className="mt-2 flex justify-end border-t border-[var(--color-border)] pt-4"><Button type="primary" htmlType="submit">{t('itsm.renderer.submit')}</Button></div>}
   </Form>;
 }

@@ -1,11 +1,11 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Page from './page';
+import { renderItsm as render } from '../../test-utils';
 const api = vi.hoisted(() => ({ ready: true, listDictionaries: vi.fn(), listDictionaryItems: vi.fn(), createDictionaryItem: vi.fn() }));
 vi.mock('../../api/useItsmApi', () => ({ useItsmApi: () => api }));
-vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('@/app/itsm/components/itsm-list-table', () => ({ default: ({ dataSource, columns }: { dataSource: { id: number; name?: string; data?: Record<string, unknown> }[]; columns: { key: string; dataIndex?: string; render?: (v: unknown, row: unknown) => React.ReactNode }[] }) => <div role="table">{dataSource.map(row => <div key={row.id}>{columns.map(col => <span key={col.key}>{col.render ? col.render(undefined, row) : row.name}</span>)}</div>)}</div> }));
+vi.mock('@/app/itsm/components/itsm-list-table', () => ({ default: ({ dataSource, columns }: { dataSource: { id: number; name?: string; data?: Record<string, unknown> }[]; columns: { key: string; dataIndex?: string; render?: (v: unknown, row: unknown) => React.ReactNode }[] }) => <div role="table">{dataSource.map(row => <div key={row.id}>{columns.map(col => <span key={col.key}>{col.render ? col.render(col.dataIndex ? row[col.dataIndex] : undefined, row) : row.name}</span>)}</div>)}</div> }));
 Object.defineProperty(window, 'matchMedia', { writable: true, value: () => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn() }) });
 afterEach(cleanup);
 beforeEach(() => {
@@ -20,8 +20,9 @@ it('全局导入使用简洁文案', async () => {
 });
 it('弹窗管理字典项，编辑保留标识', async () => {
   render(<Page />);
-  fireEvent.click(await screen.findByRole('button',{name:'itsm.admin.items'}));
-  fireEvent.click(await screen.findByRole('button',{name:/编\s*辑/}));
+  fireEvent.click(await screen.findByRole('button', { name: '测试字典' }));
+  const drawer = await screen.findByRole('dialog');
+  fireEvent.click(within(drawer).getByRole('button',{name:/编\s*辑/}));
   const input = screen.getByRole('textbox',{name:'字典项标识'}) as HTMLInputElement;
   expect(input.disabled).toBe(true);
   fireEvent.change(screen.getByRole('textbox',{name:'字典项名称'}),{target:{value:'乙'}});
@@ -31,7 +32,7 @@ it('弹窗管理字典项，编辑保留标识', async () => {
 it('只读用户可打开字典项但不能修改', async () => {
   api.listDictionaryItems.mockResolvedValue({items:[],can_edit:false});
   render(<Page />);
-  fireEvent.click(await screen.findByRole('button',{name:'itsm.admin.items'}));
+  fireEvent.click(await screen.findByRole('button', { name: '测试字典' }));
   const dialog=await screen.findByRole('dialog');
   expect(within(dialog).queryByRole('button',{name:'新增字典项'})).toBeNull();
 });

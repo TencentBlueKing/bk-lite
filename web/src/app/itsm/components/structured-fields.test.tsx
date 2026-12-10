@@ -1,9 +1,16 @@
 import React from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { renderItsm, renderItsm as render } from '../test-utils';
 import { TableField, SignatureField } from './structured-fields';
 
 describe('结构化字段', () => {
+  it('英文环境翻译表格操作并保留用户列名', () => {
+    renderItsm(<TableField field={{ key: 'items', type: 'table', label: 'VMs', children: [{ key: 'name', type: 'input', label: 'VM name' }] }} value={[{ name: 'vm-01' }]} />, { locale: 'en' });
+    expect(screen.getByRole('columnheader', { name: 'VM name' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'View row 1' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add row' })).toBeTruthy();
+  });
   it('填写前按字段和节点权限标识必填列，只读模式隐藏标识', () => {
     const field = { key: 'items', type: 'table', label: '明细', children: [
       { key: 'name', type: 'input', label: '名称', required: true },

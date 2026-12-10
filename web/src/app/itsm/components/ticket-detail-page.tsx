@@ -78,7 +78,7 @@ function TicketDetailSkeleton({ label }: { label: string }) {
 }
 
 function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: number; serviceId?: number; fromTicketCenter?: boolean }) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const router = useRouter();
   const { settings } = useItsmRuntimeSettings();
   const api = useItsmApi();
@@ -177,7 +177,7 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
 
   const reconcileAuto = async (executionId: number, review: AutoExecutionReview) => {
     await api.reconcileAutoNode(ticketId, executionId, review);
-    message.success('已记录核对结果');
+    message.success(t('itsm.ticketHistory.reviewRecorded'));
     await load();
   };
 
@@ -185,7 +185,7 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
     setBusy(true);
     try {
       await api.retryAutoNode(ticketId, executionId);
-      message.success('已请求重试');
+      message.success(t('itsm.ticketHistory.retryRequested'));
       await load();
     } catch (error) {
       showItsmError(error, t('itsm.ticket.retryFailed'), message.error);
@@ -194,11 +194,11 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
     }
   };
 
-  if (serviceId && draft.error) return <Alert type="error" message={draft.error} action={<Button onClick={() => void draft.load()}>重试</Button>} />;
+  if (serviceId && draft.error) return <Alert type="error" message={draft.error} action={<Button onClick={() => void draft.load()}>{t('itsm.common.retry')}</Button>} />;
 
   if (loadError && !serviceId) return <Alert type="error" message={loadError} action={<div className="flex gap-2">
-    <ItsmBackButton href={fromTicketCenter ? TICKET_LIST_RETURN : '/itsp/tickets'} label="返回工单列表" />
-    <Button onClick={() => { selectedTaskId.current = undefined; void load(); }}>重试</Button>
+    <ItsmBackButton href={fromTicketCenter ? TICKET_LIST_RETURN : '/itsp/tickets'} label={t('itsm.ticket.backToList')} />
+    <Button onClick={() => { selectedTaskId.current = undefined; void load(); }}>{t('itsm.common.retry')}</Button>
   </div>} />;
 
   if (!ticket) {
@@ -212,6 +212,10 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
     && ['edit', 'editable', 'required'].includes(draft.fieldPerm.title || draft.fieldPerm['*'] || 'edit');
   const status = STATUS_LABEL[ticket.status];
   const backToPortal = serviceId && !fromTicketCenter;
+  const listFormat = new Intl.ListFormat(locale);
+  const currentNodeNames = listFormat.format(ticket.nodes.filter(node => node.state === 'current' || node.state === 'failed').map(node => node.name))
+    || listFormat.format(Array.from(new Set(ticket.tasks.map(task => task.node_name).filter(Boolean)))) || '—';
+  const currentAssignees = listFormat.format(Array.from(new Set(ticket.tasks.map(task => task.assignee).filter(Boolean)))) || '—';
 
   const resizeFlow = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -242,7 +246,7 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
             <ItsmBackButton href={backToPortal ? "/itsp/portal" : fromTicketCenter ? TICKET_LIST_RETURN : "/itsp/tickets"} label={t(backToPortal ? "itsm.ticket.backToPortal" : "itsm.ticket.backToList")} />
             {(serviceId ? draftTitleEditable : ticket.can_rename) ? (
               <EditableDesignerName name={serviceId ? (typeof draftTitle === 'string' ? draftTitle : '') : ticket.title}
-                fallback={ticket.title} label="工单标题" maxLength={200} prominent disabled={busy}
+                fallback={ticket.title} label={t('itsm.ticket.ticketTitle')} maxLength={200} prominent disabled={busy}
                 onSave={async title => {
                   if (serviceId) {
                     form.setFieldValue('title', title);
@@ -252,19 +256,19 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
                   }
                 }} />
             ) : <h1 title={ticket.title} className="!m-0 max-w-[min(50vw,28rem)] truncate !text-base !font-semibold text-[var(--color-text-1)]">{ticket.title}</h1>}
-            <Tag color={status?.color || 'default'}>{serviceId ? '待提单' : status ? t(status.id) : ticket.status}</Tag>
+            <Tag color={status?.color || 'default'}>{serviceId ? t('itsm.ticket.pendingSubmission') : status ? t(status.id) : ticket.status}</Tag>
             <span className="shrink-0 text-xs text-[var(--color-text-3)]">{ticket.sn}</span>
             {!serviceId && <TicketHeaderSocial ticketId={ticketId} sn={ticket.sn} />}
           </div>
-          <div className="flex flex-wrap items-center gap-2">{serviceId ? <><TicketFormTemplates serviceId={serviceId} form={form} fields={ticket.fields} disabled={busy} /><Button disabled={busy} onClick={() => void draft.save(false)}>保存草稿</Button><Button type="primary" loading={busy} onClick={() => void draft.save(true)}>提交申请</Button></> : <><span className="mr-2 inline-flex items-center gap-1">{ticket.nodes.length ? <Button type="text" className={`!m-0 !flex !items-center !gap-1 ${flowOpen ? '!rounded-md !bg-[var(--color-fill-1)] !px-2.5' : '!px-1'}`} aria-expanded={flowOpen} aria-label="流程图" onClick={() => setFlowOpen(value => !value)}>流程图 {flowOpen ? <DoubleRightOutlined className="rotate-90" /> : <DoubleRightOutlined className="-rotate-90" />}</Button> : null}<Tooltip title="刷新"><Button type="text" className="!px-1" aria-label="刷新" icon={<ReloadOutlined />} disabled={busy} onClick={() => { void load().catch((error: unknown) => showItsmError(error, t('itsm.common.refreshFailed'), message.error)); }} /></Tooltip><Tooltip title={t("itsm.print.action")}><Button type="text" className="!px-1" aria-label={t("itsm.print.action")} icon={<PrinterOutlined />} onClick={() => router.push(`/itsp/tickets/${ticketId}/print${fromTicketCenter ? "?from=tickets" : ""}`)} /></Tooltip></span><TicketActions ticket={ticket} busy={busy || Boolean(ticket.engine_pending || ticket.manual_recovery || ticket.start_recovery)} operate={operate} onTaskChange={taskId => void load(taskId)} /></>}</div>
+          <div className="flex flex-wrap items-center gap-2">{serviceId ? <><TicketFormTemplates serviceId={serviceId} form={form} fields={ticket.fields} disabled={busy} /><Button disabled={busy} onClick={() => void draft.save(false)}>{t('itsm.common.save')}</Button><Button type="primary" loading={busy} onClick={() => void draft.save(true)}>{t('itsm.ticket.submitApplication')}</Button></> : <><span className="mr-2 inline-flex items-center gap-1">{ticket.nodes.length ? <Button type="text" className={`!m-0 !flex !items-center !gap-1 ${flowOpen ? '!rounded-md !bg-[var(--color-fill-1)] !px-2.5' : '!px-1'}`} aria-expanded={flowOpen} aria-label={t('itsm.ticket.flow')} onClick={() => setFlowOpen(value => !value)}>{t('itsm.ticket.flow')} {flowOpen ? <DoubleRightOutlined className="rotate-90" /> : <DoubleRightOutlined className="-rotate-90" />}</Button> : null}<Tooltip title={t('itsm.ticketCenter.refreshList')}><Button type="text" className="!px-1" aria-label={t('itsm.ticketCenter.refreshList')} icon={<ReloadOutlined />} disabled={busy} onClick={() => { void load().catch((error: unknown) => showItsmError(error, t('itsm.common.refreshFailed'), message.error)); }} /></Tooltip><Tooltip title={t("itsm.print.action")}><Button type="text" className="!px-1" aria-label={t("itsm.print.action")} icon={<PrinterOutlined />} onClick={() => router.push(`/itsp/tickets/${ticketId}/print${fromTicketCenter ? "?from=tickets" : ""}`)} /></Tooltip></span><TicketActions ticket={ticket} busy={busy || Boolean(ticket.engine_pending || ticket.manual_recovery || ticket.start_recovery)} operate={operate} onTaskChange={taskId => void load(taskId)} /></>}</div>
         </div>
         <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-2 text-xs text-[var(--color-text-3)]">
-          <span>提单人：<span className="text-[var(--color-text-1)]">{ticket.creator}</span></span>
-          {!serviceId && <span>提单时间：<span className="text-[var(--color-text-1)]">{formatTicketTime(ticket.created_at)}</span></span>}
-          <span>流程：<span className="text-[var(--color-text-1)]">{ticket.workflow_name || '—'}</span></span>
-          <span>当前节点：<span className="text-[var(--color-text-1)]">{ticket.nodes.filter((node) => node.state === 'current' || node.state === 'failed').map((node) => node.name).join('、') || Array.from(new Set(ticket.tasks.map(task => task.node_name).filter(Boolean))).join('、') || '—'}</span></span>
-          {selectedTask && !ticket.nodes.some(node => node.id === selectedTask.node_id && node.state === 'current') && <span>当前待办：<span className="text-[var(--color-text-1)]">{selectedTask.node_name}</span></span>}
-          <span>当前处理人：<span className="text-[var(--color-text-1)]">{serviceId ? ticket.creator : Array.from(new Set(ticket.tasks.map((task) => task.assignee).filter(Boolean))).join('、') || '—'}</span></span>
+          <span>{t('itsm.ticketDetail.creator', undefined, { name: ticket.creator })}</span>
+          {!serviceId && <span>{t('itsm.ticketDetail.createdAt', undefined, { time: formatTicketTime(ticket.created_at) })}</span>}
+          <span>{t('itsm.ticketDetail.workflow', undefined, { name: ticket.workflow_name || '—' })}</span>
+          <span>{t('itsm.ticketDetail.currentNode', undefined, { name: currentNodeNames })}</span>
+          {selectedTask && !ticket.nodes.some(node => node.id === selectedTask.node_id && node.state === 'current') && <span>{t('itsm.ticketDetail.currentTask', undefined, { name: selectedTask.node_name })}</span>}
+          <span>{t('itsm.ticketDetail.currentHandler', undefined, { name: serviceId ? ticket.creator : currentAssignees })}</span>
         </div>
       </header>
 
@@ -274,38 +278,38 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
       <div className="flex min-h-0 flex-1 flex-col gap-3">
       {ticket.nodes.length && flowOpen ? <div className="relative shrink-0 overflow-visible rounded-md bg-[var(--color-bg)]" style={{ height: flowHeight }}>
         <div className="h-full overflow-hidden rounded-md"><TicketFlowBoard open nodes={ticket.nodes} edges={ticket.edges || []} /></div>
-        <div role="separator" aria-orientation="horizontal" aria-label="调整流程图高度" aria-valuemin={208} aria-valuemax={720} aria-valuenow={flowHeight} className="group absolute inset-x-0 -bottom-1.5 z-30 h-3 cursor-row-resize" onMouseDown={resizeFlow}>
+        <div role="separator" aria-orientation="horizontal" aria-label={t('itsm.ticket.adjustFlowHeight')} aria-valuemin={208} aria-valuemax={720} aria-valuenow={flowHeight} className="group absolute inset-x-0 -bottom-1.5 z-30 h-3 cursor-row-resize" onMouseDown={resizeFlow}>
           <span aria-hidden className={`pointer-events-none absolute inset-x-8 top-1/2 h-px -translate-y-1/2 ${flowDragging ? 'bg-[var(--color-primary)]' : 'bg-transparent group-hover:bg-[var(--color-primary)]'}`} />
         </div>
       </div> : null}
       <div className={`grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-hidden ${logsOpen ? 'grid-rows-2 xl:grid-rows-1 xl:grid-cols-[minmax(0,1fr)_400px]' : 'grid-rows-[minmax(0,1fr)_48px] xl:grid-rows-1 xl:grid-cols-[minmax(0,1fr)_48px]'}`}>
-        <div role="region" aria-label="工单表单" tabIndex={0} className="h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain rounded-md bg-[var(--color-bg)] p-4">
+        <div role="region" aria-label={t('itsm.ticket.form')} tabIndex={0} className="h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain rounded-md bg-[var(--color-bg)] p-4">
           <div className="mb-3 text-sm font-medium text-[var(--color-text-1)]">{t('itsm.ticket.form')}</div>
-          <div className="mb-3 flex flex-wrap gap-3 text-xs text-[var(--color-text-3)]">{ticket.sla?.map((item) => <span key={item.target}>{item.target === 'response' ? '响应期限' : '解决期限'}：{formatTicketTime(item.due_at)}{item.paused ? ' · 已暂停' : item.breached ? ' · 已超时' : item.finished_at ? ' · 已达标' : ''}</span>)}</div>
+          <div className="mb-3 flex flex-wrap gap-3 text-xs text-[var(--color-text-3)]">{ticket.sla?.map((item) => <span key={item.target}>{t(item.target === 'response' ? 'itsm.ticket.responseDue' : 'itsm.ticket.resolveDue')} · {formatTicketTime(item.due_at)}{item.paused ? ` · ${t('itsm.ticket.paused')}` : item.breached ? ` · ${t('itsm.ticket.overdue')}` : item.finished_at ? ` · ${t('itsm.ticket.met')}` : ''}</span>)}</div>
           <FormRenderer fetchContext={serviceId ? { service_id: serviceId } : { ticket_id: ticketId, task_id: selectedTask?.id }} form={form} schema={{ version: 1, fields: ticket.fields, rules: ticket.form_rules }} initialValues={ticket.form_data} fieldPerm={serviceId ? draft.fieldPerm : selectedTask?.field_perm} readOnly={!serviceId && (!selectedTask || loading)} hideSubmit onSubmit={() => undefined} />
         </div>
-        <aside aria-label="工单协作" className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)]">
+        <aside aria-label={t('itsm.ticketDetail.collaboration')} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)]">
           <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border)] px-4">
-            {logsOpen ? <span className="flex items-center gap-2 text-sm font-medium"><FileTextOutlined />工单协作</span> : null}
-            <Button size="small" type="text" className="cursor-pointer" aria-label={logsOpen ? '收起协作侧栏' : '展开协作侧栏'} icon={logsOpen ? <RightOutlined /> : <LeftOutlined />} onClick={() => setLogsOpen(!logsOpen)} />
+            {logsOpen ? <span className="flex items-center gap-2 text-sm font-medium"><FileTextOutlined />{t('itsm.ticketDetail.collaboration')}</span> : null}
+            <Button size="small" type="text" className="cursor-pointer" aria-label={t(logsOpen ? 'itsm.ticketDetail.collapseCollaboration' : 'itsm.ticketDetail.expandCollaboration')} icon={logsOpen ? <RightOutlined /> : <LeftOutlined />} onClick={() => setLogsOpen(!logsOpen)} />
           </div>
           <div className={`${logsOpen ? '' : 'hidden'} min-h-0 flex-1 overflow-hidden px-4 pb-4`}>
-        <>{serviceId ? <Empty className="mt-10" image={Empty.PRESENTED_IMAGE_SIMPLE} description="提交后可查看流转记录、评论和附件" /> : <TicketCollaboration ticketId={ticketId} historyFirst extraTabs={[
-          ...(settings.show_process_log ? [{ key: 'history', label: '流转日志', children: <>
+        <>{serviceId ? <Empty className="mt-10" image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('itsm.ticketDetail.submitToViewHistory')} /> : <TicketCollaboration ticketId={ticketId} historyFirst extraTabs={[
+          ...(settings.show_process_log ? [{ key: 'history', label: t('itsm.ticket.logs'), children: <>
             {ticket.history?.length ? (
               <TicketHistory items={ticket.history} nodes={ticket.nodes} retry={retryAuto} reconcile={reconcileAuto} busy={busy} />
             ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('itsm.ticket.noLogs')} />}
 
           </> }] : []),
-          { key: 'survey', label: '满意度', children: <TicketSurveyPanel key={ticketId} result={ticket.survey} template={ticket.survey_template}
+          { key: 'survey', label: t('itsm.ticketDetail.survey'), children: <TicketSurveyPanel key={ticketId} result={ticket.survey} template={ticket.survey_template}
             canSurvey={Boolean(ticket.can_survey)} onSubmit={async answers => {
               await api.submitSurvey(ticketId, answers);
               await load();
             }} /> },
-          { key: 'relations', label: '关联单', children: <TicketRelations ticketId={ticketId} /> },
+          { key: 'relations', label: t('itsm.ticket.relations'), children: <TicketRelations ticketId={ticketId} /> },
           { key: 'triggers', label: t('itsm.rule.trigger'), destroyOnHidden: true,
             children: <TicketTriggerRecords key={ticketId} ticketId={ticketId} refreshKey={triggerLogRevision} /> },
-          ...(ticket.sla?.length ? [{ key: 'sla', label: 'SLA', children: <TicketSla records={ticket.sla} /> }] : []),
+          ...(ticket.sla?.length ? [{ key: 'sla', label: t('itsm.ticket.sla'), children: <TicketSla records={ticket.sla} /> }] : []),
         ]}
         />}</>
           </div>

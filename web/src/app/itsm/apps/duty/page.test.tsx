@@ -87,3 +87,17 @@ it('值班月历加载排班时不会同时显示空状态', async () => {
   expect(screen.getByRole('status', { name: '正在加载排班' })).toBeTruthy();
   expect(screen.queryByText('当日暂无排班')).toBeNull();
 });
+
+it('英文环境翻译值班月历和日期操作，保留排班及人员名称', async () => {
+  api.listResources.mockResolvedValue({ items: shifts, can_add: true, can_edit: true, can_delete: true });
+  render(<DutyPage />, { locale: 'en' });
+  await screen.findByText('一线白班');
+  fireEvent.click(screen.getByText('Calendar', { exact: true }));
+  expect(screen.getByRole('button', { name: 'Previous month' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Today' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: `${today}, 2 shifts` }));
+  const detail = within(screen.getByRole('region', { name: `Duty shifts on ${today}` }));
+  expect(detail.getByRole('button', { name: 'New shift for this day' })).toBeTruthy();
+  expect(detail.getByText('一线白班')).toBeTruthy();
+  expect(detail.getByText('alice')).toBeTruthy();
+});

@@ -1,7 +1,9 @@
 'use client';
 
 import { ResourceBoard } from '../../components/resource-board';
+import { useTranslation } from '@/utils/i18n';
 
 export default function Page() {
-  return <ResourceBoard title="AI 设置" kind="ai" fields={['name', 'kind', 'prompt']} />;
+  const { t } = useTranslation();
+  return <ResourceBoard title={t('itsm.resourceBoard.aiSettings')} kind="ai" fields={['name', 'kind', 'prompt']} />;
 }

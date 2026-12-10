@@ -1,5 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { canvasFromDesign, designFromCanvas, type FlowDesign } from './demo-flow';
+import en from '../locales/en.json';
+import { canvasFromDesign, createDemoFlow, designFromCanvas, type FlowDesign } from './demo-flow';
+
+it('新建流程的示例节点名称跟随界面语言', () => {
+  const translate = (id: string, fallback?: string) => {
+    const value = id.split('.').reduce<unknown>((current, part) =>
+      current && typeof current === 'object' ? (current as Record<string, unknown>)[part] : undefined,
+    en);
+    return typeof value === 'string' ? value : fallback || id;
+  };
+  expect(createDemoFlow(translate).nodes.map(node => node.name)).toEqual([
+    'Start', 'Submit request', 'Department approval', 'Handle request', 'End',
+  ]);
+});
+
+it('未命名的分支在英文画布显示英文且不写入流程配置', () => {
+  const design: FlowDesign = { nodes: [{ id: 'gateway', type: 'branch', name: 'Gateway' }, { id: 'target', type: 'manual', name: 'Handle' }], edges: [{ from: 'gateway', to: 'target', default: true }] };
+  const canvas = canvasFromDesign(design, (key, fallback) => key === 'itsm.branch.other' ? 'Otherwise' : fallback || key);
+  expect(canvas.nodes.find(node => node.data.nodeType === 'branch_route')?.data.label).toBe('Otherwise');
+  expect(designFromCanvas(canvas.nodes, canvas.edges).edges[0]).toMatchObject(design.edges[0]);
+  expect(designFromCanvas(canvas.nodes, canvas.edges).edges[0].name).toBeUndefined();
+});
 
 describe('流程配置往返', () => {
   it('保存完整画布坐标后重开，所有节点和分支卡片一起恢复位置', () => {

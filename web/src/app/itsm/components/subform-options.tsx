@@ -3,6 +3,7 @@
 import { Button, Input, message } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import type { FormChoice } from '../types';
+import { useTranslation } from '@/utils/i18n';
 
 interface Props {
   options: FormChoice[];
@@ -11,6 +12,7 @@ interface Props {
 }
 
 export function SubformOptions({ options, tree, onChange }: Props) {
+  const { t } = useTranslation();
   const values = new Set<string>();
   function collect(choices: FormChoice[]) {
     for (const choice of choices) {
@@ -22,26 +24,26 @@ export function SubformOptions({ options, tree, onChange }: Props) {
   function newChoice(): FormChoice {
     let n = 1;
     while (values.has(String(n))) n++;
-    return { label: '选项' + n, value: String(n) };
+    return { label: t('itsm.subformOptions.option') + n, value: String(n) };
   }
   function rows(items: FormChoice[], update: Props['onChange']) {
     return items.map((item, index) => {
       const patch = (next: Partial<FormChoice>) => update(items.map((entry, i) => i === index ? { ...entry, ...next } : entry));
       return <div key={item.value} className="flex flex-col gap-1">
         <div className="flex items-center gap-1">
-          <Input aria-label="选项名称" value={item.label} onChange={e => patch({ label: e.target.value })} />
-          <Input aria-label="选项值" defaultValue={item.value} onBlur={e => {
+          <Input aria-label={t('itsm.subformOptions.name')} value={item.label} onChange={e => patch({ label: e.target.value })} />
+          <Input aria-label={t('itsm.subformOptions.value')} defaultValue={item.value} onBlur={e => {
             const value = e.target.value.trim();
             if (value === String(item.value)) return;
             if (!value || values.has(value)) {
               e.target.value = String(item.value);
-              message.warning('选项值不能为空或重复');
+              message.warning(t('itsm.subformOptions.invalidValue'));
               return;
             }
             patch({ value });
           }} />
-          {tree && <Button aria-label={'添加子选项 ' + item.label} icon={<PlusOutlined />} onClick={() => patch({ children: [...(item.children || []), newChoice()] })} />}
-          <Button aria-label={'删除选项 ' + item.label} icon={<DeleteOutlined />} onClick={() => update(items.filter((_, i) => i !== index))} />
+          {tree && <Button aria-label={t('itsm.subformOptions.addChild') + ' ' + item.label} icon={<PlusOutlined />} onClick={() => patch({ children: [...(item.children || []), newChoice()] })} />}
+          <Button aria-label={t('itsm.subformOptions.delete') + ' ' + item.label} icon={<DeleteOutlined />} onClick={() => update(items.filter((_, i) => i !== index))} />
         </div>
         {!!item.children?.length && <div className="ml-3 flex flex-col gap-1 border-l pl-2">
           {rows(item.children, children => patch({ children }))}
@@ -50,8 +52,8 @@ export function SubformOptions({ options, tree, onChange }: Props) {
     });
   }
   return <div className="flex flex-col gap-2">
-    <span className="text-xs font-medium">自定义选项</span>
+    <span className="text-xs font-medium">{t('itsm.subformOptions.custom')}</span>
     {rows(options, onChange)}
-    <Button onClick={() => onChange([...options, newChoice()])}>添加选项</Button>
+    <Button onClick={() => onChange([...options, newChoice()])}>{t('itsm.subformOptions.add')}</Button>
   </div>;
 }

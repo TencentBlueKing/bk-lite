@@ -1,6 +1,7 @@
 import React from 'react';
 import { ConfigProvider } from 'antd';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderItsm as render } from '../test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import { HandledRequestError } from '@/utils/request';
 import { ImportDialog } from './import-dialog';
@@ -40,4 +41,9 @@ it('取消导入不调用写接口',async()=>{
   fireEvent.click(screen.getByRole('button',{name:'导入'}));
   fireEvent.click(screen.getByRole('button',{name:/取\s*消/}));
   await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());expect(onImport).not.toHaveBeenCalled();
+});
+it('英文界面显示英文导入提示', () => {
+  render(<ImportDialog accept=".json" onImport={vi.fn()} />, { locale: 'en' });
+  fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+  expect(screen.getByText('Import creates a copy with a unique identifier and does not overwrite existing data.')).toBeTruthy();
 });

@@ -1,5 +1,6 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderItsm as render } from '../test-utils';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { FormFieldSchema } from '../types';
 import { FormRenderer } from './form-renderer';

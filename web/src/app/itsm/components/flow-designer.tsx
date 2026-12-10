@@ -34,7 +34,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { Button, Input, Popover, Select, Tag, Tooltip } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
-  DEMO_FLOW,
+  createDemoFlow,
   canvasFromDesign,
   designFromCanvas,
   type CanvasEdge,
@@ -98,6 +98,7 @@ function feedbackEdgeIds(nodes: CanvasNode[], edges: CanvasEdge[]): string[] {
 }
 
 type ItsmFlowNodeType = Node<CanvasNodeData, 'itsm'>;
+type Translate = ReturnType<typeof useTranslation>['t'];
 
 const flowActions: {
   copyNode: (id: string) => void;
@@ -154,11 +155,11 @@ function ItsmNode({ id: nodeId, data, selected }: NodeProps<ItsmFlowNodeType>) {
       {handles}
       {(selected || hovered || data.branchSelected) && <NodeToolbar isVisible position={Position.Top} align="end" offset={4}>
         <div className="nodrag nopan flex items-center gap-0.5" onMouseEnter={showTools} onMouseLeave={hideTools}>
-          <button type="button" aria-label="复制分支" className={quietToolClass} onClick={() => data.branchEdgeId && flowActions.copyEdge(data.branchEdgeId)}><CopyOutlined /></button>
-          <button type="button" aria-label="删除分支" className={quietToolClass} onClick={() => flowActions.removeNode(nodeId)}><DeleteOutlined /></button>
+          <button type="button" aria-label={t('itsm.design.canvas.copyBranch')} className={quietToolClass} onClick={() => data.branchEdgeId && flowActions.copyEdge(data.branchEdgeId)}><CopyOutlined /></button>
+          <button type="button" aria-label={t('itsm.design.canvas.deleteBranch')} className={quietToolClass} onClick={() => flowActions.removeNode(nodeId)}><DeleteOutlined /></button>
         </div>
       </NodeToolbar>}
-      <button type="button" aria-label={`编辑${data.branchName || data.label}`} onClick={() => data.branchEdgeId && flowActions.selectEdge(data.branchEdgeId)}
+      <button type="button" aria-label={t('itsm.design.canvas.editBranch', undefined, { name: data.branchName || data.label })} onClick={() => data.branchEdgeId && flowActions.selectEdge(data.branchEdgeId)}
         className={`grid h-6 w-full cursor-move place-items-center rounded-full border bg-[var(--color-bg)] px-2 text-center text-[11px] ${tagActive ? 'border-[var(--color-primary)] text-[var(--color-primary)]' : 'border-[var(--color-border)] text-[var(--color-text-2)]'}`}>
         <span className="max-w-full truncate leading-[22px]">{data.branchName || data.label}</span>
       </button>
@@ -172,7 +173,7 @@ function ItsmNode({ id: nodeId, data, selected }: NodeProps<ItsmFlowNodeType>) {
   >
     {handles}
     <Popover trigger="click" placement="bottomLeft" open={chooserOpen} onOpenChange={setChooserOpen}
-      content={<div className="w-[288px] max-h-[320px] overflow-y-auto p-1" role="menu" aria-label="选择节点类型">
+      content={<div className="w-[288px] max-h-[320px] overflow-y-auto p-1" role="menu" aria-label={t('itsm.design.canvas.selectNodeType')}>
         {NODE_GROUPS.filter(group => group.id !== 'event' && group.id !== 'gateway').map(group => {
           const choices = group.items.filter(item => flowActions.placeholderTypes(nodeId).some(option => option.type === item.type));
           return choices.length ? <div key={group.id} className="mb-2 last:mb-0">
@@ -187,14 +188,14 @@ function ItsmNode({ id: nodeId, data, selected }: NodeProps<ItsmFlowNodeType>) {
           </div> : null;
         })}
       </div>}>
-      <button type="button" aria-label="选择节点类型" className="flex w-[132px] cursor-move items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-[var(--color-primary-bg-active)]">
+      <button type="button" aria-label={t('itsm.design.canvas.selectNodeType')} className="flex w-[132px] cursor-move items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-[var(--color-primary-bg-active)]">
         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-[var(--color-primary-bg-active)] text-[var(--color-primary)]"><PlusOutlined /></span>
-        <span className="min-w-0"><span className="block text-[11px] font-medium text-[var(--color-primary)]">选择节点</span><span className="block text-[10px] text-[var(--color-text-3)]">点击或拖入节点</span></span>
+        <span className="min-w-0"><span className="block text-[11px] font-medium text-[var(--color-primary)]">{t('itsm.design.canvas.selectNode')}</span><span className="block text-[10px] text-[var(--color-text-3)]">{t('itsm.design.canvas.clickOrDropNode')}</span></span>
       </button>
     </Popover>
     {(selected || hovered) && <NodeToolbar isVisible position={Position.Top} align="end" offset={0}>
       <div className="nodrag nopan" onMouseEnter={showTools} onMouseLeave={hideTools}>
-        <button type="button" aria-label="删除虚线节点" className={quietToolClass} onClick={() => flowActions.removeNode(nodeId)}><DeleteOutlined /></button>
+        <button type="button" aria-label={t('itsm.design.canvas.deletePlaceholder')} className={quietToolClass} onClick={() => flowActions.removeNode(nodeId)}><DeleteOutlined /></button>
       </div>
     </NodeToolbar>}
   </div>;
@@ -202,7 +203,7 @@ function ItsmNode({ id: nodeId, data, selected }: NodeProps<ItsmFlowNodeType>) {
   if (BRANCH_TYPES.has(data.nodeType)) return <div style={{ width: BRANCH_WIDTH, height: BRANCH_HEIGHT }} className="group relative flex items-center justify-center" onMouseEnter={showTools} onMouseLeave={hideTools}>
     {(selected || hovered) && nodeId ? <NodeToolbar isVisible position={Position.Top} align="end" offset={4}>
       <div className="nodrag nopan flex translate-x-5 items-center gap-1" onMouseEnter={showTools} onMouseLeave={hideTools}>
-        <Tooltip title="添加分支"><button type="button" aria-label="添加分支" className={quietToolClass} onClick={() => flowActions.addBranch(nodeId)}><PlusCircleOutlined /></button></Tooltip>
+        <Tooltip title={t('itsm.design.canvas.addBranch')}><button type="button" aria-label={t('itsm.design.canvas.addBranch')} className={quietToolClass} onClick={() => flowActions.addBranch(nodeId)}><PlusCircleOutlined /></button></Tooltip>
         <button type="button" aria-label={t('itsm.common.copy')} className={quietToolClass} onClick={() => flowActions.copyNode(nodeId)}><CopyOutlined /></button>
         <button type="button" aria-label={t('itsm.common.delete')} className={quietToolClass} onClick={() => flowActions.removeNode(nodeId)}><DeleteOutlined /></button>
       </div>
@@ -240,7 +241,7 @@ function ItsmNode({ id: nodeId, data, selected }: NodeProps<ItsmFlowNodeType>) {
         <span className="truncate text-xs font-semibold text-[var(--color-text-1)]">{data.label}</span>
         {data.auto?.kind === 'job_template' ? (
           <span className="w-fit max-w-full truncate rounded bg-[var(--color-primary-bg-active)] px-1 text-[11px] text-[var(--color-primary)]">
-            {jobBadge(data.auto)}
+            {jobBadge(data.auto, t)}
           </span>
         ) : <span className="truncate text-[11px] text-[var(--color-text-3)]">{typeLabel}</span>}
       </div>
@@ -311,7 +312,7 @@ function normalizeDefaultBranches(nodes: CanvasNode[], edges: CanvasEdge[]): Can
     return outgoing.length && !outgoing.some(edge => edge.data?.isDefault) ? [outgoing[outgoing.length - 1].id] : [];
   }));
   return promoted.size ? edges.map(edge => promoted.has(edge.id)
-    ? { ...edge, data: { ...edge.data, name: '其他情况', isDefault: true, condition: undefined } } : edge) : edges;
+    ? { ...edge, data: { ...edge.data, name: undefined, isDefault: true, condition: undefined } } : edge) : edges;
 }
 
 function nodeSize(node: CanvasNode): { width: number; height: number } {
@@ -320,34 +321,35 @@ function nodeSize(node: CanvasNode): { width: number; height: number } {
   return { width: NODE_WIDTH, height: NODE_HEIGHT };
 }
 
-function branchDisplayName(edge: CanvasEdge, priority: number, parallel = false): string {
-  if (edge.data?.isDefault) return edge.data.name && edge.data.name !== '其他情况' ? edge.data.name : '其他情况';
-  return edge.data?.name || `${parallel ? '并行条件' : '分支'}${priority}`;
+function branchDisplayName(edge: CanvasEdge, priority: number, parallel: boolean, t: Translate): string {
+  if (edge.data?.isDefault) return edge.data.name && edge.data.name !== '其他情况' ? edge.data.name : t('itsm.design.canvas.defaultBranch');
+  return edge.data?.name || t(parallel ? 'itsm.design.canvas.parallelConditionNumber' : 'itsm.design.canvas.branchNumber', undefined, { index: priority });
 }
 
-function branchDestinationName(edge: CanvasEdge, nodes: CanvasNode[], edges: CanvasEdge[]): string {
+function branchDestinationName(edge: CanvasEdge, nodes: CanvasNode[], edges: CanvasEdge[], t: Translate): string {
   const route = nodes.find(node => node.id === edge.target);
   const targetId = route?.data.nodeType === 'branch_route'
     ? edges.find(candidate => candidate.source === route.id)?.target : edge.target;
   const target = nodes.find(node => node.id === targetId);
-  if (!target) return '未连接节点';
-  return target.data.nodeType === 'placeholder' ? '待选择节点' : target.data.label;
+  if (!target) return t('itsm.design.canvas.unconnectedNode');
+  return target.data.nodeType === 'placeholder' ? t('itsm.design.canvas.selectNode') : target.data.label;
 }
 
 function BranchPriorityRow({ id, index, label, destination, isDefault, sortable, onMakeDefault }: {
   id: string; index: number; label: string; destination: string; isDefault: boolean; sortable: boolean; onMakeDefault: () => void;
 }) {
+  const { t } = useTranslation();
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled: !sortable });
   return <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }}
     className={`group/branch flex items-center gap-2 rounded border bg-[var(--color-bg)] px-2 py-1 ${isDragging ? 'relative z-10 border-[var(--color-primary)] shadow-sm' : 'border-[var(--color-border)]'}`}>
     <button type="button" disabled={!sortable}
       className={`flex h-4 w-4 shrink-0 items-center justify-center border-0 bg-transparent p-0 text-[var(--color-text-3)] ${sortable ? 'cursor-grab touch-none active:cursor-grabbing' : 'invisible'}`}
-      {...attributes} {...listeners} aria-label={`排序${label}`}><HolderOutlined /></button>
+      {...attributes} {...listeners} aria-label={t('itsm.design.canvas.sortBranch', undefined, { name: label })}><HolderOutlined /></button>
     <span className="min-w-0 flex-1 truncate text-xs"><span className="block truncate">{label}</span><span className="block truncate text-[var(--color-text-3)]">{destination}</span></span>
     <span className="flex w-16 shrink-0 justify-end">
       {isDefault
-        ? <span className="text-[11px] leading-5 text-[var(--color-text-3)]">默认</span>
-        : <Button type="link" size="small" className="h-auto px-0 opacity-0 group-hover/branch:opacity-100 focus-visible:opacity-100" aria-label={`设为默认${index + 1}`} onClick={onMakeDefault}>设为默认</Button>}
+        ? <span className="text-[11px] leading-5 text-[var(--color-text-3)]">{t('itsm.design.canvas.default')}</span>
+        : <Button type="link" size="small" className="h-auto px-0 opacity-0 group-hover/branch:opacity-100 focus-visible:opacity-100" aria-label={t('itsm.design.canvas.setDefaultBranch', undefined, { index: index + 1 })} onClick={onMakeDefault}>{t('itsm.design.canvas.setDefault')}</Button>}
     </span>
   </div>;
 }
@@ -376,6 +378,7 @@ function BranchPriorityList({ items, onReorder, onMakeDefault }: {
 }
 
 function ItsmEdge({ id, data, selected, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, markerEnd, style }: EdgeProps) {
+  const { t } = useTranslation();
   const branch = data as CanvasEdge['data'];
   const { screenToFlowPosition } = useReactFlow();
   const [previewOffset, setPreviewOffset] = useState<{ x: number; y: number } | null>(null);
@@ -424,7 +427,7 @@ function ItsmEdge({ id, data, selected, sourceX, sourceY, targetX, targetY, sour
       {branch?.isBranch ? <EdgeLabelRenderer>
         <div className="pointer-events-none absolute" style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
           onMouseEnter={() => setLabelHovered(true)} onMouseLeave={() => setLabelHovered(false)}>
-        <button type="button" aria-label={`编辑${branch.branchName}`}
+        <button type="button" aria-label={t('itsm.design.canvas.editBranch', undefined, { name: branch.branchName })}
           onPointerDown={startRouteDrag} onPointerMove={moveRouteDrag} onPointerUp={endRouteDrag} onPointerCancel={cancelRouteDrag}
           onClick={() => { if (suppressClickRef.current) { suppressClickRef.current = false; return; } flowActions.selectEdge(id); }}
           onMouseEnter={() => flowActions.hoverEdge(id)} onMouseLeave={() => flowActions.hoverEdge(null)}
@@ -432,8 +435,8 @@ function ItsmEdge({ id, data, selected, sourceX, sourceY, targetX, targetY, sour
           <span className="block truncate font-medium text-[var(--color-text-1)]">{branch.branchName}</span>
         </button>
         {selected || labelHovered ? <div className="nodrag nopan pointer-events-auto absolute -right-1 -top-6 flex items-center gap-0.5">
-          <button type="button" aria-label="复制分支" title="复制分支" className={quietToolClass} onClick={() => flowActions.copyEdge(id)}><CopyOutlined /></button>
-          <button type="button" aria-label="删除分支" title="删除分支" className={quietToolClass} onClick={() => flowActions.removeEdge(id)}><DeleteOutlined /></button>
+          <button type="button" aria-label={t('itsm.design.canvas.copyBranch')} title={t('itsm.design.canvas.copyBranch')} className={quietToolClass} onClick={() => flowActions.copyEdge(id)}><CopyOutlined /></button>
+          <button type="button" aria-label={t('itsm.design.canvas.deleteBranch')} title={t('itsm.design.canvas.deleteBranch')} className={quietToolClass} onClick={() => flowActions.removeEdge(id)}><DeleteOutlined /></button>
         </div> : null}
         </div>
       </EdgeLabelRenderer> : selected && !branch?.routeLeg ? (
@@ -451,23 +454,23 @@ const quietToolClass = 'nodrag nopan flex h-5 w-5 cursor-pointer items-center ju
 
 const NODE_TYPES = { itsm: ItsmNode };
 const EDGE_TYPES = { itsm: ItsmEdge };
-const HANDLE_OPTIONS = [
-  { value: 'auto', label: '自动' }, { value: Position.Top, label: '上' }, { value: Position.Right, label: '右' },
-  { value: Position.Bottom, label: '下' }, { value: Position.Left, label: '左' },
-];
-
 function EdgeHandleSettings({ edge, onChange }: { edge: CanvasEdge; onChange: (patch: Pick<CanvasEdge, 'sourceHandle' | 'targetHandle'>) => void }) {
+  const { t } = useTranslation();
+  const handleOptions = [
+    { value: 'auto', label: t('itsm.design.canvas.automatic') }, { value: Position.Top, label: t('itsm.design.canvas.top') }, { value: Position.Right, label: t('itsm.design.canvas.right') },
+    { value: Position.Bottom, label: t('itsm.design.canvas.bottom') }, { value: Position.Left, label: t('itsm.design.canvas.left') },
+  ];
   return <div className="flex flex-col gap-2">
-    <span className="text-xs font-semibold text-[var(--color-text-2)]">连接点</span>
+    <span className="text-xs font-semibold text-[var(--color-text-2)]">{t('itsm.design.canvas.connectionPoints')}</span>
     <div className="grid grid-cols-2 gap-2">
-      <div className="flex flex-col gap-1"><span className="text-xs text-[var(--color-text-3)]">起点</span>
-        <Select aria-label="起点连接点" size="small" value={edge.sourceHandle || 'auto'} options={HANDLE_OPTIONS}
+      <div className="flex flex-col gap-1"><span className="text-xs text-[var(--color-text-3)]">{t('itsm.design.canvas.startPoint')}</span>
+        <Select aria-label={t('itsm.design.canvas.startConnectionPoint')} size="small" value={edge.sourceHandle || 'auto'} options={handleOptions}
           onChange={value => onChange({ sourceHandle: value === 'auto' ? undefined : value })} /></div>
-      <div className="flex flex-col gap-1"><span className="text-xs text-[var(--color-text-3)]">终点</span>
-        <Select aria-label="终点连接点" size="small" value={edge.targetHandle || 'auto'} options={HANDLE_OPTIONS}
+      <div className="flex flex-col gap-1"><span className="text-xs text-[var(--color-text-3)]">{t('itsm.design.canvas.endPoint')}</span>
+        <Select aria-label={t('itsm.design.canvas.endConnectionPoint')} size="small" value={edge.targetHandle || 'auto'} options={handleOptions}
           onChange={value => onChange({ targetHandle: value === 'auto' ? undefined : value })} /></div>
     </div>
-    <span className="text-[11px] text-[var(--color-text-3)]">可拖动选中连线的端点，或在此指定节点四侧。</span>
+    <span className="text-[11px] text-[var(--color-text-3)]">{t('itsm.design.canvas.connectionPointHint')}</span>
   </div>;
 }
 
@@ -480,8 +483,6 @@ function canvasSnapshot(nodes: CanvasNode[], edges: CanvasEdge[]): CanvasSnapsho
   }));
   return { nodes: savedNodes, edges: savedEdges, signature: JSON.stringify([savedNodes, savedEdges]) };
 }
-
-const INITIAL = canvasFromDesign(DEMO_FLOW);
 
 interface FlowDesignerProps {
   design?: FlowDesign;
@@ -640,7 +641,7 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
   const canvasRef = useRef<HTMLDivElement>(null);
   const fieldTypes = useMemo(() => Object.fromEntries(flattenNodeFields(formFields).map(field => [field.key, field.type])), [formFields]);
   const { t } = useTranslation();
-  const seeded = design?.nodes?.length ? canvasFromDesign(design) : INITIAL;
+  const seeded = design?.nodes?.length ? canvasFromDesign(design, t) : canvasFromDesign(createDemoFlow(t), t);
   const savedPositions = design?.settings?.canvas_positions;
   const hasSavedLayout = Boolean(savedPositions && seeded.nodes.every(node =>
     Number.isFinite(savedPositions[node.id]?.x) && Number.isFinite(savedPositions[node.id]?.y)));
@@ -652,7 +653,7 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
     }))
   );
   const [edges, setEdges, onEdgesChange] = useEdgesState<CanvasEdge>(seeded.edges);
-  const outcomeFields = approvalOutcomeFields(nodes.map(node => ({ id: node.id, name: node.data.label, type: node.data.nodeType })));
+  const outcomeFields = approvalOutcomeFields(nodes.map(node => ({ id: node.id, name: node.data.label, type: node.data.nodeType })), t);
   const branchFields = [...fields, ...outcomeFields.map(field => field.key)];
   const branchFormFields = [...formFields, ...outcomeFields];
   const branchFieldTypes = { ...fieldTypes, ...Object.fromEntries(outcomeFields.map(field => [field.key, field.type])) };
@@ -683,9 +684,9 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
     const outgoing = edges.filter(edge => edge.source === incoming.source);
     const priority = outgoing.findIndex(edge => edge.id === incoming.id) + 1;
     return { ...node, data: { ...node.data, branchEdgeId: incoming.id,
-      branchName: branchDisplayName(incoming, priority, gateway?.data.nodeType === 'parallel_condition'),
+      branchName: branchDisplayName(incoming, priority, gateway?.data.nodeType === 'parallel_condition', t),
       branchSelected: selectedEdgeId === incoming.id || selectedId === node.id } };
-  }), [nodes, edges, selectedEdgeId, selectedId]);
+  }), [nodes, edges, selectedEdgeId, selectedId, t]);
   const { screenToFlowPosition, setViewport, zoomIn, zoomOut } = useReactFlow();
   const nodeSeq = useRef(nodes.length);
   const nodesRef = useRef(nodes);
@@ -808,7 +809,7 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
           ...edge,
           sourceHandle,
           targetHandle,
-          data: { ...edge.data, isBranch, isGatewayRoute, routeLeg: routeId !== null, manualHandles: Boolean(edge.sourceHandle || edge.targetHandle), branchName: branchDisplayName(edge, priority, source?.data.nodeType === 'parallel_condition'),
+          data: { ...edge.data, isBranch, isGatewayRoute, routeLeg: routeId !== null, manualHandles: Boolean(edge.sourceHandle || edge.targetHandle), branchName: branchDisplayName(edge, priority, source?.data.nodeType === 'parallel_condition', t),
             feedbackLaneY: isFeedback && !edge.sourceHandle && !edge.targetHandle ? lowestNode + 44 + feedbackIndex * 36 : bypassLane },
           selected: edgeSelected,
           interactionWidth: 16,
@@ -824,7 +825,7 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
         };
       });
     },
-    [edges, nodes, selectedEdgeId, hoveredEdgeId]
+    [edges, nodes, selectedEdgeId, hoveredEdgeId, t]
   );
 
   useEffect(() => {
@@ -1010,26 +1011,26 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
       const from = nodes.find((node) => node.id === sourceId);
       const needsDefault = Boolean(from && CONDITIONAL_GATEWAY_TYPES.has(from.data.nodeType) && !edges.some((edge) => edge.source === sourceId && edge.data?.isDefault));
       if (needsDefault || (from && CONDITIONAL_GATEWAY_TYPES.has(from.data.nodeType))) {
-        const route = makeNode('branch_route', needsDefault ? '其他情况' : '分支', { x: (from?.position.x || 0) + 198, y: origin.y + 10 });
+        const route = makeNode('branch_route', needsDefault ? t('itsm.design.canvas.defaultBranch') : t('itsm.design.canvas.branch'), { x: (from?.position.x || 0) + 198, y: origin.y + 10 });
         extra.push(route);
         createdEdges.push(link(sourceId, route.id, needsDefault), link(route.id, created.id));
       } else createdEdges.push(link(sourceId, created.id));
     }
     if (type === 'branch' || type === 'parallel' || type === 'parallel_condition') {
       const centerY = origin.y + (type === 'branch' ? BRANCH_HEIGHT : NODE_HEIGHT) / 2;
-      const conditionTarget = makeNode('placeholder', '选择节点', { x: origin.x + 350, y: centerY - 100 - NODE_HEIGHT / 2 });
-      const defaultTarget = makeNode('placeholder', '选择节点', { x: origin.x + 350, y: centerY + 100 - NODE_HEIGHT / 2 });
+      const conditionTarget = makeNode('placeholder', t('itsm.design.canvas.selectNode'), { x: origin.x + 350, y: centerY - 100 - NODE_HEIGHT / 2 });
+      const defaultTarget = makeNode('placeholder', t('itsm.design.canvas.selectNode'), { x: origin.x + 350, y: centerY + 100 - NODE_HEIGHT / 2 });
       extra.push(conditionTarget, defaultTarget);
       if (type === 'branch' || type === 'parallel_condition') {
-        const firstRoute = makeNode('branch_route', type === 'branch' ? '分支1' : '并行条件1', { x: origin.x + 200, y: conditionTarget.position.y + 10 });
-        const defaultRoute = makeNode('branch_route', '其他情况', { x: origin.x + 200, y: defaultTarget.position.y + 10 });
+        const firstRoute = makeNode('branch_route', t(type === 'branch' ? 'itsm.design.canvas.branchNumber' : 'itsm.design.canvas.parallelConditionNumber', undefined, { index: 1 }), { x: origin.x + 200, y: conditionTarget.position.y + 10 });
+        const defaultRoute = makeNode('branch_route', t('itsm.design.canvas.defaultBranch'), { x: origin.x + 200, y: defaultTarget.position.y + 10 });
         extra.push(firstRoute, defaultRoute);
         createdEdges.push(link(created.id, firstRoute.id), link(firstRoute.id, conditionTarget.id),
           link(created.id, defaultRoute.id, true), link(defaultRoute.id, defaultTarget.id));
       } else createdEdges.push(link(created.id, conditionTarget.id), link(created.id, defaultTarget.id));
     } else if (type === 'converge') {
-      const firstSource = makeNode('placeholder', '选择节点', { x: origin.x - 300, y: origin.y - 100 });
-      const secondSource = makeNode('placeholder', '选择节点', { x: origin.x - 300, y: origin.y + 100 });
+      const firstSource = makeNode('placeholder', t('itsm.design.canvas.selectNode'), { x: origin.x - 300, y: origin.y - 100 });
+      const secondSource = makeNode('placeholder', t('itsm.design.canvas.selectNode'), { x: origin.x - 300, y: origin.y + 100 });
       extra.push(firstSource, secondSource);
       createdEdges.push(link(firstSource.id, created.id), link(secondSource.id, created.id));
     }
@@ -1043,11 +1044,11 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
 
   const addBranch = (gateway: CanvasNode) => {
     const outgoing = edges.filter(edge => edge.source === gateway.id);
-    const child = makeNode('placeholder', '选择节点', {
+    const child = makeNode('placeholder', t('itsm.design.canvas.selectNode'), {
       x: gateway.position.x + 350,
       y: gateway.position.y,
     });
-    const route = makeNode('branch_route', `分支${outgoing.filter(edge => !edge.data?.isDefault).length + 1}`, {
+    const route = makeNode('branch_route', t('itsm.design.canvas.branchNumber', undefined, { index: outgoing.filter(edge => !edge.data?.isDefault).length + 1 }), {
       x: gateway.position.x + 200, y: gateway.position.y + 10,
     });
     const firstDefault = edges.findIndex(edge => edge.source === gateway.id && edge.data?.isDefault);
@@ -1063,13 +1064,13 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
     const gateway = source && nodes.find(node => node.id === source.source);
     if (!source || !gateway || !CONDITIONAL_GATEWAY_TYPES.has(gateway.data.nodeType)) return;
     const outgoing = edges.filter(edge => edge.source === gateway.id);
-    const name = `${gateway.data.nodeType === 'parallel_condition' ? '并行条件' : '分支'}${outgoing.filter(edge => !edge.data?.isDefault).length + 1}`;
+    const name = t(gateway.data.nodeType === 'parallel_condition' ? 'itsm.design.canvas.parallelConditionNumber' : 'itsm.design.canvas.branchNumber', undefined, { index: outgoing.filter(edge => !edge.data?.isDefault).length + 1 });
     const target = nodes.find(node => node.id === source.target);
     const route = makeNode('branch_route', name, {
       x: (target?.position.x ?? gateway.position.x + 200) + 24,
       y: (target?.position.y ?? gateway.position.y) + 100,
     });
-    const placeholder = makeNode('placeholder', '选择节点', {
+    const placeholder = makeNode('placeholder', t('itsm.design.canvas.selectNode'), {
       x: (target?.position.x ?? gateway.position.x + 200) + 160,
       y: (target?.position.y ?? gateway.position.y) + 100,
     });
@@ -1090,7 +1091,7 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
   const updateBranches = (gatewayId: string, ordered: CanvasEdge[]) => {
     const first = edges.findIndex(edge => edge.source === gatewayId);
     if (first < 0) return;
-    const names = new Map(edges.filter(edge => edge.source === gatewayId).map((edge, index) => [edge.id, branchDisplayName(edge, index + 1)]));
+    const names = new Map(edges.filter(edge => edge.source === gatewayId).map((edge, index) => [edge.id, branchDisplayName(edge, index + 1, false, t)]));
     const nextEdges = edges.filter(edge => edge.source !== gatewayId);
     nextEdges.splice(first, 0, ...ordered.map(edge => edge.data?.isDefault ? edge
       : { ...edge, data: { ...edge.data, name: names.get(edge.id) } }));
@@ -1120,7 +1121,7 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
     const successor = [...outgoing].reverse().find(edge => edge.id !== edgeId);
     if (!successor) return;
     const parallel = nodes.some(node => node.id === gatewayId && node.data.nodeType === 'parallel_condition');
-    const name = branchDisplayName(successor, outgoing.findIndex(edge => edge.id === successor.id) + 1, parallel);
+    const name = branchDisplayName(successor, outgoing.findIndex(edge => edge.id === successor.id) + 1, parallel, t);
     setDefaultHandoff({ edgeId, name, cleared: Boolean(successor.data?.condition) });
     setEdges(current => {
       const nextOutgoing = current.filter(edge => edge.source === gatewayId).map(edge => {
@@ -1232,7 +1233,7 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
       return;
     }
     if (from && CONDITIONAL_GATEWAY_TYPES.has(from.data.nodeType)) {
-      const route = makeNode('branch_route', '分支', { x: from.position.x + 200,
+      const route = makeNode('branch_route', t('itsm.design.canvas.branch'), { x: from.position.x + 200,
         y: (nodes.find(node => node.id === connection.target)?.position.y || from.position.y) + 10 });
       const needsDefault = !edges.some(edge => edge.source === from.id && edge.data?.isDefault);
       setNodes(current => [...current, route]);
@@ -1404,32 +1405,32 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
             <Background />
             <Panel position="top-right">
               <div className="flex items-center gap-0.5 rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] p-0.5 shadow-xs">
-                <Tooltip title="按住 Shift 框选">
-                  <Button type="text" size="small" aria-label="按住 Shift 框选" icon={<SelectOutlined />} />
+                <Tooltip title={t('itsm.design.canvas.shiftBoxSelect')}>
+                  <Button type="text" size="small" aria-label={t('itsm.design.canvas.shiftBoxSelect')} icon={<SelectOutlined />} />
                 </Tooltip>
                 {nodes.filter(node => node.selected).length + edges.filter(edge => edge.selected).length > 1 ? (
-                  <Tooltip title="删除所选">
-                    <Button type="text" size="small" danger aria-label="删除所选" icon={<DeleteOutlined />} onClick={removeSelection} />
+                  <Tooltip title={t('itsm.design.canvas.deleteSelected')}>
+                    <Button type="text" size="small" danger aria-label={t('itsm.design.canvas.deleteSelected')} icon={<DeleteOutlined />} onClick={removeSelection} />
                   </Tooltip>
                 ) : null}
-                <Tooltip title="撤回画布操作">
-                  <span className="inline-flex"><Button type="text" size="small" aria-label="撤回画布操作" icon={<UndoOutlined />} disabled={!historyCount} onClick={undoCanvas} /></span>
+                <Tooltip title={t('itsm.design.canvas.undo')}>
+                  <span className="inline-flex"><Button type="text" size="small" aria-label={t('itsm.design.canvas.undo')} icon={<UndoOutlined />} disabled={!historyCount} onClick={undoCanvas} /></span>
                 </Tooltip>
-                <Tooltip title="适应画面">
-                  <Button type="text" size="small" aria-label="适应画面" icon={<FullscreenOutlined />} onClick={() => fitReadable(nodes, 200)} />
+                <Tooltip title={t('itsm.design.canvas.fitCanvas')}>
+                  <Button type="text" size="small" aria-label={t('itsm.design.canvas.fitCanvas')} icon={<FullscreenOutlined />} onClick={() => fitReadable(nodes, 200)} />
                 </Tooltip>
-                <Tooltip title="按连线从左到右重新排列">
-                  <Button type="text" size="small" aria-label="自动排列" icon={<PartitionOutlined />} onClick={() => {
+                <Tooltip title={t('itsm.design.canvas.autoArrangeHint')}>
+                  <Button type="text" size="small" aria-label={t('itsm.design.canvas.autoArrange')} icon={<PartitionOutlined />} onClick={() => {
                     const arranged = layoutNodes(nodes, edges, canvasRef.current?.clientWidth || 960);
                     setNodes(arranged);
                     fitReadable(arranged, 250);
                   }} />
                 </Tooltip>
-                <Tooltip title="放大">
-                  <Button type="text" size="small" aria-label="放大" icon={<ZoomInOutlined />} onClick={() => void zoomIn?.({ duration: 150 })} />
+                <Tooltip title={t('itsm.design.canvas.zoomIn')}>
+                  <Button type="text" size="small" aria-label={t('itsm.design.canvas.zoomIn')} icon={<ZoomInOutlined />} onClick={() => void zoomIn?.({ duration: 150 })} />
                 </Tooltip>
-                <Tooltip title="缩小">
-                  <Button type="text" size="small" aria-label="缩小" icon={<ZoomOutOutlined />} onClick={() => void zoomOut?.({ duration: 150 })} />
+                <Tooltip title={t('itsm.design.canvas.zoomOut')}>
+                  <Button type="text" size="small" aria-label={t('itsm.design.canvas.zoomOut')} icon={<ZoomOutOutlined />} onClick={() => void zoomOut?.({ duration: 150 })} />
                 </Tooltip>
               </div>
             </Panel>
@@ -1438,10 +1439,10 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
       </div>
 
       <div className="relative z-20 flex h-full min-h-0 flex-col overflow-x-hidden bg-[var(--color-bg)]">
-        <SplitEdge edge="left" open={rightOpen} width={rightWidth} min={300} max={480} label={rightOpen ? '收起属性' : '展开属性'} pointLeft={!rightOpen} onWidth={setRightWidth} onToggle={() => setRightOpen((open) => !open)} />
+        <SplitEdge edge="left" open={rightOpen} width={rightWidth} min={300} max={480} label={rightOpen ? t('itsm.design.canvas.collapseProperties') : t('itsm.design.canvas.expandProperties')} pointLeft={!rightOpen} onWidth={setRightWidth} onToggle={() => setRightOpen((open) => !open)} />
         {rightOpen ? <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto py-4 pr-4 pl-5">
         <div className="flex items-center justify-between gap-3">
-          <div className="shrink-0 text-sm font-medium text-[var(--color-text-1)]">{selectedBranch ? '分支属性' : '节点属性'}</div>
+          <div className="shrink-0 text-sm font-medium text-[var(--color-text-1)]">{selectedBranch ? t('itsm.design.canvas.branchProperties') : t('itsm.design.canvas.nodeProperties')}</div>
           {selected && ['approval', 'handle', 'manual', 'manual_trigger', 'submit', 'subprocess_handle'].includes(selected.data.nodeType) ? (
             <NodeSettings key={selected.id} data={selected.data} fields={formFields} onChange={patchSelected} />
           ) : null}
@@ -1450,55 +1451,55 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
               <span className="inline-flex items-center text-xs font-medium text-[var(--color-text-2)]">
-                节点类型
-                {selected.data.nodeType === 'parallel_condition' ? <FieldTip tip="并行条件可同时命中。" /> : null}
+                {t('itsm.design.canvas.nodeType')}
+                {selected.data.nodeType === 'parallel_condition' ? <FieldTip tip={t('itsm.design.canvas.parallelConditionHint')} /> : null}
               </span>
-              <Tag className="m-0 w-fit">{selected.data.nodeType === 'placeholder' ? '待选择节点' : t(nodeLabelId(selected.data.nodeType))}</Tag>
+              <Tag className="m-0 w-fit">{selected.data.nodeType === 'placeholder' ? t('itsm.design.canvas.selectNode') : t(nodeLabelId(selected.data.nodeType))}</Tag>
             </div>
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-[var(--color-text-2)]">节点名称</span>
+              <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.canvas.nodeName')}</span>
               <Input value={selected.data.label} onChange={(event) => patchSelected({ label: event.target.value })} />
             </div>
             {['auto', 'manual_trigger', 'rule_trigger', 'notice', 'cc', 'decision', 'knowledge', 'subprocess', 'subprocess_submit', 'call'].includes(selected.data.nodeType) && (
               <div className="flex flex-col gap-2 rounded-lg bg-[var(--color-fill-1)] p-3">
                 {['auto', 'manual_trigger', 'rule_trigger'].includes(selected.data.nodeType) && <>
                   <span className="inline-flex items-center text-xs">
-                    执行动作
-                    {selected.data.nodeType === 'manual_trigger' ? <FieldTip tip="处理人提交确认后执行动作；保存不会执行。" /> : null}
+                    {t('itsm.design.canvas.executeAction')}
+                    {selected.data.nodeType === 'manual_trigger' ? <FieldTip tip={t('itsm.design.canvas.manualTriggerHint')} /> : null}
                   </span>
-                  {selected.data.nodeType === 'rule_trigger' && <><span className="text-xs">触发条件（不设置则始终执行）</span><ConditionBuilder fields={fields} fieldTypes={fieldTypes} value={selected.data.auto?.when as ConditionGroup | ConditionItem | undefined} onChange={when => patchSelected({ auto: { ...selected.data.auto, when } })} /></>}
-                  <Select aria-label="执行动作" value={String(selected.data.auto?.kind || 'table')} options={[
-                    { value: 'table', label: '写入数据表' }, { value: 'http', label: 'HTTP 请求' },
-                    { value: 'integration', label: '集成 · API / Python' },
-                    ...(selected.data.nodeType === 'auto' ? [{ value: 'job_template', label: '作业平台 · 已有作业' }] : []),
-                    ...(!['table', 'http', 'integration', 'job_template'].includes(String(selected.data.auto?.kind || 'table')) ? [{ value: String(selected.data.auto?.kind), label: '未支持的旧动作' }] : []),
+                  {selected.data.nodeType === 'rule_trigger' && <><span className="text-xs">{t('itsm.design.canvas.triggerCondition')}</span><ConditionBuilder fields={fields} fieldTypes={fieldTypes} value={selected.data.auto?.when as ConditionGroup | ConditionItem | undefined} onChange={when => patchSelected({ auto: { ...selected.data.auto, when } })} /></>}
+                  <Select aria-label={t('itsm.design.canvas.executeAction')} value={String(selected.data.auto?.kind || 'table')} options={[
+                    { value: 'table', label: t('itsm.design.canvas.writeDataTable') }, { value: 'http', label: t('itsm.design.canvas.httpRequest') },
+                    { value: 'integration', label: t('itsm.design.canvas.apiPythonIntegration') },
+                    ...(selected.data.nodeType === 'auto' ? [{ value: 'job_template', label: t('itsm.design.canvas.existingJob') }] : []),
+                    ...(!['table', 'http', 'integration', 'job_template'].includes(String(selected.data.auto?.kind || 'table')) ? [{ value: String(selected.data.auto?.kind), label: t('itsm.design.canvas.unsupportedLegacyAction') }] : []),
                   ]} onChange={kind => patchSelected({ auto: { kind, when: selected.data.auto?.when } })} />
                   {selected.data.auto?.kind && !['table', 'http', 'integration', 'job_template'].includes(String(selected.data.auto.kind)) ? (
-                    <span className="text-xs text-[var(--color-text-3)]">旧动作已停用，请改选通用作业或集成动作后重新发布。</span>
+                    <span className="text-xs text-[var(--color-text-3)]">{t('itsm.design.canvas.unsupportedLegacyActionHint')}</span>
                   ) : selected.data.auto?.kind === 'job_template' ? (
                     <JobNodeSettings config={selected.data.auto} fields={formFields} outputs={upstreamJobOutputs(selected.id, nodes, edges)} onChange={auto => patchSelected({ auto })} />
                   ) : selected.data.auto?.kind === 'integration' ? (
                     <IntegrationNodeSettings key={selected.id} config={selected.data.auto} onChange={auto => patchSelected({ auto })} />
                   ) : (
-                    <Input aria-label="数据表标识或请求地址" placeholder={selected.data.auto?.kind === 'http' ? '请求地址' : '数据表标识'} value={String(selected.data.auto?.[selected.data.auto?.kind === 'http' ? 'url' : 'table_key'] || '')} onChange={(event) => patchSelected({ auto: { kind: 'table', ...selected.data.auto, [selected.data.auto?.kind === 'http' ? 'url' : 'table_key']: event.target.value } })} />
+                    <Input aria-label={t('itsm.design.canvas.tableKeyOrRequestUrl')} placeholder={selected.data.auto?.kind === 'http' ? t('itsm.design.canvas.requestUrl') : t('itsm.design.canvas.tableKey')} value={String(selected.data.auto?.[selected.data.auto?.kind === 'http' ? 'url' : 'table_key'] || '')} onChange={(event) => patchSelected({ auto: { kind: 'table', ...selected.data.auto, [selected.data.auto?.kind === 'http' ? 'url' : 'table_key']: event.target.value } })} />
                   )}
 
                 </>}
                 {['notice', 'cc'].includes(selected.data.nodeType) && <>
-                  <span className="text-xs">通知接收人</span>
+                  <span className="text-xs">{t('itsm.design.canvas.notificationRecipients')}</span>
                   <UserSelector value={(selected.data.auto?.receivers || []) as string[]} onChange={(receivers) => patchSelected({ auto: { ...selected.data.auto, receivers } })} />
-                  <Input.TextArea placeholder="通知内容" value={String(selected.data.auto?.content || '')} onChange={(event) => patchSelected({ auto: { ...selected.data.auto, content: event.target.value } })} />
+                  <Input.TextArea placeholder={t('itsm.design.canvas.notificationContent')} value={String(selected.data.auto?.content || '')} onChange={(event) => patchSelected({ auto: { ...selected.data.auto, content: event.target.value } })} />
                 </>}
-                {selected.data.nodeType === 'decision' && <Input placeholder="决策表编号" value={String(selected.data.auto?.decision_id || '')} onChange={(event) => patchSelected({ auto: { ...selected.data.auto, decision_id: event.target.value } })} />}
-                {selected.data.nodeType === 'knowledge' && <Input placeholder="知识正文字段" value={String(selected.data.auto?.content_field || '')} onChange={(event) => patchSelected({ auto: { ...selected.data.auto, content_field: event.target.value } })} />}
-                {['subprocess', 'subprocess_submit', 'call'].includes(selected.data.nodeType) && <Input placeholder="子流程标识" value={String(selected.data.auto?.process_key || '')} onChange={(event) => patchSelected({ auto: { ...selected.data.auto, process_key: event.target.value } })} />}
+                {selected.data.nodeType === 'decision' && <Input placeholder={t('itsm.design.canvas.decisionTableId')} value={String(selected.data.auto?.decision_id || '')} onChange={(event) => patchSelected({ auto: { ...selected.data.auto, decision_id: event.target.value } })} />}
+                {selected.data.nodeType === 'knowledge' && <Input placeholder={t('itsm.design.canvas.knowledgeContentField')} value={String(selected.data.auto?.content_field || '')} onChange={(event) => patchSelected({ auto: { ...selected.data.auto, content_field: event.target.value } })} />}
+                {['subprocess', 'subprocess_submit', 'call'].includes(selected.data.nodeType) && <Input placeholder={t('itsm.design.canvas.subprocessKey')} value={String(selected.data.auto?.process_key || '')} onChange={(event) => patchSelected({ auto: { ...selected.data.auto, process_key: event.target.value } })} />}
               </div>
             )}
             {BRANCH_TYPES.has(selected.data.nodeType) ? <div className="flex flex-col gap-2">
               <div className="flex items-center">
-                <span className="text-xs font-semibold text-[var(--color-text-2)]">分支优先级</span>
-                <Tooltip title="从上到下判断，命中即停。都不满足时走默认分支。">
-                  <button type="button" aria-label="分支优先级说明" className="ms-1 inline-flex cursor-help border-0 bg-transparent p-0 text-sm leading-none text-[var(--color-text-3)]">
+                <span className="text-xs font-semibold text-[var(--color-text-2)]">{t('itsm.design.canvas.branchPriority')}</span>
+                <Tooltip title={t('itsm.design.canvas.branchPriorityHint')}>
+                  <button type="button" aria-label={t('itsm.design.canvas.branchPriorityHint')} className="ms-1 inline-flex cursor-help border-0 bg-transparent p-0 text-sm leading-none text-[var(--color-text-3)]">
                     <QuestionCircleOutlined />
                   </button>
                 </Tooltip>
@@ -1506,8 +1507,8 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
               <BranchPriorityList
                 items={edges.filter(edge => edge.source === selected.id).map((edge, index) => ({
                   id: edge.id,
-                  label: branchDisplayName(edge, index + 1),
-                  destination: branchDestinationName(edge, nodes, edges),
+                  label: branchDisplayName(edge, index + 1, selected.data.nodeType === 'parallel_condition', t),
+                  destination: branchDestinationName(edge, nodes, edges, t),
                   isDefault: Boolean(edge.data?.isDefault),
                 }))}
                 onReorder={reorderBranch}
@@ -1523,11 +1524,11 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
             onChange={patch => patchBranch(selectedEdge.id, patch)}
             onDefault={() => chooseDefault(selectedBranch.id, selectedEdge.id)}
             onClearDefault={() => clearDefault(selectedBranch.id, selectedEdge.id)}
-            handoff={defaultHandoff?.edgeId === selectedEdge.id ? `默认分支改为「${defaultHandoff.name}」${defaultHandoff.cleared ? '，其条件已清除' : ''}` : undefined} />
+            handoff={defaultHandoff?.edgeId === selectedEdge.id ? t(defaultHandoff.cleared ? 'itsm.design.canvas.defaultBranchChangedCleared' : 'itsm.design.canvas.defaultBranchChanged', undefined, { name: defaultHandoff.name }) : undefined} />
         ) : selectedEdge ? (
           <EdgeHandleSettings edge={selectedEdge} onChange={patch => patchEdgeHandle(selectedEdge.id, patch)} />
         ) : (
-          <div className="flex flex-1 items-center justify-center text-xs text-[var(--color-text-3)]">选择节点</div>
+          <div className="flex flex-1 items-center justify-center text-xs text-[var(--color-text-3)]">{t('itsm.design.canvas.selectNodeToInspect')}</div>
         )}
         </div> : null}
       </div>

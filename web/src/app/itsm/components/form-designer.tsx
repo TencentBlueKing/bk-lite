@@ -305,17 +305,18 @@ function CanvasPane({ children, onBlankClick }: { children: ReactNode; onBlankCl
   );
 }
 
-function columnNames(field: FormFieldSchema) {
+function columnNames(field: FormFieldSchema, t: ReturnType<typeof useTranslation>['t']) {
   if (field.children?.length) return field.children.map(column => column.label || column.key);
   const names = String(field.props?.columns || '')
     .split('\n')
     .map((line) => line.split(':')[0].trim())
     .filter(Boolean);
-  return names.length ? names : ['列1', '列2'];
+  return names.length ? names : [1, 2].map(index => t('itsm.design.form.columnName', undefined, { index }));
 }
 
 function TableSketch({ field }: { field: FormFieldSchema }) {
-  const heads = columnNames(field);
+  const { t } = useTranslation();
+  const heads = columnNames(field, t);
   return (
     <div className="pointer-events-none overflow-hidden rounded border border-[var(--color-border)] text-xs">
       <div className="grid bg-[var(--color-fill-1)]" style={{ gridTemplateColumns: `repeat(${heads.length}, minmax(0,1fr))` }}>
@@ -323,15 +324,16 @@ function TableSketch({ field }: { field: FormFieldSchema }) {
           <div key={name} className="truncate px-2 py-1 text-[var(--color-text-3)]">{name}</div>
         ))}
       </div>
-      <div className="px-2 py-2 text-[var(--color-text-3)]">{field.type === 'task' ? '添加任务' : '暂无数据'}</div>
+      <div className="px-2 py-2 text-[var(--color-text-3)]">{field.type === 'task' ? t('itsm.design.form.addTask') : t('itsm.design.form.noData')}</div>
     </div>
   );
 }
 
 function FieldPreview({ field }: { field: FormFieldSchema }) {
+  const { t } = useTranslation();
   const options = field.source?.options || [];
   const layout = field.optionLayout === 'vertical' ? 'flex flex-col gap-1' : '';
-  const placeholder = field.placeholder || '请选择';
+  const placeholder = field.placeholder || t('itsm.design.form.chooseOption');
   if (field.type === 'radio') {
     return <Radio.Group disabled className={`pointer-events-none ${layout}`} options={options} />;
   }
@@ -343,10 +345,10 @@ function FieldPreview({ field }: { field: FormFieldSchema }) {
     return <Select disabled className="pointer-events-none w-full" placeholder={placeholder} mode={multiple ? 'multiple' : undefined} options={options} />;
   }
   if (field.type === 'textarea' || field.type === 'richtext') {
-    return <Input.TextArea disabled className="pointer-events-none" rows={field.type === 'richtext' ? 4 : field.rows || 2} placeholder={field.placeholder || '请输入'} />;
+    return <Input.TextArea disabled className="pointer-events-none" rows={field.type === 'richtext' ? 4 : field.rows || 2} placeholder={field.placeholder || t('itsm.design.form.enterValue')} />;
   }
   if (field.type === 'number' || field.type === 'calculate') {
-    return <InputNumber disabled className="pointer-events-none w-full" placeholder={field.placeholder || String(field.props?.expr || '请输入')} />;
+    return <InputNumber disabled className="pointer-events-none w-full" placeholder={field.placeholder || String(field.props?.expr || t('itsm.design.form.enterValue'))} />;
   }
   if (field.type === 'date') {
     return <DatePicker disabled className="pointer-events-none w-full" />;
@@ -361,16 +363,16 @@ function FieldPreview({ field }: { field: FormFieldSchema }) {
     return <DatePicker.RangePicker disabled className="pointer-events-none w-full" />;
   }
   if (field.type === 'organization' || field.type === 'userGroup' || field.type === 'multiUserGroup') {
-    return <Select disabled className="pointer-events-none w-full" placeholder={field.placeholder || '选择组织'} mode={field.type === 'multiUserGroup' ? 'multiple' : undefined} />;
+    return <Select disabled className="pointer-events-none w-full" placeholder={field.placeholder || t('itsm.design.form.chooseOrganization')} mode={field.type === 'multiUserGroup' ? 'multiple' : undefined} />;
   }
   if (field.type === 'user' || field.type === 'multiUser') {
-    return <Select disabled className="pointer-events-none w-full" placeholder={field.placeholder || '搜索用户'} mode={field.type === 'multiUser' ? 'multiple' : undefined} />;
+    return <Select disabled className="pointer-events-none w-full" placeholder={field.placeholder || t('itsm.design.form.searchUsers')} mode={field.type === 'multiUser' ? 'multiple' : undefined} />;
   }
   if (field.type === 'attachment') {
-    return <Button disabled className="pointer-events-none">上传附件</Button>;
+    return <Button disabled className="pointer-events-none">{t('itsm.design.form.uploadAttachment')}</Button>;
   }
   if (field.type === 'link') {
-    return <span className="text-sm text-[var(--color-primary)]">{String(field.props?.href || field.label || '链接')}</span>;
+    return <span className="text-sm text-[var(--color-primary)]">{String(field.props?.href || field.label || t('itsm.design.form.link'))}</span>;
   }
   if (field.type === 'table' || field.type === 'nestedTable' || field.type === 'task' || field.type === 'cab') {
     return <TableSketch field={field} />;
@@ -379,15 +381,15 @@ function FieldPreview({ field }: { field: FormFieldSchema }) {
     return <div className="rounded border border-[var(--color-border)] px-3 py-2 text-xs text-[var(--color-text-3)]">{field.label}</div>;
   }
   if (field.type === 'subProcessForm') {
-    return <div className="rounded border border-dashed border-[var(--color-border)] px-3 py-3 text-xs text-[var(--color-text-3)]">子流程表单</div>;
+    return <div className="rounded border border-dashed border-[var(--color-border)] px-3 py-3 text-xs text-[var(--color-text-3)]">{t('itsm.design.form.subprocessForm')}</div>;
   }
   if (field.type === 'signature') {
-    return <div className="flex h-16 items-center justify-center rounded border border-dashed border-[var(--color-border)] text-xs text-[var(--color-text-3)]">点击签名</div>;
+    return <div className="flex h-16 items-center justify-center rounded border border-dashed border-[var(--color-border)] text-xs text-[var(--color-text-3)]">{t('itsm.design.form.clickToSign')}</div>;
   }
   if (field.type === 'section') {
     return null;
   }
-  return <Input disabled className="pointer-events-none" placeholder={field.placeholder || '请输入'} />;
+  return <Input disabled className="pointer-events-none" placeholder={field.placeholder || t('itsm.design.form.enterValue')} />;
 }
 
 function SortableCard({ field, selected, guide, onSelect, onCopy, onRemove, children }: { field: FormFieldSchema; selected: boolean; guide?: InsertGuide | null; onSelect: () => void; onCopy: () => void; onRemove: () => void; children?: ReactNode }) {
@@ -439,6 +441,7 @@ function GroupDrop({
   onCopy: (key: string) => void;
   onRemove: (key: string) => void;
 }) {
+  const { t } = useTranslation();
   const { setNodeRef } = useDroppable({ id: `group:${field.key}` });
   const children = field.children || [];
   const open = guide?.scope === field.key;
@@ -463,7 +466,7 @@ function GroupDrop({
           ))}
         </div>
       </SortableContext>
-      {children.length ? null : <div className={`py-3 text-center text-xs ${open ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-3)]'}`}>{open ? '松手放入' : field.type === 'table' ? '将基础字段拖到这里' : '拖到分组里'}</div>}
+      {children.length ? null : <div className={`py-3 text-center text-xs ${open ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-3)]'}`}>{open ? t('itsm.design.form.releaseToAdd') : field.type === 'table' ? t('itsm.design.form.dropBasicField') : t('itsm.design.form.dropIntoGroup')}</div>}
     </div>
   );
 }
@@ -568,7 +571,7 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
       hideLogic: 'visible',
       optionLayout: item.type === 'radio' || item.type === 'checkbox' ? 'horizontal' : undefined,
       rows: item.type === 'textarea' ? 3 : undefined,
-      source: choice ? { type: 'static', options: [{ label: '选项1', value: '1' }, { label: '选项2', value: '2' }] } : undefined,
+      source: choice ? { type: 'static', options: [1, 2].map(index => ({ label: t('itsm.design.form.optionName', undefined, { index }), value: String(index) })) } : undefined,
     };
   };
 
@@ -645,7 +648,7 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
     const target = fields.find(item => item.key === currentGuide?.scope);
     const accepts = (field: FormFieldSchema) => {
       if (target?.type === 'table' && !subformTypes.has(field.type)) {
-        message.info('请从基础字段中选择子表单控件');
+        message.info(t('itsm.design.form.chooseSubformBasicField'));
         return false;
       }
       return !target || !isDropContainer(field);
@@ -725,10 +728,10 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
     <DndContext sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragMove={refreshGuide} onDragEnd={onDragEnd} onDragCancel={() => { holdClear(); draggingRef.current = false; setDraggingKey(''); setActiveFieldId(''); updateGuide(null); }}>
     <div className="grid h-full min-h-0 grid-rows-[minmax(0,1fr)] items-stretch overflow-hidden bg-[var(--color-bg)]" style={{ gridTemplateColumns: `${leftOpen ? leftWidth : 28}px minmax(0,1fr) ${rightOpen ? rightWidth : 28}px` }}>
       <div className={`relative z-20 flex h-full min-h-0 flex-col gap-3 overflow-hidden bg-[var(--color-bg)] ${leftOpen ? 'py-3' : 'p-1'}`}>
-        <SplitEdge edge="right" open={leftOpen} width={leftWidth} min={200} max={360} label={leftOpen ? '收起控件' : '展开控件'} pointLeft={leftOpen} onWidth={setLeftWidth} onToggle={() => setLeftOpen((open) => !open)} />
+        <SplitEdge edge="right" open={leftOpen} width={leftWidth} min={200} max={360} label={leftOpen ? t('itsm.design.form.collapseControls') : t('itsm.design.form.expandControls')} pointLeft={leftOpen} onWidth={setLeftWidth} onToggle={() => setLeftOpen((open) => !open)} />
         {leftOpen ? <>
         <div className="mr-3 grid grid-cols-2 gap-1 rounded-lg bg-[var(--color-fill-1)] p-1">
-          <button type="button" className={`cursor-pointer rounded px-2 py-1 text-xs ${paletteTab === 'type' ? 'bg-[var(--color-bg)] font-medium text-[var(--color-text-1)]' : 'text-[var(--color-text-3)]'}`} onClick={() => setPaletteTab('type')}>字段类型</button>
+          <button type="button" className={`cursor-pointer rounded px-2 py-1 text-xs ${paletteTab === 'type' ? 'bg-[var(--color-bg)] font-medium text-[var(--color-text-1)]' : 'text-[var(--color-text-3)]'}`} onClick={() => setPaletteTab('type')}>{t('itsm.design.form.fieldTypes')}</button>
           <button type="button" className={`cursor-pointer rounded px-2 py-1 text-xs ${paletteTab === 'scene' ? 'bg-[var(--color-bg)] font-medium text-[var(--color-text-1)]' : 'text-[var(--color-text-3)]'}`} onClick={() => setPaletteTab('scene')}>{t('itsm.admin.sceneTab')}</button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -751,7 +754,7 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
 
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--color-fill-1)]">
         <CanvasPane onBlankClick={() => { if (!skipClearRef.current && !draggingRef.current) setSelectedKey(''); }}>
-          <div className="text-sm font-medium text-[var(--color-text-1)]">表单画布</div>
+          <div className="text-sm font-medium text-[var(--color-text-1)]">{t('itsm.design.form.canvas')}</div>
           {fields.length ? (
             <SortableContext items={fields.map((field) => field.key)} strategy={rectSortingStrategy}>
               <div className="grid shrink-0 grid-cols-12 content-start gap-4">
@@ -774,30 +777,30 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
             </SortableContext>
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center rounded-lg border-[1px] border-dashed border-[var(--color-border)] bg-[var(--color-bg)] py-16">
-              <Empty description="把左侧控件拖到这里，或点击添加" />
+              <Empty description={t('itsm.design.form.emptyCanvas')} />
             </div>
           )}
         </CanvasPane>
       </div>
 
       <div className="relative z-20 flex h-full min-h-0 flex-col overflow-hidden bg-[var(--color-bg)]">
-        <SplitEdge edge="left" open={rightOpen} width={rightWidth} min={300} max={480} label={rightOpen ? '收起属性' : '展开属性'} pointLeft={!rightOpen} onWidth={setRightWidth} onToggle={() => setRightOpen((open) => !open)} />
+        <SplitEdge edge="left" open={rightOpen} width={rightWidth} min={300} max={480} label={rightOpen ? t('itsm.design.form.collapseProperties') : t('itsm.design.form.expandProperties')} pointLeft={!rightOpen} onWidth={setRightWidth} onToggle={() => setRightOpen((open) => !open)} />
         {rightOpen ? <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto py-4 pr-4 pl-5">
-        <div className="text-sm font-medium text-[var(--color-text-1)]">字段属性</div>
+        <div className="text-sm font-medium text-[var(--color-text-1)]">{t('itsm.design.form.fieldProperties')}</div>
         {selected ? (
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-[var(--color-text-2)]">字段名称</span>
-              <Input value={selected.label} placeholder="标签" onChange={(event) => patch(selected.key, { label: event.target.value })} />
+              <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.fieldName')}</span>
+              <Input value={selected.label} placeholder={t('itsm.design.form.fieldLabelPlaceholder')} onChange={(event) => patch(selected.key, { label: event.target.value })} />
             </div>
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-[var(--color-text-2)]">字段标识 (Key)</span>
+              <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.fieldKey')}</span>
               <Input key={selected.key} defaultValue={selected.key} placeholder="key" onBlur={event => {
                 const key = event.target.value.trim();
                 if (key === selected.key) return;
                 if (!key || usedKeys.has(key)) {
                   event.target.value = selected.key;
-                  message.warning('请输入唯一的字段标识');
+                  message.warning(t('itsm.design.form.uniqueFieldKey'));
                   return;
                 }
                 patch(selected.key, { key });
@@ -805,21 +808,21 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
               }} />
             </div>
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-[var(--color-text-2)]">提示文字</span>
-              <Input value={selected.placeholder || ''} placeholder="请输入" onChange={(event) => patch(selected.key, { placeholder: event.target.value })} />
+              <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.placeholderText')}</span>
+              <Input value={selected.placeholder || ''} placeholder={t('itsm.design.form.enterValue')} onChange={(event) => patch(selected.key, { placeholder: event.target.value })} />
             </div>
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-[var(--color-text-2)]">描述信息</span>
-              <Input.TextArea rows={3} value={selected.hint || ''} placeholder="请输入" onChange={(event) => patch(selected.key, { hint: event.target.value })} />
+              <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.description')}</span>
+              <Input.TextArea rows={3} value={selected.hint || ''} placeholder={t('itsm.design.form.enterValue')} onChange={(event) => patch(selected.key, { hint: event.target.value })} />
             </div>
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-[var(--color-text-2)]">状态</span>
+              <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.state')}</span>
               <div className="grid grid-cols-4 overflow-hidden rounded-lg border border-[var(--color-border)] text-xs">
                 {([
-                  ['default', '默认'],
-                  ['disabled', '禁用'],
-                  ['readonly', '只读'],
-                  ['hidden', '隐藏'],
+                  ['default', t('itsm.design.form.stateDefault')],
+                  ['disabled', t('itsm.design.form.stateDisabled')],
+                  ['readonly', t('itsm.design.form.stateReadonly')],
+                  ['hidden', t('itsm.design.form.stateHidden')],
                 ] as const).map(([value, label]) => (
                   <button
                     key={value}
@@ -835,18 +838,18 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
             {(selected.state || 'default') === 'hidden' ? (
               <>
                 <div className="flex flex-col gap-2">
-                  <span className="text-xs font-medium text-[var(--color-text-2)]">隐藏后清空字段值</span>
+                  <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.hiddenValueBehavior')}</span>
                   <Radio.Group
                     value={selected.hideValueClearMode || 'keep'}
-                    options={[{ label: '立即清空', value: 'clear' }, { label: '保留已填', value: 'keep' }]}
+                    options={[{ label: t('itsm.design.form.clearImmediately'), value: 'clear' }, { label: t('itsm.design.form.keepEnteredValue'), value: 'keep' }]}
                     onChange={(event) => patch(selected.key, { hideValueClearMode: event.target.value })}
                   />
                 </div>
                 <div className="flex flex-col gap-2">
-                  <span className="text-xs font-medium text-[var(--color-text-2)]">隐藏字段提交设置</span>
+                  <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.hiddenSubmitBehavior')}</span>
                   <Select
                     value={selected.hideLogic || 'visible'}
-                    options={[{ value: 'visible', label: '可见时提交值' }, { value: 'always', label: '始终提交' }]}
+                    options={[{ value: 'visible', label: t('itsm.design.form.submitWhenVisible') }, { value: 'always', label: t('itsm.design.form.alwaysSubmit') }]}
                     onChange={(hideLogic) => patch(selected.key, { hideLogic })}
                   />
                 </div>
@@ -856,26 +859,26 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
             <FieldTypeProps field={selected} patch={patch} />
             {CASCADE_TYPES.has(selected.type) ? (
               <div className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] p-3">
-                <span className="text-xs font-medium text-[var(--color-text-2)]">设置</span>
+                <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.settings')}</span>
                 <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--color-text-1)]">
                   <input type="checkbox" className="cursor-pointer" checked={Boolean(selected.cascadeAnyLevel)} onChange={(event) => patch(selected.key, { cascadeAnyLevel: event.target.checked })} />
-                  允许选择任一层级
+                  {t('itsm.design.form.allowAnyCascadeLevel')}
                 </label>
                 <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--color-text-1)]">
                   <input type="checkbox" className="cursor-pointer" checked={selected.showCascadePath !== false} onChange={(event) => patch(selected.key, { showCascadePath: event.target.checked })} />
-                  选择结果显示层级路径
+                  {t('itsm.design.form.showCascadePath')}
                 </label>
               </div>
             ) : null}
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-semibold text-[var(--color-text-2)]">校验</span>
+              <span className="text-xs font-semibold text-[var(--color-text-2)]">{t('itsm.design.form.validation')}</span>
               <div className="flex items-center justify-between rounded-lg bg-[var(--color-fill-1)] px-3 py-2">
-                <span className="text-xs font-medium text-[var(--color-text-1)]">必填</span>
+                <span className="text-xs font-medium text-[var(--color-text-1)]">{t('itsm.design.form.required')}</span>
                 <Switch checked={Boolean(selected.required)} onChange={(required) => patch(selected.key, { required })} />
               </div>
             </div>
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-[var(--color-text-2)]">宽度</span>
+              <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.width')}</span>
               <div className="flex overflow-hidden rounded-lg border border-[var(--color-border)] text-xs">
                 {WIDTHS.map((item, index) => {
                   const locked = FULL_ROW_TYPES.has(selected.type) && item.span !== 12;
@@ -894,7 +897,7 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
               </div>
             </div>
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-semibold text-[var(--color-text-2)]">显隐条件</span>
+              <span className="text-xs font-semibold text-[var(--color-text-2)]">{t('itsm.design.form.visibilityConditions')}</span>
               <ConditionBuilder
                 fields={(rowFields || fields).filter(field => field.key !== selected.key).map(field => field.key)}
                 value={selected.visibleWhen || undefined}
@@ -903,7 +906,7 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
             </div>
           </div>
         ) : (
-          <div className="flex flex-1 items-center justify-center text-xs text-[var(--color-text-3)]">选择字段</div>
+          <div className="flex flex-1 items-center justify-center text-xs text-[var(--color-text-3)]">{t('itsm.design.form.selectField')}</div>
         )}
         </div> : null}
       </div>
@@ -927,63 +930,64 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
 }
 
 function FieldTypeProps({ field, patch }: { field: FormFieldSchema; patch: (key: string, next: Partial<FormFieldSchema>) => void }) {
+  const { t } = useTranslation();
   const setProp = (key: string, value: unknown) => patch(field.key, { props: { ...field.props, [key]: value } });
   return (
     <>
       {field.type === 'select' && <label className="flex items-center justify-between">
-        默认选择第一项
-        <Switch aria-label="默认选择第一项" checked={field.props?.defaultFirstOption === true} onChange={enabled => setProp('defaultFirstOption', enabled)} />
+        {t('itsm.design.form.defaultFirstOption')}
+        <Switch aria-label={t('itsm.design.form.defaultFirstOption')} checked={field.props?.defaultFirstOption === true} onChange={enabled => setProp('defaultFirstOption', enabled)} />
       </label>}
       {field.type === 'radio' || field.type === 'checkbox' ? (
         <div className="flex flex-col gap-2">
-          <span className="text-xs font-medium text-[var(--color-text-2)]">排列</span>
+          <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.layout')}</span>
           <Radio.Group
             value={field.optionLayout || 'horizontal'}
-            options={[{ label: '横向', value: 'horizontal' }, { label: '纵向', value: 'vertical' }]}
+            options={[{ label: t('itsm.design.form.horizontal'), value: 'horizontal' }, { label: t('itsm.design.form.vertical'), value: 'vertical' }]}
             onChange={(event) => patch(field.key, { optionLayout: event.target.value })}
           />
         </div>
       ) : null}
       {field.type === 'number' ? (
         <div className="grid grid-cols-2 gap-2">
-          <Input placeholder="最小值" value={String(field.props?.min ?? '')} onChange={(event) => setProp('min', event.target.value)} />
-          <Input placeholder="最大值" value={String(field.props?.max ?? '')} onChange={(event) => setProp('max', event.target.value)} />
-          <Input className="col-span-2" placeholder="小数位数" value={String(field.props?.precision ?? '')} onChange={(event) => setProp('precision', event.target.value)} />
+          <Input placeholder={t('itsm.design.form.minimum')} value={String(field.props?.min ?? '')} onChange={(event) => setProp('min', event.target.value)} />
+          <Input placeholder={t('itsm.design.form.maximum')} value={String(field.props?.max ?? '')} onChange={(event) => setProp('max', event.target.value)} />
+          <Input className="col-span-2" placeholder={t('itsm.design.form.decimalPlaces')} value={String(field.props?.precision ?? '')} onChange={(event) => setProp('precision', event.target.value)} />
         </div>
       ) : null}
       {field.type === 'textarea' ? (
         <div className="flex flex-col gap-2">
-          <span className="text-xs font-medium text-[var(--color-text-2)]">可见行数</span>
+          <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.visibleRows')}</span>
           <Input value={String(field.rows || 3)} onChange={(event) => patch(field.key, { rows: Number(event.target.value) || 3 })} />
         </div>
       ) : null}
       {field.type === 'time' ? (
         <div className="flex flex-col gap-2">
-          <span className="text-xs font-medium text-[var(--color-text-2)]">时间步长（分钟）</span>
+          <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.timeStepMinutes')}</span>
           <Input value={String(field.props?.step ?? 1)} onChange={(event) => setProp('step', event.target.value)} />
         </div>
       ) : null}
       {field.type === 'attachment' ? (
         <div className="grid grid-cols-2 gap-2">
-          <Input placeholder="个数上限" value={String(field.props?.count ?? '')} onChange={(event) => setProp('count', event.target.value)} />
-          <Input placeholder="大小 MB" value={String(field.props?.size ?? '')} onChange={(event) => setProp('size', event.target.value)} />
+          <Input placeholder={t('itsm.design.form.maxCount')} value={String(field.props?.count ?? '')} onChange={(event) => setProp('count', event.target.value)} />
+          <Input placeholder={t('itsm.design.form.sizeMb')} value={String(field.props?.size ?? '')} onChange={(event) => setProp('size', event.target.value)} />
         </div>
       ) : null}
       {field.type === 'section' ? (
         <div className="flex items-center justify-between rounded-lg border border-[var(--color-border)] px-3 py-2">
-          <span className="text-xs text-[var(--color-text-1)]">默认折叠</span>
+          <span className="text-xs text-[var(--color-text-1)]">{t('itsm.design.form.collapsedByDefault')}</span>
           <Switch checked={Boolean(field.props?.fold)} onChange={(fold) => setProp('fold', fold)} />
         </div>
       ) : null}
       {field.type === 'calculate' ? (
         <div className="flex flex-col gap-2">
-          <span className="text-xs font-medium text-[var(--color-text-2)]">计算公式</span>
-          <Input placeholder="sum(明细.数量)" value={String(field.props?.expr || '')} onChange={(event) => setProp('expr', event.target.value)} />
+          <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.formula')}</span>
+          <Input placeholder={t('itsm.design.form.formulaExample')} value={String(field.props?.expr || '')} onChange={(event) => setProp('expr', event.target.value)} />
         </div>
       ) : null}
       {field.type === 'link' ? (
         <div className="flex flex-col gap-2">
-          <span className="text-xs font-medium text-[var(--color-text-2)]">链接地址</span>
+          <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.linkAddress')}</span>
           <Input placeholder="https://" value={String(field.props?.href || '')} onChange={(event) => setProp('href', event.target.value)} />
         </div>
       ) : null}
@@ -992,13 +996,13 @@ function FieldTypeProps({ field, patch }: { field: FormFieldSchema; patch: (key:
         <div className="flex flex-col gap-2">
           {field.children?.filter(column => column.type === 'select').map(column => (
             <label key={column.key} className="flex items-center justify-between">
-              {column.label}默认选择第一项
-              <Switch aria-label={column.label + '默认选择第一项'} checked={column.props?.defaultFirstOption === true}
+              {t('itsm.design.form.columnDefaultFirstOption', undefined, { name: column.label })}
+              <Switch aria-label={t('itsm.design.form.columnDefaultFirstOption', undefined, { name: column.label })} checked={column.props?.defaultFirstOption === true}
                 onChange={enabled => patch(field.key, {children: field.children?.map(item => item.key === column.key
                   ? {...item, props: {...item.props, defaultFirstOption: enabled}} : item)})}/>
             </label>
           ))}
-          <span className="text-xs font-medium text-[var(--color-text-2)]">列（一行一个：名称:标识，可加 :number）</span>
+          <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.columnDefinitions')}</span>
           <Input.TextArea rows={3} value={String(field.props?.columns || '')} onChange={(event) => setProp('columns', event.target.value)} />
         </div>
       ) : null}

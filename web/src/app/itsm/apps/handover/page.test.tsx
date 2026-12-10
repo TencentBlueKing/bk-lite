@@ -1,9 +1,10 @@
 import React from 'react';
 import { message } from 'antd';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { HandledRequestError } from '@/utils/request';
 import Page from './page';
+import { renderItsm as render } from '../../test-utils';
 
 const api = vi.hoisted(() => ({
   ready: true,
@@ -14,7 +15,6 @@ const api = vi.hoisted(() => ({
   listResources: vi.fn().mockResolvedValue({ items: [] }),
 }));
 vi.mock('../../api/useItsmApi', () => ({ useItsmApi: () => api }));
-vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('../../components/user-selector', () => ({
   UserSelector: ({ id, ariaLabel, value, onChange }: {
     id: string;
@@ -107,6 +107,31 @@ it('只读用户可以看旧记录和结果，但没有新建或重试入口', a
   fireEvent.click(actions[1]);
   expect(await screen.findByText('需要人工核对')).toBeTruthy();
   expect(screen.queryByRole('button', { name: '重试失败或待处理项' })).toBeNull();
+});
+
+it('英文环境翻译交接表单并保留用户名数据', async () => {
+  render(<Page />, { locale: 'en' });
+  expect(await screen.findByText('No handover records')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'New handover' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText('New handover')).toBeTruthy();
+  expect(within(dialog).getByLabelText('Outgoing user')).toBeTruthy();
+  expect(within(dialog).getByLabelText('Receiving user')).toBeTruthy();
+  expect(within(dialog).getByLabelText('Processing note')).toBeTruthy();
+  expect(within(dialog).getByRole('searchbox', { name: 'Search pending tickets' })).toBeTruthy();
+  expect(within(dialog).getByText('Select an outgoing user first')).toBeTruthy();
+});
+
+it('英文结果视图翻译服务端固定状态消息', async () => {
+  api.listHandovers.mockResolvedValue({
+    items: [{ ...record, results: [{ ticket_id: 11, task_id: 101, status: 'failed', message: '待办暂时无法转交所选人员' }] }],
+    can_add: false,
+    can_retry: true,
+  });
+  render(<Page />, { locale: 'en' });
+  fireEvent.click(await screen.findByRole('button', { name: 'View handover results' }));
+  expect(await screen.findByText('The ticket cannot be handed over to the selected user right now.')).toBeTruthy();
+  expect(screen.getByText('Failed')).toBeTruthy();
 });
 
 it('跨页选中超过 50 张时禁止提交，取消最后一张后可确认', async () => {

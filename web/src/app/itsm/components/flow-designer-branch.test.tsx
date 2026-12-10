@@ -1,18 +1,15 @@
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { FlowDesign } from '../constants/demo-flow';
 import { FlowDesigner } from './flow-designer';
+import { renderItsm as render } from '../test-utils';
 
 const rendered = vi.hoisted(() => ({
   nodes: [] as Array<{ id: string; position: { x: number; y: number }; data: { label: string; nodeType: string } }>,
   edges: [] as Array<{ source: string; target: string; sourceHandle?: string; targetHandle?: string; markerEnd?: { type: string; color?: string }; data?: { feedbackLaneY?: number } }>,
 }));
 
-vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => ({
-  'itsm.node.branch': '分支网关', 'itsm.node.manual': '手动节点',
-  'itsm.node.parallel': '并行网关', 'itsm.node.parallel_condition': '并行条件网关', 'itsm.node.converge': '汇聚网关',
-}[key] || key) }) }));
 
 vi.mock('./node-settings', async importOriginal => ({
   ...await importOriginal<typeof import('./node-settings')>(),
@@ -88,7 +85,7 @@ it('空分支可拖入节点，删除虚线框时保留出口', () => {
   expect(latest.nodes.find(node => node.id === placeholder?.id)?.type).toBe('approval');
   fireEvent.click(screen.getByRole('button', { name: '添加分支' }));
   expect(latest.nodes.filter(node => node.type === 'placeholder')).toHaveLength(1);
-  fireEvent.click(screen.getByRole('button', { name: '删除虚线节点' }));
+  fireEvent.click(screen.getByRole('button', { name: '删除占位节点' }));
   expect(latest.nodes.filter(node => node.type === 'placeholder')).toHaveLength(0);
   expect(latest.edges).toHaveLength(1);
   expect(latest.settings?.pending_branches).toEqual([expect.objectContaining({ gateway_id: 'gateway' })]);
@@ -127,7 +124,7 @@ it('删除空框后可从原分支卡片连接已有节点', () => {
   ] };
   let latest = design;
   render(<FlowDesigner design={design} onChange={value => { latest = value; }} />);
-  fireEvent.click(screen.getByRole('button', { name: '删除虚线节点' }));
+  fireEvent.click(screen.getByRole('button', { name: '删除占位节点' }));
   expect(latest.edges.some(edge => edge.to === 'empty')).toBe(false);
   expect(latest.settings?.pending_branches).toEqual([expect.objectContaining({ name: '通过' })]);
   fireEvent.click(screen.getByRole('button', { name: '分支卡片拉线到复用节点' }));
@@ -145,10 +142,10 @@ it('网关出口不提供提单节点，子流程提交仍可选择', async () =
   render(<FlowDesigner design={design} onChange={value => { latest = value; }} />);
   await act(async () => fireEvent.click(screen.getByRole('button', { name: '选择节点类型' })));
   expect(screen.queryByRole('menuitem', { name: 'itsm.node.submit' })).toBeNull();
-  expect(screen.getByRole('menuitem', { name: 'itsm.node.subprocess_submit' })).toBeTruthy();
-  expect(screen.getByRole('menuitem', { name: 'itsm.node.auto_dispatch' })).toBeTruthy();
-  expect(screen.getByRole('menuitem', { name: 'itsm.node.subprocess_handle' })).toBeTruthy();
-  expect(screen.getByRole('menuitem', { name: 'itsm.node.knowledge' })).toBeTruthy();
+  expect(screen.getByRole('menuitem', { name: '子流程提交' })).toBeTruthy();
+  expect(screen.getByRole('menuitem', { name: '自动派单' })).toBeTruthy();
+  expect(screen.getByRole('menuitem', { name: '子流程处理' })).toBeTruthy();
+  expect(screen.getByRole('menuitem', { name: '知识发布' })).toBeTruthy();
   expect(screen.queryByRole('menuitem', { name: 'itsm.node.parallel' })).toBeNull();
   expect(screen.queryByRole('menuitem', { name: 'itsm.node.end' })).toBeNull();
   fireEvent.drop(screen.getByRole('button', { name: '选择节点类型' }), {
@@ -173,11 +170,11 @@ it('复制普通分支会复制条件，按普通分支数量命名并生成独�
   ] };
   let latest = design;
   render(<FlowDesigner design={design} onChange={value => { latest = value; }} />);
-  fireEvent.click(screen.getByRole('button', { name: '编辑自定义名称' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑分支：自定义名称' }));
   fireEvent.click(screen.getAllByRole('button', { name: '复制分支' })[0]);
   const outgoing = latest.edges.filter(edge => edge.from === 'gateway');
   expect(outgoing).toHaveLength(3);
-  expect(outgoing[1]).toMatchObject({ name: '分支2', condition });
+  expect(outgoing[1]).toMatchObject({ name: '分支 2', condition });
   expect(outgoing[1].default).not.toBe(true);
   expect(latest.nodes.find(node => node.id === outgoing[1].to)?.type).toBe('placeholder');
   expect(outgoing[2]).toMatchObject({ to: 'end', default: true });
@@ -194,9 +191,9 @@ it('已有三个普通分支时复制得到分支4', () => {
   ] };
   let latest = design;
   render(<FlowDesigner design={design} onChange={value => { latest = value; }} />);
-  fireEvent.click(screen.getByRole('button', { name: '编辑分支2' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑分支：分支2' }));
   fireEvent.click(screen.getAllByRole('button', { name: '复制分支' })[0]);
-  expect(latest.edges.filter(edge => edge.from === 'gateway').map(edge => edge.name)).toEqual(['分支1', '分支2', '分支4', '分支3', undefined]);
+  expect(latest.edges.filter(edge => edge.from === 'gateway').map(edge => edge.name)).toEqual(['分支1', '分支2', '分支 4', '分支3', undefined]);
 });
 
 it('复制默认分支只产生普通分支，删除默认分支后末条接替默认', () => {
@@ -210,15 +207,15 @@ it('复制默认分支只产生普通分支，删除默认分支后末条接替�
   ] };
   let latest = design;
   render(<FlowDesigner design={design} onChange={value => { latest = value; }} />);
-  fireEvent.click(screen.getByRole('button', { name: '编辑其他情况' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑分支：默认分支' }));
   fireEvent.click(screen.getAllByRole('button', { name: '复制分支' })[0]);
   expect(latest.edges.filter(edge => edge.from === 'gateway' && edge.default)).toHaveLength(1);
-  expect(latest.edges.filter(edge => edge.from === 'gateway' && !edge.default).map(edge => edge.name)).toEqual(['分支1', '分支2']);
-  fireEvent.click(screen.getByRole('button', { name: '编辑其他情况' }));
+  expect(latest.edges.filter(edge => edge.from === 'gateway' && !edge.default).map(edge => edge.name)).toEqual(['分支1', '分支 2']);
+  fireEvent.click(screen.getByRole('button', { name: '编辑分支：默认分支' }));
   fireEvent.click(screen.getAllByRole('button', { name: '删除分支' })[0]);
   const outgoing = latest.edges.filter(edge => edge.from === 'gateway');
   expect(outgoing).toHaveLength(2);
-  expect(outgoing[1]).toMatchObject({ to: latest.nodes.find(node => node.type === 'placeholder')?.id, name: '其他情况', default: true });
+  expect(outgoing[1]).toMatchObject({ to: latest.nodes.find(node => node.type === 'placeholder')?.id, default: true });
 });
 
 it('关闭默认开关后由上一条接替，当前分支留在面板里', () => {
@@ -233,7 +230,7 @@ it('关闭默认开关后由上一条接替，当前分支留在面板里', () =
   ] };
   let latest = design;
   render(<FlowDesigner design={design} onChange={value => { latest = value; }} />);
-  fireEvent.click(screen.getByRole('button', { name: '编辑分支3' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑分支：分支3' }));
   fireEvent.click(screen.getByRole('switch', { name: '默认分支' }));
   const outgoing = latest.edges.filter(edge => edge.from === 'gateway');
   expect(outgoing.map(edge => edge.to)).toEqual(['a', 'b', 'end']);
@@ -259,15 +256,15 @@ it('排序只改变条件优先级，分支名称与画布位置不变，默认�
   let latest = design;
   const view = render(<FlowDesigner design={design} onChange={value => { latest = value; }} />);
   fireEvent.click(screen.getByRole('button', { name: '审批结果 gateway' }));
-  expect(screen.queryByRole('button', { name: '排序分支' })).toBeNull();
-  expect(screen.getByRole('button', { name: '排序分支1' }).parentElement?.textContent).toContain('分支1');
-  expect(screen.getByRole('button', { name: '排序分支2' }).parentElement?.textContent).toContain('分支2');
-  expect(screen.getByRole('button', { name: '排序分支1' }).parentElement?.textContent).toContain('A');
-  expect(screen.getByRole('button', { name: '排序分支2' }).parentElement?.textContent).toContain('B');
+  expect(screen.queryByRole('button', { name: '调整分支顺序：分支' })).toBeNull();
+  expect(screen.getByRole('button', { name: '调整分支顺序：分支1' }).parentElement?.textContent).toContain('分支1');
+  expect(screen.getByRole('button', { name: '调整分支顺序：分支2' }).parentElement?.textContent).toContain('分支2');
+  expect(screen.getByRole('button', { name: '调整分支顺序：分支1' }).parentElement?.textContent).toContain('A');
+  expect(screen.getByRole('button', { name: '调整分支顺序：分支2' }).parentElement?.textContent).toContain('B');
   const positions = new Map(rendered.nodes.map(node => [node.id, { ...node.position }]));
   expect(screen.queryByRole('button', { name: '上移1' })).toBeNull();
-  expect(screen.getByRole('button', { name: '排序其他情况' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: '排序其他情况' }).parentElement?.textContent).toContain('结束');
+  expect(screen.getByRole('button', { name: '调整分支顺序：默认分支' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '调整分支顺序：默认分支' }).parentElement?.textContent).toContain('结束');
   expect(rendered.nodes.map(node => [node.id, node.position])).toEqual([...positions].map(([id, position]) => [id, position]));
   view.unmount();
   render(<FlowDesigner design={latest} onChange={() => undefined} />);
@@ -288,12 +285,12 @@ it('未手动命名的分支改优先级后仍指向原节点', () => {
   let latest = design;
   const view = render(<FlowDesigner design={design} onChange={value => { latest = value; }} />);
   fireEvent.click(screen.getByRole('button', { name: '审批结果 gateway' }));
-  expect(screen.getByRole('button', { name: '排序分支1' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: '排序分支2' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '调整分支顺序：分支 1' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '调整分支顺序：分支 2' })).toBeTruthy();
   view.unmount();
   render(<FlowDesigner design={latest} onChange={() => undefined} />);
-  expect(screen.getByRole('button', { name: '编辑分支1' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: '编辑分支2' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '编辑分支：分支 1' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '编辑分支：分支 2' })).toBeTruthy();
 });
 
 it('两条出口也能调整顺序，并把兜底改到任意一条', () => {
@@ -304,11 +301,11 @@ it('两条出口也能调整顺序，并把兜底改到任意一条', () => {
   let latest = design;
   render(<FlowDesigner design={design} onChange={value => { latest = value; }} />);
   fireEvent.click(screen.getByRole('button', { name: '审批结果 gateway' }));
-  expect(screen.getByRole('button', { name: '分支优先级说明' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: '排序分支1' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: '排序其他情况' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '拖动调整分支顺序；符合条件时优先执行排在前面的分支。' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '调整分支顺序：分支1' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '调整分支顺序：默认分支' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '上移1' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '设为默认1' }));
+  fireEvent.click(screen.getByRole('button', { name: '将分支 1 设为默认' }));
   const outgoing = latest.edges.filter(edge => edge.from === 'gateway');
   expect(outgoing.map(edge => edge.to)).toEqual(['work', 'end']);
   expect(outgoing[0]).toMatchObject({ to: 'work', name: '分支1', default: true });
@@ -362,8 +359,8 @@ it('选中连线后右侧可直接选择起点和终点方位', () => {
   const base: FlowDesign = { nodes: [{ id: 'a', type: 'manual', name: '处理' }, { id: 'b', type: 'end', name: '结束' }], edges: [{ from: 'a', to: 'b' }] };
   render(<FlowDesigner design={base} onChange={() => undefined} />);
   fireEvent.click(screen.getByRole('button', { name: '选中首条线' }));
-  expect(screen.getByRole('combobox', { name: '起点连接点' })).toBeTruthy();
-  expect(screen.getByRole('combobox', { name: '终点连接点' })).toBeTruthy();
+  expect(screen.getByRole('combobox', { name: '起点连接位置' })).toBeTruthy();
+  expect(screen.getByRole('combobox', { name: '终点连接位置' })).toBeTruthy();
 });
 
 it('分支卡片不显示连接点设置', () => {
@@ -372,9 +369,9 @@ it('分支卡片不显示连接点设置', () => {
     { id: 'task', type: 'manual', name: '处理' },
   ], edges: [{ from: 'gateway', to: 'task', default: true }] };
   render(<FlowDesigner design={design} />);
-  fireEvent.click(screen.getByRole('button', { name: '编辑其他情况' }));
-  expect(screen.queryByRole('combobox', { name: '起点连接点' })).toBeNull();
-  expect(screen.queryByRole('combobox', { name: '终点连接点' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '编辑分支：默认分支' }));
+  expect(screen.queryByRole('combobox', { name: '起点连接位置' })).toBeNull();
+  expect(screen.queryByRole('combobox', { name: '终点连接位置' })).toBeNull();
 });
 
 it.each([
@@ -402,7 +399,7 @@ it.each(['Delete', 'toolbar'])('删除分支网关时一并移除专属空框与
   const gateway = latest.nodes.find(node => node.type === 'branch');
   expect(latest.nodes.filter(node => node.type === 'placeholder')).toHaveLength(2);
   if (method === 'Delete') fireEvent.keyDown(window, { key: 'Delete' });
-  else fireEvent.click(screen.getAllByRole('button', { name: 'itsm.common.delete' })[0]);
+  else fireEvent.click(screen.getAllByRole('button', { name: '删除' })[0]);
   expect(latest.nodes.map(node => node.id)).toEqual(['start']);
   expect(latest.edges).toHaveLength(0);
   expect(latest.nodes.some(node => node.id === gateway?.id)).toBe(false);
@@ -495,11 +492,11 @@ it('键盘可删除任意分支，并在删除默认分支后将末条设为默�
   };
   let latest = design;
   render(<FlowDesigner design={design} fields={['amount']} onChange={value => { latest = value; }} />);
-  fireEvent.click(screen.getByRole('button', { name: '编辑条件分支' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑分支：条件分支' }));
   fireEvent.keyDown(window, { key: 'Delete' });
   expect(latest.edges.filter(edge => edge.from === 'gateway')).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: '网关直接拉线到A' }));
-  fireEvent.click(screen.getByRole('button', { name: '编辑其他情况' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑分支：默认分支' }));
   fireEvent.keyDown(window, { key: 'Backspace' });
   expect(latest.edges.filter(edge => edge.from === 'gateway' && edge.default)).toHaveLength(1);
   expect(latest.edges.find(edge => edge.from === 'gateway' && edge.default)?.to).toBe('a');
@@ -532,10 +529,10 @@ it('新建分支网关的空框可选类型，新增第三分支保持保存回�
   fireEvent.click(screen.getByRole('menuitem', { name: '手动节点' }));
   expect(latest.edges.filter(edge => edge.from === gateway?.id)).toHaveLength(3);
   expect(rendered.edges.filter(edge => edge.source === gateway?.id).map(edge => edge.sourceHandle)).toEqual(['top', 'right', 'bottom']);
-  fireEvent.click(screen.getByRole('button', { name: '编辑分支1' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑分支：分支 1' }));
   fireEvent.change(screen.getByRole('textbox', { name: '分支名称' }), { target: { value: '高金额' } });
   fireEvent.change(screen.getAllByPlaceholderText('比较值')[0], { target: { value: '100' } });
-  fireEvent.click(screen.getByRole('button', { name: '编辑分支2' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑分支：分支 2' }));
   fireEvent.change(screen.getAllByPlaceholderText('比较值')[0], { target: { value: '300' } });
   const conditional = latest.edges.filter(edge => edge.from === gateway?.id && !edge.default);
   expect(conditional.map(edge => edge.condition?.items[0])).toEqual([
@@ -546,12 +543,12 @@ it('新建分支网关的空框可选类型，新增第三分支保持保存回�
   expect(screen.queryByText('上移优先级')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: `分支网关 ${gateway?.id}` }));
   expect(screen.queryByRole('button', { name: '上移2' })).toBeNull();
-  expect(screen.getByRole('button', { name: '排序分支2' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '调整分支顺序：分支 2' })).toBeTruthy();
   view.unmount();
   render(<FlowDesigner design={latest} fields={['amount']} formFields={[{ key: 'amount', type: 'number', label: '金额' }]} onChange={() => undefined} />);
-  fireEvent.click(screen.getByRole('button', { name: '编辑高金额' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑分支：高金额' }));
   expect((screen.getByPlaceholderText('比较值') as HTMLInputElement).value).toBe('100');
-  fireEvent.click(screen.getByRole('button', { name: '编辑分支2' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑分支：分支 2' }));
   expect((screen.getByPlaceholderText('比较值') as HTMLInputElement).value).toBe('300');
   fireEvent.click(screen.getByRole('button', { name: `分支网关 ${gateway?.id}` }));
   expect(screen.getByText('分支优先级')).toBeTruthy();

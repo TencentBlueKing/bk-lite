@@ -93,7 +93,7 @@ export default function Page() {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
       <div className="flex min-h-0 flex-1 flex-col">
-        <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, placeholder: '搜索名称或标识' }} actions={<ItsmCreateButton onClick={() => start()} />} />
+        <ItsmListToolbar search={{ value: keyword, onChange: setKeyword, label: t('itsm.rule.statusManagement.search'), placeholder: t('itsm.admin.searchName') }} actions={<ItsmCreateButton onClick={() => start()}>{t('itsm.rule.statusManagement.newStatus')}</ItsmCreateButton>} />
         <CustomTable fill queryKey={keyword}
           rowKey="id"
           dataSource={items.filter(item => `${item.name}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
@@ -137,7 +137,7 @@ export default function Page() {
                 {transitions.filter((row) => row.from_id === editing.id).map((row) => (
                   <div key={row.id} className="flex items-center justify-between text-xs">
                     <span>{row.from_name} → {row.to_name}</span>
-                    <ItsmRowActions items={[{key: 'delete',label:t('itsm.common.delete'),kind:'delete',danger:true,confirm:{title:'确定删除这个流转关系？'},onClick:()=>api.deleteTransition(row.id).then(load)}]} />
+                    <ItsmRowActions items={[{key: 'delete',label:t('itsm.common.delete'),kind:'delete',danger:true,confirm:{title:t('itsm.rule.statusManagement.deleteTransitionConfirm')},onClick:()=>api.deleteTransition(row.id).then(load)}]} />
                   </div>
                 ))}
                 <div className="flex gap-2">

@@ -1,16 +1,17 @@
 'use client';
 
 import { App, Button, Empty, Input, Modal, Popconfirm, Tabs, Tag, Upload, type TabsProps } from 'antd';
-import { showItsmError, useItsmErrorText } from '@/app/itsm/components/error-feedback';
+import { showItsmError } from '@/app/itsm/components/error-feedback';
 import { PaperClipOutlined, PictureOutlined, DownloadOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useItsmApi } from '../api/useItsmApi';
 import type { TicketAttachmentItem, TicketCommentItem } from '../types';
+import { useTranslation } from '@/utils/i18n';
 
-export const formatTicketTime = (value?: string) => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—';
+export const formatTicketTime = (value?: string, locale = 'zh') => value ? new Date(value).toLocaleString(locale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US', { hour12: false }) : '—';
 
 export function TicketCollaboration({ ticketId, extraTabs = [], historyFirst = false }: { ticketId: number; extraTabs?: TabsProps['items']; historyFirst?: boolean }) {
-  const t = useItsmErrorText();
+  const { t, locale } = useTranslation();
   const api = useItsmApi();
   const { message } = App.useApp();
   const [notes, setNotes] = useState<TicketCommentItem[]>([]);
@@ -22,7 +23,7 @@ export function TicketCollaboration({ ticketId, extraTabs = [], historyFirst = f
   const [publishing, setPublishing] = useState(false);
   const [preview, setPreview] = useState<{ name: string; url: string }>();
   const inFlight = useRef(0);
-  const failed = useCallback((error: unknown) => { showItsmError(error, t('itsm.common.operationFailed', '操作失败，请重试'), message.error); }, [message, t]);
+  const failed = useCallback((error: unknown) => { showItsmError(error, t('itsm.common.operationFailed'), message.error); }, [message, t]);
   const refresh = useCallback(async () => {
     const [comments, attachments] = await Promise.all([
       api.listComments(ticketId) as Promise<{ items: TicketCommentItem[] }>,
@@ -42,7 +43,7 @@ export function TicketCollaboration({ ticketId, extraTabs = [], historyFirst = f
   const upload = (forComment: boolean, images = false) => (
     <Upload multiple accept={images ? 'image/png,image/jpeg,image/gif,image/webp' : undefined} showUploadList={false}
       beforeUpload={(file) => {
-        if (file.size > 20 * 1024 * 1024) { message.error('附件不得超过 20 MB'); return Upload.LIST_IGNORE; }
+        if (file.size > 20 * 1024 * 1024) { message.error(t('itsm.ticketCollaboration.attachmentSizeLimit')); return Upload.LIST_IGNORE; }
         return true;
       }}
       customRequest={async (options) => {
@@ -52,7 +53,7 @@ export function TicketCollaboration({ ticketId, extraTabs = [], historyFirst = f
           const file = options.file as File;
           const signed = await api.presignAttachment(file.name, ticketId) as { url: string; receipt: string };
           const response = await fetch(signed.url, { method: 'PUT', body: file });
-          if (!response.ok) throw new Error('附件上传失败');
+          if (!response.ok) throw new Error(t('itsm.ticketCollaboration.uploadFailed'));
           const added = await api.addAttachment(ticketId, { receipt: signed.receipt }) as TicketAttachmentItem;
           if (forComment) setDraftFiles((ids) => [...ids, added.id]);
           await refresh();
@@ -61,14 +62,14 @@ export function TicketCollaboration({ ticketId, extraTabs = [], historyFirst = f
         finally { inFlight.current -= 1; setUploading(inFlight.current); }
       }}>
       <Button icon={images ? <PictureOutlined /> : <PaperClipOutlined />} disabled={publishing}>
-        {images ? '添加图片' : forComment ? '添加附件' : '上传附件'}
+        {images ? t('itsm.ticketCollaboration.addImage') : forComment ? t('itsm.ticketCollaboration.addAttachment') : t('itsm.ticketCollaboration.uploadAttachment')}
       </Button>
     </Upload>
   );
   const fileLink = (file: TicketAttachmentItem) => (
     <div key={file.id} className="flex flex-wrap items-center gap-2">
-      <Button type="link" className="!h-auto !whitespace-normal !px-0 !text-left" icon={<PaperClipOutlined />} onClick={() => void download(file)}>{file.name}</Button>
-      {/\.(png|jpe?g|gif|webp)$/i.test(file.name) ? <Button type="link" size="small" onClick={() => void download(file, true)}>预览图片</Button> : null}
+      <Button type="link" className="!h-auto !whitespace-normal !px-0 !text-left" aria-label={`${t('itsm.ticketCollaboration.download')}: ${file.name}`} icon={<PaperClipOutlined />} onClick={() => void download(file)}>{file.name}</Button>
+      {/\.(png|jpe?g|gif|webp)$/i.test(file.name) ? <Button type="link" size="small" onClick={() => void download(file, true)}>{t('itsm.ticketCollaboration.previewImage')}</Button> : null}
     </div>
   );
   const publish = async () => {
@@ -83,33 +84,33 @@ export function TicketCollaboration({ ticketId, extraTabs = [], historyFirst = f
   return <>
     <Tabs className="h-full min-h-0 [&>.ant-tabs-nav]:shrink-0 [&>.ant-tabs-content-holder]:min-h-0 [&>.ant-tabs-content-holder]:flex-1 [&>.ant-tabs-content-holder]:overflow-y-auto [&>.ant-tabs-content-holder]:overscroll-contain" defaultActiveKey={historyFirst && extraTabs.some(item => item.key === 'history') ? 'history' : 'comments'} items={[
       ...(historyFirst ? extraTabs.filter((item) => item.key === 'history' || item.key === 'sla') : []),
-      { key: 'comments', label: `评论 (${notes.length})`, children: <div className="flex flex-col gap-4">
+      { key: 'comments', label: t('itsm.ticketCollaboration.comments', undefined, { count: notes.length }), children: <div className="flex flex-col gap-4">
         {notes.length ? notes.map((item) => {
           const parent = notes.find((note) => note.id === item.parent_id);
           return <article key={item.id} className="border-b border-[var(--color-border)] pb-3">
             <div className="flex items-center justify-between gap-2 text-xs text-[var(--color-text-3)]">
-              <span><span className="font-medium text-[var(--color-text-1)]">{item.operator}</span> · {formatTicketTime(item.created_at)}</span>
-              <Button type="link" size="small" onClick={() => setReply(item)}>回复</Button>
+              <span><span className="font-medium text-[var(--color-text-1)]">{item.operator}</span> · {formatTicketTime(item.created_at, locale)}</span>
+              <Button type="link" size="small" onClick={() => setReply(item)}>{t('itsm.ticketCollaboration.reply')}</Button>
             </div>
-            {parent ? <blockquote className="my-2 border-l-2 border-[var(--color-border)] bg-[var(--color-fill-1)] px-3 py-2 text-xs text-[var(--color-text-3)]">回复 {parent.operator}：{parent.content || '附件评论'}</blockquote> : null}
+            {parent ? <blockquote className="my-2 border-l-2 border-[var(--color-border)] bg-[var(--color-fill-1)] px-3 py-2 text-xs text-[var(--color-text-3)]">{t('itsm.ticketCollaboration.replyFrom', undefined, { name: parent.operator })}: {parent.content || t('itsm.ticketCollaboration.attachmentComment')}</blockquote> : null}
             <p className="my-2 whitespace-pre-wrap break-words text-sm text-[var(--color-text-1)]">{item.content}</p>
             {files.filter((file) => item.attachment_ids.includes(file.id)).map(fileLink)}
           </article>;
-        }) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无评论" />}
+        }) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('itsm.ticketCollaboration.noComments')} />}
         <div className="rounded-lg border border-[var(--color-border)] p-3">
-          {reply ? <div className="mb-2 flex items-center justify-between gap-2 text-xs text-[var(--color-text-3)]"><span className="truncate">回复 {reply.operator}：{reply.content || '附件评论'}</span><Button size="small" type="text" onClick={() => setReply(undefined)}>取消回复</Button></div> : null}
-          <Input.TextArea aria-label="评论内容" placeholder={reply ? `回复 ${reply.operator}` : '填写评论，可添加图片和附件'} maxLength={10000} autoSize={{ minRows: 3, maxRows: 8 }} value={content} onChange={(event) => setContent(event.target.value)} />
-          <div className="my-2 flex flex-wrap gap-2">{draftFiles.map((id) => <Tag key={id} closable onClose={() => setDraftFiles((ids) => ids.filter((value) => value !== id))}>{files.find((file) => file.id === id)?.name || '附件'}</Tag>)}</div>
-          <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex flex-wrap gap-2">{upload(true, true)}{upload(true)}</div><Button type="primary" loading={publishing} disabled={uploading > 0 || (!content.trim() && !draftFiles.length)} onClick={() => void publish()}>发表评论</Button></div>
-          {uploading ? <div role="status" className="mt-2 text-xs text-[var(--color-text-3)]">正在上传 {uploading} 个附件…</div> : null}
+          {reply ? <div className="mb-2 flex items-center justify-between gap-2 text-xs text-[var(--color-text-3)]"><span className="truncate">{t('itsm.ticketCollaboration.replyFrom', undefined, { name: reply.operator })}: {reply.content || t('itsm.ticketCollaboration.attachmentComment')}</span><Button size="small" type="text" onClick={() => setReply(undefined)}>{t('itsm.ticketCollaboration.cancelReply')}</Button></div> : null}
+          <Input.TextArea aria-label={t('itsm.ticketCollaboration.comment')} placeholder={reply ? t('itsm.ticketCollaboration.replyTo', undefined, { name: reply.operator }) : t('itsm.ticketCollaboration.commentPlaceholder')} maxLength={10000} autoSize={{ minRows: 3, maxRows: 8 }} value={content} onChange={(event) => setContent(event.target.value)} />
+          <div className="my-2 flex flex-wrap gap-2">{draftFiles.map((id) => <Tag key={id} closable onClose={() => setDraftFiles((ids) => ids.filter((value) => value !== id))}>{files.find((file) => file.id === id)?.name || t('itsm.ticketCollaboration.attachment')}</Tag>)}</div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex flex-wrap gap-2">{upload(true, true)}{upload(true)}</div><Button type="primary" loading={publishing} disabled={uploading > 0 || (!content.trim() && !draftFiles.length)} onClick={() => void publish()}>{t('itsm.ticketCollaboration.postComment')}</Button></div>
+          {uploading ? <div role="status" className="mt-2 text-xs text-[var(--color-text-3)]">{t('itsm.ticketCollaboration.uploadingAttachments', undefined, { count: uploading })}</div> : null}
         </div>
       </div> },
-      { key: 'files', label: `附件 (${files.length})`, children: <div className="flex flex-col gap-3">
-        <div className="flex items-center gap-3">{upload(false)}<span className="text-xs text-[var(--color-text-3)]">单个文件不超过 20 MB{uploading ? ' · 上传中…' : ''}</span></div>
+      { key: 'files', label: t('itsm.ticketCollaboration.attachments', undefined, { count: files.length }), children: <div className="flex flex-col gap-3">
+        <div className="flex items-center gap-3">{upload(false)}<span className="text-xs text-[var(--color-text-3)]">{t('itsm.ticketCollaboration.fileSizeLimit')}{uploading ? ` · ${t('itsm.ticketCollaboration.uploading')}` : ''}</span></div>
         {files.length ? files.map((file) => <div key={file.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border)] py-3">
-          <div className="min-w-0">{fileLink(file)}<div className="text-xs text-[var(--color-text-3)]">{file.operator} · {formatTicketTime(file.created_at)} · {(file.size / 1024).toFixed(1)} KB · {file.comment_id ? '来自评论' : '工单附件'}</div></div>
-          <div className="flex items-center gap-2"><Button size="small" icon={<DownloadOutlined />} onClick={() => void download(file)}>下载</Button>{file.can_delete ? <Popconfirm title="删除此附件？" description="评论中的附件引用也会移除。" onConfirm={async () => { try { await api.deleteAttachment(ticketId, file.id); setDraftFiles((ids) => ids.filter((id) => id !== file.id)); await refresh(); } catch (error) { failed(error); throw error; } }}><Button size="small" danger>删除</Button></Popconfirm> : null}</div>
-        </div>) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无附件" />}
+          <div className="min-w-0">{fileLink(file)}<div className="text-xs text-[var(--color-text-3)]">{file.operator} · {formatTicketTime(file.created_at, locale)} · {(file.size / 1024).toFixed(1)} KB · {file.comment_id ? t('itsm.ticketCollaboration.fromComment') : t('itsm.ticketCollaboration.ticketAttachment')}</div></div>
+          <div className="flex items-center gap-2"><Button size="small" icon={<DownloadOutlined />} onClick={() => void download(file)}>{t('itsm.ticketCollaboration.download')}</Button>{file.can_delete ? <Popconfirm title={t('itsm.ticketCollaboration.deleteAttachmentConfirm')} description={t('itsm.ticketCollaboration.deleteAttachmentDescription')} onConfirm={async () => { try { await api.deleteAttachment(ticketId, file.id); setDraftFiles((ids) => ids.filter((id) => id !== file.id)); await refresh(); } catch (error) { failed(error); throw error; } }}><Button size="small" danger>{t('itsm.ticketCollaboration.delete')}</Button></Popconfirm> : null}</div>
+        </div>) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('itsm.ticketCollaboration.noAttachments')} />}
       </div> },
       ...extraTabs.filter((item) => !historyFirst || (item.key !== 'history' && item.key !== 'sla')),
     ]} />

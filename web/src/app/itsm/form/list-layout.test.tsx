@@ -1,13 +1,13 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Tables from './tables/page';
 import Dictionaries from './dictionaries/page';
 import Forms from './page';
+import { renderItsm as render } from '../test-utils';
 const api = vi.hoisted(() => ({ ready: true, listResources: vi.fn(), listDataTables: vi.fn(), listDictionaries: vi.fn(), listForms: vi.fn() }));
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => api }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/app/itsm/components/itsm-list-table', () => ({ default: ({ dataSource }: { dataSource: { id: number; name: string }[] }) => <div role="table">{dataSource.map(item => <span key={item.id}>{item.name}</span>)}</div> }));
 Object.defineProperty(window, 'matchMedia', { writable: true, value: () => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn() }) });
 afterEach(cleanup);

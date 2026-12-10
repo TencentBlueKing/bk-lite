@@ -27,14 +27,29 @@ import { useItsmApi } from '../api/useItsmApi';
 import type { TicketCenterFilters as Filters, TicketListItem } from '../types';
 
 const DEFAULT_COLUMNS = ['sn', 'title', 'status', 'creator', 'node', 'created_at'];
-const FIELD_LABELS: Record<string, string> = { sn: '单号', title: '标题', status: '状态', creator: '提单人', node: '当前节点', assignees: '当前处理人', workflow: '流程', created_at: '创建时间', updated_at: '更新时间', priority: '优先级', sla: 'SLA截止时间' };
-const STATUS = [
-  { value: 'new', label: '新建', color: 'processing' }, { value: 'processing', label: '处理中', color: 'warning' },
-  { value: 'suspended', label: '已挂起', color: 'purple' }, { value: 'finished', label: '已完成', color: 'success' },
-  { value: 'terminated', label: '已终止', color: 'error' }, { value: 'cancelled', label: '已撤回', color: 'default' },
+const FIELD_LABEL_KEYS: Record<string, string> = {
+  sn: 'itsm.ticket.sn', title: 'itsm.ticket.title', status: 'itsm.ticket.status', creator: 'itsm.ticket.creator',
+  node: 'itsm.ticket.node', assignees: 'itsm.ticketCenter.currentAssignees', workflow: 'itsm.ticket.flow',
+  created_at: 'itsm.ticketCenter.createdAt', updated_at: 'itsm.ticketCenter.updatedAt', priority: 'itsm.ticket.priority',
+  sla: 'itsm.ticketCenter.slaDue',
+};
+const STATUS_OPTIONS = [
+  { value: 'new', labelKey: 'itsm.ticket.statusNew', color: 'processing' }, { value: 'processing', labelKey: 'itsm.ticket.statusProcessing', color: 'warning' },
+  { value: 'suspended', labelKey: 'itsm.ticket.statusSuspended', color: 'purple' }, { value: 'finished', labelKey: 'itsm.ticket.statusFinished', color: 'success' },
+  { value: 'terminated', labelKey: 'itsm.ticket.statusTerminated', color: 'error' }, { value: 'cancelled', labelKey: 'itsm.ticket.statusCancelled', color: 'default' },
 ];
-const GROUPS = [{ key: 'all', label: '全部工单' }, { key: 'mine', label: '我的待办' }, { key: 'created', label: '我发起的' }, { key: 'following', label: '我关注的' }, { key: 'history', label: '我的历史' }];
-const ACTIONS = [{ value: 'follow', label: '关注' }, { value: 'unfollow', label: '取消关注' }, { value: 'submit', label: '提交' }, { value: 'approve', label: '审批通过' }, { value: 'reject', label: '审批拒绝' }, { value: 'claim', label: '认领' }, { value: 'urge', label: '催办' }, { value: 'suspend', label: '挂起' }, { value: 'resume', label: '恢复' }];
+const GROUPS = [
+  { key: 'all', labelKey: 'itsm.ticket.all' }, { key: 'mine', labelKey: 'itsm.ticket.mine' },
+  { key: 'created', labelKey: 'itsm.ticketCenter.createdByMe' }, { key: 'following', labelKey: 'itsm.ticketCenter.following' },
+  { key: 'history', labelKey: 'itsm.ticketCenter.history' },
+];
+const ACTIONS = [
+  { value: 'follow', labelKey: 'itsm.ticket.follow' }, { value: 'unfollow', labelKey: 'itsm.ticket.unfollow' },
+  { value: 'submit', labelKey: 'itsm.action.submit' }, { value: 'approve', labelKey: 'itsm.action.approve' },
+  { value: 'reject', labelKey: 'itsm.ticketAction.reject' }, { value: 'claim', labelKey: 'itsm.action.claim' },
+  { value: 'urge', labelKey: 'itsm.ticket.urge' }, { value: 'suspend', labelKey: 'itsm.ticket.suspend' },
+  { value: 'resume', labelKey: 'itsm.ticket.resume' },
+];
 const EMPTY: Filters = { q: '', status: '', creator: '', priority: '', tag: '', created_after: '', created_before: '', tab: 'all', ordering: '-created_at', workflow_id: '', form_filters: [] };
 interface SavedView { id: number; name: string; filters: Partial<Filters> }
 interface Settings { columns: string[]; views: SavedView[] }
@@ -50,8 +65,8 @@ function TicketCenterShell({ children }: { children: ReactNode }) {
   return <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] p-4">{children}</div>;
 }
 
-function TicketCenterSkeleton() {
-  return <div role="status" aria-busy="true" aria-label="工单列表加载中" className="flex min-h-0 flex-1 flex-col">
+function TicketCenterSkeleton({ label }: { label: string }) {
+  return <div role="status" aria-busy="true" aria-label={label} className="flex min-h-0 flex-1 flex-col">
     <div aria-hidden="true" className={`mb-3 h-8 w-72 ${pulse}`} />
     <div aria-hidden="true" className="mb-4 flex justify-end gap-2">
       <div className={`h-8 w-40 ${pulse}`} />
@@ -66,6 +81,9 @@ export function TicketWorkbench({ initialTab = 'all', initialStatus = '', restor
   const api = useItsmApi();
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const statuses = STATUS_OPTIONS.map(({ labelKey, ...status }) => ({ ...status, label: t(labelKey) }));
+  const groups = GROUPS.map(({ labelKey, ...group }) => ({ ...group, label: t(labelKey) }));
+  const actions = ACTIONS.map(({ labelKey, ...item }) => ({ ...item, label: t(labelKey) }));
   const [columns, setColumns] = useState(DEFAULT_COLUMNS);
   const [columnDraft, setColumnDraft] = useState(DEFAULT_COLUMNS);
   const [views, setViews] = useState<SavedView[]>([]);
@@ -137,7 +155,7 @@ export function TicketWorkbench({ initialTab = 'all', initialStatus = '', restor
       const value = await api.centerSettings() as Settings;
       setColumns(value.columns); setViews(value.views); setSettingsReady(true); setSettingsError('');
     } catch (error) { setSettingsError(getItsmInlineError(error, t('itsm.common.operationFailed')) || ''); }
-  }, [api.centerSettings]);
+  }, [api.centerSettings, t]);
   useEffect(() => { if (api.ready) void loadSettings(); }, [api.ready, loadSettings]);
   useEffect(() => {
     if (!api.ready || !settingsReady || !viewReady) return;
@@ -182,7 +200,7 @@ export function TicketWorkbench({ initialTab = 'all', initialStatus = '', restor
   const applyDraft = () => {
     if (!completeFormConditions(draft.form_filters)) {
       setFilterOpen(true);
-      message.warning('请填写完整的表单筛选条件');
+      message.warning(t('itsm.ticketCenter.completeFormFilters'));
       return;
     }
     apply({ ...draft, q: draft.q.trim() });
@@ -234,78 +252,78 @@ export function TicketWorkbench({ initialTab = 'all', initialStatus = '', restor
 
   const sortable = new Set(['sn', 'title', 'status', 'creator', 'created_at', 'updated_at']);
   const tableColumns: TableColumnsType<TicketListItem> = columns.map(key => ({
-    title: FIELD_LABELS[key], key, dataIndex: key, width: key === 'title' ? 260 : key === 'sn' ? 230 : key.endsWith('_at') ? 180 : 150,
+    title: FIELD_LABEL_KEYS[key] ? t(FIELD_LABEL_KEYS[key]) : key, key, dataIndex: key, width: key === 'title' ? 260 : key === 'sn' ? 230 : key.endsWith('_at') ? 180 : 150,
     className: key.endsWith('_at') || key === 'sla' ? 'tabular-nums' : undefined,
     sorter: sortable.has(key), sortOrder: query.ordering.replace('-', '') === key ? query.ordering.startsWith('-') ? 'descend' : 'ascend' : null,
     render: (value: unknown, record: TicketListItem) => {
       if (key === 'sn') return <ItsmListEntry href={`/itsp/tickets/${record.id}?from=tickets`} onNavigate={saveReturnView}>{String(value || '--')}</ItsmListEntry>;
       if (key === 'title') return <EllipsisWithTooltip text={String(value || '--')} />;
-      if (key === 'status') { const status = STATUS.find(item => item.value === value); return <Tag color={status?.color}>{status?.label || String(value || '--')}</Tag>; }
+      if (key === 'status') { const status = statuses.find(item => item.value === value); return <Tag color={status?.color}>{status?.label || String(value || '--')}</Tag>; }
       if (key === 'creator') return <UserNames names={typeof value === 'string' && value ? [value] : []} />;
       if (key === 'node') return <EllipsisWithTooltip text={(record.tasks ?? []).map(task => task.node_name || task.node_id).filter(Boolean).join('、') || '--'} />;
       if (key === 'assignees') return <UserNames names={[...new Set((record.tasks ?? []).flatMap(task => task.assignee ? [task.assignee] : []))]} />;
       if (key.endsWith('_at')) return value ? dayjs(String(value)).format('YYYY-MM-DD HH:mm') : '--';
-      if (key === 'sla') return record.sla_due_at ? <Tag color={record.sla_breached ? 'error' : 'default'}>{dayjs(record.sla_due_at).format('MM-DD HH:mm')}{record.sla_breached ? ' 已超时' : ''}</Tag> : '--';
+      if (key === 'sla') return record.sla_due_at ? <Tag color={record.sla_breached ? 'error' : 'default'}>{dayjs(record.sla_due_at).format('MM-DD HH:mm')}{record.sla_breached ? ` ${t('itsm.ticket.overdue')}` : ''}</Tag> : '--';
       return <EllipsisWithTooltip text={String(value || '--')} />;
     },
   }));
 
-  if (settingsError) return <TicketCenterShell><Alert showIcon type="error" message={settingsError} action={<Button onClick={() => void loadSettings()}>重试</Button>} /></TicketCenterShell>;
-  if (!settingsReady) return <TicketCenterShell><TicketCenterSkeleton /></TicketCenterShell>;
+  if (settingsError) return <TicketCenterShell><Alert showIcon type="error" message={settingsError} action={<Button onClick={() => void loadSettings()}>{t('itsm.common.retry')}</Button>} /></TicketCenterShell>;
+  if (!settingsReady) return <TicketCenterShell><TicketCenterSkeleton label={t('itsm.ticketCenter.loading')} /></TicketCenterShell>;
   return <TicketCenterShell>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-    <Tabs type="line" className="shrink-0 [&_.ant-tabs-content-holder]:!hidden [&_.ant-tabs-nav]:!mb-3 [&_.ant-tabs-nav]:!bg-transparent [&_.ant-tabs-tab]:!bg-transparent" tabBarExtraContent={<Tooltip title="保存当前筛选为分组"><Button type="text" aria-label="保存为分组" icon={<PlusOutlined />} onClick={() => { setGroupName(''); setGroupFilters({ ...draft }); setGroupOpen(true); }} /></Tooltip>} activeKey={tab} onChange={switchTab} items={[
-      ...GROUPS,
-      ...views.map(view => ({ key: `view:${view.id}`, label: <span className="group/view inline-flex max-w-40 items-center"><span className="truncate">{view.name}</span><Popconfirm title={`删除分组“${view.name}”？`} description="不删除其中的工单。" onConfirm={event => { event?.stopPropagation(); return deleteGroup(view.id); }} onCancel={event => event?.stopPropagation()}><Button type="text" size="small" className="!ml-0 !h-4 !w-0 !min-w-0 shrink-0 !overflow-hidden !p-0 text-[var(--color-text-3)] opacity-0 transition-all group-hover/view:!ml-1 group-hover/view:!w-4 group-hover/view:opacity-100 group-focus-within/view:!ml-1 group-focus-within/view:!w-4 group-focus-within/view:opacity-100 [&_.anticon]:!text-xs" aria-label={`删除分组 ${view.name}`} icon={<CloseOutlined />} onClick={event => event.stopPropagation()} /></Popconfirm></span> })),
+    <Tabs type="line" className="shrink-0 [&_.ant-tabs-content-holder]:!hidden [&_.ant-tabs-nav]:!mb-3 [&_.ant-tabs-nav]:!bg-transparent [&_.ant-tabs-tab]:!bg-transparent" tabBarExtraContent={<Tooltip title={t('itsm.ticketCenter.saveCurrentGroup')}><Button type="text" aria-label={t('itsm.ticketCenter.saveAsGroup')} icon={<PlusOutlined />} onClick={() => { setGroupName(''); setGroupFilters({ ...draft }); setGroupOpen(true); }} /></Tooltip>} activeKey={tab} onChange={switchTab} items={[
+      ...groups,
+      ...views.map(view => ({ key: `view:${view.id}`, label: <span className="group/view inline-flex max-w-40 items-center"><span className="truncate">{view.name}</span><Popconfirm title={t('itsm.ticketCenter.deleteGroupConfirm', undefined, { name: view.name })} description={t('itsm.ticketCenter.deleteGroupDescription')} onConfirm={event => { event?.stopPropagation(); return deleteGroup(view.id); }} onCancel={event => event?.stopPropagation()}><Button type="text" size="small" className="!ml-0 !h-4 !w-0 !min-w-0 shrink-0 !overflow-hidden !p-0 text-[var(--color-text-3)] opacity-0 transition-all group-hover/view:!ml-1 group-hover/view:!w-4 group-hover/view:opacity-100 group-focus-within/view:!ml-1 group-focus-within/view:!w-4 group-focus-within/view:opacity-100 [&_.anticon]:!text-xs" aria-label={t('itsm.ticketCenter.deleteGroup', undefined, { name: view.name })} icon={<CloseOutlined />} onClick={event => event.stopPropagation()} /></Popconfirm></span> })),
     ]} />
     <ToolbarSplitShell className="shrink-0" trailing={<>
-        <Select aria-label="筛选状态" mode="multiple" maxTagCount="responsive" className="w-40" allowClear placeholder="全部状态" options={STATUS} value={draft.status ? draft.status.split(',') : []} onChange={value => setDraft({ ...draft, status: value.join(',') })} />
-        <Input aria-label="工单关键词" placeholder="输入部分单号或标题" className="!w-60" allowClear value={draft.q} onChange={event => setDraft({ ...draft, q: event.target.value })} onPressEnter={applyDraft} />
-        <Popover trigger="click" placement="bottomRight" open={filterOpen} onOpenChange={setFilterOpen} title="更多筛选" styles={{ body: { padding: 24 } }} classNames={{ body: '[&_.ant-popover-title]:!mb-4' }} content={<div className="grid max-h-[65vh] w-[min(500px,calc(100vw-48px))] grid-cols-2 gap-3 overflow-auto pr-1 text-xs">
-          <label className="flex flex-col gap-1 text-xs text-[var(--color-text-2)]">提单人<UserSelector ariaLabel="筛选提单人" multiple={false} allowClear placeholder="搜索并选择提单人" value={draft.creator ? [draft.creator] : []} onChange={value => setDraft({ ...draft, creator: value[0] || '' })} /></label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--color-text-2)]">标签<TicketTagSelector value={draft.tag} onChange={tag => setDraft({ ...draft, tag })} /></label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--color-text-2)]">优先级<Input aria-label="筛选优先级" allowClear placeholder="优先级" value={draft.priority} onChange={event => setDraft({ ...draft, priority: event.target.value })} /></label>
-          <label className="col-span-2 flex flex-col gap-1 text-xs text-[var(--color-text-2)]">创建时间<DatePicker.RangePicker value={draft.created_after && draft.created_before ? [dayjs(draft.created_after), dayjs(draft.created_before)] : null} onChange={value => setDraft({ ...draft, created_after: value?.[0]?.format('YYYY-MM-DD') || '', created_before: value?.[1]?.format('YYYY-MM-DD') || '' })} /></label>
+        <Select aria-label={t('itsm.ticketCenter.filterStatus')} mode="multiple" maxTagCount="responsive" className="w-40" allowClear placeholder={t('itsm.ticketCenter.allStatuses')} options={statuses} value={draft.status ? draft.status.split(',') : []} onChange={value => setDraft({ ...draft, status: value.join(',') })} />
+        <Input aria-label={t('itsm.ticketCenter.ticketKeywords')} placeholder={t('itsm.ticketCenter.ticketKeywordsPlaceholder')} className="!w-60" allowClear value={draft.q} onChange={event => setDraft({ ...draft, q: event.target.value })} onPressEnter={applyDraft} />
+        <Popover trigger="click" placement="bottomRight" open={filterOpen} onOpenChange={setFilterOpen} title={t('itsm.ticketCenter.moreFilters')} styles={{ body: { padding: 24 } }} classNames={{ body: '[&_.ant-popover-title]:!mb-4' }} content={<div className="grid max-h-[65vh] w-[min(500px,calc(100vw-48px))] grid-cols-2 gap-3 overflow-auto pr-1 text-xs">
+          <label className="flex flex-col gap-1 text-xs text-[var(--color-text-2)]">{t('itsm.ticket.creator')}<UserSelector ariaLabel={t('itsm.ticketCenter.filterCreator')} multiple={false} allowClear placeholder={t('itsm.ticketCenter.searchCreator')} value={draft.creator ? [draft.creator] : []} onChange={value => setDraft({ ...draft, creator: value[0] || '' })} /></label>
+          <label className="flex flex-col gap-1 text-xs text-[var(--color-text-2)]">{t('itsm.ticket.tag')}<TicketTagSelector value={draft.tag} onChange={tag => setDraft({ ...draft, tag })} /></label>
+          <label className="flex flex-col gap-1 text-xs text-[var(--color-text-2)]">{t('itsm.ticket.priority')}<Input aria-label={t('itsm.ticketCenter.filterPriority')} allowClear placeholder={t('itsm.ticket.priority')} value={draft.priority} onChange={event => setDraft({ ...draft, priority: event.target.value })} /></label>
+          <label className="col-span-2 flex flex-col gap-1 text-xs text-[var(--color-text-2)]">{t('itsm.ticketCenter.createdAt')}<DatePicker.RangePicker value={draft.created_after && draft.created_before ? [dayjs(draft.created_after), dayjs(draft.created_before)] : null} onChange={value => setDraft({ ...draft, created_after: value?.[0]?.format('YYYY-MM-DD') || '', created_before: value?.[1]?.format('YYYY-MM-DD') || '' })} /></label>
           <TicketFormFilters filters={draft} active={filterOpen} onChange={setDraft} />
-          <Button className="col-span-2 mt-3" type="primary" disabled={!completeFormConditions(draft.form_filters)} onClick={applyDraft}>应用筛选</Button>
-        </div>}><Button aria-label="更多筛选" icon={<FilterOutlined />} type={draft.creator || draft.tag || draft.priority || draft.created_after || draft.created_before || draft.workflow_id ? 'primary' : 'default'}>筛选</Button></Popover>
-        <Button onClick={applyDraft}>查询</Button>
-        <Button onClick={resetDraft}>重置</Button>
-        <Tooltip title="刷新"><Button aria-label="刷新列表" icon={<ReloadOutlined />} onClick={() => { setSelected([]); setRefresh(value => value + 1); }} /></Tooltip>
+          <Button className="col-span-2 mt-3" type="primary" disabled={!completeFormConditions(draft.form_filters)} onClick={applyDraft}>{t('itsm.ticketCenter.applyFilters')}</Button>
+        </div>}><Button aria-label={t('itsm.ticketCenter.moreFilters')} icon={<FilterOutlined />} type={draft.creator || draft.tag || draft.priority || draft.created_after || draft.created_before || draft.workflow_id ? 'primary' : 'default'}>{t('itsm.ticketCenter.filter')}</Button></Popover>
+        <Button onClick={applyDraft}>{t('itsm.common.search')}</Button>
+        <Button onClick={resetDraft}>{t('itsm.ticketCenter.reset')}</Button>
+        <Tooltip title={t('itsm.ticketCenter.refreshList')}><Button aria-label={t('itsm.ticketCenter.refreshList')} icon={<ReloadOutlined />} onClick={() => { setSelected([]); setRefresh(value => value + 1); }} /></Tooltip>
       {canExport && <>
-        <Button aria-label="导出" icon={<DownloadOutlined />} disabled={loading || total === 0} onClick={() => setExportOpen(true)}>导出</Button>
-        <Tooltip title="导出记录"><Button aria-label="导出记录" icon={<HistoryOutlined />} onClick={() => setExportHistoryOpen(true)} /></Tooltip>
+        <Button aria-label={t('itsm.ticketCenter.export')} icon={<DownloadOutlined />} disabled={loading || total === 0} onClick={() => setExportOpen(true)}>{t('itsm.ticketCenter.export')}</Button>
+        <Tooltip title={t('itsm.ticketCenter.exportHistory')}><Button aria-label={t('itsm.ticketCenter.exportHistory')} icon={<HistoryOutlined />} onClick={() => setExportHistoryOpen(true)} /></Tooltip>
       </>}
-      <Dropdown trigger={['click']} disabled={loading || !batchActionAvailable} menu={{ items: ACTIONS.filter(item => batchOptions.includes(item.value)).map(item => ({ key: item.value, label: item.label, danger: item.value === 'reject', onClick: () => openBatch(item.value) })) }}>
-        <Button disabled={loading || !batchActionAvailable} aria-label="批量处理" className="cursor-pointer">批量处理 <DownOutlined /></Button>
+      <Dropdown trigger={['click']} disabled={loading || !batchActionAvailable} menu={{ items: actions.filter(item => batchOptions.includes(item.value)).map(item => ({ key: item.value, label: item.label, danger: item.value === 'reject', onClick: () => openBatch(item.value) })) }}>
+        <Button disabled={loading || !batchActionAvailable} aria-label={t('itsm.ticketCenter.batchActions')} className="cursor-pointer">{t('itsm.ticketCenter.batchActions')} <DownOutlined /></Button>
       </Dropdown>
       {canApply && <ItsmCreateButton onClick={() => setQuickSubmitOpen(true)}>{t('itsm.quickSubmit.title')}</ItsmCreateButton>}
     </>} />
     {selected.length > 0 && availability?.reason ? <Alert className="mb-3 shrink-0" showIcon type="warning" message={availability.reason} /> : null}
-    {loadError ? <Alert className="mb-3 shrink-0" showIcon type="error" message={loadError} action={<Button onClick={() => setRefresh(value => value + 1)}>重试</Button>} /> : null}
+    {loadError ? <Alert className="mb-3 shrink-0" showIcon type="error" message={loadError} action={<Button onClick={() => setRefresh(value => value + 1)}>{t('itsm.common.retry')}</Button>} /> : null}
     <div ref={tableContainer} className="relative min-h-0 flex-1 overflow-hidden [&_.ant-table-body]:overflow-y-auto [&_.ant-table-column-sorters]:!justify-start [&_.ant-table-column-title]:!flex-none">
     <CustomTable<TicketListItem> rowKey="id" loading={loading} dataSource={items} columns={tableColumns}
-      onSettingClick={() => { setColumnDraft(columns); setColumnOpen(true); }} settingLabel="展示字段"
-      rowSelection={{ selectedRowKeys: selected, onChange: keys => { if (keys.length > 50) message.warning('每次最多选择 50 项'); setSelected(keys.slice(0, 50)); }, preserveSelectedRowKeys: false, getCheckboxProps: () => ({ disabled: loading }) }}
+      onSettingClick={() => { setColumnDraft(columns); setColumnOpen(true); }} settingLabel={t('itsm.ticketCenter.displayFields')}
+      rowSelection={{ selectedRowKeys: selected, onChange: keys => { if (keys.length > 50) message.warning(t('itsm.ticketCenter.maxSelection')); setSelected(keys.slice(0, 50)); }, preserveSelectedRowKeys: false, getCheckboxProps: () => ({ disabled: loading }) }}
       pagination={{ current: page, pageSize, total, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100], onChange: (next, size) => { setPage(size === pageSize ? next : 1); setPageSize(size); setSelected([]); } }}
       onChange={(_pagination, _filters, sort, extra) => { if (extra.action === 'sort') { const value = Array.isArray(sort) ? sort[0] : sort; apply({ ...query, ordering: value.order ? `${value.order === 'descend' ? '-' : ''}${String(value.columnKey)}` : '-created_at' }); } }}
-      locale={{ emptyText: '暂无符合条件的工单' }} />
+      locale={{ emptyText: t('itsm.ticketCenter.emptySearch') }} />
     </div>
-    <Modal confirmLoading={saving} formValue={columnDraft} title="个性化展示字段" open={columnOpen} onCancel={() => !saving && setColumnOpen(false)} footer={<div className="flex justify-end gap-2"><Button disabled={saving} onClick={() => void saveColumns(null)}>恢复默认</Button><Button type="primary" loading={saving} onClick={() => void saveColumns(columnDraft)}>保存配置</Button></div>}>
-      <p className="mb-4 text-sm text-[var(--color-text-3)]">仅对当前账号生效；单号和标题始终显示。</p>
-      <Checkbox.Group className="grid grid-cols-2 gap-3" value={columnDraft} options={Object.entries(FIELD_LABELS).map(([value, label]) => ({ value, label, disabled: ['sn', 'title'].includes(value) }))} onChange={value => setColumnDraft(value as string[])} />
+    <Modal confirmLoading={saving} formValue={columnDraft} title={t('itsm.ticketCenter.customizeFields')} open={columnOpen} onCancel={() => !saving && setColumnOpen(false)} footer={<div className="flex justify-end gap-2"><Button disabled={saving} onClick={() => void saveColumns(null)}>{t('itsm.ticketCenter.restoreDefaults')}</Button><Button type="primary" loading={saving} onClick={() => void saveColumns(columnDraft)}>{t('itsm.ticketCenter.saveConfiguration')}</Button></div>}>
+      <p className="mb-4 text-sm text-[var(--color-text-3)]">{t('itsm.ticketCenter.customizeFieldsHint')}</p>
+      <Checkbox.Group className="grid grid-cols-2 gap-3" value={columnDraft} options={Object.keys(FIELD_LABEL_KEYS).map(value => ({ value, label: t(FIELD_LABEL_KEYS[value]), disabled: ['sn', 'title'].includes(value) }))} onChange={value => setColumnDraft(value as string[])} />
     </Modal>
-    <Modal formValue={{groupName,groupFilters}} title="新增筛选分组" width={600} open={groupOpen} onCancel={() => !saving && setGroupOpen(false)} onOk={() => void saveGroup()} confirmLoading={saving} okText="保存分组" okButtonProps={{ disabled: !groupName.trim() || !completeFormConditions(groupFilters.form_filters) }}>
-      <p className="mb-4 text-sm text-[var(--color-text-3)]">工单需同时满足以下条件；同一状态字段内可匹配任一选项。保存后自动更新分组结果。</p>
+    <Modal formValue={{groupName,groupFilters}} title={t('itsm.ticketCenter.newGroup')} width={600} open={groupOpen} onCancel={() => !saving && setGroupOpen(false)} onOk={() => void saveGroup()} confirmLoading={saving} okText={t('itsm.ticketCenter.saveGroup')} okButtonProps={{ disabled: !groupName.trim() || !completeFormConditions(groupFilters.form_filters) }}>
+      <p className="mb-4 text-sm text-[var(--color-text-3)]">{t('itsm.ticketCenter.groupDescription')}</p>
       <div className="grid grid-cols-2 gap-4">
-        <label className="col-span-2 flex flex-col gap-1">分组名称<Input aria-label="分组名称" placeholder="例如：我关注的处理中工单" value={groupName} maxLength={40} onChange={event => setGroupName(event.target.value)} /></label>
-        <label className="flex flex-col gap-1">工单范围<Select aria-label="分组范围" value={groupFilters.tab} options={GROUPS.map(group => ({ value: group.key, label: group.label }))} onChange={value => setGroupFilters({ ...groupFilters, tab: value })} /></label>
-        <label className="flex flex-col gap-1">状态<Select aria-label="分组状态" mode="multiple" allowClear placeholder="全部状态" options={STATUS} value={groupFilters.status ? groupFilters.status.split(',') : []} onChange={value => setGroupFilters({ ...groupFilters, status: value.join(',') })} /></label>
-        <label className="col-span-2 flex flex-col gap-1">关键词<Input aria-label="分组关键词" allowClear placeholder="部分单号或标题" value={groupFilters.q} onChange={event => setGroupFilters({ ...groupFilters, q: event.target.value })} /></label>
-        <label className="flex flex-col gap-1">提单人<UserSelector ariaLabel="分组提单人" multiple={false} allowClear value={groupFilters.creator ? [groupFilters.creator] : []} onChange={value => setGroupFilters({ ...groupFilters, creator: value[0] || '' })} /></label>
-        <label className="flex flex-col gap-1">标签<TicketTagSelector value={groupFilters.tag} onChange={value => setGroupFilters({ ...groupFilters, tag: value })} /></label>
-        <label className="flex flex-col gap-1">优先级<Input aria-label="分组优先级" allowClear value={groupFilters.priority} onChange={event => setGroupFilters({ ...groupFilters, priority: event.target.value })} /></label>
-        <label className="col-span-2 flex flex-col gap-1">创建时间<DatePicker.RangePicker value={groupFilters.created_after && groupFilters.created_before ? [dayjs(groupFilters.created_after), dayjs(groupFilters.created_before)] : null} onChange={value => setGroupFilters({ ...groupFilters, created_after: value?.[0]?.format('YYYY-MM-DD') || '', created_before: value?.[1]?.format('YYYY-MM-DD') || '' })} /></label>
+        <label className="col-span-2 flex flex-col gap-1">{t('itsm.ticketCenter.groupName')}<Input aria-label={t('itsm.ticketCenter.groupName')} placeholder={t('itsm.ticketCenter.groupNamePlaceholder')} value={groupName} maxLength={40} onChange={event => setGroupName(event.target.value)} /></label>
+        <label className="flex flex-col gap-1">{t('itsm.ticketCenter.ticketScope')}<Select aria-label={t('itsm.ticketCenter.ticketScope')} value={groupFilters.tab} options={groups.map(group => ({ value: group.key, label: group.label }))} onChange={value => setGroupFilters({ ...groupFilters, tab: value })} /></label>
+        <label className="flex flex-col gap-1">{t('itsm.ticket.status')}<Select aria-label={t('itsm.ticketCenter.groupStatus')} mode="multiple" allowClear placeholder={t('itsm.ticketCenter.allStatuses')} options={statuses} value={groupFilters.status ? groupFilters.status.split(',') : []} onChange={value => setGroupFilters({ ...groupFilters, status: value.join(',') })} /></label>
+        <label className="col-span-2 flex flex-col gap-1">{t('itsm.ticketCenter.keyword')}<Input aria-label={t('itsm.ticketCenter.groupKeywords')} allowClear placeholder={t('itsm.ticketCenter.partialNumberOrTitle')} value={groupFilters.q} onChange={event => setGroupFilters({ ...groupFilters, q: event.target.value })} /></label>
+        <label className="flex flex-col gap-1">{t('itsm.ticket.creator')}<UserSelector ariaLabel={t('itsm.ticketCenter.groupCreator')} multiple={false} allowClear value={groupFilters.creator ? [groupFilters.creator] : []} onChange={value => setGroupFilters({ ...groupFilters, creator: value[0] || '' })} /></label>
+        <label className="flex flex-col gap-1">{t('itsm.ticket.tag')}<TicketTagSelector value={groupFilters.tag} onChange={value => setGroupFilters({ ...groupFilters, tag: value })} /></label>
+        <label className="flex flex-col gap-1">{t('itsm.ticket.priority')}<Input aria-label={t('itsm.ticketCenter.groupPriority')} allowClear value={groupFilters.priority} onChange={event => setGroupFilters({ ...groupFilters, priority: event.target.value })} /></label>
+        <label className="col-span-2 flex flex-col gap-1">{t('itsm.ticketCenter.createdAt')}<DatePicker.RangePicker value={groupFilters.created_after && groupFilters.created_before ? [dayjs(groupFilters.created_after), dayjs(groupFilters.created_before)] : null} onChange={value => setGroupFilters({ ...groupFilters, created_after: value?.[0]?.format('YYYY-MM-DD') || '', created_before: value?.[1]?.format('YYYY-MM-DD') || '' })} /></label>
         <TicketFormFilters filters={groupFilters} active={groupOpen} onChange={setGroupFilters} />
       </div>
     </Modal>
@@ -313,14 +331,14 @@ export function TicketWorkbench({ initialTab = 'all', initialStatus = '', restor
       onClose={() => setExportOpen(false)} onSubmitted={() => {
         setExportOpen(false);
         setExportHistoryOpen(true);
-        message.success('已提交导出任务');
+        message.success(t('itsm.ticketCenter.exportSubmitted'));
       }} />}
     {exportHistoryOpen && <TicketExportHistory onClose={() => setExportHistoryOpen(false)} />}
     {canApply && quickSubmitOpen && <QuickSubmitModal onClose={() => setQuickSubmitOpen(false)} onNavigate={saveReturnView} />}
-    <Modal confirmLoading={batchBusy} formValue={results ? undefined : opinion} title={results ? '批量操作结果' : `批量${ACTIONS.find(item => item.value === action)?.label || '处理'}`} open={batchOpen} closable={!batchBusy} maskClosable={!batchBusy} onCancel={() => !batchBusy && setBatchOpen(false)} footer={results ? <Button onClick={() => setBatchOpen(false)}>关闭</Button> : <Button type="primary" danger={action === 'reject'} loading={batchBusy} disabled={!canConfirmBatch} onClick={() => void runBatch()}>确认执行</Button>}>
-      {results ? <><Alert className="mb-3" type={results.every(item => item.ok) ? 'success' : 'warning'} message={`成功 ${results.filter(item => item.ok).length} 项，失败 ${results.filter(item => !item.ok).length} 项`} /><Table size="small" rowKey="id" pagination={false} dataSource={results} columns={[{ title: '工单', render: (_value, record: BatchResult) => batchNames[record.id] || record.id }, { title: '结果', render: (_value, record: BatchResult) => record.ok ? <Tag color="success">成功</Tag> : record.error }]} /></> : <><div className="mb-3 max-h-36 overflow-auto text-sm">{selected.map(id => <div key={id} className="py-1">{batchNames[Number(id)]}</div>)}</div>{!['follow', 'unfollow'].includes(action) ? <div className="flex flex-col gap-2">
-        <label htmlFor={batchOpinionId}>批量操作意见{opinionRequired && <span className="text-[var(--color-text-3)]">（必填）</span>}</label>
-        <Input.TextArea id={batchOpinionId} aria-label="批量操作意见" required={opinionRequired} placeholder={opinionRequired ? '填写处理意见' : '填写处理意见（选填）'}
+    <Modal confirmLoading={batchBusy} formValue={results ? undefined : opinion} title={results ? t('itsm.ticketCenter.batchResult') : t('itsm.ticketCenter.batchActionTitle', undefined, { action: actions.find(item => item.value === action)?.label || t('itsm.ticketCenter.handle') })} open={batchOpen} closable={!batchBusy} maskClosable={!batchBusy} onCancel={() => !batchBusy && setBatchOpen(false)} footer={results ? <Button onClick={() => setBatchOpen(false)}>{t('itsm.ticketCenter.close')}</Button> : <Button type="primary" danger={action === 'reject'} loading={batchBusy} disabled={!canConfirmBatch} onClick={() => void runBatch()}>{t('itsm.ticketCenter.confirmExecute')}</Button>}>
+      {results ? <><Alert className="mb-3" type={results.every(item => item.ok) ? 'success' : 'warning'} message={t('itsm.ticketCenter.batchSummary', undefined, { succeeded: results.filter(item => item.ok).length, failed: results.filter(item => !item.ok).length })} /><Table size="small" rowKey="id" pagination={false} dataSource={results} columns={[{ title: t('itsm.ticketCenter.ticket'), render: (_value, record: BatchResult) => batchNames[record.id] || record.id }, { title: t('itsm.ticketCenter.result'), render: (_value, record: BatchResult) => record.ok ? <Tag color="success">{t('itsm.ticketCenter.success')}</Tag> : record.error }]} /></> : <><div className="mb-3 max-h-36 overflow-auto text-sm">{selected.map(id => <div key={id} className="py-1">{batchNames[Number(id)]}</div>)}</div>{!['follow', 'unfollow'].includes(action) ? <div className="flex flex-col gap-2">
+        <label htmlFor={batchOpinionId}>{t('itsm.ticketCenter.batchOpinion')}{opinionRequired && <span className="text-[var(--color-text-3)]">{t('itsm.ticketCenter.required')}</span>}</label>
+        <Input.TextArea id={batchOpinionId} aria-label={t('itsm.ticketCenter.batchOpinion')} required={opinionRequired} placeholder={opinionRequired ? t('itsm.ticketCenter.enterOpinion') : t('itsm.ticketCenter.enterOpinionOptional')}
           maxLength={1000} rows={3} value={opinion} onChange={event => setOpinion(event.target.value)} />
       </div> : null}</>}
     </Modal>
