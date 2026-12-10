@@ -37,7 +37,7 @@ export const MobileNodeConfig: React.FC<MobileNodeConfigProps> = ({ t }) => {
             { label: t('chatflow.nodeConfig.appTagAutomation'), value: 'automation' },
             { label: t('chatflow.nodeConfig.appTagSecurityAudit'), value: 'security_audit' },
             { label: t('chatflow.nodeConfig.appTagPerformanceAnalysis'), value: 'performance_analysis' },
-            { label: t('chatflow.nodeConfig.appTagOpsPlanning'), value: 'ops_planning' },
+            { label: t('chatflow.nodeConfig.appTagOpsPlanning'), value: 'ops_plan' },
           ]}
         />
       </Form.Item>

@@ -72,10 +72,14 @@ class ChatApplicationFilter(FilterSet):
         """
         过滤包含指定标签的应用
         支持单个标签匹配（app_tags字段为JSON数组）
+        历史数据可能使用别名标签（如 ops_planning），一并命中
         """
-        if value:
+        if not value:
+            return queryset
+        alias = ChatApplication.APP_TAG_ALIASES.get(value)
+        if not alias:
             return queryset.filter(app_tags__contains=[value])
-        return queryset
+        return queryset.filter(Q(app_tags__contains=[value]) | Q(app_tags__contains=[alias]))
 
 
 class ChatApplicationViewSet(TeamPermissionMixin, viewsets.ReadOnlyModelViewSet):
