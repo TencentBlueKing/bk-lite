@@ -1246,8 +1246,9 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
             }
           />
         )}
+        {/* 父级按内容撑高。带分页又不给 scroll.y 时，表格会锁成父级高度，父级再被撑高，右侧滚动条一直往下长。 */}
         <CustomTable
-          scroll={{ x: 'max-content' }}
+          scroll={{ x: 'max-content', y: 'auto' }}
           rowKey="id"
           loading={pageLoading}
           columns={columns}

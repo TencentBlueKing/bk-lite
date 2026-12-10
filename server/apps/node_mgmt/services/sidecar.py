@@ -36,6 +36,7 @@ from apps.node_mgmt.tasks.installer import (
 )
 from apps.node_mgmt.utils.architecture import normalize_cpu_architecture
 from apps.node_mgmt.utils.crypto_helper import EncryptedJsonResponse
+from apps.node_mgmt.utils.heartbeat_interval import heartbeat_interval_for
 from apps.node_mgmt.utils.sidecar import format_tags_dynamic
 from apps.node_mgmt.utils.step_tracker import build_step, now_iso, update_step_by_action
 from apps.node_mgmt.utils.task_result_schema import apply_result_envelope, normalize_task_details
@@ -820,9 +821,9 @@ class Sidecar:
         # 构造响应数据
         response_data = dict(
             configuration={
-                "update_interval": ControllerConstants.DEFAULT_UPDATE_INTERVAL,
+                "update_interval": heartbeat_interval_for(node_id),
                 "send_status": True,
-            },  # 配置信息, DEFAULT_UPDATE_INTERVAL s更新一次
+            },  # 配置信息, 按节点 id 固定在 30 到 39 秒
             configuration_override=True,  # 是否覆盖配置
             actions=[],  # 采集器状态
             assignments=[],  # 采集器配置
