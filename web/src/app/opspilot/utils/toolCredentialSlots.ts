@@ -201,9 +201,10 @@ export function accountModePatch(
   return patch;
 }
 
-export function incompleteVaultSlot(tool: ConnectionTool, record: Record<string, unknown>): boolean {
-  if (record.credential_source === 'vault' && !text(record.credential_id).trim()) return true;
-  if (certificatePicker(tool) && record.tls_credential_source === 'vault' && !text(record.tls_credential_id).trim()) {
+export function incompleteVaultSlot(tool: ConnectionTool, record: object): boolean {
+  const fields = record as Record<string, unknown>;
+  if (fields.credential_source === 'vault' && !text(fields.credential_id).trim()) return true;
+  if (certificatePicker(tool) && fields.tls_credential_source === 'vault' && !text(fields.tls_credential_id).trim()) {
     return true;
   }
   return false;
