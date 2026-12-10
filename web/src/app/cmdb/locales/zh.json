@@ -1178,7 +1178,8 @@
             "unknownSoidType": "设备类型",
             "unknownSoidBrand": "品牌",
             "unknownSoidModel": "型号",
-            "unknownSoidPort": "端口"
+            "unknownSoidPort": "端口",
+            "lastSyncTime": "最近一次同步时间"
         },
         "nodeMgmtSync": {
             "entry": "节点管理同步",

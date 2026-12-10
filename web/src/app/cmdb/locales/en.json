@@ -1178,7 +1178,8 @@
             "unknownSoidType": "Device type",
             "unknownSoidBrand": "Brand",
             "unknownSoidModel": "Model",
-            "unknownSoidPort": "Port"
+            "unknownSoidPort": "Port",
+            "lastSyncTime": "Last sync time"
         },
         "nodeMgmtSync": {
             "entry": "Node Management Sync",
