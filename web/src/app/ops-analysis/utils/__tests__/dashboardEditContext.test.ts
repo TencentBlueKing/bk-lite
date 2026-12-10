@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { PAGE_CONTEXT_TEXT_BUDGET } from '@/components/ai-page-context/types';
-import { buildDashboardEditStateSection, dashboardEditStateAllowsApply } from '../dashboardEditContext';
+import {
+  buildDashboardCanvasTargetsSection,
+  buildDashboardEditStateSection,
+  dashboardEditStateAllowsApply,
+} from '../dashboardEditContext';
 
 test('edit state section serializes the complete structured dashboard snapshot', () => {
   const section = buildDashboardEditStateSection({
@@ -139,6 +143,45 @@ test('long widget descriptions are omitted so visible values can share the page 
     }],
     filters: [],
   }), true);
+});
+
+test('canvas targets stay a short id list when the full snapshot is too long to send', () => {
+  const layout = [
+    {
+      i: 'group-1',
+      itemType: 'group' as const,
+      x: 0,
+      y: 0,
+      w: 24,
+      h: 8,
+      name: '图表',
+    },
+    {
+      i: 'mc-instance-status',
+      x: 0,
+      y: 0,
+      w: 8,
+      h: 8,
+      name: '监控实例启用与停用分布',
+      valueConfig: { chartType: 'pie', dataSource: 1, selectedFields: ['x'.repeat(9000)] },
+    },
+  ];
+  const targets = buildDashboardCanvasTargetsSection(layout);
+  const full = buildDashboardEditStateSection({
+    dashboardId: 7,
+    name: '监控',
+    layout,
+    filters: [],
+  });
+
+  assert.equal(targets.id, 'dashboard-canvas-targets');
+  assert.ok(targets.priority! > full.priority!);
+  assert.ok(targets.content.length < 500);
+  assert.deepEqual(JSON.parse(targets.content), {
+    widgets: [{ i: 'mc-instance-status', name: '监控实例启用与停用分布' }],
+    groups: [{ i: 'group-1', name: '图表' }],
+  });
+  assert.equal(full.content.startsWith('{'), false);
 });
 
 test('a short edit state still allows apply', () => {

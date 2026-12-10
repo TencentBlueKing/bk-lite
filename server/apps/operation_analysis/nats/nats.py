@@ -121,11 +121,24 @@ def search_dashboard_data_sources(requirements, team_id, user_info=None, _intern
 
 
 @nats_client.register
-def prepare_dashboard_proposal(proposal, team_id, user_info=None, _internal_auth=None):
+def prepare_dashboard_proposal(proposal, team_id, user_info=None, utterance="", canvas=None, _internal_auth=None):
     from apps.operation_analysis.services.dashboard_proposal_service import list_visible_briefs
     from apps.operation_analysis.services.dashboard_proposal_service import prepare_dashboard_proposal as prepare
 
     verified_team = verify_dashboard_request(_internal_auth, team_id, "prepare_dashboard_proposal", user_info)
     body = _bounded_dashboard_proposal(proposal)
     group_ids = _dashboard_group_ids(verified_team, user_info)
-    return prepare(body, list_visible_briefs(verified_team, group_ids))
+    from apps.operation_analysis.services.dashboard_proposal_service import load_declared_option_rows
+
+    identity = user_info if isinstance(user_info, dict) else {}
+
+    def option_rows(source_id, source_ref, query):
+        return load_declared_option_rows(source_id, source_ref, query, team_id=verified_team, user_info=identity)
+
+    return prepare(
+        body,
+        list_visible_briefs(verified_team, group_ids),
+        option_rows=option_rows,
+        utterance=utterance or "",
+        canvas=canvas if isinstance(canvas, dict) else None,
+    )

@@ -665,6 +665,8 @@ class ChatService:
             extra_config["trigger_type"] = kwargs["trigger_type"]
         if kwargs.get("entry_type"):
             extra_config["entry_type"] = kwargs["entry_type"]
+        if isinstance(kwargs.get("dashboard_canvas"), dict):
+            extra_config["dashboard_canvas"] = kwargs["dashboard_canvas"]
 
         # 附件工具常驻。知识库类型不进入本函数，因此不会注入。
         if not any(tool.get("name") == BUILTIN_ATTACHMENT_FILE_TOOL_NAME for tool in tools):

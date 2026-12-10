@@ -1665,6 +1665,14 @@ def execute_skill_channel_im_sync(
     return _store_im_assistant(target, content)
 
 
+def _remember_dashboard_canvas(params: dict, page_context) -> None:
+    from apps.operation_analysis.services.dashboard_proposal_service import dashboard_canvas_targets
+
+    canvas = dashboard_canvas_targets(page_context)
+    if canvas:
+        params["dashboard_canvas"] = canvas
+
+
 def stream_skill_channel_chat(
     *,
     channel: SkillChannel,
@@ -1749,6 +1757,7 @@ def stream_skill_channel_chat(
     focused_titles = _focused_titles_from_page_context(persist_text, page_context)
     params["chat_history"] = _history_for_focused_charts(params["chat_history"], focused_titles)
     params["user_message"] = inject_page_context(injected_message, page_context, mode="inline")
+    _remember_dashboard_canvas(params, page_context)
     report_context = page_context
     if llm_model is not None and not getattr(llm_model, "is_multimodal", True):
         params["user_message"] = drop_images_from_user_message(params["user_message"])

@@ -3308,6 +3308,50 @@ def test_should_not_skip_planned_summary_for_transitional_last_step():
     assert ToolsNodes._should_skip_planned_summary([AIMessage(content=finished)], completed_step_count=1) is True
 
 
+def test_unapplied_dashboard_reply_replaces_a_false_success():
+    import json
+
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from apps.opspilot.metis.llm.chain.node import ToolsNodes
+
+    rejected = json.dumps(
+        {"success": False, "error": "方案未写入画布。编号对不上。", "data": {"ok": False, "reason": "canvas_target"}},
+        ensure_ascii=False,
+    )
+    applied = json.dumps(
+        {"success": True, "data": {"ok": True, "pageAction": {"name": "dashboard_config_apply", "value": {}}}},
+        ensure_ascii=False,
+    )
+    claim = "分组方案已提交到画布，仅新增了两个分组归属。"
+    missed = [
+        ToolMessage(content=rejected, tool_call_id="1", name="prepare_dashboard_proposal"),
+        AIMessage(content=claim),
+    ]
+    visible = ToolsNodes._select_visible_planned_messages(missed, summary_ran=False)
+    answer = [item for item in visible if getattr(item, "type", "") == "ai"][-1]
+    assert "没有写入画布" in str(answer.content)
+    assert "已提交" not in str(answer.content)
+    summary = ToolsNodes._summarize_planned_step_messages(missed)
+    assert "没有写入画布" in summary
+    assert "已提交" not in summary
+
+    honest = [
+        ToolMessage(content=rejected, tool_call_id="1", name="prepare_dashboard_proposal"),
+        AIMessage(content="方案没有写入画布，分组字段不完整。"),
+    ]
+    kept = ToolsNodes._select_visible_planned_messages(honest, summary_ran=False)
+    assert "分组字段不完整" in str([item for item in kept if getattr(item, "type", "") == "ai"][-1].content)
+
+    later = [
+        ToolMessage(content=rejected, tool_call_id="1", name="prepare_dashboard_proposal"),
+        ToolMessage(content=applied, tool_call_id="2", name="prepare_dashboard_proposal"),
+        AIMessage(content=claim),
+    ]
+    kept_claim = ToolsNodes._select_visible_planned_messages(later, summary_ran=False)
+    assert "已提交" in str([item for item in kept_claim if getattr(item, "type", "") == "ai"][-1].content)
+
+
 def test_select_visible_planned_messages_keeps_last_table_not_cumulative():
     from langchain_core.messages import AIMessage, ToolMessage
 

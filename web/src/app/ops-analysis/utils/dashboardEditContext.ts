@@ -61,3 +61,26 @@ export const buildDashboardEditStateSection = (input: DashboardEditSnapshotInput
 
 export const dashboardEditStateAllowsApply = (input: DashboardEditSnapshotInput): boolean =>
   buildDashboardEditStateSection(input).content !== TOO_LARGE;
+
+/**
+ * 完整快照超过页面文字预算时会被整段换成提示句。删改仍然需要每个组件和分组的编号，
+ * 所以编号和名称单独放在一条很短的段落里，不随快照一起被丢掉。
+ */
+export const buildDashboardCanvasTargetsSection = (
+  layout: DashboardLayoutItem[],
+): AiContextSection => {
+  const widgets: { i: string; name: string }[] = [];
+  const groups: { i: string; name: string }[] = [];
+  for (const item of layout || []) {
+    if (!item?.i) continue;
+    const name = typeof item.name === 'string' ? item.name : '';
+    if (item.itemType === 'group') groups.push({ i: item.i, name });
+    else widgets.push({ i: item.i, name });
+  }
+  return {
+    id: 'dashboard-canvas-targets',
+    label: '画布组件编号',
+    priority: 110,
+    content: JSON.stringify({ widgets, groups }),
+  };
+};
