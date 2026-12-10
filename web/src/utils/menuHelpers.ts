@@ -105,10 +105,10 @@ export const findMatchedMenuPath = (
  * Logic: Render menu if first layer does NOT have hasDetail flag
  * If hasDetail is true, it means second layer is in detail mode and should not be rendered
  */
-/** 表单设计页是整页编辑器，不再套「表单与集成」的二级页签。 */
+/** 表单和流程设计页是整页编辑器，不再套所属分组的二级页签。 */
 export const isImmersiveDesignerPath = (currentPath: string | null): boolean => {
   const path = currentPath?.split(/[?#]/, 1)[0]?.replace(/\/+$/, '') || '';
-  return /^\/itsp\/form\/designer\/[^/]+$/.test(path);
+  return /^\/itsp\/(?:form|workflow)\/designer\/[^/]+$/.test(path);
 };
 
 export const shouldRenderSecondLayerMenu = (

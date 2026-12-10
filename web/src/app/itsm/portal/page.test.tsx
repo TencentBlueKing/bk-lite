@@ -7,9 +7,11 @@ import PortalPage from './page';
 const api = vi.hoisted(() => ({ ready: true, portal: vi.fn(), portalLayout: vi.fn(), portalDashboard: vi.fn(), savePortalLayout: vi.fn(), toggleFavorite: vi.fn() }));
 vi.mock('../api/useItsmApi', () => ({ useItsmApi: () => api }));
 vi.mock('next/link', () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }));
+vi.mock('@/context/userInfo', () => ({ useUserInfoContext: () => ({ userId: 'admin', scopeKey: 'group-1' }) }));
 Object.defineProperty(window, 'matchMedia', { writable: true, value: () => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn() }) });
 afterEach(cleanup);
 beforeEach(() => {
+  localStorage.removeItem('itsm-portal-recent-searches:admin:group-1');
   vi.resetAllMocks();
   api.portal.mockResolvedValue({ can_manage: true, can_apply: true, catalogs: [{ id: 1, name: '办公服务', parent_id: null }, { id: 2, name: '设备', parent_id: 1 }], services: [{ id: 1, name: '电脑申请', description: '办公电脑', catalog_id: 2 }, { id: 2, name: '网络申请', catalog_id: null }], favorites: [], recents: [], hots: [] });
   api.portalLayout.mockResolvedValue({ title: '团队服务台', subtitle: '欢迎使用', background: 'blue', widgets: [{ type: 'services', width: 12 }] });
@@ -21,6 +23,7 @@ it('服务支持搜索、收藏与申请入口', async () => {
   expect(screen.getByText('选择服务，开始你的申请')).toBeTruthy();
   expect(await screen.findByRole('combobox', { name: '服务目录筛选' })).toBeTruthy();
   const searchBox = screen.getByRole('textbox', { name: '搜索服务' });
+  expect(screen.getByRole('button', { name: /搜索/ })).toBeTruthy();
   const submitSearch = (value: string) => {
     fireEvent.change(searchBox, { target: { value } });
     fireEvent.keyDown(searchBox, { key: 'Enter' });
@@ -44,6 +47,7 @@ it('普通用户没有配置入口', async () => {
   api.portal.mockResolvedValue({ can_manage: false, can_apply: false, catalogs: [], services: [], favorites: [], recents: [], hots: [] });
   render(<App><PortalPage /></App>);
   await screen.findByText('团队服务台');
+  expect(screen.queryByText('IT SERVICE PORTAL')).toBeNull();
   expect(screen.queryByRole('button', { name: /编排门户/ })).toBeNull();
   expect(screen.queryByRole('link', { name: /管理服务/ })).toBeNull();
 });
@@ -139,4 +143,23 @@ it('工作台展示真实工单、公告与趋势，移除目录后仍能搜索�
   fireEvent.keyUp(searchBox, { key: 'Enter' });
   expect(screen.getByRole('link', { name: /电脑申请/ })).toBeTruthy();
   expect(screen.queryByRole('link', { name: /我的审批/ })).toBeNull();
+});
+it('最近搜索可再次应用', async () => {
+  render(<App><PortalPage /></App>);
+  const searchBox = await screen.findByRole('textbox', { name: '搜索服务' });
+  fireEvent.change(searchBox, { target: { value: '电脑' } });
+  fireEvent.keyDown(searchBox, { key: 'Enter' });
+  fireEvent.keyUp(searchBox, { key: 'Enter' });
+  fireEvent.change(searchBox, { target: { value: '' } });
+  expect(screen.getByRole('link', { name: /网络申请/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '电脑', exact: true }));
+  expect(screen.queryByRole('link', { name: /网络申请/ })).toBeNull();
+  expect(screen.getByRole('link', { name: /电脑申请/ })).toBeTruthy();
+  fireEvent.change(searchBox, { target: { value: '网络' } });
+  fireEvent.keyDown(searchBox, { key: 'Enter' });
+  fireEvent.keyUp(searchBox, { key: 'Enter' });
+  fireEvent.click(screen.getByRole('button', { name: '清除电脑' }));
+  expect(screen.queryByRole('button', { name: '电脑', exact: true })).toBeNull();
+  expect(screen.getByRole('button', { name: '网络', exact: true })).toBeTruthy();
+  expect(screen.getByText('最近搜索')).toBeTruthy();
 });
