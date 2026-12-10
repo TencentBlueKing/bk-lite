@@ -7,7 +7,7 @@ from rest_framework.exceptions import MethodNotAllowed
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.loader import LanguageLoader
-from apps.core.utils.module_scope import can_assign_module_roles, is_module_builtin_role, role_sort_key
+from apps.core.utils.module_scope import can_assign_module_roles, is_module_builtin_role, role_list_sort_key, role_sort_key
 from apps.core.utils.permission_cache import clear_users_permission_cache
 from apps.core.utils.viewset_utils import LanguageViewSet
 from apps.system_mgmt.models import Group, Menu, Role, User
@@ -72,8 +72,8 @@ class RoleViewSet(LanguageViewSet, ViewSetUtils):
         client_id = request.data.get("client_id", [])
         if not isinstance(client_id, list):
             client_id = [client_id]
-        data = list(Role.objects.filter(app__in=client_id).values("id", "name", "description"))
-        data.sort(key=lambda row: role_sort_key(row["name"]))
+        data = list(Role.objects.filter(app__in=client_id).order_by("id").values("id", "name", "description"))
+        data.sort(key=lambda row: role_list_sort_key(row["name"], row["id"]))
         return JsonResponse({"result": True, "data": data})
 
     @action(detail=False, methods=["POST"])

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Drawer, Dropdown, Form, Input, message } from 'antd';
+import { Button, Drawer, Dropdown, Form, Input, Select, message } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useMenus } from '@/context/menus';
@@ -16,6 +16,7 @@ import {
   copiedRoleCheckedKeys,
   viewOnlyCheckedKeys,
 } from '@/app/system-manager/utils/roleMenuCheckedKeys';
+import OperateModal from '@/components/operate-modal';
 import UserRoleMenuGrid from './userRoleMenuGrid';
 import { USER_ROLE_CREATE_DRAWER_WIDTH } from './userDrawerVisual';
 import { extractTextFromTitle, resolveRoleTreeLabel } from '@/app/system-manager/utils/roleTreeUtils';
@@ -57,6 +58,8 @@ const UserRoleCreateDrawer: React.FC<UserRoleCreateDrawerProps> = ({
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [copying, setCopying] = useState(false);
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [copyRoleId, setCopyRoleId] = useState<number | null>(null);
   const copySeqRef = useRef(0);
   const [submitting, setSubmitting] = useState(false);
   const [menuData, setMenuData] = useState<Menu[]>([]);
@@ -64,8 +67,12 @@ const UserRoleCreateDrawer: React.FC<UserRoleCreateDrawerProps> = ({
 
   useEffect(() => {
     if (!open || !context) {
+      setCopyOpen(false);
+      setCopyRoleId(null);
       return;
     }
+    setCopyOpen(false);
+    setCopyRoleId(null);
     let cancelled = false;
     form.resetFields();
     const seedRoleId = context.editingRoleId ?? context.templateRoleId;
@@ -233,29 +240,19 @@ const UserRoleCreateDrawer: React.FC<UserRoleCreateDrawerProps> = ({
         </Form.Item>
       </Form>
       <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1">
-        <Dropdown
-          trigger={['click']}
-          disabled={copySources.length === 0 || copying}
-          menu={{
-            items: copySources.map((role) => ({
-              key: String(role.id),
-              label: role.name,
-            })),
-            onClick: ({ key }) => {
-              void copyFromRole(Number(key));
-            },
+        <Button
+          type="link"
+          size="small"
+          className="h-auto p-0"
+          loading={copying}
+          disabled={copySources.length === 0}
+          onClick={() => {
+            setCopyRoleId(null);
+            setCopyOpen(true);
           }}
         >
-          <Button
-            type="link"
-            size="small"
-            className="h-auto p-0"
-            loading={copying}
-            disabled={copySources.length === 0}
-          >
-            {t('system.user.form.copyExistingRoleMenus')}
-          </Button>
-        </Dropdown>
+          {t('system.user.form.copyExistingRoleMenus')}
+        </Button>
         <Dropdown
           trigger={['click']}
           menu={{
@@ -289,6 +286,34 @@ const UserRoleCreateDrawer: React.FC<UserRoleCreateDrawerProps> = ({
         onChange={setCheckedKeys}
         loading={loading || copying}
       />
+      <OperateModal
+        title={t('system.user.form.copyExistingRoleMenus')}
+        open={copyOpen}
+        okText={t('common.confirm')}
+        cancelText={t('common.cancel')}
+        okButtonProps={{ disabled: copyRoleId == null || copying, loading: copying }}
+        onOk={() => {
+          if (copyRoleId == null) {
+            return;
+          }
+          setCopyOpen(false);
+          void copyFromRole(copyRoleId);
+        }}
+        onCancel={() => setCopyOpen(false)}
+      >
+        <Select
+          className="w-full"
+          showSearch
+          optionFilterProp="label"
+          value={copyRoleId ?? undefined}
+          placeholder={`${t('common.selectMsg')}${t('system.role.title')}`}
+          options={copySources.map((role) => ({
+            value: role.id,
+            label: role.name,
+          }))}
+          onChange={setCopyRoleId}
+        />
+      </OperateModal>
     </Drawer>
   );
 };

@@ -22,7 +22,7 @@ import IpTask from './components/ipTask';
 import PCTask from './components/pcTask';
 import CustomScriptTask from './components/customScriptTask';
 import PluginCatalogView from './components/pluginCatalogView';
-import TaskDetail from './components/taskDetail';
+import TaskDetail, { TaskDetailDrawerTitle } from './components/taskDetail';
 import NodeMgmtSyncDetail from './components/nodeMgmtSyncDetail';
 import CollectionStats from './components/collectionStats';
 import ReconcileDrawer from './components/reconcileDrawer';
@@ -1819,7 +1819,7 @@ const ProfessionalCollection: React.FC = () => {
       />
 
       <Drawer
-        title={t('Collection.taskDetail.title')}
+        title={<TaskDetailDrawerTitle task={currentTask} />}
         placement="right"
         width={750}
         onClose={handleCloseDetailDrawer}

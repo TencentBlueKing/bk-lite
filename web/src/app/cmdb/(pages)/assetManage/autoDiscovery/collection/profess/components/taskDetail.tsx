@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import dayjs from 'dayjs';
 import {
   Tabs,
   Spin,
@@ -227,6 +228,24 @@ const OverviewCell: React.FC<{
 
 // 拓扑摘要展开/收起状态持久化到浏览器，记住用户上一次的选择
 const TOPOLOGY_COLLAPSED_STORAGE_KEY = 'cmdb:topologySummaryCollapsed';
+
+export function TaskDetailDrawerTitle({ task }: { task: CollectTask | null }) {
+  const { t } = useTranslation();
+  const syncTime = task?.exec_time ? dayjs(task.exec_time).format('YYYY-MM-DD HH:mm:ss') : '--';
+
+  return (
+    <span className="inline-flex min-w-0 items-center gap-3">
+      <span className="shrink-0">{t('Collection.taskDetail.title')}</span>
+      {task ? (
+        <span className="truncate text-sm font-normal text-[var(--color-text-2)]">
+          {t('Collection.taskDetail.lastSyncTime')}
+          {'：'}
+          <span className="text-[var(--color-text-1)]">{syncTime}</span>
+        </span>
+      ) : null}
+    </span>
+  );
+}
 
 const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
   const collectApi = useCollectApi();

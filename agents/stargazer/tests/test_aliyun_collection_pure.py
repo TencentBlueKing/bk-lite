@@ -127,6 +127,96 @@ def test_kafka_serverless_sdk_zero_exclusive_fields_use_reserved_capacity():
     assert 'io_max_write="60"' in text
 
 
+def test_list_kafka_includes_v3_serverless_when_default_list_is_v2_only():
+    plugin = Aliyun.__new__(Aliyun)
+    plugin.RegionId, plugin.custom_endpoint, plugin.collection_task_id = "cn-hangzhou", None, "audit"
+    plugin._overlay_service_tags = Mock()
+    v2 = kafka.GetInstanceListResponseBodyInstanceListInstanceVO(instance_id="alikafka_pre-cn-v2", paid_type=0, series="v2")
+    v3 = kafka.GetInstanceListResponseBodyInstanceListInstanceVO(
+        instance_id="alikafka_serverless-cn-test",
+        paid_type=3,
+        series="v3",
+        reserved_publish_capacity=60,
+        reserved_subscribe_capacity=80,
+    )
+
+    def list_page(request, *_args):
+        series = request.series
+        if series in (None, "", "v2"):
+            vos = [v2]
+        elif series == "v3":
+            vos = [v3]
+        else:
+            vos = []
+        return SimpleNamespace(
+            body=kafka.GetInstanceListResponseBody(
+                code=200,
+                instance_list=kafka.GetInstanceListResponseBodyInstanceList(instance_vo=vos),
+            )
+        )
+
+    plugin.kafka_client = SimpleNamespace(get_instance_list_with_options=list_page)
+    result = plugin.list_kafka()
+    assert result["result"] is True
+    ids = [row["InstanceId"] for row in result["data"]]
+    assert "alikafka_pre-cn-v2" in ids
+    assert "alikafka_serverless-cn-test" in ids
+
+
+def test_list_kafka_keeps_v2_when_v3_series_call_fails(monkeypatch, caplog):
+    import logging
+
+    import plugins.inputs.aliyun.aliyun_info as module
+
+    plugin = Aliyun.__new__(Aliyun)
+    plugin.RegionId, plugin.custom_endpoint, plugin.collection_task_id = "cn-hangzhou", None, "audit"
+    plugin._overlay_service_tags = Mock()
+    test_logger = logging.getLogger("test.aliyun.list_kafka_series")
+    monkeypatch.setattr(module, "logger", test_logger)
+    v2 = kafka.GetInstanceListResponseBodyInstanceListInstanceVO(instance_id="alikafka_pre-cn-v2", paid_type=0, series="v2")
+
+    def list_page(request, *_args):
+        if request.series == "v3":
+            raise RuntimeError("v3 not enabled")
+        vos = [v2] if request.series in (None, "", "v2") else []
+        return SimpleNamespace(
+            body=kafka.GetInstanceListResponseBody(
+                code=200,
+                instance_list=kafka.GetInstanceListResponseBodyInstanceList(instance_vo=vos),
+            )
+        )
+
+    plugin.kafka_client = SimpleNamespace(get_instance_list_with_options=list_page)
+    with caplog.at_level(logging.WARNING, logger=test_logger.name):
+        result = plugin.list_kafka()
+    assert result["result"] is True
+    assert [row["InstanceId"] for row in result["data"]] == ["alikafka_pre-cn-v2"]
+    records = [r for r in caplog.records if r.name == test_logger.name]
+    assert records
+    record = records[0]
+    assert record.msg == "event=aliyun_list_kafka_series_failed host=%s region=%s task_id=%s series=%s error_type=%s"
+    assert record.args == (None, "cn-hangzhou", "audit", "v3", "RuntimeError")
+
+
+def test_kafka_v3_series_prepaid_uses_reserved_capacity():
+    actual = Aliyun.format_aliyun_kafka_inst(
+        [
+            {
+                "InstanceId": "alikafka_serverless-cn-prepay",
+                "Series": "v3",
+                "PaidType": 0,
+                "IoMaxRead": 0,
+                "IoMaxWrite": 0,
+                "ReservedPublishCapacity": 60,
+                "ReservedSubscribeCapacity": 80,
+            }
+        ]
+    )[0]
+    assert actual["class"] == "serverless"
+    assert actual["io_max_write"] == 60
+    assert actual["io_max_read"] == 80
+
+
 def test_kafka_exclusive_spec_type_fills_class_when_io_max_spec_missing():
     actual = Aliyun.format_aliyun_kafka_inst(
         [

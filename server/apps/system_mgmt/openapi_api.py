@@ -59,6 +59,7 @@ _EXTERNAL_NOTIFICATION_CHANNEL_TYPES = frozenset(
         ChannelChoices.ENTERPRISE_WECHAT_BOT,
         ChannelChoices.FEISHU_BOT,
         ChannelChoices.DINGTALK_BOT,
+        ChannelChoices.TEAMS_BOT,
         ChannelChoices.CUSTOM_WEBHOOK,
         ChannelChoices.SMS,
         ChannelChoices.VOICE,

@@ -291,7 +291,7 @@ const AutoAssociationRulesPage: React.FC = () => {
         loading={loading}
         rowKey={(record) => `${record.model_asst_id}-${record.rule_id}`}
         pagination={false}
-        scroll={{ y: 'calc(100vh - 431px)' }}
+        scroll={{ y: 'calc(100vh - 450px)' }}
       />
       <AutoAssociationRuleModal
         ref={modalRef}

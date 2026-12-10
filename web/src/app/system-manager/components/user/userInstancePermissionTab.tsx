@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Modal, Tooltip, message } from 'antd';
+import { Button, Modal, message } from 'antd';
+import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from '@/utils/i18n';
@@ -338,9 +339,11 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
       dataIndex: 'appLabel',
       width: USER_INSTANCE_APP_COL_WIDTH,
       render: (text: string) => (
-        <Tooltip title={text} getPopupContainer={() => document.body}>
-          <span className="block w-full truncate">{text}</span>
-        </Tooltip>
+        <EllipsisWithTooltip
+          text={text}
+          className="w-full truncate"
+          getPopupContainer={() => document.body}
+        />
       ),
     },
     {
@@ -353,24 +356,26 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
         }
         const name = record.ruleName || String(record.ruleId);
         return (
-          <Tooltip title={name} getPopupContainer={() => document.body}>
-            <button
-              type="button"
-              className="block w-full cursor-pointer truncate border-0 bg-transparent p-0 text-left text-[13px] text-[var(--color-primary)]"
-              onClick={() => {
-                if (!record.current) {
-                  return;
-                }
-                setActiveOrgId(orgId);
-                setFormApp(record.app);
-                setFormMode('preview');
-                setPreviewRule(record.current);
-                setFormOpen(true);
-              }}
-            >
-              {name}
-            </button>
-          </Tooltip>
+          <button
+            type="button"
+            className="block w-full min-w-0 cursor-pointer border-0 bg-transparent p-0 text-left"
+            onClick={() => {
+              if (!record.current) {
+                return;
+              }
+              setActiveOrgId(orgId);
+              setFormApp(record.app);
+              setFormMode('preview');
+              setPreviewRule(record.current);
+              setFormOpen(true);
+            }}
+          >
+            <EllipsisWithTooltip
+              text={name}
+              className="w-full truncate text-[13px] text-[var(--color-primary)]"
+              getPopupContainer={() => document.body}
+            />
+          </button>
         );
       },
     },
@@ -379,9 +384,11 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
       dataIndex: 'rangeText',
       width: USER_INSTANCE_RANGE_COL_WIDTH,
       render: (text: string) => (
-        <Tooltip title={text} getPopupContainer={() => document.body}>
-          <span className="block w-full truncate">{text}</span>
-        </Tooltip>
+        <EllipsisWithTooltip
+          text={text}
+          className="w-full truncate"
+          getPopupContainer={() => document.body}
+        />
       ),
     },
     {

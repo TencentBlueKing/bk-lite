@@ -223,15 +223,16 @@ describe('resolveRoleTreeLabel', () => {
 });
 
 describe('module role parent application display name', () => {
-  it('localizes the parent app rather than exposing its internal client ID', () => {
-    const t = (key: string, fallback?: string, values?: { app: string }) => {
+  it('keeps the fixed module role label when the parent app is present', () => {
+    const t = (key: string, fallback?: string) => {
       if (key === 'apps.monitor') return 'Monitor Center';
-      if (key === 'system.role.moduleAdminName') return `${values?.app} Administrator`;
-      if (key === 'system.role.moduleAuditorName') return `${values?.app} Auditor`;
+      if (key === 'system.role.moduleAdmin') return '模块管理员';
+      if (key === 'system.role.moduleAuditor') return '模块审计员';
       return fallback || key;
     };
     const app = { name: 'monitor', display_name: '监控中心', is_build_in: true };
-    expect(resolveRoleTreeLabel({ key: 1, title: 'module_admin', app }, t)).toBe('Monitor Center Administrator');
-    expect(resolveRoleTreeLabel({ key: 2, title: 'module_auditor', app }, t)).toBe('Monitor Center Auditor');
+    expect(resolveRoleTreeLabel({ key: 1, title: 'module_admin', app }, t)).toBe('模块管理员');
+    expect(resolveRoleTreeLabel({ key: 2, title: 'module_auditor', app }, t)).toBe('模块审计员');
+    expect(resolveRoleTreeLabel({ key: 3, title: 'admin', app }, t)).toBe('admin');
   });
 });

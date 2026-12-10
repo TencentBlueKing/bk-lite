@@ -209,6 +209,33 @@ describe('UserRuleFormModal module fetch', () => {
     expect(view.queryByText('Model')).toBeNull();
   });
 
+  it('omits the app field when the surrounding page already locks the application', async () => {
+    getAppModules.mockResolvedValue([]);
+    getAppData.mockResolvedValue({ items: [], count: 0 });
+    const { queryByDisplayValue, queryByText, findByDisplayValue } = render(
+      <UserRuleFormModal
+        open
+        mode="edit"
+        app="opspilot"
+        appLocked
+        orgLocked={false}
+        orgId="1"
+        orgName="Default"
+        rule={{
+          id: 'r-locked',
+          name: 'itsm',
+          description: '',
+          group_id: '1',
+          rules: {},
+        }}
+      />,
+    );
+
+    expect(await findByDisplayValue('itsm')).toBeTruthy();
+    expect(queryByDisplayValue('opspilot')).toBeNull();
+    expect(queryByText('system.permission.app')).toBeNull();
+  });
+
   it('previews an empty rules object as unconfigured instead of all data', async () => {
     getAppModules.mockResolvedValue([
       { name: 'Instance', display_name: 'Instance', children: [{ name: 'Host', display_name: 'Host' }] },

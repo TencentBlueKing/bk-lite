@@ -76,12 +76,23 @@ export const parseAlarmSettings = (raw: string | null): AlarmSettings => {
   }
 };
 
+export const moveAlarmObjectBeforeContent = (keys: readonly string[]): string[] => {
+  const contentIndex = keys.indexOf('content');
+  const objectIndex = keys.indexOf('resource_name');
+  if (contentIndex === -1 || objectIndex === -1 || objectIndex === contentIndex - 1) {
+    return [...keys];
+  }
+  const next = keys.filter((key) => key !== 'resource_name');
+  next.splice(next.indexOf('content'), 0, 'resource_name');
+  return next;
+};
+
 export const readAlarmDisplayFieldKeys = (
   storage?: Pick<Storage, 'getItem'> | null
 ): string[] | null => {
   const settings = parseAlarmSettings(readStorage(storage));
   const keys = settings[ALARM_DISPLAY_FIELD_KEYS];
-  return isStringArray(keys) ? keys : null;
+  return isStringArray(keys) ? moveAlarmObjectBeforeContent(keys) : null;
 };
 
 export const saveAlarmDisplayFieldKeys = (
@@ -111,10 +122,11 @@ export const resolveAlarmTableColumns = <T extends ColumnLike>(
     (column) => column.key === ALARM_TABLE_ACTION_COLUMN_KEY
   );
   const choosable = getAlarmTableChoosableColumns(columns);
-  const selectedKeys =
+  const selectedKeys = moveAlarmObjectBeforeContent(
     displayFieldKeys == null
       ? [...DEFAULT_ALARM_TABLE_FIELD_KEYS]
-      : displayFieldKeys;
+      : displayFieldKeys
+  );
   const byKey = new Map(
     choosable
       .filter((column) => column.key != null && column.key !== '')
