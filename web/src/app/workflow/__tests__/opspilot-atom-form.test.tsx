@@ -224,7 +224,7 @@ describe('OpsPilot 风格原子表单', () => {
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ recipients: ['1'] }));
   });
 
-  it.each(['EMAIL', 'WECOM_BOT', 'FEISHU_BOT', 'DINGTALK_BOT', 'CUSTOM_WEBHOOK'])('%s 可选择智能体附件列表，也可拖入单文档并清除', async (channel) => {
+  it.each(['EMAIL', 'WECOM_BOT', 'FEISHU_BOT', 'DINGTALK_BOT', 'TEAMS_BOT', 'CUSTOM_WEBHOOK'])('%s 可选择智能体附件列表，也可拖入单文档并清除', async (channel) => {
     const file: JsonSchema = { type: 'object', properties: { id: { type: 'string' }, filename: { type: 'string' } } };
     const files: JsonSchema = { type: 'array', title: '生成的附件', items: file };
     const references = buildDataReferenceOptions({

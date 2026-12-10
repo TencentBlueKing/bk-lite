@@ -22,7 +22,14 @@ from apps.system_mgmt.services.notification_channel_pack import (
     notification_manifest,
     send_loaded_notification_channel,
 )
-from apps.system_mgmt.utils.channel_utils import send_by_custom_webhook, send_by_dingtalk_bot, send_by_feishu_bot, send_by_wecom_bot, send_email
+from apps.system_mgmt.utils.channel_utils import (
+    send_by_custom_webhook,
+    send_by_dingtalk_bot,
+    send_by_feishu_bot,
+    send_by_teams_bot,
+    send_by_wecom_bot,
+    send_email,
+)
 from apps.system_mgmt.utils.network_whitelist_error import NETWORK_WHITELIST_REQUIRED, build_network_whitelist_error_payload
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 
@@ -443,6 +450,8 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
         at_kwargs = {}
         if test_channel.channel_type == ChannelChoices.DINGTALK_BOT:
             at_kwargs = {"at_user_ids": at_user_ids, "at_mobiles": at_mobiles}
+        elif test_channel.channel_type == ChannelChoices.TEAMS_BOT:
+            at_kwargs = {"mention_targets": at_user_ids}
         return content, [], at_kwargs
 
     @staticmethod
@@ -534,6 +543,7 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
             ChannelChoices.ENTERPRISE_WECHAT_BOT,
             ChannelChoices.FEISHU_BOT,
             ChannelChoices.DINGTALK_BOT,
+            ChannelChoices.TEAMS_BOT,
             ChannelChoices.CUSTOM_WEBHOOK,
         }
         if channel_type in {ChannelChoices.SMS, ChannelChoices.VOICE}:
@@ -571,6 +581,8 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
             result = send_by_feishu_bot(test_channel, title, content, receivers)
         elif channel_type == ChannelChoices.CUSTOM_WEBHOOK:
             result = send_by_custom_webhook(test_channel, content, receivers)
+        elif channel_type == ChannelChoices.TEAMS_BOT:
+            result = send_by_teams_bot(test_channel, title, content, mention_targets=at_kwargs.get("mention_targets"))
         else:
             result = send_by_dingtalk_bot(test_channel, title, content, receivers, **at_kwargs)
 

@@ -1356,6 +1356,7 @@
         "subTypeEnterpriseWechat": "WeCom",
         "subTypeFeishu": "Feishu",
         "subTypeDingtalk": "DingTalk",
+        "subTypeTeams": "Teams",
         "subTypeCustom": "Custom",
         "accountAssociation": "Account association",
         "accountAssociationTooltip": "When sending, use this account association's matching rules and the platform account field to determine the IM account of each mentioned user.",
@@ -1421,7 +1422,7 @@
         "name": "NAME"
       },
       "email": "Email",
-      "weComDesc": "The Chat Group Helper channel supports sending notifications to WeCom, Feishu, DingTalk and other platforms via Webhook.",
+      "weComDesc": "The Chat Group Helper channel supports sending notifications to WeCom, Feishu, DingTalk, Teams and other platforms via Webhook.",
       "weCom": "Chat Group Helper",
       "nats": "NATS Channel",
       "natsDesc": "The NATS channel supports notification push through NATS message queue.",
