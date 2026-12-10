@@ -29,6 +29,7 @@ interface RelationshipsContextType {
   ) => Promise<CrentialsAssoInstItem[]>;
   loadAssociationPage: (modelAsstId: string) => Promise<void>;
   dropAssociationPage: (modelAsstId: string) => void;
+  loadingAssociationIds: string[];
 }
 
 const RelationshipsContext = createContext<
@@ -48,7 +49,9 @@ export const RelationshipsProvider: React.FC<{ children: React.ReactNode }> = ({
     []
   );
   const [loading, setLoading] = useState(false);
+  const [loadingAssociationIds, setLoadingAssociationIds] = useState<string[]>([]);
   const [selectedAssoId, setSelectedAssoId] = useState<string>('');
+  const associationLoadingCounts = React.useRef(new Map<string, number>());
   const searchParams = useSearchParams();
   const modelId: string = searchParams.get('model_id') || '';
   const instUuid: string = searchParams.get('inst_uuid') || '';
@@ -118,22 +121,34 @@ export const RelationshipsProvider: React.FC<{ children: React.ReactNode }> = ({
       });
     }
   }, []);
+  const setAssociationLoading = useCallback((modelAsstId: string, active: boolean) => {
+    const counts = associationLoadingCounts.current;
+    const next = (counts.get(modelAsstId) || 0) + (active ? 1 : -1);
+    if (next > 0) counts.set(modelAsstId, next);
+    else counts.delete(modelAsstId);
+    setLoadingAssociationIds(Array.from(counts.keys()));
+  }, []);
   const loadAssociationPage = useCallback(async (modelAsstId: string) => {
     if (!modelId || !instUuid || !modelAsstId) return;
+    setAssociationLoading(modelAsstId, true);
     associationQueue.current.push(async () => {
-      const page = await getAssociationInstanceList(modelId, instUuid, {
-        model_asst_id: modelAsstId,
-        page: 1,
-        page_size: 20,
-      });
-      const pageGroup = Array.isArray(page) ? page[0] : null;
-      if (!pageGroup) return;
-      setAssoInstances((current) => current.map((item) => (
-        item.model_asst_id === modelAsstId ? { ...item, ...pageGroup } : item
-      )));
+      try {
+        const page = await getAssociationInstanceList(modelId, instUuid, {
+          model_asst_id: modelAsstId,
+          page: 1,
+          page_size: 20,
+        });
+        const pageGroup = Array.isArray(page) ? page[0] : null;
+        if (!pageGroup) return;
+        setAssoInstances((current) => current.map((item) => (
+          item.model_asst_id === modelAsstId ? { ...item, ...pageGroup } : item
+        )));
+      } finally {
+        setAssociationLoading(modelAsstId, false);
+      }
     });
     pumpAssociationQueue();
-  }, [getAssociationInstanceList, instUuid, modelId, pumpAssociationQueue]);
+  }, [getAssociationInstanceList, instUuid, modelId, pumpAssociationQueue, setAssociationLoading]);
 
   const dropAssociationPage = useCallback((modelAsstId: string) => {
     setAssoInstances((current) => current.map((item) => (
@@ -154,6 +169,7 @@ export const RelationshipsProvider: React.FC<{ children: React.ReactNode }> = ({
         fetchAssoInstances,
         loadAssociationPage,
         dropAssociationPage,
+        loadingAssociationIds,
       }}
     >
       {children}
