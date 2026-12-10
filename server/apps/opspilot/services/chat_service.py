@@ -680,6 +680,8 @@ class ChatService:
             extra_config["trigger_type"] = kwargs["trigger_type"]
         if kwargs.get("entry_type"):
             extra_config["entry_type"] = kwargs["entry_type"]
+        if isinstance(kwargs.get("dashboard_canvas"), dict):
+            extra_config["dashboard_canvas"] = kwargs["dashboard_canvas"]
 
         chat_kwargs.update({"tools_servers": tools})
         chat_kwargs.update({"extra_config": extra_config})

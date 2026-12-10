@@ -266,9 +266,10 @@ def test_dashboard_handlers_require_a_token_bound_to_team_and_action(monkeypatch
         seen["group_ids"] = group_ids
         return [{"id": 2}]
 
-    def fake_prepare(proposal, briefs):
+    def fake_prepare(proposal, briefs, option_rows=None, utterance="", canvas=None):
         seen["proposal"] = proposal
         seen["briefs"] = briefs
+        seen["option_rows"] = option_rows
         return {"ok": True}
 
     def fake_search(requirements, briefs):
