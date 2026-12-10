@@ -31,16 +31,25 @@ export interface SkillSaveToolPayload {
   name: string;
   icon?: string;
   kwargs: ToolVariable[];
+  credential_source?: string;
+  credential_id?: string;
+  credential_name?: string;
 }
 
 function serializeTool(tool: SelectTool): SkillSaveToolPayload {
   const kwargs = normalizeMonitorToolConfig(tool).kwargs;
-  return {
+  const payload: SkillSaveToolPayload = {
     id: tool.id,
     name: tool.rawName || tool.name,
     icon: tool.icon,
     kwargs: (Array.isArray(kwargs) ? kwargs : []).filter(kwarg => kwarg.key),
   };
+  if (payload.name === 'ssh' && tool.credential_source === 'vault' && tool.credential_id) {
+    payload.credential_source = 'vault';
+    payload.credential_id = tool.credential_id;
+    payload.credential_name = tool.credential_name || '';
+  }
+  return payload;
 }
 
 export const buildSkillSaveTools = (tools: SelectTool[]) => tools.map(serializeTool);

@@ -1921,6 +1921,7 @@
       "refCmdb": "CMDB {count}",
       "refJob": "作业 {count}",
       "refMonitor": "监控 {count}",
+      "refOpspilot": "智能体 {count}",
       "inUse": "该凭据仍被业务模块引用，无法删除或更改所属组织。",
       "enabled": "启用",
       "disableConfirm": "确定要停用该凭据吗？",

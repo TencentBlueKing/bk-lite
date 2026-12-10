@@ -8,13 +8,31 @@ import { useTranslation } from '@/utils/i18n';
 import ToolConnectionStatusTag from '@/app/opspilot/components/opspilot-tool-editor/tool-connection-status-tag';
 import { ToolVariable } from '@/app/opspilot/types/tool';
 import { useSkillApi } from '@/app/opspilot/api/skill';
+import {
+  accountChoicePatch,
+  accountModePatch,
+  blankSlotFields,
+  certificateChoicePatch,
+  incompleteVaultSlot,
+  readAccountMode,
+  readSlotFields,
+  sealConnectionRecord,
+  type AccountMode,
+  type SlotFields,
+} from '@/app/opspilot/utils/toolCredentialSlots';
+import {
+  ConnectionAccountFields,
+  ConnectionCertificateFields,
+  useConnectionTargetLock,
+} from './toolCredentialPicker';
 
 export type RedisTestStatus = 'untested' | 'success' | 'failed';
 
-export interface RedisInstanceFormValue {
+export interface RedisInstanceFormValue extends SlotFields {
   id: string;
   name: string;
   url: string;
+  account_mode: AccountMode;
   username: string;
   password: string;
   ssl: boolean;
@@ -39,6 +57,7 @@ const getDefaultInstance = (name: string): RedisInstanceFormValue => ({
   id: createId(),
   name,
   url: '',
+  account_mode: 'token',
   username: '',
   password: '',
   ssl: false,
@@ -48,6 +67,7 @@ const getDefaultInstance = (name: string): RedisInstanceFormValue => ({
   ssl_cert_reqs: '',
   ssl_ca_certs: '',
   cluster_mode: false,
+  ...blankSlotFields(),
   testStatus: 'untested',
 });
 
@@ -93,6 +113,8 @@ export const parseRedisToolConfig = (kwargs: ToolVariable[] = []): RedisInstance
       ssl_cert_reqs: String(item.ssl_cert_reqs || ''),
       ssl_ca_certs: String(item.ssl_ca_certs || ''),
       cluster_mode: parseBoolean(item.cluster_mode),
+      account_mode: readAccountMode(item),
+      ...readSlotFields(item),
       testStatus: 'untested',
     }));
   }
@@ -114,6 +136,8 @@ export const parseRedisToolConfig = (kwargs: ToolVariable[] = []): RedisInstance
       ssl_cert_reqs: String(map.get('ssl_cert_reqs') || ''),
       ssl_ca_certs: String(map.get('ssl_ca_certs') || ''),
       cluster_mode: parseBoolean(map.get('cluster_mode')),
+      account_mode: readAccountMode(Object.fromEntries(map)),
+      ...readSlotFields(Object.fromEntries(map) as Record<string, unknown>),
       testStatus: 'untested',
     }];
   }
@@ -121,11 +145,7 @@ export const parseRedisToolConfig = (kwargs: ToolVariable[] = []): RedisInstance
 };
 
 const serializeRedisToolConfig = (instances: RedisInstanceFormValue[]): ToolVariable[] => {
-  const normalized = instances.map((inst) => {
-    const copy = { ...inst } as Partial<RedisInstanceFormValue>;
-    delete copy.testStatus;
-    return copy;
-  });
+  const normalized = instances.map((inst) => sealConnectionRecord('redis', inst));
   return [
     { key: INSTANCES_KEY, value: JSON.stringify(normalized) },
     { key: DEFAULT_INSTANCE_ID_KEY, value: normalized[0]?.id || '' },
@@ -155,6 +175,10 @@ const RedisToolEditor = forwardRef<RedisToolEditorHandle, RedisToolEditorProps>(
   const [testing, setTesting] = useState(false);
 
   const selectedInstance = instances.find((inst) => inst.id === selectedId) ?? null;
+  const { locked, report } = useConnectionTargetLock(selectedId);
+  const applyPatch = (id: string, patch: Partial<RedisInstanceFormValue>) => {
+    setInstances((prev) => prev.map((inst) => (inst.id === id ? { ...inst, ...patch, testStatus: 'untested' } : inst)));
+  };
 
   const listRef = useRef<HTMLDivElement>(null);
   const prevLengthRef = useRef(instances.length);
@@ -173,6 +197,10 @@ const RedisToolEditor = forwardRef<RedisToolEditorHandle, RedisToolEditorProps>(
       if (trimmedNames.length !== instances.length) { message.error(t('tool.redis.instanceNameRequired')); return false; }
       if (new Set(trimmedNames).size !== trimmedNames.length) { message.error(t('tool.redis.duplicateInstanceName')); return false; }
       if (instances.some((inst) => !inst.url.trim())) { message.error(t('tool.redis.urlRequired')); return false; }
+      if (instances.some((inst) => incompleteVaultSlot('redis', inst))) {
+        message.error(t('tool.credential.required', '请选择凭据'));
+        return false;
+      }
       const trimmed = instances.map((inst) => ({ ...inst, name: inst.name.trim(), url: inst.url.trim() }));
       onSave(serializeRedisToolConfig(trimmed));
       return true;
@@ -201,9 +229,7 @@ const RedisToolEditor = forwardRef<RedisToolEditorHandle, RedisToolEditorProps>(
     if (!selectedInstance) return;
     setTesting(true);
     try {
-      const payload = { ...selectedInstance } as Partial<RedisInstanceFormValue>;
-      delete payload.testStatus;
-      await testRedisConnection(payload as Omit<RedisInstanceFormValue, 'testStatus'>);
+      await testRedisConnection(sealConnectionRecord('redis', selectedInstance) as Omit<RedisInstanceFormValue, 'testStatus'>);
       message.success(t('tool.redis.status.success'));
       setInstances((prev) => prev.map((inst) => (inst.id === selectedInstance.id ? { ...inst, testStatus: 'success' } : inst)));
     } catch {
@@ -278,30 +304,44 @@ const RedisToolEditor = forwardRef<RedisToolEditorHandle, RedisToolEditorProps>(
             <div>
               <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.redis.url')}</div>
               <Input
+                disabled={locked}
                 value={selectedInstance.url}
                 onChange={(e) => handleChange(selectedInstance.id, 'url', e.target.value)}
                 placeholder={t('tool.redis.urlPlaceholder')}
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.redis.username')}</div>
-                <Input
-                  value={selectedInstance.username}
-                  onChange={(e) => handleChange(selectedInstance.id, 'username', e.target.value)}
-                  placeholder={t('tool.redis.usernamePlaceholder')}
-                />
+            <ConnectionAccountFields
+              tool="redis"
+              accountMode={selectedInstance.account_mode}
+              source={selectedInstance.credential_source}
+              credentialId={selectedInstance.credential_id}
+              credentialName={selectedInstance.credential_name}
+              onMode={(mode) => applyPatch(selectedInstance.id, accountModePatch('redis', mode) as Partial<RedisInstanceFormValue>)}
+              onChoice={(choice) => applyPatch(selectedInstance.id, accountChoicePatch('redis', choice) as Partial<RedisInstanceFormValue>)}
+              onUnavailable={(value) => report('account', value)}
+            >
+              <div className="grid grid-cols-2 gap-4">
+                {selectedInstance.account_mode === 'sql' ? (
+                  <div>
+                    <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.redis.username')}</div>
+                    <Input
+                      value={selectedInstance.username}
+                      onChange={(e) => handleChange(selectedInstance.id, 'username', e.target.value)}
+                      placeholder={t('tool.redis.usernamePlaceholder')}
+                    />
+                  </div>
+                ) : null}
+                <div>
+                  <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.redis.password')}</div>
+                  <Input.Password
+                    value={selectedInstance.password}
+                    onChange={(e) => handleChange(selectedInstance.id, 'password', e.target.value)}
+                    placeholder={t('tool.redis.passwordPlaceholder')}
+                  />
+                </div>
               </div>
-              <div>
-                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.redis.password')}</div>
-                <Input.Password
-                  value={selectedInstance.password}
-                  onChange={(e) => handleChange(selectedInstance.id, 'password', e.target.value)}
-                  placeholder={t('tool.redis.passwordPlaceholder')}
-                />
-              </div>
-            </div>
+            </ConnectionAccountFields>
 
             <div className="grid grid-cols-2 gap-4">
               <div className="flex items-center gap-2">
@@ -324,32 +364,22 @@ const RedisToolEditor = forwardRef<RedisToolEditorHandle, RedisToolEditorProps>(
             </div>
 
             <div>
-              <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.redis.sslKeyfile')}</div>
+              <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.redis.sslCertReqs')}</div>
               <Input
-                value={selectedInstance.ssl_keyfile}
-                onChange={(e) => handleChange(selectedInstance.id, 'ssl_keyfile', e.target.value)}
-                placeholder={t('tool.redis.sslKeyfilePlaceholder')}
+                value={selectedInstance.ssl_cert_reqs}
+                onChange={(e) => handleChange(selectedInstance.id, 'ssl_cert_reqs', e.target.value)}
+                placeholder={t('tool.redis.sslCertReqsPlaceholder')}
               />
             </div>
 
-            <div>
-              <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.redis.sslCertfile')}</div>
-              <Input
-                value={selectedInstance.ssl_certfile}
-                onChange={(e) => handleChange(selectedInstance.id, 'ssl_certfile', e.target.value)}
-                placeholder={t('tool.redis.sslCertfilePlaceholder')}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.redis.sslCertReqs')}</div>
-                <Input
-                  value={selectedInstance.ssl_cert_reqs}
-                  onChange={(e) => handleChange(selectedInstance.id, 'ssl_cert_reqs', e.target.value)}
-                  placeholder={t('tool.redis.sslCertReqsPlaceholder')}
-                />
-              </div>
+            <ConnectionCertificateFields
+              tool="redis"
+              source={selectedInstance.tls_credential_source}
+              credentialId={selectedInstance.tls_credential_id}
+              credentialName={selectedInstance.tls_credential_name}
+              onChoice={(choice) => applyPatch(selectedInstance.id, certificateChoicePatch('redis', choice) as Partial<RedisInstanceFormValue>)}
+              onUnavailable={(value) => report('certificate', value)}
+            >
               <div>
                 <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.redis.sslCaCerts')}</div>
                 <Input
@@ -358,7 +388,23 @@ const RedisToolEditor = forwardRef<RedisToolEditorHandle, RedisToolEditorProps>(
                   placeholder={t('tool.redis.sslCaCertsPlaceholder')}
                 />
               </div>
-            </div>
+              <div>
+                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.redis.sslCertfile')}</div>
+                <Input
+                  value={selectedInstance.ssl_certfile}
+                  onChange={(e) => handleChange(selectedInstance.id, 'ssl_certfile', e.target.value)}
+                  placeholder={t('tool.redis.sslCertfilePlaceholder')}
+                />
+              </div>
+              <div>
+                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.redis.sslKeyfile')}</div>
+                <Input
+                  value={selectedInstance.ssl_keyfile}
+                  onChange={(e) => handleChange(selectedInstance.id, 'ssl_keyfile', e.target.value)}
+                  placeholder={t('tool.redis.sslKeyfilePlaceholder')}
+                />
+              </div>
+            </ConnectionCertificateFields>
 
             <div className="flex justify-end">
               <Button loading={testing} onClick={handleTest}>
