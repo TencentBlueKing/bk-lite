@@ -106,7 +106,7 @@ def quote_unquoted_jinja(raw_content: str) -> str:
     return _UNQUOTED_JINJA.sub(lambda match: f'"{match.group(1)}"', raw_content)
 
 
-def restore_disk_template_variables(template: str, context: dict, raw_content: str, instance, env=None) -> set:
+def restore_disk_template_variables(template: str, context: dict, raw_content: str, instance, env=None, sibling_envs=None) -> set:
     """把 flatten 对不上的落盘键填回 Jinja 变量。已是 ``{{ ... }}`` 的值不再代入。
 
     返回已经从正文或解密后的 env 恢复的敏感变量名。没恢复到的，调用方保留原正文那一行。
@@ -115,7 +115,7 @@ def restore_disk_template_variables(template: str, context: dict, raw_content: s
         return set()
     template = template or ""
     document = _load_toml_document(raw_content)
-    recovered = _restore_yaml_scalars(template, context, raw_content, env)
+    recovered = _restore_yaml_scalars(template, context, raw_content, env, sibling_envs)
     _restore_simple_assignments(template, context, instance)
     _lift_http_headers(context)
     _restore_request_fields(template, context)
@@ -206,32 +206,39 @@ def place_process_bare_env(node_mgmt, config_obj, sibling_envs=None) -> bool:
     for candidate in _process_configurations(config_obj, parent):
         if all(candidate["id"] != target["id"] for target in targets):
             targets.append(candidate)
-    fields = _ui_fields(config_obj)
     for target in targets:
-        placeholders = _placeholders_for_names([target.get("collector_name")])
-        if not placeholders:
-            continue
-        env = target.get("env_config") if isinstance(target.get("env_config"), dict) else {}
-        additions = plan_missing_env(
-            placeholders,
-            env,
-            target.get("id") or "",
-            fields,
-            is_child=False,
-            sibling_envs=sibling_envs,
-        )
-        merged = merge_missing_env(env, additions)
-        if merged is None:
-            continue
-        try:
-            node_mgmt.update_config_content(target["id"], "", merged)
-        except Exception as exc:
-            logger.warning(
-                "event=collect_config_process_env_skipped config_id=%s failed_stage=write_env error_type=%s",
-                target.get("id"),
-                type(exc).__name__,
-            )
+        write_process_target_env(node_mgmt, config_obj, target, sibling_envs)
     return True
+
+
+def write_process_target_env(node_mgmt, config_obj, target, sibling_envs=None) -> None:
+    """把裸启动键写进这份进程配置。没有可补的键则不动。写入失败直接抛出。"""
+    placeholders = _placeholders_for_names([target.get("collector_name")])
+    if not placeholders:
+        return
+    env = target.get("env_config") if isinstance(target.get("env_config"), dict) else {}
+    additions = plan_missing_env(
+        placeholders,
+        env,
+        target.get("id") or "",
+        _ui_fields(config_obj),
+        is_child=False,
+        sibling_envs=sibling_envs,
+    )
+    merged = merge_missing_env(env, additions)
+    if merged is None:
+        return
+    try:
+        node_mgmt.update_config_content(target["id"], "", merged)
+    except Exception as exc:
+        logger.warning(
+            "event=collect_config_process_env_skipped config_id=%s failed_stage=write_env error_type=%s",
+            target.get("id"),
+            type(exc).__name__,
+        )
+        from apps.core.exceptions.base_app_exception import BaseAppException
+
+        raise BaseAppException("采集器启动环境变量写入失败") from exc
 
 
 def rendered_blocks_missing_row(rendered: str, fields) -> bool:
@@ -271,8 +278,7 @@ def _child_parent_configuration(node_mgmt, config_obj):
 
 def _process_configurations(config_obj, parent):
     """插件采集器（不是子配置挂上的 Telegraf）在同一节点上的配置。多份且对不上实例时不猜。"""
-    from apps.monitor.models import CollectConfig
-    from apps.node_mgmt.models.sidecar import CollectorConfiguration, NodeCollectorConfiguration
+    from apps.node_mgmt.models.sidecar import NodeCollectorConfiguration
 
     plugin = getattr(config_obj, "monitor_plugin", None)
     names = []
@@ -285,35 +291,108 @@ def _process_configurations(config_obj, parent):
             names.append(text)
     if not names:
         return []
-    instance_id = getattr(config_obj, "monitor_instance_id", None) or getattr(
-        getattr(config_obj, "monitor_instance", None), "id", None
+    node_ids = list(
+        NodeCollectorConfiguration.objects.filter(collector_config_id=(parent or {}).get("id")).values_list("node_id", flat=True)
     )
+    return match_process_configurations(config_obj, node_ids, names)
+
+
+def match_process_configurations(config_obj, node_ids, collector_names):
+    """定位本实例进程真正读的 CollectorConfiguration。
+
+    先用本实例已有的主配置 id，再用正文里的 instance_id 或 env 里对得上的地址。
+    节点上只有一份、且不属于别的实例时可以直接用。多份对不上就不猜，避免写到别人的进程。
+    """
+    from apps.monitor.models import CollectConfig
+    from apps.node_mgmt.models.sidecar import CollectorConfiguration
+
+    names = [str(name).strip() for name in collector_names or [] if str(name or "").strip()]
+    nodes = [node_id for node_id in node_ids or [] if node_id]
+    if not names or not nodes:
+        return []
+    rows = list(
+        CollectorConfiguration.objects.filter(nodes__id__in=nodes, collector__name__in=names)
+        .select_related("collector")
+        .distinct()
+    )
+    if not rows:
+        return []
+    instance = getattr(config_obj, "monitor_instance", None)
+    instance_id = getattr(config_obj, "monitor_instance_id", None) or getattr(instance, "id", None)
+    plugin = getattr(config_obj, "monitor_plugin", None)
     plugin_id = getattr(config_obj, "monitor_plugin_id", None) or getattr(plugin, "id", None)
-    base_ids = []
+    base_ids = set()
     if instance_id and plugin_id:
-        base_ids = list(
+        base_ids = set(
             CollectConfig.objects.filter(
                 monitor_instance_id=instance_id,
                 monitor_plugin_id=plugin_id,
                 is_child=False,
             ).values_list("id", flat=True)
         )
-    if base_ids:
-        rows = CollectorConfiguration.objects.filter(id__in=base_ids, collector__name__in=names).select_related("collector")
-        return [_configuration_target(row) for row in rows]
-    node_ids = list(
-        NodeCollectorConfiguration.objects.filter(collector_config_id=(parent or {}).get("id")).values_list("node_id", flat=True)
-    )
-    if not node_ids:
+    owned_base = [row for row in rows if row.id in base_ids]
+    if owned_base:
+        return [_configuration_target(row) for row in owned_base]
+    tagged = [
+        row
+        for row in rows
+        if content_tags_instance(row.config_template or "", instance_id)
+        or env_matches_instance(row.env_config, instance)
+    ]
+    if len(tagged) == 1:
+        return [_configuration_target(tagged[0])]
+    if len(tagged) > 1:
         return []
-    rows = list(
-        CollectorConfiguration.objects.filter(nodes__id__in=node_ids, collector__name__in=names)
-        .select_related("collector")
-        .distinct()
-    )
+    linked = []
+    for row in rows:
+        owner = CollectConfig.objects.filter(id=row.id).values_list("monitor_instance_id", flat=True).first()
+        if owner is not None and str(owner) == str(instance_id):
+            linked.append(row)
+    if len(linked) == 1:
+        return [_configuration_target(linked[0])]
+    if len(linked) > 1:
+        return []
     if len(rows) != 1:
         return []
+    owner = CollectConfig.objects.filter(id=rows[0].id).values_list("monitor_instance_id", flat=True).first()
+    if owner not in (None, "") and str(owner) != str(instance_id):
+        return []
     return [_configuration_target(rows[0])]
+
+
+_INSTANCE_TAG = re.compile(r'(?m)^\s*instance_id\s*=\s*"(?P<id>[^"]*)"\s*$')
+
+
+def content_tags_instance(content, instance_id) -> bool:
+    """正文里的 instance_id 标签等于这个实例。子串包含不算。"""
+    wanted = str(instance_id or "")
+    if not wanted or not isinstance(content, str):
+        return False
+    return any(match.group("id") == wanted for match in _INSTANCE_TAG.finditer(content))
+
+
+def env_matches_instance(env, instance) -> bool:
+    """启动 env 里的地址和实例上已经存着的目标一致时，才把这份进程配置算到该实例。"""
+    if not isinstance(env, dict) or instance is None:
+        return False
+    candidates = set()
+    ip = getattr(instance, "ip", None)
+    if isinstance(ip, str) and ip.strip():
+        candidates.add(ip.strip())
+    facts = getattr(instance, "summary_facts", None)
+    if isinstance(facts, dict):
+        for key in ("asset.ip", "probe.target"):
+            value = facts.get(key)
+            if isinstance(value, str) and value.strip() and not _is_unresolved(value):
+                candidates.add(value.strip())
+    if not candidates:
+        return False
+    for key, value in env.items():
+        if str(key).upper() not in {"HOST", "IP"}:
+            continue
+        if isinstance(value, str) and value.strip() in candidates:
+            return True
+    return False
 
 
 def _configuration_target(row):
@@ -537,7 +616,7 @@ def _is_unresolved(value) -> bool:
     return isinstance(value, str) and bool(_JINJA_PLACEHOLDER.search(value))
 
 
-def _restore_yaml_scalars(template: str, context: dict, raw_content: str, env=None) -> set:
+def _restore_yaml_scalars(template: str, context: dict, raw_content: str, env=None, sibling_envs=None) -> set:
     """YAML 顶层 ``key: {{ var }}`` 不在 toml flatten 的 config 段里，要从正文填回。
 
     正文已是明文就用明文。正文是占位符时，若 env 里有密码则解密后放进渲染上下文。
@@ -559,7 +638,11 @@ def _restore_yaml_scalars(template: str, context: dict, raw_content: str, env=No
                 context[var] = value
                 recovered.add(var)
                 continue
-            secret = _decrypted_secret(env, var, config_id) or _decrypted_secret(context, var, config_id)
+            secret = (
+                _decrypted_secret(env, var, config_id)
+                or _decrypted_secret(context, var, config_id)
+                or _secret_from_siblings(sibling_envs, var)
+            )
             if secret:
                 context[var] = secret
                 recovered.add(var)
@@ -608,11 +691,22 @@ def _replace_yaml_key_line(content: str, key: str, line: str) -> str:
 def _decrypted_secret(mapping, var: str, config_id) -> str | None:
     if not isinstance(mapping, dict):
         return None
-    targets = {str(var or "").upper(), _suffix_key(var, config_id)}
+    upper = str(var or "").upper()
+    suffix = _suffix_key(var, config_id)
+    targets = {upper, f"ENV_{upper}", suffix, f"ENV_{suffix}"}
     for key, value in mapping.items():
         if str(key).upper() not in targets:
             continue
         plain = _plaintext_from_ciphertext(value)
+        if plain:
+            return plain
+    return None
+
+
+def _secret_from_siblings(sibling_envs, var: str) -> str | None:
+    """同一任务其他配置上的密码后缀。没有可解密的值就返回 None，不编一个密码。"""
+    for config_id, env in sibling_envs or []:
+        plain = _decrypted_secret(env, var, config_id)
         if plain:
             return plain
     return None
@@ -1006,6 +1100,13 @@ def _recover_target(instance):
     name = getattr(instance, "name", "") or ""
     if isinstance(name, str) and _looks_like_target(name):
         return name.strip()
+    ip = getattr(instance, "ip", None)
+    if isinstance(ip, str) and _looks_like_target(ip):
+        return ip.strip()
+    if isinstance(facts, dict):
+        asset_ip = facts.get("asset.ip")
+        if isinstance(asset_ip, str) and _looks_like_target(asset_ip):
+            return asset_ip.strip()
     return None
 
 
