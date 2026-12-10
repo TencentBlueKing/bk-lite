@@ -12,12 +12,6 @@
           "name": "portal"
         },
         {
-          "title": "服务管理",
-          "url": "/itsp/portal/services",
-          "name": "portal",
-          "isNotMenuItem": true
-        },
-        {
           "title": "提单",
           "url": "/itsp/portal/apply",
           "name": "portal",
@@ -56,11 +50,16 @@
       ]
     },
     {
-      "title": "流程设计",
+      "title": "服务与流程",
       "icon": "jiqiren2",
       "url": "/itsp/workflow",
       "name": "workflow",
       "children": [
+        {
+          "title": "服务管理",
+          "url": "/itsp/portal/services",
+          "name": "workflow"
+        },
         {
           "title": "流程设计",
           "url": "/itsp/workflow",
@@ -174,7 +173,6 @@
       "name": "portal",
       "children": [
         {"title": "Catalog", "url": "/itsp/portal", "name": "portal"},
-        {"title": "Services", "url": "/itsp/portal/services", "name": "portal", "isNotMenuItem": true},
         {"title": "Apply", "url": "/itsp/portal/apply", "name": "portal", "isNotMenuItem": true}
       ]
     },
@@ -200,12 +198,13 @@
       ]
     },
     {
-      "title": "Workflow design",
+      "title": "Services and workflows",
       "icon": "jiqiren2",
       "url": "/itsp/workflow",
       "name": "workflow",
       "children": [
-        {"title": "Designer", "url": "/itsp/workflow", "name": "workflow"},
+        {"title": "Service management", "url": "/itsp/portal/services", "name": "workflow"},
+        {"title": "Workflow design", "url": "/itsp/workflow", "name": "workflow"},
         {"title": "Types", "url": "/itsp/workflow/types", "name": "workflow", "isNotMenuItem": true},
         {"title": "Variables", "url": "/itsp/workflow/variables", "name": "workflow", "isNotMenuItem": true}
       ]

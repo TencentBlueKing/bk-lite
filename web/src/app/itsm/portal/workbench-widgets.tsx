@@ -110,7 +110,7 @@ export function QuickEntries({ items, portal, onFavorite, pending, fromTicketCen
     const hint = item.description || item.workflow_name || t('itsm.serviceBrowser.description');
     const text = <>
       <EllipsisWithTooltip text={item.name} className="portal-name truncate" />
-      <EllipsisWithTooltip text={hint} className="portal-desc mt-1 truncate" />
+      <EllipsisWithTooltip text={hint} className="portal-desc mt-0.5 truncate" />
     </>;
     return <div key={item.id} className="portal-tile portal-quick">
       <ServiceGlyph portal={portal} item={item} unified />
@@ -255,7 +255,7 @@ export function TicketRows({ items, allowed }: { items: PortalTicket[]; allowed?
   if (!items.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={allowed === false ? '暂无工单查看权限' : '暂无工单'} />;
   return <div className="flex min-w-0 flex-col">{items.map(item => {
     const people = item.assignees?.filter(Boolean) ?? [];
-    return <Link key={item.id} href={`/itsp/tickets/${item.id}`} className="portal-row group flex min-w-0 flex-col gap-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+    return <Link key={item.id} href={`/itsp/tickets/${item.id}`} className="portal-row group flex min-w-0 flex-col gap-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
       <span className="flex min-w-0 items-center gap-3">
         <EllipsisWithTooltip text={item.title} className="portal-name min-w-0 flex-1 truncate group-hover:text-[var(--color-primary)]" />
         <StatusPill status={item.status} />

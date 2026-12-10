@@ -443,7 +443,8 @@ it('表单设计页不套二级页签，列表页仍然保留', () => {
   })];
   expect(isImmersiveDesignerPath('/itsp/form/designer/7')).toBe(true);
   expect(isImmersiveDesignerPath('/itsp/form/designer/7/')).toBe(true);
-  expect(isImmersiveDesignerPath('/itsp/workflow/designer/8')).toBe(false);
+  expect(isImmersiveDesignerPath('/itsp/workflow/designer/8')).toBe(true);
+  expect(isImmersiveDesignerPath('/itsp/workflow')).toBe(false);
   expect(isImmersiveDesignerPath('/itsp/form')).toBe(false);
   expect(shouldRenderSecondLayerMenu('/itsp/form/designer/7', menus)).toBe(false);
   expect(shouldRenderSecondLayerMenu('/itsp/form', menus)).toBe(true);

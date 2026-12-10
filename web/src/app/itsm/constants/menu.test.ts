@@ -25,8 +25,8 @@ it.each([
 });
 
 it.each([
-  ['zh', ['服务门户', '工单中心', '业务协作', '流程设计', '表单与集成', '自动化与时效', '管理设置']],
-  ['en', ['Service portal', 'Ticket center', 'Team operations', 'Workflow design', 'Forms and integrations', 'Automation and SLA', 'Administration']],
+  ['zh', ['服务门户', '工单中心', '业务协作', '服务与流程', '表单与集成', '自动化与时效', '管理设置']],
+  ['en', ['Service portal', 'Ticket center', 'Team operations', 'Services and workflows', 'Forms and integrations', 'Automation and SLA', 'Administration']],
 ] as const)('%s 先展示日常工作，再展示设计和管理工具', (locale, titles) => {
   expect(menu[locale].map(tab => tab.title)).toEqual(titles);
   expect(menu[locale].map(tab => tab.name)).toEqual(['portal', 'ticket', 'knowledge', 'workflow', 'form', 'rule', 'setting']);
@@ -48,6 +48,18 @@ it.each(['zh', 'en'] as const)('%s 跨权限分组使用目录，首个可访问
     );
     expect(firstAccessible?.url).toBe(destination);
   }
+});
+
+it.each([
+  ['zh', '服务管理', '流程设计'],
+  ['en', 'Service management', 'Workflow design'],
+] as const)('%s 服务与流程下列出服务管理和流程设计', (locale, serviceTitle, workflowTitle) => {
+  const design = menu[locale].find(item => item.name === 'workflow');
+  const visible = design?.children.filter(item => !('isNotMenuItem' in item && item.isNotMenuItem));
+  expect(visible?.map(item => item.title)).toEqual([serviceTitle, workflowTitle]);
+  expect(visible?.every(item => item.name === 'workflow')).toBe(true);
+  expect(visible?.[0]?.url).toBe('/itsp/portal/services');
+  expect(menu[locale].find(item => item.name === 'portal')?.children.some(item => item.url === '/itsp/portal/services')).toBe(false);
 });
 
 it.each(['zh', 'en'] as const)('%s 业务协作使用随导航状态变色的组织图标', locale => {

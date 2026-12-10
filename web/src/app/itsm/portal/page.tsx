@@ -1,6 +1,6 @@
 'use client';
 
-import { AppstoreOutlined, ArrowDownOutlined, ArrowUpOutlined, BellOutlined, CaretRightOutlined, CheckCircleOutlined, ClockCircleOutlined, DeleteOutlined, EditOutlined, FileTextOutlined, HolderOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, SettingOutlined, StarOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, ArrowDownOutlined, ArrowUpOutlined, BellOutlined, CaretRightOutlined, CheckCircleOutlined, ClockCircleOutlined, CloseOutlined, DeleteOutlined, EditOutlined, FileTextOutlined, HolderOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, SettingOutlined, StarOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { getItsmInlineError, showItsmError, useItsmErrorText } from '@/app/itsm/components/error-feedback';
 import { Alert, App, Button, Empty, Input, Select, Tooltip } from 'antd';
 import Link from 'next/link';
@@ -10,9 +10,40 @@ import type { PortalData } from '../types';
 import { groupPortalRows } from './portal-row';
 import { widgetNames } from './workbench-types';
 import type { PortalDashboard, PortalLayout, WidgetType } from './workbench-types';
+import { useUserInfoContext } from '@/context/userInfo';
 import { useTranslation } from '@/utils/i18n';
 import { PortalStatsGrid, QuickEntries, ServiceBrowser, ServiceListRows, TicketRows, TrendChart } from './workbench-widgets';
 import './portal.css';
+
+const RECENT_SEARCH_LIMIT = 8;
+
+function recentSearchKey(userId: string, scopeKey: string) {
+  return `itsm-portal-recent-searches:${userId}:${scopeKey}`;
+}
+
+function readRecentSearches(key: string) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(key) || '[]') as unknown;
+    return Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).slice(0, RECENT_SEARCH_LIMIT) : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberSearch(key: string, keyword: string) {
+  const current = readRecentSearches(key);
+  if (current.includes(keyword) || current.length >= RECENT_SEARCH_LIMIT) return current;
+  const next = [...current, keyword];
+  localStorage.setItem(key, JSON.stringify(next));
+  return next;
+}
+
+function forgetSearch(key: string, keyword: string) {
+  const next = readRecentSearches(key).filter(item => item !== keyword);
+  if (next.length) localStorage.setItem(key, JSON.stringify(next));
+  else localStorage.removeItem(key);
+  return next;
+}
 
 const bone = 'animate-neutral-pulse motion-reduce:animate-none bg-[var(--color-fill-2)]';
 const heroBone = 'portal-hero-bone animate-neutral-pulse motion-reduce:animate-none';
@@ -20,6 +51,10 @@ const titleIcons: Record<WidgetType, ReactNode> = { stats: <AppstoreOutlined />,
 
 function Bone({ className, hero = false }: { className: string; hero?: boolean }) {
   return <div className={`${hero ? heroBone : bone} ${className}`} />;
+}
+
+function PortalHeroArt() {
+  return <img className="portal-hero-art" src="/assets/itsm/portal-hero-laptop.png" alt="" />;
 }
 
 function PortalWidgetSkeleton({ kind }: { kind: 'rows' | 'tiles' }) {
@@ -61,7 +96,7 @@ function PortalSkeleton() {
     <div aria-hidden="true" className="portal-hero">
       <Bone hero className="h-8 w-48 rounded-md" />
       <Bone hero className="mt-2 h-4 w-72 max-w-full rounded-md" />
-      <Bone hero className="portal-hero-search mt-4 h-10 w-full max-w-[560px] rounded-[10px]" />
+      <Bone hero className="portal-hero-search mt-4 h-11 w-full max-w-[600px] rounded-[10px]" />
     </div>
     <div aria-hidden="true" className="grid grid-cols-2 gap-4 md:grid-cols-4">
       {Array.from({ length: 4 }, (_, index) => <div key={index} className="portal-card portal-stat flex min-h-[92px] items-center gap-3 px-4">
@@ -89,6 +124,8 @@ export default function PortalPage() {
   const errorText = useItsmErrorText();
   const api = useItsmApi();
   const { t } = useTranslation();
+  const { userId, scopeKey } = useUserInfoContext();
+  const recentSearchStorageKey = recentSearchKey(userId, scopeKey);
   const { message } = App.useApp();
   const fail = (error: unknown) => showItsmError(error, errorText('itsm.common.operationFailed', '操作失败，请重试'), message.error);
   const [portal, setPortal] = useState<PortalData>();
@@ -97,22 +134,34 @@ export default function PortalPage() {
   const [draft, setDraft] = useState<PortalLayout>();
   const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [titleError, setTitleError] = useState('');
   const [favoriteBusy, setFavoriteBusy] = useState<number>();
   const [dragged, setDragged] = useState<number>();
   const [dropIndex, setDropIndex] = useState<number>();
   const [serviceFilterSlot, setServiceFilterSlot] = useState<HTMLDivElement | null>(null);
   const [servicePromptSlot, setServicePromptSlot] = useState<HTMLDivElement | null>(null);
-  const load = useCallback(async () => {
+  const load = useCallback(async (manual = false) => {
     setError('');
+    if (manual) setRefreshing(true);
+    const started = Date.now();
     try {
       const [p, l, d] = await Promise.all([api.portal(), api.portalLayout(), api.portalDashboard()]);
       setPortal(p as PortalData); setLayout(l as PortalLayout); setDashboard(d as PortalDashboard);
     } catch (reason) { setError(getItsmInlineError(reason, errorText('itsm.ticket.loadFailed', '加载失败')) || ''); }
+    finally {
+      if (manual) {
+        const wait = 500 - (Date.now() - started);
+        if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+        setRefreshing(false);
+      }
+    }
   }, [api.portal, api.portalLayout, api.portalDashboard]);
   useEffect(() => { if (api.ready) void load(); }, [api.ready, load]);
+  useEffect(() => { setRecentSearches(readRecentSearches(recentSearchStorageKey)); }, [recentSearchStorageKey]);
   const favorite = async (id: number) => {
     if (favoriteBusy !== undefined) return;
     setFavoriteBusy(id);
@@ -155,20 +204,39 @@ export default function PortalPage() {
   };
   // 搜索始终显示服务结果，不依赖管理员是否配置了目录组件。
   const visibleWidgets = appliedSearch ? [{ type: 'services' as const, width: 12 as const }] : current.widgets;
+  const submitSearch = (keyword = search) => {
+    const value = keyword.trim();
+    setSearch(value);
+    setAppliedSearch(value);
+    if (value) setRecentSearches(rememberSearch(recentSearchStorageKey, value));
+  };
   return <div className={`itsm-portal ${canvas} flex flex-col gap-4`} style={isImage ? { ['--portal-image' as string]: `url("${current.background}")` } : undefined}>
     <section className="portal-hero">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="portal-hero-title text-pretty">{current.title}</h1>
-          <p className="portal-hero-desc mb-0 mt-2 line-clamp-2">{current.subtitle}</p>
-        </div>
-        <div className="portal-hero-actions">
-          {!draft && <Tooltip title="刷新门户"><Button aria-label="刷新门户" icon={<ReloadOutlined />} onClick={() => void load()} /></Tooltip>}
-          {portal.can_manage && !draft && <><Link href="/itsp/portal/services"><Button icon={<SettingOutlined />}>管理服务</Button></Link><Button className="portal-hero-edit" icon={<EditOutlined />} onClick={() => { setSearch(''); setAppliedSearch(''); setDraft(structuredClone(layout)); }}>编排门户</Button></>}
+      <PortalHeroArt />
+      <div className="portal-hero-copy min-w-0">
+        <div className={`portal-hero-actions${draft ? ' is-draft' : ''}`}>
+          {!draft && <Tooltip title="刷新门户"><Button aria-label="刷新门户" aria-busy={refreshing} loading={refreshing} icon={<ReloadOutlined />} onClick={() => void load(true)} /></Tooltip>}
+          {portal.can_manage && !draft && <><Button className="portal-hero-edit" icon={<EditOutlined />} onClick={() => { setSearch(''); setAppliedSearch(''); setDraft(structuredClone(layout)); }}>编排门户</Button><Link href="/itsp/portal/services"><Button icon={<SettingOutlined />}>管理服务</Button></Link></>}
           {draft && <><Button disabled={busy} onClick={() => setDraft(undefined)}>取消编辑</Button><Button type="primary" loading={busy} onClick={() => void save()}>发布布局</Button></>}
         </div>
+        <div className="portal-hero-lead min-w-0">
+          <h1 className="portal-hero-title text-pretty">{current.title}</h1>
+          <p className="portal-hero-desc line-clamp-2">{current.subtitle}</p>
+        </div>
+        <div className="portal-search-bar">
+          <Input variant="borderless" aria-label="搜索服务" name="service-search" autoComplete="off" className="portal-search" prefix={<SearchOutlined />} placeholder="搜索服务名称、描述或流程，回车搜索" allowClear value={search} onChange={event => { const value = event.target.value; setSearch(value); if (!value.trim()) setAppliedSearch(''); }} onPressEnter={event => submitSearch(event.currentTarget.value)} />
+          <Button type="primary" autoInsertSpace={false} className="portal-search-submit" onClick={() => submitSearch()}>搜索</Button>
+        </div>
+        {recentSearches.length > 0 && <div className="portal-recent-searches">
+          <span className="portal-recent-label">最近搜索</span>
+          <div className="portal-recent-list">
+            {recentSearches.map(item => <span key={item} className="portal-recent-item">
+              <button type="button" className={`portal-recent-search${item === appliedSearch ? ' is-active' : ''}`} aria-label={item} onClick={() => submitSearch(item)}><ClockCircleOutlined aria-hidden /><span>{item}</span></button>
+              <button type="button" className="portal-recent-clear" aria-label={`清除${item}`} onClick={() => setRecentSearches(forgetSearch(recentSearchStorageKey, item))}><CloseOutlined /></button>
+            </span>)}
+          </div>
+        </div>}
       </div>
-      <Input aria-label="搜索服务" name="service-search" autoComplete="off" className="portal-search mt-4" prefix={<SearchOutlined />} placeholder="搜索服务名称、描述或流程，回车搜索" allowClear value={search} onChange={event => { const value = event.target.value; setSearch(value); if (!value.trim()) setAppliedSearch(''); }} onPressEnter={event => setAppliedSearch(event.currentTarget.value.trim())} />
     </section>
     {draft && <section aria-label="门户配置" className="portal-card p-5">
       <p className="portal-desc mb-4">调整组件顺序和宽度，发布后对当前域用户生效。可拖动组件，或使用上下箭头排序。</p>
@@ -179,7 +247,8 @@ export default function PortalPage() {
       </div>
       <div className="mt-4 flex flex-wrap gap-2">{(Object.keys(widgetNames) as WidgetType[]).filter(type => !draft.widgets.some(item => item.type === type)).map(type => <Button key={type} size="small" icon={<PlusOutlined />} onClick={() => setDraft({ ...draft, widgets: [...draft.widgets, { type, width: 6 }] })}>{widgetNames[type]}</Button>)}</div>
     </section>}
-    <div className="portal-grid flex flex-col gap-4">
+    <div className={`portal-grid flex flex-col gap-4${refreshing ? ' is-refreshing' : ''}`} aria-busy={refreshing}>
+      {refreshing && <div className="portal-refresh-mask" role="status" aria-label="正在刷新门户"><span className="portal-refresh-spin" /></div>}
       {groupPortalRows(visibleWidgets.map((item, index) => ({ ...item, index }))).map(row => <div key={row.map(item => item.type).join('-')} className="portal-row-line">
       {row.map(item => {
         const index = item.index;
