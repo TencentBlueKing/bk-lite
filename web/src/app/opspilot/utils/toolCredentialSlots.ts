@@ -201,7 +201,8 @@ export function accountModePatch(
   return patch;
 }
 
-export function incompleteVaultSlot(tool: ConnectionTool, record: Record<string, unknown>): boolean {
+// 实例表单是具名接口，没有字符串索引，赋给 Record<string, unknown> 会让 next build 失败。
+export function incompleteVaultSlot(tool: ConnectionTool, record: SlotFields): boolean {
   if (record.credential_source === 'vault' && !text(record.credential_id).trim()) return true;
   if (certificatePicker(tool) && record.tls_credential_source === 'vault' && !text(record.tls_credential_id).trim()) {
     return true;
