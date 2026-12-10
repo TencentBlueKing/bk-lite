@@ -163,6 +163,55 @@ class TestLegacyThirdLoginExchangeView:
         assert "Access-Control-Allow-Origin" not in response
 
 
+@pytest.mark.unit
+@pytest.mark.usefixtures("allow_bklite_hosts")
+class TestLogoutCors:
+    def test_preflight_allows_whitelisted_origin(self):
+        request = RequestFactory().generic(
+            "OPTIONS",
+            "/api/v1/core/api/logout/",
+            HTTP_ORIGIN="https://bklite.ai",
+        )
+        response = index_view.logout(request)
+        assert response.status_code == 200
+        assert response["Access-Control-Allow-Origin"] == "https://bklite.ai"
+        assert response["Access-Control-Allow-Methods"] == "POST, OPTIONS"
+        assert response["Access-Control-Allow-Headers"] == "Content-Type"
+
+    def test_preflight_omits_cors_for_unknown_origin(self):
+        request = RequestFactory().generic(
+            "OPTIONS",
+            "/api/v1/core/api/logout/",
+            HTTP_ORIGIN="https://attacker.example",
+        )
+        response = index_view.logout(request)
+        assert "Access-Control-Allow-Origin" not in response
+
+    def test_post_from_whitelisted_origin_keeps_cors_on_success(self):
+        request = RequestFactory().post(
+            "/api/v1/core/api/logout/",
+            data=json.dumps({"token": "body-tok"}),
+            content_type="application/json",
+            HTTP_ORIGIN="http://bklite.ai:8080",
+        )
+        with patch.object(index_view, "SystemMgmt") as mock_client:
+            response = index_view.logout(request)
+        mock_client.return_value.revoke_token.assert_called_once_with("body-tok")
+        assert response.status_code == 200
+        assert response["Access-Control-Allow-Origin"] == "http://bklite.ai:8080"
+
+    def test_post_without_origin_still_revokes(self):
+        request = RequestFactory().post(
+            "/api/v1/core/api/logout/",
+            data=json.dumps({"token": "body-tok"}),
+            content_type="application/json",
+        )
+        with patch.object(index_view, "SystemMgmt") as mock_client:
+            response = index_view.logout(request)
+        mock_client.return_value.revoke_token.assert_called_once_with("body-tok")
+        assert "Access-Control-Allow-Origin" not in response
+
+
 def _bound_auth_request(auth_request_id, extra=None):
     from apps.core.services.login_auth_request_service import _hash_browser_binding_token, create_browser_binding_token
 

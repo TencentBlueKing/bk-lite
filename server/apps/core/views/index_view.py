@@ -501,9 +501,11 @@ def login(request):
 
 @api_exempt
 def logout(request):
-    """撤销 token 并清除 bklite_token cookie。"""
+    """撤销 token 并清除 bklite_token cookie。白名单主机的浏览器预检与兑换接口使用同一组跨源头。"""
+    if request.method == "OPTIONS":
+        return apply_exchange_cors(request, JsonResponse({"result": True}))
     if request.method != "POST":
-        return JsonResponse({"result": False, "message": "Method not allowed"}, status=405)
+        return apply_exchange_cors(request, JsonResponse({"result": False, "message": "Method not allowed"}, status=405))
     try:
         # Read token from both cookie (HttpOnly) and body (API call from Next.js server-side)
         token = request.COOKIES.get("bklite_token", "")
@@ -516,12 +518,12 @@ def logout(request):
 
         response = JsonResponse({"result": True, "message": "Logout successful"})
         response.delete_cookie("bklite_token", path="/", samesite="Lax")
-        return response
+        return apply_exchange_cors(request, response)
     except Exception as e:
         logger.error(f"Logout error: {e}")
         response = JsonResponse({"result": True, "message": "Logout completed with errors"})
         response.delete_cookie("bklite_token", path="/", samesite="Lax")
-        return response
+        return apply_exchange_cors(request, response)
 
 
 @api_exempt
