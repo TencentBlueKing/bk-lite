@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   FORMULA_DEFAULT_RESULT_UNIT,
   buildMetricSelectOption,
+  metricSelectOptionMatches,
   buildMetricUnitCascaderOptions,
   filterInvalidCalculationUnit,
   getCalculationUnitOnMetricRowsChange,
@@ -194,6 +195,108 @@ assert.equal(resolveInitialMetricPluginId({
 }), 452);
 
 assert.equal(resolveEditFormCollectType('', [{ label: 'BifrostPull', value: 452 }]), 452);
+
+// 指标下拉断言放在既有 resolveEditFormCollectType('452') 失败之前，否则脚本到不了这里。
+const metricSelectUnitList = [
+  {
+    unit_id: 'percent',
+    unit_name: '百分比',
+    display_unit: '%',
+    category: 'Base',
+    system: 'percent',
+    description: '',
+    is_standalone: false,
+  },
+];
+const diskUsageOption = buildMetricSelectOption(
+  {
+    id: 1,
+    metric_group: 1,
+    metric_object: 1,
+    name: 'disk_usage',
+    type: 'gauge',
+    display_name: '磁盘使用率',
+    dimensions: [],
+    unit: 'percent',
+  },
+  metricSelectUnitList
+);
+const diskStateOption = buildMetricSelectOption(
+  {
+    id: 2,
+    metric_group: 1,
+    metric_object: 1,
+    name: 'disk_state',
+    type: 'gauge',
+    display_name: '磁盘状态',
+    dimensions: [],
+    unit: '[{"id":1,"name":"up"}]',
+  },
+  metricSelectUnitList
+);
+const cpuUsageOption = buildMetricSelectOption(
+  {
+    id: 3,
+    metric_group: 1,
+    metric_object: 1,
+    name: 'cpu_usage',
+    type: 'gauge',
+    display_name: '处理器使用率',
+    dimensions: [],
+    unit: 'percent',
+  },
+  metricSelectUnitList
+);
+assert.deepEqual(diskUsageOption, {
+  displayLabel: '磁盘使用率（%）',
+  name: 'disk_usage',
+  value: 'disk_usage',
+});
+assert.deepEqual(diskStateOption, {
+  displayLabel: '磁盘状态',
+  name: 'disk_state',
+  value: 'disk_state',
+});
+assert.deepEqual(cpuUsageOption, {
+  displayLabel: '处理器使用率（%）',
+  name: 'cpu_usage',
+  value: 'cpu_usage',
+});
+assert.notEqual(cpuUsageOption.value, '3');
+assert.equal(metricSelectOptionMatches(cpuUsageOption, 'cpu'), true);
+assert.equal(metricSelectOptionMatches(cpuUsageOption, 'CPU'), true);
+assert.equal(metricSelectOptionMatches(cpuUsageOption, '  cpu  '), true);
+assert.equal(metricSelectOptionMatches(cpuUsageOption, '处理器'), true);
+assert.equal(metricSelectOptionMatches(cpuUsageOption, '内存'), false);
+assert.equal(metricSelectOptionMatches(cpuUsageOption, 'disk'), false);
+assert.equal(metricSelectOptionMatches(diskUsageOption, 'cpu'), false);
+assert.equal(metricSelectOptionMatches(diskUsageOption, '处理器'), false);
+assert.equal(
+  metricSelectOptionMatches(
+    { label: 'CPU', options: [cpuUsageOption] },
+    'cpu'
+  ),
+  false
+);
+assert.equal(
+  metricSelectOptionMatches(
+    { label: '处理器', options: [cpuUsageOption] },
+    '处理器'
+  ),
+  false
+);
+assert.equal(
+  metricSelectOptionMatches(
+    {
+      displayLabel: cpuUsageOption.displayLabel,
+      name: cpuUsageOption.name,
+      label: {},
+    },
+    'cpu'
+  ),
+  true
+);
+
 assert.equal(resolveEditFormCollectType('452', plugins), 452);
 assert.equal(resolveEditFormCollectType('', plugins), '');
 
@@ -301,39 +404,6 @@ assert.equal(
 );
 assert.equal(resolvePreviewChartUnit('', null, 'bytes'), 'bytes');
 assert.equal(resolvePreviewChartUnit('', '', ''), null);
-
-assert.deepEqual(
-  buildMetricSelectOption(
-    {
-      id: 1,
-      metric_group: 1,
-      metric_object: 1,
-      name: 'disk_usage',
-      type: 'gauge',
-      display_name: '磁盘使用率',
-      dimensions: [],
-      unit: 'percent',
-    },
-    unitList
-  ),
-  { label: '磁盘使用率（%）', value: 'disk_usage' }
-);
-assert.deepEqual(
-  buildMetricSelectOption(
-    {
-      id: 2,
-      metric_group: 1,
-      metric_object: 1,
-      name: 'disk_state',
-      type: 'gauge',
-      display_name: '磁盘状态',
-      dimensions: [],
-      unit: '[{"id":1,"name":"up"}]',
-    },
-    unitList
-  ),
-  { label: '磁盘状态', value: 'disk_state' }
-);
 
 assert.equal(
   resolveEffectiveCalculationUnit({

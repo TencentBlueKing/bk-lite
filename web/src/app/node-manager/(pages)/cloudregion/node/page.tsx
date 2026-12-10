@@ -807,13 +807,13 @@ const Node = () => {
       ) : (
         <>
           {showNodeTable && (
-            <div className={`${nodeStyle.node} w-full h-full`}>
-              <div className="overflow-hidden">
+            <div className={`${nodeStyle.node} flex h-full min-h-0 w-full flex-col`}>
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 {packCollectorNames.length ? (
                   <Alert
                     type="info"
                     showIcon
-                    className="mb-4"
+                    className="mb-4 shrink-0"
                     message={t(
                       'node-manager.packetManage.nodeImportCollectorHint',
                       '',
@@ -834,7 +834,7 @@ const Node = () => {
                     }
                   />
                 ) : null}
-                <div className="mb-4 flex items-center justify-between">
+                <div className="mb-4 flex shrink-0 items-center justify-between">
                   <div className="mr-2 flex min-w-0 items-center gap-2">
                     <SearchCombination
                       fieldConfigs={fieldConfigs}
@@ -956,12 +956,12 @@ const Node = () => {
                     <ReloadOutlined onClick={() => getNodes(searchFilters)} />
                   </div>
                 </div>
-                <div className={nodeStyle.table}>
+                <div className={`${nodeStyle.table} min-h-0 flex-1 overflow-hidden`}>
                   <CustomTable
                     columns={tableColumns}
                     loading={loading}
                     dataSource={nodeList}
-                    scroll={{ y: 'calc(100vh - 380px)', x: 'max-content' }}
+                    scroll={{ x: 'max-content' }}
                     rowSelection={rowSelection}
                     pagination={pagination}
                     onChange={handleTableChange}

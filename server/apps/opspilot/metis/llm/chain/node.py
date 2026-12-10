@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import re
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -122,6 +123,11 @@ from apps.opspilot.metis.llm.chain.skill_sandbox import (  # noqa: E402,F401
     _skill_bucket_name,
     _skill_sandbox_base,
 )
+from apps.opspilot.metis.llm.common.explicit_job_targets import (
+    explicit_job_target_refs,
+    mentions_explicit_job_target_batch,
+    requests_job_target_revision,
+)
 from apps.opspilot.metis.llm.common.job_target_choice import (
     INVENTORY_TOOLS,
     inventory_targets,
@@ -130,6 +136,8 @@ from apps.opspilot.metis.llm.common.job_target_choice import (
     requested_job_target_type,
     selected_job_target_args,
     selected_job_target_label,
+    selected_job_targets,
+    target_display_label,
     unavailable_target_notice,
 )
 from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory
@@ -2690,7 +2698,8 @@ class ToolsNodes(
             selected_target = pending_question.get("selected_job_target")
             selected_target_notice = ""
             if selected_target and pending_question.get("job_target_choice") and request_extra.get("selected_choice"):
-                selected_target_notice = f"已选中作业目标 {selected_job_target_label(selected_target)}。本轮没有新的执行回执，尚未核实目标状态。"
+                display = "、".join(target_display_label(target) for target in selected_job_targets(selected_target))
+                selected_target_notice = f"已选中作业目标 {display}。本轮没有新的执行回执，尚未核实目标状态。"
             if selected_target:
                 final_system_prompt += f"\n本次作业已选目标为 {selected_job_target_label(selected_target)}。工具调用沿用该来源和全部已选主键。"
             tools = None
@@ -2891,10 +2900,18 @@ class ToolsNodes(
                     selected = next((opt for opt in options if opt["key"] == extra_config.get("choice_option")), None)
                     if marker["choice_id"] != extra_config["choice_id"] or not selected or selected["label"] != text.strip():
                         text = ""
-                with isolated_child_callback_context():
-                    decision = await resolve_job_reply(
-                        text, options, arguments, lambda: self.get_llm_client(graph_request, disable_stream=True, isolated=True)
-                    )
+                explicit_batch = bool(selected_target and selected_target.get("explicit_batch"))
+                if explicit_batch and requests_job_target_revision(text):
+                    decision = "change"
+                else:
+                    with isolated_child_callback_context():
+                        decision = await resolve_job_reply(
+                            text,
+                            options,
+                            arguments,
+                            lambda: self.get_llm_client(graph_request, disable_stream=True, isolated=True),
+                            allow_model_confirmation=not explicit_batch,
+                        )
                 recovery_only = pending_question.get("job_recovery_only") is True
                 if recovery_only and decision != "confirm":
                     return {"messages": [AIMessage(content="这张卡仅能恢复此前确认的作业记录。")]}
@@ -2939,10 +2956,54 @@ class ToolsNodes(
                 }
             config = {**config, "configurable": {**config["configurable"], "user_requests": user_requests}}
             original_task = user_requests[0] if user_requests else planning_question
-            target_task = requests_target_command(original_task) and not is_script_text_only_request(original_task)
+            original_refs = explicit_job_target_refs(original_task)
+            batch_requested = bool(original_refs) or mentions_explicit_job_target_batch(original_task)
+            target_task = requests_target_command(original_task, explicit_targets=batch_requested) and not is_script_text_only_request(original_task)
             target_type = requested_job_target_type(original_task) if target_task else ""
             if target_type:
                 config["configurable"]["_opspilot_target_node_type"] = target_type
+            batch_job_guidance = ""
+            other_job = re.search(r"脚本库|库脚本|文件分发|分发.{0,24}(?:文件|附件)", original_task)
+            if (
+                can_ask
+                and not replay
+                and not other_job
+                and any(tool.name == JOB_TOOL and tool.name not in (interrupt_on or {}) for tool in registered_tools)
+            ):
+                from apps.opspilot.services.job_tool_service import JobToolError, verify_explicit_job_targets
+
+                batch_request = user_requests[-1] if revise_job and user_requests else original_task
+                batch_refs = explicit_job_target_refs(batch_request, allow_single=True) if revise_job else original_refs
+                fresh_batch = target_task and batch_requested and not selected_target and not pending_question
+                if fresh_batch and not batch_refs:
+                    return {"messages": [AIMessage(content="这份目标范围有歧义。请按同一批次列出要执行的全部主机名称或 IP，再说明要执行的作业。")]}
+                if revise_job and selected_target and selected_target.get("explicit_batch") and not batch_refs:
+                    if requests_job_target_revision(batch_request):
+                        return {"messages": [AIMessage(content="请重新发起作业并列出更正后的完整目标名单，便于核对变更后的范围。")]}
+                if batch_refs and (revise_job or (target_task and not selected_target and not pending_question)):
+                    previous = selected_target or {}
+                    batch_node_type = requested_job_target_type(batch_request) or previous.get("node_type") or target_type
+                    try:
+                        selected_target = await asyncio.to_thread(
+                            verify_explicit_job_targets,
+                            config,
+                            batch_refs,
+                            batch_request,
+                            node_type=batch_node_type,
+                            previous_source=previous.get("source", ""),
+                        )
+                    except JobToolError as exc:
+                        return {"messages": [AIMessage(content=exc.message)]}
+                if selected_target and selected_target.get("explicit_batch") is True:
+                    blocked_tools = (INVENTORY_TOOLS | JOB_TARGET_ACTION_NAMES) - {JOB_TOOL}
+                    tools = registered_tools = [tool for tool in registered_tools if tool.name not in blocked_tools]
+                    binding = selected_job_target_args(selected_target)
+                    batch_job_guidance = (
+                        f"已按用户原话核对全部 {len(selected_job_targets(selected_target))} 台主机。规划和起草均须覆盖整批主机，一次确认可直接执行的只读查询。"
+                        "沿用已核对的身份和主键，目录是否存在等可随查询取得的事实直接在同一脚本检查。"
+                        "只有缺少会影响执行方案、必须先于正式脚本获得的事实时才单独预检。\n"
+                    )
+                    final_system_prompt += f"\n{batch_job_guidance}起草作业时使用 {binding['target_source']} 来源，目标编号为 {binding['target_ids']}。"
             if can_ask and not (replay or revise_job) and any(tool.name == JOB_TOOL for tool in registered_tools):
                 from apps.opspilot.metis.llm.middleware.job_confirmation import ToolCallReplayMiddleware
                 from apps.opspilot.services.job_service_lifecycle import requested_service_restart, service_discovery_script
@@ -3030,8 +3091,9 @@ class ToolsNodes(
                 if await self._run_pending_k8s_repair_workflow(original_messages, config, output_messages=resumed_messages):
                     return {"messages": resumed_messages}
 
-            explicit_target_operation = not is_script_text_only_request(planning_question) and any(
-                requests_target_command(text) for text in user_requests or (planning_question,)
+            explicit_target_operation = bool(selected_target and selected_target.get("explicit_batch")) or (
+                not is_script_text_only_request(planning_question)
+                and any(requests_target_command(text) for text in user_requests or (planning_question,))
             )
             target_operation = bool(
                 (replay and replay.tool_name in JOB_TOOL_NAMES)
@@ -3226,7 +3288,7 @@ class ToolsNodes(
                         tools,
                         skill_packages=skill_packages,
                         config=config,
-                        agent_system_prompt=str(getattr(graph_request, "system_message_prompt", "") or "") + auto_instruction,
+                        agent_system_prompt=batch_job_guidance + str(getattr(graph_request, "system_message_prompt", "") or "") + auto_instruction,
                         thread_id=missing_params_thread_id,
                         conversation_messages=original_messages,
                         ppt_master_packages=matched_for_ppt,
@@ -3761,7 +3823,7 @@ class ToolsNodes(
                             failure=failure,
                             skill_packages=() if target_operation else skill_packages,
                             config=config,
-                            agent_system_prompt=str(getattr(graph_request, "system_message_prompt", "") or ""),
+                            agent_system_prompt=batch_job_guidance + str(getattr(graph_request, "system_message_prompt", "") or ""),
                             ppt_master_packages=() if target_operation else matched_for_ppt,
                             thread_id=missing_params_thread_id,
                             conversation_messages=original_messages,

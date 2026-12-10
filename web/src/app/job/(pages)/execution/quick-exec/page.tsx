@@ -20,6 +20,7 @@ import useApiClient from '@/utils/request';
 import useJobApi from '@/app/job/api';
 import { Script, Playbook, ScriptParam } from '@/app/job/types';
 import HostSelectionModal, { HostItem, TargetSourceType } from '@/app/job/components/jobHostSelectionModalRuntime';
+import { executionStageFormClassName } from '@/app/job/components/execution-stage-form';
 import { AddTargetHostButton, TargetSourceSelector } from '@/app/job/components/target-selection-controls';
 import ScriptEditor from '@/components/script-editor';
 import { buildJobBuiltinScriptVariables } from '@/app/job/constants/builtin-script-vars';
@@ -535,7 +536,7 @@ const QuickExecPage = () => {
         <Form
           form={form}
           layout="vertical"
-          className="w-full"
+          className={`max-w-xl ${executionStageFormClassName}`}
           initialValues={{ jobName: defaultJobName, timeout: '600', scriptContent: defaultScriptContent }}
         >
 

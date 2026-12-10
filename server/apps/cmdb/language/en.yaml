@@ -1345,6 +1345,7 @@ ATTR:
     collect_time: Collection Time
     auto_collect: Auto Collect
     self_cluster: Self Cluster
+    tag: Tag
   k8s_workload:
     inst_name: Name
     name: Workload Name
@@ -1357,6 +1358,7 @@ ATTR:
     self_ns: Self Namespace
     self_cluster: Self Cluster
     labels: Workload Label
+    tag: Tag
   k8s_node:
     inst_name: Name
     name: Node Name
@@ -1375,6 +1377,7 @@ ATTR:
     collect_time: Collection Time
     auto_collect: Auto Collect
     self_cluster: Self Cluster
+    tag: Tag
   k8s_pod:
     inst_name: Name
     name: Pod Name
@@ -1389,6 +1392,7 @@ ATTR:
     auto_collect: Auto Collect
     self_ns: Self Namespace
     self_cluster: Self Cluster
+    tag: Tag
   vmware_vc:
     inst_name: Name
     organization: Organization

@@ -143,7 +143,7 @@ const UniqueRulesPage: React.FC = () => {
         loading={loading}
         rowKey="rule_id"
         pagination={false}
-        scroll={{ y: 'calc(100vh - 450px)' }}
+        scroll={{ y: 'calc(100vh - 431px)' }}
       />
       <UniqueRuleModal
         ref={modalRef}

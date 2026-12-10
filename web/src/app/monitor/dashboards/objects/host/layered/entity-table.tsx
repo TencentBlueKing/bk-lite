@@ -88,7 +88,8 @@ export default function LayeredEntityTable({
   scrollY = 280,
   onChange,
   rowMark,
-  summaryRow
+  summaryRow,
+  summaryFullWidth = false
 }: {
   rows: EntityTableRow[];
   columns: LayeredColumn[];
@@ -115,6 +116,8 @@ export default function LayeredEntityTable({
   rowMark?: (row: EntityTableRow) => string;
   /** 固定在表体可视区底部的合计行。不传时表格没有 summary。 */
   summaryRow?: EntityTableRow;
+  /** 合计行通栏。说明文字不再挤在首列里折行。普通合计仍按列对齐。 */
+  summaryFullWidth?: boolean;
 }) {
   const tableColumns: ColumnsType<EntityTableRow> = columns.map((column) => ({
     title: column.title,
@@ -217,7 +220,19 @@ export default function LayeredEntityTable({
         summary={summaryRow && rows.length > 0 ? () => (
           <Table.Summary fixed="bottom">
             <Table.Summary.Row className={rowMark?.(summaryRow) || undefined}>
-              {columns.map((column, index) => (
+              {summaryFullWidth ? (
+                <Table.Summary.Cell
+                  index={0}
+                  colSpan={columns.length}
+                  className="whitespace-nowrap"
+                >
+                  <span data-summary-span="all">
+                    {columns[0]?.render
+                      ? columns[0].render(summaryRow, 0)
+                      : (summaryRow.labels[columns[0]?.labelKey || columns[0]?.key || ''] || '--')}
+                  </span>
+                </Table.Summary.Cell>
+              ) : columns.map((column, index) => (
                 <Table.Summary.Cell key={column.key} index={index} align={column.align}>
                   {column.render
                     ? column.render(summaryRow, index)

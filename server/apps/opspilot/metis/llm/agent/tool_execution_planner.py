@@ -105,8 +105,10 @@ _TARGET_COMMAND_ACTION = re.compile(
 )
 
 
-def requests_target_command(text: str) -> bool:
+def requests_target_command(text: str, *, explicit_targets: bool = False) -> bool:
     """Recognize explicit requests to act inside a node before tool selection."""
+    if explicit_targets:
+        return bool(_TARGET_COMMAND_ACTION.search(text))
     location_command = (_TARGET_COMMAND_ZH.search(text) or _TARGET_COMMAND_EN.search(text)) and _TARGET_COMMAND_ACTION.search(text)
     return bool(_TARGET_COMMAND_SUBJECT.search(text) and (location_command or _TARGET_READ_ZH.search(text)))
 

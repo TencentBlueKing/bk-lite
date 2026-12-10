@@ -2534,7 +2534,7 @@
       "empty": "暂无已配置供应商",
       "searchPlaceholder": "搜索供应商...",
       "deleteConfirm": "确认删除该供应商？",
-      "deleteConfirmContent": "删除后将移除供应商“{name}”及其关联配置，请谨慎操作。",
+      "deleteConfirmContent": "此操作将永久删除供应商“{name}”及其全部模型，包括已停用的模型。使用这些模型的智能体、工作台或知识库需要配置替代模型。",
       "testConnection": "测试链接",
       "testSuccess": "测试成功",
       "testFailed": "测试失败",

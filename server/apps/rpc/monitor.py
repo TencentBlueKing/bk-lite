@@ -83,6 +83,14 @@ class Monitor(object):
             params={"alert_ids": alert_ids, "operator": operator, "reason": reason},
         )
 
+    def list_host_monitor_processes(self, host_monitor_ids, **kwargs):
+        """按主机监控实例 ID 列出其下 Process。处理函数在 nats.monitor。"""
+        return self.ingest_client.run(
+            "list_host_monitor_processes",
+            host_monitor_ids=host_monitor_ids,
+            **kwargs,
+        )
+
     def query_active_alert_summaries_by_monitor_ids(self, monitor_ids, **kwargs):
         """CMDB room3D 等调用方：按 monitor_id 批量查活跃告警摘要。"""
         return self.ingest_client.run(

@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
-import { Button, Table, TableProps, Pagination } from 'antd';
+import { Button, ConfigProvider, Table, TableProps, Pagination } from 'antd';
 import { SettingFilled, HolderOutlined } from '@ant-design/icons';
 import customTableStyle from './index.module.scss';
 import FieldSettingModal from './fieldSettingModal';
@@ -9,7 +9,7 @@ import { cloneDeep } from 'lodash';
 import EllipsisWithTooltip from '../ellipsis-with-tooltip';
 import { useTranslation } from '@/utils/i18n';
 import ResizableTitle from './resizableTitle';
-import { createRafScheduler, resolveTableDimensions } from './tableHeight';
+import { createRafScheduler, resolveTableDimensions, tablePaginationControlHeight } from './tableHeight';
 import { getColumnKey, resolveColumnLayout, resolveSelectionColumnWidth } from './columnLayout';
 import { resolveTableScroll } from './tableScroll';
 
@@ -323,6 +323,8 @@ const CustomTable = <T extends object>({
     },
   };
   const lockVerticalSize = containerHeight !== undefined && hasPagination;
+  const pagerHeight = tablePaginationControlHeight(size);
+  const pagerFontSize = size === 'small' ? 13 : 14;
   const mergedScroll: TableProps<T>['scroll'] = resolveTableScroll({
     calculatedScrollX: columnLayout.scrollX,
     containerWidth,
@@ -364,24 +366,36 @@ const CustomTable = <T extends object>({
         }
       />
       {pagination && !loading && !!pagination.total && (
-        <div className={lockVerticalSize ? 'absolute right-0 bottom-0 flex justify-end' : 'mt-3 flex justify-end'}>
-          <Pagination
-            total={pagination?.total}
-            showSizeChanger={pagination?.showSizeChanger ?? true}
-            current={pagination?.current}
-            pageSize={pagination?.pageSize}
-            onChange={handlePageChange}
-            showTotal={(total) => (
-              <div className="flex items-center">
-                <span>{`${t('common.total')} ${total} ${t('common.items')}`}</span>
-                {rowSelection ? (
-                  <div className="text-sm h-[32px] flex items-center px-4">
-                    {`${t('common.checked')} ${rowSelection?.selectedRowKeys?.length} ${t('common.items')}`}
-                  </div>
-                ) : null}
-              </div>
-            )}
-          />
+        <div
+          className={`${customTableStyle.pager} ${lockVerticalSize ? 'absolute right-0 bottom-0 flex justify-end pb-px' : 'mt-3 flex justify-end'}`}
+          style={{ ['--table-pager-height' as string]: `${pagerHeight}px` }}
+        >
+          <ConfigProvider
+            theme={{
+              components: {
+                Pagination: { itemSize: pagerHeight, fontSize: pagerFontSize },
+                Select: { controlHeight: pagerHeight, fontSize: pagerFontSize },
+              },
+            }}
+          >
+            <Pagination
+              total={pagination?.total}
+              showSizeChanger={pagination?.showSizeChanger ?? true}
+              current={pagination?.current}
+              pageSize={pagination?.pageSize}
+              onChange={handlePageChange}
+              showTotal={(total) => (
+                <div className="flex items-center">
+                  <span>{`${t('common.total')} ${total} ${t('common.items')}`}</span>
+                  {rowSelection ? (
+                    <div className="flex items-center px-4" style={{ height: pagerHeight, fontSize: pagerFontSize }}>
+                      {`${t('common.checked')} ${rowSelection?.selectedRowKeys?.length} ${t('common.items')}`}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            />
+          </ConfigProvider>
         </div>
       )}
       {fieldSetting.showSetting ? (
@@ -389,7 +403,7 @@ const CustomTable = <T extends object>({
           type="text"
           aria-label={t('cutomTable.fieldSetting')}
           title={t('cutomTable.fieldSetting')}
-          style={{ top: size === 'small' ? 19 : size === 'middle' ? 23 : 27 }}
+          style={{ top: size === 'large' ? 22 : 18 }}
           className={customTableStyle.setting}
           onClick={showFieldSetting}
           icon={<SettingFilled aria-hidden="true" />}

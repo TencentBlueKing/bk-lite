@@ -77,7 +77,7 @@ def test_only_an_inferred_interactive_host_requires_a_target_choice(case):
         pending = peek_pending_question(f"skill:{case}")
         option = pending["options"][0]
         if case == "id_only":
-            assert option["label"] == f"({TARGET['source']}:{TARGET['id']})"
+            assert option["label"] == f"目标编号 {TARGET['id']}"
             blank = {"extra_config": {"caller_identity": OWNER}}
             _attach_pending_question(blank, {"skill_session_id": case, "user_message": ""})
             assert "pending_question" not in blank["extra_config"]
@@ -91,7 +91,7 @@ def test_only_an_inferred_interactive_host_requires_a_target_choice(case):
         proposed = job_mgmt_run_custom.invoke({**call, "id": "continue"}, config=bound)
         assert proposed.artifact["job_confirmation"]["target_ids"] == TARGET["id"]
         if case == "id_only":
-            assert f"已选目标：({TARGET['source']}:{TARGET['id']})" in proposed.artifact["job_confirmation"]["question"]
+            assert f"已选目标：目标编号 {TARGET['id']}" in proposed.artifact["job_confirmation"]["question"]
         submit.assert_not_called()
 
 

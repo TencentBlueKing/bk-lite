@@ -2537,7 +2537,7 @@
       "empty": "No configured providers",
       "searchPlaceholder": "Search providers...",
       "deleteConfirm": "Delete this provider?",
-      "deleteConfirmContent": "Deleting will remove provider \"{name}\" and its related settings.",
+      "deleteConfirmContent": "This permanently deletes provider \"{name}\" and all its models, including disabled models. Select replacement models for any agents, workbenches, or knowledge bases that use them.",
       "testConnection": "Test Connection",
       "testSuccess": "Connection test succeeded",
       "testFailed": "Connection test failed",

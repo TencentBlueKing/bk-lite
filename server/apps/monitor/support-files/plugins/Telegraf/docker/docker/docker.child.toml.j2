@@ -2,6 +2,7 @@
     startup_error_behavior = "retry"
     endpoint = "{{ endpoint }}"
     interval = "{{ interval }}s"
+    container_state_include = ["created", "restarting", "running", "removing", "paused", "exited", "dead"]
     [inputs.docker.tags]
         instance_id = "{{ instance_id }}"
         instance_type = "{{ instance_type }}"

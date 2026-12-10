@@ -818,7 +818,7 @@ const IncidentDetail: React.FC = () => {
                   <AlarmTable
                     dataSource={tableData}
                     loading={tabLoading}
-                    tableScrollY="calc(100vh - 430px)"
+                    tableScrollY="calc(100vh - 411px)"
                     selectedRowKeys={selectedRowKeys}
                     onChange={onTabTableChange}
                     onSelectionChange={setSelectedRowKeys}

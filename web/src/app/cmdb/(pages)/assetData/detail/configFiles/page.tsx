@@ -491,7 +491,7 @@ const ConfigFilesPage = () => {
           locale={{
             emptyText: <Empty description={t('ConfigFile.emptyText')} />,
           }}
-          scroll={{ x: 960, y: 'calc(100vh - 300px)' }}
+          scroll={{ x: 960, y: 'calc(100vh - 281px)' }}
         />
       </div>
 

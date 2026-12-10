@@ -136,7 +136,7 @@ const Integration = () => {
       <div className={viewStyle.table}>
         {showTab && (
           <Segmented
-            className="mb-[16px]"
+            className="mb-[16px] shrink-0"
             options={tableOptions}
             value={displayType}
             onChange={onDisplayTypeChange}
@@ -155,13 +155,15 @@ const Integration = () => {
         ) : !activeObject ? (
           <CompactEmptyState description="请选择左侧监控对象" className="mt-[80px]" />
         ) : displayType === 'list' ? (
-          <ViewList
-            key={objectId}
-            objects={objects}
-            objectId={objectId}
-            showTab={showTab}
-            updateTree={updateTree}
-          />
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <ViewList
+              key={objectId}
+              objects={objects}
+              objectId={objectId}
+              showTab={showTab}
+              updateTree={updateTree}
+            />
+          </div>
         ) : (
           <ViewHive
             objects={objects}

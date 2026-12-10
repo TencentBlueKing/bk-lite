@@ -1,21 +1,17 @@
 "use client";
 import React, { useMemo } from 'react';
-import { Button, Form, Popconfirm } from 'antd';
+import { Button, Popconfirm } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useSearchParams } from 'next/navigation';
 import CustomTable from '@/components/custom-table';
 import SystemManagerFillTable from '@/app/system-manager/components/system-manager-fill-table';
-import GroupTreeSelect from '@/components/group-tree-select';
-import OperateModal from '@/components/operate-modal';
-import DynamicForm from '@/components/dynamic-form';
 import PermissionWrapper from "@/components/permission";
-import PermissionRule from '@/app/system-manager/components/application/permissionRule';
 import SearchActionBar from '@/components/search-action-bar';
+import UserRuleFormModal from '@/app/system-manager/components/user/userRuleFormModal';
 import type { DataItem } from '@/app/system-manager/types/permission';
 import {
   useDataList,
-  useModuleConfig,
   useDataModal
 } from '@/app/system-manager/hooks/useDataManagement';
 
@@ -24,8 +20,6 @@ const DataManagement: React.FC = () => {
   const searchParams = useSearchParams();
   const id = searchParams ? searchParams.get('id') : null;
   const clientId = searchParams ? searchParams.get('clientId') : null;
-
-  const [dataForm] = Form.useForm();
 
   const {
     dataList,
@@ -40,27 +34,17 @@ const DataManagement: React.FC = () => {
   } = useDataList({ clientId });
 
   const {
-    supportedModules,
-    moduleConfigs,
-    fetchAppModules
-  } = useModuleConfig({ clientId });
-
-  const {
     dataModalOpen,
+    selectedData,
     isEditing,
     modalLoading,
-    currentGroupId,
+    defaultGroupId,
     showDataModal,
     handleDataModalSubmit,
     handleModalCancel,
-    handleGroupChange
   } = useDataModal({
     clientId,
-    supportedModules,
-    moduleConfigs,
-    fetchAppModules,
     fetchDataList,
-    dataForm
   });
 
   const columns = useMemo(() => [
@@ -110,51 +94,6 @@ const DataManagement: React.FC = () => {
     },
   ], [t, showDataModal, handleDelete, id]);
 
-  const formFields = useMemo(() => [
-    {
-      name: 'name',
-      type: 'input',
-      label: t('common.name'),
-      placeholder: `${t('common.inputMsg')}${t('common.name')}`,
-      rules: [{ required: true, message: `${t('common.inputMsg')}${t('common.name')}` }],
-    },
-    {
-      name: 'description',
-      type: 'textarea',
-      label: t('system.data.description'),
-      placeholder: `${t('common.inputMsg')}${t('system.data.description')}`,
-      rows: 4,
-    },
-    {
-      name: 'groupId',
-      type: 'custom',
-      label: t('system.data.group'),
-      rules: [{ required: true, message: `${t('common.inputMsg')}${t('system.data.group')}` }],
-      component: (
-        <GroupTreeSelect
-          multiple={false}
-          placeholder={`${t('common.inputMsg')}${t('system.data.group')}`}
-          onChange={handleGroupChange}
-        />
-      )
-    },
-    {
-      name: 'permissionRule',
-      type: 'custom',
-      label: t('system.permission.dataPermissionRule'),
-      component: (
-        <PermissionRule
-          key={`permission-rule-${currentGroupId}`}
-          modules={supportedModules}
-          formGroupId={currentGroupId}
-          onChange={(newVal: Record<string, unknown>) => {
-            dataForm.setFieldsValue({ permissionRule: newVal });
-          }}
-        />
-      ),
-    },
-  ], [t, handleGroupChange, currentGroupId, supportedModules, dataForm]);
-
   return (
     <div className="flex h-full min-h-0 w-full flex-col rounded-md bg-[var(--color-bg)] p-4">
       <SearchActionBar
@@ -189,26 +128,20 @@ const DataManagement: React.FC = () => {
           }}
         />
       </SystemManagerFillTable>
-      <OperateModal
-        width={800}
-        title={isEditing ? t('common.edit') : t('common.add')}
-        okText={t('common.confirm')}
-        cancelText={t('common.cancel')}
-        okButtonProps={{ loading: modalLoading }}
-        cancelButtonProps={{ disabled: modalLoading }}
+      <UserRuleFormModal
         open={dataModalOpen}
-        onOk={handleDataModalSubmit}
+        mode={isEditing ? 'edit' : 'create'}
+        app={clientId || ''}
+        appLocked
+        orgLocked={false}
+        orgId={selectedData?.group_id || defaultGroupId}
+        orgName={selectedData?.group_name || ''}
+        defaultGroupId={isEditing ? selectedData?.group_id : defaultGroupId}
+        rule={isEditing ? selectedData : null}
+        confirmLoading={modalLoading}
         onCancel={handleModalCancel}
-      >
-        {dataModalOpen ? (
-          <DynamicForm
-            key={`form-${currentGroupId}`}
-            form={dataForm}
-            fields={formFields}
-            initialValues={{ permissionRule: dataForm.getFieldValue('permissionRule') }}
-          />
-        ) : null}
-      </OperateModal>
+        onCreate={handleDataModalSubmit}
+      />
     </div>
   );
 };

@@ -293,7 +293,7 @@ const Strategy: React.FC = () => {
           )}
         />
         <CustomTable
-          scroll={{ y: 'calc(100vh - 336px)', x: 'max-content' }}
+          scroll={{ y: 'calc(100vh - 317px)', x: 'max-content' }}
           columns={columns}
           dataSource={tableData}
           pagination={pagination}

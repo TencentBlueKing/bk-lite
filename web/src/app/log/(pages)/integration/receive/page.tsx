@@ -768,7 +768,7 @@ const Asset = () => {
         />
         <CustomTable
           className="w-full"
-          scroll={{ y: 'calc(100vh - 340px)', x: 'max-content' }}
+          scroll={{ y: 'calc(100vh - 321px)', x: 'max-content' }}
           columns={columns}
           dataSource={tableData}
           pagination={pagination}

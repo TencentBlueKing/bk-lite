@@ -227,7 +227,7 @@ const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
           loading={tableLoading}
           rowKey="id"
           onChange={handleTableChange}
-          scroll={{ y: 'calc(100vh - 316px)' }}
+          scroll={{ y: 'calc(100vh - 297px)' }}
         />
       </CustomDrawer>
     );

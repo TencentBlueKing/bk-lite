@@ -35,6 +35,7 @@ MONITOR_NATS_HANDLER_NAMES = frozenset(
         "monitor_list_cmdb_bind_candidates",
         "monitor_query_active_alerts_from_alert_center",
         "monitor_instance_metrics",
+        "list_host_monitor_processes",
         "list_metric_dimensions",
         "list_monitor_object_options",
         "list_monitor_object_type_options",

@@ -21,6 +21,52 @@ export const APPLICATION_TOPOLOGY_NODE = {
   height: 68,
 } as const;
 
+export const APPLICATION_TOPOLOGY_PROCESS_ROW = 28;
+export const APPLICATION_TOPOLOGY_PROCESS_DOT_SLOTS = 12;
+
+export interface ApplicationTopologyProcess {
+  id: string;
+  name: string;
+  alert_count: number | null;
+  max_level: string | null;
+}
+
+export function applicationTopologyNodeBoxHeight(node: {
+  processes?: ApplicationTopologyProcess[] | null;
+  process_overflow?: number | null;
+}): number {
+  const count = visibleApplicationTopologyProcesses(node.processes, node.process_overflow).length;
+  const overflow = applicationTopologyProcessOverflow(node.processes, node.process_overflow);
+  if (count > 0 || overflow > 0) {
+    return APPLICATION_TOPOLOGY_NODE.height + APPLICATION_TOPOLOGY_PROCESS_ROW;
+  }
+  return APPLICATION_TOPOLOGY_NODE.height;
+}
+
+export function visibleApplicationTopologyProcesses(
+  processes?: ApplicationTopologyProcess[] | null,
+  overflow?: number | null,
+): ApplicationTopologyProcess[] {
+  const items = Array.isArray(processes) ? processes : [];
+  const extra = Number(overflow) || 0;
+  if (extra > 0 && items.length >= APPLICATION_TOPOLOGY_PROCESS_DOT_SLOTS) {
+    return items.slice(0, APPLICATION_TOPOLOGY_PROCESS_DOT_SLOTS - 1);
+  }
+  return items;
+}
+
+export function applicationTopologyProcessOverflow(
+  processes?: ApplicationTopologyProcess[] | null,
+  overflow?: number | null,
+): number {
+  const items = Array.isArray(processes) ? processes : [];
+  const extra = Math.max(0, Number(overflow) || 0);
+  if (extra > 0 && items.length >= APPLICATION_TOPOLOGY_PROCESS_DOT_SLOTS) {
+    return extra + (items.length - (APPLICATION_TOPOLOGY_PROCESS_DOT_SLOTS - 1));
+  }
+  return extra;
+}
+
 export const APPLICATION_TOPOLOGY_LAYOUT = {
   rail: 24,
   padX: 16,
@@ -49,6 +95,8 @@ export interface ApplicationTopologySourceNode {
   monitor_id?: string;
   alert_count?: number | null;
   max_level?: string | null;
+  processes?: ApplicationTopologyProcess[];
+  process_overflow?: number;
 }
 
 export interface ApplicationTopologySourceLink {
@@ -70,6 +118,9 @@ export interface ApplicationTopologyBandNode {
   monitorId: string;
   badge: string | null;
   category: string;
+  processes: ApplicationTopologyProcess[];
+  processOverflow: number;
+  boxHeight: number;
   x: number;
   y: number;
 }
@@ -163,10 +214,9 @@ const layerIndex = (layer: LayerKey) => LAYER_KEYS.indexOf(layer);
 const nodeCenter = (
   node: ApplicationTopologyBandNode,
   nodeWidth: number,
-  nodeHeight: number,
 ) => ({
   x: node.x + nodeWidth / 2,
-  y: node.y + nodeHeight / 2,
+  y: node.y + (node.boxHeight || APPLICATION_TOPOLOGY_NODE.height) / 2,
 });
 
 const crossLayerPoints = (input: {
@@ -175,11 +225,13 @@ const crossLayerPoints = (input: {
   nodes: ApplicationTopologyBandNode[];
   nodeWidth: number;
   nodeHeight: number;
+  sourceHeight?: number;
+  targetHeight?: number;
 }) => {
   const halfWidth = input.nodeWidth / 2;
   const clearance = 12;
   const intervals = input.nodes
-    .map((node) => nodeCenter(node, input.nodeWidth, input.nodeHeight))
+    .map((node) => nodeCenter(node, input.nodeWidth))
     .filter((center) => center.y > input.source.y && center.y < input.target.y)
     .map((center) => ({
       start: center.x - halfWidth - clearance,
@@ -212,8 +264,10 @@ const crossLayerPoints = (input: {
     const bestScore = Math.abs(best - input.source.x) + Math.abs(best - input.target.x);
     return score < bestScore ? candidate : best;
   }, candidates[0]);
-  const sourceY = input.source.y + input.nodeHeight / 2;
-  const targetY = input.target.y - input.nodeHeight / 2;
+  const sourceHeight = input.sourceHeight ?? input.nodeHeight;
+  const targetHeight = input.targetHeight ?? input.nodeHeight;
+  const sourceY = input.source.y + sourceHeight / 2;
+  const targetY = input.target.y - targetHeight / 2;
   const turnOffset = Math.min(24, Math.max(12, (targetY - sourceY) / 5));
   return [
     { x: input.source.x, y: sourceY },
@@ -246,8 +300,8 @@ export function buildApplicationTopologyEdges(input: {
     const source = byId.get(link.source);
     const target = byId.get(link.target);
     if (!source || !target || source.id === target.id) return;
-    const sourceCenter = nodeCenter(source, input.nodeWidth, input.nodeHeight);
-    const targetCenter = nodeCenter(target, input.nodeWidth, input.nodeHeight);
+    const sourceCenter = nodeCenter(source, input.nodeWidth);
+    const targetCenter = nodeCenter(target, input.nodeWidth);
     const sourceFirst = sourceCenter.y < targetCenter.y
       || (sourceCenter.y === targetCenter.y && sourceCenter.x <= targetCenter.x);
     const visualSource = sourceFirst ? source : target;
@@ -274,8 +328,8 @@ export function buildApplicationTopologyEdges(input: {
   });
 
   const laneIndex = peerLaneIndexByPair(Array.from(groups.values()).flatMap((group) => {
-    const sourceCenter = nodeCenter(group.source, input.nodeWidth, input.nodeHeight);
-    const targetCenter = nodeCenter(group.target, input.nodeWidth, input.nodeHeight);
+    const sourceCenter = nodeCenter(group.source, input.nodeWidth);
+    const targetCenter = nodeCenter(group.target, input.nodeWidth);
     if (sourceCenter.y !== targetCenter.y) return [];
     return [{
       id: `${group.source.id}__${group.target.id}`,
@@ -286,8 +340,10 @@ export function buildApplicationTopologyEdges(input: {
   }));
 
   return Array.from(groups.values()).map((group) => {
-    const sourceCenter = nodeCenter(group.source, input.nodeWidth, input.nodeHeight);
-    const targetCenter = nodeCenter(group.target, input.nodeWidth, input.nodeHeight);
+    const sourceCenter = nodeCenter(group.source, input.nodeWidth);
+    const targetCenter = nodeCenter(group.target, input.nodeWidth);
+    const sourceHeight = group.source.boxHeight || input.nodeHeight;
+    const targetHeight = group.target.boxHeight || input.nodeHeight;
     const sameRow = sourceCenter.y === targetCenter.y;
     const vertical = !sameRow;
     const farApart = Math.abs(targetCenter.y - sourceCenter.y) > input.rowStride * 2;
@@ -298,6 +354,8 @@ export function buildApplicationTopologyEdges(input: {
         sourceCenter,
         targetCenter,
         nodeHeight: input.nodeHeight,
+        sourceHeight,
+        targetHeight,
         laneIndex: laneIndex.get(`${group.source.id}__${group.target.id}`) ?? 0,
       })
       : crossesLayer
@@ -307,10 +365,12 @@ export function buildApplicationTopologyEdges(input: {
           nodes: input.nodes,
           nodeWidth: input.nodeWidth,
           nodeHeight: input.nodeHeight,
+          sourceHeight,
+          targetHeight,
         })
         : [
-          { x: sourceCenter.x, y: sourceCenter.y + input.nodeHeight / 2 },
-          { x: targetCenter.x, y: targetCenter.y - input.nodeHeight / 2 },
+          { x: sourceCenter.x, y: sourceCenter.y + sourceHeight / 2 },
+          { x: targetCenter.x, y: targetCenter.y - targetHeight / 2 },
         ];
     const forwardArrow = vertical ? '↓' : '→';
     const reverseArrow = vertical ? '↑' : '←';
@@ -401,9 +461,14 @@ export function buildApplicationTopologyLayout(input: {
     );
     const rowTops: number[] = [];
     let contentHeight = 0;
+    const rowHeights: number[] = [];
     for (let row = 0; row < rows; row += 1) {
+      const rowMembers = members.slice(row * layerColumns, row * layerColumns + layerColumns);
+      rowHeights[row] = rowMembers.length
+        ? Math.max(...rowMembers.map((node) => applicationTopologyNodeBoxHeight(node)))
+        : nodeHeight;
       rowTops[row] = contentHeight;
-      contentHeight += nodeHeight + peerLaneExtra(laneCounts[row] ?? 0) + (row < rows - 1 ? gapY : 0);
+      contentHeight += rowHeights[row] + peerLaneExtra(laneCounts[row] ?? 0) + (row < rows - 1 ? gapY : 0);
     }
     const height = bandPadY * 2 + contentHeight;
     const top = yCursor;
@@ -426,6 +491,9 @@ export function buildApplicationTopologyLayout(input: {
         monitorId: node.monitor_id || '',
         badge: formatAlertBadge(alertCount),
         category: node.category || '',
+        processes: node.processes || [],
+        processOverflow: Number(node.process_overflow) || 0,
+        boxHeight: applicationTopologyNodeBoxHeight(node),
         x: rowLeft + col * (nodeWidth + gapX),
         y: top + bandPadY + rowTops[row],
       });

@@ -352,6 +352,36 @@ def test_collect_failure_records_the_reason_not_an_exception_name(superuser, mon
 
 
 @pytest.mark.django_db
+def test_snmp_no_response_is_recorded_on_the_collect_stage(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql(name="collect-snmp")
+    node_result = {"channels": {f"cmdb_{task.id}": {"status": "accepted", "round_key": "round-57", "task_id": "req-57"}}}
+    mocker.patch("apps.cmdb.services.immediate_collection.NodeMgmt").return_value.run_telegraf_child_configs_once.return_value = node_result
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+    from apps.cmdb.nats.nats import receive_collection_progress
+
+    receive_collection_progress(
+        {
+            "collect_task_id": task.id,
+            "round_key": "round-57",
+            "stage": "collect",
+            "result": "failed",
+            "error_code": "snmp_no_response",
+            "channel": "device",
+            "done": 0,
+            "total": 1,
+        }
+    )
+    progress = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+
+    assert progress["data"]["stage"] == "failed"
+    assert progress["data"]["error_stage"] == "collect"
+    assert progress["data"]["error_code"] == "snmp_no_response"
+    assert progress["data"]["finished_at"]
+    assert progress["data"]["logs"][-1]["result"] == "设备没有 SNMP 响应"
+
+
+@pytest.mark.django_db
 def test_collect_now_without_permission_is_forbidden(superuser, monkeypatch, mocker):
     _bypass_permission(monkeypatch)
     task = _mysql()
@@ -380,7 +410,117 @@ def test_stage_timeout_keeps_the_same_run(superuser, monkeypatch, mocker):
 
     assert second["data"]["id"] == first["data"]["id"]
     assert second["data"]["error_code"] == "stage_timeout"
+    assert second["data"]["error_stage"] == "collect"
     assert node.return_value.run_telegraf_child_configs_once.call_count == 1
+
+
+@pytest.mark.django_db
+def test_repeat_expire_stays_on_the_collect_stage(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql()
+    _accepted_node(mocker, task)
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+    from apps.cmdb.services.immediate_collection import expire_open_run
+
+    expire_open_run(task)
+    expire_open_run(task)
+    progress = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+    timeouts = [item for item in progress["data"]["logs"] if item["error_code"] == "stage_timeout"]
+
+    assert progress["data"]["error_stage"] == "collect"
+    assert progress["data"]["finished_at"] == ""
+    assert len(timeouts) == 1
+    assert timeouts[0]["stage"] == "collect"
+
+
+@pytest.mark.django_db
+def test_single_target_expires_after_its_budget(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql(timeout=60)
+    _accepted_node(mocker, task)
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+    _age_open_run(task, 170)
+    from apps.cmdb.services.immediate_collection import expire_stale_open_runs
+
+    assert expire_stale_open_runs() == 0
+    _age_open_run(task, 181)
+
+    assert expire_stale_open_runs() == 1
+
+
+@pytest.mark.django_db
+def test_many_targets_wait_for_each_collection_wave(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql(timeout=60, instances=[{"ip_addr": f"10.0.0.{index}"} for index in range(160)])
+    _accepted_node(mocker, task)
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+    _age_open_run(task, 200)
+    from apps.cmdb.models.immediate_collection_run import ImmediateCollectionRun
+    from apps.cmdb.services.immediate_collection import expire_stale_open_runs
+
+    assert expire_stale_open_runs() == 0
+    assert ImmediateCollectionRun.objects.get(collect_task=task).stage == "collect"
+    _age_open_run(task, 250)
+
+    assert expire_stale_open_runs() == 1
+    run = ImmediateCollectionRun.objects.get(collect_task=task)
+    assert run.error_stage == "collect"
+    assert run.error_code == "stage_timeout"
+
+
+@pytest.mark.django_db
+def test_ip_range_counts_toward_the_collection_budget(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql(timeout=60, ip_range="10.0.0.1-10.0.0.160")
+    _accepted_node(mocker, task)
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+    _age_open_run(task, 200)
+    from apps.cmdb.services.immediate_collection import expire_stale_open_runs
+
+    assert expire_stale_open_runs() == 0
+
+
+@pytest.mark.django_db
+def test_late_progress_continues_a_timed_out_run(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql()
+    _accepted_node(mocker, task)
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+    mocker.patch("apps.cmdb.services.immediate_collection.sync_collect_task.delay")
+    from apps.cmdb.nats.nats import receive_collection_progress
+    from apps.cmdb.services.immediate_collection import expire_open_run, expire_stale_open_runs
+
+    expire_open_run(task)
+    receive_collection_progress(
+        {"collect_task_id": task.id, "round_key": "round-15", "stage": "collect", "result": "succeeded", "channel": "device", "done": 1, "total": 1}
+    )
+    receive_collection_progress(
+        {"collect_task_id": task.id, "round_key": "round-15", "stage": "upload", "result": "succeeded", "channel": "device", "done": 1, "total": 1}
+    )
+    progress = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+
+    assert progress["data"]["stage"] == "upload"
+    assert progress["data"]["error_code"] == ""
+    assert progress["data"]["error_stage"] == ""
+    assert expire_stale_open_runs() == 0
+    assert any(item["result"] == "目标采集结束" for item in progress["data"]["logs"])
+
+
+def _age_open_run(task, seconds):
+    from datetime import timedelta
+
+    from django.utils.timezone import now
+
+    from apps.cmdb.models.immediate_collection_run import ImmediateCollectionRun
+
+    run = ImmediateCollectionRun.objects.get(collect_task=task)
+    started = now() - timedelta(seconds=seconds)
+    logs = list(run.logs or [])
+    if logs:
+        logs[0] = {**logs[0], "time": started.isoformat()}
+    run.started_at = started
+    run.logs = logs
+    run.save(update_fields=["started_at", "logs"])
 
 
 def _accepted_node(mocker, task):

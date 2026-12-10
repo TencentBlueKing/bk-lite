@@ -70,6 +70,8 @@
         "locked": "这轮没有扫描，锁还被占着"
       },
       "scanProblemsOnly": "只看异常",
+      "batchDeleteConfirm": "确定删除选中的 {count} 条策略？",
+      "batchDeletePartial": "已删除 {succeeded} 条，{failed} 条删除失败",
       "noticeSetting": "通知设置",
       "noticeResult": "通知结果",
       "noticeFailedOnly": "只看通知失败",
@@ -639,6 +641,12 @@
       },
       "chainDiagnose": "排查",
       "chainIntro": "先看接入和采集器。点排查后才会核对数据、扫描和通知。",
+      "chainIntroBlocked": "先处理停住的这一步。恢复后再核对数据、扫描和通知。",
+      "chainAdviceAction": "先做",
+      "chainAdviceCheck": "按顺序核对",
+      "chainAdviceWait": "先等",
+      "chainLoadFailed": "链路暂时无法加载",
+      "chainRetry": "重试",
       "chainCachedAt": "数据核对缓存于",
       "chainDiagnosedAt": "排查于",
       "chainState": {
@@ -1561,7 +1569,10 @@
       "deactivateAll": "取消",
       "pinColumn": "冻结此列",
       "unpinColumn": "取消冻结",
-      "clearQuery": "清空查询"
+      "clearQuery": "清空查询",
+      "batchSelect": "批量选择",
+      "batchSelectTitle": "批量选择资产",
+      "batchSelectKeyword": "搜索名称或实例 ID"
     },
     "monitorObject": "对象",
     "object": {
@@ -4252,6 +4263,14 @@
         "mysqlCategoryHostUnlinked": "无所属主机",
         "hostIdentityName": "主机名：",
         "hostIdentityIp": "IP：",
+        "dockerCategoryTabOverview": "概览",
+        "dockerCategoryTabCpuMemory": "CPU 与内存",
+        "dockerCategoryTabNetworkDisk": "网络与磁盘",
+        "dockerCategoryTabContainers": "容器清单",
+        "dockerCategoryViewCpuMemory": "查看 CPU 与内存",
+        "dockerCategoryAlertDrawerTitle": "告警",
+        "dockerCategoryAlertEmptyHint": "该实例在所选时间范围内没有告警",
+        "dockerUnreportedStopped": "另有 {count} 个已停止容器未上报明细",
         "mysqlCategoryViewHost": "查看",
         "mysqlCategoryCpu": "CPU",
         "mysqlCategoryMemory": "内存",

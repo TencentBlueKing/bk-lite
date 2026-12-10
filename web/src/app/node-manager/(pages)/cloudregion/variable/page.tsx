@@ -142,7 +142,7 @@ const Variable = () => {
         </div>
         <div className="tablewidth">
           <CustomTable
-            scroll={{ y: 'calc(100vh - 376px)', x: 'max-content' }}
+            scroll={{ y: 'calc(100vh - 357px)', x: 'max-content' }}
             loading={loading}
             columns={columns}
             dataSource={data}

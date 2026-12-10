@@ -18,6 +18,15 @@ K8S_JOB_ANNOTATIONS = "prometheus_kube_job_annotations"
 K8S_CRONJOB_ANNOTATIONS = "prometheus_kube_cronjob_annotations"
 K8S_REPLICASET_ANNOTATIONS = "prometheus_kube_replicaset_annotations"
 
+K8S_POD_LABELS = "prometheus_kube_pod_labels"
+K8S_NODE_LABELS = "prometheus_kube_node_labels"
+K8S_DEPLOYMENT_LABELS = "prometheus_kube_deployment_labels"
+K8S_DAEMONSET_LABELS = "prometheus_kube_daemonset_labels"
+K8S_STATEFULSET_LABELS = "prometheus_kube_statefulset_labels"
+K8S_JOB_LABELS = "prometheus_kube_job_labels"
+K8S_CRONJOB_LABELS = "prometheus_kube_cronjob_labels"
+K8S_REPLICASET_LABELS = "prometheus_kube_replicaset_labels"
+
 REPLICAS_METRICS = {K8S_STATEFULSET_REPLICAS, K8S_REPLICASET_REPLICAS, K8S_DEPLOYMENT_REPLICAS}
 # workload 注解
 ANNOTATIONS_METRICS = [
@@ -44,10 +53,30 @@ COLLECTION_METRICS = {
         # K8S_REPLICASET_REPLICAS,
         # K8S_STATEFULSET_REPLICAS
     ],
-    "node": [K8S_NODE_INFO, K8S_NODE_ROLE, K8S_NODE_STATUS_CAPACITY],
-    "pod": [K8S_POD_INFO, K8S_POD_CONTAINER_RESOURCE_LIMITS, K8S_POD_CONTAINER_RESOURCE_REQUESTS],
+    "node": [K8S_NODE_INFO, K8S_NODE_ROLE, K8S_NODE_STATUS_CAPACITY, K8S_NODE_LABELS],
+    "pod": [K8S_POD_INFO, K8S_POD_CONTAINER_RESOURCE_LIMITS, K8S_POD_CONTAINER_RESOURCE_REQUESTS, K8S_POD_LABELS],
 }
 COLLECTION_METRICS["workload"].extend(ANNOTATIONS_METRICS)
+COLLECTION_METRICS["workload"].extend(
+    [
+        K8S_DEPLOYMENT_LABELS,
+        K8S_DAEMONSET_LABELS,
+        K8S_STATEFULSET_LABELS,
+        K8S_JOB_LABELS,
+        K8S_CRONJOB_LABELS,
+        K8S_REPLICASET_LABELS,
+    ]
+)
+
+# kube-state-metrics *_labels 上的对象身份字段。Prometheus 标签 label_* 才是 Kubernetes Label。
+LABEL_OBJECT_KEY = {
+    K8S_DEPLOYMENT_LABELS: "deployment",
+    K8S_DAEMONSET_LABELS: "daemonset",
+    K8S_STATEFULSET_LABELS: "statefulset",
+    K8S_JOB_LABELS: "job_name",
+    K8S_CRONJOB_LABELS: "cronjob",
+    K8S_REPLICASET_LABELS: "replicaset",
+}
 
 WORKLOAD_TYPE_DICT = {
     "prometheus_kube_deployment_created": "deployment",

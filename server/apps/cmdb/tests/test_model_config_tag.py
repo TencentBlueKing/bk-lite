@@ -278,6 +278,23 @@ def test_tag_attribute_positioned_in_basic_info_group_end():
 
 
 @pytest.mark.unit
+def test_k8s_child_models_have_free_tag_field():
+    """K8S 子对象用和云资源一样的 tag 字段承接 Label 覆盖同步。"""
+    sheets = _load_sheets()
+    for model_id in ("k8s_namespace", "k8s_workload", "k8s_pod", "k8s_node"):
+        tag_row = sheets[f"attr-{model_id}"]
+        tag_row = tag_row[tag_row["attr_id"].astype(str) == "tag"].iloc[0]
+        assert str(tag_row["attr_type"]) == "tag"
+        assert str(tag_row["attr_group"]).strip() == "基本信息"
+        option = json.loads(str(tag_row["option"]).replace("'", '"'))
+        assert option.get("mode") == "free"
+        assert bool(tag_row["is_required"]) is False
+        assert bool(tag_row["editable"]) is True
+    cluster = sheets["attr-k8s_cluster"]
+    assert not (cluster["attr_id"].astype(str) == "tag").any()
+
+
+@pytest.mark.unit
 def test_models_sheet_seeds_app_topo_layer():
     sheets = _load_sheets()
     df = sheets["models"]

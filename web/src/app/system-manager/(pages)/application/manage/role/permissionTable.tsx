@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Checkbox, TableProps } from 'antd';
 import CustomTable from '@/components/custom-table';
 import { CheckboxChangeEvent } from 'antd/es/checkbox';
 import { Menu } from '@/app/system-manager/types/application';
+import { permissionOperationLabel } from '@/app/system-manager/utils/permissionMenuTitles';
+import { applyMenuOperationToggle, menuNodeCheckState } from '@/app/system-manager/utils/roleMenuCheckedKeys';
 
 type TranslateFunction = (key: string) => string;
 
@@ -12,6 +14,9 @@ interface PermissionTableProps {
   permissionsCheckedKeys: Record<string, string[]>;
   setPermissionsCheckedKeys: React.Dispatch<React.SetStateAction<Record<string, string[]>>>;
   t: TranslateFunction;
+  readOnly?: boolean;
+  autoScrollX?: boolean;
+  size?: 'small' | 'middle';
 }
 
 const PermissionTable: React.FC<PermissionTableProps> = ({
@@ -19,22 +24,16 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
   loading,
   permissionsCheckedKeys,
   setPermissionsCheckedKeys,
-  t
+  t,
+  readOnly = false,
+  autoScrollX,
+  size,
 }) => {
   const [expandedKeys, setExpandedKeys] = useState<string[]>(menuData.map((item) => item.name));
 
-  const getAllOperationKeys = (record: Menu): string[] => {
-    let keys: string[] = [];
-    if (record.operation) {
-      keys = keys.concat(record.operation);
-    }
-    if (record.children) {
-      record.children.forEach((child) => {
-        keys = keys.concat(getAllOperationKeys(child));
-      });
-    }
-    return keys;
-  };
+  useEffect(() => {
+    setExpandedKeys(menuData.map((item) => item.name));
+  }, [menuData]);
 
   const updateCheckedKeys = (record: Menu, checked: boolean, prevState: Record<string, string[]>): Record<string, string[]> => {
     const newCheckedKeys = { ...prevState };
@@ -68,57 +67,14 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
     });
   };
 
-  const handleOperationCheckboxChange = (menuKey: string, operation: string, checked: boolean) => {
-    setPermissionsCheckedKeys((prevState) => {
-      let newCheckedKeys = { ...prevState };
-
-      if (checked) {
-        newCheckedKeys = {
-          ...newCheckedKeys,
-          [menuKey]: [...(newCheckedKeys[menuKey] || []), operation],
-        };
-
-        if (operation !== 'View' && !newCheckedKeys[menuKey].includes('View')) {
-          newCheckedKeys[menuKey].push('View');
-        }
-      } else {
-        newCheckedKeys[menuKey] = (newCheckedKeys[menuKey] || []).filter(op => op !== operation);
-
-        if (operation === 'View') {
-          newCheckedKeys[menuKey] = [];
-        }
-      }
-
-      return newCheckedKeys;
-    });
-  };
-
-  const isIndeterminate = (record: Menu): boolean => {
-    const allKeys = getAllOperationKeys(record);
-    const selectedKeys: string[] = [];
-    if (permissionsCheckedKeys[record.name]) {
-      selectedKeys.push(...permissionsCheckedKeys[record.name]);
-    }
-    record.children?.forEach(child => {
-      if (permissionsCheckedKeys[child.name]) {
-        selectedKeys.push(...permissionsCheckedKeys[child.name]);
-      }
-    });
-    return selectedKeys.length > 0 && selectedKeys.length < allKeys.length;
-  };
-
-  const isChecked = (record: Menu): boolean => {
-    const allKeys = getAllOperationKeys(record);
-    const selectedKeys: string[] = [];
-    if (permissionsCheckedKeys[record.name]) {
-      selectedKeys.push(...permissionsCheckedKeys[record.name]);
-    }
-    record.children?.forEach((child) => {
-      if (permissionsCheckedKeys[child.name]) {
-        selectedKeys.push(...permissionsCheckedKeys[child.name]);
-      }
-    });
-    return selectedKeys.length === allKeys.length;
+  const handleOperationCheckboxChange = (record: Menu, operation: string, checked: boolean) => {
+    setPermissionsCheckedKeys((prevState) => applyMenuOperationToggle(
+      prevState,
+      record.name,
+      operation,
+      checked,
+      record.operation || [],
+    ));
   };
 
   const columns: TableProps<Menu>['columns'] = [
@@ -127,16 +83,20 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
       dataIndex: 'display_name',
       width: 280,
       key: 'display_name',
-      render: (text: string, record: Menu) => (
+      render: (text: string, record: Menu) => {
+        const selection = menuNodeCheckState(record, permissionsCheckedKeys);
+        return (
         <Checkbox
           key={record.name}
-          indeterminate={isIndeterminate(record)}
+          disabled={readOnly}
+          indeterminate={selection.indeterminate}
           onChange={(e: CheckboxChangeEvent) => handleMenuCheckboxChange(record, e.target.checked)}
-          checked={isChecked(record)}
+          checked={selection.checked}
         >
           {text || record.name}
         </Checkbox>
-      ),
+        );
+      },
     },
     {
       title: t('system.role.permission.operation'),
@@ -148,11 +108,12 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
           {(operations || []).map((operation: string) => (
             <Checkbox
               key={operation}
+              disabled={readOnly}
               className="whitespace-nowrap"
-              onChange={(e: CheckboxChangeEvent) => handleOperationCheckboxChange(record.name, operation, e.target.checked)}
+              onChange={(e: CheckboxChangeEvent) => handleOperationCheckboxChange(record, operation, e.target.checked)}
               checked={permissionsCheckedKeys[record.name]?.includes(operation) || false}
             >
-              {operation}
+              {permissionOperationLabel(operation, t)}
             </Checkbox>
           ))}
         </div>
@@ -164,6 +125,8 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
     <div className="flex min-h-0 w-full flex-1 overflow-y-auto">
       <CustomTable
         loading={loading}
+        autoScrollX={autoScrollX}
+        size={size}
         columns={columns}
         dataSource={menuData.map(item => ({ ...item, key: item.name }))}
         expandable={{

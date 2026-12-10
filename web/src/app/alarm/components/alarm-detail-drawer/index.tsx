@@ -536,7 +536,7 @@ const AlarmDetailDrawer = forwardRef<
                 levelOptions={toEventLevelOptions(levelOptions)}
                 loading={eventLoading}
                 pagination={pagination}
-                tableScrollY="calc(100vh - 410px)"
+                tableScrollY="calc(100vh - 391px)"
                 onChange={(pag) =>
                   setPagination((prev) => ({
                     ...prev,

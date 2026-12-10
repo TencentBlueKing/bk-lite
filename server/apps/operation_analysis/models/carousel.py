@@ -7,8 +7,8 @@ from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 from apps.core.models.group_info import Groups
-from apps.core.models.maintainer_info import MaintainerInfo
 from apps.core.models.time_info import TimeInfo
+from apps.operation_analysis.models.maintainer import OperationAnalysisMaintainerInfo
 
 CAROUSEL_RESOURCE_TYPES = (
     ("dashboard", "仪表盘"),
@@ -30,7 +30,7 @@ _DWELL_VALIDATORS = [
 ]
 
 
-class CanvasCarousel(MaintainerInfo, TimeInfo, Groups):
+class CanvasCarousel(OperationAnalysisMaintainerInfo, TimeInfo, Groups):
     name = models.CharField(max_length=128, verbose_name="轮播名称", db_index=True)
     desc = models.TextField(verbose_name="描述", blank=True, null=True)
     default_dwell_seconds = models.PositiveIntegerField(
