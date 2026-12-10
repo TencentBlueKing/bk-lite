@@ -160,8 +160,16 @@ class Controller:
             raise BaseAppException("HTTP 监听端口必须是 1-65535 的数字")
 
     @staticmethod
+    def default_packetbeat_device(operating_system: str = "linux") -> str:
+        """Windows 默认按默认路由选网卡。
+
+        写死索引 0 会落到 WAN Miniport，link type 是 Raw，Packetbeat 8.15 直接退出。
+        """
+        return "default_route" if operating_system == "windows" else "any"
+
+    @staticmethod
     def normalize_packetbeat_device(device: str, operating_system: str = "linux") -> str:
-        default_device = "0" if operating_system == "windows" else "any"
+        default_device = Controller.default_packetbeat_device(operating_system)
         device_value = str(device or "").strip()
         if not device_value:
             return default_device
