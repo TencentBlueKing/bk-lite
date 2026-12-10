@@ -99,6 +99,44 @@ def merge_missing_env(stored_env, additions) -> dict | None:
     return merged
 
 
+def creation_env_from_counterpart(source_env, source_id, *, to_child: bool, new_id) -> dict:
+    """按新建任务的形状，从同类型另一半的 env 推出新行的 env。
+
+    新建任务时主配置存裸键 ``NAME``，子配置存 ``NAME__<子配置id>``。补主配置时剥掉来源子配置的后缀；
+    补子配置时给主配置的裸键加上新行自己的后缀。别的配置 id 的后缀不拷。
+    """
+    env = source_env if isinstance(source_env, dict) else {}
+    own_suffix = f"__{str(source_id or '').upper()}"
+    new_suffix = f"__{str(new_id or '').upper()}"
+    result = {}
+    for key, value in env.items():
+        text = str(key)
+        if "__" in text:
+            if not text.upper().endswith(own_suffix) or own_suffix == "__":
+                continue
+            bare = text[: -len(own_suffix)]
+        else:
+            bare = text
+        if not bare:
+            continue
+        name = f"{bare.upper()}{new_suffix}" if to_child else bare
+        result[name] = value
+    return result
+
+
+def plaintext_secrets_for_create(env_config) -> dict:
+    """节点新建配置时会把含 password 的键再加密一次。已是密文的先解开，避免套成两层。"""
+    env = env_config if isinstance(env_config, dict) else {}
+    result = {}
+    for key, value in env.items():
+        if "password" in str(key).lower() and value:
+            plain = _plaintext_from_ciphertext(value)
+            result[key] = plain if plain else value
+            continue
+        result[key] = value
+    return result
+
+
 def quote_unquoted_jinja(raw_content: str) -> str:
     """未加引号的 ``{{ var }}`` 会让 YAML 解析失败。先收成字符串，占位符本身保留。"""
     if not isinstance(raw_content, str) or "{{" not in raw_content:
@@ -221,17 +259,6 @@ def place_process_bare_env(node_mgmt, config_obj, sibling_envs=None) -> bool:
     sources = _with_own_child_env(node_mgmt, config_obj, sibling_envs)
     parent = _child_parent_configuration(node_mgmt, config_obj)
     separate_names = _plugin_collector_names(config_obj, parent)
-    if parent is not None:
-        from apps.node_mgmt.models.sidecar import NodeCollectorConfiguration
-
-        node_ids = list(
-            NodeCollectorConfiguration.objects.filter(collector_config_id=parent.get("id")).values_list("node_id", flat=True)
-        )
-        instance_id = getattr(config_obj, "monitor_instance_id", None) or getattr(
-            getattr(config_obj, "monitor_instance", None), "id", None
-        )
-        # 子配置挂在 Telegraf 上，不挂在 Oracle-Exporter 进程上。写裸键时仍要用这份子配置里已存的开关。
-        sources = merge_env_sources(sources, tagged_node_child_envs(node_ids, instance_id))
     if parent is None:
         if separate_names and _placeholders_for_names(separate_names):
             from apps.core.exceptions.base_app_exception import BaseAppException
@@ -372,7 +399,6 @@ def match_process_configurations(config_obj, node_ids, collector_names, sibling_
 
     节点心跳里的 configuration_id 就是这份配置的 id。已有主配置行、正文 instance_id、
     挂在这份进程上且打着本实例标签的子配置，都不需要进程上已经有待补的裸键。
-    同一节点上挂在 Telegraf 等其它采集器下、正文带本实例标签的子配置，也提供已存启动值。
     对上多份时只用非地址的已存值缩小到一份。缩不到一份就不猜，也不按地址或「只剩一份」去选。
     """
     from apps.monitor.models import CollectConfig
@@ -417,7 +443,6 @@ def match_process_configurations(config_obj, node_ids, collector_names, sibling_
             if content_tags_instance(content, instance_id):
                 attached.add(config_id)
     claimed = _process_ids_claimed_by_others(rows, instance_id, nodes, names, owners, plugin_id)
-    sibling_envs = merge_env_sources(sibling_envs, tagged_node_child_envs(nodes, instance_id))
     chosen = select_process_rows(
         rows,
         instance_id,
@@ -442,16 +467,16 @@ def select_process_rows(rows, instance_id, _instance, collector_names, sibling_e
         return []
     owned = [row for row in rows if _row_id(row) in set(base_ids or [])]
     if owned:
-        return _one_process_row(owned, collector_names, sibling_envs, claimed_ids)
+        return _one_process_row(owned, collector_names, sibling_envs, ())
+    linked = [row for row in rows if str(owners.get(_row_id(row)) or "") == str(instance_id or "")]
+    if linked:
+        return _one_process_row(linked, collector_names, sibling_envs, ())
     attached = [row for row in rows if _row_id(row) in set(attached_ids or [])]
     if attached:
         return _one_process_row(attached, collector_names, sibling_envs, claimed_ids)
     content_hits = [row for row in rows if content_tags_instance(getattr(row, "config_template", "") or "", instance_id)]
     if content_hits:
         return _one_process_row(content_hits, collector_names, sibling_envs, claimed_ids)
-    linked = [row for row in rows if str(owners.get(_row_id(row)) or "") == str(instance_id or "")]
-    if linked:
-        return _one_process_row(linked, collector_names, sibling_envs, claimed_ids)
     eligible = _usable_process_rows(rows, collector_names, sibling_envs, claimed_ids)
     return rows_matching_placeholder_values(
         eligible,
@@ -462,8 +487,12 @@ def select_process_rows(rows, instance_id, _instance, collector_names, sibling_e
 
 
 def _one_process_row(candidates, collector_names, sibling_envs, claimed_ids):
-    """肯定关联多于一份时，只用非地址的已存值缩到一份。缩不到就放弃这一组。"""
-    usable = _usable_process_rows(candidates, collector_names, sibling_envs, claimed_ids)
+    """肯定关联只有一份就用它。多于一份时，只用非地址的已存值缩到一份。缩不到就放弃这一组。"""
+    claimed = set(claimed_ids or [])
+    pool = [row for row in candidates or [] if _row_id(row) not in claimed]
+    if len(pool) == 1:
+        return pool
+    usable = _usable_process_rows(pool, collector_names, sibling_envs, ())
     if len(usable) == 1:
         return usable
     if len(usable) > 1:
@@ -565,46 +594,12 @@ def content_tags_instance(content, instance_id) -> bool:
     return wanted in instance_ids_in_content(content)
 
 
-def tagged_node_child_envs(node_ids, instance_id):
-    """同一节点上正文带本实例标签的子配置 env。父采集器是 Telegraf 时也算。"""
-    from apps.node_mgmt.models.sidecar import ChildConfig
-
-    wanted = str(instance_id or "")
-    nodes = [node_id for node_id in node_ids or [] if node_id]
-    if not wanted or not nodes:
-        return []
-    found = []
-    seen = set()
-    query = ChildConfig.objects.filter(collector_config__nodes__id__in=nodes, content__contains=wanted).values_list(
-        "id", "content", "env_config"
-    )
-    for child_id, content, env in query:
-        if child_id in seen or not content_tags_instance(content or "", wanted):
-            continue
-        seen.add(child_id)
-        found.append((child_id, env if isinstance(env, dict) else {}))
-    return found
-
-
-def merge_env_sources(primary, extra):
-    """按配置 id 合并启动值来源。同一行只留先出现的那份。"""
-    merged = []
-    seen = set()
-    for config_id, env in list(primary or []) + list(extra or []):
-        key = str(config_id or "")
-        if key in seen:
-            continue
-        seen.add(key)
-        merged.append((config_id, env if isinstance(env, dict) else {}))
-    return merged
-
-
 def choose_missing_child(candidates, instance_id, *, host=None, port=None):
     """监控侧子配置丢了时，决定挂回哪一份节点子配置。
 
     ``candidates`` 是 ``(id, content, env, owner_instance_id)``。
-    正文有本实例标签且只有一份时挂回。没有标签时，节点上只剩一份、且已存地址不和本实例冲突，也挂回。
-    有多份对不上，或这一份的地址和本实例不同，就返回 blocked，调用方不得再新建一份。
+    正文有本实例标签且只有一份时挂回。没有标签时，节点上只剩一份、且已存主机和本实例一致（端口已知也要一致），也挂回。
+    有多份对不上，或主机对不上、不知道本实例主机，就返回 blocked，调用方不得再新建一份。
     节点上没有这种子配置时返回 create。
     """
     wanted = str(instance_id or "")
@@ -634,24 +629,25 @@ def choose_missing_child(candidates, instance_id, *, host=None, port=None):
         return tagged[0], "adopt"
     if tagged or tagged_owned_by_other:
         return None, "blocked"
-    if len(ambiguous) == 1 and not _stored_endpoint_contradicts(ambiguous[0][1], host, port):
+    if len(ambiguous) == 1 and _stored_endpoint_matches(ambiguous[0][1], host, port):
         return ambiguous[0][0], "adopt"
     if ambiguous:
         return None, "blocked"
     return None, "create"
 
 
-def _stored_endpoint_contradicts(env, host, port) -> bool:
-    """子配置里已经写明的主机或端口和本实例不同。缺键不算冲突。"""
-    if host:
-        current = _env_bare_value(env, "HOST") or _env_bare_value(env, "IP")
-        if current is not None and current != str(host).strip():
-            return True
-    if port:
-        current = _env_bare_value(env, "PORT")
-        if current is not None and current != str(port).strip():
-            return True
-    return False
+def _stored_endpoint_matches(env, host, port) -> bool:
+    """子配置里已存的主机等于本实例主机；双方都有端口时端口也要相等。没标签时只有这样才能认成本实例的。"""
+    wanted_host = str(host or "").strip()
+    if not wanted_host:
+        return False
+    current = _env_bare_value(env, "HOST") or _env_bare_value(env, "IP")
+    if current != wanted_host:
+        return False
+    current_port = _env_bare_value(env, "PORT")
+    if port and current_port is not None and current_port != str(port).strip():
+        return False
+    return True
 
 
 def env_matches_instance(env, instance) -> bool:

@@ -473,7 +473,10 @@ class CollectConfigUpdateService:
 
     @staticmethod
     def _ensure_missing_rows(node_mgmt, plugin, configs):
-        """插件同时有 base/child 模板、实例却缺一行时，按当前模板补建并挂到已有父配置。"""
+        """实例已有某类型的一半、缺另一半时，按当前模板补建并挂到已有父配置。
+
+        接入时没选的类型两半都没有，不补，避免重新下发多出用户没开的采集。
+        """
         if not configs:
             return []
         templates = list(MonitorPluginConfigTemplate.objects.filter(plugin=plugin))
@@ -485,7 +488,10 @@ class CollectConfigUpdateService:
             present = present_child if is_child else present_base
             if template.type in present:
                 continue
-            row = CollectConfigUpdateService._create_missing_row(node_mgmt, plugin, configs, template, is_child)
+            counterpart = [row for row in configs if row.config_type == template.type and bool(row.is_child) != is_child]
+            if not counterpart:
+                continue
+            row = CollectConfigUpdateService._create_missing_row(node_mgmt, plugin, counterpart + configs, template, is_child)
             if row is None:
                 continue
             current = next((item for item in configs if item.id == row.id), None)
@@ -637,12 +643,14 @@ class CollectConfigUpdateService:
         from apps.monitor.services.collect_config_rerender import (
             _ui_fields,
             child_env_sources,
+            creation_env_from_counterpart,
             merged_env_for_redispatch,
+            plaintext_secrets_for_create,
             rendered_blocks_missing_row,
             restore_disk_template_variables,
             task_secret_envs,
         )
-        from apps.monitor.utils.plugin_controller import Controller
+        from apps.monitor.utils.plugin_controller import Controller, drop_blank_oracle_restart_interval
         from apps.node_mgmt.models.sidecar import CollectorConfiguration
 
         source = configs[0]
@@ -713,11 +721,15 @@ class CollectConfigUpdateService:
         placeholder.monitor_plugin_id = plugin.id
         placeholder.monitor_instance_id = instance.id
         placeholder.monitor_instance = instance
+        # 新建任务时主配置拿全部裸键、子配置拿同一批键加后缀。补建按同样形状从另一半拷，不只补启动占位符。
+        base_env = creation_env_from_counterpart(stored_env, source.id, to_child=is_child, new_id=config_id)
         env_config = merged_env_for_redispatch(
             placeholder,
-            {},
+            base_env,
             sibling_envs=child_env_sources(node_mgmt, source),
-        ) or {}
+        ) or base_env
+        env_config = drop_blank_oracle_restart_interval(env_config, collector=plugin.collector, config_type=template.type)
+        env_config = plaintext_secrets_for_create(env_config)
         try:
             if not is_child and not CollectorConfiguration.objects.filter(id=config_id).exists():
                 node_mgmt.batch_create_configs_and_child_configs(
@@ -1289,6 +1301,7 @@ class CollectConfigUpdateService:
                 continue
             if instance_updated:
                 updated.append(instance_id)
+                CollectConfigUpdateService._restart_failed_process(instance_id, plugin)
             elif instance_edited:
                 skipped.append({"instance_id": instance_id, "reason": "hand_edited"})
             else:
@@ -1302,6 +1315,23 @@ class CollectConfigUpdateService:
             len(failed),
         )
         return {"updated": updated, "skipped": skipped, "failed": failed}
+
+    @staticmethod
+    def _restart_failed_process(instance_id, plugin):
+        """配置写好后，实例所在节点上这个插件的采集器仍是失败就立即 restart。下发失败不影响已写入的配置。"""
+        from apps.node_mgmt.tasks.collector_auto_restart import restart_failed_collector_on_nodes
+
+        collector_name = str(plugin.collector or plugin.name or "").strip()
+        try:
+            node_ids = CollectConfigUpdateService._instance_node_ids(instance_id)
+            restart_failed_collector_on_nodes(node_ids, collector_name)
+        except Exception as exc:
+            logger.warning(
+                "event=collect_config_restart_skipped instance_id=%s plugin_id=%s failed_stage=restart error_type=%s",
+                instance_id,
+                plugin.id,
+                type(exc).__name__,
+            )
 
     @staticmethod
     def mark_hand_edited(config_obj: CollectConfig, rendered_content: str, acknowledge_plugin: bool = False):
