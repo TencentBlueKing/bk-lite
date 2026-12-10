@@ -49,6 +49,35 @@ def test_search_role_list(super_client):
     assert data[0]["description"] == "cmdb role"
 
 
+def test_search_role_list_orders_by_creation(super_client):
+    early = Role.objects.create(name="zzz", app="cmdb")
+    late = Role.objects.create(name="aaa", app="cmdb")
+    resp = super_client.post(f"{BASE}/search_role_list/", {"client_id": ["cmdb"]}, format="json")
+    assert resp.status_code == 200
+    assert [row["id"] for row in resp.json()["data"]] == [early.id, late.id]
+
+
+def test_search_role_list_pins_module_roles_before_creation_order(super_client):
+    custom = Role.objects.create(name="admin", app="cmdb")
+    module_admin = Role.objects.create(name="module_admin", app="cmdb")
+    later = Role.objects.create(name="normal", app="cmdb")
+    module_auditor = Role.objects.create(name="module_auditor", app="cmdb")
+    resp = super_client.post(f"{BASE}/search_role_list/", {"client_id": ["cmdb"]}, format="json")
+    assert resp.status_code == 200
+    assert [row["name"] for row in resp.json()["data"]] == [
+        "module_admin",
+        "module_auditor",
+        custom.name,
+        later.name,
+    ]
+    assert [row["id"] for row in resp.json()["data"]] == [
+        module_admin.id,
+        module_auditor.id,
+        custom.id,
+        later.id,
+    ]
+
+
 def test_get_role_tree(super_client):
     role = Role.objects.create(name="ra", app="cmdb")
     resp = super_client.post(
