@@ -214,6 +214,7 @@ OPTIONAL_RECIPIENT_CHANNEL_TYPES = {
     ChannelChoices.ENTERPRISE_WECHAT_BOT,
     ChannelChoices.FEISHU_BOT,
     ChannelChoices.DINGTALK_BOT,
+    ChannelChoices.TEAMS_BOT,
     ChannelChoices.CUSTOM_WEBHOOK,
 }
 RICH_TEXT_CHANNEL_TYPES = {
@@ -565,7 +566,7 @@ def dispatch_notification(
     if links:
         if not workflow_signed:
             return _internal_auth_failure()
-        if channel.channel_type not in (RICH_TEXT_CHANNEL_TYPES | {ChannelChoices.EMAIL, ChannelChoices.CUSTOM_WEBHOOK}):
+        if channel.channel_type not in (RICH_TEXT_CHANNEL_TYPES | {ChannelChoices.EMAIL, ChannelChoices.CUSTOM_WEBHOOK, ChannelChoices.TEAMS_BOT}):
             return _notification_failure("invalid_payload", "该渠道不支持附件下载链接。")
 
     if capability["delivery_mode"] == "alert_event_copy":
@@ -780,6 +781,14 @@ def send_msg_with_channel(
         )
     elif channel_obj.channel_type in {ChannelChoices.SMS, ChannelChoices.VOICE}:
         return send_cloud_notification(channel_obj, title, content, receivers, template_params=template_params)
+    elif channel_obj.channel_type == ChannelChoices.TEAMS_BOT:
+        mention_text, mention_targets, _at_mobiles = mentions_for_group_channel(channel_obj, receivers if append_receivers else None)
+        return send_by_teams_bot(
+            channel_obj,
+            title,
+            _with_group_mention(content, mention_text, "\n"),
+            mention_targets=mention_targets,
+        )
     elif channel_obj.channel_type == ChannelChoices.CUSTOM_WEBHOOK:
         return send_by_custom_webhook(channel_obj, content, receivers if append_receivers else [])
     elif channel_obj.channel_type == ChannelChoices.NATS:

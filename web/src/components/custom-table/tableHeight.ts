@@ -1,5 +1,8 @@
 export const MIN_TABLE_BODY_HEIGHT = 160;
 
+// 父级比子元素高出这么多，说明高度是外面给定的，而不是被内容撑开的。
+const IMPOSED_PARENT_SLACK_PX = 8;
+
 type TableSize = 'small' | 'middle' | 'large';
 
 interface ResolveTableDimensionsOptions {
@@ -114,6 +117,54 @@ export const resolveTableDimensions = ({
     tableHeight: Math.max(0, parentHeight - fixedHeight),
     containerHeight: parentHeight,
   };
+};
+
+interface ParentHeightCopyInput {
+  scrollY: number | string | undefined | null;
+  hasPagination: boolean;
+  flexGrow: number;
+  slack: number;
+  locked: boolean;
+  suppressed: boolean;
+}
+
+// 带分页且没写 scroll.y 时，表格会把高度设成父级 clientHeight。
+// 父级若按内容撑开，这次赋值会把标题、内边距再算进去，下一帧父级更高，滚动条一直往下长。
+// flex-grow 或已经高出内容的父级，高度来自外层，赋值不会把父级撑高。
+export const shouldCopyParentHeight = ({
+  scrollY,
+  hasPagination,
+  flexGrow,
+  slack,
+  locked,
+  suppressed,
+}: ParentHeightCopyInput): boolean => {
+  if (suppressed || !hasPagination) return false;
+  if (scrollY !== undefined && scrollY !== null) return false;
+  if (locked || flexGrow > 0) return true;
+  return slack >= IMPOSED_PARENT_SLACK_PX;
+};
+
+const readPx = (value: string): number => {
+  const parsed = Number.parseFloat(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+export const measureParentContentSlack = (parent: HTMLElement): number => {
+  const style = getComputedStyle(parent);
+  const contentBox = parent.clientHeight - readPx(style.paddingTop) - readPx(style.paddingBottom);
+  const children = Array.from(parent.children);
+  let used = 0;
+  for (const node of children) {
+    if (!(node instanceof HTMLElement)) continue;
+    const childStyle = getComputedStyle(node);
+    used += node.offsetHeight + readPx(childStyle.marginTop) + readPx(childStyle.marginBottom);
+  }
+  const rowGap = readPx(style.rowGap);
+  if (rowGap > 0 && children.length > 1) {
+    used += rowGap * (children.length - 1);
+  }
+  return contentBox - used;
 };
 
 export const createRafScheduler = (

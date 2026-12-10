@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveTableDimensions } from './tableHeight';
+import { resolveTableDimensions, shouldCopyParentHeight } from './tableHeight';
 
 describe('resolveTableDimensions', () => {
   it('viewport calc taller than the drawer parent overflows the body', () => {
@@ -64,6 +64,34 @@ describe('resolveTableDimensions', () => {
     expect(dimensions.containerHeight).toBe(712);
   });
 
+  it('keeps an unpaginated middle viewport table on the pre-density outer box', () => {
+    const viewportHeight = 840;
+    const dimensions = resolveTableDimensions({
+      scrollY: 'calc(100vh - 450px)',
+      viewportHeight,
+      parentHeight: 0,
+      size: 'middle',
+      hasPagination: false,
+    });
+    expect(dimensions.tableHeight).toBe(410);
+    expect(viewportHeight - (dimensions.tableHeight ?? 0)).toBe(430);
+    expect(dimensions.containerHeight).toBe(445);
+  });
+
+  it('keeps an unpaginated small viewport table on the pre-density outer box', () => {
+    const viewportHeight = 800;
+    const dimensions = resolveTableDimensions({
+      scrollY: 'calc(100vh - 430px)',
+      viewportHeight,
+      parentHeight: 0,
+      size: 'small',
+      hasPagination: false,
+    });
+    expect(dimensions.tableHeight).toBe(382);
+    expect(viewportHeight - (dimensions.tableHeight ?? 0)).toBe(418);
+    expect(dimensions.containerHeight).toBe(417);
+  });
+
   it('fills the parent with the shorter middle header and does not shrink the container', () => {
     expect(resolveTableDimensions({
       scrollY: undefined,
@@ -121,6 +149,88 @@ describe('resolveTableDimensions', () => {
     };
     expect(resolveTableDimensions({ ...shared, size: 'small' }).tableHeight).toBe(400 - 35 - 37);
     expect(resolveTableDimensions({ ...shared, size: 'large' }).tableHeight).toBe(400 - 43 - 41);
+  });
+
+  it('does not copy a content-sized parent that already matches its children', () => {
+    expect(shouldCopyParentHeight({
+      scrollY: undefined,
+      hasPagination: true,
+      flexGrow: 0,
+      slack: 2,
+      locked: false,
+      suppressed: false,
+    })).toBe(false);
+  });
+
+  it('keeps copying a flex slot and an already imposed parent height', () => {
+    expect(shouldCopyParentHeight({
+      scrollY: undefined,
+      hasPagination: true,
+      flexGrow: 1,
+      slack: 0,
+      locked: false,
+      suppressed: false,
+    })).toBe(true);
+    expect(shouldCopyParentHeight({
+      scrollY: undefined,
+      hasPagination: true,
+      flexGrow: 0,
+      slack: 240,
+      locked: false,
+      suppressed: false,
+    })).toBe(true);
+  });
+
+  it('stops copying after a parent grew, and ignores an explicit scroll.y', () => {
+    expect(shouldCopyParentHeight({
+      scrollY: undefined,
+      hasPagination: true,
+      flexGrow: 1,
+      slack: 400,
+      locked: true,
+      suppressed: true,
+    })).toBe(false);
+    expect(shouldCopyParentHeight({
+      scrollY: 'auto',
+      hasPagination: true,
+      flexGrow: 0,
+      slack: 0,
+      locked: false,
+      suppressed: false,
+    })).toBe(false);
+  });
+
+  it('does not feed a content-sized parent when the table hugs its rows', () => {
+    const siblingHeight = 42;
+    let parentHeight = 200;
+    for (let step = 0; step < 5; step += 1) {
+      const dimensions = resolveTableDimensions({
+        scrollY: 'auto',
+        viewportHeight: 900,
+        parentHeight,
+        size: 'middle',
+        hasPagination: true,
+      });
+      expect(dimensions.containerHeight).toBeUndefined();
+      parentHeight = siblingHeight + (dimensions.containerHeight ?? 120);
+    }
+    expect(parentHeight).toBe(siblingHeight + 120);
+  });
+
+  it('grows when a paginated table copies the height of a content-sized parent', () => {
+    const siblingHeight = 42;
+    let parentHeight = 200;
+    for (let step = 0; step < 5; step += 1) {
+      const dimensions = resolveTableDimensions({
+        scrollY: undefined,
+        viewportHeight: 900,
+        parentHeight,
+        size: 'middle',
+        hasPagination: true,
+      });
+      parentHeight = siblingHeight + (dimensions.containerHeight ?? 0);
+    }
+    expect(parentHeight).toBeGreaterThan(400);
   });
 
   it('leaves an unpaginated table unconstrained when scroll.y is omitted', () => {

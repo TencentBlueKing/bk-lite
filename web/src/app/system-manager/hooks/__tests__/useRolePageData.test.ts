@@ -68,13 +68,13 @@ describe('roleDetailTabKeys', () => {
     ]);
   });
 
-  it('omits the permissions tab for admin', () => {
-    expect(roleDetailTabKeys('admin')).toEqual(['users', 'organizations']);
+  it('keeps permissions for admin', () => {
+    expect(roleDetailTabKeys('admin')).toEqual(['permissions', 'users', 'organizations']);
   });
 
-  it('omits permissions and organizations for module builtin roles', () => {
-    expect(roleDetailTabKeys('module_admin')).toEqual(['users']);
-    expect(roleDetailTabKeys('module_auditor')).toEqual(['users']);
+  it('shows a read-only permissions tab for module builtin roles', () => {
+    expect(roleDetailTabKeys('module_admin')).toEqual(['permissions', 'users']);
+    expect(roleDetailTabKeys('module_auditor')).toEqual(['permissions', 'users']);
   });
 });
 
@@ -158,6 +158,32 @@ describe('useRoleList clientId', () => {
     expect(getRoles).toHaveBeenLastCalledWith({ client_id: 'monitor' });
     expect(getAllMenus).toHaveBeenLastCalledWith({ params: { client_id: 'monitor' } });
     expect(result.current.selectedRole).toEqual({ id: 2, name: 'monitor-admin' });
+  });
+});
+
+describe('useRoleList update', () => {
+  it('refreshes the open role after its description is saved', async () => {
+    getRoles
+      .mockResolvedValueOnce([{ id: 7, name: 'CSCS', description: '' }])
+      .mockResolvedValueOnce([{ id: 7, name: 'CSCS', description: '值班说明' }]);
+    updateRole.mockResolvedValue(undefined);
+
+    const { result } = renderHook(() => useRoleList({ clientId: 'monitor', t: (key) => key }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.selectedRole).toEqual({ id: 7, name: 'CSCS', description: '' });
+
+    await act(async () => {
+      await result.current.handleUpdateRole(7, 'CSCS', '值班说明');
+    });
+
+    expect(updateRole).toHaveBeenCalledWith({
+      role_id: 7,
+      role_name: 'CSCS',
+      description: '值班说明',
+    });
+    expect(result.current.selectedRole).toEqual({ id: 7, name: 'CSCS', description: '值班说明' });
   });
 });
 

@@ -11,12 +11,13 @@ import { ChannelType } from "@/app/system-manager/types/channel";
 import { useChannelApi } from "@/app/system-manager/api/channel";
 import PermissionWrapper from "@/components/permission";
 
-const WEBHOOK_SUB_TYPES: ChannelType[] = ['enterprise_wechat_bot', 'feishu_bot', 'dingtalk_bot', 'custom_webhook'];
+const WEBHOOK_SUB_TYPES: ChannelType[] = ['enterprise_wechat_bot', 'feishu_bot', 'dingtalk_bot', 'teams_bot', 'custom_webhook'];
 
 const SUB_TYPE_LABEL_KEYS: Record<string, string> = {
   enterprise_wechat_bot: 'system.channel.settings.subTypeEnterpriseWechat',
   feishu_bot: 'system.channel.settings.subTypeFeishu',
   dingtalk_bot: 'system.channel.settings.subTypeDingtalk',
+  teams_bot: 'system.channel.settings.subTypeTeams',
   custom_webhook: 'system.channel.settings.subTypeCustom',
 };
 

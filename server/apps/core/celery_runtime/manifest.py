@@ -39,6 +39,7 @@ TASK_ROUTES = {
     "apps.cmdb.tasks.celery_tasks.enrich_scan_middleware_snapshots": "background",
     "apps.cmdb.tasks.celery_tasks.execute_collect_tool_debug_task": "background",
     "apps.cmdb.tasks.celery_tasks.execute_first_collection_run": "background",
+    "apps.cmdb.tasks.celery_tasks.expire_immediate_collection_runs": "state",
     "apps.cmdb.tasks.celery_tasks.execute_ipam_reconcile_task": "background",
     "apps.cmdb.tasks.celery_tasks.finalize_scan_execution": "state",
     "apps.cmdb.tasks.celery_tasks.full_sync_auto_association_rule_task": "background",

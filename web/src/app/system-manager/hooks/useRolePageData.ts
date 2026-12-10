@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { message } from 'antd';
 import type { FormInstance } from 'antd';
 import { useRoleApi } from '@/app/system-manager/api/application';
 import { invalidateAppMenus } from '@/context/permissions';
+import { permissionSelectionSignature } from '@/app/system-manager/utils/roleMenuCheckedKeys';
 import type { Role, User, Menu } from '@/app/system-manager/types/application';
 import { isModuleBuiltinRole } from '@/app/system-manager/utils/moduleRoles';
 
@@ -10,10 +11,7 @@ export type RoleDetailTabKey = 'permissions' | 'users' | 'organizations';
 
 export function roleDetailTabKeys(roleName?: string | null): RoleDetailTabKey[] {
   if (isModuleBuiltinRole(roleName)) {
-    return ['users'];
-  }
-  if (roleName === 'admin') {
-    return ['users', 'organizations'];
+    return ['permissions', 'users'];
   }
   return ['permissions', 'users', 'organizations'];
 }
@@ -102,7 +100,13 @@ export function useRoleList({ clientId, t }: UseRoleListParams) {
       role_name: roleName,
       description,
     });
-    await fetchRoles();
+    const roles = await fetchRoles();
+    setSelectedRole((current) => {
+      if (!current) {
+        return current;
+      }
+      return roles.find((role) => role.id === current.id) ?? current;
+    });
     message.success(t('common.updateSuccess'));
   }, [updateRole, fetchRoles, t]);
 
@@ -291,8 +295,22 @@ interface UsePermissionTabParams {
 export function usePermissionTab({ selectedRole, t }: UsePermissionTabParams) {
   const [permissionsCheckedKeys, setPermissionsCheckedKeys] = useState<{ [key: string]: string[] }>({});
   const [loading, setLoading] = useState(false);
+  const savedKeysRef = useRef<Record<string, string[]>>({});
+  const savedSignatureRef = useRef('');
 
   const { getRoleMenus, setRoleMenus } = useRoleApi();
+
+  const acceptPermissionsCheckedKeys = useCallback((keys: Record<string, string[]>) => {
+    savedKeysRef.current = Object.fromEntries(
+      Object.entries(keys).map(([menuName, operations]) => [menuName, [...operations]]),
+    );
+    savedSignatureRef.current = permissionSelectionSignature(keys);
+    setPermissionsCheckedKeys(keys);
+  }, []);
+
+  const revertPermissionsCheckedKeys = useCallback(() => {
+    setPermissionsCheckedKeys(savedKeysRef.current);
+  }, []);
 
   const fetchRolePermissions = useCallback(async (role: Role) => {
     setLoading(true);
@@ -304,13 +322,13 @@ export function usePermissionTab({ selectedRole, t }: UsePermissionTabParams) {
         acc[name].push(...operations);
         return acc;
       }, {});
-      setPermissionsCheckedKeys(permissionsMap);
+      acceptPermissionsCheckedKeys(permissionsMap);
     } catch (error) {
       console.error(`${t('common.fetchFailed')}:`, error);
     } finally {
       setLoading(false);
     }
-  }, [getRoleMenus, t]);
+  }, [acceptPermissionsCheckedKeys, getRoleMenus, t]);
 
   const handleConfirmPermissions = useCallback(async () => {
     if (!selectedRole) return;
@@ -325,6 +343,7 @@ export function usePermissionTab({ selectedRole, t }: UsePermissionTabParams) {
         role_name: selectedRole.name,
         menus
       });
+      acceptPermissionsCheckedKeys(permissionsCheckedKeys);
       invalidateAppMenus();
       message.success(t('common.updateSuccess'));
     } catch (error) {
@@ -333,11 +352,16 @@ export function usePermissionTab({ selectedRole, t }: UsePermissionTabParams) {
     } finally {
       setLoading(false);
     }
-  }, [selectedRole, permissionsCheckedKeys, setRoleMenus, t]);
+  }, [acceptPermissionsCheckedKeys, selectedRole, permissionsCheckedKeys, setRoleMenus, t]);
+
+  const permissionsDirty = permissionSelectionSignature(permissionsCheckedKeys) !== savedSignatureRef.current;
 
   return {
     permissionsCheckedKeys,
     setPermissionsCheckedKeys,
+    acceptPermissionsCheckedKeys,
+    revertPermissionsCheckedKeys,
+    permissionsDirty,
     loading,
     fetchRolePermissions,
     handleConfirmPermissions

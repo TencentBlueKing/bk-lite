@@ -624,7 +624,7 @@ const ChartContent = ({
                   virtual
                   size="small"
                   rowKey="timestamp"
-                  scroll={{ x: '100%', y: algorithmType === DatasetType.ANOMALY_DETECTION ? tableScrollHeight : 'calc(100vh - 141px)' }}
+                  scroll={{ x: '100%', y: algorithmType === DatasetType.ANOMALY_DETECTION ? tableScrollHeight : 'calc(100vh - 160px)' }}
                   columns={colmuns}
                   dataSource={pagedData}
                 />

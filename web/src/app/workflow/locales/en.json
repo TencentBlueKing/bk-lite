@@ -971,6 +971,7 @@
       "notificationTypeWecomBot": "WeCom Bot",
       "notificationTypeFeishuBot": "Feishu Bot",
       "notificationTypeDingtalkBot": "DingTalk Bot",
+      "notificationTypeTeamsBot": "Teams Bot",
       "notificationTypeCustomWebhook": "Custom Webhook",
       "webhookExampleToken": "Generated after you click Listen for a test request",
       "webhookExampleBody": "Replace this with real business data",

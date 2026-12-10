@@ -43,6 +43,7 @@ class ChannelSerializer(UsernameSerializer):
         ChannelChoices.ENTERPRISE_WECHAT_BOT: ["webhook_url"],
         ChannelChoices.FEISHU_BOT: ["webhook_url", "sign_secret"],
         ChannelChoices.DINGTALK_BOT: ["webhook_url", "sign_secret"],
+        ChannelChoices.TEAMS_BOT: ["webhook_url"],
         ChannelChoices.CUSTOM_WEBHOOK: ["webhook_url"],
         ChannelChoices.SMS: list(CLOUD_SECRET_FIELDS),
         ChannelChoices.VOICE: list(CLOUD_SECRET_FIELDS),

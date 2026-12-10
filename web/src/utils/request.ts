@@ -122,9 +122,33 @@ const handleResponse = (response: AxiosResponse) => {
   return data;
 };
 
+/**
+ * Next.js redirects `/foo/` → `/foo` with 308 before the BFF route runs.
+ * `api/proxy/[...path]` adds Django's trailing slash when it forwards.
+ * The browser URL must not end with `/`, or the redirect becomes a second request.
+ */
+export function stripBrowserTrailingSlash(url: string): string {
+  if (!url || /^[a-z][a-z\d+\-.]*:\/\//i.test(url)) {
+    return url;
+  }
+  const hashIndex = url.indexOf('#');
+  const hash = hashIndex >= 0 ? url.slice(hashIndex) : '';
+  const withoutHash = hashIndex >= 0 ? url.slice(0, hashIndex) : url;
+  const queryIndex = withoutHash.indexOf('?');
+  const query = queryIndex >= 0 ? withoutHash.slice(queryIndex) : '';
+  const path = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
+  if (path.length <= 1 || !path.endsWith('/')) {
+    return url;
+  }
+  return `${path.replace(/\/+$/, '')}${query}${hash}`;
+}
+
 // Register interceptors once at module level
 apiClient.interceptors.request.use(
   async (config: InternalAxiosRequestConfig) => {
+    if (typeof config.url === 'string') {
+      config.url = stripBrowserTrailingSlash(config.url);
+    }
     if (isScreenDisplayRequest(config.url)) {
       config.withCredentials = true;
       config.headers.delete('Authorization');

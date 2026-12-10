@@ -1,6 +1,7 @@
 import React from 'react';
+import '@ant-design/v5-patch-for-react-19';
 import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { MenuItem } from '@/types/index';
 import AppManageLayout from '../layout';
@@ -33,16 +34,6 @@ vi.mock('@/components/icon', () => ({
 
 vi.mock('@/components/ellipsis-with-tooltip', () => ({
   default: ({ text }: { text: React.ReactNode }) => <span>{text}</span>,
-}));
-
-vi.mock('@/app/system-manager/api/user', () => ({
-  useUserApi: () => ({
-    getClientDetail: vi.fn().mockResolvedValue({
-      name: 'demo',
-      display_name: '演示应用',
-      description: '应用说明',
-    }),
-  }),
 }));
 
 vi.mock('@/context/client', () => ({
@@ -120,6 +111,22 @@ vi.mock('@/context/permissions', () => ({
   usePermissions: () => ({ menus }),
 }));
 
+beforeAll(() => {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
+});
+
 afterEach(() => {
   cleanup();
   search = 'clientId=demo';
@@ -127,7 +134,7 @@ afterEach(() => {
 });
 
 describe('system-manager application manage screen mode', () => {
-  it('keeps the self-mounted side menu and page header without screen', async () => {
+  it('keeps the side menu and app select without screen', async () => {
     render(
       <AppManageLayout>
         管理正文
@@ -136,8 +143,10 @@ describe('system-manager application manage screen mode', () => {
 
     expect(await screen.findByRole('link', { name: /基本信息/ })).not.toBeNull();
     expect(screen.getByRole('link', { name: /OAuth/ })).not.toBeNull();
+    expect(screen.getByLabelText('system.application.title')).not.toBeNull();
     expect(await screen.findByText('演示应用')).not.toBeNull();
-    expect(screen.getByText('system.application.switchApp').closest('button')?.className).toContain('ant-btn-link');
+    expect(screen.queryByText('Custom App')).toBeNull();
+    expect(screen.queryByText('system.application.switchApp')).toBeNull();
     expect(screen.getByText('管理正文')).not.toBeNull();
   });
 
@@ -156,7 +165,7 @@ describe('system-manager application manage screen mode', () => {
     expect(container.firstElementChild?.className).toContain('min-h-0');
   });
 
-  it('hides the self-mounted side menu in screen mode and keeps the page header', async () => {
+  it('hides the side menu in screen mode and keeps the app select', async () => {
     search = 'clientId=demo&screen=true';
 
     render(

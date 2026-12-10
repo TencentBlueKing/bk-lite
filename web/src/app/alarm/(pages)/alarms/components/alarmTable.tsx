@@ -126,6 +126,13 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       onCell: (record) => getAlarmDetailTriggerCellProps(record, 'title', onOpenDetail),
     },
     {
+      title: t('alarms.alertObject'),
+      dataIndex: 'resource_name',
+      key: 'resource_name',
+      width: 180,
+      render: (_: unknown, { resource_name }: AlarmTableDataItem) => resource_name || '--',
+    },
+    {
       title: t('alarms.alertContent'),
       dataIndex: 'content',
       key: 'content',

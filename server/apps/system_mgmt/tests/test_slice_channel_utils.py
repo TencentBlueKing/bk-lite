@@ -186,6 +186,103 @@ def test_send_by_dingtalk_bot_带签名拼到url(mocker):
     assert payload["markdown"]["title"] == "标题"
 
 
+# ----------------------- send_by_teams_bot -----------------------
+
+
+def test_send_by_teams_bot_无url():
+    ch = _make_channel(ChannelChoices.TEAMS_BOT, {})
+    result = channel_utils.send_by_teams_bot(ch, "t", "c")
+    assert result["result"] is False
+    assert "webhook_url" in result["message"]
+
+
+def test_send_by_teams_bot_adaptive_card全宽且202空正文成功(mocker):
+    ch = _make_channel(
+        ChannelChoices.TEAMS_BOT,
+        {"webhook_url": "https://prod-00.westus.logic.azure.com/workflows/abc/triggers/manual/paths/invoke"},
+    )
+    fake_resp = mocker.Mock()
+    fake_resp.status_code = 202
+    fake_resp.json.side_effect = requests.exceptions.JSONDecodeError("Expecting value", "", 0)
+    post = mocker.patch("apps.system_mgmt.utils.channel_utils.requests.post", return_value=fake_resp)
+
+    result = channel_utils.send_by_teams_bot(ch, "标题", "正文")
+
+    assert result == {"result": True}
+    assert post.call_args.kwargs["timeout"] == 10
+    payload = post.call_args.kwargs["json"]
+    attachment = payload["attachments"][0]
+    card = attachment["content"]
+    assert payload["type"] == "message"
+    assert attachment["contentType"] == "application/vnd.microsoft.card.adaptive"
+    assert card["msteams"] == {"width": "Full"}
+    assert card["body"] == [
+        {"type": "TextBlock", "text": "标题", "weight": "Bolder", "wrap": True},
+        {"type": "TextBlock", "text": "正文", "wrap": True},
+    ]
+
+
+def test_send_by_teams_bot_空标题省略标题块(mocker):
+    ch = _make_channel(ChannelChoices.TEAMS_BOT, {"webhook_url": "https://example.com/hook"})
+    fake_resp = mocker.Mock()
+    fake_resp.status_code = 200
+    fake_resp.json.return_value = {"ok": True}
+    post = mocker.patch("apps.system_mgmt.utils.channel_utils.requests.post", return_value=fake_resp)
+
+    result = channel_utils.send_by_teams_bot(ch, "  ", "正文")
+
+    assert result == {"ok": True}
+    assert post.call_args.kwargs["json"]["attachments"][0]["content"]["body"] == [{"type": "TextBlock", "text": "正文", "wrap": True}]
+
+
+def test_send_by_teams_bot_内网被ssrf拦截(mocker):
+    ch = _make_channel(ChannelChoices.TEAMS_BOT, {"webhook_url": "http://127.0.0.1/x"})
+    post = mocker.patch("apps.system_mgmt.utils.channel_utils.requests.post")
+    result = channel_utils.send_by_teams_bot(ch, "t", "c")
+    assert result["result"] is False
+    post.assert_not_called()
+
+
+def test_send_by_teams_bot_非2xx不回传响应密钥(mocker):
+    ch = _make_channel(ChannelChoices.TEAMS_BOT, {"webhook_url": "https://example.com/hook"})
+    fake_resp = mocker.Mock()
+    fake_resp.status_code = 401
+    fake_resp.json.return_value = {"error": {"message": "sig-secret"}}
+    mocker.patch("apps.system_mgmt.utils.channel_utils.requests.post", return_value=fake_resp)
+
+    result = channel_utils.send_by_teams_bot(ch, "t", "c")
+
+    assert result == {"result": False, "message": "failed to send custom webhook message"}
+    assert "sig-secret" not in str(result)
+
+
+def test_send_by_teams_bot_mentions_merge_into_msteams(mocker):
+    ch = _make_channel(ChannelChoices.TEAMS_BOT, {"webhook_url": "https://example.com/hook"})
+    fake_resp = mocker.Mock()
+    fake_resp.status_code = 202
+    fake_resp.json.side_effect = requests.exceptions.JSONDecodeError("Expecting value", "", 0)
+    post = mocker.patch("apps.system_mgmt.utils.channel_utils.requests.post", return_value=fake_resp)
+
+    result = channel_utils.send_by_teams_bot(
+        ch,
+        "标题",
+        "hello\n<at>Alice</at>",
+        mention_targets=[{"id": "aad-object-id", "name": "Alice", "text": "<at>Alice</at>"}],
+    )
+
+    assert result == {"result": True}
+    card = post.call_args.kwargs["json"]["attachments"][0]["content"]
+    assert card["msteams"]["width"] == "Full"
+    assert card["msteams"]["entities"] == [
+        {
+            "type": "mention",
+            "text": "<at>Alice</at>",
+            "mentioned": {"id": "aad-object-id", "name": "Alice"},
+        }
+    ]
+    assert card["body"][-1]["text"] == "hello\n<at>Alice</at>"
+
+
 # ----------------------- send_by_custom_webhook -----------------------
 
 
