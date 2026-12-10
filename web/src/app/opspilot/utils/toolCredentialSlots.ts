@@ -201,10 +201,10 @@ export function accountModePatch(
   return patch;
 }
 
-export function incompleteVaultSlot(tool: ConnectionTool, record: object): boolean {
-  const fields = record as Record<string, unknown>;
-  if (fields.credential_source === 'vault' && !text(fields.credential_id).trim()) return true;
-  if (certificatePicker(tool) && fields.tls_credential_source === 'vault' && !text(fields.tls_credential_id).trim()) {
+// 实例表单是具名接口，没有字符串索引，赋给 Record<string, unknown> 会让 next build 失败。
+export function incompleteVaultSlot(tool: ConnectionTool, record: SlotFields): boolean {
+  if (record.credential_source === 'vault' && !text(record.credential_id).trim()) return true;
+  if (certificatePicker(tool) && record.tls_credential_source === 'vault' && !text(record.tls_credential_id).trim()) {
     return true;
   }
   return false;
