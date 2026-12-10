@@ -505,7 +505,7 @@ class CollectConfigUpdateService:
     def _resolve_missing_config_id(node_mgmt, source, plugin, template, is_child, node_id, collector_name):
         """先定新行自己的 id。对上的进程配置不另造一份；对不上也不给节点再加同名进程。"""
         if is_child:
-            return uuid.uuid4().hex, "create"
+            return CollectConfigUpdateService._resolve_missing_child_id(source, template, node_id)
         from apps.monitor.services.collect_config_rerender import child_env_sources, match_process_configurations
         from apps.node_mgmt.models.sidecar import CollectorConfiguration
 
@@ -534,6 +534,70 @@ class CollectConfigUpdateService:
         if CollectorConfiguration.objects.filter(nodes__id=node_id, collector__name=collector_name).distinct().exists():
             return None, "blocked"
         return uuid.uuid4().hex, "create"
+
+    @staticmethod
+    def _resolve_missing_child_id(source, template, node_id):
+        """子配置的监控行丢了时，先认节点上已带本实例标签的那一份，不再另建一份。"""
+        from apps.monitor.services.collect_config_rerender import content_tags_instance
+        from apps.node_mgmt.models.sidecar import ChildConfig
+
+        if not node_id:
+            return None, "blocked"
+        instance_id = getattr(source, "monitor_instance_id", None) or getattr(getattr(source, "monitor_instance", None), "id", None)
+        rows = ChildConfig.objects.filter(collector_config__nodes__id=node_id, config_type=template.type)
+        if getattr(source, "collect_type", None):
+            typed = rows.filter(collect_type=source.collect_type)
+            if typed.exists():
+                rows = typed
+        candidates = []
+        owned_by_other = False
+        for row in rows:
+            if not content_tags_instance(row.content or "", instance_id):
+                continue
+            existing = CollectConfig.objects.filter(id=row.id).first()
+            if existing is None:
+                candidates.append(row.id)
+                continue
+            if str(existing.monitor_instance_id) == str(instance_id):
+                return None, "present"
+            owned_by_other = True
+        if len(candidates) == 1:
+            return candidates[0], "adopt"
+        if len(candidates) > 1 or owned_by_other:
+            return None, "blocked"
+        return uuid.uuid4().hex, "create"
+
+    @staticmethod
+    def _monitor_row_for_existing_node_config(config_id, plugin, source, template, collector_name, is_child):
+        """节点配置还在，只把监控行挂回去，不新建第二份节点配置。"""
+        if is_child:
+            from apps.node_mgmt.models.sidecar import ChildConfig
+
+            parent_name = (
+                ChildConfig.objects.filter(id=config_id)
+                .values_list("collector_config__collector__name", flat=True)
+                .first()
+            )
+            if parent_name:
+                collector_name = parent_name
+        if CollectConfig.objects.filter(id=config_id).exists():
+            return None
+        CollectConfig.objects.create(
+            id=config_id,
+            collector=collector_name,
+            monitor_instance=source.monitor_instance,
+            monitor_plugin=plugin,
+            collect_type=source.collect_type,
+            config_type=template.type,
+            file_type=template.file_type,
+            is_child=is_child,
+            content_hand_edited=False,
+        )
+        return (
+            CollectConfig.objects.select_related("monitor_instance__monitor_object", "monitor_plugin")
+            .filter(id=config_id)
+            .first()
+        )
 
     @staticmethod
     def _retarget_base_row(config_id, plugin, source, template, collector_name):
@@ -577,10 +641,10 @@ class CollectConfigUpdateService:
     def _create_missing_row(node_mgmt, plugin, configs, template, is_child):
         from apps.monitor.services.collect_config_rerender import (
             _ui_fields,
+            child_env_sources,
             merged_env_for_redispatch,
             rendered_blocks_missing_row,
             restore_disk_template_variables,
-            sibling_child_envs,
             task_secret_envs,
         )
         from apps.monitor.utils.plugin_controller import Controller
@@ -591,9 +655,7 @@ class CollectConfigUpdateService:
         node_id = CollectConfigUpdateService._node_id_for_configs(configs)
         collector_name = "Telegraf" if is_child else str(plugin.collector or plugin.name or "").strip()
         if not node_id or not collector_name:
-            if not is_child:
-                raise BaseAppException("采集主配置未定位")
-            return None
+            raise BaseAppException("采集主配置未定位" if not is_child else "采集子配置未定位")
         config_id, action = CollectConfigUpdateService._resolve_missing_config_id(
             node_mgmt,
             source,
@@ -606,7 +668,11 @@ class CollectConfigUpdateService:
         if action == "retarget":
             return CollectConfigUpdateService._retarget_base_row(config_id, plugin, source, template, collector_name)
         if action == "blocked":
-            raise BaseAppException("采集主配置未定位")
+            raise BaseAppException("采集主配置未定位" if not is_child else "采集子配置未定位")
+        if action == "adopt":
+            return CollectConfigUpdateService._monitor_row_for_existing_node_config(
+                config_id, plugin, source, template, collector_name, is_child
+            )
         if action != "create" or not config_id:
             return None
         try:
@@ -652,7 +718,7 @@ class CollectConfigUpdateService:
         env_config = merged_env_for_redispatch(
             placeholder,
             {},
-            sibling_envs=sibling_child_envs(node_mgmt, source),
+            sibling_envs=child_env_sources(node_mgmt, source),
         ) or {}
         try:
             if not is_child and not CollectorConfiguration.objects.filter(id=config_id).exists():
@@ -684,6 +750,8 @@ class CollectConfigUpdateService:
                         }
                     ],
                 )
+        except BaseAppException:
+            raise
         except Exception as exc:
             logger.warning(
                 "event=collect_config_missing_row_skipped plugin_id=%s template_type=%s failed_stage=create error_type=%s",

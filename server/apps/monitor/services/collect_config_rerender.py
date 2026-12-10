@@ -359,11 +359,12 @@ def _process_configurations(config_obj, parent, sibling_envs=None):
 def match_process_configurations(config_obj, node_ids, collector_names, sibling_envs=None):
     """定位本实例进程真正读的 CollectorConfiguration。
 
-    先用本实例已有的主配置 id，再用正文里的 instance_id 或 env 里对得上的地址。
-    节点上只有一份、且不属于别的实例时可以直接用。多份对不上就不猜，避免写到别人的进程。
+    节点心跳里的 configuration_id 就是这份配置的 id。已有主配置行、正文 instance_id、
+    挂在这份进程上且打着本实例标签的子配置，都不需要进程上已经有待补的裸键。
+    地址或启动值对上多份时继续用别的已存值缩小，对不上就不猜。
     """
     from apps.monitor.models import CollectConfig
-    from apps.node_mgmt.models.sidecar import CollectorConfiguration
+    from apps.node_mgmt.models.sidecar import ChildConfig, CollectorConfiguration
 
     names = [str(name).strip() for name in collector_names or [] if str(name or "").strip()]
     nodes = [node_id for node_id in node_ids or [] if node_id]
@@ -389,56 +390,149 @@ def match_process_configurations(config_obj, node_ids, collector_names, sibling_
                 is_child=False,
             ).values_list("id", flat=True)
         )
-    owned_base = [row for row in rows if row.id in base_ids]
-    if owned_base:
-        return [_configuration_target(row) for row in owned_base]
-    tagged = [
-        row
-        for row in rows
-        if content_tags_instance(row.config_template or "", instance_id)
-        or env_matches_instance(row.env_config, instance)
-    ]
-    if len(tagged) == 1:
-        return [_configuration_target(tagged[0])]
-    if len(tagged) > 1:
+    row_ids = [row.id for row in rows]
+    owners = {
+        config_id: owner
+        for config_id, owner in CollectConfig.objects.filter(id__in=row_ids).values_list("id", "monitor_instance_id")
+    }
+    attached = set()
+    if instance_id:
+        for config_id, content in (
+            ChildConfig.objects.filter(collector_config_id__in=row_ids, content__contains=str(instance_id)).values_list(
+                "collector_config_id", "content"
+            )
+        ):
+            if content_tags_instance(content, instance_id):
+                attached.add(config_id)
+    claimed = _process_ids_claimed_by_others(rows, instance_id, nodes, names, owners, plugin_id)
+    chosen = select_process_rows(
+        rows,
+        instance_id,
+        instance,
+        names,
+        sibling_envs,
+        base_ids=base_ids,
+        attached_ids=attached,
+        owners=owners,
+        claimed_ids=claimed,
+    )
+    return [_configuration_target(row) for row in chosen]
+
+
+def select_process_rows(rows, instance_id, instance, collector_names, sibling_envs, *, base_ids, attached_ids, owners, claimed_ids):
+    """在已经查出的进程配置里选本实例的那几份。没有肯定关联又不能唯一对上时返回空。"""
+    rows = list(rows or [])
+    if not rows:
         return []
-    linked = []
-    for row in rows:
-        owner = CollectConfig.objects.filter(id=row.id).values_list("monitor_instance_id", flat=True).first()
-        if owner is not None and str(owner) == str(instance_id):
-            linked.append(row)
+    owned = [row for row in rows if _row_id(row) in set(base_ids or [])]
+    if owned:
+        return owned
+    attached = [row for row in rows if _row_id(row) in set(attached_ids or [])]
+    if attached:
+        return attached
+    content_hits = [row for row in rows if content_tags_instance(getattr(row, "config_template", "") or "", instance_id)]
+    if content_hits:
+        return content_hits
+    linked = [row for row in rows if str(owners.get(_row_id(row)) or "") == str(instance_id or "")]
     if len(linked) == 1:
-        return [_configuration_target(linked[0])]
+        return linked
     if len(linked) > 1:
-        return []
-    eligible = []
-    for row in rows:
-        owner = CollectConfig.objects.filter(id=row.id).values_list("monitor_instance_id", flat=True).first()
-        if owner not in (None, "") and str(owner) != str(instance_id):
-            continue
-        eligible.append(row)
-    by_value = rows_matching_placeholder_values(eligible, names, sibling_envs)
+        rows = linked
+    address_hits = [row for row in rows if env_matches_instance(_row_env(row), instance)]
+    if (
+        len(address_hits) == 1
+        and _row_id(address_hits[0]) not in set(claimed_ids or [])
+        and not _row_contradicts_sources(address_hits[0], collector_names, sibling_envs)
+    ):
+        return address_hits
+    if len(address_hits) > 1:
+        rows = [row for row in address_hits if _row_id(row) not in set(claimed_ids or [])]
+    eligible = [row for row in rows if _row_id(row) not in set(claimed_ids or [])]
+    by_value = rows_matching_placeholder_values(eligible, collector_names, sibling_envs)
     if len(by_value) == 1:
-        return [_configuration_target(by_value[0])]
-    if len(by_value) > 1:
-        return []
-    if len(rows) != 1:
-        return []
-    owner = CollectConfig.objects.filter(id=rows[0].id).values_list("monitor_instance_id", flat=True).first()
-    if owner not in (None, "") and str(owner) != str(instance_id):
-        return []
-    return [_configuration_target(rows[0])]
+        return by_value
+    if (
+        len(rows) == 1
+        and _row_id(rows[0]) not in set(claimed_ids or [])
+        and not _row_contradicts_sources(rows[0], collector_names, sibling_envs)
+    ):
+        return rows
+    return []
+
+
+def _row_contradicts_sources(row, collector_names, sibling_envs) -> bool:
+    """进程上已经有的启动值和子配置里存的不同，就不能把这份进程算给该实例。缺键不算矛盾。"""
+    placeholders = {name.upper() for name in _placeholders_for_names(collector_names)}
+    env = _row_env(row)
+    for _config_id, source in sibling_envs or []:
+        if not isinstance(source, dict):
+            continue
+        for key, value in source.items():
+            text = _scalar_text(value)
+            bare = _bare_env_name(key)
+            if text is None or bare not in placeholders:
+                continue
+            current = _env_bare_value(env, bare)
+            if current is not None and current != text:
+                return True
+    return False
+
+
+def _process_ids_claimed_by_others(rows, instance_id, node_ids, collector_names, owners, plugin_id):
+    """别的实例已经占用的进程。监控侧没有 CollectConfig 时，正文标签和同插件子配置上的已存值也算占用。"""
+    from apps.monitor.models import MonitorPluginConfigTemplate
+    from apps.node_mgmt.models.sidecar import ChildConfig
+
+    claimed = set()
+    wanted = str(instance_id or "")
+    for row in rows:
+        owner = owners.get(_row_id(row))
+        if owner not in (None, "") and str(owner) != wanted:
+            claimed.add(_row_id(row))
+        tags = instance_ids_in_content(getattr(row, "config_template", "") or "")
+        if tags and wanted not in tags:
+            claimed.add(_row_id(row))
+    row_ids = [_row_id(row) for row in rows]
+    for config_id, content in ChildConfig.objects.filter(collector_config_id__in=row_ids).values_list("collector_config_id", "content"):
+        tags = instance_ids_in_content(content or "")
+        if tags and wanted not in tags:
+            claimed.add(config_id)
+    child_types = []
+    if plugin_id:
+        child_types = list(
+            MonitorPluginConfigTemplate.objects.filter(plugin_id=plugin_id, config_type="child").values_list("type", flat=True)
+        )
+    if not node_ids or not child_types:
+        return claimed
+    foreign_children = ChildConfig.objects.filter(
+        collector_config__nodes__id__in=node_ids,
+        config_type__in=child_types,
+    ).exclude(collector_config_id__in=row_ids)
+    for child_id, content, env in foreign_children.values_list("id", "content", "env_config"):
+        tags = instance_ids_in_content(content or "")
+        if not tags or wanted in tags:
+            continue
+        for hit in rows_matching_placeholder_values(rows, collector_names, [(child_id, env if isinstance(env, dict) else {})]):
+            claimed.add(_row_id(hit))
+    return claimed
 
 
 _INSTANCE_TAG = re.compile(r'(?m)^\s*instance_id\s*=\s*"(?P<id>[^"]*)"\s*$')
 
 
+def instance_ids_in_content(content) -> list:
+    """正文里逐行写明的 instance_id。子串包含不算。"""
+    if not isinstance(content, str) or not content:
+        return []
+    return [match.group("id") for match in _INSTANCE_TAG.finditer(content) if match.group("id")]
+
+
 def content_tags_instance(content, instance_id) -> bool:
     """正文里的 instance_id 标签等于这个实例。子串包含不算。"""
     wanted = str(instance_id or "")
-    if not wanted or not isinstance(content, str):
+    if not wanted:
         return False
-    return any(match.group("id") == wanted for match in _INSTANCE_TAG.finditer(content))
+    return wanted in instance_ids_in_content(content)
 
 
 def env_matches_instance(env, instance) -> bool:
@@ -468,8 +562,8 @@ def env_matches_instance(env, instance) -> bool:
 def rows_matching_placeholder_values(rows, collector_names, sibling_envs):
     """用子配置里已经存着的非空启动参数值对上进程配置。
 
-    只接受能唯一区分的值。大家都有的同一个值不能用来选中某一份，避免写到别人的进程。
-    多个参数指向不同进程时也不猜。
+    数字和字符串都参与。空串不参与：开关默认关闭时存的就是空串，进程上又还没有这个裸键。
+    只接受能唯一区分的值。大家都有的同一个值不能用来选中某一份。多个参数指向不同进程时也不猜。
     """
     placeholders = {name.upper() for name in _placeholders_for_names(collector_names)}
     if not placeholders:
@@ -479,12 +573,13 @@ def rows_matching_placeholder_values(rows, collector_names, sibling_envs):
         if not isinstance(env, dict):
             continue
         for key, value in env.items():
-            if not isinstance(value, str) or not value.strip() or _is_unresolved(value):
+            text = _scalar_text(value)
+            if text is None:
                 continue
             bare = _bare_env_name(key)
             if bare not in placeholders:
                 continue
-            wanted.setdefault(bare, set()).add(value.strip())
+            wanted.setdefault(bare, set()).add(text)
     if not wanted:
         return []
     chosen = None
@@ -548,6 +643,21 @@ def _bare_env_name(key) -> str:
     return bare
 
 
+def _scalar_text(value):
+    """启动参数里可用来对照的值。空串、布尔和未渲染占位符不能用来认进程。"""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and value.is_integer():
+            return str(int(value))
+        return str(value)
+    if isinstance(value, str):
+        text = value.strip()
+        if text and not _is_unresolved(text):
+            return text
+    return None
+
+
 def _env_bare_value(env, name):
     if not isinstance(env, dict):
         return None
@@ -555,9 +665,7 @@ def _env_bare_value(env, name):
     for key, value in env.items():
         if _bare_env_name(key) != wanted:
             continue
-        text = str(value).strip() if value is not None else ""
-        if text and not _is_unresolved(text):
-            return text
+        return _scalar_text(value)
     return None
 
 
