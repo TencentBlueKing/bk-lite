@@ -54,21 +54,26 @@ def parse_execute_placeholders(execute_parameters) -> list[str]:
 
 
 def plan_missing_env(placeholders, stored_env, config_id, fields, *, is_child: bool, sibling_envs=None) -> dict:
-    """返回要补进已存 env 的键。已有裸键或后缀键时不覆盖；敏感空默认不写入。
+    """返回要补进已存 env 的键。已有非空值的裸键或后缀键不覆盖。
 
     主配置补裸键时，同实例子配置上的 ``NAME__<子配置id>`` 也算已有值。
-    子配置没有这个键时，才用 UI 新建默认。
+    子配置没有这个键时，才用 UI 新建默认。值是 None 的键按缺失处理：节点会把它转成字符串 ``None``。
+    敏感参数只拷已存的明确值，不用 UI 默认编一个。
     """
     stored = stored_env if isinstance(stored_env, dict) else {}
     additions = {}
     for name in placeholders or []:
-        if _sensitive_name(name):
-            continue
+        sensitive = _sensitive_name(name)
         bare_found, bare_value, suffix_found, suffix_value = _lookup_env(stored, name, config_id)
+        bare_found = bare_found and bare_value is not None
+        suffix_found = suffix_found and suffix_value is not None
         if is_child:
             if suffix_found:
                 continue
-            value = bare_value if bare_found else _safe_create_value(_field_for(fields, name))
+            if bare_found:
+                value = bare_value
+            else:
+                value = None if sensitive else _safe_create_value(_field_for(fields, name))
             if value is None:
                 continue
             additions[_suffix_key(name, config_id)] = value
@@ -79,11 +84,44 @@ def plan_missing_env(placeholders, stored_env, config_id, fields, *, is_child: b
             value = suffix_value
         else:
             sibling_value = _explicit_sibling_suffix(name, sibling_envs)
-            value = sibling_value if sibling_value is not _MISSING else _safe_create_value(_field_for(fields, name))
+            if sibling_value is not _MISSING:
+                value = sibling_value
+            else:
+                value = None if sensitive else _safe_create_value(_field_for(fields, name))
         if value is None:
             continue
         additions[name] = value
     return additions
+
+
+def missing_launch_placeholders(placeholders, env) -> list[str]:
+    """启动参数里还没有取值的占位符。节点替换启动参数时，这些会原样传给进程。云区域注入的变量不算。"""
+    from apps.node_mgmt.constants.node import NodeConstants
+
+    injected = set(NodeConstants.CLOUD_REGION_NATS_SECRET_KEYS)
+    stored = env if isinstance(env, dict) else {}
+    missing = []
+    for name in placeholders or []:
+        if name in injected:
+            continue
+        if stored.get(name) is None:
+            missing.append(name)
+    return missing
+
+
+def assert_launch_env_complete(placeholders, env, config_id) -> None:
+    """写进进程配置的 env 必须覆盖全部启动占位符。缺了就记失败，不当成已经下发好。"""
+    missing = missing_launch_placeholders(placeholders, env)
+    if not missing:
+        return
+    logger.warning(
+        "event=collect_config_launch_env_incomplete config_id=%s failed_stage=check_env error_type=missing_placeholder missing=%s",
+        config_id,
+        ",".join(sorted(missing)),
+    )
+    from apps.core.exceptions.base_app_exception import BaseAppException
+
+    raise BaseAppException("采集器启动参数缺少取值")
 
 
 def merge_missing_env(stored_env, additions) -> dict | None:
@@ -320,6 +358,7 @@ def write_process_target_env(node_mgmt, config_obj, target, sibling_envs=None) -
         sibling_envs=sibling_envs,
     )
     merged = merge_missing_env(env, additions)
+    assert_launch_env_complete(placeholders, merged if merged is not None else env, target.get("id"))
     if merged is None:
         return
     try:

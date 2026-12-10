@@ -641,7 +641,9 @@ class CollectConfigUpdateService:
     @staticmethod
     def _create_missing_row(node_mgmt, plugin, configs, template, is_child):
         from apps.monitor.services.collect_config_rerender import (
+            _placeholders_for_names,
             _ui_fields,
+            assert_launch_env_complete,
             child_env_sources,
             creation_env_from_counterpart,
             merged_env_for_redispatch,
@@ -729,6 +731,8 @@ class CollectConfigUpdateService:
             sibling_envs=child_env_sources(node_mgmt, source),
         ) or base_env
         env_config = drop_blank_oracle_restart_interval(env_config, collector=plugin.collector, config_type=template.type)
+        if not is_child:
+            assert_launch_env_complete(_placeholders_for_names([collector_name]), env_config, config_id)
         env_config = plaintext_secrets_for_create(env_config)
         try:
             if not is_child and not CollectorConfiguration.objects.filter(id=config_id).exists():
@@ -832,6 +836,8 @@ class CollectConfigUpdateService:
         template = CollectConfigUpdateService._resolve_template(config_obj)
         context = CollectConfigUpdateService._build_render_context(config_obj, payload)
         from apps.monitor.services.collect_config_rerender import (
+            _placeholders_for_names,
+            assert_launch_env_complete,
             merged_env_for_redispatch,
             place_process_bare_env,
             restore_disk_template_variables,
@@ -858,6 +864,12 @@ class CollectConfigUpdateService:
             sibling_envs=sibling_envs,
             bare_on_child=False,
         )
+        if not config_obj.is_child:
+            assert_launch_env_complete(
+                _placeholders_for_names([config_obj.collector]),
+                env_to_write if env_to_write is not None else stored_env,
+                config_obj.id,
+            )
         controller = Controller(
             {
                 "collector": config_obj.collector,
