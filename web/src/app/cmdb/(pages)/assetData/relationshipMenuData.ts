@@ -130,6 +130,28 @@ export const getDefaultExpandedRelationshipKeys = (
   return typeof associationId === 'string' ? [associationId] : [];
 };
 
+export function isAssociationTableLoading(
+  groupId: string,
+  loadingIds: readonly string[],
+  liveRowCount: number,
+  renderedRowCount: number,
+  refreshing: boolean,
+): boolean {
+  if (loadingIds.includes(groupId)) return true;
+  return refreshing && liveRowCount > 0 && renderedRowCount === 0;
+}
+
+export function retainRelationshipExpandedKeys(
+  previousKeys: readonly string[],
+  allKeys: readonly string[],
+  defaultKeys: readonly string[],
+  userAdjusted: boolean,
+): string[] {
+  if (!userAdjusted) return [...defaultKeys];
+  const validKeys = new Set(allKeys);
+  return previousKeys.filter((key) => validKeys.has(key));
+}
+
 export const areAllRelationshipsExpanded = (
   activeKeys: readonly string[],
   allKeys: readonly string[]

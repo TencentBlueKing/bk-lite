@@ -335,6 +335,8 @@
     "notified": "已通知",
     "unnotified": "未通知",
     "alertName": "告警名称",
+    "alertObject": "告警对象",
+    "alertObjectPlaceholder": "输入对象名称，回车添加",
     "source": "集成源",
     "activeAlarms": "活跃告警",
     "historicalAlarms": "所有告警",

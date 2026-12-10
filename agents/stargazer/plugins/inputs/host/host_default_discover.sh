@@ -9,14 +9,22 @@
 # - 过滤内核线程（arg 形如 [kthreadd]）
 
 classify_host_machine_type() {
+    # 虚拟化型号、systemd-detect-virt --vm、CPU hypervisor 标志、已知物理整机，其余未知。
+    # 容器类型不参与；none 和不认识的型号都不当成物理机。
     virt_type=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
     vendor=$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')
     product=$(printf '%s' "$3" | tr '[:upper:]' '[:lower:]')
     cpuinfo=$(printf '%s' "$4" | tr '[:upper:]' '[:lower:]')
     identity="$vendor $product"
 
+    if printf '%s' "$identity" | grep -qE 'vmware|virtualbox|qemu|kvm|xen|parallels|bochs|bhyve|hyper-v|virtual machine|openstack|amazon ec2|google compute engine|alibaba cloud|tencent cloud|huawei cloud|nutanix|ahv|innotek|ovirt|cnwarekv'; then
+        printf 'virtual'
+        return 0
+    fi
+
     case "$virt_type" in
         ""|none|unknown) ;;
+        docker|podman|lxc|lxc-libvirt|openvz|systemd-nspawn|rkt|wsl|proot|pouch|containerd) ;;
         *)
             printf 'virtual'
             return 0
@@ -30,18 +38,7 @@ classify_host_machine_type() {
             ;;
     esac
 
-    if printf '%s' "$identity" | grep -qE 'vmware|virtualbox|qemu|kvm|xen|parallels|bochs|bhyve|hyper-v|virtual machine|openstack|amazon ec2|google compute engine|alibaba cloud|tencent cloud|huawei cloud|nutanix|ahv|innotek|ovirt'; then
-        printf 'virtual'
-        return 0
-    fi
-
-    if [ "$virt_type" = "none" ]; then
-        printf 'physical_server'
-        return 0
-    fi
-
-    trimmed=$(printf '%s' "$identity" | tr -d '[:space:]')
-    if [ -n "$trimmed" ]; then
+    if printf '%s' "$identity" | grep -qE 'poweredge|proliant|thinksystem|thinkserver|taishan|2288|inspur|sugon|supermicro|surface|h3c|浪潮|曙光'; then
         printf 'physical_server'
         return 0
     fi
@@ -628,7 +625,7 @@ mac_address="$(
 # -----------------------------
 virt_type=""
 if command -v systemd-detect-virt >/dev/null 2>&1; then
-    virt_type="$(systemd-detect-virt 2>/dev/null || true)"
+    virt_type="$(systemd-detect-virt --vm 2>/dev/null || true)"
 fi
 
 sys_vendor=""

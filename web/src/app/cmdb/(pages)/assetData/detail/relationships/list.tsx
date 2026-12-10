@@ -17,6 +17,8 @@ import { RACK_ROOM_ASSET_PERMISSION_PATH } from './rackRoomEdit';
 import {
   areAllRelationshipsExpanded,
   getDefaultExpandedRelationshipKeys,
+  isAssociationTableLoading,
+  retainRelationshipExpandedKeys,
   relationshipTargetModelId,
   uniqueRelationshipTargetModelIds,
   visibleRelationshipAssociations,
@@ -41,6 +43,20 @@ import {
 
 const { confirm } = Modal;
 
+function renderedAssociationRowCount(children: React.ReactNode): number {
+  if (!React.isValidElement(children)) return 0;
+  const dataSource = (children.props as { dataSource?: unknown }).dataSource;
+  return Array.isArray(dataSource) ? dataSource.length : 0;
+}
+
+function withAssociationTableLoading(children: React.ReactNode, spinning: boolean) {
+  if (!spinning || !React.isValidElement(children)) return children;
+  return React.cloneElement(
+    children as React.ReactElement<{ loading?: boolean }>,
+    { loading: true },
+  );
+}
+
 const AssoList = forwardRef<AssoListRef, AssoListProps>(
   ({ modelList, userList, assoTypeList, onExpandStateChange }, ref) => {
     const { t } = useTranslation();
@@ -57,6 +73,13 @@ const AssoList = forwardRef<AssoListRef, AssoListProps>(
     const modelId: string = searchParams.get('model_id') || '';
     const instUuid: string = searchParams.get('inst_uuid') || '';
     const instanceRef = useRef<RelationInstanceRef>(null);
+    const expansionScope = `${modelId}:${instUuid}`;
+    const expansionScopeRef = useRef(expansionScope);
+    const userAdjustedExpansionRef = useRef(false);
+    if (expansionScopeRef.current !== expansionScope) {
+      expansionScopeRef.current = expansionScope;
+      userAdjustedExpansionRef.current = false;
+    }
     const {
       assoInstances,
       loading,
@@ -65,6 +88,7 @@ const AssoList = forwardRef<AssoListRef, AssoListProps>(
       setSelectedAssoId,
       loadAssociationPage,
       dropAssociationPage,
+      loadingAssociationIds,
     } = useRelationships();
 
     const visibleAssociations = useMemo(
@@ -182,7 +206,12 @@ const AssoList = forwardRef<AssoListRef, AssoListProps>(
       const defaultExpandedKeys = getDefaultExpandedRelationshipKeys(
         assoInstancesList
       );
-      setActiveKey(defaultExpandedKeys);
+      setActiveKey((previousKeys) => retainRelationshipExpandedKeys(
+        previousKeys,
+        allKeys,
+        defaultExpandedKeys,
+        userAdjustedExpansionRef.current,
+      ));
       setAllActiveKeys(allKeys);
       setAssoCredentials(updatedItems);
     };
@@ -199,6 +228,7 @@ const AssoList = forwardRef<AssoListRef, AssoListProps>(
 
     useEffect(() => {
       if (selectedAssoId && assoCredentials.length) {
+        userAdjustedExpansionRef.current = true;
         setActiveKey((previousKeys) => {
           return previousKeys.includes(selectedAssoId)
             ? previousKeys
@@ -210,6 +240,7 @@ const AssoList = forwardRef<AssoListRef, AssoListProps>(
 
     useImperativeHandle(ref, () => ({
       expandAll: (type: boolean) => {
+        userAdjustedExpansionRef.current = true;
         const nextKeys = type ? allActiveKeys : [];
         setActiveKey(nextKeys);
       },
@@ -382,6 +413,7 @@ const AssoList = forwardRef<AssoListRef, AssoListProps>(
     };
 
     const handleCollapseChange = (keys: any) => {
+      userAdjustedExpansionRef.current = true;
       const nextKeys = Array.isArray(keys) ? keys : [keys].filter(Boolean);
       const opened = nextKeys.filter((key) => !activeKey.includes(key));
       const closed = activeKey.filter((key) => !nextKeys.includes(key));
@@ -427,10 +459,26 @@ const AssoList = forwardRef<AssoListRef, AssoListProps>(
               expandIcon={({ isActive }) => (
                 <CaretRightOutlined rotate={isActive ? 90 : 0} />
               )}
-              items={assoCredentials.map((item) => ({
-                ...item,
-                id: `collapse-${item.key}`,
-              }))}
+              items={assoCredentials.map((item) => {
+                const liveGroup = (assoInstances || []).find(
+                  (group) => group.model_asst_id === item.model_asst_id,
+                );
+                const liveRowCount = Array.isArray(liveGroup?.inst_list)
+                  ? liveGroup.inst_list.length
+                  : 0;
+                const spinning = isAssociationTableLoading(
+                  String(item.model_asst_id || ''),
+                  loadingAssociationIds || [],
+                  liveRowCount,
+                  renderedAssociationRowCount(item.children),
+                  pageLoading,
+                );
+                return {
+                  ...item,
+                  id: `collapse-${item.key}`,
+                  children: withAssociationTableLoading(item.children, spinning),
+                };
+              })}
               onChange={handleCollapseChange}
             />
           ) : (
