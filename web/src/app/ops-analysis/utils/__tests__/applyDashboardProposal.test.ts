@@ -3899,3 +3899,62 @@ test('directory node id matches the open dashboard numeric id', () => {
   assert.equal(proposalTargetsDashboard('dashboard_426', undefined), false);
 });
 
+test('keeps a stored optional param when the proposal omits its value', () => {
+  const stored = layout();
+  const card = stored.find((item) => item.i === 'card-1');
+  if (!card || !('valueConfig' in card) || !card.valueConfig) return;
+  card.valueConfig.dataSourceParams = [{ name: 'status', alias_name: '状态', value: 'inactive' }];
+
+  const kept = applyDashboardProposal({
+    layout: stored,
+    filters: filters(),
+    filterValues: {},
+    allocateId,
+    proposal: {
+      schemaVersion: '1.0',
+      layout: [{
+        i: 'card-1',
+        valueConfig: {
+          chartType: 'single',
+          dataSource: 23,
+          selectedFields: ['value'],
+          dataSourceParams: [{ name: 'status', alias_name: '状态' }],
+        },
+      }],
+    },
+  });
+  assert.equal(kept.ok, true);
+  if (!kept.ok) return;
+  const keptCard = kept.layout.find((item) => item.i === 'card-1');
+  const keptParam = keptCard && 'valueConfig' in keptCard
+    ? keptCard.valueConfig?.dataSourceParams?.find((item) => item.name === 'status')
+    : undefined;
+  assert.equal(keptParam?.value, 'inactive');
+
+  const cleared = applyDashboardProposal({
+    layout: layout(),
+    filters: filters(),
+    filterValues: {},
+    allocateId,
+    proposal: {
+      schemaVersion: '1.0',
+      layout: [{
+        i: 'card-1',
+        valueConfig: {
+          chartType: 'single',
+          dataSource: 23,
+          selectedFields: ['value'],
+          dataSourceParams: [{ name: 'organization_id', alias_name: '组织', value: '' }],
+        },
+      }],
+    },
+  });
+  assert.equal(cleared.ok, true);
+  if (!cleared.ok) return;
+  const clearedCard = cleared.layout.find((item) => item.i === 'card-1');
+  const clearedParam = clearedCard && 'valueConfig' in clearedCard
+    ? clearedCard.valueConfig?.dataSourceParams?.find((item) => item.name === 'organization_id')
+    : undefined;
+  assert.equal(clearedParam?.value, '');
+});
+

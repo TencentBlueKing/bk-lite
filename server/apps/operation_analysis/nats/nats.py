@@ -141,4 +141,5 @@ def prepare_dashboard_proposal(proposal, team_id, user_info=None, utterance="", 
         option_rows=option_rows,
         utterance=utterance or "",
         canvas=canvas if isinstance(canvas, dict) else None,
+        user_info=identity,
     )

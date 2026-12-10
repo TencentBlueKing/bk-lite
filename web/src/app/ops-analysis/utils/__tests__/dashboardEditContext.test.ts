@@ -5,7 +5,6 @@ import { PAGE_CONTEXT_TEXT_BUDGET } from '@/components/ai-page-context/types';
 import {
   buildDashboardCanvasTargetsSection,
   buildDashboardEditStateSection,
-  dashboardEditStateAllowsApply,
 } from '../dashboardEditContext';
 
 test('edit state section serializes the complete structured dashboard snapshot', () => {
@@ -68,12 +67,6 @@ test('edit state section is replaced when it cannot fit in one piece', () => {
 
   assert.equal(section.content.includes('无法安全搭盘'), true);
   assert.ok(section.content.length < PAGE_CONTEXT_TEXT_BUDGET);
-  assert.equal(dashboardEditStateAllowsApply({
-    dashboardId: 7,
-    name: 'x'.repeat(PAGE_CONTEXT_TEXT_BUDGET),
-    layout: [],
-    filters: [],
-  }), false);
 });
 
 test('dynamic filter source ref remains structured json', () => {
@@ -128,21 +121,67 @@ test('long widget descriptions are omitted so visible values can share the page 
   const snapshot = JSON.parse(section.content);
   assert.equal(snapshot.layout[0].i, 'ai-224-active_count');
   assert.equal(snapshot.layout[0].description, undefined);
-  assert.equal(dashboardEditStateAllowsApply({
-    dashboardId: 7,
-    name: '告警',
-    layout: [{
-      i: 'ai-224-active_count',
+});
+
+test('canvas targets keep each card datasource and saved param values', () => {
+  const targets = buildDashboardCanvasTargetsSection([
+    {
+      i: 'alarm-saved',
       x: 0,
       y: 0,
-      w: 4,
-      h: 3,
-      name: '未分派、待响应和处理中的告警数',
-      description: '说明'.repeat(4000),
-      valueConfig: { chartType: 'single', dataSource: 224 },
+      w: 8,
+      h: 8,
+      name: '告警中心分布',
+      valueConfig: {
+        chartType: 'bar',
+        dataSource: 178,
+        selectedFields: ['x'.repeat(9000)],
+        dataSourceParams: [
+          { name: 'time_field', alias_name: '时间字段', value: 'created_at' },
+          { name: 'time_range', value: 10080 },
+          { name: 'blank', value: '' },
+        ],
+        sources: [
+          {
+            chartType: 'bar',
+            dataSource: 178,
+            dataSourceParams: [{ name: 'group_by', value: 'status', inputConfig: { control: 'select' } }],
+          },
+          { chartType: 'line', dataSource: 179, dimensionField: 'name' },
+        ],
+      },
+    },
+    {
+      i: 'group-1',
+      itemType: 'group' as const,
+      x: 0,
+      y: 0,
+      w: 24,
+      h: 8,
+      name: '图表',
+    },
+  ]);
+  const parsed = JSON.parse(targets.content);
+
+  assert.equal(targets.content.includes('selectedFields'), false);
+  assert.equal(targets.content.includes('inputConfig'), false);
+  assert.ok(targets.content.length < 800);
+  assert.deepEqual(parsed, {
+    widgets: [{
+      i: 'alarm-saved',
+      name: '告警中心分布',
+      dataSource: 178,
+      params: [
+        { name: 'time_field', value: 'created_at' },
+        { name: 'time_range', value: 10080 },
+      ],
+      sources: [
+        { dataSource: 178, params: [{ name: 'group_by', value: 'status' }] },
+        { dataSource: 179, params: [] },
+      ],
     }],
-    filters: [],
-  }), true);
+    groups: [{ i: 'group-1', name: '图表' }],
+  });
 });
 
 test('canvas targets stay a short id list when the full snapshot is too long to send', () => {
@@ -178,17 +217,9 @@ test('canvas targets stay a short id list when the full snapshot is too long to 
   assert.ok(targets.priority! > full.priority!);
   assert.ok(targets.content.length < 500);
   assert.deepEqual(JSON.parse(targets.content), {
-    widgets: [{ i: 'mc-instance-status', name: '监控实例启用与停用分布' }],
+    widgets: [{ i: 'mc-instance-status', name: '监控实例启用与停用分布', dataSource: 1 }],
     groups: [{ i: 'group-1', name: '图表' }],
   });
+  assert.equal(targets.content.includes('selectedFields'), false);
   assert.equal(full.content.startsWith('{'), false);
-});
-
-test('a short edit state still allows apply', () => {
-  assert.equal(dashboardEditStateAllowsApply({
-    dashboardId: 7,
-    name: '资产概览',
-    layout: [],
-    filters: [],
-  }), true);
 });
