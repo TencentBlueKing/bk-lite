@@ -1,6 +1,6 @@
 # 群聊小助手内置 Teams 类型（Adaptive Card）
 
-Status: implemented（2026-12-09。范围收到系统管理：`send_by_teams_bot` 单测、test_send 不走钉钉均已通过。编排/告警/监控等闭合名单本轮不改。未提交。）
+Status: implemented（2026-12-10。系统管理发送器已落地。编排对外通知补 `TEAMS_BOT` 枚举与类型映射，告警模板补 `teams_bot` 允许列表与默认纯文本。监控等图标表仍不改。）
 
 对应 CTeam 需求 `p398_1200`。最小做法：发出全宽 Adaptive Card，正文仍是现有通知字符串。不把 Markdown 表格解析成卡片列。宽表是否还要横滑，留到看到具体表现后再加一轮。
 
@@ -15,8 +15,8 @@ Status: implemented（2026-12-09。范围收到系统管理：`send_by_teams_bot
 ## User Stories
 
 1. As a 系统管理员, I want 在群聊小助手里新建 Teams 类型并只填写 Webhook 地址, so that 不必再手写自定义请求体就能把群消息发到 Teams。
-2. As a 编排中心使用者, I want 对外通知节点选出 Teams 渠道, so that 定期告警汇总走内置类型，而不是「其他」。（本轮不做，调用方仍可按渠道 ID 走系统管理发送器。）
-3. As a 告警或其他通知调用方, I want 把已保存的 Teams 渠道当普通群渠道使用, so that 模板渲染后的正文能发出去。（本轮不做模块侧名单。）
+2. As a 编排中心使用者, I want 对外通知节点选出 Teams 渠道, so that 定期告警汇总走内置类型，而不是「其他」。
+3. As a 告警模板作者, I want 保存 `teams_bot` 渠道版本, so that 分派能绑 Teams 专用正文。
 4. As a Teams 群成员, I want 收到的是全宽 Adaptive Card, so that 客户端按卡片而不是普通窄消息排版。正文仍是原来的通知文字，表格先不拆成卡片列。
 5. As a 系统管理员, I want 未保存渠道也能测试发送, so that 能确认 Webhook 可达。测试正文仍是固定英文，不要求在弹窗里复现宽表。
 6. As a 已有自定义 Webhook 渠道的管理员, I want 原「其他」渠道行为不变, so that 手写模板的 Teams 投递继续工作。
@@ -29,7 +29,7 @@ Status: implemented（2026-12-09。范围收到系统管理：`send_by_teams_bot
 - 发送器固定组装 Adaptive Card 信封。卡片带 `msteams.width` 为 `Full`。正文放进可折行的 TextBlock。有标题时再加一块标题 TextBlock。不解析 Markdown 表格，不生成 MessageCard，不调用 Graph 一对一 HTML 发送。
 - 接收人可空。不把 Teams 放进富文本转义集合。群聊小助手可以把 `teams_bot` 对到账号关联提供方 `teams`。有可用映射时把 Entra object id 写入同一个 `msteams` 对象的 `entities`（与 `width=Full` 合并），正文用匹配的 `<at>显示名</at>`。测试发送选了关联且当前用户没有可用映射时仍失败。
 - HTTP 成功判定对齐自定义 Webhook：2xx 且空正文或非 JSON 视为成功。禁止用三个内置机器人那种「必须解析出 errcode/code」去读 Teams 的 202。测试发送和正式投递都要有独立分支，测试发送不得落到钉钉，正式投递不得落到通知渠道包。
-- 本轮闭合登记只覆盖系统管理：渠道类型枚举与迁移、加密字段、发送与测试发送、可选接收人集合、系统管理子类型与文案、对外通知目录。编排对外通知类别、告警模板允许列表、监控/APM/日志图标表本轮不改。
+- 闭合登记覆盖系统管理发送器，以及编排 `TEAMS_BOT` 与告警模板 `teams_bot`。不把 Teams 放进 `MARKDOWN_CHANNELS` 或 `SUBJECT_CHANNEL_TYPES`。监控/APM/日志图标表仍不改。
 - 账号关联任务本身仍是企业版 Teams IM（Graph 一对一）。群渠道选用同一条任务后，用映射的 object id 填 Adaptive Card mention entity。
 - 日志与错误回传不得包含 Webhook 查询串、令牌或响应正文。
 
@@ -80,7 +80,7 @@ Status: implemented（2026-12-09。范围收到系统管理：`send_by_teams_bot
 - 企业版 Teams IM 应用通知（Graph 一对一 HTML）。
 - Graph 发群消息。Incoming Webhook 的 mention entity 依赖对端原样转发卡片；Workflows 拆包重组时无法保证响铃。
 - 把已有自定义 Webhook 实例自动改成 `teams_bot`。
-- 编排对外通知 `TEAMS_BOT` 类别、告警模板渠道名单、监控/日志/APM/RUM/补丁的图标与文案。
+- 监控/日志/APM/RUM/补丁的图标与文案。
 - 通知渠道包、OpsPilot Chatflow 同名「对外通知」节点、LLM 优化正文。
 - 自定义 Workflows 机器人头像和显示名。
 
