@@ -164,6 +164,15 @@ def merged_env_for_redispatch(config_obj, stored_env, sibling_envs=None, *, bare
 
 def sibling_child_envs(node_mgmt, config_obj) -> list:
     """同一实例、同一插件的子配置 ``(id, env_config)``。主配置和父配置补裸键时都读这些后缀。"""
+    return _task_env_rows(node_mgmt, config_obj, children_only=True)
+
+
+def task_secret_envs(node_mgmt, config_obj) -> list:
+    """同一任务其他主配置和子配置的 env。密码可以在任一行上，不限于子配置。"""
+    return _task_env_rows(node_mgmt, config_obj, children_only=False)
+
+
+def _task_env_rows(node_mgmt, config_obj, *, children_only: bool) -> list:
     if node_mgmt is None:
         return []
     from apps.monitor.models import CollectConfig
@@ -176,36 +185,55 @@ def sibling_child_envs(node_mgmt, config_obj) -> list:
     )
     if not instance_id or not plugin_id:
         return []
-    ids = list(
-        CollectConfig.objects.filter(
-            monitor_instance_id=instance_id,
-            monitor_plugin_id=plugin_id,
-            is_child=True,
-        ).values_list("id", flat=True)
-    )
-    if not ids:
-        return []
-    rows = node_mgmt.get_child_configs_by_ids(list(ids)) or []
-    return [(row.get("id"), row.get("env_config")) for row in rows if isinstance(row, dict)]
+    own_id = str(getattr(config_obj, "id", "") or "")
+    query = CollectConfig.objects.filter(monitor_instance_id=instance_id, monitor_plugin_id=plugin_id)
+    if children_only:
+        query = query.filter(is_child=True)
+    rows_out = []
+    child_ids = []
+    base_ids = []
+    for config_id, is_child in query.values_list("id", "is_child"):
+        if str(config_id) == own_id:
+            continue
+        if is_child:
+            child_ids.append(config_id)
+        else:
+            base_ids.append(config_id)
+    if child_ids:
+        for row in node_mgmt.get_child_configs_by_ids(child_ids) or []:
+            if isinstance(row, dict):
+                rows_out.append((row.get("id"), row.get("env_config")))
+    if base_ids and not children_only:
+        for row in node_mgmt.get_configs_by_ids(base_ids) or []:
+            if isinstance(row, dict):
+                rows_out.append((row.get("id"), row.get("env_config")))
+    return rows_out
 
 
 def place_process_bare_env(node_mgmt, config_obj, sibling_envs=None) -> bool:
-    """把启动参数里的裸键写进节点 ``get_node_config_env`` 会读到的 CollectorConfiguration。
+    """把启动参数里的裸键写进节点按 ``configuration_id`` 读取的 CollectorConfiguration。
 
-    子配置在节点侧挂在父配置上。父行已有裸键不覆盖；否则用同实例子配置的后缀值；
-    再没有才用插件 UI 的新建默认。父行确实不存在时返回 False，调用方把裸键写进子 env。
+    子配置挂在父配置上。父配置自己的启动参数写在父行；插件采集器不是这个父采集器时，
+    写在该采集器的进程配置上。进程配置找不到就不能当成已经写上：节点不会读 Telegraf 子 env 去替换另一份进程的 ``$NAME``。
+    父行确实不存在时返回 False，调用方只在子配置就挂在该进程上时才把裸键写进子 env。
     """
     if not bool(getattr(config_obj, "is_child", False)):
         return True
     parent = _child_parent_configuration(node_mgmt, config_obj)
     if parent is None:
         return False
+    process_targets = _process_configurations(config_obj, parent, sibling_envs)
     targets = []
     if _collector_has_placeholders(parent.get("collector_name")):
         targets.append(parent)
-    for candidate in _process_configurations(config_obj, parent):
+    for candidate in process_targets:
         if all(candidate["id"] != target["id"] for target in targets):
             targets.append(candidate)
+    separate_names = _plugin_collector_names(config_obj, parent)
+    if separate_names and _placeholders_for_names(separate_names) and not process_targets:
+        from apps.core.exceptions.base_app_exception import BaseAppException
+
+        raise BaseAppException("采集器启动配置未定位")
     for target in targets:
         write_process_target_env(node_mgmt, config_obj, target, sibling_envs)
     return True
@@ -276,28 +304,34 @@ def _child_parent_configuration(node_mgmt, config_obj):
     }
 
 
-def _process_configurations(config_obj, parent):
-    """插件采集器（不是子配置挂上的 Telegraf）在同一节点上的配置。多份且对不上实例时不猜。"""
-    from apps.node_mgmt.models.sidecar import NodeCollectorConfiguration
-
+def _plugin_collector_names(config_obj, parent):
     plugin = getattr(config_obj, "monitor_plugin", None)
+    parent_name = (parent or {}).get("collector_name")
     names = []
     for raw in (
         getattr(plugin, "collector", None) if plugin is not None else None,
         getattr(plugin, "name", None) if plugin is not None else None,
     ):
         text = str(raw or "").strip()
-        if text and text not in names and text != (parent or {}).get("collector_name"):
+        if text and text not in names and text != parent_name:
             names.append(text)
+    return names
+
+
+def _process_configurations(config_obj, parent, sibling_envs=None):
+    """插件采集器（不是子配置挂上的父采集器）在同一节点上的配置。多份且对不上实例时不猜。"""
+    from apps.node_mgmt.models.sidecar import NodeCollectorConfiguration
+
+    names = _plugin_collector_names(config_obj, parent)
     if not names:
         return []
     node_ids = list(
         NodeCollectorConfiguration.objects.filter(collector_config_id=(parent or {}).get("id")).values_list("node_id", flat=True)
     )
-    return match_process_configurations(config_obj, node_ids, names)
+    return match_process_configurations(config_obj, node_ids, names, sibling_envs)
 
 
-def match_process_configurations(config_obj, node_ids, collector_names):
+def match_process_configurations(config_obj, node_ids, collector_names, sibling_envs=None):
     """定位本实例进程真正读的 CollectorConfiguration。
 
     先用本实例已有的主配置 id，再用正文里的 instance_id 或 env 里对得上的地址。
@@ -352,6 +386,11 @@ def match_process_configurations(config_obj, node_ids, collector_names):
         return [_configuration_target(linked[0])]
     if len(linked) > 1:
         return []
+    by_value = rows_matching_placeholder_values(rows, collector_names, sibling_envs)
+    if len(by_value) == 1:
+        return [_configuration_target(by_value[0])]
+    if len(by_value) > 1:
+        return []
     if len(rows) != 1:
         return []
     owner = CollectConfig.objects.filter(id=rows[0].id).values_list("monitor_instance_id", flat=True).first()
@@ -391,6 +430,82 @@ def env_matches_instance(env, instance) -> bool:
         if str(key).upper() not in {"HOST", "IP"}:
             continue
         if isinstance(value, str) and value.strip() in candidates:
+            return True
+    return False
+
+
+def rows_matching_placeholder_values(rows, collector_names, sibling_envs):
+    """用子配置里已经存着的启动参数值对上进程配置。多个都对上就不猜。"""
+    placeholders = {name.upper() for name in _placeholders_for_names(collector_names)}
+    if not placeholders:
+        return []
+    wanted = {}
+    for _config_id, env in sibling_envs or []:
+        if not isinstance(env, dict):
+            continue
+        for key, value in env.items():
+            if not isinstance(value, str) or not value.strip() or _is_unresolved(value):
+                continue
+            bare = _bare_env_name(key)
+            if bare not in placeholders:
+                continue
+            wanted.setdefault(bare, set()).add(value.strip())
+    if not wanted:
+        return []
+    return [row for row in rows or [] if _env_shares_wanted_value(getattr(row, "env_config", None), wanted)]
+
+
+def matching_process_rows(instance, collector_names=None):
+    """没有监控行、正文也没有 instance_id 时，用实例上已存的地址对进程 env。对不上就不猜。"""
+    from apps.node_mgmt.models.sidecar import CollectorConfiguration
+
+    host = _recover_host(instance)
+    if not host:
+        return []
+    _host, port = _recover_endpoint(instance)
+    query = CollectorConfiguration.objects.select_related("collector").filter(env_config__icontains=host)
+    names = [str(name).strip() for name in collector_names or [] if str(name or "").strip()]
+    if names:
+        query = query.filter(collector__name__in=names)
+    candidates = [row for row in query.distinct() if env_matches_instance(row.env_config, instance)]
+    if port:
+        port_hits = [row for row in candidates if _env_bare_value(row.env_config, "PORT") == str(port)]
+        if len(port_hits) == 1:
+            return port_hits
+        if port_hits:
+            return []
+        unported = [row for row in candidates if not _env_bare_value(row.env_config, "PORT")]
+        return unported if len(unported) == 1 else []
+    return candidates if len(candidates) == 1 else []
+
+
+def _bare_env_name(key) -> str:
+    bare = str(key or "").upper().split("__", 1)[0]
+    if bare.startswith("ENV_"):
+        bare = bare[4:]
+    return bare
+
+
+def _env_bare_value(env, name):
+    if not isinstance(env, dict):
+        return None
+    wanted = str(name or "").upper()
+    for key, value in env.items():
+        if _bare_env_name(key) != wanted:
+            continue
+        text = str(value).strip() if value is not None else ""
+        if text and not _is_unresolved(text):
+            return text
+    return None
+
+
+def _env_shares_wanted_value(env, wanted) -> bool:
+    if not isinstance(env, dict):
+        return False
+    for key, value in env.items():
+        if not isinstance(value, str) or not value.strip() or _is_unresolved(value):
+            continue
+        if value.strip() in wanted.get(_bare_env_name(key), ()):
             return True
     return False
 
