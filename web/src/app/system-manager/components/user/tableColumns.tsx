@@ -2,11 +2,10 @@ import React from 'react';
 import { Button, Popconfirm, Dropdown, Menu, Tooltip } from 'antd';
 import { ColumnsType } from 'antd/es/table';
 import PermissionWrapper from '@/components/permission';
-import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
+import UserAvatar from '@/components/user-avatar';
 import Icon from '@/components/icon';
 import type { Key } from 'react';
 import type { ChangeUserStatusAction, UserDataType } from '@/app/system-manager/types/user';
-import { getRandomColor } from '@/app/system-manager/utils';
 import { moduleRoleLabel } from '@/app/system-manager/utils/moduleRoles';
 import { canDirectlyDeleteUser } from '@/app/system-manager/utils/userDeleteGuards';
 
@@ -39,30 +38,14 @@ export const createUserTableColumns = ({
       dataIndex: 'username',
       width: 200,
       fixed: 'left',
-      render: (text: string, record: UserDataType) => {
-        const color = getRandomColor();
-        return (
-          <div className="flex h-[17px] min-w-0 items-center">
-            <span
-              className="mr-1 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-[10px] text-center leading-5 text-[var(--color-bg)]"
-              style={{ backgroundColor: color }}
-            >
-              {text?.substring(0, 1)}
-            </span>
-            <div
-              className="min-w-0 cursor-pointer truncate text-[var(--color-primary)]"
-              role="button"
-              tabIndex={0}
-              onClick={() => onOpenDetail(record.key)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') onOpenDetail(record.key);
-              }}
-            >
-              <EllipsisWithTooltip text={text} className="min-w-0 truncate" />
-            </div>
-          </div>
-        );
-      },
+      render: (text: string, record: UserDataType) => (
+        <UserAvatar
+          userId={record.id || record.key}
+          userName={text}
+          avatarUrl={record.avatar_url}
+          onNameClick={() => onOpenDetail(record.key)}
+        />
+      ),
     },
     {
       title: t('system.user.table.lastName'),

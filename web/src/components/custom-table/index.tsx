@@ -183,7 +183,9 @@ const CustomTable = <T extends object>({
     return {
       ...display,
       render: (text: any) => {
-        if ([null, undefined, ''].includes(text)) return '--';
+        if ([null, undefined, ''].includes(text)) {
+          return <span className="table-placeholder">--</span>;
+        }
         if (typeof text === 'string') {
           return (
             <EllipsisWithTooltip
