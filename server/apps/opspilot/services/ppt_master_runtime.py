@@ -22,8 +22,6 @@ from apps.opspilot.services.skill_package.importer import DEFAULT_SKILL_PACKAGE_
 from apps.opspilot.services.skill_package.runtime import package_is_builtin
 
 PPT_MASTER_PACKAGE_ID = "ppt-master"
-# 一页 SVG 加读说明、初始化、导出，10 次模型调用不够完成一份稿。
-PPT_AUTHORING_MIN_MODEL_CALLS = 40
 PPT_AUTHORING_RECURSION_LIMIT = 250
 _PPT_CONTINUE_MARKERS = ("确认生成", "继续生成", "开始生成", "直接生成", "生成吧", "就这样生成")
 PPT_MASTER_TRIGGERS = ("ppt", "pptx", "幻灯片", "演示文稿")

@@ -1,7 +1,7 @@
 import {NextRequest, NextResponse} from 'next/server';
 import {consumeProxyTimeoutMs, getProxyBodyTimeoutMs, linkAbortSignal, proxyAbortStatus, proxyReleasesUpstreamOnClientAbort, scheduleProxyAbort} from '@/utils/proxyTimeout';
 
-import {isLegacyThirdLoginExchangePath} from './legacyThirdLoginCors';
+import {isLegacyThirdLoginCorsPath} from './legacyThirdLoginCors';
 import {buildProxyTargets} from './proxyTarget';
 
 const TARGET_SERVER = process.env.NEXTAPI_URL + '/api/v1' || 'http://localhost:3000';
@@ -27,7 +27,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function OPTIONS(req: NextRequest) {
-  if (!isLegacyThirdLoginExchangePath(req.nextUrl.pathname)) {
+  if (!isLegacyThirdLoginCorsPath(req.nextUrl.pathname)) {
     return new NextResponse(null, { status: 405 });
   }
   return await handleProxy(req);
