@@ -76,6 +76,7 @@ import {
   instanceConfigSearchKeyword,
   sameMonitorInstance
 } from './instanceConfigLink';
+import { useAssetInstanceDeepLink } from './assetInstanceDeepLink';
 import PluginTooltipContent, { PluginTooltipTrigger } from './pluginTooltip';
 import { CollectorNodeColumn } from './collectorNodes';
 import ReassignCollectorModal from './reassignCollectorModal';
@@ -176,6 +177,7 @@ const Asset = () => {
   const searchparams = useSearchParams();
   const deepInstanceId = (searchparams.get('instance_id') || '').trim();
   const deepInstanceName = (searchparams.get('instance_name') || '').trim();
+  const deepAction = (searchparams.get('action') || '').trim();
   const router = useRouter();
   const pathname = usePathname();
   const { syncObjectId } = useMonitorObjectQuery();
@@ -191,7 +193,6 @@ const Asset = () => {
   const assetRequestIdRef = useRef<number>(0);
   const instanceRef = useRef<ModalRef>(null);
   const templateDrawerRef = useRef<TemplateDrawerRef>(null);
-  const openedInstanceConfigRef = useRef('');
   const [chainProblem, setChainProblem] = useState(false);
   const [chainTarget, setChainTarget] = useState<{ id: string; name: string } | null>(null);
   const assetMenuItems = useAssetMenuItems();
@@ -323,31 +324,24 @@ const Asset = () => {
     });
   };
 
-  useEffect(() => {
-    if (!deepInstanceId || !objectId || !objects.length) return undefined;
-    const stamp = `${String(objectId)}|${deepInstanceId}`;
-    if (openedInstanceConfigRef.current === stamp) return undefined;
-    let cancelled = false;
-    const keyword = instanceConfigSearchKeyword(deepInstanceId, deepInstanceName);
-    getInstanceListByPrimaryObject({
-      id: String(objectId),
-      page: 1,
-      page_size: 50,
-      name: keyword
-    }).then((data) => {
-      if (cancelled || openedInstanceConfigRef.current === stamp) return;
-      const rows = Array.isArray(data?.results) ? data.results : [];
-      const row = rows.find((item: { instance_id?: unknown }) => (
-        sameMonitorInstance(item.instance_id, deepInstanceId)
-      )) || (rows.length === 1 ? rows[0] : null);
-      if (!row) return;
-      openedInstanceConfigRef.current = stamp;
-      openTemplateDrawer(row);
-    }).catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [deepInstanceId, deepInstanceName, getInstanceListByPrimaryObject, objectId, objects]);
+  useAssetInstanceDeepLink({
+    instanceId: deepInstanceId,
+    instanceName: deepInstanceName,
+    action: deepAction,
+    objectId: String(objectId || ''),
+    objectsReady: objects.length > 0,
+    loadRows: async (keyword) => {
+      const data = await getInstanceListByPrimaryObject({
+        id: String(objectId),
+        page: 1,
+        page_size: 50,
+        name: keyword
+      });
+      return Array.isArray(data?.results) ? data.results : [];
+    },
+    openConfig: openTemplateDrawer,
+    openReassign: (row) => setReassignInstanceId(String(row.instance_id || deepInstanceId))
+  });
 
   const getPluginLatestVersion = (plugin?: {
     pack_version?: string;
