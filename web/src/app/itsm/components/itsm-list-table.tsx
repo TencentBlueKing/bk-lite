@@ -1,7 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { Empty } from 'antd';
 import CustomTable from '@/components/custom-table';
+
+/** 纯文字会盖掉表格默认简易空图，包回和其他模块一样的空态。 */
+export function itsmTableEmpty(description: ReactNode) {
+  return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={description} />;
+}
 
 type ListTableProps<T extends object> = Omit<ComponentProps<typeof CustomTable<T>>, 'pagination'> & {
   /** 搜索或分组切换时回首页，保留每页条数。 */
@@ -12,14 +18,21 @@ type ListTableProps<T extends object> = Omit<ComponentProps<typeof CustomTable<T
   fill?: boolean;
 };
 
+function withTableEmpty<T extends object>(props: Omit<ListTableProps<T>, 'serverPagination' | 'queryKey' | 'storageKey' | 'fill'>) {
+  const emptyText = props.locale?.emptyText;
+  if (typeof emptyText !== 'string') return props;
+  return { ...props, locale: { ...props.locale, emptyText: itsmTableEmpty(emptyText) } };
+}
+
 const viewportScroll = { y: 'calc(100vh - 320px)' };
 
 /** 已完整加载的管理列表共用 BK-Lite 表格分页；工单中心使用服务端分页。 */
 export default function ItsmListTable<T extends object>({ serverPagination, queryKey, storageKey, fill = false, ...props }: ListTableProps<T>) {
+  const tableProps = withTableEmpty(props);
   if (serverPagination) {
-    return <CustomTable<T> {...props} scroll={props.scroll ?? (fill ? undefined : viewportScroll)} pagination={{ showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100], ...serverPagination }} />;
+    return <CustomTable<T> {...tableProps} scroll={tableProps.scroll ?? (fill ? undefined : viewportScroll)} pagination={{ showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100], ...serverPagination }} />;
   }
-  return <LocalListTable<T> {...props} fill={fill} queryKey={queryKey} storageKey={storageKey} />;
+  return <LocalListTable<T> {...tableProps} fill={fill} queryKey={queryKey} storageKey={storageKey} />;
 }
 
 function LocalListTable<T extends object>({ dataSource = [], queryKey = '', storageKey, fill = false, ...props }: ListTableProps<T>) {

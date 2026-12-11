@@ -48,7 +48,7 @@ export const createAntdTheme = (
       cellPaddingBlock: 10,
       cellPaddingInline: 12,
       headerBg: tokens.fillSubtle,
-      headerColor: tokens.textSecondary,
+      headerColor: mode === 'dark' ? 'rgba(255,255,255, 0.5)' : '#667085',
       headerSortActiveBg: tokens.fillDefault,
       headerSortHoverBg: tokens.fillDefault,
       fixedHeaderSortActiveBg: tokens.fillDefault,

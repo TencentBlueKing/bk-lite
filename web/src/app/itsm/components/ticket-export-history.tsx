@@ -5,6 +5,7 @@ import { Alert, App, Button, Tag, type TableColumnsType } from 'antd';
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import CustomTable from '@/components/custom-table';
+import { itsmTableEmpty } from './itsm-list-table';
 import { useItsmApi } from '../api/useItsmApi';
 import type { TicketExportRecord } from '../types';
 import { ItsmDrawer } from './interaction-surfaces';
@@ -104,7 +105,7 @@ export function TicketExportHistory({ onClose }: { onClose: () => void }) {
     <div className="shrink-0"><ItsmListToolbar actions={<Button icon={<ReloadOutlined />} onClick={() => setRefresh(value => value + 1)}>{t('itsm.ticketCenter.refreshList')}</Button>} /></div>
     {error && <Alert className="mb-3 shrink-0" type="error" showIcon message={error} />}
     <div className="min-h-0 flex-1"><CustomTable<TicketExportRecord> loading={loading} rowKey="id" columns={columns} dataSource={rows}
-      locale={{ emptyText: t('itsm.ticketExportHistory.empty') }}
+      locale={{ emptyText: itsmTableEmpty(t('itsm.ticketExportHistory.empty')) }}
       pagination={{
         total: count, current: page.current, pageSize: page.size, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100],
         onChange: (current, size) => setPage({ current: size === page.size ? current : 1, size }),

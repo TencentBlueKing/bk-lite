@@ -54,7 +54,7 @@ export function TicketHeaderSocial({ ticketId, sn }: { ticketId: number; sn?: st
     <div aria-hidden="true" className={`h-6 w-6 ${pulse}`} />
     <div aria-hidden="true" className={`h-6 w-16 ${pulse}`} />
   </div>;
-  return <div className="flex flex-wrap items-center gap-2">
+  return <div className="flex flex-wrap items-center gap-1">
     <div className="flex items-center gap-1" role="group" aria-label={t('itsm.ticketSocial.quickActions')}>
       {sn ? <CopyTicketNumber sn={sn} /> : null}
       <Tooltip title={t(followers.following ? 'itsm.ticketSocial.unfollow' : 'itsm.ticketSocial.follow')}><Button size="small" type="text" aria-label={t(followers.following ? 'itsm.ticketSocial.unfollow' : 'itsm.ticketSocial.follow')} aria-pressed={followers.following} loading={busy} icon={followers.following ? <StarFilled style={{ color: '#faad14' }} /> : <StarOutlined />} onClick={() => void mutate(() => api.toggleFollow(ticketId, !followers.following))} /></Tooltip>
@@ -66,7 +66,7 @@ export function TicketHeaderSocial({ ticketId, sn }: { ticketId: number; sn?: st
         <Button loading={busy} disabled={!name.trim()} onClick={() => void mutate(async () => { await api.addTag(ticketId, name.trim(), color); setName(''); })}>{t('itsm.ticketSocial.add')}</Button>
       </div>}><Tooltip title={t('itsm.ticketSocial.tags')}><Button type="text" size="small" aria-label={t('itsm.ticketSocial.tags')} icon={<TagsOutlined />} /></Tooltip></Popover> : null}
     </div>
-    {tags.items.map(tag => <span key={tag.id} className="group inline-flex items-center gap-1"><Tag className="!m-0" color={tag.color || '#1677ff'}>{tag.name}</Tag>{tags.can_manage ? <Popconfirm title={t('itsm.ticketSocial.removeTagConfirm', undefined, { name: tag.name })} description={t('itsm.ticketSocial.removeTagDescription')} onConfirm={() => mutate(() => api.removeTag(ticketId, tag.id))}><Button className="opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100" size="small" type="text" disabled={busy} aria-label={t('itsm.ticketSocial.removeTag', undefined, { name: tag.name })}>×</Button></Popconfirm> : null}</span>)}
+    {tags.items.map(tag => <span key={tag.id} className="group/tag inline-flex items-center"><Tag className="!m-0" color={tag.color || '#1677ff'}>{tag.name}</Tag>{tags.can_manage ? <Popconfirm title={t('itsm.ticketSocial.removeTagConfirm', undefined, { name: tag.name })} description={t('itsm.ticketSocial.removeTagDescription')} onConfirm={() => mutate(() => api.removeTag(ticketId, tag.id))}><Button className="!ms-0 !h-4 !w-0 !min-w-0 shrink-0 !overflow-hidden !p-0 opacity-0 transition-all group-hover/tag:!ms-1 group-hover/tag:!w-4 group-hover/tag:opacity-100 group-focus-within/tag:!ms-1 group-focus-within/tag:!w-4 group-focus-within/tag:opacity-100" size="small" type="text" disabled={busy} aria-label={t('itsm.ticketSocial.removeTag', undefined, { name: tag.name })}>×</Button></Popconfirm> : null}</span>)}
   </div>;
 }
 

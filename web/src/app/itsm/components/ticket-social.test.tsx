@@ -35,7 +35,9 @@ it('关注提交明确状态并刷新按钮', async () => {
 it('移除标签必须确认', async () => {
   api.listTags.mockResolvedValue({ items: [{ id: 4, name: '数据库' }], can_manage: true });
   render(<TicketHeaderSocial ticketId={1} />);
-  fireEvent.click(await screen.findByRole('button', { name: '移除标签 数据库' }));
+  const remove = await screen.findByRole('button', { name: '移除标签 数据库' });
+  expect(remove.className).toContain('w-0');
+  fireEvent.click(remove);
   expect(api.removeTag).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole('button', { name: /OK|确\s*定/ }));
   await waitFor(() => expect(api.removeTag).toHaveBeenCalledWith(1, 4));

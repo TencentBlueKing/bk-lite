@@ -267,7 +267,7 @@ export function TicketRows({ items, allowed }: { items: PortalTicket[]; allowed?
         {item.node ? <span className="portal-node">{item.node}</span> : null}
         {people.length ? <span className="inline-flex min-w-0 items-center gap-1 text-xs leading-4 text-[var(--color-text-2)]">
           <UserOutlined className="portal-avatar" aria-hidden />
-          <span className="truncate">{new Intl.ListFormat(locale).format(people)}</span>
+          <span className="truncate">{people.join(locale.toLowerCase().startsWith('zh') ? '、' : ', ')}</span>
         </span> : null}
       </span>
     </Link>;

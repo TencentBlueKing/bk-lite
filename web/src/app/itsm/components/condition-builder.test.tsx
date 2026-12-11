@@ -40,7 +40,8 @@ it('静态枚举字段使用选项输入并保存选项值',()=>{
 it('可新增嵌套条件组并设置或关系',()=>{
   const change=vi.fn();
   render(<ConditionBuilder fields={['region']} value={{logic:'and',items:[{field:'region',op:'=',value:'south'}]}} onChange={change}/>);
-  fireEvent.click(screen.getByText('添加条件组'));
+  fireEvent.click(screen.getByRole('button', { name: '添加' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '添加条件组' }));
   expect(change).toHaveBeenLastCalledWith({logic:'and',items:[{field:'region',op:'=',value:'south'},{logic:'and',items:[{field:'region',op:'=',value:''}]}]});
   const nested={logic:'and' as const,items:[{field:'region',op:'=',value:'south'},{logic:'and' as const,items:[{field:'region',op:'=',value:''}]}]};
   cleanup();

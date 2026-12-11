@@ -208,10 +208,11 @@ function WorkflowEditor({ workflowId, viewedVersion }: { workflowId: number; vie
     }
   };
 
-  if (!ready) return <DesignerLoadStatus error={error} retry={load} href="/itsp/workflow" label={t('itsm.design.backList')} />;
+  const frame = 'h-[var(--custom-height,calc(100vh-90px))] w-full';
+  if (!ready) return <DesignerLoadStatus className={frame} error={error} retry={load} href="/itsp/workflow" label={t('itsm.design.backList')} />;
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg bg-[var(--color-bg)]">
+    <div className={`flex min-h-0 flex-col overflow-hidden rounded-lg bg-[var(--color-bg)] ${frame}`}>
       <div className="sticky top-0 z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2">
         <div className="flex items-center gap-2">
           <ItsmBackButton href="/itsp/workflow" label={t('itsm.design.backList')} />
