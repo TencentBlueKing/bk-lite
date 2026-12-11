@@ -14,6 +14,7 @@ import type { TableColumnsType } from 'antd';
 import { CloseOutlined, DownOutlined, DownloadOutlined, FilterOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import CustomTable from '@/components/custom-table';
+import { itsmTableEmpty } from './itsm-list-table';
 import { UserNames } from './user-names';
 import { UserSelector } from './user-selector';
 import { TicketTagSelector } from './ticket-tag-selector';
@@ -307,7 +308,7 @@ export function TicketWorkbench({ initialTab = 'all', initialStatus = '', restor
       rowSelection={{ selectedRowKeys: selected, onChange: keys => { if (keys.length > 50) message.warning(t('itsm.ticketCenter.maxSelection')); setSelected(keys.slice(0, 50)); }, preserveSelectedRowKeys: false, getCheckboxProps: () => ({ disabled: loading }) }}
       pagination={{ current: page, pageSize, total, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100], onChange: (next, size) => { setPage(size === pageSize ? next : 1); setPageSize(size); setSelected([]); } }}
       onChange={(_pagination, _filters, sort, extra) => { if (extra.action === 'sort') { const value = Array.isArray(sort) ? sort[0] : sort; apply({ ...query, ordering: value.order ? `${value.order === 'descend' ? '-' : ''}${String(value.columnKey)}` : '-created_at' }); } }}
-      locale={{ emptyText: t('itsm.ticketCenter.emptySearch') }} />
+      locale={{ emptyText: itsmTableEmpty(t('itsm.ticketCenter.emptySearch')) }} />
     </div>
     <Modal confirmLoading={saving} formValue={columnDraft} title={t('itsm.ticketCenter.customizeFields')} open={columnOpen} onCancel={() => !saving && setColumnOpen(false)} footer={<div className="flex justify-end gap-2"><Button disabled={saving} onClick={() => void saveColumns(null)}>{t('itsm.ticketCenter.restoreDefaults')}</Button><Button type="primary" loading={saving} onClick={() => void saveColumns(columnDraft)}>{t('itsm.ticketCenter.saveConfiguration')}</Button></div>}>
       <p className="mb-4 text-sm text-[var(--color-text-3)]">{t('itsm.ticketCenter.customizeFieldsHint')}</p>

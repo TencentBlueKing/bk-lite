@@ -56,6 +56,7 @@ export interface CanvasNodeData extends Record<string, unknown> {
   nodeType: string;
   branchEdgeId?: string;
   branchName?: string;
+  branchDefault?: boolean;
   branchSelected?: boolean;
   assignees: string[];
   assigneeSource?: string;

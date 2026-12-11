@@ -47,8 +47,8 @@ export default function SettingsPage() {
   const disabled = !canEdit || saving;
 
   return (
-    <div className="rounded-md bg-[var(--color-bg)] p-4">
-      <div className="flex flex-col gap-6">
+    <div className="h-full min-h-0 overflow-auto rounded-md bg-[var(--color-bg)] p-4">
+      <div className="flex max-w-xl flex-col gap-6">
         <FieldRow label={t('itsm.admin.productName')}>
           <Input aria-label={t('itsm.admin.productName')} maxLength={100} disabled={disabled} value={form.product_name} onChange={event => setForm({ ...form, product_name: event.target.value })} />
         </FieldRow>
@@ -71,12 +71,12 @@ export default function SettingsPage() {
         <FieldRow label={t('itsm.admin.showLog')} align="start">
           <Switch aria-label={t('itsm.admin.showLog')} disabled={disabled} checked={form.show_process_log} onChange={checked => setForm({ ...form, show_process_log: checked })} />
         </FieldRow>
+        {canEdit && (
+          <div className="border-t border-[var(--color-border)] pt-4">
+            <Button type="primary" loading={saving} onClick={() => { void save(); }}>{t('itsm.common.save')}</Button>
+          </div>
+        )}
       </div>
-      {canEdit && (
-        <div className="mt-6 border-t border-[var(--color-border)] pt-4">
-          <Button type="primary" loading={saving} onClick={() => { void save(); }}>{t('itsm.common.save')}</Button>
-        </div>
-      )}
     </div>
   );
 }

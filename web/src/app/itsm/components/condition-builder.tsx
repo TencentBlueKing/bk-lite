@@ -34,6 +34,7 @@ interface ConditionBuilderProps {
   value?: ConditionGroup | ConditionItem;
   compact?: boolean;
   depth?: number;
+  onRemove?: () => void;
   onChange: (value: ConditionGroup) => void;
 }
 
@@ -46,7 +47,7 @@ function QuietRemove({ label, className, onClick }: { label: string; className: 
 
 const emptyItem = (field: string): ConditionItem => ({ field, op: '=', value: '' });
 
-export function ConditionBuilder({ fields, fieldTypes = {}, formFields = [], value, compact = false, depth = 0, onChange }: ConditionBuilderProps) {
+export function ConditionBuilder({ fields, fieldTypes = {}, formFields = [], value, compact = false, depth = 0, onRemove, onChange }: ConditionBuilderProps) {
   const { t } = useTranslation();
   const group: ConditionGroup = value && 'logic' in value ? value : { logic: 'and', items: value ? [value] : [emptyItem(fields[0] || '')] };
   const items = group.items;
@@ -57,9 +58,21 @@ export function ConditionBuilder({ fields, fieldTypes = {}, formFields = [], val
   const addCondition = () => update([...items, emptyItem(fields[0] || '')]);
   const addGroup = () => update([...items, { logic: 'and', items: [emptyItem(fields[0] || '')] }]);
 
-  const surface = `flex min-w-0 flex-col gap-3 rounded-lg p-3 ${depth % 2 === 0 ? 'bg-[var(--color-fill-1)]' : 'bg-[var(--color-bg)]'}`;
+  const surface = `relative flex min-w-0 flex-col gap-3 rounded-lg p-3 ${depth % 2 === 0 ? 'bg-[var(--color-fill-1)]' : 'bg-[var(--color-bg)]'}`;
+  const addMenu = (
+    <Dropdown trigger={['click']} menu={{ items: [
+      { key: 'condition', label: t("itsm.condition.addCondition"), onClick: addCondition },
+      { key: 'group', label: t("itsm.condition.addGroup"), onClick: addGroup },
+    ] }}>
+      <Button size="small" type="text" className="px-1" aria-label={t("itsm.condition.add")}>{t("itsm.condition.add")}</Button>
+    </Dropdown>
+  );
   return (
     <div className={surface}>
+      {onRemove && !compact ? <button type="button" aria-label={t("itsm.condition.removeGroup")} onClick={onRemove}
+        className="absolute top-4 right-2 flex h-4 w-4 cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-xs leading-none text-[var(--color-text-3)] hover:text-[var(--color-text-1)]">
+        <CloseOutlined />
+      </button> : null}
       {compact ? <div className="flex items-center justify-between gap-2">
         <Select size="small" aria-label={t("itsm.condition.logic")} className="w-32" value={group.logic}
           options={[{ value: 'and', label: t("itsm.condition.and") }, { value: 'or', label: t("itsm.condition.or") }]}
@@ -68,28 +81,22 @@ export function ConditionBuilder({ fields, fieldTypes = {}, formFields = [], val
           { key: 'condition', label: t("itsm.condition.addCondition"), onClick: addCondition },
           { key: 'group', label: t("itsm.condition.addGroup"), onClick: addGroup },
         ] }}>
-          <button type="button" aria-label={t("itsm.condition.add")} className={`flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded border-0 bg-transparent p-0 text-sm text-[var(--color-text-2)] hover:text-[var(--color-text-1)] ${depth > 0 ? 'me-4' : ''}`}>
+          <button type="button" aria-label={t("itsm.condition.add")} className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded border-0 bg-transparent p-0 text-sm text-[var(--color-text-2)] hover:text-[var(--color-text-1)]">
             <PlusOutlined />
           </button>
         </Dropdown>
-      </div> : <div className="flex flex-wrap items-center justify-between gap-2">
+      </div> : <div className={`flex flex-wrap items-center justify-between gap-2 ${onRemove ? 'pe-6' : ''}`}>
         <Select size="small" aria-label={t("itsm.condition.logic")} className="w-32" value={group.logic}
           options={[{ value: 'and', label: t("itsm.condition.and") }, { value: 'or', label: t("itsm.condition.or") }]}
           onChange={(logic) => update(items, logic)} />
-        <div className="flex items-center gap-1">
-          <Button size="small" type="text" className="px-1" onClick={addCondition}>{t("itsm.condition.addCondition")}</Button>
-          <Button size="small" type="text" className="px-1" onClick={addGroup}>{t("itsm.condition.addGroup")}</Button>
-        </div>
+        {addMenu}
       </div>}
       {items.map((item, index) => 'logic' in item ? (
-        <div key={index} className={compact ? 'group/set relative' : undefined}>
-        <div className="min-w-0">
+        <div key={index} className={compact ? 'group/set relative' : 'min-w-0'}>
         <ConditionBuilder compact={compact} depth={depth + 1} fields={fields} fieldTypes={fieldTypes} formFields={formFields} value={item}
+          onRemove={compact ? undefined : () => update(items.filter((_, i) => i !== index))}
           onChange={next => update(items.map((row, i) => i === index ? next : row))} />
-        </div>
-        {compact
-          ? <QuietRemove label={t("itsm.condition.removeGroup")} className="absolute top-1.5 right-1.5 group-hover/set:opacity-100" onClick={() => update(items.filter((_, i) => i !== index))} />
-          : <Button size="small" type="text" danger onClick={() => update(items.filter((_, i) => i !== index))}>{t("itsm.condition.removeGroup")}</Button>}
+        {compact ? <QuietRemove label={t("itsm.condition.removeGroup")} className="absolute top-0 right-0 z-10 !h-5 !w-5 translate-x-1/2 -translate-y-1/2 !text-sm group-hover/set:opacity-100" onClick={() => update(items.filter((_, i) => i !== index))} /> : null}
         </div>
       ) : compact ? (
         <div key={`${item.field}-${index}`} className={`group/row relative flex min-w-0 items-center gap-1 ${items.length > 1 ? 'pe-5' : ''}`}>

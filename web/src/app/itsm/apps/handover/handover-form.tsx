@@ -4,6 +4,7 @@ import { useEffect, useId, useState } from 'react';
 import { Alert, Button, Input, Pagination, Table } from 'antd';
 import { useItsmApi } from '../../api/useItsmApi';
 import { ItsmModal } from '../../components/interaction-surfaces';
+import { itsmTableEmpty } from '../../components/itsm-list-table';
 import { UserSelector } from '../../components/user-selector';
 import type { HandoverCandidate, HandoverRecord } from '../../types';
 import { useTranslation } from '@/utils/i18n';
@@ -101,7 +102,7 @@ export function HandoverForm({ onCreated, onClose }: {
         action={<Button size="small" onClick={() => setQuery({ ...query })}>{t('itsm.handover.reload')}</Button>} />}
       <Table<HandoverCandidate> rowKey="id" size="small" loading={loading} dataSource={page?.items || []}
         scroll={{ y: 300 }} pagination={false}
-        locale={{ emptyText: fromUser ? (page?.failed ? t('itsm.handover.loadFailed') : t('itsm.handover.noCandidates')) : t('itsm.handover.selectSourceFirst') }}
+        locale={{ emptyText: itsmTableEmpty(fromUser ? (page?.failed ? t('itsm.handover.loadFailed') : t('itsm.handover.noCandidates')) : t('itsm.handover.selectSourceFirst')) }}
         rowSelection={{
           selectedRowKeys: selectedIds,
           preserveSelectedRowKeys: true,

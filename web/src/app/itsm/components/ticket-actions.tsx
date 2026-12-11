@@ -1,5 +1,6 @@
 'use client';
 
+import { DownOutlined, UpOutlined } from '@ant-design/icons';
 import { Button, Dropdown, Input, Select } from 'antd';
 import dayjs from 'dayjs';
 import { useId, useState } from 'react';
@@ -103,7 +104,7 @@ export function TicketActions({ ticket, busy, operate, onTaskChange }: Props) {
       {leading.map(value => renderButton(value))}
       {configuredProcess.map(row => renderButton(row.action, displayActionLabel(row, action => ticketActionLabel(action, t))))}
       {following.map(value => renderButton(value))}
-      {more.length ? <Dropdown disabled={busy} open={moreOpen} onOpenChange={setMoreOpen} menu={{ items: more.map(value => ({ key: value, label: ticketActionLabel(value, t), danger: DANGER_ACTIONS.has(value), onClick: () => select(value, ticketActionLabel(value, t)) })) }}><Button disabled={busy} aria-expanded={moreOpen} className="inline-flex items-center gap-1">{t('itsm.ticketActions.more')}</Button></Dropdown> : null}
+      {more.length ? <Dropdown disabled={busy} open={moreOpen} onOpenChange={setMoreOpen} menu={{ items: more.map(value => ({ key: value, label: ticketActionLabel(value, t), danger: DANGER_ACTIONS.has(value), onClick: () => select(value, ticketActionLabel(value, t)) })) }}><Button disabled={busy} aria-expanded={moreOpen} className="inline-flex items-center gap-1">{t('itsm.ticketActions.more')}{moreOpen ? <UpOutlined aria-hidden className="text-xs" /> : <DownOutlined aria-hidden className="text-xs" />}</Button></Dropdown> : null}
       {decision.map(value => renderButton(value, displayActionLabel(configured.find(row => row.action === value) ?? { action: value }, action => ticketActionLabel(action, t))))}
     </div>
     <Modal formValue={{ target, opinion, returnTarget }} title={t('itsm.ticketActions.confirmAction', undefined, { action: pending?.label || '' })} open={Boolean(pending)}

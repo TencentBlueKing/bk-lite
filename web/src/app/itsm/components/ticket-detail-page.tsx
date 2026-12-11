@@ -212,10 +212,10 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
     && ['edit', 'editable', 'required'].includes(draft.fieldPerm.title || draft.fieldPerm['*'] || 'edit');
   const status = STATUS_LABEL[ticket.status];
   const backToPortal = serviceId && !fromTicketCenter;
-  const listFormat = new Intl.ListFormat(locale);
-  const currentNodeNames = listFormat.format(ticket.nodes.filter(node => node.state === 'current' || node.state === 'failed').map(node => node.name))
-    || listFormat.format(Array.from(new Set(ticket.tasks.map(task => task.node_name).filter(Boolean)))) || '—';
-  const currentAssignees = listFormat.format(Array.from(new Set(ticket.tasks.map(task => task.assignee).filter(Boolean)))) || '—';
+  const joinNames = (items: string[]) => items.join(locale.toLowerCase().startsWith('zh') ? '、' : ', ');
+  const currentNodeNames = joinNames(ticket.nodes.filter(node => node.state === 'current' || node.state === 'failed').map(node => node.name))
+    || joinNames(Array.from(new Set(ticket.tasks.map(task => task.node_name).filter(Boolean)))) || '—';
+  const currentAssignees = joinNames(Array.from(new Set(ticket.tasks.map(task => task.assignee).filter(Boolean)))) || '—';
 
   const resizeFlow = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -260,15 +260,15 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
             <span className="shrink-0 text-xs text-[var(--color-text-3)]">{ticket.sn}</span>
             {!serviceId && <TicketHeaderSocial ticketId={ticketId} sn={ticket.sn} />}
           </div>
-          <div className="flex flex-wrap items-center gap-2">{serviceId ? <><TicketFormTemplates serviceId={serviceId} form={form} fields={ticket.fields} disabled={busy} /><Button disabled={busy} onClick={() => void draft.save(false)}>{t('itsm.common.save')}</Button><Button type="primary" loading={busy} onClick={() => void draft.save(true)}>{t('itsm.ticket.submitApplication')}</Button></> : <><span className="mr-2 inline-flex items-center gap-1">{ticket.nodes.length ? <Button type="text" className={`!m-0 !flex !items-center !gap-1 ${flowOpen ? '!rounded-md !bg-[var(--color-fill-1)] !px-2.5' : '!px-1'}`} aria-expanded={flowOpen} aria-label={t('itsm.ticket.flow')} onClick={() => setFlowOpen(value => !value)}>{t('itsm.ticket.flow')} {flowOpen ? <DoubleRightOutlined className="rotate-90" /> : <DoubleRightOutlined className="-rotate-90" />}</Button> : null}<Tooltip title={t('itsm.ticketCenter.refreshList')}><Button type="text" className="!px-1" aria-label={t('itsm.ticketCenter.refreshList')} icon={<ReloadOutlined />} disabled={busy} onClick={() => { void load().catch((error: unknown) => showItsmError(error, t('itsm.common.refreshFailed'), message.error)); }} /></Tooltip><Tooltip title={t("itsm.print.action")}><Button type="text" className="!px-1" aria-label={t("itsm.print.action")} icon={<PrinterOutlined />} onClick={() => router.push(`/itsp/tickets/${ticketId}/print${fromTicketCenter ? "?from=tickets" : ""}`)} /></Tooltip></span><TicketActions ticket={ticket} busy={busy || Boolean(ticket.engine_pending || ticket.manual_recovery || ticket.start_recovery)} operate={operate} onTaskChange={taskId => void load(taskId)} /></>}</div>
+          <div className="flex flex-wrap items-center gap-2">{serviceId ? <><TicketFormTemplates serviceId={serviceId} form={form} fields={ticket.fields} disabled={busy} /><Button disabled={busy} onClick={() => void draft.save(false)}>{t('itsm.ticket.saveDraft')}</Button><Button type="primary" loading={busy} onClick={() => void draft.save(true)}>{t('itsm.ticket.submitApplication')}</Button></> : <><span className="mr-2 inline-flex items-center gap-1">{ticket.nodes.length ? <Button type="text" className={`!m-0 !flex !items-center !gap-1 ${flowOpen ? '!rounded-md !bg-[var(--color-fill-1)] !px-2.5' : '!px-1'}`} aria-expanded={flowOpen} aria-label={t('itsm.ticket.flowDiagram')} onClick={() => setFlowOpen(value => !value)}>{t('itsm.ticket.flowDiagram')} {flowOpen ? <DoubleRightOutlined className="rotate-90" /> : <DoubleRightOutlined className="-rotate-90" />}</Button> : null}<Tooltip title={t('itsm.ticketCenter.refreshList')}><Button type="text" className="!px-1" aria-label={t('itsm.ticketCenter.refreshList')} icon={<ReloadOutlined />} disabled={busy} onClick={() => { void load().catch((error: unknown) => showItsmError(error, t('itsm.common.refreshFailed'), message.error)); }} /></Tooltip><Tooltip title={t("itsm.print.action")}><Button type="text" className="!px-1" aria-label={t("itsm.print.action")} icon={<PrinterOutlined />} onClick={() => router.push(`/itsp/tickets/${ticketId}/print${fromTicketCenter ? "?from=tickets" : ""}`)} /></Tooltip></span><TicketActions ticket={ticket} busy={busy || Boolean(ticket.engine_pending || ticket.manual_recovery || ticket.start_recovery)} operate={operate} onTaskChange={taskId => void load(taskId)} /></>}</div>
         </div>
         <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-2 text-xs text-[var(--color-text-3)]">
-          <span>{t('itsm.ticketDetail.creator', undefined, { name: ticket.creator })}</span>
-          {!serviceId && <span>{t('itsm.ticketDetail.createdAt', undefined, { time: formatTicketTime(ticket.created_at) })}</span>}
-          <span>{t('itsm.ticketDetail.workflow', undefined, { name: ticket.workflow_name || '—' })}</span>
-          <span>{t('itsm.ticketDetail.currentNode', undefined, { name: currentNodeNames })}</span>
-          {selectedTask && !ticket.nodes.some(node => node.id === selectedTask.node_id && node.state === 'current') && <span>{t('itsm.ticketDetail.currentTask', undefined, { name: selectedTask.node_name })}</span>}
-          <span>{t('itsm.ticketDetail.currentHandler', undefined, { name: serviceId ? ticket.creator : currentAssignees })}</span>
+          <span>{t('itsm.ticketDetail.creator')}<span className="text-[var(--color-text-1)]">{ticket.creator}</span></span>
+          {!serviceId && <span>{t('itsm.ticketDetail.createdAt')}<span className="text-[var(--color-text-1)]">{formatTicketTime(ticket.created_at)}</span></span>}
+          <span>{t('itsm.ticketDetail.workflow')}<span className="text-[var(--color-text-1)]">{ticket.workflow_name || '—'}</span></span>
+          <span>{t('itsm.ticketDetail.currentNode')}<span className="text-[var(--color-text-1)]">{currentNodeNames}</span></span>
+          {selectedTask && !ticket.nodes.some(node => node.id === selectedTask.node_id && node.state === 'current') && <span>{t('itsm.ticketDetail.currentTask')}<span className="text-[var(--color-text-1)]">{selectedTask.node_name}</span></span>}
+          <span>{t('itsm.ticketDetail.currentHandler')}<span className="text-[var(--color-text-1)]">{serviceId ? ticket.creator : currentAssignees}</span></span>
         </div>
       </header>
 
@@ -285,7 +285,7 @@ function TicketContent({ ticketId, serviceId, fromTicketCenter }: { ticketId: nu
       <div className={`grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-hidden ${logsOpen ? 'grid-rows-2 xl:grid-rows-1 xl:grid-cols-[minmax(0,1fr)_400px]' : 'grid-rows-[minmax(0,1fr)_48px] xl:grid-rows-1 xl:grid-cols-[minmax(0,1fr)_48px]'}`}>
         <div role="region" aria-label={t('itsm.ticket.form')} tabIndex={0} className="h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain rounded-md bg-[var(--color-bg)] p-4">
           <div className="mb-3 text-sm font-medium text-[var(--color-text-1)]">{t('itsm.ticket.form')}</div>
-          <div className="mb-3 flex flex-wrap gap-3 text-xs text-[var(--color-text-3)]">{ticket.sla?.map((item) => <span key={item.target}>{t(item.target === 'response' ? 'itsm.ticket.responseDue' : 'itsm.ticket.resolveDue')} · {formatTicketTime(item.due_at)}{item.paused ? ` · ${t('itsm.ticket.paused')}` : item.breached ? ` · ${t('itsm.ticket.overdue')}` : item.finished_at ? ` · ${t('itsm.ticket.met')}` : ''}</span>)}</div>
+          <div className="mb-3 flex flex-wrap gap-3 text-xs text-[var(--color-text-3)]">{ticket.sla?.map((item) => <span key={item.target}>{t(item.target === 'response' ? 'itsm.ticket.responseDue' : 'itsm.ticket.resolveDue')}{formatTicketTime(item.due_at)}{item.paused ? ` · ${t('itsm.ticket.paused')}` : item.breached ? ` · ${t('itsm.ticket.overdue')}` : item.finished_at ? ` · ${t('itsm.ticket.met')}` : ''}</span>)}</div>
           <FormRenderer fetchContext={serviceId ? { service_id: serviceId } : { ticket_id: ticketId, task_id: selectedTask?.id }} form={form} schema={{ version: 1, fields: ticket.fields, rules: ticket.form_rules }} initialValues={ticket.form_data} fieldPerm={serviceId ? draft.fieldPerm : selectedTask?.field_perm} readOnly={!serviceId && (!selectedTask || loading)} hideSubmit onSubmit={() => undefined} />
         </div>
         <aside aria-label={t('itsm.ticketDetail.collaboration')} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)]">

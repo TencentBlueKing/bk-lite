@@ -1,10 +1,11 @@
 'use client';
 
-import { App, Button, Empty, Input, List, Modal, Popconfirm, Space, Tag } from 'antd';
+import { App, Button, Input, List, Modal, Popconfirm, Space, Tag } from 'antd';
 import { showItsmError } from '@/app/itsm/components/error-feedback';
 import type { FormInstance } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { useItsmApi } from '../api/useItsmApi';
+import { itsmTableEmpty } from './itsm-list-table';
 import { useTranslation } from '@/utils/i18n';
 import type { FormFieldSchema } from '../types';
 
@@ -83,7 +84,7 @@ export function TicketFormTemplates({ serviceId, form, fields, disabled }: {
     <Modal centered title={t('itsm.ticketTemplates.chooseTitle')} open={open === 'choose'} footer={null} onCancel={() => setOpen(null)}>
       <p className="text-sm text-[var(--color-text-3)]">{t('itsm.ticketTemplates.chooseDescription')}</p>
       {error ? <div role="alert" className="mb-3 text-red-500">{error} <Button size="small" onClick={() => void load()}>{t('itsm.common.retry')}</Button></div> : null}
-      <List dataSource={items} locale={{ emptyText: <Empty description={t('itsm.ticketTemplates.empty')} /> }} renderItem={item => <List.Item actions={[
+      <List dataSource={items} locale={{ emptyText: itsmTableEmpty(t('itsm.ticketTemplates.empty')) }} renderItem={item => <List.Item actions={[
         <Button key="apply" type="link" onClick={() => apply(item)}>{t('itsm.ticketTemplates.apply')}</Button>,
         <Popconfirm key="delete" title={t('itsm.ticketTemplates.deleteConfirm')} onConfirm={() => void remove(item)}><Button danger type="link">{t('itsm.ticketTemplates.delete')}</Button></Popconfirm>,
       ]}><Space><span>{item.name}</span>{item.changed ? <Tag color="warning">{t('itsm.ticketTemplates.fieldsChanged')}</Tag> : null}</Space></List.Item>} />
