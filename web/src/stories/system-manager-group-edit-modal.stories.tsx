@@ -97,7 +97,7 @@ export const Default: Story = {
     await expect(await modal.findByDisplayValue('Frontend Team')).toBeInTheDocument();
     await expect(await modal.findByText('system.group.allowInheritRoles')).toBeInTheDocument();
     await expect(await modal.findByText('View Topology')).toBeInTheDocument();
-    expect(modal.queryByText('system.role.inheritedRole')).toBeNull();
+    expect(dialog.querySelector('[data-role-source="inherited"]')).toBeNull();
   },
 };
 
@@ -114,9 +114,12 @@ export const WithInheritedRoles: Story = {
 
     await expect(await modal.findByDisplayValue('Backend Team')).toBeInTheDocument();
     await expect(await modal.findByText('system.group.allowInheritRoles')).toBeInTheDocument();
-    await expect(await modal.findByRole('switch')).toBeChecked();
+    await expect(await modal.findByRole('checkbox', { name: 'system.group.allowInheritRoles' })).toBeChecked();
     await expect(await modal.findByText('View Topology')).toBeInTheDocument();
-    await expect(await modal.findByText('system.role.inheritedRole')).toBeInTheDocument();
+    const inherited = dialog.querySelector('[data-role-source="inherited"]');
+    expect(inherited).not.toBeNull();
+    expect(inherited?.querySelector('input')).toBeDisabled();
+    expect(inherited?.querySelector('input')).toBeChecked();
   },
 };
 
@@ -135,10 +138,12 @@ export const LoadingRoleTransfer: Story = {
     await expect(await modal.findByText('system.group.form.name')).toBeInTheDocument();
     await expect(await modal.findByDisplayValue('Backend Team')).toBeInTheDocument();
     await expect(await modal.findByText('system.group.allowInheritRoles')).toBeInTheDocument();
-    await expect(await modal.findByRole('switch')).toBeChecked();
+    await expect(await modal.findByRole('checkbox', { name: 'system.group.allowInheritRoles' })).toBeChecked();
     expect(dialog.querySelector('.ant-spin-spinning')).not.toBeNull();
 
     await expect(await modal.findByText('View Topology')).toBeInTheDocument();
-    await expect(await modal.findByText('system.role.inheritedRole')).toBeInTheDocument();
+    const inherited = dialog.querySelector('[data-role-source="inherited"]');
+    expect(inherited).not.toBeNull();
+    expect(inherited?.querySelector('input')).toBeDisabled();
   },
 };

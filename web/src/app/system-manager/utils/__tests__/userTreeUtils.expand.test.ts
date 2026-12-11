@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   collectExpandableKeys,
+  groupAncestorPath,
   type ExtendedTreeDataNode,
 } from '@/app/system-manager/utils/userTreeUtils';
 
@@ -30,5 +31,13 @@ const tree: ExtendedTreeDataNode[] = [
 describe('collectExpandableKeys', () => {
   it('returns every node that still has children', () => {
     expect(collectExpandableKeys(tree)).toEqual(['default', 'sub-b', 'guest']);
+  });
+});
+
+describe('groupAncestorPath', () => {
+  it('returns ancestors and an empty path for a root', () => {
+    expect(groupAncestorPath(tree, 'leaf-b1')).toBe('Default / Sub B');
+    expect(groupAncestorPath(tree, 'default')).toBe('');
+    expect(groupAncestorPath(tree, 'missing')).toBe('');
   });
 });
