@@ -10,6 +10,18 @@ import { canDirectlyDeleteUser } from '@/app/system-manager/utils/userDeleteGuar
 
 const VISIBLE_APP_ROLE_ROWS = 2;
 const APP_ADMIN_ROLE = 'admin';
+const PLATFORM_AUDITOR_ROLE = 'auditor';
+
+const platformIdentityLabel = (
+  name: string,
+  t: TableColumnsProps['t'],
+) => {
+  if (name === APP_ADMIN_ROLE) return t('system.user.form.superuser', '超级管理员');
+  if (name === PLATFORM_AUDITOR_ROLE) return t('system.user.form.auditor', '超级审计员');
+  return null;
+};
+
+const isPlatformIdentity = (name: string) => name === APP_ADMIN_ROLE || name === PLATFORM_AUDITOR_ROLE;
 
 type EncodedRole = string | { name?: string };
 
@@ -67,13 +79,11 @@ const collectAppRoleLines = (
     tags: (namesByApp.get(appKey) || [])
       .map((name) => ({
         name,
-        label: appKey === UNSCOPED_APP_KEY && name === APP_ADMIN_ROLE
-          ? t('system.user.form.superuser', '超级管理员')
-          : moduleRoleLabel(name, t),
+        label: (appKey === UNSCOPED_APP_KEY ? platformIdentityLabel(name, t) : null) || moduleRoleLabel(name, t),
         module: isModuleBuiltinRole(name),
       }))
       .sort((left, right) => {
-        const rank = (tag: AppRoleTag) => (tag.name === APP_ADMIN_ROLE ? 0 : tag.module ? 1 : 2);
+        const rank = (tag: AppRoleTag) => (isPlatformIdentity(tag.name) ? 0 : tag.module ? 1 : 2);
         return rank(left) - rank(right);
       }),
   }));
@@ -82,6 +92,9 @@ const collectAppRoleLines = (
 const APP_NAME_CLASS = 'text-xs leading-5 text-[var(--color-text-1)]';
 const ROLE_CHIP_CLASS = 'inline-flex h-5 items-center rounded bg-[var(--color-fill-2)] px-1.5 text-xs leading-5 text-[var(--color-text-2)]';
 const PLATFORM_ADMIN_CLASS = 'inline-flex h-5 items-center rounded bg-[color-mix(in_srgb,var(--color-primary)_14%,var(--color-bg))] px-1.5 text-xs leading-5 text-[color-mix(in_srgb,var(--color-primary)_78%,var(--color-bg))]';
+const POPOVER_NAME_CLASS = 'text-xs leading-[22px] text-[var(--color-text-1)]';
+const POPOVER_CHIP_CLASS = 'inline-flex h-[22px] items-center rounded bg-[var(--color-fill-2)] px-1.5 text-xs leading-[22px] text-[var(--color-text-2)]';
+const POPOVER_PLATFORM_CLASS = 'inline-flex h-[22px] items-center rounded bg-[color-mix(in_srgb,var(--color-primary)_14%,var(--color-bg))] px-1.5 text-xs leading-[22px] text-[color-mix(in_srgb,var(--color-primary)_78%,var(--color-bg))]';
 
 function AppRoleLines({
   lines,
@@ -127,24 +140,35 @@ function AppRoleLines({
           </Popover>
         ) : null;
         const unscoped = line.appKey === UNSCOPED_APP_KEY;
-        const platformAdmin = unscoped ? line.tags.find((tag) => tag.name === APP_ADMIN_ROLE) : undefined;
-        const roleTags = (platformAdmin ? line.tags.filter((tag) => tag.name !== APP_ADMIN_ROLE) : line.tags);
+        const platformTags = unscoped ? line.tags.filter((tag) => isPlatformIdentity(tag.name)) : [];
+        const roleTags = platformTags.length > 0
+          ? line.tags.filter((tag) => !isPlatformIdentity(tag.name))
+          : line.tags;
+        const chipClass = fitContent ? POPOVER_CHIP_CLASS : ROLE_CHIP_CLASS;
+        const platformClass = fitContent ? POPOVER_PLATFORM_CLASS : PLATFORM_ADMIN_CLASS;
         const tags = (
           <span className="flex items-center gap-1">
             {roleTags.map((tag) => (
-              <span key={tag.name} className={ROLE_CHIP_CLASS}>{tag.label}</span>
+              <span key={tag.name} className={chipClass}>{tag.label}</span>
             ))}
             {expand}
           </span>
         );
+        const platformLabel = platformTags.length === 1 ? (
+          <span className={platformClass}>{platformTags[0].label}</span>
+        ) : platformTags.length > 1 ? (
+          <span className="flex items-center gap-1">
+            {platformTags.map((tag) => (
+              <span key={tag.name} className={platformClass}>{tag.label}</span>
+            ))}
+          </span>
+        ) : null;
         return (
           <Fragment key={line.appKey}>
-            {platformAdmin ? (
-              <span className={PLATFORM_ADMIN_CLASS}>{platformAdmin.label}</span>
-            ) : unscoped ? tags : (
-              <span className={APP_NAME_CLASS}>{line.appLabel}</span>
-            )}
-            {platformAdmin || !unscoped ? tags : <span />}
+            {platformLabel || (unscoped ? tags : (
+              <span className={fitContent ? POPOVER_NAME_CLASS : APP_NAME_CLASS}>{line.appLabel}</span>
+            ))}
+            {platformLabel || !unscoped ? tags : <span />}
           </Fragment>
         );
       })}

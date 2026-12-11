@@ -134,6 +134,19 @@ describe('user role labels', () => {
     expect(screen.queryByText('管理员')).toBeNull();
   });
 
+  it('labels an auditor role with no application as the platform auditor and uses the superuser style', () => {
+    renderRoles(['@@auditor', 'cmdb@@auditor']);
+    const platform = screen.getByText('超级审计员');
+    const app = screen.getByText('配置平台');
+    const appAuditor = screen.getByText('auditor');
+    expect(platform.className).toContain('text-[color-mix(in_srgb,var(--color-primary)_78%,var(--color-bg))]');
+    expect(platform.className).toContain('bg-[color-mix(in_srgb,var(--color-primary)_14%,var(--color-bg))]');
+    expect(platform.parentElement).toBe(app.parentElement);
+    expect(platform.parentElement?.children[0]).toBe(platform);
+    expect(appAuditor.className).toContain('text-[var(--color-text-2)]');
+    expect(appAuditor.className).not.toContain('color-mix');
+  });
+
   it('opens the full app list under the expand control, aligned to its right edge', () => {
     renderRoles([
       { id: '1', name: 'cmdb@@normal' },
@@ -153,7 +166,8 @@ describe('user role labels', () => {
     expect(fullList.getByText('配置平台')).toBeTruthy();
     expect(fullList.getByText('监控中心')).toBeTruthy();
     expect(fullList.getByText('真实自定义应用')).toBeTruthy();
-    expect(fullList.getByText('模块管理员')).toBeTruthy();
+    expect(fullList.getByText('模块管理员').className).toContain('h-[22px]');
+    expect(screen.getAllByText('normal')[0].className).toContain('h-5');
     expect(fullList.getByText('模块审计员')).toBeTruthy();
     expect(screen.queryByText(/module_admin|module_auditor/)).toBeNull();
   });
