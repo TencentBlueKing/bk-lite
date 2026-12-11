@@ -900,10 +900,10 @@
     "dimensions": [
         {
             "name": "diskgroup_name",
-            "description": "Disk Group Name"
+            "description": "Disk group name or fast recovery area path"
         }
     ],
-    "description": "Total capacity of the disk group that holds archive logs.",
+    "description": "Capacity of the archive disk group or fast recovery area.",
     "query": "oracledb_archived_log_total_gauge{__$labels__}"
   },
   {
@@ -916,10 +916,10 @@
     "dimensions": [
         {
             "name": "diskgroup_name",
-            "description": "Disk Group Name"
+            "description": "Disk group name or fast recovery area path"
         }
     ],
-    "description": "Used space in the disk group that holds archive logs.",
+    "description": "Used space of the archive disk group or fast recovery area.",
     "query": "oracledb_archived_log_used_gauge{__$labels__}"
   },
   {
@@ -932,10 +932,10 @@
     "dimensions": [
         {
             "name": "diskgroup_name",
-            "description": "Disk Group Name"
+            "description": "Disk group name or fast recovery area path"
         }
     ],
-    "description": "Share of archive disk group capacity currently in use.",
+    "description": "Share of archive disk group or fast recovery area capacity in use.",
     "query": "oracledb_archived_log_usage_ratio_gauge{__$labels__}"
   },
   {

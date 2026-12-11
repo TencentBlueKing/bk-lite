@@ -166,13 +166,13 @@ monitor_object_metric:
       desc: How far data protection transport is behind
     oracledb_archived_log_total_gauge:
       name: Archive Capacity
-      desc: Total capacity of the disk group that holds archive logs
+      desc: Capacity of the archive disk group or fast recovery area
     oracledb_archived_log_used_gauge:
       name: Archive Used Space
-      desc: Used space in the disk group that holds archive logs
+      desc: Used space of the archive disk group or fast recovery area
     oracledb_archived_log_usage_ratio_gauge:
       name: Archive Usage
-      desc: Share of archive disk group capacity currently in use
+      desc: Share of archive disk group or fast recovery area capacity in use
     process_cpu_seconds_total_counter:
       name: OracleDb Monitoring Probe Process CPU Time
       desc: The total amount of CPU time used by the Oracle Database Monitoring Probe
