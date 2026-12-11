@@ -27,7 +27,7 @@ export const USER_ROLE_PILL_INHERITED =
 
 export const USER_EDIT_DRAWER_WIDTH = 850;
 export const USER_ROLE_PREVIEW_WIDTH = 530;
-export const USER_ROLE_APP_COL_WIDTH = 120;
+export const USER_ROLE_APP_COL_WIDTH = 130;
 export const USER_ROLE_TABLE_BODY_HEIGHT = 'calc(100vh - 360px)';
 export const USER_ORG_TRANSFER_HEIGHT = 440;
 export const ROLE_MANAGE_PERMISSION_PATH = '/system-manager/application/manage/role';

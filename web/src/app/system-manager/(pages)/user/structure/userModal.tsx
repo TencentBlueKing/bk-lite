@@ -368,9 +368,9 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
       destroyOnClose
       classNames={{
         wrapper: '!shadow-none',
-        header: '!px-5 !pt-4 !pb-0 [&_.ant-drawer-title]:text-base [&_.ant-drawer-title]:font-semibold',
-        body: '!px-5 !pt-3 !pb-5',
-        footer: '!px-5 !py-3 border-t border-[var(--color-border-1)]',
+        header: '!px-6 !pt-4 !pb-0 [&_.ant-drawer-title]:text-base [&_.ant-drawer-title]:font-semibold',
+        body: '!px-6 !pt-3 !pb-5',
+        footer: '!px-6 !py-3 border-t border-[var(--color-border-1)]',
       }}
       footer={(
         <div className="flex justify-end gap-2">
