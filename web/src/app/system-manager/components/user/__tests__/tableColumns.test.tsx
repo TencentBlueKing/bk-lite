@@ -9,29 +9,47 @@ vi.mock('antd', () => {
   return {
     Button: Container,
     Popconfirm: Container,
-    Tooltip: Container,
-    Menu: Object.assign(Container, { Item: Container }),
-    Dropdown: ({ children, overlay }: { children?: React.ReactNode; overlay?: React.ReactNode }) => (
-      <div>{children}<div data-testid="role-overflow">{overlay}</div></div>
+    Tag: Container,
+    Popover: ({
+      children,
+      content,
+      placement,
+      autoAdjustOverflow,
+    }: {
+      children?: React.ReactNode;
+      content?: React.ReactNode;
+      placement?: string;
+      autoAdjustOverflow?: boolean;
+    }) => (
+      <div>
+        {children}
+        <div data-testid="role-expand" data-placement={placement} data-adjust={String(autoAdjustOverflow)}>{content}</div>
+      </div>
     ),
   };
 });
 vi.mock('@/components/permission', () => ({ default: () => null }));
 vi.mock('@/components/ellipsis-with-tooltip', () => ({ default: () => null }));
-vi.mock('@/components/icon', () => ({ default: () => null }));
 
 const translate = (key: string, fallback?: string) => {
   const templates: Record<string, string> = {
     'system.role.moduleAdmin': '模块管理员',
     'system.role.moduleAuditor': '模块审计员',
+    'common.expand': '展开',
   };
   return templates[key] || fallback || key;
 };
 
+const appDisplayNameMap = new Map([
+  ['cmdb', '配置平台'],
+  ['monitor', '监控中心'],
+  ['custom-app', '真实自定义应用'],
+]);
+
 function renderRoles(roles: UserDataType['roles'], groupRoles: string[] = []) {
   const columns = createUserTableColumns({
     t: translate,
-    appIconMap: new Map(),
+    appDisplayNameMap,
     onOpenDetail: vi.fn(), onEditUser: vi.fn(), onOpenPasswordModal: vi.fn(),
     onDeleteUser: vi.fn(), onChangeUserStatus: vi.fn(), convertToLocalizedTime: vi.fn(),
   });
@@ -49,34 +67,51 @@ function renderRoles(roles: UserDataType['roles'], groupRoles: string[] = []) {
 afterEach(cleanup);
 
 describe('user role labels', () => {
-  it('formats visible module roles with fixed labels and preserves ordinary roles', () => {
+  it('shows each app on its own row with separate role tags', () => {
     renderRoles([
       { id: '1', name: 'cmdb@@module_admin' },
       { id: '2', name: 'cmdb@@normal' },
       { id: '3', name: 'monitor@@module_auditor' },
     ]);
-    expect(screen.getByText('模块管理员, normal')).toBeTruthy();
+    expect(screen.getByText('配置平台')).toBeTruthy();
+    expect(screen.getByText('模块管理员')).toBeTruthy();
+    expect(screen.getByText('normal')).toBeTruthy();
+    expect(screen.getByText('监控中心')).toBeTruthy();
     expect(screen.getByText('模块审计员')).toBeTruthy();
+    expect(screen.queryByText('模块管理员, normal')).toBeNull();
     expect(screen.queryByText(/module_admin|module_auditor/)).toBeNull();
+    expect(screen.queryByRole('button', { name: '展开' })).toBeNull();
   });
 
   it('formats the encoded string roles returned by the user-list API', () => {
     const payload = JSON.parse('{"roles":["cmdb@@module_admin","cmdb@@normal","monitor@@module_auditor"]}');
     renderRoles(payload.roles);
-    expect(screen.getByText('模块管理员, normal')).toBeTruthy();
+    expect(screen.getByText('配置平台')).toBeTruthy();
+    expect(screen.getByText('模块管理员')).toBeTruthy();
+    expect(screen.getByText('normal')).toBeTruthy();
+    expect(screen.getByText('监控中心')).toBeTruthy();
     expect(screen.getByText('模块审计员')).toBeTruthy();
     expect(screen.queryByText(/module_admin|module_auditor/)).toBeNull();
   });
 
-  it('uses the same formatting in the overflow menu, including inherited roles', () => {
+  it('opens the full app list under the expand control, aligned to its right edge', () => {
     renderRoles([
       { id: '1', name: 'cmdb@@normal' },
       { id: '2', name: 'monitor@@normal' },
       { id: '3', name: 'custom-app@@module_admin' },
     ], ['custom-app@@module_auditor']);
-    const overflow = within(screen.getByTestId('role-overflow'));
-    expect(overflow.getByText('模块管理员')).toBeTruthy();
-    expect(overflow.getByText('模块审计员')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '展开' })).toBeTruthy();
+    const card = screen.getByTestId('role-expand');
+    expect(card.getAttribute('data-placement')).toBe('bottomRight');
+    expect(card.getAttribute('data-adjust')).toBe('false');
+    expect(card.querySelector('.w-max')).toBeTruthy();
+    const fullList = within(card);
+    expect(fullList.getByText('配置平台')).toBeTruthy();
+    expect(fullList.getByText('监控中心')).toBeTruthy();
+    expect(fullList.getByText('真实自定义应用')).toBeTruthy();
+    expect(fullList.getByText('模块管理员')).toBeTruthy();
+    expect(fullList.getByText('模块审计员')).toBeTruthy();
+    expect(screen.getAllByText('真实自定义应用')).toHaveLength(1);
     expect(screen.queryByText(/module_admin|module_auditor/)).toBeNull();
   });
 });

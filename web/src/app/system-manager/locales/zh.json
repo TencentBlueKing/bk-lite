@@ -167,7 +167,7 @@
         "phone": "手机号",
         "lastName": "姓名",
         "username": "用户名",
-        "role": "角色",
+        "role": "应用角色",
         "number": "号码"
       },
       "fields": {
