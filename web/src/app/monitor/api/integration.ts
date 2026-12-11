@@ -375,6 +375,12 @@ const useIntegrationApi = () => {
       ): Promise<SnmpCollectTemplateDoc> => {
         return await put(`/monitor/api/monitor_plugin/${String(pluginId)}/collect_template/`, data);
       },
+      getSqlCollectTemplate: async (pluginId: React.Key) => {
+        return await get(`/monitor/api/monitor_plugin/${String(pluginId)}/collect_template/`);
+      },
+      updateSqlCollectTemplate: async (pluginId: React.Key, data: Record<string, any>) => {
+        return await put(`/monitor/api/monitor_plugin/${String(pluginId)}/collect_template/`, data);
+      },
       getInstanceListByPrimaryObject: async (
         params: {
           id?: React.Key;
