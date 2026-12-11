@@ -5,7 +5,6 @@ import json
 import os
 import time
 from datetime import timedelta
-from uuid import uuid4
 
 import jwt
 import pyotp
@@ -155,24 +154,13 @@ def get_user_all_roles(user):
     return list(personal_role_ids | group_role_ids)
 
 
-def _get_login_expired_seconds():
-    """获取 login_expired_time 配置值（秒）。"""
-    login_expired_time_set = SystemSettings.objects.filter(key="login_expired_time").first()
-    if login_expired_time_set:
-        return int(float(login_expired_time_set.value) * 3600)
-    return 3600 * 24
-
-
 def _build_jwt_payload(user_id):
-    """构建包含 jti 和 exp 的 JWT payload。"""
-    now = int(time.time())
-    expired_seconds = _get_login_expired_seconds()
-    return {
-        "user_id": user_id,
-        "login_time": now,
-        "jti": uuid4().hex,
-        "exp": now + expired_seconds,
-    }
+    """构建控制台登录 JWT。过期时间是 7 天硬上限，空闲另算。"""
+    from apps.system_mgmt.utils.login_session import console_claims, remember_console_login
+
+    claims = console_claims(user_id)
+    remember_console_login(claims["jti"], claims["login_time"])
+    return claims
 
 
 def _verify_token(token):
@@ -210,4 +198,7 @@ def _verify_token(token):
         token_login_time = user_info.get("login_time")
         if token_login_time is not None and int(token_login_time) < pwd_mod_ts:
             raise Exception(PASSWORD_CHANGED_TOKEN_MESSAGE)
+    from apps.system_mgmt.utils.login_session import reject_if_console_idle
+
+    reject_if_console_idle(user_info, time_now)
     return user

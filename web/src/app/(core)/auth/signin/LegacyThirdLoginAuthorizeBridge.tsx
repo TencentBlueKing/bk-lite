@@ -9,11 +9,21 @@ import { PORTAL_HOME_PATH } from '@/utils/route';
 import { isScreenModeEnabled, withScreenQuery } from '@/console-layout';
 import { resolvePostLoginHref } from '@/app/ops-analysis/utils/homepageLanding';
 import SigninPageFrame from './login-auth/SigninPageFrame';
+import SigninClient from './SigninClient';
 
 interface LegacyThirdLoginAuthorizeBridgeProps {
   callbackUrl?: string;
   thirdLoginCode: string;
   token?: string;
+  searchParams?: {
+    callbackUrl: string;
+    error: string;
+    third_login?: string;
+    thirdLogin?: string;
+    popup?: string;
+    screen?: string;
+  };
+  signinErrors?: Record<string | 'default', string>;
 }
 
 const MANUAL_CONTINUE_DELAY_MS = 3000;
@@ -22,10 +32,13 @@ export default function LegacyThirdLoginAuthorizeBridge({
   callbackUrl,
   thirdLoginCode,
   token,
+  searchParams,
+  signinErrors,
 }: LegacyThirdLoginAuthorizeBridgeProps) {
   const { t } = useTranslation();
   const [targetUrl, setTargetUrl] = useState<string | null>(null);
   const [showContinue, setShowContinue] = useState(false);
+  const [showSignin, setShowSignin] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -40,16 +53,21 @@ export default function LegacyThirdLoginAuthorizeBridge({
     let cancelled = false;
 
     const redirect = async () => {
-      const url = token
+      const authorized = token
         ? await requestLegacyThirdLoginAuthorize({
           callbackUrl: callbackUrl || PORTAL_HOME_PATH,
           thirdLoginCode,
           token,
         })
-        : PORTAL_HOME_PATH;
+        : { status: 'rejected' as const };
       if (cancelled) {
         return;
       }
+      if (authorized.status === 'unauthenticated') {
+        setShowSignin(true);
+        return;
+      }
+      const url = authorized.status === 'redirect' ? authorized.url : PORTAL_HOME_PATH;
       const landed = await resolvePostLoginHref(url, token, window.location.origin);
       const nextUrl = withScreenQuery(
         landed,
@@ -65,6 +83,18 @@ export default function LegacyThirdLoginAuthorizeBridge({
       cancelled = true;
     };
   }, [callbackUrl, thirdLoginCode, token]);
+
+  if (showSignin) {
+    return (
+      <SigninClient
+        searchParams={searchParams ?? {
+          callbackUrl: callbackUrl || PORTAL_HOME_PATH,
+          error: '',
+        }}
+        signinErrors={signinErrors}
+      />
+    );
+  }
 
   return (
     <SigninPageFrame title={t('signin.legacyThirdLogin.title')}>

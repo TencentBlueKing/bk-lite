@@ -34,6 +34,7 @@ urlpatterns = [
     re_path(r"api/verify_otp_code/", index_view.verify_otp_code),
     re_path(r"api/reset_pwd/", index_view.reset_pwd),
     re_path(r"api/login_info/", index_view.login_info),
+    re_path(r"api/login_session_heartbeat/", index_view.login_session_heartbeat),
     re_path(r"api/legacy_third_login/authorize/", index_view.legacy_third_login_authorize),
     re_path(r"api/legacy_third_login/exchange/", index_view.legacy_third_login_exchange),
     re_path(r"api/get_client/", index_view.get_client),

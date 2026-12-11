@@ -1,4 +1,3 @@
-import { PORTAL_HOME_PATH } from '@/utils/route';
 import { gmFetch } from '@/utils/gmTransport';
 
 interface AuthorizeLegacyThirdLoginOptions {
@@ -7,13 +6,18 @@ interface AuthorizeLegacyThirdLoginOptions {
   token: string;
 }
 
+export type LegacyAuthorizeResult =
+  | { status: 'redirect'; url: string }
+  | { status: 'unauthenticated' }
+  | { status: 'rejected' };
+
 export async function requestLegacyThirdLoginAuthorize({
   callbackUrl,
   thirdLoginCode,
   token,
-}: AuthorizeLegacyThirdLoginOptions): Promise<string> {
+}: AuthorizeLegacyThirdLoginOptions): Promise<LegacyAuthorizeResult> {
   if (!callbackUrl || !thirdLoginCode || !token) {
-    return PORTAL_HOME_PATH;
+    return { status: 'rejected' };
   }
 
   try {
@@ -28,8 +32,11 @@ export async function requestLegacyThirdLoginAuthorize({
         third_login_code: thirdLoginCode,
       }),
     });
+    if (response.status === 401) {
+      return { status: 'unauthenticated' };
+    }
     if (!response.ok) {
-      return PORTAL_HOME_PATH;
+      return { status: 'rejected' };
     }
 
     const payload: unknown = await response.json();
@@ -38,10 +45,10 @@ export async function requestLegacyThirdLoginAuthorize({
         ? (payload as { redirect_url?: unknown }).redirect_url
         : undefined;
     if (typeof redirectUrl !== 'string' || !redirectUrl) {
-      return PORTAL_HOME_PATH;
+      return { status: 'rejected' };
     }
-    return redirectUrl;
+    return { status: 'redirect', url: redirectUrl };
   } catch {
-    return PORTAL_HOME_PATH;
+    return { status: 'rejected' };
   }
 }
