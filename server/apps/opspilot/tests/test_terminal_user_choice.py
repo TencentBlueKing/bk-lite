@@ -290,7 +290,7 @@ def test_unrelated_k8s_reply_is_not_a_repair_mode():
 @pytest.mark.django_db
 @pytest.mark.asyncio
 async def test_limit_continue_ends_turn_without_same_run_grant():
-    from apps.opspilot.metis.llm.middleware.planned_execution_limits import PlannedExecutionLimitMiddleware, ask_limit_continue
+    from apps.opspilot.metis.llm.middleware.planned_execution_limits import ask_limit_continue
 
     queue = asyncio.Queue()
     text, _tool_message = await ask_limit_continue(
@@ -315,8 +315,6 @@ async def test_limit_continue_ends_turn_without_same_run_grant():
     pending = consume_pending_question("thread:limit-thread")
     assert pending["kind"] == "limit_continue"
     assert pending["node_id"] == "agent-b"
-    middleware = PlannedExecutionLimitMiddleware(run_limit=2, token_budget=0)
-    assert not hasattr(middleware, "grant_continue")
 
 
 def test_job_confirmation_ends_turn_with_original_script_and_current_card(monkeypatch):

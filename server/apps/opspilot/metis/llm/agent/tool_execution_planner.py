@@ -944,6 +944,7 @@ def enforce_k8s_namespace_lookup_first(
 
 _DASHBOARD_SEARCH_TOOL = "search_data_sources"
 _DASHBOARD_PREPARE_TOOL = "prepare_dashboard_proposal"
+_DASHBOARD_PREPARE_OBJECTIVE = "只改用户这句话点名的配置，调用 prepare_dashboard_proposal。" "点名的宽度写 w，高度写 h，分组写 groupId，其余配置写进对应字段。" "没点名的图表配置、位置、宽高和分组都不要写。"
 
 
 def _without_dashboard_choice(plan: ToolExecutionPlan) -> list[ToolExecutionStep]:
@@ -1010,19 +1011,12 @@ def ensure_dashboard_prepare_follows_search(
             steps.append(step.model_copy(update={"tools": tools}))
         else:
             steps.append(step)
-    steps.append(
-        ToolExecutionStep(
-            objective="根据检索到的数据源生成仪表盘方案并应用到当前画布",
-            tools=[_DASHBOARD_PREPARE_TOOL],
-        )
-    )
+    prepare_step = ToolExecutionStep(objective=_DASHBOARD_PREPARE_OBJECTIVE, tools=[_DASHBOARD_PREPARE_TOOL])
+    steps.append(prepare_step)
     if len(steps) > max_steps:
         steps = steps[: max(max_steps, 1)]
         if _DASHBOARD_PREPARE_TOOL not in {tool for step in steps for tool in step.tools}:
-            steps[-1] = ToolExecutionStep(
-                objective="根据检索到的数据源生成仪表盘方案并应用到当前画布",
-                tools=[_DASHBOARD_PREPARE_TOOL],
-            )
+            steps[-1] = prepare_step
     logger.debug(
         "event=dashboard_prepare_step_appended search_tool=%s prepare_tool=%s",
         _DASHBOARD_SEARCH_TOOL,
@@ -1577,13 +1571,9 @@ def merge_replanned_pending_steps(
 ) -> list[ToolExecutionStep]:
     """重规划只替换当前失败步；原计划里尚未执行且未被覆盖的后续步继续保留。"""
     merged = list(replacement or [])
-    covered_tools = {name for step in merged for name in (step.tools or [])}
-    covered_objectives = {step.objective for step in merged}
+    covered_objectives = {(step.objective, step.lookup_source) for step in merged}
     for step in leftover or []:
-        tools = set(step.tools or [])
-        if step.objective in covered_objectives:
-            continue
-        if tools and tools <= covered_tools:
+        if (step.objective, step.lookup_source) in covered_objectives:
             continue
         merged.append(step)
     return merged
@@ -2546,11 +2536,16 @@ class ToolExecutionPlanner:
         if not lookup_tools and source:
             lookup_tools = self._tools_describing_source(tools, source)
         source_plan = None
-        if (free_reply or conversation_followup) and not completed_steps and not failure:
+        canvas_edit = False
+        if any(_tool_name(tool) == _DASHBOARD_PREPARE_TOOL for tool in tools):
+            from apps.operation_analysis.services.dashboard_proposal_service import is_datasource_catalog_question
+
+            canvas_edit = not is_datasource_catalog_question(user_message)
+        if (free_reply or conversation_followup) and not completed_steps and not failure and not canvas_edit:
             model_started = monotonic_ms()
             source, lookup_tools, source_plan = await self._source_lookup_tools(tools, conversation_messages, user_message, config=config)
             model_call_ms += elapsed_ms(model_started)
-        choosing_source = bool(lookup_tools) or (free_reply and not completed_steps and not failure)
+        choosing_source = not canvas_edit and (bool(lookup_tools) or (free_reply and not completed_steps and not failure))
         can_run_commands = bool(
             packages
             or any(_tool_name(tool) in {"shell_execute", "python_execute_direct", "batch_execute_commands"} for tool in tools)

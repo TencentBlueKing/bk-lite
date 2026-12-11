@@ -183,7 +183,9 @@ const CustomTable = <T extends object>({
     return {
       ...display,
       render: (text: any) => {
-        if ([null, undefined, ''].includes(text)) return '--';
+        if ([null, undefined, ''].includes(text)) {
+          return <span className="table-placeholder">--</span>;
+        }
         if (typeof text === 'string') {
           return (
             <EllipsisWithTooltip
@@ -444,7 +446,7 @@ const CustomTable = <T extends object>({
           type="text"
           aria-label={t('cutomTable.fieldSetting')}
           title={t('cutomTable.fieldSetting')}
-          style={{ top: size === 'large' ? 22 : 18 }}
+          style={{ top: size === 'large' ? 23 : 19 }}
           className={customTableStyle.setting}
           onClick={showFieldSetting}
           icon={<SettingFilled aria-hidden="true" />}

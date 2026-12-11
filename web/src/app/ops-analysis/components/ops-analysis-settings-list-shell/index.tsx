@@ -54,17 +54,19 @@ const OpsAnalysisSettingsListShell: React.FC<OpsAnalysisSettingsListShellProps> 
   modal,
 }) => {
   const hasTableContract = Boolean(columns && dataSource && rowKey);
+  const fillTable = hasTableContract && (scroll?.y === undefined || scroll?.y === null);
 
   return (
-    <div className="flex h-full w-full flex-col bg-[var(--color-bg-1)]">
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col bg-[var(--color-bg-1)]">
       <TopSection
         title={introTitle}
         content={introDescription}
-        className="mb-4"
+        className="mb-4 shrink-0"
       />
 
-      <div className="px-6 pb-0">
+      <div className={fillTable ? 'flex min-h-0 flex-1 flex-col px-6 pb-4' : 'px-6 pb-4'}>
         <SearchActionBar
+          className={fillTable ? 'shrink-0' : undefined}
           filters={filters}
           searchProps={{
             value: searchValue,
@@ -78,17 +80,19 @@ const OpsAnalysisSettingsListShell: React.FC<OpsAnalysisSettingsListShellProps> 
         />
         {modal}
         {hasTableContract ? (
-          <CustomTable
-            {...tableProps}
-            size="middle"
-            rowKey={rowKey as any}
-            columns={columns as any[]}
-            loading={tableLoading}
-            dataSource={dataSource as any[]}
-            pagination={pagination}
-            rowSelection={rowSelection}
-            scroll={scroll}
-          />
+          <div className={fillTable ? 'min-h-0 flex-1 overflow-hidden' : undefined}>
+            <CustomTable
+              {...tableProps}
+              size="middle"
+              rowKey={rowKey as any}
+              columns={columns as any[]}
+              loading={tableLoading}
+              dataSource={dataSource as any[]}
+              pagination={pagination}
+              rowSelection={rowSelection}
+              scroll={scroll}
+            />
+          </div>
         ) : null}
         {children}
       </div>

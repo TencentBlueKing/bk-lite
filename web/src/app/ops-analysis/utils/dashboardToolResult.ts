@@ -1,4 +1,5 @@
 import type { DashboardProposal } from '@/app/ops-analysis/utils/applyDashboardProposal';
+import type { ProposalSkip } from '@/app/ops-analysis/utils/proposalSkipNotice';
 
 export const DASHBOARD_APPLY_TOOL = 'prepare_dashboard_proposal';
 export const DASHBOARD_APPLY_ACTION = 'dashboard_config_apply';
@@ -6,6 +7,7 @@ export const DASHBOARD_APPLY_ACTION = 'dashboard_config_apply';
 export interface DashboardApplyAction {
   dashboardId: unknown;
   proposal: DashboardProposal;
+  skips?: ProposalSkip[];
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -38,9 +40,13 @@ export const readDashboardApplyAction = (content: string): DashboardApplyAction 
   if (!isRecord(value)) return null;
   const proposal = readProposal(value.proposal);
   if (!proposal) return null;
+  const skips = Array.isArray(value.skips)
+    ? value.skips.filter((item): item is ProposalSkip => isRecord(item) && typeof item.reason === 'string')
+    : undefined;
   return {
     dashboardId: value.dashboardId,
     proposal,
+    ...(skips?.length ? { skips } : {}),
   };
 };
 

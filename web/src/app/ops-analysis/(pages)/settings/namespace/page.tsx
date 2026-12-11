@@ -266,7 +266,6 @@ const Namespace: React.FC = () => {
       rowKey="id"
       pagination={pagination}
       tableLoading={loading}
-      scroll={{ y: 'calc(100vh - 411px)' }}
       tableProps={{ onChange: handleTableChange }}
       modal={(
         <>

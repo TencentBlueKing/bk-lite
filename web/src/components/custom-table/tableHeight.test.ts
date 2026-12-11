@@ -48,7 +48,7 @@ describe('resolveTableDimensions', () => {
       size: 'middle',
       hasPagination: true,
     });
-    expect(dimensions.tableHeight).toBe(340);
+    expect(dimensions.tableHeight).toBe(338);
     expect(dimensions.containerHeight).toBe(320 + 55 + 37);
   });
 
@@ -60,7 +60,7 @@ describe('resolveTableDimensions', () => {
       size: 'middle',
       hasPagination: true,
     });
-    expect(dimensions.tableHeight).toBe(640);
+    expect(dimensions.tableHeight).toBe(638);
     expect(dimensions.containerHeight).toBe(712);
   });
 
@@ -73,8 +73,8 @@ describe('resolveTableDimensions', () => {
       size: 'middle',
       hasPagination: false,
     });
-    expect(dimensions.tableHeight).toBe(410);
-    expect(viewportHeight - (dimensions.tableHeight ?? 0)).toBe(430);
+    expect(dimensions.tableHeight).toBe(408);
+    expect(viewportHeight - (dimensions.tableHeight ?? 0)).toBe(432);
     expect(dimensions.containerHeight).toBe(445);
   });
 
@@ -87,8 +87,8 @@ describe('resolveTableDimensions', () => {
       size: 'small',
       hasPagination: false,
     });
-    expect(dimensions.tableHeight).toBe(382);
-    expect(viewportHeight - (dimensions.tableHeight ?? 0)).toBe(418);
+    expect(dimensions.tableHeight).toBe(380);
+    expect(viewportHeight - (dimensions.tableHeight ?? 0)).toBe(420);
     expect(dimensions.containerHeight).toBe(417);
   });
 
@@ -100,7 +100,7 @@ describe('resolveTableDimensions', () => {
       size: 'middle',
       hasPagination: true,
     })).toEqual({
-      tableHeight: 400 - 35 - 37,
+      tableHeight: 400 - 37 - 37,
       containerHeight: 400,
     });
   });
@@ -113,7 +113,7 @@ describe('resolveTableDimensions', () => {
       size: 'small',
       hasPagination: false,
     })).toEqual({
-      tableHeight: 112,
+      tableHeight: 110,
       containerHeight: 147,
     });
   });
@@ -125,7 +125,7 @@ describe('resolveTableDimensions', () => {
       parentHeight: 180,
       size: 'small',
       hasPagination: false,
-    }).tableHeight).toBe(172);
+    }).tableHeight).toBe(170);
   });
 
   it('adds the middle header savings after the short-string floor without growing the box', () => {
@@ -136,7 +136,7 @@ describe('resolveTableDimensions', () => {
       size: 'middle',
       hasPagination: false,
     });
-    expect(dimensions.tableHeight).toBe(180);
+    expect(dimensions.tableHeight).toBe(178);
     expect(dimensions.containerHeight).toBe(160 + 55);
   });
 
@@ -147,8 +147,8 @@ describe('resolveTableDimensions', () => {
       parentHeight: 400,
       hasPagination: true,
     };
-    expect(resolveTableDimensions({ ...shared, size: 'small' }).tableHeight).toBe(400 - 35 - 37);
-    expect(resolveTableDimensions({ ...shared, size: 'large' }).tableHeight).toBe(400 - 43 - 41);
+    expect(resolveTableDimensions({ ...shared, size: 'small' }).tableHeight).toBe(400 - 37 - 37);
+    expect(resolveTableDimensions({ ...shared, size: 'large' }).tableHeight).toBe(400 - 45 - 41);
   });
 
   it('does not copy a content-sized parent that already matches its children', () => {

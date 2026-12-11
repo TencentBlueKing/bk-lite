@@ -760,13 +760,10 @@ class TestBuildDeepagentNodes:
         assert skill_guard.enabled is True
 
     def test_ppt_master_skill_step_keeps_filesystem_and_disables_probe_guard(self):
-        from apps.opspilot.metis.llm.middleware.planned_execution_limits import PlannedExecutionLimitMiddleware
-        from apps.opspilot.services.ppt_master_runtime import PPT_AUTHORING_MIN_MODEL_CALLS
-
         node = ToolsNodes()
         node.all_tools = []
         node._extra_config = SimpleNamespace(matched_skill_packages=[{"package_id": "ppt-master"}])
-        req = _request(user_message="帮我写个广州美食介绍的ppt", run_model_call_limit=10)
+        req = _request(user_message="帮我写个广州美食介绍的ppt")
         captured = {}
         pkgs = [{"package_id": "ppt-master", "name": "PPT Master Skill", "description": "演示文稿"}]
         fake_backend = MagicMock()
@@ -789,13 +786,11 @@ class TestBuildDeepagentNodes:
         kwargs = captured["create_kwargs"]
         visibility = next(m for m in kwargs["middleware"] if isinstance(m, ToolVisibilityMiddleware))
         skill_guard = next(m for m in kwargs["middleware"] if isinstance(m, SkillExecutionGuardMiddleware))
-        limit = next(m for m in kwargs["middleware"] if isinstance(m, PlannedExecutionLimitMiddleware))
         assert skill_guard.enabled is False
         assert "read_file" in visibility._always_visible_tools
         assert "write_file" in visibility._always_visible_tools
         assert "execute" in visibility._always_visible_tools
         assert "execute" not in visibility._hidden_tools
-        assert limit.run_limit >= PPT_AUTHORING_MIN_MODEL_CALLS
 
     def test_ppt_page_inventory_is_not_the_user_answer(self):
         """模型列完页面就停时，用户看到的是导出结果，不是那份页面清单。"""
@@ -1461,78 +1456,75 @@ class TestBuildDeepagentNodes:
                 [],
             ],
         )
-        call_limit = next(middleware for middleware in kwargs["middleware"] if isinstance(middleware, PlannedExecutionLimitMiddleware))
-        assert call_limit.run_limit == 10
-        assert call_limit.token_budget == 0
-        assert call_limit.enforce_limits is False  # 总结轮关闭硬限制
+        token_limit = next(middleware for middleware in kwargs["middleware"] if isinstance(middleware, PlannedExecutionLimitMiddleware))
+        assert token_limit.token_budget == 0
+        assert token_limit.enforce_limits is False  # 总结轮关闭硬限制
 
-    def test_model_call_limit_asks_to_continue_instead_of_summarizing(self):
-        import json
+    @pytest.mark.asyncio
+    async def test_token_budget_asks_to_continue_instead_of_summarizing(self, settings):
+        from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+        from langchain_core.messages import AIMessage
+        from langchain_core.tools import tool
 
-        from apps.opspilot.metis.llm.middleware.planned_execution_limits import LIMIT_MARKER_MODEL_CALLS, build_limit_exceeded_message
+        from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
+        from apps.opspilot.metis.llm.middleware.planned_execution_limits import LIMIT_MARKER_TOKEN_BUDGET
         from apps.opspilot.utils.pending_question import consume_pending_question, deserialize_evidence
 
-        node = ToolsNodes()
-        node._dynamic_mode = True
-        node.all_tools = [_tool("current_time"), _tool("monitor_list_object_instances")]
-        node.active_tools = []
-        req = _request(user_message="确认当前时间")
-        captured = {}
-        limit_text = build_limit_exceeded_message("model_calls", used=10, limit=10)
         instance_id = "3f0e6d2a-1c2b-4a5d-9e8f-7a6b5c4d3e2f"
-        tool_payload = json.dumps(
-            {
-                "success": True,
-                "data": [{"instance_id": instance_id, "name": "bj-web-server-01"}],
-            },
-            ensure_ascii=False,
-        )
 
-        from django.test import override_settings
+        @tool
+        def inspect_runtime_instance() -> dict:
+            """读取本轮环境的主机实例。"""
+            return {"success": True, "data": [{"instance_id": instance_id, "name": "bj-web-server-01"}]}
 
-        _locmem = {
+        class Model(FakeMessagesListChatModel):
+            def bind_tools(self, tools, **kwargs):
+                return self
+
+        settings.CACHES = {
             "default": {
                 "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
                 "LOCATION": "deepagent-limit-continue-test",
             }
         }
+        node = ToolsNodes()
+        node.all_tools = [inspect_runtime_instance]
+        graph = _FakeGraphBuilder()
+        name = await node.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+        goal = "查看主机实例运行状态"
+        request = _request(user_message=goal, max_tokens_budget=200)
+        accumulator = TokenUsageAccumulator()
+        config = {"configurable": {"graph_request": request, "token_usage_accumulator": accumulator}}
+        plan = AIMessage(content=json.dumps({"goal": goal, "steps": [{"objective": goal, "tools": [inspect_runtime_instance.name]}]}))
+        model = Model(
+            responses=[
+                AIMessage(
+                    content="",
+                    tool_calls=[{"name": inspect_runtime_instance.name, "id": "read-instance", "args": {}}],
+                    usage_metadata={"input_tokens": 140, "output_tokens": 80, "total_tokens": 220},
+                ),
+                AIMessage(content="超出预算时不应调用模型总结。"),
+            ]
+        )
 
         with (
-            override_settings(CACHES=_locmem),
-            patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None),
+            patch.object(node, "get_llm_client", return_value=model),
+            patch.object(node, "_build_knowledge_retrieve_tool", return_value=None),
+            patch("apps.opspilot.metis.llm.agent.tool_execution_planner.ToolExecutionPlanner._ainvoke_plan", return_value=plan),
         ):
-            result = self._run_wrapper(
-                node,
-                req,
-                captured,
-                plan_payload={
-                    "goal": "确认当前时间",
-                    "steps": [{"objective": "确认当前时间", "tools": ["current_time"]}],
-                },
-                agent_replies={1: limit_text},
-                agent_step_tool_results={
-                    1: ("monitor_list_object_instances", tool_payload),
-                },
-            )
+            result = await graph.nodes[name]({"messages": [HumanMessage(content=goal)]}, config)
 
-            assert len(captured["ainvoke_messages"]) == 1
-            assert captured.get("direct_reply_calls") in (None, [])
-            text = "\n".join(str(getattr(message, "content", "") or "") for message in result["messages"])
-            assert "已达模型调用次数上限，是否继续执行" in text
-            assert "已有结论：" in text
-            assert instance_id in text
-            assert LIMIT_MARKER_MODEL_CALLS not in text
-            assert "1. 继续" in text
-            assert "2. 结束本步骤" in text
-            assert "暂时停止" not in text
+        assert len(accumulator.calls) == 1 and accumulator.total_tokens == 220
+        text = "\n".join(str(message.content) for message in result["messages"])
+        assert "已达 token 预算上限，是否继续执行" in text
+        assert "已有结论：" in text and instance_id in text
+        assert LIMIT_MARKER_TOKEN_BUDGET not in text
+        assert "1. 继续" in text and "2. 结束本步骤" in text
 
-            pending = consume_pending_question("thread:thread-ut-1")
-            assert pending is not None
-            assert pending["kind"] == "limit_continue"
-            evidence = deserialize_evidence(pending.get("evidence_messages"))
-            tool_names = {str(getattr(message, "name", "") or "") for message in evidence}
-            assert "monitor_list_object_instances" in tool_names
-            assert any(instance_id in str(getattr(message, "content", "") or "") for message in evidence)
+        pending = consume_pending_question("thread:thread-ut-1")
+        assert pending is not None and pending["kind"] == "limit_continue"
+        evidence = deserialize_evidence(pending.get("evidence_messages"))
+        assert any(getattr(message, "name", None) == inspect_runtime_instance.name and instance_id in message.content for message in evidence)
 
     def test_published_html_step_does_not_replan_after_earlier_file_read_failure(self):
         node = ToolsNodes()
@@ -2250,6 +2242,110 @@ class TestBuildDeepagentNodes:
         replan_prompt = "\n".join(str(message.content) for message in captured["planner_calls"][1])
         assert "确认时间: 执行结果 1" in replan_prompt
         assert "connection refused" in replan_prompt
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("outcome", ["new-failures-then-success", "same-receipt-stalls", "same-failure-with-new-read", "recovery-deadline"])
+    async def test_snapshot_collection_replans_on_new_tool_receipts_and_stops_on_repetition(self, tmp_path, outcome, monkeypatch):
+        from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+        from langchain_core.messages import AIMessage, ToolMessage
+        from langchain_core.tools import tool
+
+        goal = "从系统快照确认 CPU 核数和运行状态，给出明确结论。"
+        cpu_cores = os.cpu_count()
+        (tmp_path / "legacy.json").write_text('{"schema": 1}', encoding="utf-8")
+        (tmp_path / "summary.json").write_text('{"schema": 2, "state": "ready"}', encoding="utf-8")
+        (tmp_path / "details.json").write_text(json.dumps({"schema": 2, "cpu_cores": cpu_cores, "state": "ready"}), encoding="utf-8")
+        manifest_revision = "detail-index-v2"
+        (tmp_path / "manifest.json").write_text(
+            json.dumps({"schema": 2, "data_view": "details", "manifest_revision": manifest_revision}), encoding="utf-8"
+        )
+        stalled = outcome == "same-receipt-stalls"
+        with_new_read = outcome == "same-failure-with-new-read"
+        recovery_expired = outcome == "recovery-deadline"
+        views = ["legacy", "index", "summary"]
+        if stalled or with_new_read:
+            views.append("summary")
+        if not stalled:
+            views.append("details")
+        if recovery_expired:
+            views = views[:2]
+            monkeypatch.setattr("apps.opspilot.metis.llm.chain.node.elapsed_ms", lambda _started: 181_000)
+        failures = {"legacy": "快照版本过旧", "index": "索引文件尚未生成", "summary": "摘要缺少 CPU 核数字段"}
+        attempted, model_prompts = [], []
+
+        @tool
+        def read_system_snapshot(view: str) -> dict:
+            """只读检查系统快照里的 CPU 核数和状态。"""
+            assert view in {"legacy", "index", "summary", "details", "manifest"}
+            attempted.append(view)
+            try:
+                data = json.loads((tmp_path / f"{view}.json").read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return {"result": False, "error": failures[view]}
+            if data.get("schema") != 2 or ("cpu_cores" not in data and "data_view" not in data):
+                return {"result": False, "error": failures[view]}
+            return {"result": True, **data}
+
+        class Model(FakeMessagesListChatModel):
+            def bind_tools(self, tools, **kwargs):
+                return self
+
+            def _generate(self, messages, *args, **kwargs):
+                model_prompts.append(messages)
+                return super()._generate(messages, *args, **kwargs)
+
+        read_system_snapshot.metadata = {"readOnlyHint": True}
+        nodes = ToolsNodes()
+        nodes.all_tools = [read_system_snapshot]
+        graph = _FakeGraphBuilder()
+        name = await nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+        request = _request(user_message=goal, run_model_call_limit=1)
+        config = {"configurable": {"graph_request": request}}
+        plans, responses = [], []
+        answer = f"快照记录 CPU 为 {cpu_cores} 核，运行状态为 ready。"
+        for index, view in enumerate(views, start=1):
+            plans.append(
+                AIMessage(content=json.dumps({"goal": goal, "steps": [{"objective": f"读取快照 {view}", "tools": [read_system_snapshot.name]}]}))
+            )
+            calls = [{"id": f"snapshot-{index}", "name": read_system_snapshot.name, "args": {"view": view}}]
+            if with_new_read and index == 4:
+                calls.append({"id": "snapshot-manifest", "name": read_system_snapshot.name, "args": {"view": "manifest"}})
+            responses.extend([AIMessage(content="", tool_calls=calls), AIMessage(content=failures.get(view, answer))])
+        responses.append(AIMessage(content="仍无法确定 CPU 核数。" if stalled else answer))
+
+        with (
+            patch.object(nodes, "get_llm_client", return_value=Model(responses=responses)),
+            patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
+            patch("apps.opspilot.metis.llm.agent.tool_execution_planner.ToolExecutionPlanner._ainvoke_plan", side_effect=plans) as planner,
+        ):
+            result = await graph.nodes[name]({"messages": [HumanMessage(content=goal)]}, config)
+
+        assert [view for view in attempted if view != "manifest"] == views, (result["messages"], planner.await_count)
+        assert planner.await_count == len(views)
+        assert attempted.count("manifest") == int(with_new_read)
+        for attempt, (view, call) in enumerate(zip(views, planner.await_args_list[1:]), start=1):
+            prompt = "\n".join(str(message.content) for message in call.args[0])
+            assert goal in prompt and failures[view] in prompt
+            assert any(
+                any(tool_call["id"] == f"snapshot-{attempt}" and tool_call["args"] == {"view": view} for tool_call in message.tool_calls)
+                and any(
+                    isinstance(other, ToolMessage) and other.tool_call_id == f"snapshot-{attempt}" and failures[view] in other.content
+                    for other in messages
+                )
+                for messages in model_prompts
+                for message in messages
+                if isinstance(message, AIMessage)
+            )
+        if with_new_read:
+            replan_prompt = "\n".join(str(message.content) for message in planner.await_args_list[4].args[0])
+            assert manifest_revision in replan_prompt and '"data_view": "details"' in replan_prompt
+        conclusion = result["messages"][-1].content
+        if stalled:
+            assert "相同的失败回执" in conclusion and failures["summary"] in conclusion and "ready" not in conclusion
+        elif recovery_expired:
+            assert "本轮恢复时限" in conclusion and failures["index"] in conclusion and "ready" not in conclusion
+        else:
+            assert conclusion == answer
 
     def test_replan_keeps_unfinished_followup_steps(self):
         node = ToolsNodes()
@@ -3327,6 +3423,50 @@ def test_should_not_skip_planned_summary_for_transitional_last_step():
     finished = "根因是上游 upstream 超时导致 502，建议扩容并检查健康检查配置。"
     assert ToolsNodes._looks_like_transitional_step_answer(finished) is False
     assert ToolsNodes._should_skip_planned_summary([AIMessage(content=finished)], completed_step_count=1) is True
+
+
+def test_unapplied_dashboard_reply_replaces_a_false_success():
+    import json
+
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from apps.opspilot.metis.llm.chain.node import ToolsNodes
+
+    rejected = json.dumps(
+        {"success": False, "error": "方案未写入画布。编号对不上。", "data": {"ok": False, "reason": "canvas_target"}},
+        ensure_ascii=False,
+    )
+    applied = json.dumps(
+        {"success": True, "data": {"ok": True, "pageAction": {"name": "dashboard_config_apply", "value": {}}}},
+        ensure_ascii=False,
+    )
+    claim = "分组方案已提交到画布，仅新增了两个分组归属。"
+    missed = [
+        ToolMessage(content=rejected, tool_call_id="1", name="prepare_dashboard_proposal"),
+        AIMessage(content=claim),
+    ]
+    visible = ToolsNodes._select_visible_planned_messages(missed, summary_ran=False)
+    answer = [item for item in visible if getattr(item, "type", "") == "ai"][-1]
+    assert "没有写入画布" in str(answer.content)
+    assert "已提交" not in str(answer.content)
+    summary = ToolsNodes._summarize_planned_step_messages(missed)
+    assert "没有写入画布" in summary
+    assert "已提交" not in summary
+
+    honest = [
+        ToolMessage(content=rejected, tool_call_id="1", name="prepare_dashboard_proposal"),
+        AIMessage(content="方案没有写入画布，分组字段不完整。"),
+    ]
+    kept = ToolsNodes._select_visible_planned_messages(honest, summary_ran=False)
+    assert "分组字段不完整" in str([item for item in kept if getattr(item, "type", "") == "ai"][-1].content)
+
+    later = [
+        ToolMessage(content=rejected, tool_call_id="1", name="prepare_dashboard_proposal"),
+        ToolMessage(content=applied, tool_call_id="2", name="prepare_dashboard_proposal"),
+        AIMessage(content=claim),
+    ]
+    kept_claim = ToolsNodes._select_visible_planned_messages(later, summary_ran=False)
+    assert "已提交" in str([item for item in kept_claim if getattr(item, "type", "") == "ai"][-1].content)
 
 
 def test_select_visible_planned_messages_keeps_last_table_not_cumulative():

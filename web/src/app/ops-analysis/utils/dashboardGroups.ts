@@ -653,11 +653,34 @@ export const reorderDashboardGroupBlock = (
 };
 
 /**
- * 收起分组后再拖动时，GridStack 写出的 y 只按表头高度排列。
- * 分组正文仍是完整高度，后一个分组的表头会落进前一个分组的正文里。
- * 展开或重新加载时，碰撞会把后写入的分组挤到末尾。
- * 这里只把重叠的顶层块按原来的 y 顺序往下撑开，不改变块内相对位置。
+ * 画布把落在标题行里的组件画到标题下面，分组比组件底边更高。
+ * 手动拖进分组后，组件纵坐标已经在标题下沿，两种高度相同。
+ * AI 保留进组前的纵坐标时，只按组件底边排会让下一组表头压进卡片。
+ * 这里取两者中更高的那个。收起后再拖动留下的表头叠放也按这个高度撑开。
  */
+const paintedGroupBottom = (
+  group: { y: number; h: number },
+  widgets: { y: number; h: number }[],
+) => {
+  const contentTop = group.y + group.h;
+  const relative = widgets.map((widget) => ({
+    y: Math.max(widget.y - contentTop, 0),
+    h: widget.h,
+  }));
+  const minRelativeY = relative.reduce(
+    (min, widget) => Math.min(min, widget.y),
+    Number.POSITIVE_INFINITY,
+  );
+  const placed = Number.isFinite(minRelativeY) && minRelativeY > 0
+    ? relative.map((widget) => ({ ...widget, y: widget.y - minRelativeY }))
+    : relative;
+  const childrenHeight = placed.reduce(
+    (max, widget) => Math.max(max, widget.y + widget.h),
+    0,
+  );
+  return contentTop + childrenHeight;
+};
+
 export const separateOverlappingDashboardBlocks = (
   items: DashboardLayoutItem[],
 ): DashboardLayoutItem[] => {
@@ -674,10 +697,11 @@ export const separateOverlappingDashboardBlocks = (
 
   const anchors: BlockAnchor[] = sections.groups.map((section) => {
     const top = section.group.y;
-    const bottom = Math.max(
+    const flatBottom = Math.max(
       section.group.y + section.group.h,
       ...section.widgets.map((widget) => widget.y + widget.h),
     );
+    const bottom = Math.max(flatBottom, paintedGroupBottom(section.group, section.widgets));
 
     return {
       y: top,

@@ -1284,7 +1284,6 @@ def build_skill_chat_params(
         "llm_model": skill.llm_model_id,
         "skill_prompt": skill.skill_prompt or "",
         "conversation_window_size": skill.conversation_window_size,
-        "run_model_call_limit": int(getattr(skill, "run_model_call_limit", 0) or 0),
         "show_think": False,
         "enable_suggest": False,
         "enable_query_rewrite": False,
@@ -1703,6 +1702,14 @@ def _turn_material(user_message, attachment_ids, distribute_file_ids, external_u
     return persist_text, attachments
 
 
+def _remember_dashboard_canvas(params: dict, page_context) -> None:
+    from apps.operation_analysis.services.dashboard_proposal_service import dashboard_canvas_targets
+
+    canvas = dashboard_canvas_targets(page_context)
+    if canvas:
+        params["dashboard_canvas"] = canvas
+
+
 def stream_skill_channel_chat(
     *,
     channel: SkillChannel,
@@ -1779,6 +1786,7 @@ def stream_skill_channel_chat(
     focused_titles = _focused_titles_from_page_context(persist_text, page_context)
     params["chat_history"] = _history_for_focused_charts(params["chat_history"], focused_titles)
     params["user_message"] = inject_page_context(injected_message, page_context, mode="inline")
+    _remember_dashboard_canvas(params, page_context)
     report_context = page_context
     if llm_model is not None and not getattr(llm_model, "is_multimodal", True):
         params["user_message"] = drop_images_from_user_message(params["user_message"])

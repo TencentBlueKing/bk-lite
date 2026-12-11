@@ -13,7 +13,7 @@ from apps.opspilot.metis.llm.chain.entity import HIDE_PLANNED_STEP_TEXT_KEY, PLA
 from apps.opspilot.metis.llm.common.tool_failure import is_tool_result_failure
 from apps.opspilot.metis.llm.tools.resident_builtins import lightweight_invoke_names
 from apps.opspilot.services.conversation_skill_package import PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL, skill_package_request_needs_planner
-from apps.opspilot.services.ppt_master_runtime import PPT_AUTHORING_MIN_MODEL_CALLS, execution_guidance, is_ppt_master_package
+from apps.opspilot.services.ppt_master_runtime import execution_guidance, is_ppt_master_package
 from apps.opspilot.services.skill_package.materializer import skill_dir_name
 
 # HITL/选择卡、常驻内置和技能包成稿会进目录，但不算业务工具：无业务工具的寒暄仍走轻量直答。
@@ -229,6 +229,9 @@ class DeepAgentAssemblyMixin:
                 ai_text = str(getattr(message, "content", "") or "").strip()
                 if ai_text:
                     break
+        unapplied = cls._unapplied_dashboard_reply(messages)
+        if unapplied and ai_text and cls._claims_dashboard_applied(ai_text):
+            ai_text = unapplied
         carry_over = cls._step_structured_carry_over(messages)
         if ai_text and not cls._looks_like_evidence_note(ai_text) and not cls._looks_like_step_investigation_dump(ai_text):
             return cls._join_step_summary(ai_text[:1200], carry_over)
@@ -555,8 +558,41 @@ class DeepAgentAssemblyMixin:
         elif stubs:
             chosen = stubs[-1]
         if chosen is not None:
+            unapplied = cls._unapplied_dashboard_reply(messages)
+            text = str(getattr(chosen, "content", "") or "")
+            if unapplied and cls._claims_dashboard_applied(text):
+                chosen = chosen.model_copy(update={"content": unapplied})
             visible.append(chosen)
         return visible
+
+    _DASHBOARD_APPLY_TOOL = "prepare_dashboard_proposal"
+    _FALSE_DASHBOARD_APPLY_RE = re.compile(r"已提交|已写入|已经写入|已经分组|已分组")
+    _HONEST_DASHBOARD_MISS_RE = re.compile(r"未写入|没有写入|未能写入|没有改动")
+    _UNAPPLIED_DASHBOARD_REPLY = "方案没有写入画布，当前仪表盘没有改动。"
+
+    @classmethod
+    def _claims_dashboard_applied(cls, text: str) -> bool:
+        body = text or ""
+        return bool(cls._FALSE_DASHBOARD_APPLY_RE.search(body)) and not bool(cls._HONEST_DASHBOARD_MISS_RE.search(body))
+
+    @classmethod
+    def _unapplied_dashboard_reply(cls, messages) -> str:
+        """最后一次仪表盘方案没有写入时，返回给用户的那一句。后来有一次写入成功则没有。"""
+        reply = ""
+        for message in messages or []:
+            if not isinstance(message, ToolMessage) or str(getattr(message, "name", "") or "") != cls._DASHBOARD_APPLY_TOOL:
+                continue
+            payload = cls._parse_tool_result_payload(getattr(message, "content", None))
+            if not isinstance(payload, dict):
+                continue
+            data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+            applied = payload.get("success") is True and data.get("ok") is True and isinstance(data.get("pageAction"), dict)
+            if applied:
+                reply = ""
+                continue
+            if payload.get("success") is False or payload.get("error") or data.get("ok") is False:
+                reply = cls._UNAPPLIED_DASHBOARD_REPLY
+        return reply
 
     @staticmethod
     def _set_hide_planned_step_text(graph_request, hidden: bool) -> None:
@@ -715,6 +751,7 @@ class DeepAgentAssemblyMixin:
             "禁止输出「事件描述」「事件总结」「涉及对象清单」「异常对象名单」「链路分析」「数据分析」「调查结论」「诊断结论」。"
             "禁止改成「日志获取完成」「关键证据确认」这类要点列表。"
             "已知具体 Pod 的重启原因时，以 last_state、previous 日志和定点事件为准，不要把当前轮日志当成上一轮死因。"
+            "工具结果 success 为 false、带 error，或写明未写入时，不要说已经完成、已提交或已写入。"
             f"{cls._K8S_CLOCK_RULES}"
         )
 
@@ -751,6 +788,7 @@ class DeepAgentAssemblyMixin:
             "若步骤里已经写过完整答案，不要重写，最多一两句。"
             "禁止再贴互相矛盾的名单；累计 restart_count 不要写成时间窗次数。"
             "若步骤因缺少必要参数未完成，不要编造 uvx、CLI 或白名单替代方案，一两句请用户补充即可。"
+            "工具结果 success 为 false、带 error，或写明未写入时，不要说已经完成、已提交或已写入。"
         )
 
     @classmethod
@@ -905,7 +943,6 @@ class DeepAgentAssemblyMixin:
         from apps.opspilot.metis.llm.middleware.conversation_skill_package import ConversationSkillPackageMiddleware
         from apps.opspilot.metis.llm.middleware.planned_execution_limits import (
             PlannedExecutionLimitMiddleware,
-            resolve_planned_execution_run_model_call_limit,
             resolve_planned_execution_soft_budget_ratio,
             resolve_planned_execution_token_budget,
         )
@@ -932,13 +969,10 @@ class DeepAgentAssemblyMixin:
             include_always_visible=True,
         )
         limit_middleware = PlannedExecutionLimitMiddleware(
-            run_limit=resolve_planned_execution_run_model_call_limit(graph_request),
             token_budget=resolve_planned_execution_token_budget(graph_request),
             soft_budget_ratio=resolve_planned_execution_soft_budget_ratio(graph_request),
             accumulator=(token_usage_accumulator if isinstance(token_usage_accumulator, TokenUsageAccumulator) else None),
         )
-        if ppt_authoring:
-            limit_middleware.run_limit = max(limit_middleware.run_limit, PPT_AUTHORING_MIN_MODEL_CALLS)
         skill_guard = SkillExecutionGuardMiddleware(
             enabled=bool(skills_only_plan) and not ppt_authoring,
             readable_skill_ids=readable_skill_ids,
