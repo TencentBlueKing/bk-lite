@@ -193,8 +193,93 @@ describe('CollectorNodeColumn', () => {
     expect(screen.getByText('Gone')).not.toBeNull();
     expect(screen.getByText('离线')).not.toBeNull();
     expect(screen.getByText('采集节点已删除')).not.toBeNull();
+    const text = document.body.textContent || '';
+    expect(text.indexOf('Alpha')).toBeLessThan(text.indexOf('Beta'));
+    expect(text.indexOf('Beta')).toBeLessThan(text.indexOf('Gone'));
+    expect(text.indexOf('离线')).toBeLessThan(text.indexOf('采集节点已删除'));
 
     await user.hover(screen.getByText('Beta'));
     expect(await screen.findByText('Beta (node-2) · 离线')).toBeTruthy();
+  });
+
+  it('已删除节点把短状态放在名称旁边，并给出操作', async () => {
+    const user = userEvent.setup();
+    const onClearRemoved = vi.fn();
+    const onReassign = vi.fn();
+    render(
+      <CollectorNodeColumn
+        plugins={[
+          {
+            collector_nodes: [
+              { id: 'node-1', name: 'localhost.localdomain', removed: true },
+            ],
+          },
+        ]}
+        {...labels}
+        clearRemovedText="清除采集配置"
+        reassignText="更换采集节点"
+        onClearRemoved={onClearRemoved}
+        onReassign={onReassign}
+      />
+    );
+
+    const name = screen.getByText('localhost.localdomain');
+    expect(name.className).toContain('truncate');
+    expect(name.parentElement?.className).toContain('items-center');
+    expect(
+      screen.getByText('采集节点已删除').closest('[class*="whitespace-nowrap"]')
+    ).not.toBeNull();
+
+    const clearButton = screen.getByRole('button', { name: '清除采集配置' });
+    const reassignButton = screen.getByRole('button', { name: '更换采集节点' });
+    expect(clearButton.className).toContain('whitespace-nowrap');
+    expect(reassignButton.className).toContain('whitespace-nowrap');
+
+    await user.click(clearButton);
+    await user.click(reassignButton);
+    expect(onClearRemoved).toHaveBeenCalledTimes(1);
+    expect(onReassign).toHaveBeenCalledTimes(1);
+  });
+
+  it('节点仍在线时不显示删除处理', () => {
+    render(
+      <CollectorNodeColumn
+        plugins={[
+          { collector_nodes: [{ id: 'node-1', name: 'Alpha', active: true }] },
+        ]}
+        {...labels}
+        clearRemovedText="清除采集配置"
+        reassignText="更换采集节点"
+        onClearRemoved={vi.fn()}
+        onReassign={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByRole('button', { name: '清除采集配置' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '更换采集节点' })).toBeNull();
+  });
+
+  it('同一节点仍有存活记录时不把已删除快照当成待处理', () => {
+    render(
+      <CollectorNodeColumn
+        plugins={[
+          {
+            collector_nodes: [{ id: 'node-1', name: 'Old', removed: true }],
+          },
+          {
+            collector_nodes: [{ id: 'node-1', name: 'Alpha', active: true }],
+          },
+        ]}
+        {...labels}
+        clearRemovedText="清除采集配置"
+        reassignText="更换采集节点"
+        onClearRemoved={vi.fn()}
+        onReassign={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('Alpha')).not.toBeNull();
+    expect(screen.queryByText('采集节点已删除')).toBeNull();
+    expect(screen.queryByRole('button', { name: '清除采集配置' })).toBeNull();
   });
 });

@@ -230,8 +230,8 @@
       "default_value": false,
       "description": "仅在数据库已开启归档日志时启用。",
       "description_en": "Turn this on only when archive logging is enabled.",
-      "guide_short": "默认关闭。未开启归档时保持关闭。单实例若已是归档模式，可单独打开本开关。开启前需为监控账号授予归档视图权限，避免无效查询和额外开销。",
-      "guide_short_en": "Off by default. Keep it off when archive logging is not enabled. A single instance already in ARCHIVELOG mode can turn this switch on by itself. Grant the monitoring account the archive views before turning it on, to avoid useless queries and extra overhead.",
+      "guide_short": "默认关闭。未开启归档时保持关闭。ASM 磁盘组授予 V_$ASM_DISKGROUP；本地快速恢复区授予 V_$RECOVERY_FILE_DEST。",
+      "guide_short_en": "Off by default. Keep it off when archive logging is not enabled. Grant V_$ASM_DISKGROUP for an ASM disk group, or V_$RECOVERY_FILE_DEST for a filesystem fast recovery area.",
       "transform_on_create": {
         "mapping": {
           "true": "--isArchiveLog",

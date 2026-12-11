@@ -120,13 +120,13 @@ export const PluginTooltipTrigger = ({
         tabIndex={0}
         aria-label={ariaLabel}
         color={color}
-        className="cursor-pointer max-w-full whitespace-normal"
+        className="inline-flex min-w-0 max-w-full cursor-pointer items-center whitespace-nowrap"
         closable={closable}
         onClose={closable ? handleClose : undefined}
         onClick={onActivate}
         onKeyDown={handleKeyDown}
       >
-        {children}
+        <span className="min-w-0 truncate">{children}</span>
       </Tag>
     </Tooltip>
   );

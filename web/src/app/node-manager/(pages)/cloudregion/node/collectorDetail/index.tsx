@@ -119,9 +119,9 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
     const rosterKeyRef = useRef('');
 
     useImperativeHandle(ref, () => ({
-      showModal: ({ row, focusCollectorName }) => {
+      showModal: ({ row, focusCollectorName, detailTab }) => {
         setVisible(true);
-        setDetailTab('config');
+        setDetailTab(detailTab === 'log' ? 'log' : 'config');
         setListCollapsed(false);
         setStatusCollapsed(false);
         const filteredCollectors = buildHostedCollectorCards(
