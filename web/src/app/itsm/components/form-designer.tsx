@@ -790,11 +790,11 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
         {selected ? (
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.fieldName')}</span>
+              <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.fieldName')}</span>
               <Input value={selected.label} placeholder={t('itsm.design.form.fieldLabelPlaceholder')} onChange={(event) => patch(selected.key, { label: event.target.value })} />
             </div>
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.fieldKey')}</span>
+              <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.fieldKey')}</span>
               <Input key={selected.key} defaultValue={selected.key} placeholder="key" onBlur={event => {
                 const key = event.target.value.trim();
                 if (key === selected.key) return;
@@ -808,15 +808,15 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
               }} />
             </div>
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.placeholderText')}</span>
+              <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.placeholderText')}</span>
               <Input value={selected.placeholder || ''} placeholder={t('itsm.design.form.enterValue')} onChange={(event) => patch(selected.key, { placeholder: event.target.value })} />
             </div>
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.description')}</span>
+              <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.description')}</span>
               <Input.TextArea rows={3} value={selected.hint || ''} placeholder={t('itsm.design.form.enterValue')} onChange={(event) => patch(selected.key, { hint: event.target.value })} />
             </div>
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.state')}</span>
+              <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.state')}</span>
               <div className="grid grid-cols-4 overflow-hidden rounded-lg border border-[var(--color-border)] text-xs">
                 {([
                   ['default', t('itsm.design.form.stateDefault')],
@@ -838,7 +838,7 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
             {(selected.state || 'default') === 'hidden' ? (
               <>
                 <div className="flex flex-col gap-2">
-                  <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.hiddenValueBehavior')}</span>
+                  <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.hiddenValueBehavior')}</span>
                   <Radio.Group
                     value={selected.hideValueClearMode || 'keep'}
                     options={[{ label: t('itsm.design.form.clearImmediately'), value: 'clear' }, { label: t('itsm.design.form.keepEnteredValue'), value: 'keep' }]}
@@ -846,7 +846,7 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
                   />
                 </div>
                 <div className="flex flex-col gap-2">
-                  <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.hiddenSubmitBehavior')}</span>
+                  <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.hiddenSubmitBehavior')}</span>
                   <Select
                     value={selected.hideLogic || 'visible'}
                     options={[{ value: 'visible', label: t('itsm.design.form.submitWhenVisible') }, { value: 'always', label: t('itsm.design.form.alwaysSubmit') }]}
@@ -859,26 +859,23 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
             <FieldTypeProps field={selected} patch={patch} />
             {CASCADE_TYPES.has(selected.type) ? (
               <div className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] p-3">
-                <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.settings')}</span>
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--color-text-1)]">
+                <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.settings')}</span>
+                <label className="flex cursor-pointer items-center gap-2 text-sm font-medium leading-5 text-[var(--color-text-2)]">
                   <input type="checkbox" className="cursor-pointer" checked={Boolean(selected.cascadeAnyLevel)} onChange={(event) => patch(selected.key, { cascadeAnyLevel: event.target.checked })} />
                   {t('itsm.design.form.allowAnyCascadeLevel')}
                 </label>
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--color-text-1)]">
+                <label className="flex cursor-pointer items-center gap-2 text-sm font-medium leading-5 text-[var(--color-text-2)]">
                   <input type="checkbox" className="cursor-pointer" checked={selected.showCascadePath !== false} onChange={(event) => patch(selected.key, { showCascadePath: event.target.checked })} />
                   {t('itsm.design.form.showCascadePath')}
                 </label>
               </div>
             ) : null}
-            <div className="flex flex-col gap-2">
-              <span className="text-xs font-semibold text-[var(--color-text-2)]">{t('itsm.design.form.validation')}</span>
-              <div className="flex items-center justify-between rounded-lg bg-[var(--color-fill-1)] px-3 py-2">
-                <span className="text-xs font-medium text-[var(--color-text-1)]">{t('itsm.design.form.required')}</span>
-                <Switch checked={Boolean(selected.required)} onChange={(required) => patch(selected.key, { required })} />
-              </div>
+            <div className="flex items-center justify-between rounded-lg bg-[var(--color-fill-1)] px-3 py-2">
+              <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.validationRequired')}</span>
+              <Switch aria-label={t('itsm.design.form.validationRequired')} checked={Boolean(selected.required)} onChange={(required) => patch(selected.key, { required })} />
             </div>
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.width')}</span>
+              <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.width')}</span>
               <div className="flex overflow-hidden rounded-lg border border-[var(--color-border)] text-xs">
                 {WIDTHS.map((item, index) => {
                   const locked = FULL_ROW_TYPES.has(selected.type) && item.span !== 12;
@@ -897,7 +894,7 @@ export function FormDesigner({ fields, onChange }: FormDesignerProps) {
               </div>
             </div>
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-semibold text-[var(--color-text-2)]">{t('itsm.design.form.visibilityConditions')}</span>
+              <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.visibilityConditions')}</span>
               <ConditionBuilder
                 fields={(rowFields || fields).filter(field => field.key !== selected.key).map(field => field.key)}
                 value={selected.visibleWhen || undefined}
@@ -934,13 +931,13 @@ function FieldTypeProps({ field, patch }: { field: FormFieldSchema; patch: (key:
   const setProp = (key: string, value: unknown) => patch(field.key, { props: { ...field.props, [key]: value } });
   return (
     <>
-      {field.type === 'select' && <label className="flex items-center justify-between">
-        {t('itsm.design.form.defaultFirstOption')}
+      {field.type === 'select' && <div className="flex items-center justify-between rounded-lg bg-[var(--color-fill-1)] px-3 py-2">
+        <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.defaultFirstOption')}</span>
         <Switch aria-label={t('itsm.design.form.defaultFirstOption')} checked={field.props?.defaultFirstOption === true} onChange={enabled => setProp('defaultFirstOption', enabled)} />
-      </label>}
+      </div>}
       {field.type === 'radio' || field.type === 'checkbox' ? (
         <div className="flex flex-col gap-2">
-          <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.layout')}</span>
+          <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.layout')}</span>
           <Radio.Group
             value={field.optionLayout || 'horizontal'}
             options={[{ label: t('itsm.design.form.horizontal'), value: 'horizontal' }, { label: t('itsm.design.form.vertical'), value: 'vertical' }]}
@@ -957,13 +954,13 @@ function FieldTypeProps({ field, patch }: { field: FormFieldSchema; patch: (key:
       ) : null}
       {field.type === 'textarea' ? (
         <div className="flex flex-col gap-2">
-          <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.visibleRows')}</span>
+          <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.visibleRows')}</span>
           <Input value={String(field.rows || 3)} onChange={(event) => patch(field.key, { rows: Number(event.target.value) || 3 })} />
         </div>
       ) : null}
       {field.type === 'time' ? (
         <div className="flex flex-col gap-2">
-          <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.timeStepMinutes')}</span>
+          <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.timeStepMinutes')}</span>
           <Input value={String(field.props?.step ?? 1)} onChange={(event) => setProp('step', event.target.value)} />
         </div>
       ) : null}
@@ -975,19 +972,19 @@ function FieldTypeProps({ field, patch }: { field: FormFieldSchema; patch: (key:
       ) : null}
       {field.type === 'section' ? (
         <div className="flex items-center justify-between rounded-lg border border-[var(--color-border)] px-3 py-2">
-          <span className="text-xs text-[var(--color-text-1)]">{t('itsm.design.form.collapsedByDefault')}</span>
+          <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.collapsedByDefault')}</span>
           <Switch checked={Boolean(field.props?.fold)} onChange={(fold) => setProp('fold', fold)} />
         </div>
       ) : null}
       {field.type === 'calculate' ? (
         <div className="flex flex-col gap-2">
-          <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.formula')}</span>
+          <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.formula')}</span>
           <Input placeholder={t('itsm.design.form.formulaExample')} value={String(field.props?.expr || '')} onChange={(event) => setProp('expr', event.target.value)} />
         </div>
       ) : null}
       {field.type === 'link' ? (
         <div className="flex flex-col gap-2">
-          <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.linkAddress')}</span>
+          <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.linkAddress')}</span>
           <Input placeholder="https://" value={String(field.props?.href || '')} onChange={(event) => setProp('href', event.target.value)} />
         </div>
       ) : null}
@@ -995,14 +992,14 @@ function FieldTypeProps({ field, patch }: { field: FormFieldSchema; patch: (key:
       {(field.type === 'table' && !field.children) || field.type === 'nestedTable' || field.type === 'task' || field.type === 'cab' ? (
         <div className="flex flex-col gap-2">
           {field.children?.filter(column => column.type === 'select').map(column => (
-            <label key={column.key} className="flex items-center justify-between">
+            <label key={column.key} className="flex items-center justify-between text-sm font-medium leading-5 text-[var(--color-text-2)]">
               {t('itsm.design.form.columnDefaultFirstOption', undefined, { name: column.label })}
               <Switch aria-label={t('itsm.design.form.columnDefaultFirstOption', undefined, { name: column.label })} checked={column.props?.defaultFirstOption === true}
                 onChange={enabled => patch(field.key, {children: field.children?.map(item => item.key === column.key
                   ? {...item, props: {...item.props, defaultFirstOption: enabled}} : item)})}/>
             </label>
           ))}
-          <span className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.design.form.columnDefinitions')}</span>
+          <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.design.form.columnDefinitions')}</span>
           <Input.TextArea rows={3} value={String(field.props?.columns || '')} onChange={(event) => setProp('columns', event.target.value)} />
         </div>
       ) : null}

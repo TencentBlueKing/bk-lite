@@ -449,7 +449,7 @@ const CustomTable = <T extends object>({
           type="text"
           aria-label={settingLabel || t('cutomTable.fieldSetting')}
           title={settingLabel || t('cutomTable.fieldSetting')}
-          style={{ top: size === 'large' ? 22 : 18 }}
+          style={{ top: size === 'large' ? 23 : 19 }}
           className={customTableStyle.setting}
           onClick={onSettingClick ?? showFieldSetting}
           icon={<SettingFilled aria-hidden="true" />}

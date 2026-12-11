@@ -90,6 +90,11 @@ export function TicketFormFilters({ filters, active, onChange }: {
     </label>
     {error && <Alert showIcon type="warning" message={error} />}
     {filters.workflow_id && !loading && !error && !fields.length && <span className="text-xs text-[var(--color-text-3)]">{t('itsm.ticketCenter.noFilterableFields')}</span>}
+    {filters.workflow_id && (loading || fields.length > 0) && <div className="flex min-h-8 items-center justify-between gap-3">
+      <span className="text-sm leading-5 text-[var(--color-text-2)]">{t('itsm.ticketCenter.formConditions')}</span>
+      <Button type="text" size="small" className="shrink-0 px-1" icon={<PlusOutlined />} aria-label={t('itsm.ticketCenter.addFormCondition')} disabled={loading || conditions.length >= 8}
+        onClick={() => onChange({ ...filters, form_filters: [...conditions, { key: '', operator: 'eq', value: null }] })}>{t('itsm.ticketCenter.addFormCondition')}</Button>
+    </div>}
     {conditions.map((condition, index) => {
       const field = fields.find(item => item.key === condition.key);
       const operators = field ? OPERATORS[field.type] : [];
@@ -115,8 +120,5 @@ export function TicketFormFilters({ filters, active, onChange }: {
           onClick={() => onChange({ ...filters, form_filters: conditions.filter((_, position) => position !== index) })} /></Tooltip>
       </div>;
     })}
-    {filters.workflow_id && (loading || fields.length > 0) && <Button aria-label={t('itsm.ticketCenter.addFormCondition')} className="self-start" icon={<PlusOutlined />}
-      disabled={loading || conditions.length >= 8}
-      onClick={() => onChange({ ...filters, form_filters: [...conditions, { key: '', operator: 'eq', value: null }] })}>{t('itsm.ticketCenter.addFormCondition')}</Button>}
   </div>;
 }

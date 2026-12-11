@@ -29,7 +29,7 @@ function Summary({ results }: { results?: HandoverResult[] }) {
   }
   return results?.length ? <div className="flex flex-wrap gap-y-1">
     {(Object.keys(STATUS) as HandoverResultStatus[]).map(key => counts.has(key)
-      ? <Tag key={key} color={STATUS[key].color}>{t(STATUS[key].labelKey)} {counts.get(key)}</Tag> : null)}
+      ? <Tag key={key} bordered={false} color={STATUS[key].color}>{t(STATUS[key].labelKey)} {counts.get(key)}</Tag> : null)}
   </div> : '—';
 }
 
@@ -82,7 +82,7 @@ function HandoverResults({ record, canRetry, onRetry, onClose }: {
           { title: t('itsm.handover.ticketId'), dataIndex: 'ticket_id', width: 90 },
           { title: t('itsm.handover.taskId'), dataIndex: 'task_id', width: 90, render: value => value ?? '—' },
           { title: t('itsm.handover.status'), dataIndex: 'status', width: 90, render: (status: HandoverResultStatus) =>
-            <Tag color={STATUS[status]?.color}>{STATUS[status] ? t(STATUS[status].labelKey) : '—'}</Tag> },
+            <Tag bordered={false} color={STATUS[status]?.color}>{STATUS[status] ? t(STATUS[status].labelKey) : '—'}</Tag> },
           { title: t('itsm.handover.message'), dataIndex: 'message', render: value => resultMessage(value, t) },
         ]} />
     </div>

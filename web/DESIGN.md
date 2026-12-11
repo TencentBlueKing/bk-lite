@@ -537,7 +537,7 @@ OpsPilot 与系统管理已接入上述抽象。域内差异（置顶、厂商�
 
 ### Tables
 - **Density:** 表格可以高密度，但列头、操作列和筛选条件必须清晰。
-- **Cells:** 行框锁 `22px` / `text-1`。small 字号 `13px`、上下 `6px`、左右 `8px`；middle 字号 `14px`、上下 `6px`、左右 `8px`；large 字号 `14px`、上下 `10px`、左右 `12px`。双行时副行 Label `12px` / `text-3`。表头按留白、22px 行框和 1px 底边计：small `35px`、middle `35px`、large `43px`。禁止把 Title `16px` 或标题级 `semibold` 放进单元格。空值用 `text-3` 常规字重，不要做成标题。时间与数字列 `tabular-nums`。调用方传入的 `scroll.y` 外框仍按收紧前的 middle 表头（55px）占位，差额补进表体。
+- **Cells:** 行框锁 `22px` / `text-1`。small 字号 `13px`、上下 `6px`、左右 `8px`；middle 字号 `14px`、上下 `6px`、左右 `8px`；large 字号 `14px`、上下 `10px`、左右 `12px`。双行时副行 Label `12px` / `text-3`。表头按留白、22px 行框和 1px 底边计：small `37px`、middle `37px`、large `45px`。表头上下比单元格多 `1px`。表头底用 `fill-1`、字用 `text-2`、字重 500，列间竖线用默认次级分割色；行间分隔用 `border-1`。悬停用弹窗头的浅底，选中用主色浅底。禁止把 Title `16px` 或标题级 `semibold` 放进单元格。空值用 `text-3` 常规字重，不要做成标题。时间与数字列 `tabular-nums`。调用方传入的 `scroll.y` 外框仍按收紧前的 middle 表头（55px）占位，差额补进表体。
 - **Actions:** 操作列固定右侧，行内按钮保持 `link small`，不要混用大按钮。
 - **Overflow:** 长文本用 `EllipsisWithTooltip`（**仅溢出时**出 tooltip），不要没超出也包一层常驻 Tooltip，也不要只用原生 `title`。
 - **States:** loading 用 Skeleton，empty 用 `Empty` + 简短说明 + 下一步动作，error 用错误提示 + retry。

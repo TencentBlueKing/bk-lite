@@ -189,7 +189,7 @@ export default function DictionariesPage() {
             { title: t('itsm.admin.key'), dataIndex: 'key', key: 'key' },
             { title: t('itsm.form.dictionaries.parentItem'), key: 'parent', render: (_: unknown, item: EntryItem) => entries.find(parent => parent.id === item.parent_id)?.label || '—' },
             { title: t('itsm.form.dictionaries.order'), dataIndex: 'order', key: 'order' },
-            { title: t('itsm.admin.state'), key: 'status', render: (_: unknown, item: EntryItem) => <Tag color={item.is_enabled === false ? 'default' : 'green'}>{item.is_enabled === false ? t('itsm.integration.disabled') : t('itsm.admin.enabled')}</Tag> },
+            { title: t('itsm.admin.state'), key: 'status', render: (_: unknown, item: EntryItem) => <Tag bordered={false} color={item.is_enabled === false ? 'default' : 'green'}>{item.is_enabled === false ? t('itsm.integration.disabled') : t('itsm.admin.enabled')}</Tag> },
             ...(canEditEntries ? [{ fixed: 'right' as const, width: 160, title: t('itsm.common.action'), key: 'actions', render: (_: unknown, item: EntryItem) => <ItsmRowActions items={[{key: 'action-2', label: t('itsm.common.edit'), kind: 'edit' as const, onClick: () => editEntry(item)},
               {key: 'action-3', label: t('itsm.common.delete'), kind: 'delete' as const, disabled: entries.some(child => child.parent_id === item.id), danger: true, confirm: {title: t('itsm.form.dictionaries.deleteItemConfirm'), content: undefined }, onClick: async () => {
                 if (!current) return;

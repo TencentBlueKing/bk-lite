@@ -20,10 +20,10 @@ it('导入只有全局入口，操作使用有名称的图标按钮，展示业�
   expect(screen.queryByText('导入为新流程')).toBeNull();
   expect(screen.getAllByText('最新发布版本').length).toBeGreaterThan(0);
   expect(screen.getAllByText('当前预览版本').length).toBeGreaterThan(0);
-  expect(screen.getByText('V2 启用中')).toBeTruthy();
+  expect(screen.getByText('V2 启用中').getAttribute('data-tone')).toBe('active');
   expect(screen.getByRole('button',{name:'设计流程'})).toBeTruthy();
-  expect(screen.getByRole('button',{name:'版本'})).toBeTruthy();
-  expect(screen.getByRole('button',{name:'导出'})).toBeTruthy();
+  expect(screen.getByRole('button',{name:'版本'}).className).not.toContain('text-[var(--color-text-2)]');
+  expect(screen.getByRole('button',{name:'导出'}).querySelector('.anticon-download')).toBeNull();
   expect(screen.queryByRole('button',{name:'更多操作'})).toBeNull();
 });
 it('列表同时显示已发布版本与草稿，版本管理可只读查看当前已发布版', async () => {
@@ -32,8 +32,8 @@ it('列表同时显示已发布版本与草稿，版本管理可只读查看当�
   api.listWorkflowVersions.mockResolvedValue({ items: [{ id: 100, version_no: 7, is_published: false, is_current: false, ticket_count: 0 },
     { id: 99, version_no: 6, is_published: true, is_current: true, ticket_count: 4 }] });
   render(<Page />); await screen.findByText('采购流程');
-  expect(screen.getByText('V6 已发布')).toBeTruthy();
-  expect(screen.getByText('V7 草稿')).toBeTruthy();
+  expect(screen.getByText('V6 已发布').getAttribute('data-tone')).toBe('published');
+  expect(screen.getByText('V7 草稿').getAttribute('data-tone')).toBe('draft');
   fireEvent.click(screen.getByRole('button', { name: '版本' }));
   const dialog = await screen.findByRole('dialog');
   const buttons = await within(dialog).findAllByRole('button', { name: '查看此版本' });
@@ -95,6 +95,10 @@ it('发布状态按当前启用版本分组，与关键词共同筛选并回到�
 it('无草稿时预览当前启用版本，最新发布版本仍单独显示', async () => {
   api.listWorkflows.mockResolvedValue({items:[{id:1,name:'采购流程',key:'purchase',published_version_no:6,current_version_id:98,current_version_no:5}],can_edit:true});
   render(<Page />); await screen.findByText('采购流程');
-  expect(screen.getByText('V6 已发布')).toBeTruthy();
-  expect(screen.getByText('V5 启用中')).toBeTruthy();
+  const published = screen.getByText('V6 已发布');
+  expect(published.getAttribute('data-tone')).toBe('published');
+  expect(published.className).toContain('color-primary-bg');
+  expect(published.className).not.toContain('text-[var(--color-primary)]');
+  expect(published.className).toContain('color-text-1');
+  expect(screen.getByText('V5 启用中').getAttribute('data-tone')).toBe('active');
 });

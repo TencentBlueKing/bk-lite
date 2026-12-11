@@ -76,6 +76,7 @@ export default function ServiceManagePage() {
   const [groupWorkflowIds, setGroupWorkflowIds] = useState<number[]>([]);
   const [handlerGroup, setHandlerGroup] = useState<number>();
   const [isEnabled, setIsEnabled] = useState(false);
+  const [changing, setChanging] = useState<{ id: number; field: 'hot' | 'enabled' } | null>(null);
   const requiresGroup = workflowId !== undefined && (
     groupWorkflowIds.includes(workflowId) ||
     (workflowId === editingService?.workflow_id && editingService.requires_handler_group)
@@ -167,6 +168,23 @@ export default function ServiceManagePage() {
     await load();
   };
 
+  const toggleFlag = async (item: ServiceItem, field: 'hot' | 'enabled', checked: boolean) => {
+    if (field === 'enabled' && checked && item.requires_handler_group) {
+      startService(item, true);
+      return;
+    }
+    setChanging({ id: item.id, field });
+    try {
+      await api.createService(field === 'hot' ? { id: item.id, is_hot: checked } : { id: item.id, is_enabled: checked });
+      message.success(t('itsm.portal.updated'));
+      await load();
+    } catch (error) {
+      showItsmError(error, t('itsm.common.saveFailed'), message.error);
+    } finally {
+      setChanging(null);
+    }
+  };
+
   const shown = services.filter((item) => {
     if (catalogId && item.catalog_id !== catalogId) {
       return false;
@@ -244,7 +262,7 @@ export default function ServiceManagePage() {
                 key: 'is_hot',
                 width: 100,
                 render: (value: boolean, item: ServiceItem) => (
-                  <Switch checked={value} onChange={(checked) => { void api.createService({ id: item.id, is_hot: checked }).then(load); }} />
+                  <Switch size="small" className="!min-w-9" checked={value} loading={changing?.id === item.id && changing.field === 'hot'} disabled={changing?.id === item.id} onChange={(checked) => { void toggleFlag(item, 'hot', checked); }} />
                 ),
               },
               {
@@ -253,14 +271,7 @@ export default function ServiceManagePage() {
                 key: 'is_enabled',
                 width: 88,
                 render: (value: boolean, item: ServiceItem) => (
-                  <Switch aria-label={t('itsm.portal.toggleService', undefined, { name: item.name })} checked={value} onChange={checked => {
-                    if (checked && item.requires_handler_group) {
-                      startService(item, true);
-                      return;
-                    }
-                    void api.createService({ id: item.id, is_enabled: checked }).then(load)
-                      .catch(error => showItsmError(error, t('itsm.ticket.loadFailed'), message.error));
-                  }} />
+                  <Switch size="small" className="!min-w-9" aria-label={t('itsm.portal.toggleService', undefined, { name: item.name })} checked={value} loading={changing?.id === item.id && changing.field === 'enabled'} disabled={changing?.id === item.id} onChange={checked => { void toggleFlag(item, 'enabled', checked); }} />
                 ),
               },
               { fixed: 'right' as const, width: 160,

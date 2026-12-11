@@ -43,7 +43,7 @@ export function SubformOptions({ options, tree, onChange }: Props) {
             patch({ value });
           }} />
           {tree && <Button aria-label={t('itsm.subformOptions.addChild') + ' ' + item.label} icon={<PlusOutlined />} onClick={() => patch({ children: [...(item.children || []), newChoice()] })} />}
-          <Button aria-label={t('itsm.subformOptions.delete') + ' ' + item.label} icon={<DeleteOutlined />} onClick={() => update(items.filter((_, i) => i !== index))} />
+          <Button type="text" size="small" className="shrink-0 px-1" aria-label={t('itsm.subformOptions.delete') + ' ' + item.label} icon={<DeleteOutlined />} onClick={() => update(items.filter((_, i) => i !== index))} />
         </div>
         {!!item.children?.length && <div className="ml-3 flex flex-col gap-1 border-l pl-2">
           {rows(item.children, children => patch({ children }))}
@@ -52,8 +52,10 @@ export function SubformOptions({ options, tree, onChange }: Props) {
     });
   }
   return <div className="flex flex-col gap-2">
-    <span className="text-xs font-medium">{t('itsm.subformOptions.custom')}</span>
+    <div className="flex min-h-8 items-center justify-between gap-3">
+      <span className="text-sm font-medium leading-5 text-[var(--color-text-2)]">{t('itsm.subformOptions.custom')}</span>
+      <Button type="text" size="small" className="shrink-0 px-1" icon={<PlusOutlined />} aria-label={t('itsm.subformOptions.add')} onClick={() => onChange([...options, newChoice()])}>{t('itsm.subformOptions.add')}</Button>
+    </div>
     {rows(options, onChange)}
-    <Button onClick={() => onChange([...options, newChoice()])}>{t('itsm.subformOptions.add')}</Button>
   </div>;
 }

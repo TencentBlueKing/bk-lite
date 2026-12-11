@@ -5,13 +5,13 @@ import { showItsmError, ItsmInputError } from '@/app/itsm/components/error-feedb
 
 import { ItsmListToolbar, ItsmListTabs, ItsmCreateButton, ItsmRowActions } from '@/app/itsm/components/list-controls';
 
-import { Alert, Button, Empty, Popconfirm, Tag, Tooltip, message } from 'antd';
+import { Alert, Button, Empty, Popconfirm, Tooltip, message } from 'antd';
 import { ImportDialog } from '../components/import-dialog';
 import { EyeOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import { ItsmDrawer as OperateModal } from '@/app/itsm/components/interaction-surfaces';
 import { useTranslation } from '@/utils/i18n';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import CustomTable from '@/app/itsm/components/itsm-list-table';
 import { useItsmApi } from '../api/useItsmApi';
 import type { WorkflowListItem } from '../types';
@@ -19,6 +19,19 @@ import { getItsmInlineError } from '../components/error-feedback';
 
 interface Version { id: number; version_no: number; is_current: boolean; is_published: boolean; ticket_count: number }
 interface ListResult { items?: WorkflowListItem[]; can_add?: boolean; can_edit?: boolean; can_publish?: boolean }
+
+type WorkflowTagTone = 'published' | 'active' | 'draft' | 'muted';
+
+const workflowTagClass: Record<WorkflowTagTone, string> = {
+  published: 'bg-[var(--color-primary-bg)] text-[var(--color-text-1)]',
+  active: 'bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]',
+  draft: 'bg-[color-mix(in_srgb,var(--color-warning)_16%,transparent)] text-[var(--color-warning)]',
+  muted: 'bg-[var(--color-fill-1)] text-[var(--color-text-3)]',
+};
+
+function WorkflowStateTag({ tone, children }: { tone: WorkflowTagTone; children: ReactNode }) {
+  return <span data-tone={tone} className={`inline-flex max-w-full items-center truncate rounded px-1.5 text-xs leading-5 ${workflowTagClass[tone]}`}>{children}</span>;
+}
 
 export default function WorkflowListPage() {
   const api = useItsmApi();
@@ -91,13 +104,18 @@ export default function WorkflowListPage() {
 </>}
 </>} />
     <CustomTable fill queryKey={`${status}:${keyword}`} rowKey="id" dataSource={(data.items || []).filter(item=>(status === 'all' || (status === 'published' ? !!item.current_version_id : !item.current_version_id)) && `${item.name} ${item.key}`.toLowerCase().includes(keyword.trim().toLowerCase()))} columns={[
-      {title:t('itsm.admin.workflow'),dataIndex:'name',key:'name',render:(value:string,row:WorkflowListItem)=><ItsmListEntry allowed={Boolean(data.can_edit)} href={`/itsp/workflow/designer/${row.id}`}>{value}</ItsmListEntry>}, {title:t('itsm.admin.key'),dataIndex:'key',key:'key'},
-      {title:t('itsm.admin.latestPublishedVersion'),key:'published_version',render:(_,row:WorkflowListItem)=><Tag color={row.published_version_no?'processing':'default'}>{row.published_version_no?`V${row.published_version_no} ${t('itsm.design.publishedTag')}`:t('itsm.admin.unpublished')}</Tag>},
-      {title:t('itsm.admin.currentPreviewVersion'),key:'preview_version',render:(_,row:WorkflowListItem)=>row.draft_version_no
-        ? <Tag color="warning">V{row.draft_version_no} {t('itsm.design.draft')}</Tag>
-        : <Tag color={row.current_version_id || row.published_version_no?'processing':'default'}>{row.current_version_id
-          ? `V${row.current_version_no} ${t('itsm.design.active')}` : row.published_version_no ? `V${row.published_version_no} ${t('itsm.design.publishedTag')}` : t('itsm.admin.noDesignVersion')}</Tag>},
-      {title:t('itsm.common.action'),key:'action',fixed:'right',width:200,render:(_,row:WorkflowListItem)=><ItsmRowActions items={[
+      {title:t('itsm.admin.workflow'),dataIndex:'name',key:'name',ellipsis:true,render:(value:string,row:WorkflowListItem)=><ItsmListEntry allowed={Boolean(data.can_edit)} href={`/itsp/workflow/designer/${row.id}`}>{value}</ItsmListEntry>},
+      {title:t('itsm.admin.key'),dataIndex:'key',key:'key',ellipsis:true,width:'34%'},
+      {title:t('itsm.admin.latestPublishedVersion'),key:'published_version',width:136,render:(_,row:WorkflowListItem)=>row.published_version_no
+        ? <WorkflowStateTag tone="published">{`V${row.published_version_no} ${t('itsm.design.publishedTag')}`}</WorkflowStateTag>
+        : <WorkflowStateTag tone="muted">{t('itsm.admin.unpublished')}</WorkflowStateTag>},
+      {title:t('itsm.admin.currentPreviewVersion'),key:'preview_version',width:136,render:(_,row:WorkflowListItem)=>{
+        if (row.draft_version_no) return <WorkflowStateTag tone="draft">{`V${row.draft_version_no} ${t('itsm.design.draft')}`}</WorkflowStateTag>;
+        if (row.current_version_id) return <WorkflowStateTag tone="active">{`V${row.current_version_no} ${t('itsm.design.active')}`}</WorkflowStateTag>;
+        if (row.published_version_no) return <WorkflowStateTag tone="published">{`V${row.published_version_no} ${t('itsm.design.publishedTag')}`}</WorkflowStateTag>;
+        return <WorkflowStateTag tone="muted">{t('itsm.admin.noDesignVersion')}</WorkflowStateTag>;
+      }},
+      {title:t('itsm.common.action'),key:'action',fixed:'right',width:220,render:(_,row:WorkflowListItem)=><ItsmRowActions items={[
         {key:'design',label:t('itsm.admin.design'),kind:'edit',hidden:!data.can_edit,onClick:()=>router.push(`/itsp/workflow/designer/${row.id}`)},
         {key:'versions',label:t('itsm.admin.versions'),kind:'history',onClick:()=>void loadVersions(row)},
         {key:'export',label:t('itsm.admin.export'),kind:'export',more:true,onClick:()=>void exportFile(row)},
@@ -111,7 +129,7 @@ export default function WorkflowListPage() {
         {Array.from({ length: 4 }, (_, index) => <div key={index} aria-hidden="true" className="h-10 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)] motion-reduce:animate-none" />)}
       </div> : <div className="min-h-0 flex-1"><CustomTable<Version> fill rowKey="id" size="small" dataSource={versions} locale={{emptyText:<Empty description={t('itsm.admin.noVersion')} />}} columns={[
         {title:t('itsm.admin.version'),dataIndex:'version_no',render:value=>`V${value}`},
-        {title:t('itsm.admin.state'),render:(_,row)=><Tag color={row.is_current?'processing':row.is_published?'default':'warning'}>{row.is_current?t('itsm.admin.currentVersion'):row.is_published?t('itsm.admin.historicalVersion'):t('itsm.design.draft')}</Tag>},
+        {title:t('itsm.admin.state'),render:(_,row)=><WorkflowStateTag tone={row.is_current?'active':row.is_published?'muted':'draft'}>{row.is_current?t('itsm.admin.currentVersion'):row.is_published?t('itsm.admin.historicalVersion'):t('itsm.design.draft')}</WorkflowStateTag>},
         {title:t('itsm.admin.ticketCount'),dataIndex:'ticket_count'},
         {title:t('itsm.common.action'),render:(_,row)=><div className="flex items-center gap-1">
           {row.is_published && data.can_edit && <Tooltip title={t('itsm.admin.viewVersion')}><Button type="text" icon={<EyeOutlined />} aria-label={t('itsm.admin.viewVersion')} onClick={()=>router.push(`/itsp/workflow/designer/${selected?.id}?version=${row.version_no}`)} /></Tooltip>}

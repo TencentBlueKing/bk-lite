@@ -243,7 +243,7 @@ export function PortalStatsGrid({ stats, half }: { stats: PortalDashboard['stats
     { key: 'active', label: t('itsm.ticket.statusProcessing'), value: stats.active, href: '/itsp/tickets?status=new,processing,suspended', icon: <ThunderboltOutlined />, ink: '#2563EB', wash: '#EAF0FF' },
     { key: 'finished', label: t('itsm.ticket.statusFinished'), value: stats.finished, href: '/itsp/tickets?status=finished', icon: <CheckCircleOutlined />, ink: '#16A36A', wash: '#E5F5ED' },
   ];
-  return <div aria-label={t('itsm.portalWidget.stats')} className={`grid gap-4 ${half ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-4'}`}>{cells.map(cell => <Link key={cell.key} href={cell.href} data-tone={cell.key} className="portal-card portal-stat flex min-h-[92px] min-w-0 items-center gap-3 px-4 no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+  return <div aria-label={t('itsm.portalWidget.stats')} className={`grid gap-4 ${half ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-4'}`}>{cells.map(cell => <Link key={cell.key} href={cell.href} data-tone={cell.key} className="portal-card portal-stat flex min-h-[80px] min-w-0 items-center gap-3 px-4 no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
     <span aria-hidden className="portal-glyph portal-stat-glyph" style={{ color: cell.ink, background: cell.wash }}>{cell.icon}</span>
     <div className="min-w-0">
       <div className="portal-stat-label truncate">{cell.label}</div>

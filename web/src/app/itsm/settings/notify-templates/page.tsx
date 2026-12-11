@@ -103,7 +103,7 @@ export default function NotifyTemplatesPage() {
           dataSource={items.filter(item => `${item.event} ${item.title_tpl}`.toLowerCase().includes(keyword.trim().toLowerCase()))}
           locale={{ emptyText: t('itsm.admin.emptyNotify') }}
           columns={[
-            { title: t('itsm.admin.event'), dataIndex: 'event', key: 'event', render: (value: string) => <Tag>{value}</Tag> },
+            { title: t('itsm.admin.event'), dataIndex: 'event', key: 'event', render: (value: string) => <Tag bordered={false}>{value}</Tag> },
             { title: t('itsm.settings.notifyTemplates.channel'), dataIndex: 'channel_type', key: 'channel_type', render: (value: string) => channels.find(item => item.value === value)?.label || value },
             { title: t('itsm.admin.noticeTitle'), dataIndex: 'title_tpl', key: 'title_tpl', render: (value: string, item: TemplateItem) => canEdit ? <ItsmListEntry onClick={() => start(item)}>{value}</ItsmListEntry> : value },
             ...(canEdit ? [{ fixed: 'right' as const, width: 160,

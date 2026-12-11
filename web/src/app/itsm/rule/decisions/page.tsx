@@ -5,6 +5,7 @@ import { showItsmError } from '@/app/itsm/components/error-feedback';
 
 import { ItsmRowActions, ItsmListToolbar, ItsmCreateButton } from '@/app/itsm/components/list-controls';
 
+import { PlusOutlined } from '@ant-design/icons';
 import { Button, Input, Select, message } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { ItsmDrawer as OperateModal } from '@/app/itsm/components/interaction-surfaces';
@@ -57,6 +58,15 @@ const emptyRules = (priority: string, group: string): DecisionRules => ({
   result_fields: [{ key: 'group', name: group }],
   rows: [{ conditions: {}, results: {} }],
 });
+
+function SectionAdd({ label, action, onClick }: { label: string; action: string; onClick: () => void }) {
+  return (
+    <div className="flex min-h-8 items-center justify-between gap-3">
+      <span className="text-sm leading-5 text-[var(--color-text-2)]">{label}</span>
+      <Button type="text" size="small" className="shrink-0 px-1" icon={<PlusOutlined />} aria-label={action} onClick={onClick}>{action}</Button>
+    </div>
+  );
+}
 
 const asRules = (rules: DecisionItem['rules'], priority: string, group: string): DecisionRules => {
   if (rules && !Array.isArray(rules) && rules.condition_fields) {
@@ -133,23 +143,21 @@ export default function Page() {
           <FieldRow label={t('itsm.portal.name')}>
             <Input value={name} onChange={(event) => setName(event.target.value)} />
           </FieldRow>
-          <div className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.rule.conditionFields')}</div>
+          <SectionAdd label={t('itsm.rule.conditionFields')} action={t('itsm.rule.addCondition')} onClick={() => setRules({ ...rules, condition_fields: [...rules.condition_fields, { key: '', name: '' }] })} />
           {rules.condition_fields.map((field, index) => (
             <div key={`c-${index}`} className="flex gap-2">
               <Input placeholder={t('itsm.rule.fieldKey')} value={field.key} onChange={(event) => setRules({ ...rules, condition_fields: rules.condition_fields.map((item, itemIndex) => itemIndex === index ? { ...item, key: event.target.value } : item) })} />
               <Input placeholder={t('itsm.rule.fieldName')} value={field.name} onChange={(event) => setRules({ ...rules, condition_fields: rules.condition_fields.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item) })} />
             </div>
           ))}
-          <Button onClick={() => setRules({ ...rules, condition_fields: [...rules.condition_fields, { key: '', name: '' }] })}>{t('itsm.rule.addCondition')}</Button>
-          <div className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.rule.resultFields')}</div>
+          <SectionAdd label={t('itsm.rule.resultFields')} action={t('itsm.rule.addResult')} onClick={() => setRules({ ...rules, result_fields: [...rules.result_fields, { key: '', name: '' }] })} />
           {rules.result_fields.map((field, index) => (
             <div key={`r-${index}`} className="flex gap-2">
               <Input placeholder={t('itsm.rule.fieldKey')} value={field.key} onChange={(event) => setRules({ ...rules, result_fields: rules.result_fields.map((item, itemIndex) => itemIndex === index ? { ...item, key: event.target.value } : item) })} />
               <Input placeholder={t('itsm.rule.fieldName')} value={field.name} onChange={(event) => setRules({ ...rules, result_fields: rules.result_fields.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item) })} />
             </div>
           ))}
-          <Button onClick={() => setRules({ ...rules, result_fields: [...rules.result_fields, { key: '', name: '' }] })}>{t('itsm.rule.addResult')}</Button>
-          <div className="text-xs font-medium text-[var(--color-text-2)]">{t('itsm.rule.ruleHint')}</div>
+          <SectionAdd label={t('itsm.rule.ruleHint')} action={t('itsm.rule.addRow')} onClick={() => setRules({ ...rules, rows: [...rules.rows, { conditions: {}, results: {} }] })} />
           {rules.rows.map((row, index) => (
             <div key={`row-${index}`} className="grid grid-cols-2 gap-2 rounded border border-[var(--color-border)] p-2">
               {rules.condition_fields.map((field) => {
@@ -175,7 +183,6 @@ export default function Page() {
               ))}
             </div>
           ))}
-          <Button onClick={() => setRules({ ...rules, rows: [...rules.rows, { conditions: {}, results: {} }] })}>{t('itsm.rule.addRow')}</Button>
         </div>
       </OperateModal>
       <OperateModal title={t('itsm.rule.reference')} open={Boolean(reference)} footer={null} onCancel={() => setReference(null)}>

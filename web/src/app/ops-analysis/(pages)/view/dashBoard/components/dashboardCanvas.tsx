@@ -874,11 +874,34 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
         return;
       }
 
+      const subGrid = subGridRefs.current.get(node.id);
+      const subGridRoot = subGridRootElementsRef.current.get(node.id);
+      if (subGrid && subGridRoot) {
+        node.children.forEach((child) => {
+          const element = subGridRoot.querySelector<HTMLElement>(
+            `:scope > .grid-stack-item[data-node-id="${CSS.escape(child.id)}"]`,
+          );
+          if (!(element instanceof HTMLElement)) {
+            return;
+          }
+          subGrid.update(element as GridItemHTMLElement, {
+            x: child.x,
+            y: child.y,
+            w: child.w,
+            h: child.h,
+          });
+        });
+      }
+
       const fitToContent = isEditModeRef.current && !isCollapsed;
+      // 标题是稍后挂进去的。按内容缩高度时标题高度还是 0，格子会被缩到只剩组件，下一组被顶上来。
+      // 下限用已经算好的整组高度，内容更高时仍可以长高。
+      const slotHeight = isCollapsed ? node.item.h : node.h;
       const nextOptions = options?.preservePosition
         ? {
           id: node.id,
-          h: isCollapsed ? node.item.h : node.h,
+          h: slotHeight,
+          minH: slotHeight,
           sizeToContent: fitToContent,
         }
         : {
@@ -886,7 +909,8 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
           x: node.x,
           y: node.y,
           w: node.w,
-          h: isCollapsed ? node.item.h : node.h,
+          h: slotHeight,
+          minH: slotHeight,
           sizeToContent: fitToContent,
         };
 
@@ -910,13 +934,15 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
 
       const isCollapsedGroup =
         node.kind === 'group' && Boolean(collapsedGroupsRef.current[node.id]);
+      const slotHeight = node.kind === 'group' && isCollapsedGroup ? node.item.h : node.h;
 
       rootGrid.update(element, {
         id: node.id,
         x: node.x,
         y: node.y,
         w: node.w,
-        h: node.kind === 'group' && isCollapsedGroup ? node.item.h : node.h,
+        h: slotHeight,
+        ...(node.kind === 'group' ? { minH: slotHeight } : {}),
         sizeToContent:
           isEditModeRef.current &&
           node.kind === 'group' &&
@@ -1067,6 +1093,8 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
         const element = rootItemElementsRef.current.get(node.id);
         const isCollapsedGroup =
           node.kind === 'group' && Boolean(collapsedGroupsRef.current[node.id]);
+        const slotHeight = node.kind === 'group' && isCollapsedGroup ? node.item.h : node.h;
+        const groupFloor = node.kind === 'group' ? { minH: slotHeight } : {};
 
         if (!element) {
           return;
@@ -1077,7 +1105,8 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
           x: node.x,
           y: node.y,
           w: node.w,
-          h: node.kind === 'group' && isCollapsedGroup ? node.item.h : node.h,
+          h: slotHeight,
+          ...groupFloor,
           sizeToContent: isEditModeRef.current && node.kind === 'group' && !isCollapsedGroup,
           noMove: false,
           noResize: node.kind === 'group',
@@ -1088,7 +1117,8 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
           x: node.x,
           y: node.y,
           w: node.w,
-          h: node.kind === 'group' && isCollapsedGroup ? node.item.h : node.h,
+          h: slotHeight,
+          ...groupFloor,
           sizeToContent: isEditModeRef.current && node.kind === 'group' && !isCollapsedGroup,
         });
       });
