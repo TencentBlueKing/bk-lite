@@ -16,13 +16,14 @@ from apps.monitor.serializers.plugin import MonitorPluginListSerializer, Monitor
 from apps.monitor.services.aliyun_regions import AliyunRegionService
 from apps.monitor.services.collect_config_update import CollectConfigUpdateService
 from apps.monitor.services.custom_snmp_plugin import CustomSnmpPluginService
+from apps.monitor.services.custom_sql_plugin import CustomSqlPluginService
 from apps.monitor.services.plugin import MonitorPluginService
 from apps.monitor.services.plugin_guide import PluginGuideService
 from apps.monitor.services.qcloud_regions import QCloudRegionService
 from apps.monitor.services.template_access_guide import TemplateAccessGuideService
 from apps.monitor.services.user_query_slots import with_user_query_slot
 from apps.monitor.utils.pagination import parse_page_params
-from apps.monitor.utils.plugin_source import is_built_in_plugin, is_custom_plugin_template
+from apps.monitor.utils.plugin_source import is_built_in_plugin, is_custom_plugin_template, uses_authored_display_name
 from apps.monitor.views.node_mgmt import _build_actor_context
 from config.drf.pagination import CustomPageNumberPagination
 
@@ -163,7 +164,7 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
             if plugin.id in db_ids:
                 continue
             plugin_key = f"{LanguageConstants.MONITOR_OBJECT_PLUGIN}.{plugin.name}"
-            if plugin.template_type in {"api", "pull", "script"}:
+            if uses_authored_display_name(plugin.template_type):
                 display_name = plugin.display_name or plugin.name
                 display_description = lan.get(f"{plugin_key}.desc") or plugin.description or plugin.name
             else:
@@ -184,7 +185,7 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
     def _enrich_plugin_results(self, results, lan, parent_obj_by_id: dict):
         """补齐 display_* / is_custom / parent_object_display_name(原地修改)。"""
         for result in results:
-            if result.get("template_type") in {"api", "pull", "script"}:
+            if uses_authored_display_name(result.get("template_type")):
                 result["display_name"] = result.get("display_name") or result["name"]
                 result["display_description"] = (
                     lan.get(f"{LanguageConstants.MONITOR_OBJECT_PLUGIN}.{result['name']}.desc") or result["description"] or result["name"]
@@ -222,7 +223,7 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
 
     def _keyword_field_values(self, plugin, lan):
         plugin_key = f"{LanguageConstants.MONITOR_OBJECT_PLUGIN}.{plugin.name}"
-        if plugin.template_type in {"api", "pull", "script"}:
+        if uses_authored_display_name(plugin.template_type):
             display_name = plugin.display_name or plugin.name
             display_description = lan.get(f"{plugin_key}.desc") or plugin.description or plugin.name
         else:
@@ -522,6 +523,8 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
     @HasPermission("integration_collect-View,integration_configure-Add")
     def _get_collect_template(self, request, pk=None):
         plugin = self.get_object()
+        if plugin.template_type == "sql":
+            return WebUtils.response_success(CustomSqlPluginService.document_for(plugin))
         if plugin.template_type != "snmp":
             return WebUtils.response_error(error_message="当前模板不是自建 SNMP 模板")
 
@@ -531,6 +534,12 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
     @HasPermission("integration_configure-Add")
     def _update_collect_template(self, request, pk=None):
         plugin = self.get_object()
+        if plugin.template_type == "sql":
+            try:
+                data = CustomSqlPluginService.update_collect(plugin, request.data)
+            except BaseAppException as exc:
+                return WebUtils.response_error(error_message=str(exc), status_code=400)
+            return WebUtils.response_success(data)
         if plugin.template_type != "snmp":
             return WebUtils.response_error(error_message="当前模板不是自建 SNMP 模板")
 

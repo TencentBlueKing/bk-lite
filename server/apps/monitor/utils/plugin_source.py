@@ -5,11 +5,17 @@
 不能把空 pack_version 当成「内置」。
 """
 
-CUSTOM_PLUGIN_TEMPLATE_TYPES = frozenset({"api", "pull", "snmp", "script"})
+CUSTOM_PLUGIN_TEMPLATE_TYPES = frozenset({"api", "pull", "snmp", "script", "sql"})
+AUTHORED_DISPLAY_TEMPLATE_TYPES = frozenset({"api", "pull", "script", "sql"})
 
 
 def is_custom_plugin_template(template_type) -> bool:
     return (template_type or "") in CUSTOM_PLUGIN_TEMPLATE_TYPES
+
+
+def uses_authored_display_name(template_type) -> bool:
+    """自建模版的名称和描述由用户填写，不走插件语言包。"""
+    return (template_type or "") in AUTHORED_DISPLAY_TEMPLATE_TYPES
 
 
 def is_built_in_plugin(template_type, is_pre=None) -> bool:
