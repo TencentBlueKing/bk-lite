@@ -22,7 +22,8 @@ import {
 } from '@/app/monitor/constants';
 import {
   getBaseObject,
-  isDerivativeObject
+  isDerivativeObject,
+  isResourceNamedObject
 } from '@/app/monitor/utils/monitorObject';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -32,7 +33,7 @@ import dayjs from 'dayjs';
 // /public/__enterprise-brands.js 由 next layout.tsx 的 defer script 加载后挂到这里。
 // 类型契约:每条 brand 的 match/label/icon 字段与下方 BRANDS 项同型。
 declare global {
-  // eslint-disable-next-line @typescript-eslint/no-empty-object-type
+   
   interface Window {
     __ENTERPRISE_BRANDS?: Array<{ match: RegExp; label: string; icon?: string }>;
   }
@@ -484,8 +485,9 @@ export const showInstName = (
   const isDerivative = objects
     ? isDerivativeObject(objectItem, objects)
     : isDerivativeObject(objectItem);
+  const useIdValue = isDerivative && !isResourceNamedObject(objectItem?.name);
   return (
-    (isDerivative ? row?.instance_id_values?.[1] : row?.instance_name) || '--'
+    (useIdValue ? row?.instance_id_values?.[1] : row?.instance_name) || '--'
   );
 };
 

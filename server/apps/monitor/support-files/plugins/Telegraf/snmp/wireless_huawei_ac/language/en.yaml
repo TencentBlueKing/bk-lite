@@ -3,6 +3,7 @@ Wireless Huawei AC SNMP:
   desc: "SNMP monitoring template for Huawei WLAN AC. It reports uptime, CPU utilization, memory utilization, temperature, fan, optical modules, interface traffic, voltage, power, and wireless clients/radio (enterprise PEN 2011)."
 monitor_object:
   Wireless: Wireless
+  Wireless AP: Wireless AP
 monitor_object_type:
   Network Device: Network Equipment
 monitor_object_metric:
@@ -270,6 +271,31 @@ monitor_object_metric:
         confirmed read-only OID. This template does not dispatch a poll and does not substitute
         AP model capacity, a configured AP limit, or an SSID limit. A missing series is not a
         maximum of zero.
+  Wireless AP:
+    wlan_ap_run_state:
+      name: AP Run State
+      desc: Run state of this access point (hwWlanApRunState). normal(8) is up and fault(4) is failed. Standby rows are not part of this object.
+    wlan_ap_cpu_usage:
+      name: AP CPU Usage
+      desc: CPU utilization of this access point (hwWlanApCpuUsage), as a 0-100 percentage.
+    wlan_ap_mem_usage:
+      name: AP Memory Usage
+      desc: Memory utilization of this access point (hwWlanApMemUsage), as a 0-100 percentage.
+    wlan_ap_temperature:
+      name: AP Temperature
+      desc: Temperature of this access point (hwWlanApTemperature), in degrees Celsius.
+    wlan_ap_environment_temperature:
+      name: AP Environment Temperature
+      desc: Environment temperature of this access point, in degrees Celsius. 255 means not reported and is dropped.
+    wlan_ap_cpu_temperature:
+      name: AP CPU Temperature
+      desc: CPU temperature of this access point, in degrees Celsius. 255 means not reported and is dropped.
+    wlan_ap_np_temperature:
+      name: AP NP Temperature
+      desc: Network processor temperature of this access point, in degrees Celsius. 255 means not reported and is dropped.
+    wlan_ap_online_user_num:
+      name: AP Online User Count
+      desc: Current online user count of this access point.
 monitor_object_metric_group:
   Wireless:
     Base: Base
