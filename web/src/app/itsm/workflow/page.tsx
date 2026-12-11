@@ -5,14 +5,14 @@ import { showItsmError, ItsmInputError } from '@/app/itsm/components/error-feedb
 
 import { ItsmListToolbar, ItsmListTabs, ItsmCreateButton, ItsmRowActions } from '@/app/itsm/components/list-controls';
 
-import { Alert, Button, Empty, Popconfirm, Tooltip, message } from 'antd';
+import { Alert, Button, Popconfirm, Tooltip, message } from 'antd';
 import { ImportDialog } from '../components/import-dialog';
 import { EyeOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import { ItsmDrawer as OperateModal } from '@/app/itsm/components/interaction-surfaces';
 import { useTranslation } from '@/utils/i18n';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import CustomTable from '@/app/itsm/components/itsm-list-table';
+import CustomTable, { itsmTableEmpty } from '@/app/itsm/components/itsm-list-table';
 import { useItsmApi } from '../api/useItsmApi';
 import type { WorkflowListItem } from '../types';
 import { getItsmInlineError } from '../components/error-feedback';
@@ -127,7 +127,7 @@ export default function WorkflowListPage() {
       {versionError ? <Alert type="error" message={versionError} action={<Button onClick={()=>selected && void loadVersions(selected)}>{t('itsm.common.retry')}</Button>} /> : versionLoading ? <div role="status" aria-busy="true" aria-label={t('itsm.admin.loadingVersions')} className="flex min-h-0 flex-1 flex-col gap-2">
         <div aria-hidden="true" className="h-8 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)] motion-reduce:animate-none" />
         {Array.from({ length: 4 }, (_, index) => <div key={index} aria-hidden="true" className="h-10 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)] motion-reduce:animate-none" />)}
-      </div> : <div className="min-h-0 flex-1"><CustomTable<Version> fill rowKey="id" size="small" dataSource={versions} locale={{emptyText:<Empty description={t('itsm.admin.noVersion')} />}} columns={[
+      </div> : <div className="min-h-0 flex-1"><CustomTable<Version> fill rowKey="id" size="small" dataSource={versions} locale={{emptyText: itsmTableEmpty(t('itsm.admin.noVersion'))}} columns={[
         {title:t('itsm.admin.version'),dataIndex:'version_no',render:value=>`V${value}`},
         {title:t('itsm.admin.state'),render:(_,row)=><WorkflowStateTag tone={row.is_current?'active':row.is_published?'muted':'draft'}>{row.is_current?t('itsm.admin.currentVersion'):row.is_published?t('itsm.admin.historicalVersion'):t('itsm.design.draft')}</WorkflowStateTag>},
         {title:t('itsm.admin.ticketCount'),dataIndex:'ticket_count'},

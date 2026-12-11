@@ -5,7 +5,7 @@ import { Alert, Button, Table, Tag, message, type TableColumnsType } from 'antd'
 import { useItsmApi } from '../../api/useItsmApi';
 import { showItsmError } from '../../components/error-feedback';
 import { ItsmModal } from '../../components/interaction-surfaces';
-import ItsmListTable from '../../components/itsm-list-table';
+import ItsmListTable, { itsmTableEmpty } from '../../components/itsm-list-table';
 import { ItsmCreateButton, ItsmListToolbar, ItsmRowActions } from '../../components/list-controls';
 import { UserNames } from '../../components/user-names';
 import type { HandoverRecord, HandoverResult, HandoverResultStatus } from '../../types';
@@ -77,7 +77,7 @@ function HandoverResults({ record, canRetry, onRetry, onClose }: {
       {results.some(row => row.status === 'unconfirmed') &&
         <Alert type="warning" showIcon message={t('itsm.handover.unconfirmedWarning')} />}
       <Table<HandoverResult> rowKey={row => `${row.ticket_id}:${row.task_id ?? ''}`} size="small"
-        scroll={{ y: 360 }} pagination={false} dataSource={results} locale={{ emptyText: t('itsm.handover.noItemResults') }}
+        scroll={{ y: 360 }} pagination={false} dataSource={results} locale={{ emptyText: itsmTableEmpty(t('itsm.handover.noItemResults')) }}
         columns={[
           { title: t('itsm.handover.ticketId'), dataIndex: 'ticket_id', width: 90 },
           { title: t('itsm.handover.taskId'), dataIndex: 'task_id', width: 90, render: value => value ?? '—' },

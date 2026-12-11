@@ -160,8 +160,11 @@ function ItsmNode({ id: nodeId, data, selected }: NodeProps<ItsmFlowNodeType>) {
         </div>
       </NodeToolbar>}
       <button type="button" aria-label={t('itsm.design.canvas.editBranch', undefined, { name: data.branchName || data.label })} onClick={() => data.branchEdgeId && flowActions.selectEdge(data.branchEdgeId)}
-        className={`grid h-6 w-full cursor-move place-items-center rounded-full border bg-[var(--color-bg)] px-2 text-center text-[11px] ${tagActive ? 'border-[var(--color-primary)] text-[var(--color-primary)]' : 'border-[var(--color-border)] text-[var(--color-text-2)]'}`}>
-        <span className="max-w-full truncate leading-[22px]">{data.branchName || data.label}</span>
+        className={`grid h-6 w-full cursor-move place-items-center rounded-full border px-2 text-center text-[11px] ${data.branchDefault ? 'bg-[var(--color-fill-1)]' : 'bg-[var(--color-bg)]'} ${tagActive ? 'border-[var(--color-primary)] text-[var(--color-primary)]' : 'border-[var(--color-border)] text-[var(--color-text-2)]'}`}>
+        <span className="flex max-w-full items-center gap-1">
+          <span className="truncate leading-[22px]">{data.branchName || data.label}</span>
+          {data.branchDefault ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-text-3)]" /> : null}
+        </span>
       </button>
     </div>;
   }
@@ -341,14 +344,14 @@ function BranchPriorityRow({ id, index, label, destination, isDefault, sortable,
   const { t } = useTranslation();
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled: !sortable });
   return <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }}
-    className={`group/branch flex items-center gap-2 rounded border bg-[var(--color-bg)] px-2 py-1 ${isDragging ? 'relative z-10 border-[var(--color-primary)] shadow-sm' : 'border-[var(--color-border)]'}`}>
+    className={`group/branch flex items-center gap-2 rounded border px-2 py-1 ${isDefault ? 'bg-[var(--color-fill-1)]' : 'bg-[var(--color-bg)]'} ${isDragging ? 'relative z-10 border-[var(--color-primary)] shadow-sm' : 'border-[var(--color-border)]'}`}>
     <button type="button" disabled={!sortable}
       className={`flex h-4 w-4 shrink-0 items-center justify-center border-0 bg-transparent p-0 text-[var(--color-text-3)] ${sortable ? 'cursor-grab touch-none active:cursor-grabbing' : 'invisible'}`}
       {...attributes} {...listeners} aria-label={t('itsm.design.canvas.sortBranch', undefined, { name: label })}><HolderOutlined /></button>
     <span className="min-w-0 flex-1 truncate text-xs"><span className="block truncate">{label}</span><span className="block truncate text-[var(--color-text-3)]">{destination}</span></span>
-    <span className="flex w-16 shrink-0 justify-end">
+    <span className="flex shrink-0 justify-end">
       {isDefault
-        ? <span className="text-[11px] leading-5 text-[var(--color-text-3)]">{t('itsm.design.canvas.default')}</span>
+        ? <span className="rounded bg-[var(--color-fill-2)] px-1.5 py-0.5 text-[11px] leading-4 text-[var(--color-text-2)]">{t('itsm.design.canvas.defaultBranch')}</span>
         : <Button type="link" size="small" className="h-auto px-0 opacity-0 group-hover/branch:opacity-100 focus-visible:opacity-100" aria-label={t('itsm.design.canvas.setDefaultBranch', undefined, { index: index + 1 })} onClick={onMakeDefault}>{t('itsm.design.canvas.setDefault')}</Button>}
     </span>
   </div>;
@@ -431,8 +434,9 @@ function ItsmEdge({ id, data, selected, sourceX, sourceY, targetX, targetY, sour
           onPointerDown={startRouteDrag} onPointerMove={moveRouteDrag} onPointerUp={endRouteDrag} onPointerCancel={cancelRouteDrag}
           onClick={() => { if (suppressClickRef.current) { suppressClickRef.current = false; return; } flowActions.selectEdge(id); }}
           onMouseEnter={() => flowActions.hoverEdge(id)} onMouseLeave={() => flowActions.hoverEdge(null)}
-          className={`nodrag nopan pointer-events-auto w-[82px] cursor-move touch-none rounded-md border bg-[var(--color-bg)] px-1.5 py-0.5 text-left text-[11px] leading-tight shadow-xs ${selected ? 'border-[var(--color-primary)]' : 'border-[var(--color-border)]'}`}>
+          className={`nodrag nopan pointer-events-auto w-[82px] cursor-move touch-none rounded-md border px-1.5 py-0.5 text-left text-[11px] leading-tight shadow-xs ${branch.isDefault ? 'bg-[var(--color-fill-1)]' : 'bg-[var(--color-bg)]'} ${selected ? 'border-[var(--color-primary)]' : 'border-[var(--color-border)]'}`}>
           <span className="block truncate font-medium text-[var(--color-text-1)]">{branch.branchName}</span>
+          {branch.isDefault ? <span className="mt-0.5 inline-block max-w-full truncate rounded bg-[var(--color-fill-2)] px-1 text-[10px] leading-4 text-[var(--color-text-2)]">{t('itsm.design.canvas.defaultBranch')}</span> : null}
         </button>
         {selected || labelHovered ? <div className="nodrag nopan pointer-events-auto absolute -right-1 -top-6 flex items-center gap-0.5">
           <button type="button" aria-label={t('itsm.design.canvas.copyBranch')} title={t('itsm.design.canvas.copyBranch')} className={quietToolClass} onClick={() => flowActions.copyEdge(id)}><CopyOutlined /></button>
@@ -685,6 +689,7 @@ function FlowDesignerBody({ design, fields = [], formFields = [], invalidNodeIds
     const priority = outgoing.findIndex(edge => edge.id === incoming.id) + 1;
     return { ...node, data: { ...node.data, branchEdgeId: incoming.id,
       branchName: branchDisplayName(incoming, priority, gateway?.data.nodeType === 'parallel_condition', t),
+      branchDefault: Boolean(incoming.data?.isDefault),
       branchSelected: selectedEdgeId === incoming.id || selectedId === node.id } };
   }), [nodes, edges, selectedEdgeId, selectedId, t]);
   const { screenToFlowPosition, setViewport, zoomIn, zoomOut } = useReactFlow();

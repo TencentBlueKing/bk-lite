@@ -301,7 +301,7 @@ it('两条出口也能调整顺序，并把兜底改到任意一条', () => {
   let latest = design;
   render(<FlowDesigner design={design} onChange={value => { latest = value; }} />);
   fireEvent.click(screen.getByRole('button', { name: '审批结果 gateway' }));
-  expect(screen.getByRole('button', { name: '拖动调整分支顺序；符合条件时优先执行排在前面的分支。' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '拖动调整分支顺序。按优先级依次判断分支条件，其他分支条件均不满足时，执行默认分支。' })).toBeTruthy();
   expect(screen.getByRole('button', { name: '调整分支顺序：分支1' })).toBeTruthy();
   expect(screen.getByRole('button', { name: '调整分支顺序：默认分支' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '上移1' })).toBeNull();

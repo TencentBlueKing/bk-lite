@@ -30,7 +30,7 @@ const detail = (id: number) => ({
 it('展开流程图时占满一行，拖拽只改当次高度', async () => {
   api.getTicket.mockResolvedValue({ ...detail(1), nodes: [{ id: 'a', name: '处理', type: 'manual', state: 'current' }] });
   render(<App><TicketDetailPage /></App>);
-  fireEvent.click(await screen.findByRole('button', { name: '流程' }));
+  fireEvent.click(await screen.findByRole('button', { name: '流程图' }));
   const board = screen.getByTestId('flow-board');
   const form = screen.getByRole('region', { name: '表单' });
   const aside = screen.getByRole('complementary', { name: '工单协作' });
