@@ -33,6 +33,7 @@ def _facts(**overrides):
         missing=False,
         node_lost=False,
         abnormal_label="",
+        credential_code="",
         vm_available=True,
         report_status="normal",
         collect_status="normal",
@@ -61,6 +62,12 @@ class TestDecideBlocker:
             (_facts(missing=True, node_lost=True), "access_config_missing"),
             (_facts(node_lost=True, abnormal_label="异常"), "collector_node_lost"),
             (_facts(abnormal_label="停止"), "collector_abnormal"),
+            (_facts(abnormal_label="停止", credential_code="disabled"), "collector_abnormal"),
+            (_facts(node_lost=True, credential_code="forbidden"), "collector_node_lost"),
+            (_facts(credential_code="forbidden", report_status="lost", vm_available=False), "collector_credential_forbidden"),
+            (_facts(credential_code="disabled", report_status="lost"), "collector_credential_disabled"),
+            (_facts(credential_code="not_found"), "collector_credential_not_found"),
+            (_facts(credential_code="apply_failed", report_status="lost"), "no_data"),
             (_facts(report_status="normal", collect_status="lost", lost_count=2, membership_state=None), "collector_partial"),
             (_facts(report_status="lost", membership_state=None), "no_data"),
             (_facts(report_status="lost"), "no_data"),
@@ -80,6 +87,9 @@ class TestDecideBlocker:
         assert decide_blocker(_facts(missing=True))["label"] == "停在 接入 · 节点上没有这份配置"
         assert decide_blocker(_facts(node_lost=True))["label"] == "停在 采集器 · 节点失联"
         assert decide_blocker(_facts(abnormal_label="异常"))["label"] == "停在 采集器 · 异常"
+        assert decide_blocker(_facts(credential_code="forbidden"))["label"] == "停在 采集器 · 没有凭据权限"
+        assert decide_blocker(_facts(credential_code="disabled"))["label"] == "停在 采集器 · 凭据已停用"
+        assert decide_blocker(_facts(credential_code="not_found"))["label"] == "停在 采集器 · 凭据找不到"
         assert decide_blocker(_facts(collect_status="lost", lost_count=3))["label"] == "采集器部分异常 · 3 个插件无上报"
         assert decide_blocker(_facts(report_status="lost"))["label"] == "无本实例数据 · 点排查看原因"
         assert decide_blocker(_facts(membership_state=None))["label"] == "未入组"
@@ -129,7 +139,7 @@ def _node(name, *, status=None, stale=False):
 
 def _bind(instance, parent, *, removed=False, child=True):
     config_id = f"collect-{instance.name}"
-    CollectConfig.objects.create(
+    config = CollectConfig.objects.create(
         id=config_id,
         monitor_instance=instance,
         collector="Telegraf",
@@ -147,6 +157,7 @@ def _bind(instance, parent, *, removed=False, child=True):
             content="x",
             collector_config=parent,
         )
+    return config
 
 
 def test_removed_node_stops_at_access_before_later_signals():
@@ -175,6 +186,52 @@ def test_missing_child_config_and_stale_or_abnormal_collector():
     assert rows[missing.id]["blocker"]["code"] == "access_config_missing"
     assert rows[stale.id]["blocker"]["label"] == "停在 采集器 · 节点失联"
     assert rows[abnormal.id]["blocker"]["label"] == "停在 采集器 · 停止"
+
+
+def test_cleared_credential_stops_before_metrics_and_apply_failure_does_not(monkeypatch):
+    monitor_object = _object()
+    cleared = _instance(monitor_object, "cleared")
+    failed = _instance(monitor_object, "apply-failed")
+    mixed = _instance(monitor_object, "mixed")
+    cleared_config = _bind(cleared, _node("cleared")[1])
+    failed_config = _bind(failed, _node("apply-failed")[1])
+    _mixed_node, mixed_parent = _node("mixed")
+    _bind(mixed, mixed_parent)
+    second = CollectConfig.objects.create(
+        id="collect-mixed-other",
+        monitor_instance=mixed,
+        collector="Telegraf",
+        collect_type="mem",
+        config_type="toml",
+        file_type="toml",
+        is_child=True,
+        vault_sync_error="not_found",
+    )
+    ChildConfig.objects.create(
+        id=second.id,
+        collect_type="mem",
+        config_type="toml",
+        content="x",
+        collector_config=mixed_parent,
+    )
+    cleared_config.vault_sync_error = "disabled"
+    failed_config.vault_sync_error = "apply_failed"
+    cleared_config.save(update_fields=["vault_sync_error"])
+    failed_config.save(update_fields=["vault_sync_error"])
+    CollectConfig.objects.filter(monitor_instance=mixed, id=f"collect-{mixed.name}").update(vault_sync_error="forbidden")
+
+    def explode(*args, **kwargs):
+        raise GenericQueryError("promql down")
+
+    monkeypatch.setattr("apps.monitor.services.chain_status._report_maps", explode)
+
+    rows = load_chain_statuses([cleared, failed, mixed])
+
+    assert rows[cleared.id]["blocker"]["code"] == "collector_credential_disabled"
+    assert rows[cleared.id]["blocker"]["hop"] == "collector"
+    assert rows[failed.id]["blocker"] is None
+    assert rows[mixed.id]["blocker"]["code"] == "collector_credential_forbidden"
+    assert second.vault_sync_error == "not_found"
 
 
 def test_partial_plugins_use_one_metrics_query(monkeypatch):
