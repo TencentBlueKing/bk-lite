@@ -168,6 +168,7 @@ ALIYUN_COLLECT_CLUSTER = [
     "aliyun_bucket_info_gauge",
     "aliyun_mysql_info_gauge",
     "aliyun_pgsql_info_gauge",
+    "aliyun_polardb_info_gauge",
     "aliyun_redis_info_gauge",
     "aliyun_mongodb_info_gauge",
     "aliyun_kafka_info_gauge",

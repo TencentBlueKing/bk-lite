@@ -67,6 +67,7 @@ def test_mongodb_without_expire_time_preserves_resource():
         ("aliyun_mongodb", "expire_time", {"storage_gb": "20"}),
         ("aliyun_mysql", "expire_time", {"cpu": "2", "memory_mb": "4096"}),
         ("aliyun_pgsql", "expire_time", {"cpu": "2", "memory_mb": "4096"}),
+        ("aliyun_polardb", "expire_time", {"cpu": "2", "memory_mb": "4096", "storage_gb": "50", "node_count": "2"}),
         ("aliyun_redis", "create_time", {"port": "6379", "bandwidth": "10", "qps": "1000"}),
         ("aliyun_redis", "end_time", {"port": "6379", "bandwidth": "10", "qps": "1000"}),
     ],
@@ -130,6 +131,36 @@ def test_invalid_number_still_fails(storage_gb):
     runner.format_data(_vector("aliyun_mongodb", {"storage_gb": storage_gb}))
     with pytest.raises((TypeError, ValueError)):
         runner.format_metrics()
+
+
+def test_polardb_serverless_missing_numbers_still_ingests():
+    runner = _runner()
+    runner.format_data(
+        _vector(
+            "aliyun_polardb",
+            {
+                "engine": "PostgreSQL",
+                "status": "Running",
+                "class": "",
+                "cpu": "",
+                "memory_mb": "",
+                "storage_gb": "",
+                "node_count": "",
+                "serverless_type": "AgileServerless",
+                "charge_type": "Postpaid",
+            },
+        )
+    )
+    runner.format_metrics()
+    resource = runner.result["aliyun_polardb"][0]
+    assert resource["resource_id"] == "resource-test"
+    assert resource["engine"] == "PostgreSQL"
+    assert resource["cpu"] == 0
+    assert resource["memory_mb"] == 0
+    assert resource["storage_gb"] == 0
+    assert resource["node_count"] == 0
+    assert resource["expire_time"] == ""
+    assert resource["assos"][0]["model_id"] == "aliyun_account"
 
 
 def test_kafka_serverless_missing_exclusive_numbers_still_ingests():

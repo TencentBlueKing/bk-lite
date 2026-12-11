@@ -1,5 +1,5 @@
 ### Overview
-Pulls inventories and core attributes of multiple resource types under an Alibaba Cloud account in parallel via Alibaba Cloud Open API (ECS, RDS, Redis, MongoDB, OSS, CLB, Kafka, etc.), formats them uniformly, and syncs them to CMDB.
+Pulls inventories and core attributes of multiple resource types under an Alibaba Cloud account in parallel via Alibaba Cloud Open API (ECS, RDS, PolarDB, Redis, MongoDB, OSS, CLB, Kafka, etc.), formats them uniformly, and syncs them to CMDB.
 
 Collected timestamps are interpreted as Beijing time (UTC+08:00). Missing expiration times remain empty. When the OSS SDK does not provide the public access block attribute, its value is unknown, not disabled.
 
@@ -118,6 +118,30 @@ When adding a task, focus on the "credential/auth" fields:
 | cpu | CPU cores |
 | memory_mb | Memory MB |
 | charge_type | Billing type |
+| create_time | Creation time |
+| expire_time | Expiration time |
+
+### PolarDB (aliyun_polardb)
+| Key | Description |
+| :----------- | :--- |
+| resource_name | Cluster description |
+| resource_id | Cluster ID (`pc-`) |
+| region | Region |
+| zone | Availability zone |
+| vpc | VPC |
+| engine | Engine type (MySQL / PostgreSQL / Oracle) |
+| version | Engine version |
+| status | Status |
+| class | Node spec |
+| node_count | Node count |
+| cpu | CPU cores |
+| memory_mb | Memory MB |
+| storage_type | Storage type |
+| storage_gb | Storage GB |
+| network_type | Network type |
+| lock_mode | Lock mode |
+| charge_type | Billing type |
+| serverless_type | Serverless type |
 | create_time | Creation time |
 | expire_time | Expiration time |
 

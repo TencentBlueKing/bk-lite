@@ -1,5 +1,5 @@
 ### Overview
-This plugin collects the asset inventory under an Alibaba Cloud account via Alibaba Cloud Open API (SDK), including ECS, RDS, OSS, Redis, MongoDB, Kafka, CLB, and other resource types. After unified formatting, it syncs them to CMDB. Collection is read-only and agentless: the "access point" you select calls Alibaba Cloud APIs outbound.
+This plugin collects the asset inventory under an Alibaba Cloud account via Alibaba Cloud Open API (SDK), including ECS, RDS, PolarDB, OSS, Redis, MongoDB, Kafka, CLB, and other resource types. After unified formatting, it syncs them to CMDB. Collection is read-only and agentless: the "access point" you select calls Alibaba Cloud APIs outbound.
 
 ### Entry Point and Execution Location
 In the CMDB Web UI:
@@ -19,6 +19,7 @@ Note: the task actually runs on the "access point" you select; connectivity self
    - Redis：`r-kvstore:Describe*`
    - MongoDB：`dds:Describe*`
    - Kafka：`alikafka:Get*`
+   - PolarDB：`polardb:Describe*`
    - SLB/CLB：`slb:Describe*`
 
 ### Procedure
@@ -55,6 +56,7 @@ Each resource type is associated to `aliyun_account` via a `belong` relationship
 | OSS bucket | aliyun_bucket | resource_name, resource_id, region, storage_class, etc. |
 | RDS MySQL | aliyun_mysql | resource_name, resource_id, region, zone, status, spec, etc. |
 | RDS PostgreSQL | aliyun_pgsql | resource_name, resource_id, region, zone, status, spec, etc. |
+| PolarDB cluster | aliyun_polardb | resource_name, resource_id, region, zone, engine, status, spec, etc. |
 | Redis | aliyun_redis | resource_name, resource_id, region, zone, status, spec, etc. |
 | MongoDB | aliyun_mongodb | resource_name, resource_id, region, zone, status, spec, etc. |
 | Kafka instance | aliyun_kafka_inst | resource_name, resource_id, region, zone, status, spec, etc. |

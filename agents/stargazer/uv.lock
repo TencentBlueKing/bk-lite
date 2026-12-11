@@ -409,6 +409,21 @@ wheels = [
 ]
 
 [[package]]
+name = "alibabacloud-polardb20170801"
+version = "5.6.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "alibabacloud-endpoint-util" },
+    { name = "alibabacloud-openapi-util" },
+    { name = "alibabacloud-tea-openapi" },
+    { name = "alibabacloud-tea-util" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/1e/05/158aac2ea91a5610fac4da3ff8b3c821c3d9df321b6491eb230871e9bda0/alibabacloud_polardb20170801-5.6.1.tar.gz", hash = "sha256:77d1896738da6edd152697da53d905e512f37f9c2996db86b8fc60cbeccbbd28", size = 169739, upload-time = "2025-05-06T06:13:57.718Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/43/5f/2c397de770a51df933d036f4246362ec622960f39e6a0bee7c3e384a4863/alibabacloud_polardb20170801-5.6.1-py3-none-any.whl", hash = "sha256:c335fd471f2847e27215b76a6e25d3b8d10d7a03eed4a1f6bbac67c40266ca01", size = 170019, upload-time = "2025-05-06T06:13:56.025Z" },
+]
+
+[[package]]
 name = "alibabacloud-r-kvstore20150101"
 version = "4.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2316,7 +2331,7 @@ wheels = [
 name = "prettytable"
 version = "0.7.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/e0/a1/36203205f77ccf98f3c6cf17cf068c972e6458d7e58509ca66da949ca347/prettytable-0.7.2.tar.gz", hash = "sha256:2d5460dc9db74a32bcc8f9f67de68b2c4f4d2f01fa3bd518764c69156d9cacd9", size = 24784, upload-time = "2013-04-07T01:39:37.543Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ef/30/4b0746848746ed5941f052479e7c23d2b56d174b82f4fd34a25e389831f5/prettytable-0.7.2.tar.bz2", hash = "sha256:853c116513625c738dc3ce1aee148b5b5757a86727e67eff6502c7ca59d43c36", size = 21755, upload-time = "2013-04-07T01:37:55.502Z" }
 
 [[package]]
 name = "prometheus-client"
@@ -3438,6 +3453,7 @@ aliyun = [
     { name = "alibabacloud-mse20190531" },
     { name = "alibabacloud-nas20170626" },
     { name = "alibabacloud-oss20190517" },
+    { name = "alibabacloud-polardb20170801" },
     { name = "alibabacloud-r-kvstore20150101" },
     { name = "alibabacloud-rds20140815" },
     { name = "alibabacloud-slb20140515" },
@@ -3526,6 +3542,7 @@ requires-dist = [
     { name = "alibabacloud-mse20190531", marker = "extra == 'aliyun'", specifier = "==6.9.0" },
     { name = "alibabacloud-nas20170626", marker = "extra == 'aliyun'", specifier = "==2.4.0" },
     { name = "alibabacloud-oss20190517", marker = "extra == 'aliyun'", specifier = "==1.0.6" },
+    { name = "alibabacloud-polardb20170801", marker = "extra == 'aliyun'", specifier = "==5.6.1" },
     { name = "alibabacloud-r-kvstore20150101", marker = "extra == 'aliyun'", specifier = "==4.1.0" },
     { name = "alibabacloud-rds20140815", marker = "extra == 'aliyun'", specifier = "==5.0.2" },
     { name = "alibabacloud-slb20140515", marker = "extra == 'aliyun'", specifier = "==3.3.26" },

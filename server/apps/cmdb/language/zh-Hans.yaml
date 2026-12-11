@@ -112,6 +112,7 @@ MODEL:
   aliyun_mongodb: 阿里云MongoDB
   aliyun_mysql: 阿里云MySQL
   aliyun_pgsql: 阿里云PgSQL
+  aliyun_polardb: 阿里云 PolarDB
   aliyun_redis: 阿里云Redis
   application: 应用
   aws_cf: AWS CloudFront分配
@@ -1573,6 +1574,33 @@ ATTR:
     charge_type: 付费类型
     create_time: 创建时间
     expired_time: 到期时间
+    auto_collect: 是否自动发现
+    collect_time: 上次更新时间
+    collect_task: 采集任务
+    tag: 标签
+  aliyun_polardb:
+    inst_name: 实例名
+    organization: 组织
+    resource_name: 资源名
+    resource_id: 资源ID
+    region: 所属地域
+    zone: 可用区
+    vpc: VPC
+    engine: 数据库类型
+    version: 数据库版本
+    status: 运行状态
+    class: 实例规格
+    node_count: 节点数
+    cpu: CPU 数量
+    memory_mb: 内存大小(M)
+    storage_type: 储存类型
+    storage_gb: 存储空间(GB)
+    network_type: 网络类型
+    lock_mode: 锁定状态
+    charge_type: 付费类型
+    serverless_type: Serverless 类型
+    create_time: 创建时间
+    expire_time: 到期时间
     auto_collect: 是否自动发现
     collect_time: 上次更新时间
     collect_task: 采集任务
