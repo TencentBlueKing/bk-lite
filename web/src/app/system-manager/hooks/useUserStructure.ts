@@ -17,6 +17,7 @@ import {
   nodeExistsInTree,
   findNodeByKey,
   filterTreeBySearch,
+  groupAncestorPath,
   hasChildren,
 } from '@/app/system-manager/utils/userTreeUtils';
 
@@ -391,6 +392,9 @@ export function useGroupManagement(
             groupName: editGroup.title as string,
             roleIds: editGroup.roleIds || [],
             canRename: editGroup.syncSource == null || editGroup.parentId == null,
+            parentPath: groupAncestorPath(treeData, groupKey),
+            isVirtual: editGroup.isVirtual === true,
+            syncSource: editGroup.syncSource ?? null,
           });
         }
         break;
