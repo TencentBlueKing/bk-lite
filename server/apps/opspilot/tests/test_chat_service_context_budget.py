@@ -103,14 +103,14 @@ def test_knowledge_chat_does_not_include_attachment_tool():
     assert "【附件生成】" not in chat_kwargs["system_message_prompt"]
 
 
-def test_format_chat_server_kwargs_passes_run_model_call_limit():
+def test_format_chat_server_kwargs_ignores_legacy_run_model_call_limit():
     model = LLMModel.objects.create(name="chat-call-limit", vendor=_vendor(), model="gpt-4", context_window_tokens=8_000)
     kwargs = _kwargs([])
     kwargs["run_model_call_limit"] = 6
 
     chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(kwargs, model)
 
-    assert chat_kwargs["run_model_call_limit"] == 6
+    assert "run_model_call_limit" not in chat_kwargs
 
 
 def test_file_injection_truncates_inside_knowledge_budget_and_keeps_derived_budget():
