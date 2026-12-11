@@ -8,7 +8,11 @@ import {
 } from '../src/utils/authRedirect';
 import { PORTAL_HOME_PATH } from '../src/utils/route';
 import { requestLegacyThirdLoginAuthorize } from '../src/utils/legacyThirdLogin';
-import { isLegacyThirdLoginExchangePath } from '../src/app/(core)/api/proxy/[...path]/legacyThirdLoginCors';
+import {
+  isLegacyThirdLoginCorsPath,
+  isLegacyThirdLoginExchangePath,
+  isLegacyThirdLoginLogoutPath,
+} from '../src/app/(core)/api/proxy/[...path]/legacyThirdLoginCors';
 
 function run(name: string, fn: () => void | Promise<void>) {
   return Promise.resolve(fn()).then(() => {
@@ -114,7 +118,7 @@ async function main() {
     }
   });
 
-  await run('proxy only forwards CORS preflight for the exchange endpoint', () => {
+  await run('proxy forwards CORS preflight for exchange and logout only', () => {
     assert.equal(
       isLegacyThirdLoginExchangePath('/api/proxy/core/api/legacy_third_login/exchange/'),
       true,
@@ -123,14 +127,17 @@ async function main() {
       isLegacyThirdLoginExchangePath('/api/proxy/core/api/legacy_third_login/exchange'),
       true,
     );
+    assert.equal(isLegacyThirdLoginLogoutPath('/api/proxy/core/api/logout/'), true);
+    assert.equal(isLegacyThirdLoginLogoutPath('/api/proxy/core/api/logout'), true);
+    assert.equal(isLegacyThirdLoginCorsPath('/api/proxy/core/api/logout'), true);
     assert.equal(isLegacyThirdLoginExchangePath('/api/proxy/core/api/login_info/'), false);
-    assert.equal(isLegacyThirdLoginExchangePath('/api/proxy/core/api/login/'), false);
+    assert.equal(isLegacyThirdLoginCorsPath('/api/proxy/core/api/login/'), false);
     const route = readFileSync(
       join(dirname(fileURLToPath(import.meta.url)), '..', 'src/app/(core)/api/proxy/[...path]/route.ts'),
       'utf8',
     );
     assert.equal(route.includes('withLegacyThirdLoginCors'), false);
-    assert.match(route, /isLegacyThirdLoginExchangePath/);
+    assert.match(route, /isLegacyThirdLoginCorsPath/);
   });
 
   await run('repository no longer concatenates token onto non-same-origin URLs', () => {

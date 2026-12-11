@@ -27,8 +27,10 @@ import {
 import {
   assessMerge,
   commitRecordedMerge,
+  listComposedProposalRefusals,
   listMergeCandidates,
   splitRecordedChart,
+  withoutRefusedComposedWidgets,
   type MergeRefuseReason,
 } from '@/app/ops-analysis/composedLineBar/merge';
 import MergeChartPicker, {
@@ -156,9 +158,19 @@ import { useAiPageContext } from '@/components/ai-page-context';
 import { registerToolResultHandler } from '@/components/ai-tool-results/registry';
 import {
   applyDashboardProposal,
+  preserveClearedFilterValues,
   proposalTargetsDashboard,
 } from '@/app/ops-analysis/utils/applyDashboardProposal';
-import { buildDashboardEditStateSection, dashboardEditStateAllowsApply } from '@/app/ops-analysis/utils/dashboardEditContext';
+import {
+  explainProposalSkips,
+  optionsSourceSkipKept,
+  proposalSkipMessageParts,
+  type ProposalSkip,
+} from '@/app/ops-analysis/utils/proposalSkipNotice';
+import {
+  buildDashboardCanvasTargetsSection,
+  buildDashboardEditStateSection,
+} from '@/app/ops-analysis/utils/dashboardEditContext';
 import {
   claimToolCall,
   DASHBOARD_APPLY_TOOL,
@@ -253,6 +265,8 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
     const dataSourceManager = useDataSourceManager();
     const findDataSourceRef = useRef(dataSourceManager.findDataSource);
     findDataSourceRef.current = dataSourceManager.findDataSource;
+    const dataSourcesRef = useRef(dataSourceManager.dataSources);
+    dataSourcesRef.current = dataSourceManager.dataSources;
     const dataSourceResolver = useCallback(
       (dataSource?: string | number) => findDataSourceRef.current(dataSource),
       [dataSourceManager.dataSources],
@@ -293,6 +307,8 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
     >(null);
     const [configDrawerVisible, setConfigDrawerVisible] = useState(false);
     const dataSourceApi = useDataSourceApi();
+    const sourceDataByApiIdRef = useRef(dataSourceApi.getSourceDataByApiId);
+    sourceDataByApiIdRef.current = dataSourceApi.getSourceDataByApiId;
     const [currentConfigItem, setCurrentConfigItem] = useState<LayoutItem>();
     const [isNewComponentConfig, setIsNewComponentConfig] = useState(false);
     const [dashboardReloadVersion, setDashboardReloadVersion] = useState(0);
@@ -1186,63 +1202,108 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
         if (current.shareMode) return;
         const action = readDashboardApplyAction(result.content);
         if (!action || !proposalTargetsDashboard(action.dashboardId, current.selectedDashboardId)) return;
-        if (!dashboardEditStateAllowsApply({
-          dashboardId: current.selectedDashboardId,
-          name: current.dashboardName,
-          layout: current.layout,
-          filters: current.definitions,
-          filterValues: current.filterValues,
-          otherConfig: current.otherConfig,
-          refreshInterval: current.savedRefreshInterval,
-        })) {
-          message.warning(t('dashboard.editStateTooLarge'));
-          return;
-        }
-        const applied = applyDashboardProposal({
-          layout: current.layout,
-          filters: current.definitions,
-          filterValues: current.filterValues,
-          proposal: action.proposal,
-          allocateId: (preferred, used) => (preferred && !used.has(preferred) ? preferred : uuidv4()),
-        });
-        if (!applied.ok) return;
-        if (!current.isEditMode) {
-          setIsEditMode(true);
-          current.isEditMode = true;
-        }
-        const mergedFilters = buildFiltersFromLayout(applied.layout, applied.filters);
-        const nextValues = fillMissingOrganizationFilterValues(
-          mergedFilters,
-          syncFilterValuesWithDefinitions(mergedFilters, applied.filterValues),
-          current.selectedOrganizationId,
-        );
-        const syncedLayout = syncLayoutFilterBindings(applied.layout, mergedFilters);
-        recordUndoRef.current();
-        setLayout(syncedLayout);
-        syncFilterStateAfterLayoutChange(mergedFilters, nextValues, nextValues);
-        if (applied.otherConfig) {
-          setOtherConfig((current) => withCurrentDashboardGrid({
-            ...current,
-            ...applied.otherConfig,
+        void (async () => {
+          const refusals = await listComposedProposalRefusals(action.proposal.layout || [], async (source) => {
+            const rawId = source.dataSource;
+            const dataSourceId = typeof rawId === 'string' ? parseInt(rawId, 10) : rawId;
+            if (typeof dataSourceId !== 'number' || !Number.isFinite(dataSourceId)) {
+              return { failed: true };
+            }
+            try {
+              const loaded = await fetchCompareData({
+                dataSourceId,
+                getSourceDataByApiId: sourceDataByApiIdRef.current,
+                config: source,
+                dataSource: dataSourcesRef.current.find((item) => item.id === dataSourceId),
+                unifiedFilterValues: current.appliedFilterValues,
+                filterBindings: source.filterBindings,
+                filterDefinitions: current.appliedFilterDefinitions,
+                chartType: source.chartType,
+              });
+              if (loaded.currentData == null) return { failed: true };
+              return { rows: loaded.currentData };
+            } catch {
+              return { failed: true };
+            }
+          });
+          const proposal = withoutRefusedComposedWidgets(action.proposal, refusals);
+          const composedSkips: ProposalSkip[] = refusals.map((item) => ({
+            i: item.i,
+            name: item.name,
+            reason: item.reason,
+            kept: Boolean(item.i && current.layout.some((widget) => widget.i === item.i)),
           }));
-        }
-        if (applied.refreshInterval != null) {
-          setSavedRefreshInterval(applied.refreshInterval);
-        }
-        message.success(t('dashboard.aiApplySuccess'));
-        if (applied.warnings?.length) {
-          message.warning(t('paramInput.dynamic.proposalQueryIgnored'));
-        }
-        void syncDashboardCanvasResources(syncedLayout).then((canvasDataSources) => {
-          if (canvasDataSources == null) return;
-          const latest = applyProposalRef.current;
-          if (!latest.isEditMode || latest.shareMode || latest.appliedNamespaceId !== undefined) return;
-          const nextNamespaceId = resolveLayoutNamespaceId(syncedLayout, canvasDataSources);
-          if (nextNamespaceId === undefined) return;
-          setNamespaceDraftId(nextNamespaceId);
-          applyQueryState(mergedFilters, nextValues, nextNamespaceId);
-          setNamespaceSearchVersion((version) => version + 1);
-        }).catch(() => undefined);
+          const applied = applyDashboardProposal({
+            layout: current.layout,
+            filters: current.definitions,
+            filterValues: current.filterValues,
+            proposal,
+            dataSources: dataSourcesRef.current,
+            allocateId: (preferred, used) => (preferred && !used.has(preferred) ? preferred : uuidv4()),
+          });
+          if (!applied.ok) return;
+          const knownFilters = new Set(current.definitions.map((filter) => filter.id));
+          const incomingSkips = [...(action.skips || []), ...composedSkips, ...(applied.skips || [])]
+            .filter((skip) => skip.reason !== 'filter-remove-ignored' || (skip.i != null && knownFilters.has(skip.i)))
+            .map((skip) => (
+              (skip.reason === 'options-source-invalid' || skip.reason === 'static-options-invalid')
+                && skip.kept === undefined
+                ? { ...skip, kept: optionsSourceSkipKept(skip, current.definitions, current.layout) }
+                : skip
+            ));
+          const skips = explainProposalSkips(
+            incomingSkips,
+            current.layout,
+            action.proposal,
+          );
+          skips.forEach((skip) => {
+            const text = proposalSkipMessageParts(skip).map((part) => t(part.key, undefined, part.values)).join('');
+            if (text) message.warning(text);
+          });
+          if (!current.isEditMode) {
+            setIsEditMode(true);
+            current.isEditMode = true;
+          }
+          const mergedFilters = buildFiltersFromLayout(applied.layout, applied.filters);
+          const nextValues = preserveClearedFilterValues(
+            fillMissingOrganizationFilterValues(
+              mergedFilters,
+              preserveClearedFilterValues(
+                syncFilterValuesWithDefinitions(mergedFilters, applied.filterValues),
+                applied.filterValues,
+              ),
+              current.selectedOrganizationId,
+            ),
+            applied.filterValues,
+          );
+          const syncedLayout = syncLayoutFilterBindings(applied.layout, mergedFilters);
+          recordUndoRef.current();
+          setLayout(syncedLayout);
+          syncFilterStateAfterLayoutChange(mergedFilters, nextValues, nextValues);
+          if (applied.otherConfig) {
+            setOtherConfig((current) => withCurrentDashboardGrid({
+              ...current,
+              ...applied.otherConfig,
+            }));
+          }
+          if (applied.refreshInterval != null) {
+            setSavedRefreshInterval(applied.refreshInterval);
+          }
+          message.success(t('dashboard.aiApplySuccess'));
+          if (applied.warnings?.length) {
+            message.warning(t('paramInput.dynamic.proposalQueryIgnored'));
+          }
+          void syncDashboardCanvasResources(syncedLayout).then((canvasDataSources) => {
+            if (canvasDataSources == null) return;
+            const latest = applyProposalRef.current;
+            if (!latest.isEditMode || latest.shareMode || latest.appliedNamespaceId !== undefined) return;
+            const nextNamespaceId = resolveLayoutNamespaceId(syncedLayout, canvasDataSources);
+            if (nextNamespaceId === undefined) return;
+            setNamespaceDraftId(nextNamespaceId);
+            applyQueryState(mergedFilters, nextValues, nextNamespaceId);
+            setNamespaceSearchVersion((version) => version + 1);
+          }).catch(() => undefined);
+        })();
       });
     }, [
       applyQueryState,
@@ -1260,16 +1321,19 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       if (shareMode) return { sections: [] };
       return {
         app: 'ops-analysis',
-        sections: [buildDashboardEditStateSection({
-          dashboardId: selectedDashboard?.data_id,
-          name: selectedDashboard?.name,
-          layout,
-          filters: definitions,
-          filterValues,
-          otherConfig,
-          refreshInterval: savedRefreshInterval,
-          mode: isEditMode ? 'edit' : 'view',
-        })],
+        sections: [
+          buildDashboardCanvasTargetsSection(layout),
+          buildDashboardEditStateSection({
+            dashboardId: selectedDashboard?.data_id,
+            name: selectedDashboard?.name,
+            layout,
+            filters: definitions,
+            filterValues,
+            otherConfig,
+            refreshInterval: savedRefreshInterval,
+            mode: isEditMode ? 'edit' : 'view',
+          }),
+        ],
       };
     }, [
       isEditMode,

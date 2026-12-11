@@ -113,6 +113,8 @@ export interface TableColumnConfigItem {
   valueMappings?: ValueMapping[];
   /** 列级数值阈值配色 */
   cellThresholdColors?: ThresholdColorConfig[];
+  /** 只在仪表盘方案里表示删除该列。应用后不会留在画布上。 */
+  removed?: boolean;
 }
 
 /** 表格组件配置 */

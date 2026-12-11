@@ -76,6 +76,33 @@ test('collapsed reorder keeps Support in place once groups use their full height
   assert.notEqual(nodes.at(-1)?.item.name, 'Support 工单情况');
 });
 
+test('widgets left on the header row do not paint the next group over the cards', () => {
+  const items: DashboardLayoutItem[] = [
+    { i: 'g-kpi', itemType: 'group', x: 0, y: 0, w: 24, h: 2, name: '单值指标' },
+    { i: 'kpi-a', x: 0, y: 0, w: 8, h: 4, groupId: 'g-kpi', name: '监控对象总数' },
+    { i: 'g-rest', itemType: 'group', x: 0, y: 4, w: 24, h: 2, name: '告警分析' },
+    { i: 'rank', x: 0, y: 4, w: 12, h: 10, groupId: 'g-rest', name: '监控实例告警排行' },
+  ];
+  const nodes = buildDashboardGridStackLayout(items).groupNodes
+    .slice()
+    .sort((left, right) => left.y - right.y);
+  assert.equal(nodes[0]?.item.name, '单值指标');
+  assert.ok(nodes[0] && nodes[1] && nodes[0].y + nodes[0].h <= nodes[1].y);
+});
+
+test('a manually grouped widget already below the header keeps its row', () => {
+  const items: DashboardLayoutItem[] = [
+    { i: 'g-kpi', itemType: 'group', x: 0, y: 0, w: 24, h: 2, name: '单值指标' },
+    { i: 'kpi-a', x: 0, y: 2, w: 8, h: 4, groupId: 'g-kpi', name: '监控对象总数' },
+    { i: 'g-rest', itemType: 'group', x: 0, y: 6, w: 24, h: 2, name: '告警分析' },
+    { i: 'rank', x: 0, y: 8, w: 12, h: 10, groupId: 'g-rest', name: '监控实例告警排行' },
+  ];
+  const restored = separateOverlappingDashboardBlocks(items);
+  assert.equal(restored.find((item) => item.i === 'g-rest')?.y, 6);
+  assert.equal(restored.find((item) => item.i === 'kpi-a')?.y, 2);
+  assert.equal(restored.find((item) => item.i === 'rank')?.y, 8);
+});
+
 test('grid save from a collapsed drag deserializes to the same expanded order', () => {
   const stored = [
     {
