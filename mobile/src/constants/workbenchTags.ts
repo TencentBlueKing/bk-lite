@@ -9,6 +9,11 @@ export const APP_TAGS = [
 
 export type AppTagKey = typeof APP_TAGS[number];
 
+// 早期版本 Web 端移动节点把「运维规划」写成 ops_planning，读取时归一到 ops_plan
+export const APP_TAG_ALIASES: Record<string, AppTagKey> = {
+  ops_planning: 'ops_plan',
+};
+
 export interface AppTagColor {
   bg: string;
   text: string;
@@ -46,18 +51,22 @@ const APP_TAG_CLASS_KEYS = {
   ops_plan: 'tagOps',
 } satisfies Record<AppTagKey, string>;
 
-const isAppTagKey = (tag: string): tag is AppTagKey => (
-  APP_TAGS.includes(tag as AppTagKey)
-);
+const resolveAppTagKey = (tag: string): AppTagKey | null => {
+  const key = APP_TAG_ALIASES[tag] ?? tag;
+  return APP_TAGS.includes(key as AppTagKey) ? (key as AppTagKey) : null;
+};
 
-export const getAppTagColor = (tag: string): AppTagColor => (
-  isAppTagKey(tag) ? APP_TAG_COLORS[tag] : DEFAULT_APP_TAG_COLOR
-);
+export const getAppTagColor = (tag: string): AppTagColor => {
+  const key = resolveAppTagKey(tag);
+  return key ? APP_TAG_COLORS[key] : DEFAULT_APP_TAG_COLOR;
+};
 
-export const getAppTagClassKey = (tag: string): string => (
-  isAppTagKey(tag) ? APP_TAG_CLASS_KEYS[tag] : 'tag'
-);
+export const getAppTagClassKey = (tag: string): string => {
+  const key = resolveAppTagKey(tag);
+  return key ? APP_TAG_CLASS_KEYS[key] : 'tag';
+};
 
-export const getAppTagLabel = (tag: string, translate: (id: string) => string): string => (
-  isAppTagKey(tag) ? translate(APP_TAG_LABEL_KEYS[tag]) : tag
-);
+export const getAppTagLabel = (tag: string, translate: (id: string) => string): string => {
+  const key = resolveAppTagKey(tag);
+  return key ? translate(APP_TAG_LABEL_KEYS[key]) : tag;
+};
