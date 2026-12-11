@@ -93,7 +93,7 @@ async function main() {
         thirdLoginCode: 'x',
         token: 'jwt-token-sentinel-value',
       });
-      assert.equal(target, PORTAL_HOME_PATH);
+      assert.deepEqual(target, { status: 'rejected' });
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -111,8 +111,12 @@ async function main() {
         thirdLoginCode: 'state',
         token: 'jwt-token-sentinel-value',
       });
-      assert.equal(target, 'https://bklite.ai/playground?third_login_code=state&bk_lite_code=once');
-      assert.doesNotMatch(target, /token=/);
+      assert.deepEqual(target, {
+        status: 'redirect',
+        url: 'https://bklite.ai/playground?third_login_code=state&bk_lite_code=once',
+      });
+      assert.equal(target.status, 'redirect');
+      assert.doesNotMatch(target.url, /token=/);
     } finally {
       globalThis.fetch = originalFetch;
     }

@@ -848,7 +848,7 @@
       "operationType": "操作类型",
       "exportFailed": "导出失败",
       "sourceIp": "源IP",
-      "loginExpiredTime": "登录过期时间",
+      "loginExpiredTime": "空闲超时时间",
       "syncFailed": "同步失败",
       "errorLogs": "错误日志",
       "relatedUser": "关联用户",

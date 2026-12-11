@@ -14,6 +14,7 @@ import {
   resolveInitialGroup,
 } from '@/utils/userTeamPreference';
 import { hasModulePrivilege } from '@/app/system-manager/utils/moduleRoles';
+import { bindConsoleActivity, createConsoleIdleClock } from '@/utils/consoleIdleClock';
 
 const INCLUDE_CHILDREN_COOKIE = 'include_children';
 const STABLE_SCOPE_KEY = 'stable';
@@ -44,11 +45,15 @@ const filterOpsPilotGuest = (groups: Group[]): Group[] => {
     }));
 };
 
+const readIdleDeadline = (value: unknown) => (
+  typeof value === 'number' && Number.isFinite(value) ? value : null
+);
+
 export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { get } = useApiClient();
+  const { get, post } = useApiClient();
   const pathname = usePathname();
   const { data: session, status } = useSession();
-  const { isCheckingAuth } = useAuth(); // 添加 auth context
+  const { isCheckingAuth, token } = useAuth();
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
   const sessionUser = session?.user as any;
@@ -72,6 +77,7 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [isSuperUser, setIsSuperUser] = useState<boolean>(true);
   const [isFirstLogin, setIsFirstLogin] = useState<boolean>(false);
   const [loadedSessionIdentity, setLoadedSessionIdentity] = useState<string>('');
+  const [idleDeadline, setIdleDeadline] = useState<number | null>(null);
   const [includeChildren, setIncludeChildrenState] = useState(false);
   const [scopeKey, setScopeKey] = useState(STABLE_SCOPE_KEY);
   const requestVersionRef = useRef(0);
@@ -110,6 +116,7 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setUserId(currentUserId);
       setUsername(username || sessionUsername || 'admin');
       setDisplayName(display_name || sessionUsername || 'User');
+      setIdleDeadline(readIdleDeadline(data.idle_deadline));
 
       if (groupList?.length) {
         const flattenedGroups = convertTreeDataToGroupOptions(groupList);
@@ -182,6 +189,7 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setUsername('');
       setDisplayName('');
       setLoadedSessionIdentity('');
+      setIdleDeadline(null);
       void fetchLoginInfo(sessionUserIdentity);
       return;
     }
@@ -189,8 +197,46 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     requestVersionRef.current += 1;
     setSelectedGroupState(null);
     setLoadedSessionIdentity('');
+    setIdleDeadline(null);
     setLoading(status === 'loading');
   }, [fetchLoginInfo, isCheckingAuth, sessionUserIdentity, status]);
+
+  // 同一用户重新登录不改变 sessionUserIdentity。凭证换了必须重开已经停止的空闲时钟。
+  useEffect(() => {
+    if (!sessionUserIdentity || idleDeadline == null || !post) {
+      return;
+    }
+    const clock = createConsoleIdleClock({
+      now: () => Date.now(),
+      schedule: (delayMs, run) => {
+        const timer = window.setTimeout(run, delayMs);
+        return () => window.clearTimeout(timer);
+      },
+      sendHeartbeat: async () => {
+        const data = await post('/core/api/login_session_heartbeat/', {});
+        return readIdleDeadline(data?.idle_deadline);
+      },
+      readDeadline: async () => {
+        const data = await get('/core/api/login_info/');
+        return readIdleDeadline(data?.idle_deadline);
+      },
+      listenWake: (wake) => {
+        const onVisible = () => {
+          if (document.visibilityState === 'visible') {
+            wake();
+          }
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => document.removeEventListener('visibilitychange', onVisible);
+      },
+    });
+    clock.start(idleDeadline);
+    const unbind = bindConsoleActivity(() => clock.noteActivity());
+    return () => {
+      unbind();
+      clock.stop();
+    };
+  }, [get, idleDeadline, post, sessionUserIdentity, token]);
 
   const setSelectedGroup = (group: Group) => {
     setSelectedGroupState(group);
