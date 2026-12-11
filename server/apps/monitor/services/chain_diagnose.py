@@ -15,8 +15,16 @@ from apps.monitor.filters.monitor_policy import policy_instance_id_candidates
 from apps.monitor.models.monitor_object import MonitorInstanceOrganization
 from apps.monitor.models.monitor_policy import MonitorAlert, MonitorPolicy
 from apps.monitor.models.plugin import MonitorPlugin
-from apps.monitor.services.chain_status import _config_facts, _metric_facts, load_chain_statuses
-from apps.monitor.services.notice_state import notice_result_for_alert
+from apps.monitor.services.chain_status import (
+    ABNORMAL_SEVERITY,
+    _collector_names,
+    _config_facts,
+    _metric_facts,
+    _node_alive,
+    _telegraf_abnormal_code,
+    load_chain_statuses,
+)
+from apps.monitor.services.notice_state import NEXT_CHECK_ALERT_CENTER, NEXT_CHECK_CHANNEL, notice_result_for_alert
 from apps.monitor.utils.dimension import normalize_instance_identity, parse_instance_id
 from apps.node_mgmt.models.sidecar import Node
 
@@ -43,6 +51,15 @@ _SCAN_ADVICE = {
     "zero_hit": ("action", "核对策略实例范围是否包含本实例"),
 }
 _SCAN_ADVICE_ORDER = ("failed", "locked", "zero_hit")
+_CHANNEL_LINK_STEPS = frozenset({NEXT_CHECK_CHANNEL, NEXT_CHECK_ALERT_CENTER})
+# 采集器状态名来自 chain_status。没列入的状态链到采集器详情；安装中没有页面。
+_COLLECTOR_NODE_PURPOSES = {
+    "异常": ("log",),
+    "停止": ("start",),
+    "未启动": ("start",),
+    "安装失败": ("reinstall",),
+    "未知的": ("refresh", "log"),
+}
 _K8S_OBJECT_TYPE = "K8S"
 _K8S_ACCESS_SUMMARY = "采集器装在集群里，不经过节点采集配置"
 _K8S_COLLECTOR_SUMMARY = "平台看不到集群内采集器是否在跑"
@@ -173,24 +190,44 @@ def _access_hops(instance):
         )
     if instance.id in facts["removed"]:
         return (
-            _hop("access", "stop", "停在 接入 · 采集节点已删除", advice=("action", "重新指定采集节点并下发")),
+            _hop(
+                "access",
+                "stop",
+                "停在 接入 · 采集节点已删除",
+                advice=("action", "重新指定采集节点并下发"),
+                links=[_link(instance, kind="asset_reassign")],
+            ),
             _unchecked("collector"),
             True,
         )
     if instance.id in facts["missing"]:
         return (
-            _hop("access", "stop", "停在 接入 · 节点上没有这份配置", advice=("action", "重新下发这份采集配置")),
+            _hop(
+                "access",
+                "stop",
+                "停在 接入 · 节点上没有这份配置",
+                advice=("action", "重新下发这份采集配置"),
+                links=[_link(instance, kind="asset_config")],
+            ),
             _unchecked("collector"),
             True,
         )
     if instance.id in facts["node_lost"]:
+        nodes = _nodes_in_order(facts["node_ids"].get(instance.id) or [])
         return (
             _hop("access", "pass", "配置已在节点上"),
-            _hop("collector", "stop", "停在 采集器 · 节点失联", advice=("action", "先恢复节点心跳")),
+            _hop(
+                "collector",
+                "stop",
+                "停在 采集器 · 节点失联",
+                advice=("action", "先恢复节点心跳"),
+                links=_lost_node_links(instance, nodes),
+            ),
             True,
         )
     abnormal = facts["abnormal"].get(instance.id)
     if abnormal:
+        nodes = _nodes_in_order(facts["node_ids"].get(instance.id) or [])
         return (
             _hop("access", "pass", "配置已在节点上"),
             _hop(
@@ -198,6 +235,7 @@ def _access_hops(instance):
                 "stop",
                 f"停在 采集器 · {abnormal}",
                 advice=_COLLECTOR_ADVICE.get(abnormal, _COLLECTOR_ADVICE_FALLBACK),
+                links=_collector_node_links(instance, nodes, abnormal),
             ),
             True,
         )
@@ -245,6 +283,7 @@ def _data_hop(instance):
                 reason="、".join(lost),
                 evidence={"lost_plugins": lost},
                 advice=("check", "在 Telegraf 日志里搜这些插件的报错", "核对它们的目标和凭据"),
+                links=_node_links(instance, _bound_nodes(instance), purpose="log", item_index=0),
             ),
             True,
         )
@@ -324,6 +363,7 @@ def _identity_hop(instance, nodes):
                 f"身份不一致：节点上报的是 {'、'.join(shown)}，本实例是 {instance.id}",
                 advice=("action", "把采集配置里的实例标识改成和上报一致"),
                 evidence={"reported_instance_ids": shown},
+                links=[_link(instance, kind="asset_config")],
             ),
             True,
         )
@@ -346,6 +386,10 @@ def _identity_hop(instance, nodes):
             f"节点 {node.name} 近 10 分钟没有{plugin_text}的数据",
             advice=("check", "看采集器日志里的报错", "查采集目标是否通", "核对账号和凭据"),
             evidence={"empty_plugins": empty_plugins},
+            links=[
+                *_node_links(instance, nodes, purpose="log", item_index=0),
+                _link(instance, kind="asset_config", item_index=2),
+            ],
         ),
         True,
     )
@@ -365,6 +409,7 @@ def _scan_hop(instance):
             "stop",
             "没有策略覆盖",
             advice=("action", "把实例加入已有策略组，或新建一条覆盖它的策略"),
+            links=[_link(instance, kind="policy_group"), _link(instance, kind="policy_create")],
         )
     warned = [policy for policy in policies if policy.last_scan_result in SCAN_WARN_RESULTS]
     evidence = {"policies": [_policy_evidence(policy) for policy in policies]}
@@ -377,7 +422,15 @@ def _scan_hop(instance):
         extra = f"，已连续跳过 {rounds} 轮" if policy.last_scan_result == "locked" and rounds else ""
         label = SCAN_WARN_LABELS.get(policy.last_scan_result, policy.last_scan_result)
         reasons.append(f"{policy.name}：{label}{extra}")
-    return _hop("scan", "warn", "；".join(reasons), evidence=evidence, advice=_scan_advice(warned))
+    result = _scan_advice_result(warned)
+    policy_links = []
+    if result in ("failed", "zero_hit"):
+        policy_links = [
+            _link(instance, kind="policy", policy_id=policy.id, policy_name=policy.name or "")
+            for policy in warned
+            if policy.last_scan_result == result
+        ]
+    return _hop("scan", "warn", "；".join(reasons), evidence=evidence, advice=_scan_advice(warned), links=policy_links)
 
 
 def _notice_hop(instance):
@@ -402,7 +455,7 @@ def _notice_hop(instance):
     else:
         state = "warn"
         summary = "有通知待发送或等待重试"
-    return _hop("notice", state, summary, evidence={"alerts": results})
+    return _hop("notice", state, summary, evidence={"alerts": results}, links=_notice_links(instance, results))
 
 
 def _configured_plugins(instance):
@@ -495,14 +548,131 @@ def _payload(instance, hops, *, diagnosed_at, data_cached_at):
 
 
 def _scan_advice(warned):
+    result = _scan_advice_result(warned)
+    if result is None:
+        return None
+    return _SCAN_ADVICE[result]
+
+
+def _scan_advice_result(warned):
     present = {policy.last_scan_result for policy in warned}
     for result in _SCAN_ADVICE_ORDER:
         if result in present:
-            return _SCAN_ADVICE[result]
+            return result
     return None
 
 
-def _hop(key, state, summary, reason="", evidence=None, advice=None):
+def _notice_links(instance, results):
+    for item in results:
+        result = item.get("notice_result") if isinstance(item, dict) else None
+        channels = result.get("channels") if isinstance(result, dict) else None
+        if not isinstance(channels, list):
+            continue
+        for channel in channels:
+            if isinstance(channel, dict) and channel.get("next_step") in _CHANNEL_LINK_STEPS:
+                return [_link(instance, kind="channel")]
+    return []
+
+
+def _collector_node_links(instance, nodes, label):
+    if label == "安装中":
+        return []
+    purposes = _COLLECTOR_NODE_PURPOSES.get(label) or ("status",)
+    matched = _nodes_with_worst_code(nodes)
+    links = []
+    for index, purpose in enumerate(purposes):
+        links.extend(_node_links(instance, matched, purpose=purpose, item_index=index))
+    return links
+
+
+def _lost_node_links(instance, nodes):
+    now = datetime.now(timezone.utc)
+    lost = [node for node in nodes if not _node_alive(node, now)]
+    return _node_links(instance, lost, purpose="locate", item_index=0)
+
+
+def _nodes_with_worst_code(nodes):
+    names = _collector_names(nodes)
+    now = datetime.now(timezone.utc)
+    codes = {}
+    worst = None
+    for node in nodes:
+        if not _node_alive(node, now):
+            continue
+        code = _telegraf_abnormal_code(node.status, names)
+        codes[node.id] = code
+        if code is None:
+            continue
+        if worst is None or ABNORMAL_SEVERITY.index(code) < ABNORMAL_SEVERITY.index(worst):
+            worst = code
+    if worst is None:
+        return []
+    return [node for node in nodes if codes.get(node.id) == worst]
+
+
+def _nodes_in_order(node_ids):
+    if not node_ids:
+        return []
+    found = {node.id: node for node in Node.objects.filter(id__in=node_ids).only("id", "name", "ip", "cloud_region_id", "updated_at", "status")}
+    return [found[node_id] for node_id in node_ids if node_id in found]
+
+
+def _node_links(instance, nodes, *, purpose, item_index):
+    links = []
+    for node in nodes:
+        link = _link(instance, kind="node", item_index=item_index, purpose=purpose, node=node)
+        if link:
+            links.append(link)
+    return links
+
+
+def _node_title(node):
+    name = str(getattr(node, "name", "") or "").strip()
+    ip = str(getattr(node, "ip", "") or "").strip()
+    if name and ip:
+        return f"{name} · {ip}"
+    return name or ip
+
+
+def _object_name(instance):
+    monitor_object = getattr(instance, "monitor_object", None)
+    if monitor_object is None:
+        return ""
+    display = str(getattr(monitor_object, "display_name", "") or "").strip()
+    if display:
+        return display
+    return str(getattr(monitor_object, "name", "") or "").strip()
+
+
+def _link(instance, *, kind, item_index=0, purpose="", title="", node=None, policy_id=None, policy_name=""):
+    node_id = None
+    node_ip = ""
+    region_id = None
+    if node is not None:
+        region_id = getattr(node, "cloud_region_id", None)
+        node_id = getattr(node, "id", None) or None
+        if region_id in (None, "") or not node_id:
+            return None
+        node_ip = str(getattr(node, "ip", "") or "")
+        title = title or _node_title(node)
+    return {
+        "item_index": item_index,
+        "kind": kind,
+        "purpose": purpose if kind == "node" else "",
+        "title": title or "",
+        "node_id": node_id,
+        "node_ip": node_ip,
+        "cloud_region_id": region_id,
+        "policy_id": policy_id,
+        "policy_name": policy_name or "",
+        "instance_id": getattr(instance, "id", "") or "",
+        "instance_name": str(getattr(instance, "name", "") or ""),
+        "monitor_object_id": getattr(instance, "monitor_object_id", None),
+        "monitor_object_name": _object_name(instance),
+    }
+
+
+def _hop(key, state, summary, reason="", evidence=None, advice=None, links=None):
     kind = ""
     items = []
     if advice:
@@ -516,6 +686,7 @@ def _hop(key, state, summary, reason="", evidence=None, advice=None):
         "next_step": items[0] if len(items) == 1 else "",
         "advice_kind": kind if items else "",
         "advice_items": items,
+        "advice_links": [link for link in (links or []) if link],
         "evidence": evidence or {},
     }
 

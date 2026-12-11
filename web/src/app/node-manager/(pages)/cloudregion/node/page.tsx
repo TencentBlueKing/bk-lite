@@ -76,6 +76,13 @@ import {
 } from '@/app/node-manager/utils/collectorConfig';
 import { MODULE_OBJECT_QUERY_PARAM } from '@/app/monitor/utils/monitorObjectQuery';
 import { buildCollectNeedUpdateAssetUrl } from '@/app/monitor/utils/collectNeedUpdate';
+import {
+  locatedCollectorDetail,
+  nodeLocateFilters,
+  nodeSearchFields,
+  telegrafFocusName,
+  useNodeListDeepLink
+} from './nodeListDeepLink';
 const { confirm } = Modal;
 
 type TableRowSelection<T extends object = object> =
@@ -95,6 +102,9 @@ const Node = () => {
   const commonContext = useCommon();
   const nodeStateEnum = commonContext?.nodeStateEnum || {};
   const name = searchParams.get('name') || '';
+  const locateNodeId = (searchParams.get('node_id') || '').trim();
+  const locateNodeIp = (searchParams.get('node_ip') || '').trim();
+  const locatePanel = searchParams.get('panel');
   const notDeployed = searchParams.get('not_deployed');
   const packCollectorNames = parseCollectorQueryNames(searchParams.get('collector'));
   const packCollectorNamesRef = useRef(packCollectorNames);
@@ -133,7 +143,11 @@ const Node = () => {
     number | undefined
   >();
   const [activeColumns, setActiveColumns] = useState<ColumnItem[]>([]);
-  const [searchFilters, setSearchFilters] = useState<SearchFilters>({});
+  const [searchFilters, setSearchFilters] = useState<SearchFilters>(() => nodeLocateFilters(locateNodeIp));
+  const searchFieldConfigs = useMemo(
+    () => nodeSearchFields(fieldConfigs, locateNodeIp),
+    [fieldConfigs, locateNodeIp]
+  );
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [exporting, setExporting] = useState<boolean>(false);
   const [pagination, setPagination] = useState<Pagination>({
@@ -798,6 +812,22 @@ const Node = () => {
     setPagination(pagination);
   };
 
+  useNodeListDeepLink({
+    nodeId: locateNodeId,
+    panel: locatePanel,
+    rows: nodeList,
+    openDetail: (row, panel) => {
+      const collectors = getNodeCollectors(row);
+      const detail = locatedCollectorDetail(panel);
+      collectorDetailRef.current?.showModal({
+        collectors,
+        row,
+        detailTab: detail.detailTab,
+        focusCollectorName: detail.detailTab === 'log' ? telegrafFocusName(collectors) : undefined
+      });
+    }
+  });
+
   return (
     <MainLayout>
       {notDeployed === '1' ? (
@@ -837,7 +867,7 @@ const Node = () => {
                 <div className="mb-4 flex shrink-0 items-center justify-between">
                   <div className="mr-2 flex min-w-0 items-center gap-2">
                     <SearchCombination
-                      fieldConfigs={fieldConfigs}
+                      fieldConfigs={searchFieldConfigs}
                       onChange={handleSearchChange}
                     />
                   </div>
