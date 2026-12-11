@@ -384,19 +384,6 @@ const Asset = () => {
     return t(hintKey, '', { version });
   };
 
-  const getNeedUpdateTagText = (
-    version: string,
-    direction: 'upgrade' | 'downgrade' | 'align'
-  ) => {
-    const tagKey =
-      direction === 'downgrade'
-        ? 'monitor.integrations.needUpdateToVersionDowngrade'
-        : direction === 'align'
-          ? 'monitor.integrations.needUpdateToVersionAlign'
-          : 'monitor.integrations.needUpdateToVersion';
-    return t(tagKey, '', { version });
-  };
-
   const getTargetVersionLabel = (direction: 'upgrade' | 'downgrade' | 'align') => {
     if (direction === 'downgrade') {
       return t('monitor.integrations.updateCollectConfigConfirmTargetVersionDowngrade');
@@ -497,7 +484,7 @@ const Asset = () => {
                         max-width: none;
                       }
                     `}</style>
-                    <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1">
+                    <span className="flex w-full min-w-0 flex-nowrap items-center gap-1">
                       <PluginTooltipTrigger
                         ariaLabel={`${plugin.display_name || '--'}，${statusText}`}
                         color={statusInfo.color}
@@ -519,12 +506,13 @@ const Asset = () => {
                       {plugin.need_update ? (
                         <Tooltip title={needUpdateHint}>
                           <StatusToneBadge
-                            className="m-0"
+                            className="m-0 shrink-0 whitespace-nowrap"
                             tone="warning"
-                            label={getNeedUpdateTagText(
-                              upgradeTargetVersion,
-                              updateDirection
-                            )}
+                            label={
+                              updateDirection === 'upgrade'
+                                ? t('monitor.integrations.needUpdate')
+                                : t('monitor.integrations.needUpdateAlignShort')
+                            }
                           />
                         </Tooltip>
                       ) : null}
@@ -532,43 +520,6 @@ const Asset = () => {
                   </React.Fragment>
                 );
               })}
-              {plugins.some((plugin: { collector_nodes?: { removed?: boolean }[] }) =>
-                (plugin.collector_nodes || []).some((node) => node.removed)
-              ) ? (
-                <span className="inline-flex items-center">
-                  <span>
-                    {t('monitor.integrations.collectorNodeRemoved')}
-                  </span>
-                  <Button
-                    type="link"
-                    size="small"
-                    onClick={() => {
-                      Modal.confirm({
-                        title: t('monitor.integrations.clearCollectorConfig'),
-                        content: t('monitor.integrations.clearCollectorConfigConfirm'),
-                        okText: t('common.confirm'),
-                        cancelText: t('common.cancel'),
-                        onOk: async () => {
-                          await clearRemovedCollector({
-                            instance_id: record.instance_id
-                          });
-                          message.success(t('common.updateSuccess'));
-                          setCollectorRefreshKey((key) => key + 1);
-                        }
-                      });
-                    }}
-                  >
-                    {t('monitor.integrations.clearCollectorConfig')}
-                  </Button>
-                  <Button
-                    type="link"
-                    size="small"
-                    onClick={() => setReassignInstanceId(String(record.instance_id))}
-                  >
-                    {t('monitor.integrations.reassignCollectorNode')}
-                  </Button>
-                </span>
-                ) : null}
             </div>
           );
         }
@@ -587,7 +538,28 @@ const Asset = () => {
             plugins={record.plugins}
             notAssociatedText={t('monitor.integrations.notAssociated')}
             offlineText={t('monitor.integrations.collectorNodeOffline')}
-            removedText={t('monitor.integrations.collectorNodeRemoved')}
+            removedText={t('monitor.integrations.collectorNodeRemovedShort')}
+            removedDetailText={t('monitor.integrations.collectorNodeRemoved')}
+            clearRemovedText={t('monitor.integrations.clearCollectorConfigShort')}
+            clearRemovedHint={t('monitor.integrations.clearCollectorConfig')}
+            reassignText={t('monitor.integrations.reassignCollectorNodeShort')}
+            reassignHint={t('monitor.integrations.reassignCollectorNode')}
+            onClearRemoved={() => {
+              Modal.confirm({
+                title: t('monitor.integrations.clearCollectorConfig'),
+                content: t('monitor.integrations.clearCollectorConfigConfirm'),
+                okText: t('common.confirm'),
+                cancelText: t('common.cancel'),
+                onOk: async () => {
+                  await clearRemovedCollector({
+                    instance_id: record.instance_id
+                  });
+                  message.success(t('common.updateSuccess'));
+                  setCollectorRefreshKey((key) => key + 1);
+                }
+              });
+            }}
+            onReassign={() => setReassignInstanceId(String(record.instance_id))}
           />
         )
       },
@@ -816,7 +788,7 @@ const Asset = () => {
     const lockedWidths: Record<string, number> = {
       [ASSET_IP_COLUMN_KEY]: 148,
       plugins: 220,
-      collector_nodes: 148,
+      collector_nodes: 208,
       chain_blocker: 112,
       organization: 120,
       external_id: 80
