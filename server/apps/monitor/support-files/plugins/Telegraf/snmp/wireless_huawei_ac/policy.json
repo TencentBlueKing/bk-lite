@@ -194,7 +194,7 @@
           {
             "level": "critical",
             "value": 4,
-            "method": "=="
+            "method": "="
           }
         ],
         "group_algorithm": "avg"

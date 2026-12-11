@@ -137,6 +137,10 @@ const ViewList: React.FC<ViewListProps> = ({
       render: (_, record) => {
         const apObject = objects.find((item) => item.name === 'Wireless AP');
         const parentLabel = record.instance_id_values?.[0];
+        const showApList =
+          currentObjectName === 'Wireless' &&
+          Boolean(apObject && parentLabel) &&
+          wirelessApModelKind(String(record.instance_id || '')) !== 'other';
         return (
         <>
           <Button
@@ -149,7 +153,7 @@ const ViewList: React.FC<ViewListProps> = ({
           <Button type="link" onClick={() => linkToDetial(record)}>
             {t('monitor.views.dashboard')}
           </Button>
-          {currentObjectName === 'Wireless' && apObject && parentLabel ? (
+          {showApList && apObject ? (
             <Button
               type="link"
               onClick={() => {

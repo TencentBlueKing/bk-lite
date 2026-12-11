@@ -1046,12 +1046,16 @@
       ],
       "display_fields": [
         {
-          "name": "AP Run State",
+          "name": "AP State",
           "sort_order": 0,
           "metrics": [
             {
               "plugin": "Wireless Huawei AC SNMP",
               "metric": "wlan_ap_run_state"
+            },
+            {
+              "plugin": "Wireless Aruba Instant SNMP",
+              "metric": "wireless_ap_state"
             }
           ]
         },
@@ -1062,6 +1066,10 @@
             {
               "plugin": "Wireless Huawei AC SNMP",
               "metric": "wlan_ap_cpu_usage"
+            },
+            {
+              "plugin": "Wireless Aruba Instant SNMP",
+              "metric": "device_cpu_usage"
             }
           ]
         },
@@ -1072,6 +1080,10 @@
             {
               "plugin": "Wireless Huawei AC SNMP",
               "metric": "wlan_ap_mem_usage"
+            },
+            {
+              "plugin": "Wireless Aruba Instant SNMP",
+              "metric": "device_memory_usage"
             }
           ]
         },

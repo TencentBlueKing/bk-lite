@@ -23,6 +23,7 @@ import { resolveDashboardUrl } from '@/app/monitor/dashboards/registry';
 import { withDashboardReturnContext } from '@/app/monitor/dashboards/shared/utils';
 import { encodeInstanceIdValuesParam } from '@/app/monitor/dashboards/shared/utils/instance';
 import { findByMonitorId } from '@/app/monitor/utils/monitorIds';
+import { wirelessApModelKind } from '@/app/monitor/utils/wirelessAp';
 import { useAppWidget } from '@/context/appCapabilities';
 import useMonitorApi from '@/app/monitor/api';
 import { ViewModalPublicPane } from '@/app/monitor/components/public/ViewModalPublicPane';
@@ -88,7 +89,10 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
       : '';
     const rightSlot = (
       <>
-        {monitorName === 'Wireless' && apObject && apParentLabel ? (
+        {monitorName === 'Wireless' &&
+        apObject &&
+        apParentLabel &&
+        wirelessApModelKind(String(viewConfig.instance_id || '')) !== 'other' ? (
           <Button
             type="link"
             onClick={() => {
@@ -101,7 +105,7 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
           >
             {t('monitor.views.wirelessApList', 'AP 列表')}
           </Button>
-        ) : null}
+          ) : null}
         <Button
           type="link"
           className="relative bottom-0 right-0"

@@ -1,10 +1,10 @@
 import { displayFieldKey } from './instanceViewColumns';
 
 export const isUrlColonyObject = (name?: string | null): boolean =>
-  name === 'Process' || name === 'Pod' || name === 'Node';
+  name === 'Process' || name === 'Pod' || name === 'Node' || name === 'Wireless AP';
 
 export const isUrlSortObject = (name?: string | null): boolean =>
-  isUrlColonyObject(name) && name !== 'Process';
+  name === 'Pod' || name === 'Node';
 
 export const readUrlColonyIds = (
   searchParams: Pick<URLSearchParams, 'get'>,

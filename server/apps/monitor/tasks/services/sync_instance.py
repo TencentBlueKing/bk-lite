@@ -1,3 +1,5 @@
+import re
+
 from django.utils import timezone
 
 from apps.core.logger import celery_logger as logger
@@ -13,6 +15,9 @@ from apps.monitor.services.child_instance_discovery import (
     parent_promql_labels,
 )
 from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
+
+# 只有发现查询在 by(...) 里显式列出 resource_name 的对象才按它命名。原始选择器带回的同名标签不算。
+RESOURCE_NAME_GROUPING_RE = re.compile(r"\bby\s*\([^)]*\bresource_name\b")
 
 
 class SyncInstance:
@@ -91,6 +96,7 @@ class SyncInstance:
             query = monitor_info["default_metric"]
             if not query:
                 continue
+            names_from_resource = bool(RESOURCE_NAME_GROUPING_RE.search(query))
             if scoped_labels:
                 query = inject_promql_label_matchers(query, scoped_labels)
             try:
@@ -116,7 +122,7 @@ class SyncInstance:
                 else:
                     parent_values = ()
                 instance_id = tuple(metric_info["metric"].get(i) for i in monitor_info["instance_id_keys"])
-                resource_name = str(metric_labels.get("resource_name") or "").strip()
+                resource_name = str(metric_labels.get("resource_name") or "").strip() if names_from_resource else ""
                 if resource_name:
                     instance_name = resource_name[: MonitorObjConstants.INSTANCE_NAME_MAX_LENGTH]
                     name_from_resource = True
@@ -266,14 +272,14 @@ class SyncInstance:
             return 0
         now = timezone.now()
         changed = []
-        rows = MonitorInstance.objects.filter(id__in=list(desired), auto=True, is_deleted=False).only("id", "name")
-        for row in rows:
-            new_name = desired[row.id]
-            if row.name == new_name:
-                continue
-            row.name = new_name
-            row.updated_at = now
-            changed.append(row)
+        for batch in self._batches(desired):
+            for row in MonitorInstance.objects.filter(id__in=batch, auto=True, is_deleted=False).only("id", "name"):
+                new_name = desired[row.id]
+                if row.name == new_name:
+                    continue
+                row.name = new_name
+                row.updated_at = now
+                changed.append(row)
         if changed:
             MonitorInstance.objects.bulk_update(
                 changed,
@@ -284,26 +290,43 @@ class SyncInstance:
 
     def _inherit_missing_parent_organizations(self, metrics_instance_map):
         """全量对账里，还没有组织的派生实例继承父实例的组织。已有组织的不覆盖。"""
-        by_parent = {}
-        for instance_id, item in metrics_instance_map.items():
-            parent_instance_id = item.get("parent_instance_id") or ""
-            if parent_instance_id:
-                by_parent.setdefault(parent_instance_id, set()).add(instance_id)
-        if not by_parent:
+        parent_by_child = {
+            instance_id: item["parent_instance_id"] for instance_id, item in metrics_instance_map.items() if item.get("parent_instance_id")
+        }
+        if not parent_by_child:
             return 0
-        child_ids = [instance_id for ids in by_parent.values() for instance_id in ids]
-        already = set(
-            MonitorInstanceOrganization.objects.filter(monitor_instance_id__in=child_ids).values_list(
+        assigned = set()
+        for batch in self._batches(parent_by_child):
+            assigned.update(MonitorInstanceOrganization.objects.filter(monitor_instance_id__in=batch).values_list("monitor_instance_id", flat=True))
+        missing = {child: parent for child, parent in parent_by_child.items() if child not in assigned}
+        if not missing:
+            return 0
+        parent_organizations = {}
+        for batch in self._batches(set(missing.values())):
+            for parent_id, organization in MonitorInstanceOrganization.objects.filter(monitor_instance_id__in=batch).values_list(
                 "monitor_instance_id",
-                flat=True,
+                "organization",
+            ):
+                parent_organizations.setdefault(parent_id, []).append(organization)
+        relations = [
+            MonitorInstanceOrganization(monitor_instance_id=child, organization=organization)
+            for child, parent in missing.items()
+            for organization in parent_organizations.get(parent, [])
+        ]
+        if relations:
+            MonitorInstanceOrganization.objects.bulk_create(
+                relations,
+                batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE,
+                ignore_conflicts=True,
             )
-        )
-        copied = 0
-        for parent_instance_id, ids in by_parent.items():
-            missing = ids - already
-            if missing:
-                copied += copy_parent_organizations(parent_instance_id, missing)
-        return copied
+        return len(relations)
+
+    @staticmethod
+    def _batches(ids):
+        ordered = sorted(ids)
+        size = DatabaseConstants.BULK_CREATE_BATCH_SIZE
+        for offset in range(0, len(ordered), size):
+            yield ordered[offset : offset + size]
 
     def run(self):
         """更新监控实例"""

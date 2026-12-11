@@ -202,6 +202,46 @@ def test_resource_name_names_new_instance_and_refreshes_auto_instance(mocker):
     assert manual.name == "手工名称"
 
 
+def test_raw_selector_resource_name_label_does_not_rename(mocker):
+    parent_object = MonitorObject.objects.create(
+        name="RawParent",
+        level="base",
+        default_metric="any({instance_type='raw_parent'}) by (instance_id)",
+        instance_id_keys=["instance_id"],
+    )
+    child_object = MonitorObject.objects.create(
+        name="RawChild",
+        level="derivative",
+        parent=parent_object,
+        default_metric="raw_vm_gauge{resource_type='raw_vm'}",
+        instance_id_keys=["instance_id", "resource_id"],
+    )
+    _parent(parent_object, "('cn-01',)", "cn-01", [])
+    kept = MonitorInstance.objects.create(
+        id="('cn-01', 'vm-1')",
+        name="手改的名字",
+        monitor_object=child_object,
+        auto=True,
+    )
+    mocker.patch(
+        "apps.monitor.tasks.services.sync_instance.VictoriaMetricsAPI.query",
+        side_effect=_query(
+            {
+                "raw_vm_gauge": [
+                    {"metric": {"instance_id": "cn-01", "resource_id": "vm-1", "resource_name": "vm-real"}},
+                    {"metric": {"instance_id": "cn-01", "resource_id": "vm-2", "resource_name": "vm-new"}},
+                ]
+            }
+        ),
+    )
+
+    SyncInstance().run()
+
+    kept.refresh_from_db()
+    assert kept.name == "手改的名字"
+    assert MonitorInstance.objects.get(id="('cn-01', 'vm-2')").name == "cn-01__vm-2"
+
+
 def test_missing_resource_name_does_not_rename(mocker):
     parent_object, child_object = _tree()
     _parent(parent_object, "('ac-01',)", "ac-01", [])

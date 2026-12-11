@@ -188,6 +188,10 @@
           "sort_order": 0,
           "metrics": [
             {
+              "plugin": "Wireless Huawei AC SNMP",
+              "metric": "wlan_ap_run_state"
+            },
+            {
               "plugin": "Wireless Aruba Instant SNMP",
               "metric": "wireless_ap_state"
             }
@@ -197,6 +201,10 @@
           "name": "AP CPU",
           "sort_order": 1,
           "metrics": [
+            {
+              "plugin": "Wireless Huawei AC SNMP",
+              "metric": "wlan_ap_cpu_usage"
+            },
             {
               "plugin": "Wireless Aruba Instant SNMP",
               "metric": "device_cpu_usage"
@@ -208,8 +216,22 @@
           "sort_order": 2,
           "metrics": [
             {
+              "plugin": "Wireless Huawei AC SNMP",
+              "metric": "wlan_ap_mem_usage"
+            },
+            {
               "plugin": "Wireless Aruba Instant SNMP",
               "metric": "device_memory_usage"
+            }
+          ]
+        },
+        {
+          "name": "AP Online Users",
+          "sort_order": 3,
+          "metrics": [
+            {
+              "plugin": "Wireless Huawei AC SNMP",
+              "metric": "wlan_ap_online_user_num"
             }
           ]
         }
