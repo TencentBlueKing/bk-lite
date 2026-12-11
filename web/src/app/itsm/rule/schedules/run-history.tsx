@@ -66,7 +66,7 @@ export function ScheduleRunHistory({ target, onClose }: { target: ScheduleHistor
         { title: t('itsm.scheduleHistory.task'), dataIndex: 'schedule_name' },
         { title: t('itsm.scheduleHistory.scheduledTime'), dataIndex: 'due_at', render: value => formatTicketTime(value, locale) },
         { title: t('itsm.scheduleHistory.finishedTime'), dataIndex: 'finished_at', render: value => value ? formatTicketTime(value, locale) : '—' },
-        { title: t('itsm.scheduleHistory.status'), dataIndex: 'status', render: (_value, row) => <Tag color={STATUS[row.status]}>{t(`itsm.scheduleHistory.${row.status}`)}</Tag> },
+        { title: t('itsm.scheduleHistory.status'), dataIndex: 'status', render: (_value, row) => <Tag bordered={false} color={STATUS[row.status]}>{t(`itsm.scheduleHistory.${row.status}`)}</Tag> },
         { title: t('itsm.scheduleHistory.ticket'), dataIndex: 'ticket_id', render: (_value, row) => row.ticket_id ? <Link href={`/itsp/tickets/${row.ticket_id}`}>{t('itsm.scheduleHistory.viewTicket')}</Link> : '—' },
         { title: t('itsm.scheduleHistory.message'), dataIndex: 'message', render: value => value || '—' },
       ]}

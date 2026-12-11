@@ -24,9 +24,13 @@ beforeEach(() => {
 });
 it('启用服务从有效处理组选取办理人，保留独立的服务可见组', async () => {
   renderItsm(<ServiceManagePage />);
-  fireEvent.click(await screen.findByRole('switch', { name: '启用事件管理' }));
+  const switches = await screen.findAllByRole('switch');
+  expect(switches.length).toBeGreaterThan(0);
+  expect(switches.every(item => item.className.includes('ant-switch-small') && item.className.includes('min-w-9'))).toBe(true);
+  fireEvent.click(screen.getByRole('switch', { name: '启用事件管理' }));
   expect(api.createService).not.toHaveBeenCalled();
   const drawer = await screen.findByRole('dialog');
+  expect(within(drawer).getByRole('switch', { name: '启用' }).className).not.toContain('ant-switch-small');
   const save = within(drawer).getByRole('button', { name: /保\s*存/ });
   expect(save).toHaveProperty('disabled', true);
   fireEvent.mouseDown(within(drawer).getByRole('combobox', { name: '服务处理组' }));

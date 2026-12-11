@@ -85,7 +85,7 @@ export function TicketExportHistory({ onClose }: { onClose: () => void }) {
 
   const columns: TableColumnsType<TicketExportRecord> = [
     { title: t('itsm.ticketExportHistory.submittedAt'), dataIndex: 'created_at', width: 150, className: 'tabular-nums', render: value => dayjs(value).format('YYYY-MM-DD HH:mm:ss') },
-    { title: t('itsm.ticketExportHistory.status'), dataIndex: 'status', width: 85, render: (value: TicketExportRecord['status']) => <Tag color={STATUS[value].color}>{t(STATUS[value].label)}</Tag> },
+    { title: t('itsm.ticketExportHistory.status'), dataIndex: 'status', width: 85, render: (value: TicketExportRecord['status']) => <Tag bordered={false} color={STATUS[value].color}>{t(STATUS[value].label)}</Tag> },
     { title: t('itsm.ticketExportHistory.ticketCount'), dataIndex: 'count', width: 75, className: 'tabular-nums',
       render: (value, item) => item.status === 'done' ? value : '—' },
     { title: t('itsm.ticketExportHistory.fileOrNote'), render: (_, item) => <span className="break-all">

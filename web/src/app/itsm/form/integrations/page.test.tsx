@@ -37,7 +37,8 @@ it('只读用户不能新增或执行', async () => {
   api.listIntegrations.mockResolvedValue({ items: [item], can_add: false, can_edit: false });
   render(<Page />); await screen.findByText('查询工单');
   expect(screen.queryByRole('button', { name: '新建' })).toBeNull();
-  expect(screen.getByRole('link', { name: '查询工单' }).getAttribute('href')).toBe('/itsp/form/integrations/1/configure');
+  expect(screen.queryByRole('link', { name: '查询工单' })).toBeNull();
+  expect(screen.getByRole('button', { name: '查询工单' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '记录' }));
   expect(router.push).toHaveBeenCalledWith('/itsp/form/integrations/1/records');cleanup();render(<Workspace integrationId="1" mode="records" />);
   const run = await screen.findByRole('button', { name: /执行测试/ });
@@ -57,8 +58,8 @@ it('调试提交 JSON 参数并显示结果', async () => {
 it('外部 API 配置入口与平台网关分开', async () => {
   render(<Page />); await screen.findByText('查询工单');
   fireEvent.click(screen.getByRole('button', { name: '新建' }));
-  expect(router.push).toHaveBeenCalledWith('/itsp/form/integrations/new-api/configure');cleanup();render(<Workspace integrationId="new-api" />);
-  fireEvent.mouseDown(screen.getByRole('combobox', { name: 'API 来源' }));
+  expect(router.push).not.toHaveBeenCalled();
+  fireEvent.mouseDown(await screen.findByRole('combobox', { name: 'API 来源' }));
   fireEvent.click(await screen.findByText('外部 API', { selector: '.ant-select-item-option-content' }));
   fireEvent.change(screen.getByRole('textbox', { name: '集成名称' }), { target: { value: '外部查询' } });
   fireEvent.change(screen.getByRole('textbox', { name: '外部 API 地址' }), { target: { value: 'https://api.example.com/items' } });
@@ -72,6 +73,23 @@ it('列表不预加载网关目录，调试页仅加载一次所需目录', asyn
   cleanup(); render(<Workspace integrationId="1" mode="records" />);
   await screen.findByRole('textbox', { name: '调试参数' });
   await waitFor(() => expect(api.integrationCatalog).toHaveBeenCalledTimes(1));
+});
+
+it('配置在列表页的抽屉里打开，不离开当前页', async () => {
+  render(<Page />); await screen.findByText('查询工单');
+  fireEvent.click(screen.getByRole('button', { name: '配置' }));
+  expect(router.push).not.toHaveBeenCalled();
+  expect((await screen.findByRole('textbox', { name: '集成名称' }) as HTMLInputElement).value).toBe('查询工单');
+  expect(api.getIntegration).toHaveBeenCalledWith(1);
+});
+
+it('只读用户打开配置抽屉时不能保存', async () => {
+  api.listIntegrations.mockResolvedValue({ items: [item], can_add: false, can_edit: false });
+  render(<Page />);
+  await screen.findByText('查询工单');
+  fireEvent.click(screen.getByRole('button', { name: '查看' }));
+  const save = await screen.findByRole('button', { name: /保\s*存/ });
+  expect((save as HTMLButtonElement).disabled).toBe(true);
 });
 
 it('英文集成配置显示本地化标签', async () => {

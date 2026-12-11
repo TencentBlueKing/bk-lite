@@ -112,7 +112,7 @@ export default function SlaRulePage() {
           ? <Switch aria-label={t('itsm.rule.slaPage.enablePolicyFor', undefined, { name: item.name })} checked={value} onChange={checked => {
             void saveSla({ policy_id: item.id, is_enabled: checked }).then(load).catch((error: unknown) => showItsmError(error, t('itsm.common.saveFailed'), message.error));
           }} />
-          : <Tag color={item.workflow_id && value ? 'success' : 'default'}>{item.workflow_id && value ? t('itsm.admin.enabled') : t('itsm.rule.slaPage.disabled')}</Tag> },
+          : <Tag bordered={false} color={item.workflow_id && value ? 'success' : 'default'}>{item.workflow_id && value ? t('itsm.admin.enabled') : t('itsm.rule.slaPage.disabled')}</Tag> },
         ...(canEdit ? [{ title: t('itsm.common.action'), key: 'actions', width: 120, render: (_value: unknown, item: PolicyItem) => <ItsmRowActions items={[
           { key: 'edit', kind: 'edit', label: t('itsm.rule.slaPage.editPolicy'), onClick: () => edit(item) },
         ]} /> }] : []),

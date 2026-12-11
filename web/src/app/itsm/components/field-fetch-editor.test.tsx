@@ -36,11 +36,16 @@ it.each([['radio','选项来源'],['number','自动填值'],['table','行数据�
   expect(screen.getByText('高级设置').closest('details')?.open).toBe(false);
   expect(screen.queryByText('数据来源与联动')).toBeNull();
 });
+it('未选择资源时不能测试或验证映射', async () => {
+  render(<FieldFetchSettings field={{ key: 'x', type: 'radio', label: '测试字段', fetch: { source: 'integration', integration_kind: 'api', mode: 'options' } }} fields={[]} patch={vi.fn()} />);
+  expect((await screen.findByRole('button', { name: '验证映射' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: '测试并选择' }) as HTMLButtonElement).disabled).toBe(true);
+});
 it('API 测试后从返回字段下拉选择名称和值，再验证映射', async () => {
   api.fetchField.mockResolvedValueOnce({ sample: { data: { items: [{ id: 7, title: '工单七' }] } } }).mockResolvedValueOnce({ options: [{ value: 7, label: '工单七' }], receipt: 'private' });
   render(<Editor />);
-  fireEvent.click(await screen.findByRole('button', { name: '测试并选择返回字段' }));
-  await screen.findByText('已获取样本，请确认下方映射；最多展示 3 行。');
+  fireEvent.click(await screen.findByRole('button', { name: '测试并选择' }));
+  await screen.findByText('获取成功');
   expect(api.fetchField.mock.calls[0][0]).toMatchObject({ preview: true, inspect: true, field: 'x' });
   expect(within(screen.getByLabelText('显示名称')).getByRole('option', { name: 'title · string' })).toBeTruthy();
   fireEvent.change(screen.getByLabelText('显示名称'), { target: { value: 'title' } });
@@ -53,8 +58,8 @@ it('API 测试后从返回字段下拉选择名称和值，再验证映射', asy
 it('数值填充值只展示数值路径，数据表自动切换为列下拉', async () => {
   api.fetchField.mockResolvedValue({ sample: { name: '设备', amount: 42 } });
   render(<Editor type="number" />);
-  fireEvent.click(await screen.findByRole('button', { name: '测试并选择返回字段' }));
-  await screen.findByText('已获取样本，请确认下方映射；最多展示 3 行。');
+  fireEvent.click(await screen.findByRole('button', { name: '测试并选择' }));
+  await screen.findByText('获取成功');
   expect(within(screen.getByLabelText('填充值')).queryByRole('option', { name: 'name · string' })).toBeNull();
   expect(within(screen.getByLabelText('填充值')).getByRole('option', { name: 'amount · number' })).toBeTruthy();
   fireEvent.change(screen.getByLabelText('自动填值'), { target: { value: 'table' } });
@@ -65,8 +70,8 @@ it('数值填充值只展示数值路径，数据表自动切换为列下拉', a
 it('表格可先获取样本再配置列，不要求事先填写路径', async () => {
   api.fetchField.mockResolvedValue({ sample: [{ amount: 42, name: '设备' }] });
   render(<Editor type="table" />);
-  fireEvent.click(await screen.findByRole('button', { name: '测试并选择返回字段' }));
-  await screen.findByText('已获取样本，请确认下方映射；最多展示 3 行。');
+  fireEvent.click(await screen.findByRole('button', { name: '测试并选择' }));
+  await screen.findByText('获取成功');
   expect(within(screen.getByLabelText('列：金额')).queryByRole('option', { name: 'name · string' })).toBeNull();
   fireEvent.change(screen.getByLabelText('列：金额'), { target: { value: 'amount' } });
   expect(JSON.parse(screen.getByTestId('schema').textContent || '{}').fetch.columns).toEqual({ amount: 'amount' });
@@ -75,10 +80,10 @@ it('切换来源清除样本并忽略旧请求，字典不显示路径配置', a
   let finish!: (value: unknown) => void;
   api.fetchField.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
   render(<Editor />);
-  fireEvent.click(await screen.findByRole('button', { name: '测试并选择返回字段' }));
+  fireEvent.click(await screen.findByRole('button', { name: '测试并选择' }));
   fireEvent.change(screen.getByLabelText('选项来源'), { target: { value: 'dictionary' } });
   await waitFor(() => { finish({ sample: [{ id: 1, name: '旧结果' }] }); });
-  expect(screen.queryByText('已获取样本，请确认下方映射；最多展示 3 行。')).toBeNull();
+  expect(screen.queryByText('获取成功')).toBeNull();
   expect(screen.queryByLabelText('显示名称')).toBeNull();
   expect(screen.queryByLabelText('手动列表路径')).toBeNull();
 });
@@ -86,7 +91,7 @@ it('专用人员字段隐藏取数，旧错误配置可移除', async () => {
   const patch = vi.fn();
   const { rerender } = render(<FieldFetchEditor field={{ key: 'u', type: 'user', label: '人员' }} fields={[]} patch={patch} />);
   await waitFor(() => expect(api.fieldCatalog).toHaveBeenCalled());
-  expect(screen.queryByRole('button', { name: '测试并选择返回字段' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '测试并选择' })).toBeNull();
   rerender(<FieldFetchEditor field={{ key: 'u', type: 'user', label: '人员', fetch: { source: 'dictionary', mode: 'options' } }} fields={[]} patch={patch} />);
   fireEvent.click(await screen.findByRole('button', { name: '移除无效配置' }));
   expect(patch).toHaveBeenCalledWith('u', { fetch: undefined });
@@ -127,6 +132,21 @@ it('未创建集成的网关接口可直接选择并使用其参数定义', asyn
   expect(screen.getByText('keyword')).toBeTruthy();
 });
 
+it('操作指引贴在弹框侧面，两处入口共用一块', async () => {
+  const field: FormFieldSchema = { key: 'x', type: 'radio', label: '单选', fetch: { source: 'integration', integration_kind: 'api', mode: 'options', integration_id: 1 } };
+  render(<FieldFetchEditor field={field} fields={[field]} patch={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: /设\s*置/ }));
+  const dialog = await screen.findByRole('dialog');
+  expect(screen.queryByText('参考示例（不会修改当前配置）')).toBeNull();
+  fireEvent.click(within(dialog).getByRole('button', { name: '不会配置？查看操作指引' }));
+  expect(await screen.findByText('参考示例（不会修改当前配置）')).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole('button', { name: '高级设置怎么填？' }));
+  expect(screen.getByText('输入行数据与脚本参数')).toBeTruthy();
+  expect(screen.queryByText('参考示例（不会修改当前配置）')).toBeNull();
+  fireEvent.click(within(dialog).getByRole('button', { name: '高级设置怎么填？' }));
+  expect(screen.queryByText('输入行数据与脚本参数')).toBeNull();
+});
+
 it('打开取数设置复用已加载目录，不重复查询', async () => {
   const field: FormFieldSchema = { key: 'x', type: 'radio', label: '单选', fetch: { source: 'integration', integration_kind: 'api', mode: 'options', integration_id: 1 } };
   render(<FieldFetchEditor field={field} fields={[field]} patch={vi.fn()} />);
@@ -145,6 +165,6 @@ it('子表单参数从同行选择，测试使用子字段路径和单行值', a
   expect(options.getByRole('option',{name:'机房 (region)',hidden:true})).toBeTruthy();
   expect(options.queryByRole('option',{name:'外层 (outside)',hidden:true})).toBeNull();
   fireEvent.change(screen.getByLabelText('测试行数据（JSON）'),{target:{value:'{"region":"北京"}'}});
-  fireEvent.click(screen.getByRole('button',{name:'测试并选择返回字段'}));
+  fireEvent.click(screen.getByRole('button',{name:'测试并选择'}));
   await waitFor(() => expect(api.fetchField).toHaveBeenCalledWith(expect.objectContaining({field:'vms.size',values:{vms:[{region:'北京'}]}})));
 });

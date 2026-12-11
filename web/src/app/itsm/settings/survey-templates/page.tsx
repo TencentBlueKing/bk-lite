@@ -1,6 +1,6 @@
 'use client';
 
-import { DeleteOutlined } from '@ant-design/icons';
+import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { showItsmError } from '@/app/itsm/components/error-feedback';
 import { Alert, App, Button, Checkbox, Input, Tag } from 'antd';
 import { FieldTip } from '@/app/itsm/components/field-row';
@@ -98,7 +98,7 @@ export default function SurveyTemplatesPage() {
       columns={[
         { title: t('itsm.settings.surveyTemplates.templateName'), key: 'name', render: (_, template) => <ItsmListEntry onClick={() => open(template)}>{template.name}</ItsmListEntry> },
         { title: t('itsm.settings.surveyTemplates.customQuestionCount'), key: 'count', render: (_, template) => Array.isArray(template.questions) ? template.questions.length : 0 },
-        { title: t('itsm.settings.surveyTemplates.status'), key: 'active', render: (_, template) => template.id === data.items[0]?.id ? <Tag color="processing">{t('itsm.settings.surveyTemplates.currentTemplate')}</Tag> : '—' },
+        { title: t('itsm.settings.surveyTemplates.status'), key: 'active', render: (_, template) => template.id === data.items[0]?.id ? <Tag bordered={false} color="processing">{t('itsm.settings.surveyTemplates.currentTemplate')}</Tag> : '—' },
         { title: t('itsm.common.action'), key: 'actions', width: 160, fixed: 'right', render: (_, template) => <ItsmRowActions items={[
           { key: 'edit', label: t('itsm.common.edit'), kind: 'edit', hidden: !data.can_edit, onClick: () => open(template) },
           { key: 'delete', label: t('itsm.common.delete'), kind: 'delete', hidden: !data.can_delete, danger: true,
@@ -121,6 +121,11 @@ export default function SurveyTemplatesPage() {
           {nameError && <p role="alert" className="m-0 text-xs leading-5 text-[var(--color-fail)]">{nameError}</p>}
         </div>
         <div className="flex flex-col gap-3">
+          <div className="flex min-h-8 items-center justify-between gap-3">
+            <span className="leading-5 text-[var(--color-text-2)]">{t('itsm.settings.surveyTemplates.questions')}</span>
+            {!readOnly && <Button type="text" size="small" className="shrink-0 px-1" icon={<PlusOutlined />} aria-label={t('itsm.settings.surveyTemplates.addQuestion')} disabled={editor.questions.length >= 20}
+              onClick={() => setEditor({ ...editor, questions: [...editor.questions, { id: uuidv4(), title: '', required: false }] })}>{t('itsm.settings.surveyTemplates.addQuestion')}</Button>}
+          </div>
           {editor.questions.map((question, index) => <div key={question.id}
             className="flex flex-wrap items-center gap-3 rounded-lg bg-[var(--color-fill-1)] p-3">
             <label className="flex min-w-48 flex-1 flex-col gap-2">
@@ -137,8 +142,6 @@ export default function SurveyTemplatesPage() {
             {!readOnly && <Button type="text" danger icon={<DeleteOutlined />} aria-label={t('itsm.settings.surveyTemplates.deleteQuestion', undefined, { index: index + 1 })}
               onClick={() => setEditor({ ...editor, questions: editor.questions.filter(item => item.id !== question.id) })} />}
           </div>)}
-          {!readOnly && <Button className="self-start" disabled={editor.questions.length >= 20}
-            onClick={() => setEditor({ ...editor, questions: [...editor.questions, { id: uuidv4(), title: '', required: false }] })}>{t('itsm.settings.surveyTemplates.addQuestion')}</Button>}
         </div>
       </div>}
     </ItsmDrawer>

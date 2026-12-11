@@ -103,7 +103,7 @@ function PortalSkeleton({ label }: { label: string }) {
       <Bone hero className="portal-hero-search mt-4 h-11 w-full max-w-[600px] rounded-[10px]" />
     </div>
     <div aria-hidden="true" className="grid grid-cols-2 gap-4 md:grid-cols-4">
-      {Array.from({ length: 4 }, (_, index) => <div key={index} className="portal-card portal-stat flex min-h-[92px] items-center gap-3 px-4">
+      {Array.from({ length: 4 }, (_, index) => <div key={index} className="portal-card portal-stat flex min-h-[80px] items-center gap-3 px-4">
         <Bone className="size-10 shrink-0 rounded-[10px]" />
         <div className="min-w-0">
           <Bone className="h-3.5 w-16 rounded-md" />

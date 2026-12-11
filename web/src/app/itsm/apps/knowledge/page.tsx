@@ -84,7 +84,7 @@ function articleFormValue(drawer: ArticleDrawer) {
 
 function StatusTag({ status }: { status: Status }) {
   const { t } = useTranslation();
-  return <Tag color={status === 'published' ? 'success' : undefined}>{t(`itsm.knowledge.${status}`)}</Tag>;
+  return <Tag bordered={false} color={status === 'published' ? 'success' : undefined}>{t(`itsm.knowledge.${status}`)}</Tag>;
 }
 
 export default function KnowledgePage() {
