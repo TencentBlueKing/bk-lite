@@ -1,6 +1,6 @@
-import React from 'react';
-import { Button, Popconfirm, Popover, Tag } from 'antd';
-import { ColumnsType } from 'antd/es/table';
+import React, { Fragment } from 'react';
+import { Button, Popconfirm, Popover } from 'antd';
+import { ColumnType } from 'antd/es/table';
 import PermissionWrapper from '@/components/permission';
 import UserAvatar from '@/components/user-avatar';
 import type { Key } from 'react';
@@ -9,6 +9,7 @@ import { isModuleBuiltinRole, moduleRoleLabel } from '@/app/system-manager/utils
 import { canDirectlyDeleteUser } from '@/app/system-manager/utils/userDeleteGuards';
 
 const VISIBLE_APP_ROLE_ROWS = 2;
+const APP_ADMIN_ROLE = 'admin';
 
 type EncodedRole = string | { name?: string };
 
@@ -24,16 +25,19 @@ interface AppRoleLine {
   tags: AppRoleTag[];
 }
 
+const UNSCOPED_APP_KEY = 'default';
+
 const splitEncodedRole = (role: EncodedRole) => {
   const encoded = (typeof role === 'string' ? role : role.name || '').trim();
   const parts = encoded.split('@@');
   if (parts.length >= 2) {
+    const appKey = parts.slice(0, -1).join('@@');
     return {
-      appKey: parts.slice(0, -1).join('@@'),
+      appKey: appKey || UNSCOPED_APP_KEY,
       roleName: parts[parts.length - 1],
     };
   }
-  return { appKey: 'default', roleName: encoded };
+  return { appKey: UNSCOPED_APP_KEY, roleName: encoded };
 };
 
 const collectAppRoleLines = (
@@ -60,69 +64,90 @@ const collectAppRoleLines = (
   return order.map((appKey) => ({
     appKey,
     appLabel: appDisplayNameMap.get(appKey) || appKey,
-    tags: (namesByApp.get(appKey) || []).map((name) => ({
-      name,
-      label: moduleRoleLabel(name, t),
-      module: isModuleBuiltinRole(name),
-    })),
+    tags: (namesByApp.get(appKey) || [])
+      .map((name) => ({
+        name,
+        label: appKey === UNSCOPED_APP_KEY && name === APP_ADMIN_ROLE
+          ? t('system.user.form.superuser', '超级管理员')
+          : moduleRoleLabel(name, t),
+        module: isModuleBuiltinRole(name),
+      }))
+      .sort((left, right) => {
+        const rank = (tag: AppRoleTag) => (tag.name === APP_ADMIN_ROLE ? 0 : tag.module ? 1 : 2);
+        return rank(left) - rank(right);
+      }),
   }));
 };
 
-function AppRoleTags({ tags, grow = false }: { tags: AppRoleTag[]; grow?: boolean }) {
-  return (
-    <span className={grow ? 'flex min-w-0 flex-1 flex-wrap items-center gap-1' : 'flex flex-wrap items-center gap-1'}>
-      {tags.map((tag) => (
-        tag.module ? (
-          <span key={tag.name} className="text-xs leading-5 text-[var(--color-primary)]">{tag.label}</span>
-        ) : (
-          <Tag
-            key={tag.name}
-            className="m-0 border-0 bg-[var(--color-fill-2)] text-xs text-[var(--color-text-2)]"
-          >
-            {tag.label}
-          </Tag>
-        )
-      ))}
-    </span>
-  );
-}
+const APP_NAME_CLASS = 'text-xs leading-5 text-[var(--color-text-1)]';
+const ROLE_CHIP_CLASS = 'inline-flex h-5 items-center rounded bg-[var(--color-fill-2)] px-1.5 text-xs leading-5 text-[var(--color-text-2)]';
+const PLATFORM_ADMIN_CLASS = 'inline-flex h-5 items-center rounded bg-[color-mix(in_srgb,var(--color-primary)_14%,var(--color-bg))] px-1.5 text-xs leading-5 text-[color-mix(in_srgb,var(--color-primary)_78%,var(--color-bg))]';
 
 function AppRoleLines({
   lines,
-  expandLabel,
+  t,
   fitContent = false,
 }: {
   lines: AppRoleLine[];
-  expandLabel?: string;
+  t: TableColumnsProps['t'];
   fitContent?: boolean;
 }) {
-  const visible = expandLabel ? lines.slice(0, VISIBLE_APP_ROLE_ROWS) : lines;
-  const showExpand = Boolean(expandLabel) && lines.length > VISIBLE_APP_ROLE_ROWS;
+  const hiddenCount = Math.max(0, lines.length - VISIBLE_APP_ROLE_ROWS);
+  const showExpand = !fitContent && hiddenCount > 0;
+  const visible = showExpand ? lines.slice(0, VISIBLE_APP_ROLE_ROWS) : lines;
   return (
-    <div className={fitContent ? 'flex w-max flex-col gap-1' : 'flex w-full flex-col gap-1'}>
-      {visible.map((line, index) => (
-        <div key={line.appKey} className={fitContent ? 'flex items-start gap-2' : 'flex w-full items-start gap-2'}>
-          <span className="shrink-0 text-xs leading-5 text-[var(--color-text-1)]">{line.appLabel}</span>
-          <AppRoleTags tags={line.tags} grow={!fitContent} />
-          {showExpand && index === visible.length - 1 && (
-            <Popover
-              placement="bottomRight"
-              trigger="click"
-              arrow={false}
-              autoAdjustOverflow={false}
-              content={<AppRoleLines lines={lines} fitContent />}
+    <div
+      className="w-max"
+      style={{
+        display: 'inline-grid',
+        gridTemplateColumns: 'max-content max-content',
+        columnGap: 16,
+        rowGap: 4,
+        alignItems: 'center',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {visible.map((line, index) => {
+        const expand = showExpand && index === visible.length - 1 ? (
+          <Popover
+            placement="bottomRight"
+            trigger="hover"
+            arrow={false}
+            autoAdjustOverflow
+            getPopupContainer={() => document.body}
+            content={<AppRoleLines lines={lines} t={t} fitContent />}
+          >
+            <button
+              type="button"
+              className="ml-1 cursor-pointer border-0 bg-transparent p-0 text-xs leading-5 text-[var(--color-primary)]"
+              onClick={(event) => event.stopPropagation()}
             >
-              <button
-                type="button"
-                className="ml-auto shrink-0 cursor-pointer border-0 bg-transparent p-0 text-xs leading-5 text-[var(--color-primary)]"
-                onClick={(event) => event.stopPropagation()}
-              >
-                {expandLabel}
-              </button>
-            </Popover>
-          )}
-        </div>
-      ))}
+              {t('common.expand', '展开')}
+            </button>
+          </Popover>
+        ) : null;
+        const unscoped = line.appKey === UNSCOPED_APP_KEY;
+        const platformAdmin = unscoped ? line.tags.find((tag) => tag.name === APP_ADMIN_ROLE) : undefined;
+        const roleTags = (platformAdmin ? line.tags.filter((tag) => tag.name !== APP_ADMIN_ROLE) : line.tags);
+        const tags = (
+          <span className="flex items-center gap-1">
+            {roleTags.map((tag) => (
+              <span key={tag.name} className={ROLE_CHIP_CLASS}>{tag.label}</span>
+            ))}
+            {expand}
+          </span>
+        );
+        return (
+          <Fragment key={line.appKey}>
+            {platformAdmin ? (
+              <span className={PLATFORM_ADMIN_CLASS}>{platformAdmin.label}</span>
+            ) : unscoped ? tags : (
+              <span className={APP_NAME_CLASS}>{line.appLabel}</span>
+            )}
+            {platformAdmin || !unscoped ? tags : <span />}
+          </Fragment>
+        );
+      })}
     </div>
   );
 }
@@ -149,7 +174,7 @@ export const createUserTableColumns = ({
   onChangeUserStatus,
   otpEnabled = false,
   convertToLocalizedTime,
-}: TableColumnsProps): ColumnsType<UserDataType> => {
+}: TableColumnsProps): Array<ColumnType<UserDataType> & { lockWidth?: boolean }> => {
   return [
     {
       title: t('system.user.table.username'),
@@ -235,6 +260,7 @@ export const createUserTableColumns = ({
       title: t('system.user.table.role'),
       dataIndex: 'roles',
       width: 300,
+      lockWidth: true,
       render: (_roles: UserDataType['roles'], record: UserDataType) => {
         const lines = collectAppRoleLines(
           record.roles,
@@ -243,12 +269,7 @@ export const createUserTableColumns = ({
           t,
         );
         if (lines.length === 0) return null;
-        return (
-          <AppRoleLines
-            lines={lines}
-            expandLabel={lines.length > VISIBLE_APP_ROLE_ROWS ? t('common.expand', '展开') : undefined}
-          />
-        );
+        return <AppRoleLines lines={lines} t={t} />;
       },
     },
     {

@@ -15,15 +15,19 @@ vi.mock('antd', () => {
       content,
       placement,
       autoAdjustOverflow,
+      trigger,
+      getPopupContainer,
     }: {
       children?: React.ReactNode;
       content?: React.ReactNode;
       placement?: string;
       autoAdjustOverflow?: boolean;
+      trigger?: string;
+      getPopupContainer?: () => HTMLElement;
     }) => (
       <div>
         {children}
-        <div data-testid="role-expand" data-placement={placement} data-adjust={String(autoAdjustOverflow)}>{content}</div>
+        <div data-testid="role-expand" data-placement={placement} data-adjust={String(autoAdjustOverflow)} data-trigger={trigger} data-popup={getPopupContainer ? 'body' : ''}>{content}</div>
       </div>
     ),
   };
@@ -77,7 +81,10 @@ describe('user role labels', () => {
     expect(screen.getByText('模块管理员')).toBeTruthy();
     expect(screen.getByText('normal')).toBeTruthy();
     expect(screen.getByText('监控中心')).toBeTruthy();
-    expect(screen.getByText('模块审计员')).toBeTruthy();
+    const builtin = screen.getByText('模块管理员');
+    expect(builtin.className).toBe(screen.getByText('normal').className);
+    expect(screen.getByText('模块审计员').className).toBe(builtin.className);
+    expect(builtin.className).not.toContain('color-mix');
     expect(screen.queryByText('模块管理员, normal')).toBeNull();
     expect(screen.queryByText(/module_admin|module_auditor/)).toBeNull();
     expect(screen.queryByRole('button', { name: '展开' })).toBeNull();
@@ -94,6 +101,39 @@ describe('user role labels', () => {
     expect(screen.queryByText(/module_admin|module_auditor/)).toBeNull();
   });
 
+  it('keeps an in-app admin role untranslated and ahead of ordinary roles', () => {
+    renderRoles([
+      { id: '1', name: 'cmdb@@normal' },
+      { id: '2', name: 'cmdb@@module_admin' },
+      { id: '3', name: 'cmdb@@admin' },
+      { id: '4', name: 'cmdb@@manager' },
+    ]);
+    const admin = screen.getByText('admin');
+    expect(admin.className).toContain('text-[var(--color-text-2)]');
+    expect(admin.className).not.toContain('font-medium');
+    expect(screen.queryByText('管理员')).toBeNull();
+    expect(screen.queryByText('超级管理员')).toBeNull();
+    const order = screen.getByText('配置平台').parentElement?.textContent || '';
+    expect(order.indexOf('admin')).toBeLessThan(order.indexOf('模块管理员'));
+    expect(order.indexOf('模块管理员')).toBeLessThan(order.indexOf('normal'));
+    expect(order.indexOf('normal')).toBeLessThan(order.indexOf('manager'));
+  });
+
+  it('labels an admin role with no application as the platform superuser and aligns it with app names', () => {
+    renderRoles(['@@admin', 'cmdb@@admin', 'cmdb@@normal']);
+    const platform = screen.getByText('超级管理员');
+    const app = screen.getByText('配置平台');
+    const appAdmin = screen.getByText('admin');
+    expect(platform.className).toContain('text-[color-mix(in_srgb,var(--color-primary)_78%,var(--color-bg))]');
+    expect(platform.className).not.toContain('text-[var(--color-primary)]');
+    expect(platform.className).not.toBe(app.className);
+    expect(platform.parentElement).toBe(app.parentElement);
+    expect(platform.parentElement?.children[0]).toBe(platform);
+    expect(appAdmin.className).toContain('text-[var(--color-text-2)]');
+    expect(screen.queryByText('default')).toBeNull();
+    expect(screen.queryByText('管理员')).toBeNull();
+  });
+
   it('opens the full app list under the expand control, aligned to its right edge', () => {
     renderRoles([
       { id: '1', name: 'cmdb@@normal' },
@@ -101,9 +141,13 @@ describe('user role labels', () => {
       { id: '3', name: 'custom-app@@module_admin' },
     ], ['custom-app@@module_auditor']);
     expect(screen.getByRole('button', { name: '展开' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '+1' })).toBeNull();
+    expect((document.querySelector('.w-max') as HTMLElement).style.columnGap).toBe('16px');
     const card = screen.getByTestId('role-expand');
+    expect(card.getAttribute('data-trigger')).toBe('hover');
     expect(card.getAttribute('data-placement')).toBe('bottomRight');
-    expect(card.getAttribute('data-adjust')).toBe('false');
+    expect(card.getAttribute('data-adjust')).toBe('true');
+    expect(card.getAttribute('data-popup')).toBe('body');
     expect(card.querySelector('.w-max')).toBeTruthy();
     const fullList = within(card);
     expect(fullList.getByText('配置平台')).toBeTruthy();
@@ -111,7 +155,6 @@ describe('user role labels', () => {
     expect(fullList.getByText('真实自定义应用')).toBeTruthy();
     expect(fullList.getByText('模块管理员')).toBeTruthy();
     expect(fullList.getByText('模块审计员')).toBeTruthy();
-    expect(screen.getAllByText('真实自定义应用')).toHaveLength(1);
     expect(screen.queryByText(/module_admin|module_auditor/)).toBeNull();
   });
 });

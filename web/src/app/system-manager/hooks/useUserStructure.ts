@@ -136,7 +136,7 @@ export function useUserTable(
   const [loading, setLoading] = useState<boolean>(true);
   const [total, setTotal] = useState<number>(0);
   const [currentPage, setCurrentPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(10);
+  const [pageSize, setPageSize] = useState<number>(20);
   const [searchValue, setSearchValue] = useState<string>('');
   const [employmentStatus, setEmploymentStatus] = useState<string>('');
   const employmentStatusRef = useRef('');
