@@ -9,7 +9,7 @@ import { useUserApi } from '@/app/system-manager/api/user';
 import { useClientData } from '@/context/client';
 import UserRolePermissionTab from '@/app/system-manager/components/user/userRolePermissionTab';
 import { clientsForRoleTree, processRoleTreeData } from '@/app/system-manager/utils/userFormUtils';
-import { USER_EDIT_DRAWER_WIDTH, USER_NEUTRAL_CHIP } from '@/app/system-manager/components/user/userDrawerVisual';
+import { USER_EDIT_DRAWER_WIDTH, orgKindChipClass, orgKindOf } from '@/app/system-manager/components/user/userDrawerVisual';
 
 interface ModalProps {
   onSuccess: () => void;
@@ -275,7 +275,7 @@ const GroupEditModal = forwardRef<GroupModalRef, ModalProps>(({
               {t('system.group.organizationKind')}
             </div>
             <div className="flex h-[22px] items-center">
-              <span className={USER_NEUTRAL_CHIP}>{kindLabel}</span>
+              <span className={orgKindChipClass(orgKindOf(syncSource, isVirtual), 'field')}>{kindLabel}</span>
             </div>
           </div>
         </div>

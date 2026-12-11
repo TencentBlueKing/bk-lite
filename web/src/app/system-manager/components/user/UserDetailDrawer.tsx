@@ -19,7 +19,7 @@ import { moduleRoleLabel } from '@/app/system-manager/utils/moduleRoles';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useUserApi } from '@/app/system-manager/api/user';
 import type { UserStatus } from '@/app/system-manager/types/user';
-import { USER_INHERIT_CHIP, USER_NEUTRAL_CHIP, USER_PRIMARY_CHIP } from '@/app/system-manager/components/user/userDrawerVisual';
+import { USER_INHERIT_CHIP, USER_NEUTRAL_CHIP, USER_PRIMARY_CHIP, orgKindChipClass, orgKindOf } from '@/app/system-manager/components/user/userDrawerVisual';
 
 interface DetailCustomField {
   key: string;
@@ -579,19 +579,13 @@ const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClo
                             <span className="truncate text-[13px] font-medium text-[var(--color-text-1)]">
                               {group.path || group.name}
                             </span>
-                            {group.sync_source != null ? (
-                              <span className={USER_PRIMARY_CHIP}>
-                                {t('system.user.detail.syncedGroup')}
-                              </span>
-                            ) : group.is_virtual ? (
-                              <span className={USER_NEUTRAL_CHIP}>
-                                {t('system.user.detail.virtualGroup')}
-                              </span>
-                            ) : (
-                              <span className={USER_NEUTRAL_CHIP}>
-                                {t('system.user.detail.normalGroup')}
-                              </span>
-                            )}
+                            <span className={orgKindChipClass(orgKindOf(group.sync_source, group.is_virtual), 'field')}>
+                              {group.sync_source != null
+                                ? t('system.user.detail.syncedGroup')
+                                : group.is_virtual
+                                  ? t('system.user.detail.virtualGroup')
+                                  : t('system.user.detail.normalGroup')}
+                            </span>
                           </div>
                           <RightOutlined
                             aria-hidden
