@@ -82,14 +82,34 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
       assetChange: assetChange.loadWidget,
       nodeStatus: nodeStatus.loadWidget,
     };
+    const apObject = objects.find((item) => item.name === 'Wireless AP');
+    const apParentLabel = Array.isArray(viewConfig.instance_id_values)
+      ? viewConfig.instance_id_values[0]
+      : '';
     const rightSlot = (
-      <Button
-        type="link"
-        className="relative bottom-0 right-0"
-        onClick={() => linkToDetial()}
-      >
-        {t('monitor.views.viewDashboard')}
-      </Button>
+      <>
+        {monitorName === 'Wireless' && apObject && apParentLabel ? (
+          <Button
+            type="link"
+            onClick={() => {
+              const params = new URLSearchParams({
+                objId: String(apObject.id),
+                'vm_params.instance_id': String(apParentLabel),
+              });
+              router.push(`/monitor/view?${params.toString()}`);
+            }}
+          >
+            {t('monitor.views.wirelessApList', 'AP 列表')}
+          </Button>
+        ) : null}
+        <Button
+          type="link"
+          className="relative bottom-0 right-0"
+          onClick={() => linkToDetial()}
+        >
+          {t('monitor.views.viewDashboard')}
+        </Button>
+      </>
     );
 
     useEffect(() => {

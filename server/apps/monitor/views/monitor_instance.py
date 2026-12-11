@@ -434,6 +434,44 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
 
         return WebUtils.response_success(data)
 
+    @action(methods=["get"], detail=False, url_path="wireless_ap_summary")
+    def wireless_ap_summary(self, request):
+        """当前用户可见的一台无线设备下，AP 子对象数量与状态。"""
+        raw_parent_id = request.GET.get("parent_instance_id")
+        if raw_parent_id in (None, ""):
+            raise BaseAppException("parent_instance_id is required")
+        wireless = MonitorObject.objects.filter(name="Wireless").only("id").first()
+        if wireless is None:
+            return WebUtils.response_success(
+                {
+                    "mode": "hidden",
+                    "parent_instance_id": "",
+                    "instance_id": "",
+                    "ap_object_id": None,
+                    "total": 0,
+                    "normal": 0,
+                    "fault": 0,
+                    "other": 0,
+                    "nodata": 0,
+                    "states_available": False,
+                }
+            )
+        scope = resolve_current_team_data_scope(request)
+        permission = (
+            {"team": list(scope.data_team_ids), "instance": []}
+            if request.user.is_superuser
+            else get_permission_rules(
+                request.user,
+                scope.current_team,
+                "monitor",
+                f"{PermissionConstants.INSTANCE_MODULE}.{wireless.id}",
+                include_children=scope.include_children,
+            )
+        )
+        from apps.monitor.services.wireless_ap_summary import summarize
+
+        return WebUtils.response_success(summarize(raw_parent_id, _monitor_catalog_queryset(request, permission, scope)))
+
     @action(methods=["post"], detail=False, url_path="(?P<monitor_object_id>[^/.]+)/display_metrics")
     @with_user_query_slot()
     def monitor_instance_display_metrics(self, request, monitor_object_id):

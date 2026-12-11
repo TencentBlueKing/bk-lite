@@ -1,8 +1,10 @@
+from django.utils import timezone
+
 from apps.core.logger import celery_logger as logger
 from apps.core.models.maintainer_info import maintainer_kwargs
 from apps.monitor.constants.database import DatabaseConstants
 from apps.monitor.constants.monitor_object import MonitorObjConstants
-from apps.monitor.models.monitor_object import MonitorObject, MonitorInstance, MonitorInstanceOrganization
+from apps.monitor.models.monitor_object import MonitorInstance, MonitorInstanceOrganization, MonitorObject
 from apps.monitor.services.auto_discovery_lifecycle import AutoDiscoveryLifecycleService
 from apps.monitor.services.child_instance_discovery import (
     copy_parent_organizations,
@@ -11,11 +13,11 @@ from apps.monitor.services.child_instance_discovery import (
     parent_promql_labels,
 )
 from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
-from django.utils import timezone
 
 
 class SyncInstance:
     FULL_SYNC_STEP = "10m"
+    _NON_MODEL_KEYS = ("organization_id", "parent_instance_id", "name_from_resource")
 
     def __init__(self, parent_instance_id=None):
         self.parent_instance_id = parent_instance_id
@@ -79,11 +81,7 @@ class SyncInstance:
             "parent_id",
             "parent__instance_id_keys",
         )
-        active_parent_instances = set(
-            MonitorInstance.objects.filter(is_deleted=False, is_active=True).values_list(
-                "monitor_object_id", "id"
-            )
-        )
+        active_parent_instances = set(MonitorInstance.objects.filter(is_deleted=False, is_active=True).values_list("monitor_object_id", "id"))
         scoped_labels = parent_promql_labels(self.parent_instance) if self.is_scoped else {}
         query_step = self._query_step()
 
@@ -100,10 +98,7 @@ class SyncInstance:
             except Exception:
                 monitor_object_id = self.monitor_map[monitor_info["name"]]
                 self.failed_monitor_object_ids.add(monitor_object_id)
-                logger.exception(
-                    "监控-实例发现查询失败，跳过本对象且保留其现有实例: "
-                    f"{monitor_info['name']}"
-                )
+                logger.exception("监控-实例发现查询失败，跳过本对象且保留其现有实例: " f"{monitor_info['name']}")
                 continue
             self.successful_monitor_object_ids.add(self.monitor_map[monitor_info["name"]])
 
@@ -116,14 +111,18 @@ class SyncInstance:
                     parent_keys = monitor_info["parent__instance_id_keys"] or []
                     parent_values = tuple(metric_labels.get(key) for key in parent_keys)
                     parent_identity = (monitor_info["parent_id"], str(parent_values))
-                    if (
-                        not parent_keys
-                        or any(value in (None, "") for value in parent_values)
-                        or parent_identity not in active_parent_instances
-                    ):
+                    if not parent_keys or any(value in (None, "") for value in parent_values) or parent_identity not in active_parent_instances:
                         continue
-                instance_id = tuple([metric_info["metric"].get(i) for i in monitor_info["instance_id_keys"]])
-                instance_name = "__".join([str(i) for i in instance_id])
+                else:
+                    parent_values = ()
+                instance_id = tuple(metric_info["metric"].get(i) for i in monitor_info["instance_id_keys"])
+                resource_name = str(metric_labels.get("resource_name") or "").strip()
+                if resource_name:
+                    instance_name = resource_name[: MonitorObjConstants.INSTANCE_NAME_MAX_LENGTH]
+                    name_from_resource = True
+                else:
+                    instance_name = "__".join([str(i) for i in instance_id])
+                    name_from_resource = False
                 if not instance_id:
                     continue
                 instance_id = str(instance_id)
@@ -134,6 +133,8 @@ class SyncInstance:
                     "auto": True,
                     "is_deleted": False,
                     "organization_id": self.parse_organization_id(metric_info),
+                    "parent_instance_id": str(parent_values) if parent_values else "",
+                    "name_from_resource": name_from_resource,
                 }
                 current_monitor_instance_count += 1
 
@@ -158,9 +159,7 @@ class SyncInstance:
         ordered = [instance_id for instance_id in candidate_ids if instance_id]
         batch_size = DatabaseConstants.BULK_CREATE_BATCH_SIZE
         for offset in range(0, len(ordered), batch_size):
-            present.update(
-                MonitorInstance.objects.filter(id__in=ordered[offset : offset + batch_size]).values_list("id", flat=True)
-            )
+            present.update(MonitorInstance.objects.filter(id__in=ordered[offset : offset + batch_size]).values_list("id", flat=True))
         return present
 
     # 查询库中已有的实例
@@ -173,9 +172,7 @@ class SyncInstance:
         vm_all = set(metrics_instance_map.keys())
         all_existing_ids = self._existing_ids_among(vm_all)
 
-        deleted_qs = MonitorInstance.objects.filter(auto=True, is_deleted=True).exclude(
-            monitor_object_id__in=self.failed_monitor_object_ids
-        )
+        deleted_qs = MonitorInstance.objects.filter(auto=True, is_deleted=True).exclude(monitor_object_id__in=self.failed_monitor_object_ids)
         if self.is_scoped:
             deleted_qs = deleted_qs.filter(monitor_object_id__in=self.successful_monitor_object_ids)
         table_deleted = set(deleted_qs.values_list("id", flat=True))
@@ -188,24 +185,20 @@ class SyncInstance:
         # 显式标记删除且未重新上报的实例沿用原有物理删除语义。
         # 预热/专用路径不跑全量 cleanup，避免和 10 分钟对账双写 missing_duration。
         delete_set = set() if self.is_scoped else table_deleted - vm_all
-        logger.info(
-            f"监控实例同步 - 新增:{len(add_set)}, 恢复:{len(update_set)}, 物理删除:{len(delete_set)}"
-        )
+        logger.info(f"监控实例同步 - 新增:{len(add_set)}, 恢复:{len(update_set)}, 物理删除:{len(delete_set)}")
 
         if delete_set:
             from apps.monitor.services.monitor_instance_removal import MonitorInstanceRemovalService
 
             delete_ids = list(delete_set)
             for offset in range(0, len(delete_ids), MonitorInstanceRemovalService.MAX_BATCH_SIZE):
-                MonitorInstanceRemovalService.remove(
-                    delete_ids[offset:offset + MonitorInstanceRemovalService.MAX_BATCH_SIZE]
-                )
+                MonitorInstanceRemovalService.remove(delete_ids[offset : offset + MonitorInstanceRemovalService.MAX_BATCH_SIZE])
 
         # 新增实例（完全不存在于数据库的）
         if add_set:
             create_instances = [
                 MonitorInstance(
-                    **{key: value for key, value in metrics_instance_map[instance_id].items() if key != "organization_id"},
+                    **{key: value for key, value in metrics_instance_map[instance_id].items() if key not in self._NON_MODEL_KEYS},
                     last_seen_at=timezone.now(),
                     **maintainer_kwargs(),
                 )
@@ -239,6 +232,8 @@ class SyncInstance:
                 )
             logger.info(f"恢复已删除的自动发现实例: {updated_count}")
 
+        self._refresh_resource_names(metrics_instance_map)
+
         if self.is_scoped:
             observed_ids = set(metrics_instance_map.keys())
             if observed_ids:
@@ -254,12 +249,61 @@ class SyncInstance:
             copy_parent_organizations(self.parent_instance_id, add_set | update_set)
             return {"added": len(add_set), "restored": len(update_set)}
 
+        self._inherit_missing_parent_organizations(metrics_instance_map)
         AutoDiscoveryLifecycleService.reconcile(
             metrics_instance_map,
             self.successful_monitor_object_ids,
             timezone.now(),
         )
         return {"added": len(add_set), "restored": len(update_set)}
+
+    def _refresh_resource_names(self, metrics_instance_map):
+        """自动发现实例的名称跟随 resource_name。没有该标签的对象保持原名。"""
+        desired = {
+            instance_id: item["name"] for instance_id, item in metrics_instance_map.items() if item.get("name_from_resource") and item.get("name")
+        }
+        if not desired:
+            return 0
+        now = timezone.now()
+        changed = []
+        rows = MonitorInstance.objects.filter(id__in=list(desired), auto=True, is_deleted=False).only("id", "name")
+        for row in rows:
+            new_name = desired[row.id]
+            if row.name == new_name:
+                continue
+            row.name = new_name
+            row.updated_at = now
+            changed.append(row)
+        if changed:
+            MonitorInstance.objects.bulk_update(
+                changed,
+                ["name", "updated_at"],
+                batch_size=DatabaseConstants.BULK_UPDATE_BATCH_SIZE,
+            )
+        return len(changed)
+
+    def _inherit_missing_parent_organizations(self, metrics_instance_map):
+        """全量对账里，还没有组织的派生实例继承父实例的组织。已有组织的不覆盖。"""
+        by_parent = {}
+        for instance_id, item in metrics_instance_map.items():
+            parent_instance_id = item.get("parent_instance_id") or ""
+            if parent_instance_id:
+                by_parent.setdefault(parent_instance_id, set()).add(instance_id)
+        if not by_parent:
+            return 0
+        child_ids = [instance_id for ids in by_parent.values() for instance_id in ids]
+        already = set(
+            MonitorInstanceOrganization.objects.filter(monitor_instance_id__in=child_ids).values_list(
+                "monitor_instance_id",
+                flat=True,
+            )
+        )
+        copied = 0
+        for parent_instance_id, ids in by_parent.items():
+            missing = ids - already
+            if missing:
+                copied += copy_parent_organizations(parent_instance_id, missing)
+        return copied
 
     def run(self):
         """更新监控实例"""
