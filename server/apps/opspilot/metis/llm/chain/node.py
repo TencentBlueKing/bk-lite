@@ -109,6 +109,7 @@ from apps.opspilot.metis.llm.chain.nested_stream import (
     remember_planned_tool_steps,
 )
 from apps.opspilot.metis.llm.chain.planned_agent import create_planned_agent, result_token_limit_for_request
+from apps.opspilot.metis.llm.chain.planned_tool_receipts import latest_tool_receipts, tool_receipt_fingerprint
 from apps.opspilot.metis.llm.chain.prepare_llm_context import prepare_messages_for_llm
 from apps.opspilot.metis.llm.chain.skill_sandbox import (  # noqa: E402,F401
     SkillSandboxMixin,
@@ -145,6 +146,7 @@ from apps.opspilot.metis.llm.common.structured_output_parser import StructuredOu
 from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
 from apps.opspilot.metis.llm.common.tool_failure import (
     chat_vault_stop_sentence,
+    is_control_guidance,
     is_script_text_only_request,
     is_unissued_job_confirmation,
     planned_step_abort,
@@ -153,7 +155,6 @@ from apps.opspilot.metis.llm.middleware.planned_execution_limits import (
     LIMIT_RESUME_NOTE,
     ask_limit_continue,
     detect_limit_kind,
-    records_planned_model_calls,
     scrub_exhausted_limit_claims,
 )
 from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_job_target_choice, finalize_listed_target_choice, finalize_user_choice
@@ -2617,7 +2618,6 @@ class ToolsNodes(
                 ToolExecutionPlan,
                 ToolExecutionPlanner,
                 ToolExecutionStep,
-                ToolPlanningError,
                 attachment_step_produced_file,
                 collect_generated_attachment_filenames,
                 drop_alternative_inventory_followups,
@@ -3529,22 +3529,6 @@ class ToolsNodes(
                     additional_kwargs={"opspilot_planned_execution": True},
                 )
 
-            def _step_failure(messages: List[BaseMessage]) -> tuple[str, bool]:
-                # 只看每个工具最后一次结果：当轮改参自纠成功后，不再因更早的失败触发重规划。
-                last_by_name: Dict[str, ToolMessage] = {}
-                for message in messages:
-                    if not isinstance(message, ToolMessage):
-                        continue
-                    tool_name = str(getattr(message, "name", "") or "未知工具")
-                    last_by_name[tool_name] = message
-                for tool_name, message in last_by_name.items():
-                    status = str(getattr(message, "status", "") or "").lower()
-                    content = message.content
-                    unrecoverable = is_non_replanable_tool_failure(content, status)
-                    if unrecoverable or is_tool_result_failure(content, status):
-                        return f"工具 {tool_name} 执行失败: {str(content)[:800]}", unrecoverable
-                return "", False
-
             def _step_end_payload(
                 *,
                 step_index: int,
@@ -3664,6 +3648,10 @@ class ToolsNodes(
 
             completed_steps: List[CompletedExecutionStep] = []
             replan_count = 0
+            replanned_failures: set[str] = set()
+            observed_reads: set[str] = set()
+            used_lookup_receipts: set[str] = set()
+            failed_recovery_started = None
             summary_ran = False
             choice_stopped = False
             rewrite_blocked = False
@@ -3679,7 +3667,6 @@ class ToolsNodes(
 
                 while pending_steps:
                     step = pending_steps.pop(0)
-                    limit_middleware.record_model_calls = records_planned_model_calls(step.tools)
                     step_index = len(completed_steps) + 1
                     planned_scripts = script_tools.intersection(step.tools)
                     script_step = bool(planned_scripts) and set(step.tools) == planned_scripts
@@ -3838,12 +3825,12 @@ class ToolsNodes(
                             return scope_target_job_plan(candidate_plan, registered_tools)
                         return candidate_plan
 
-                    async def _replan_remaining(failure_text: str, extra_messages: List[BaseMessage] | None = None) -> None:
+                    async def _replan_remaining(failure_text: str, extra_messages: List[BaseMessage], latest_evidence: str) -> None:
                         nonlocal pending_steps, total_steps, replan_count, replanned, step_finished, agent_state
                         leftover_steps = list(pending_steps)
                         replan_count += 1
                         await _emit_planned_execution_status("replanning", replan_count=replan_count)
-                        replacement = await _plan_after_result(tools, failure_text)
+                        replacement = await _plan_after_result(tools, latest_evidence)
                         await _ensure_skill_runtime_for_plan(replacement)
                         pending_steps = merge_replanned_pending_steps(replacement.steps, leftover_steps)
                         if target_operation:
@@ -3872,13 +3859,8 @@ class ToolsNodes(
                             step_count=total_steps,
                             replan_count=replan_count,
                         )
-                        logger.warning(
-                            "DeepAgent 当前步骤已重规划并保留未覆盖后续步: count=%s, failure=%s, steps=%s",
-                            replan_count,
-                            failure_text,
-                            [item.objective for item in pending_steps],
-                        )
                         agent_state = _compact_agent_state_with_summaries(overflow=False)
+                        agent_state["messages"].append(_internal_message(f"最近的工具回执如下。依据其中的事实修正下一步：\n{latest_evidence}"))
                         replanned = True
                         step_finished = True
 
@@ -3989,10 +3971,15 @@ class ToolsNodes(
                                 return await _end_step_with_notice([], "未收到脚本确认卡回执或作业结果，执行情况需在作业记录中核对。")
                             if discovery_nudged:
                                 return await _end_step_with_notice([], discovery_notice)
+                            graph_protection = type(step_exc).__name__ == "GraphRecursionError"
+                            if graph_protection and (not ppt_authoring or ppt_recursion_nudged):
+                                task_id = _submitted_script_job(collected_output_messages, script_tools)
+                                notice = f"请按作业 #{task_id} 核对实际状态。" if task_id else "已提交的作业请按原作业号核对。"
+                                return await _end_step_with_notice([], f"执行图达到运行保护，当前步骤尚未完成。{notice}")
                             failure = f"步骤“{step.objective}”执行异常 {exception_content(step_exc) or type(step_exc).__name__}"
                             if is_llm_upstream_error(step_exc) or (provider_llm_failure(step_exc) and not is_context_size_error(step_exc)):
                                 raise
-                            if ppt_authoring and type(step_exc).__name__ == "GraphRecursionError" and not ppt_recursion_nudged:
+                            if graph_protection:
                                 ppt_recursion_nudged = True
                                 deep_config["recursion_limit"] = PPT_AUTHORING_RECURSION_LIMIT
                                 logger.warning("ppt-master 步骤达到递归上限，改为直接导出已有页面")
@@ -4075,10 +4062,7 @@ class ToolsNodes(
                             if is_non_replanable_tool_failure(failure):
                                 await _abort_unrecoverable_step(failure)
                                 break
-                            if replan_count >= 2:
-                                raise
-                            await _replan_remaining(failure)
-                            break
+                            return await _end_step_with_notice([], failure)
 
                         result_messages = list(step_result.get("messages") or [])
                         step_messages = result_messages[len(step_payload["messages"]) :]
@@ -4206,7 +4190,8 @@ class ToolsNodes(
                             if missing_call:
                                 notice = _job_card_notice(prior_job) if prior_job else "本步尚未执行作业，没有可报告的目标状态。"
                                 return await _end_step_with_notice(step_messages, notice)
-                        if not published_attachment and step_has_unasked_missing_params(step_messages):
+                        step_receipts = latest_tool_receipts(step_messages)
+                        if not published_attachment and step_has_unasked_missing_params([receipt for _, receipt in step_receipts]):
                             if missing_params_nudged:
                                 logger.warning(
                                     MISSING_PARAMS_ABORT_LOG,
@@ -4346,7 +4331,22 @@ class ToolsNodes(
                             step_finished = True
                             break
 
-                        failure, unrecoverable_failure = ("", False) if artifact_ready else _step_failure(step_messages)
+                        failures = []
+                        fresh_reads = []
+                        unrecoverable_failure = False
+                        if not artifact_ready:
+                            for arguments, receipt in step_receipts:
+                                content = receipt.content
+                                unrecoverable = is_non_replanable_tool_failure(content, receipt.status)
+                                if unrecoverable or is_tool_result_failure(content, receipt.status):
+                                    failures.append((arguments, receipt))
+                                    unrecoverable_failure |= unrecoverable
+                                elif (_produced_resource(receipt) or _read_only_detail(receipt)) and content and not is_control_guidance(content):
+                                    read_key = tool_receipt_fingerprint(arguments, receipt)
+                                    if read_key not in observed_reads:
+                                        observed_reads.add(read_key)
+                                        fresh_reads.append(receipt)
+                        failure = "\n".join(f"工具 {receipt.name or '未知工具'} 执行失败: {str(receipt.content)[:800]}" for _, receipt in failures)[:1600]
                         agent_state = step_result
                         if k8s_target_lookup_exhausted_from_messages(step_messages):
                             _collect_output_messages(step_messages)
@@ -4378,10 +4378,10 @@ class ToolsNodes(
                             step_finished = True
                             break
                         if failure:
-                            if not replay and planned_scripts and current_job:
-                                return await _end_step_with_notice(step_messages, f"作业 #{current_job} 已提交。请查看该作业的执行记录。")
-                            _collect_output_messages(step_messages)
+                            if not replay and planned_scripts and (submitted_job := _submitted_script_job(step_messages, script_tools)):
+                                return await _end_step_with_notice(step_messages, f"作业 #{submitted_job} 已提交。请查看该作业的执行记录。")
                             if is_context_size_error(failure):
+                                _collect_output_messages(step_messages)
                                 logger.warning(
                                     "DeepAgent 步骤工具结果提示上下文不足，跳过当前步并继续后续步骤: %s",
                                     failure,
@@ -4407,11 +4407,26 @@ class ToolsNodes(
                                 step_finished = True
                                 break
                             if unrecoverable_failure or is_non_replanable_tool_failure(failure):
+                                _collect_output_messages(step_messages)
                                 await _abort_unrecoverable_step(failure, extra_messages=step_messages)
                                 break
-                            if replan_count >= 2:
-                                raise ToolPlanningError(failure)
-                            await _replan_remaining(failure, extra_messages=step_messages)
+                            failure_keys = {tool_receipt_fingerprint(args, receipt, failed=True) for args, receipt in failures}
+                            if failure_keys <= replanned_failures and not fresh_reads:
+                                return await _end_step_with_notice(step_messages, f"已收到相同的失败回执，当前没有新的执行依据。\n\n{failure}")
+                            if failed_recovery_started is None:
+                                failed_recovery_started = monotonic_ms()
+                            elif elapsed_ms(failed_recovery_started) >= PLANNER_LLM_TIMEOUT_SECONDS * 1000:
+                                return await _end_step_with_notice(step_messages, f"连续排查仍未解决错误，已达到本轮恢复时限。\n\n{failure}")
+                            replanned_failures.update(failure_keys)
+                            _collect_output_messages(step_messages)
+                            latest_evidence = failure
+                            attempted = "\n".join(f"{receipt.name} {args[:240]}" for args, receipt in failures if args)[:600]
+                            if attempted:
+                                latest_evidence += f"\n对应的工具参数：\n{attempted}"
+                            if fresh_reads:
+                                reads = "\n".join(f"{receipt.name}：{str(receipt.content)[:400]}" for receipt in fresh_reads)[:800]
+                                latest_evidence += f"\n本步骤还取得了新的只读回执：\n{reads}"
+                            await _replan_remaining(failure, step_messages, latest_evidence)
                             break
 
                         if "generate_attachment_file" in (step.tools or []) and not attachment_step_produced_file(step_messages):
@@ -4439,6 +4454,8 @@ class ToolsNodes(
                                 }
                                 continue
                         tool_results = [msg for msg in step_messages if isinstance(msg, ToolMessage)]
+                        if step_receipts:
+                            failed_recovery_started = None
                         reused = False
                         if completed_steps and step.tools and not tool_results:
                             prior_reads = {
@@ -4485,7 +4502,7 @@ class ToolsNodes(
                             )
                             pending_steps = remaining_inventory
                         lookup_results = tool_results if step.needs_lookup_result else []
-                        if not step.needs_lookup_result and not pending_steps and replan_count < 2:
+                        if not step.needs_lookup_result and not pending_steps:
                             # 遗漏后续步骤时，只复核实际查到且本轮尚未处理的资源。
                             invoked = set(tools_invoked_in_step(collected_output_messages))
                             consumers = {
@@ -4493,7 +4510,7 @@ class ToolsNodes(
                             }
                             unconsumed = set(consumers.values()) - {consumers[name] for name in invoked if name in consumers}
                             evidence = tool_results
-                            if replan_count == 0 and tool_results and all(_read_only_detail(msg) for msg in tool_results):
+                            if not used_lookup_receipts and tool_results and all(_read_only_detail(msg) for msg in tool_results):
                                 # 计划可能先定位资源，再以读取参数或详情收尾。
                                 evidence = collected_output_messages
                             lookup_results = [msg for msg in evidence if _produced_resource(msg) in unconsumed]
@@ -4523,11 +4540,17 @@ class ToolsNodes(
                                 reused=reused,
                             ),
                         )
-                        if lookup_results and not pending_steps and replan_count < 2:
+                        if lookup_results and not pending_steps:
+                            lookup_keys = {
+                                tool_receipt_fingerprint(args, receipt)
+                                for args, receipt in latest_tool_receipts(collected_output_messages)
+                                if receipt in lookup_results
+                            }
                             # 查询已成功。只为尚缺的证据选下一种能力，不重新提交已执行的操作。
                             invoked = set(tools_invoked_in_step(collected_output_messages))
                             candidates = [tool for tool in tools if tool.name not in invoked]
-                            if candidates:
+                            if candidates and lookup_keys - used_lookup_receipts:
+                                used_lookup_receipts.update(lookup_keys)
                                 replan_count += 1
                                 await _emit_planned_execution_status("replanning", replan_count=replan_count)
                                 replacement = await _plan_after_result(candidates)
