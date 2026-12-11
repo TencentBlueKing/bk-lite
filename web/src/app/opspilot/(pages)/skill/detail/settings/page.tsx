@@ -88,7 +88,6 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
   const [detailFailed, setDetailFailed] = useState(false);
   const [saveLoading, setSaveLoading] = useState(false);
   const [quantity, setQuantity] = useState<number>(10);
-  const [runModelCallLimit, setRunModelCallLimit] = useState<number>(10);
   const [savedTools, setSavedTools] = useState<SelectTool[]>([]);
   const [editedTools, setEditedTools] = useState<SelectTool[] | null>(null);
   const selectedTools = editedTools ?? savedTools;
@@ -234,7 +233,6 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
         setGuideValue(guide);
         setChatHistoryEnabled(data.enable_conversation_history ?? true);
         setQuantity(data.conversation_window_size ?? 10);
-        setRunModelCallLimit(data.run_model_call_limit ?? 10);
         setSavedTools(normalizeMonitorToolConfigs(data.tools));
         setEditedTools(null);
         // 详情快照没有 variables。这里不要补成 []，否则目录未合并时会被当成「无声明」清空已存参数。
@@ -321,7 +319,6 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
         skill_prompt: values.prompt,
         enable_conversation_history: chatHistoryEnabled,
         conversation_window_size: chatHistoryEnabled ? quantity : undefined,
-        run_model_call_limit: runModelCallLimit,
         temperature: 1,
         show_think: false,
         guide: values.guide,
@@ -418,7 +415,6 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
         })),
         chat_history: chatHistory,
         conversation_window_size: chatHistoryEnabled ? quantity : undefined,
-        run_model_call_limit: runModelCallLimit,
         temperature: 1,
         show_think: false,
         tools: buildStudioRuntimeTools(selectedTools),
@@ -1157,21 +1153,6 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
                         )}
                       </div>
                     </div>
-                  </Form.Item>
-
-                  <Form.Item
-                    label={t('skill.runModelCallLimit', '每步调用次数')}
-                    tooltip={t('skill.runModelCallLimitTip', '每个执行步骤里，模型可以发起调用的次数上限。达到后询问是否继续。')}
-                    className="!mb-3.5"
-                  >
-                    <InputNumber
-                      min={1}
-                      max={100}
-                      size="small"
-                      className="w-24"
-                      value={runModelCallLimit}
-                      onChange={(value) => setRunModelCallLimit(value ?? 10)}
-                    />
                   </Form.Item>
 
                   {renderSkillPackageSelector()}

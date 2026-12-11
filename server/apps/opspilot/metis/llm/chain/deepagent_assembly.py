@@ -13,7 +13,7 @@ from apps.opspilot.metis.llm.chain.entity import HIDE_PLANNED_STEP_TEXT_KEY, PLA
 from apps.opspilot.metis.llm.common.tool_failure import is_tool_result_failure
 from apps.opspilot.metis.llm.tools.resident_builtins import lightweight_invoke_names
 from apps.opspilot.services.conversation_skill_package import PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL, skill_package_request_needs_planner
-from apps.opspilot.services.ppt_master_runtime import PPT_AUTHORING_MIN_MODEL_CALLS, execution_guidance, is_ppt_master_package
+from apps.opspilot.services.ppt_master_runtime import execution_guidance, is_ppt_master_package
 from apps.opspilot.services.skill_package.materializer import skill_dir_name
 
 # HITL/选择卡、常驻内置和技能包成稿会进目录，但不算业务工具：无业务工具的寒暄仍走轻量直答。
@@ -943,7 +943,6 @@ class DeepAgentAssemblyMixin:
         from apps.opspilot.metis.llm.middleware.conversation_skill_package import ConversationSkillPackageMiddleware
         from apps.opspilot.metis.llm.middleware.planned_execution_limits import (
             PlannedExecutionLimitMiddleware,
-            resolve_planned_execution_run_model_call_limit,
             resolve_planned_execution_soft_budget_ratio,
             resolve_planned_execution_token_budget,
         )
@@ -970,13 +969,10 @@ class DeepAgentAssemblyMixin:
             include_always_visible=True,
         )
         limit_middleware = PlannedExecutionLimitMiddleware(
-            run_limit=resolve_planned_execution_run_model_call_limit(graph_request),
             token_budget=resolve_planned_execution_token_budget(graph_request),
             soft_budget_ratio=resolve_planned_execution_soft_budget_ratio(graph_request),
             accumulator=(token_usage_accumulator if isinstance(token_usage_accumulator, TokenUsageAccumulator) else None),
         )
-        if ppt_authoring:
-            limit_middleware.run_limit = max(limit_middleware.run_limit, PPT_AUTHORING_MIN_MODEL_CALLS)
         skill_guard = SkillExecutionGuardMiddleware(
             enabled=bool(skills_only_plan) and not ppt_authoring,
             readable_skill_ids=readable_skill_ids,

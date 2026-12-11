@@ -4,7 +4,7 @@ import React, { useMemo } from 'react';
 import { Button, Popconfirm, Space, Select } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
-import { getRandomColor } from '@/app/system-manager/utils';
+import UserAvatar from '@/components/user-avatar';
 import TopSection from '@/components/top-section';
 import PermissionWrapper from '@/components/permission';
 import OperateModal from '@/components/operate-modal';
@@ -52,20 +52,9 @@ const AdminUsers: React.FC = () => {
         title: t('system.user.table.username'),
         dataIndex: 'username',
         width: 230,
-        render: (text: string) => {
-          const color = getRandomColor();
-          return (
-            <div className="flex h-[17px] items-center leading-[17px]">
-              <span
-                className="mr-1 flex h-5 w-5 items-center justify-center rounded-[10px] text-center text-[var(--color-bg)]"
-                style={{ backgroundColor: color }}
-              >
-                {text?.substring(0, 1)}
-              </span>
-              <span>{text}</span>
-            </div>
-          );
-        },
+        render: (text: string, record: { id: string }) => (
+          <UserAvatar userId={record.id} userName={text} />
+        ),
       },
       {
         title: t('system.user.table.lastName'),

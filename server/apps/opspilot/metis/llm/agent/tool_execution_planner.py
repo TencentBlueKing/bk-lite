@@ -1571,13 +1571,9 @@ def merge_replanned_pending_steps(
 ) -> list[ToolExecutionStep]:
     """重规划只替换当前失败步；原计划里尚未执行且未被覆盖的后续步继续保留。"""
     merged = list(replacement or [])
-    covered_tools = {name for step in merged for name in (step.tools or [])}
-    covered_objectives = {step.objective for step in merged}
+    covered_objectives = {(step.objective, step.lookup_source) for step in merged}
     for step in leftover or []:
-        tools = set(step.tools or [])
-        if step.objective in covered_objectives:
-            continue
-        if tools and tools <= covered_tools:
+        if (step.objective, step.lookup_source) in covered_objectives:
             continue
         merged.append(step)
     return merged

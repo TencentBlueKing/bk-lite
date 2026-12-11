@@ -362,7 +362,7 @@ def test_limit_continue_history_does_not_keep_exhausted_count_as_a_stop_conditio
     assert "22 台主机命中数为 0" in assistant
     note = state["messages"][-1]
     assert note.additional_kwargs.get("opspilot_planned_execution") is True
-    assert "次数已重置" in note.content
+    assert "额度暂停已解除" in note.content
     assert "不得作为本轮停止条件" in note.content
 
 

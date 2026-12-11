@@ -1,40 +1,57 @@
-.user-avatar {
-  .user-name {
-    font-size: 14px;
-    color: var(--color-text-1);
-  }
-}
-
 .user-avatar-wrapper {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
+  min-width: 0;
   max-width: 100%;
+  color: inherit;
+  font-weight: 400;
 }
 
 .member-circle {
-  border-radius: 50%;
-  display: flex;
-  height: 24px;
-  width: 24px;
-  justify-content: center;
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  color: var(--color-bg-1);
-  font-size: 14px;
+  width: 22px;
+  height: 22px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--user-avatar-bg);
+  color: var(--user-avatar-fg);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+}
 
-  &.small {
-    height: 20px;
-    width: 20px;
-    font-size: 12px;
-  }
+:global(html.dark) .member-circle {
+  background: var(--user-avatar-bg-dark);
+  color: var(--user-avatar-fg-dark);
+}
+
+.photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
 }
 
 .member-name {
-  font-size: 14px;
-  color: var(--color-text-1);
-  line-height: 1.5715;
-  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
   overflow: hidden;
+  color: inherit;
+  font-size: inherit;
+  font-weight: 400;
+  line-height: inherit;
+  white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.name-action {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  color: var(--color-primary);
+  cursor: pointer;
 }

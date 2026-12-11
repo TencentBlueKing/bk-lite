@@ -12,6 +12,7 @@ interface UserDataType {
   email: string;
   phone?: string;
   display_name: string;
+  avatar_url?: string;
   name?: string;
   team?: string;
   role?: string;

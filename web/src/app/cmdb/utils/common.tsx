@@ -267,7 +267,12 @@ export const renderUserDisplay = (
   if (context === 'table') {
     return (
       <div className="flex items-center gap-2 max-h-[28px] overflow-hidden">
-        <UserAvatar key={users[0].id} userName={formatUserName(users[0])} size="small" />
+        <UserAvatar
+          key={users[0].id}
+          userId={users[0].id}
+          userName={formatUserName(users[0])}
+          avatarUrl={typeof users[0].avatar_url === 'string' ? users[0].avatar_url : undefined}
+        />
         {users.length > 1 && (
           <Tooltip
             title={
@@ -292,7 +297,12 @@ export const renderUserDisplay = (
   return (
     <div className="flex items-center gap-2 flex-wrap">
       {users.map((user) => (
-        <UserAvatar key={user.id} userName={formatUserName(user)} />
+        <UserAvatar
+          key={user.id}
+          userId={user.id}
+          userName={formatUserName(user)}
+          avatarUrl={typeof user.avatar_url === 'string' ? user.avatar_url : undefined}
+        />
       ))}
     </div>
   );
@@ -684,7 +694,7 @@ export const getAssetColumns = (config: {
             return (
               <EllipsisWithTooltip
                 className="whitespace-nowrap overflow-hidden text-ellipsis"
-                text={record[attrId] || '--'}
+                text={record[attrId] || <span className="table-placeholder">--</span>}
               ></EllipsisWithTooltip>
             );
           },

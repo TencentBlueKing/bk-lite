@@ -814,10 +814,6 @@ class ChatService:
                     allow_wiki_material_write=allow_wiki_material_write,
                 ),
             )
-        run_model_call_limit = _optional_positive_int(kwargs.get("run_model_call_limit"))
-        if run_model_call_limit:
-            chat_kwargs["run_model_call_limit"] = min(run_model_call_limit, 100)
-
         if kwargs.get("thread_id"):
             chat_kwargs["thread_id"] = str(kwargs["thread_id"])
         elif kwargs.get("execution_id"):
