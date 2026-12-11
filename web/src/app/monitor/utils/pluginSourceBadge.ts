@@ -2,7 +2,8 @@ export const CUSTOM_PLUGIN_TEMPLATE_TYPES = [
   'api',
   'pull',
   'snmp',
-  'script'
+  'script',
+  'sql'
 ] as const;
 
 export type CustomPluginTemplateType =

@@ -110,7 +110,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                       <div>
                         <Form.Item
-                          label={t('monitor.integrations.sqlQueryId', '查询标识')}
+                          label={t('monitor.integrations.sqlQueryId')}
                           name={[queryField.name, 'query_id']}
                           rules={[{ required: true, message: t('common.required') }]}
                         >
@@ -126,7 +126,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                       </div>
                       <div>
                         <Form.Item
-                          label={t('monitor.integrations.sqlLabelColumns', '标签列')}
+                          label={t('monitor.integrations.sqlLabelColumns')}
                           name={[queryField.name, 'label_columns']}
                         >
                           <Input placeholder="region, service" />
@@ -138,21 +138,21 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                 <div key={metricField.key} className="rounded border border-[var(--color-border)] p-3">
                                   <div className="grid grid-cols-2 gap-3">
                                     <Form.Item
-                                      label={t('monitor.integrations.sqlMetricId', '指标标识')}
+                                      label={t('monitor.integrations.sqlMetricId')}
                                       name={[metricField.name, 'metric_id']}
                                       rules={[{ required: true, message: t('common.required') }]}
                                     >
                                       <Input placeholder="pending_orders" />
                                     </Form.Item>
                                     <Form.Item
-                                      label={t('monitor.integrations.sqlValueColumn', '数值列')}
+                                      label={t('monitor.integrations.sqlValueColumn')}
                                       name={[metricField.name, 'value_column']}
                                       rules={[{ required: true, message: t('common.required') }]}
                                     >
                                       <Input placeholder="pending_count" />
                                     </Form.Item>
                                     <Form.Item
-                                      label={t('monitor.integrations.sqlMetricType', '类型')}
+                                      label={t('monitor.integrations.sqlMetricType')}
                                       name={[metricField.name, 'metric_type']}
                                     >
                                       <Select
@@ -163,14 +163,14 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                       />
                                     </Form.Item>
                                     <Form.Item
-                                      label={t('monitor.integrations.sqlDisplayName', '展示名')}
+                                      label={t('monitor.integrations.sqlDisplayName')}
                                       name={[metricField.name, 'display_name']}
                                     >
                                       <Input />
                                     </Form.Item>
                                   </div>
                                   <Form.Item
-                                    label={t('monitor.integrations.sqlHelp', '说明')}
+                                    label={t('monitor.integrations.sqlHelp')}
                                     name={[metricField.name, 'help']}
                                   >
                                     <Input />
@@ -189,7 +189,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                 icon={<PlusOutlined />}
                                 onClick={() => metricOps.add({ metric_type: 'gauge' })}
                               >
-                                {t('monitor.integrations.sqlAddMetric', '添加指标')}
+                                {t('monitor.integrations.sqlAddMetric')}
                               </Button>
                             </div>
                           )}
@@ -198,13 +198,13 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                     </div>
                     <div className="mt-2 text-right">
                       <Button type="text" danger onClick={() => remove(queryField.name)}>
-                        {t('monitor.integrations.sqlRemoveQuery', '删除这条查询')}
+                        {t('monitor.integrations.sqlRemoveQuery')}
                       </Button>
                     </div>
                   </div>
                 ))}
                 <Button type="dashed" icon={<PlusOutlined />} onClick={() => add(emptyQuery())}>
-                  {t('monitor.integrations.sqlAddQuery', '添加查询')}
+                  {t('monitor.integrations.sqlAddQuery')}
                 </Button>
               </div>
             )}

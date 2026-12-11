@@ -771,11 +771,7 @@ class Controller:
 
                         assert_script_interval(config_info.get("interval"))
                         template_config = CustomScriptPluginService.render_child_template(render_context)
-                    elif sql_collect and template["config_type"] == "child":
-                        from apps.monitor.services.custom_sql_plugin import CustomSqlPluginService
-
-                        template_config = CustomSqlPluginService.render_child(render_context)
-                    elif sql_collect and template["config_type"] == "base":
+                    elif sql_collect and not is_child:
                         from apps.monitor.services.custom_sql_plugin import CustomSqlPluginService
 
                         template_config = CustomSqlPluginService.render_collector_for_plugin(plugin_obj)
