@@ -115,6 +115,11 @@ const NotificationForm: React.FC<NotificationFormProps> = ({
           <span className={STRATEGY_CONDITION_LABEL_CLASS}>{t('monitor.events.handler')}</span>
         }
         name="handlers"
+        extra={
+          <span className={STRATEGY_HINT_TEXT_CLASS}>
+            {t('monitor.events.handlerTip')}
+          </span>
+        }
       >
         <Select
           style={{ width: '100%' }}
