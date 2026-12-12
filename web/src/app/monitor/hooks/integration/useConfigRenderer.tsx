@@ -36,6 +36,7 @@ import GroupTreeSelector from '@/components/group-tree-select';
 import { useTranslation } from '@/utils/i18n';
 import FieldGuideTip from '@/components/field-guide-tip';
 import MonitorNodeSelect from './MonitorNodeSelect';
+import { resolveCollectionFieldHint } from './collectionFieldHints';
 import { useCloudRegionFormState } from './cloudRegionFormContext';
 import { applyTableChangeHandler } from './tableChangeHandler';
 import { isDependencySatisfied } from './formFieldDependency';
@@ -270,6 +271,24 @@ export const useConfigRenderer = () => {
     width: FORM_WIDGET_WIDTH,
   });
   const fieldGuideTitle = t('monitor.integrations.fieldGuideTip');
+  const collectionHintCopy = () => ({
+    intervalIntro: t(
+      'monitor.integrations.intervalEmptyIntro',
+      '监控数据的采集时间间隔，单位为秒。'
+    ),
+    intervalSupplement: t(
+      'monitor.integrations.intervalRelationSupplement',
+      '指标采集的时间间隔。建议不大于告警策略的汇聚周期，否则单个汇聚窗口内的样本可能不足。该参数与告警策略的检测频率相互独立。'
+    ),
+    timeoutSupplement: t(
+      'monitor.integrations.timeoutShorterThanInterval',
+      '超时时间须小于采集间隔。'
+    ),
+    nodeHint: t(
+      'monitor.integrations.nodeIdsColumnTip',
+      '执行采集任务的监控节点，并非被监控对象本身。'
+    )
+  });
 
   const renderFormField = (
     fieldConfig: any,
@@ -313,15 +332,27 @@ export const useConfigRenderer = () => {
     );
     // 帮助文案只使用当前插件字段自身的 description/tooltip/guide_short，
     // 禁止按 name === "username" 去套 monitor.integrations.usernameDes 或 WMI 文案。
-    const guideTip = guide_short || tooltip || description;
+    // interval / timeout / node_ids 是例外：在字段自己的说明后面补统一提示，没有说明时才用默认引言。
+    const rawGuideTip = guide_short || tooltip || description;
+    const collectionHint = resolveCollectionFieldHint(
+      name,
+      { guideShort: guide_short, tooltip, description },
+      collectionHintCopy()
+    );
+    const usesCollectionHint =
+      name === 'interval' || name === 'timeout' || name === 'node_ids';
+    const guideTip = usesCollectionHint ? collectionHint.guideTip : rawGuideTip;
+    const inlineHintText = usesCollectionHint ? collectionHint.inlineDescription : '';
     const hasGuideTip = Boolean(guideTip);
     // 悬浮提示已承载说明时，不再在控件旁重复展示同一段 description；run_as 保留内联灰字说明
-    const showInlineDescription = fieldShowsInlineDescription({
-      name,
-      description,
-      guide_short,
-      tooltip
-    });
+    const showInlineDescription = usesCollectionHint
+      ? Boolean(inlineHintText)
+      : fieldShowsInlineDescription({
+          name,
+          description,
+          guide_short,
+          tooltip
+        });
 
     if (type === 'hidden') {
       return (
@@ -946,9 +977,15 @@ export const useConfigRenderer = () => {
                 ) : null}
                 {!showMutexConflict ? renderValueWarning(getFieldValue) : null}
                 {showInlineDescription && !showMutexConflict && (
-                  <span className="align-middle text-[12px] text-[var(--color-text-3)]">
-                    {description}
-                  </span>
+                  name === 'interval' || name === 'timeout' ? (
+                    <div className="mt-1 max-w-[640px] whitespace-pre-line text-[12px] leading-[18px] text-[var(--color-text-3)]">
+                      {inlineHintText}
+                    </div>
+                  ) : (
+                    <span className="align-middle text-[12px] text-[var(--color-text-3)]">
+                      {description}
+                    </span>
+                  )
                 )}
               </Form.Item>
             );
@@ -964,6 +1001,10 @@ export const useConfigRenderer = () => {
           name === 'run_as' ? (
             <div className="mt-2 text-[12px] text-[var(--color-text-3)] leading-[18px]">
               {description}
+            </div>
+          ) : name === 'interval' || name === 'timeout' ? (
+            <div className="mt-1 max-w-[640px] whitespace-pre-line text-[12px] leading-[18px] text-[var(--color-text-3)]">
+              {inlineHintText}
             </div>
           ) : (
             <span className="align-middle text-[12px] text-[var(--color-text-3)]">
@@ -1033,7 +1074,16 @@ export const useConfigRenderer = () => {
       tooltip
     } = columnConfig;
     const { width: columnWidth, ...componentProps } = widget_props;
-    const guideTip = guide_short || tooltip || description;
+    const rawGuideTip = guide_short || tooltip || description;
+    const collectionHint = resolveCollectionFieldHint(
+      name,
+      { guideShort: guide_short, tooltip, description },
+      collectionHintCopy()
+    );
+    const guideTip =
+      name === 'node_ids' || name === 'interval' || name === 'timeout'
+        ? collectionHint.guideTip
+        : rawGuideTip;
     const showBatchApply =
       name === 'node_ids' &&
       !enable_row_filter &&

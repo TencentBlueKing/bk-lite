@@ -18,6 +18,7 @@ import {
   isValidK8sImageRegistryPrefix,
 } from '@/utils/k8sImageRegistry';
 import { parseIntegrationObjectId } from '@/app/monitor/utils/integrationEntryContext';
+import { appendSentence } from '@/app/monitor/hooks/integration/collectionFieldHints';
 import {
   K8sDaemonSetTolerationsEditor,
   createK8sTolerationsEditorCopy,
@@ -445,7 +446,13 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
               />
             </Form.Item>
             <div className="text-[var(--color-text-3)] flex-1">
-              {t('monitor.integrations.k8s.uploadIntervalDesc')}
+              {appendSentence(
+                t('monitor.integrations.k8s.uploadIntervalDesc'),
+                t(
+                  'monitor.integrations.intervalRelationSupplement',
+                  '指标采集的时间间隔。建议不大于告警策略的汇聚周期，否则单个汇聚窗口内的样本可能不足。该参数与告警策略的检测频率相互独立。'
+                )
+              )}
             </div>
           </div>
         </Form.Item>
