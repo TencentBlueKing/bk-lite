@@ -1,5 +1,5 @@
 ### 说明
-该插件通过阿里云开放 API（SDK）采集阿里云账户下的资产清单，包括 ECS、RDS、OSS、Redis、MongoDB、Kafka、CLB 等资源类型，统一格式化后同步至 CMDB。采集为只读，agentless（无代理）方式，由你选择的“接入点”出网调用阿里云 API。
+该插件通过阿里云开放 API（SDK）采集阿里云账户下的资产清单，包括 ECS、RDS、PolarDB、OSS、Redis、MongoDB、Kafka、CLB 等资源类型，统一格式化后同步至 CMDB。采集为只读，agentless（无代理）方式，由你选择的“接入点”出网调用阿里云 API。
 
 ### 操作入口与执行位置
 在 CMDB Web 页面：
@@ -19,6 +19,7 @@
    - Redis：`r-kvstore:Describe*`
    - MongoDB：`dds:Describe*`
    - Kafka：`alikafka:Get*`
+   - PolarDB：`polardb:Describe*`
    - SLB/CLB：`slb:Describe*`
 
 ### 操作步骤
@@ -55,6 +56,7 @@
 | OSS 存储桶 | aliyun_bucket | resource_name、resource_id、region、storage_class 等 |
 | RDS MySQL | aliyun_mysql | resource_name、resource_id、region、zone、status、规格 等 |
 | RDS PostgreSQL | aliyun_pgsql | resource_name、resource_id、region、zone、status、规格 等 |
+| PolarDB 集群 | aliyun_polardb | resource_name、resource_id、region、zone、engine、status、规格 等 |
 | Redis | aliyun_redis | resource_name、resource_id、region、zone、status、规格 等 |
 | MongoDB | aliyun_mongodb | resource_name、resource_id、region、zone、status、规格 等 |
 | Kafka 实例 | aliyun_kafka_inst | resource_name、resource_id、region、zone、status、规格 等 |

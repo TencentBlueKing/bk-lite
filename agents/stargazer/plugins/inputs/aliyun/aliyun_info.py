@@ -39,6 +39,8 @@ from alibabacloud_nas20170626 import models as nas20170626_models
 from alibabacloud_nas20170626.client import Client as NAS20170626Client
 from alibabacloud_oss20190517 import models as oss_20190517_models
 from alibabacloud_oss20190517.client import Client as Oss20190517Client
+from alibabacloud_polardb20170801 import models as polardb_20170801_models
+from alibabacloud_polardb20170801.client import Client as PolarDB20170801Client
 from alibabacloud_r_kvstore20150101 import models as r_kvstore_20150101_models
 from alibabacloud_r_kvstore20150101.client import Client as R_kvstore20150101Client
 from alibabacloud_rds20140815 import models as rds_20140815_models
@@ -409,6 +411,9 @@ class Aliyun(object):
         rds_config = copy.deepcopy(auth_config)
         rds_config.endpoint = custom_endpoint if custom_endpoint else "rds.aliyuncs.com"
         self.rds_client = Rds20140815Client(rds_config)
+        polardb_config = copy.deepcopy(auth_config)
+        polardb_config.endpoint = custom_endpoint if custom_endpoint else "polardb.aliyuncs.com"
+        self.polardb_client = PolarDB20170801Client(polardb_config)
         kvs_config = copy.deepcopy(auth_config)
         kvs_config.endpoint = custom_endpoint if custom_endpoint else "r-kvstore.aliyuncs.com"
         self.kvs_client = R_kvstore20150101Client(kvs_config)
@@ -1431,6 +1436,34 @@ class Aliyun(object):
             )
             return {"result": False, "message": repr(e)}
 
+    def list_polardb(self):
+        """查询 PolarDB 集群列表。不传 DBType，一次收下 MySQL / PostgreSQL / Oracle 兼容集群。"""
+        describe_db_clusters_request = polardb_20170801_models.DescribeDBClustersRequest()
+        runtime = util_models.RuntimeOptions()
+        describe_db_clusters_request.region_id = self.RegionId
+        describe_db_clusters_request.page_number = 1
+        describe_db_clusters_request.page_size = 100
+        clusters = []
+        try:
+            while True:
+                resp = self.polardb_client.describe_dbclusters_with_options(describe_db_clusters_request, runtime)
+                result = TeaCore.to_map(resp.body) or {}
+                page = (result.get("Items") or {}).get("DBCluster") or []
+                if not page:
+                    break
+                clusters.extend(page)
+                describe_db_clusters_request.page_number += 1
+            return {"result": True, "data": clusters}
+        except Exception as e:
+            logger.exception(
+                "event=aliyun_list_polardb_failed host=%s region=%s task_id=%s error_type=%s",
+                self.custom_endpoint,
+                self.RegionId,
+                self.collection_task_id,
+                type(e).__name__,
+            )
+            return {"result": False, "message": repr(e)}
+
     def list_redis(self):
         """
         查询redis实例列表
@@ -2042,6 +2075,7 @@ serverless"""
                 (self.list_buckets, "aliyun_bucket"),
                 (lambda: self.list_rds(engine="Mysql"), "aliyun_mysql"),
                 (lambda: self.list_rds(engine="PostgreSQL"), "aliyun_pgsql"),
+                (self.list_polardb, "aliyun_polardb"),
                 (self.list_redis, "aliyun_redis"),
                 (self.list_mongodb, "aliyun_mongodb"),
                 (lambda: kafka_result, "aliyun_kafka_inst"),
@@ -2197,6 +2231,38 @@ serverless"""
         return result
 
     @staticmethod
+    def format_aliyun_polardb(data_list):
+        result = []
+        for data in data_list:
+            cluster_id = data.get("DBClusterId")
+            result.append(
+                {
+                    "resource_name": data.get("DBClusterDescription") or cluster_id,
+                    "resource_id": cluster_id,
+                    "region": data.get("RegionId", ""),
+                    "zone": data.get("ZoneId", ""),
+                    "vpc": data.get("VpcId", ""),
+                    "engine": data.get("DBType", ""),
+                    "version": data.get("DBVersion", ""),
+                    "status": data.get("DBClusterStatus", ""),
+                    "class": _kafka_first(data.get("DBNodeClass"), default=""),
+                    "node_count": int(_kafka_first(data.get("DBNodeNumber"))),
+                    "cpu": int(_kafka_first(data.get("CpuCores"))),
+                    "memory_mb": int(_kafka_first(data.get("MemorySize"))),
+                    "storage_type": data.get("StorageType", ""),
+                    "storage_gb": int(_kafka_first(data.get("StorageSpace"))),
+                    "network_type": data.get("DBClusterNetworkType", ""),
+                    "lock_mode": data.get("LockMode", ""),
+                    "charge_type": data.get("PayType", ""),
+                    "serverless_type": _kafka_first(data.get("ServerlessType"), default=""),
+                    "create_time": utc_to_dts(data.get("CreateTime")),
+                    "expire_time": utc_to_dts(data.get("ExpireTime")),
+                }
+            )
+            _put_aliyun_tag(result[-1], data)
+        return result
+
+    @staticmethod
     def format_aliyun_redis(data_list):
         result = []
         for data in data_list:
@@ -2322,6 +2388,7 @@ serverless"""
             "aliyun_bucket": self.format_bucket_data,
             "aliyun_mysql": self.format_aliyun_mysql,
             "aliyun_pgsql": self.format_aliyun_pgsql,
+            "aliyun_polardb": self.format_aliyun_polardb,
             "aliyun_mongodb": self.format_aliyun_mongodb,
             "aliyun_redis": self.format_aliyun_redis,
             "aliyun_clb": self.format_aliyun_clb,

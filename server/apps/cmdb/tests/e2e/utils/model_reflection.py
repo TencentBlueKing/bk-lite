@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-
 # 04_cmdb_instance.schema.json 存放位置(相对 server/ 目录)
 SCHEMA_ROOT = Path(__file__).resolve().parents[1] / "schemas"
 
@@ -28,6 +27,7 @@ SCHEMA_DIR_ALIAS = {
     "aliyun_bucket": "aliyun",
     "aliyun_mysql": "aliyun",
     "aliyun_pgsql": "aliyun",
+    "aliyun_polardb": "aliyun",
     "aliyun_redis": "aliyun",
     "aliyun_mongodb": "aliyun",
     "aliyun_kafka_inst": "aliyun",
@@ -50,6 +50,7 @@ SCHEMA_DIR_ALIAS = {
 @dataclass(frozen=True)
 class ModelFieldDef:
     """CMDB Model 字段定义反射结果。"""
+
     name: str
     field_type: str  # str / int / float / bool / choice / json / datetime
     is_required: bool
@@ -61,9 +62,7 @@ def _load_schema(model_id: str) -> dict:
     dir_name = SCHEMA_DIR_ALIAS.get(model_id, model_id)
     schema_path = SCHEMA_ROOT / dir_name / "04_cmdb_instance.schema.json"
     if not schema_path.exists():
-        raise KeyError(
-            f"model_id={model_id!r} 的 04_cmdb_instance.schema.json 找不到: {schema_path}"
-        )
+        raise KeyError(f"model_id={model_id!r} 的 04_cmdb_instance.schema.json 找不到: {schema_path}")
     with schema_path.open("r", encoding="utf-8") as f:
         return json.load(f)
 
