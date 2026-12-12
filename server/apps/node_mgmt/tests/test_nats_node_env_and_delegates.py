@@ -1,4 +1,5 @@
 """节点 NATS：TLS 环境、云区域列表/环境变量，以及委托入口。"""
+import logging
 from unittest.mock import patch
 
 import pytest
@@ -49,15 +50,40 @@ def test_cloud_region_list_includes_created_region():
     assert {"id": region.id, "name": "list-region-881"} in rows
 
 
-def test_get_cloud_region_envconfig_plain_and_secret_decode_fallback():
+def test_get_cloud_region_envconfig_plain_and_secret_decode_fallback(caplog):
     region = _region("env-region-881")
+    private_key = "synthetic-env-key"
+    cipher = "synthetic-env-cipher"
+    error = ValueError("synthetic-decode-failure")
     SidecarEnv.objects.create(cloud_region=region, key="PLAIN", value="visible", type=EnvVariableConstants.TYPE_NORMAL)
-    SidecarEnv.objects.create(cloud_region=region, key="SECRET", value="cipher", type=EnvVariableConstants.TYPE_SECRET)
+    SidecarEnv.objects.create(cloud_region=region, key=private_key, value=cipher, type=EnvVariableConstants.TYPE_SECRET)
     with patch("apps.node_mgmt.nats.node.AESCryptor") as aes_cls:
-        aes_cls.return_value.decode.side_effect = ValueError("bad-cipher")
+        aes_cls.return_value.decode.side_effect = error
         out = n.get_cloud_region_envconfig(str(region.id))
-    assert out["PLAIN"] == "visible"
-    assert out["SECRET"] == "cipher"
+    assert out == {"PLAIN": "visible", private_key: cipher}
+    record, = caplog.records
+    formatted = logging.Formatter().format(record)
+    assert all(value not in formatted for value in (private_key, cipher, str(error)))
+    assert record.msg == "cloud_region_env_read_fallback region=%s failed_stage=decrypt_env error_type=%s"
+    assert record.args == (str(region.id), "ValueError")
+    assert record.exc_info is None
+
+
+def test_get_cloud_region_proxy_address_decode_fallback_omits_input_and_error(caplog):
+    region = _region("proxy-env-881")
+    cipher = "synthetic-proxy-cipher"
+    error = ValueError("synthetic-proxy-decode-failure")
+    env_key = EnvVariableConstants.PROXY_ADDRESS_KEY
+    SidecarEnv.objects.create(cloud_region=region, key=env_key, value=cipher, type=EnvVariableConstants.TYPE_SECRET)
+    with patch("apps.node_mgmt.nats.node.AESCryptor") as aes_cls:
+        aes_cls.return_value.decode.side_effect = error
+        assert n.get_cloud_region_proxy_address(str(region.id)) == cipher
+    record, = caplog.records
+    formatted = logging.Formatter().format(record)
+    assert all(value not in formatted for value in (env_key, cipher, str(error)))
+    assert record.msg == "cloud_region_proxy_address_read_fallback region=%s failed_stage=decrypt_env error_type=%s"
+    assert record.args == (str(region.id), "ValueError")
+    assert record.exc_info is None
 
 
 def test_collector_list_always_empty():
