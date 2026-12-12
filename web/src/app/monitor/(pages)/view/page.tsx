@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Segmented } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
 import { useSearchParams } from 'next/navigation';
+import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import useMonitorApi from '@/app/monitor/api';
 import { TreeItem, ObjectItem } from '@/app/monitor/types';
@@ -12,6 +13,7 @@ import viewStyle from './index.module.scss';
 import TreeSelector from '@/app/monitor/components/treeSelector';
 import ViewList from './viewList';
 import ViewHive from './viewHive';
+import { GoToIntegrationButton } from './integrationOnboard';
 import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
 import { cloneDeep } from 'lodash';
 import { getProfessionalObjectDisplayName } from '@/app/monitor/dashboards/registry';
@@ -25,6 +27,7 @@ import {
 
 const Integration = () => {
   const { isLoading } = useApiClient();
+  const { t } = useTranslation();
   const searchParams = useSearchParams();
   const { syncObjectId } = useMonitorObjectQuery(VIEW_OBJECT_QUERY_PARAM);
   const { getMonitorObject } = useMonitorApi();
@@ -151,7 +154,17 @@ const Integration = () => {
             ))}
           </div>
         ) : !objects.length ? (
-          <CompactEmptyState description="暂无监控对象" className="mt-[80px]" />
+          <CompactEmptyState
+            description={t('monitor.views.noMonitorObject')}
+            className="mt-[80px]"
+          >
+            <div className="mt-2 flex flex-col items-center gap-2">
+              <span className="text-xs leading-4 text-[var(--color-text-3)]">
+                {t('monitor.views.emptyObjectGuide')}
+              </span>
+              <GoToIntegrationButton variant="primary" />
+            </div>
+          </CompactEmptyState>
         ) : !activeObject ? (
           <CompactEmptyState description="请选择左侧监控对象" className="mt-[80px]" />
         ) : displayType === 'list' ? (

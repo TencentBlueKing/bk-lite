@@ -57,6 +57,10 @@ import {
   readUrlTableSort,
   resolveColonyAfterEnumLoad
 } from './viewListUrlPrefill';
+import {
+  GoToIntegrationButton,
+  hasActiveInstanceQuery
+} from './integrationOnboard';
 const { Option } = Select;
 
 const ViewList: React.FC<ViewListProps> = ({
@@ -108,6 +112,7 @@ const ViewList: React.FC<ViewListProps> = ({
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const openedChainRef = useRef('');
   const [tableLoading, setTableLoading] = useState<boolean>(false);
+  const [instancesLoaded, setInstancesLoaded] = useState(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [selectedInstanceIds, setSelectedInstanceIds] = useState<React.Key[]>([]);
   const [groupChoices, setGroupChoices] = useState<Array<{ id: number; name: string; is_default?: boolean }>>([]);
@@ -507,6 +512,7 @@ const ViewList: React.FC<ViewListProps> = ({
       setFixedColumnPreference(null);
       setTableColumn(columns);
       setTableData([]);
+      setInstancesLoaded(false);
       setPagination((prev: Pagination) => ({
         ...prev,
         current: 1
@@ -932,6 +938,7 @@ const ViewList: React.FC<ViewListProps> = ({
         objectId === currentObjectIdRef.current
       ) {
         setTableLoading(false);
+        setInstancesLoaded(true);
       }
     }
   };
@@ -1065,6 +1072,21 @@ const ViewList: React.FC<ViewListProps> = ({
     }));
   };
 
+  const instanceQueryActive = hasActiveInstanceQuery({
+    searchText,
+    unassignedOnly,
+    colony,
+    node,
+    columnFilters
+  });
+  const showEmptyInstanceGuide =
+    instancesLoaded &&
+    !tableLoading &&
+    tableData.length === 0 &&
+    pagination.total === 0 &&
+    !instanceQueryActive;
+  const showToolbarGoToIntegration = instancesLoaded && !showEmptyInstanceGuide;
+
   const handleNodeChange = (id: string) => {
     setNode(id);
     nodeRef.current = id;
@@ -1177,6 +1199,9 @@ const ViewList: React.FC<ViewListProps> = ({
               ) : null}
             </span>
           </Permission>
+          {showToolbarGoToIntegration ? (
+            <GoToIntegrationButton objectId={objectId} />
+          ) : null}
           <TimeSelector
             onlyRefresh
             className="[&>div]:!ml-0"
@@ -1256,6 +1281,20 @@ const ViewList: React.FC<ViewListProps> = ({
         }}
         onSelectFields={handleSelectFields}
         onChange={handleTableChange}
+        locale={
+          showEmptyInstanceGuide
+            ? {
+              emptyText: (
+                <div className="flex flex-col items-center gap-2 py-6">
+                  <span className="text-xs leading-4 text-[var(--color-text-3)]">
+                    {t('monitor.views.emptyInstanceGuide')}
+                  </span>
+                  <GoToIntegrationButton objectId={objectId} variant="primary" />
+                </div>
+              )
+            }
+            : undefined
+        }
       ></CustomTable>
       </div>
       <ViewModal
