@@ -494,6 +494,10 @@
       "convergenceCycleRequired": "Enter an aggregation period"
     },
     "views": {
+      "noMonitorObject": "No monitor objects",
+      "emptyObjectGuide": "Onboard collection in Integration first.",
+      "emptyInstanceGuide": "No monitor instances yet. After collection is onboarded, instances appear here.",
+      "goToIntegration": "Go to onboarding",
       "assetIp": "IP Address",
       "hostIp": "Host IP",
       "hostName": "Host Name",

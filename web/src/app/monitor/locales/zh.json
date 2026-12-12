@@ -494,6 +494,10 @@
       "convergenceCycleRequired": "请输入汇聚周期"
     },
     "views": {
+      "noMonitorObject": "暂无监控对象",
+      "emptyObjectGuide": "请先到集成中接入采集。",
+      "emptyInstanceGuide": "暂无监控实例。接入采集后，实例会出现在这里。",
+      "goToIntegration": "去接入",
       "assetIp": "IP 地址",
       "hostIp": "主机IP",
       "hostName": "主机名称",
