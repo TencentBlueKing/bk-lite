@@ -348,11 +348,11 @@ export const useConfigRenderer = () => {
     const showInlineDescription = usesCollectionHint
       ? Boolean(inlineHintText)
       : fieldShowsInlineDescription({
-          name,
-          description,
-          guide_short,
-          tooltip
-        });
+        name,
+        description,
+        guide_short,
+        tooltip
+      });
 
     if (type === 'hidden') {
       return (
