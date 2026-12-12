@@ -82,6 +82,11 @@ const AlertDurationFields: React.FC<AlertDurationFieldsProps> = (props) => {
         name="trigger_count"
         label={fieldLabel(t('monitor.events.triggerCondition'))}
         rules={[{ required: true, message: t('common.required') }]}
+        extra={
+          <span className={STRATEGY_HINT_TEXT_CLASS}>
+            {t('monitor.events.triggerCountTip')}
+          </span>
+        }
       >
         <InputNumber
           min={1}
@@ -94,6 +99,11 @@ const AlertDurationFields: React.FC<AlertDurationFieldsProps> = (props) => {
       <Form.Item<StrategyFields>
         name="recovery_condition"
         label={fieldLabel(t('monitor.events.recovery'))}
+        extra={
+          <span className={STRATEGY_HINT_TEXT_CLASS}>
+            {t('monitor.events.recoveryConditionTip')}
+          </span>
+        }
       >
         <InputNumber
           min={1}
@@ -104,7 +114,14 @@ const AlertDurationFields: React.FC<AlertDurationFieldsProps> = (props) => {
         />
       </Form.Item>
       {props.hideRecoveryThreshold ? null : (
-      <Form.Item label={fieldLabel(t('monitor.events.recoveryThreshold'))}>
+      <Form.Item
+        label={fieldLabel(t('monitor.events.recoveryThreshold'))}
+        extra={
+          <span className={STRATEGY_HINT_TEXT_CLASS}>
+            {t('monitor.events.recoveryThresholdTip')}
+          </span>
+        }
+      >
         <RecoveryThresholdInput
           recoveryThreshold={props.recoveryThreshold}
           allowedRecoveryMethods={props.allowedRecoveryMethods}
