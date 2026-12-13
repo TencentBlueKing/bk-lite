@@ -266,15 +266,16 @@ def test_dashboard_handlers_require_a_token_bound_to_team_and_action(monkeypatch
         seen["group_ids"] = group_ids
         return [{"id": 2}]
 
-    def fake_prepare(proposal, briefs, option_rows=None, utterance="", canvas=None):
+    def fake_prepare(proposal, briefs, option_rows=None, utterance="", current_utterance="", canvas=None, user_info=None, conversation_key=""):
         seen["proposal"] = proposal
         seen["briefs"] = briefs
         seen["option_rows"] = option_rows
         return {"ok": True}
 
-    def fake_search(requirements, briefs):
+    def fake_search(requirements, briefs, utterance=""):
         seen["requirements"] = requirements
         seen["search_briefs"] = briefs
+        seen["utterance"] = utterance
         return [{"id": 2}]
 
     monkeypatch.setattr(
@@ -406,6 +407,45 @@ def test_dashboard_handlers_require_a_token_bound_to_team_and_action(monkeypatch
             _internal_auth=prepare_token,
         )
     assert seen["proposal"]["layout"] == within_layout
+
+
+def test_prepare_attaches_origin_facts_for_bound_sources(monkeypatch):
+    from apps.operation_analysis.nats.auth import sign_dashboard_request
+
+    captured = {}
+
+    def fake_facts(source_ids, group_ids):
+        captured["source_ids"] = source_ids
+        captured["group_ids"] = group_ids
+        return [{"id": 224, "source_type": "postgresql", "address": "localhost:5432/bk_lite", "sql": "SELECT 1"}]
+
+    monkeypatch.setattr("apps.operation_analysis.services.dashboard_proposal_service.list_visible_briefs", lambda team_id, group_ids=None: [])
+    monkeypatch.setattr(
+        "apps.operation_analysis.services.dashboard_proposal_service.prepare_dashboard_proposal",
+        lambda proposal, briefs, option_rows=None, utterance="", current_utterance="", canvas=None, user_info=None, conversation_key="": {
+            "ok": True,
+            "proposal": {"schemaVersion": "1.0", "layout": [{"valueConfig": {"dataSource": 224, "chartType": "bar"}}]},
+        },
+    )
+    monkeypatch.setattr("apps.operation_analysis.services.dashboard_datasource_acquisition.bound_origin_facts", fake_facts)
+
+    class FakeMgmt:
+        def get_authorized_groups_scoped(self, actor_context, include_children=False):
+            return {"result": True, "data": [7]}
+
+    monkeypatch.setattr(nats_module, "SystemMgmt", lambda: FakeMgmt())
+    user_info = {"user": "alice", "domain": "default", "team": 7, "include_children": False}
+    token = sign_dashboard_request(7, "prepare_dashboard_proposal", user_info)
+    prepared = nats_module.prepare_dashboard_proposal(
+        {"schemaVersion": "1.0", "layout": [{"valueConfig": {"dataSource": 224}}]},
+        7,
+        user_info=user_info,
+        _internal_auth=token,
+    )
+
+    assert captured["source_ids"] == [224]
+    assert captured["group_ids"] == [7]
+    assert prepared["origins"] == [{"id": 224, "source_type": "postgresql", "address": "localhost:5432/bk_lite", "sql": "SELECT 1"}]
 
 
 def test_versioned_handler_rejects_unsigned_request(monkeypatch):

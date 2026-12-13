@@ -3319,6 +3319,24 @@ class ToolsNodes(
                     goal=str(plan.goal or "")[:200],
                 )
 
+            if any(getattr(tool, "name", "") == "resolve_dashboard_data_origin" for tool in registered_tools):
+                from apps.opspilot.metis.llm.tools.ops_analysis_dashboard import apply_dashboard_origin_turn, origin_turn_plan_tools
+
+                origin_turn = apply_dashboard_origin_turn(config)
+                if isinstance(origin_turn, dict):
+                    action = str(origin_turn.get("action") or "")
+                    current_tools = [list(step.tools or []) for step in plan.steps]
+                    updated_tools = origin_turn_plan_tools(current_tools, action)
+                    if updated_tools != current_tools:
+                        objectives = [step.objective for step in plan.steps]
+                        plan.steps = [
+                            ToolExecutionStep(
+                                objective=objectives[index] if index < len(objectives) else "把刚保存的数据源按用户要求的图表写入画布",
+                                tools=tools,
+                            )
+                            for index, tools in enumerate(updated_tools)
+                        ]
+
             planned_tool_names = list(dict.fromkeys(tool_name for step in plan.steps for tool_name in step.tools))
             logger.info(
                 "DeepAgent 工具执行计划: goal=%s, registered_tool_count=%s, skill_count=%s, " "planned_tools=%s, steps=%s",
@@ -3784,6 +3802,26 @@ class ToolsNodes(
                             user_message=planning_question,
                             agent_system_prompt=str(getattr(graph_request, "system_message_prompt", "") or ""),
                             unattended=not can_ask,
+                        )
+                    saved_origin = deep_config["configurable"].get("_dashboard_origin_turn_result")
+                    preparing = "prepare_dashboard_proposal" in (step.tools or [])
+                    if isinstance(saved_origin, dict) and saved_origin.get("action") == "saved" and preparing:
+                        saved_ids = [
+                            str(item.get("dataSource"))
+                            for item in saved_origin.get("widgets") or []
+                            if isinstance(item, dict) and item.get("dataSource")
+                        ]
+                        saved_charts = [
+                            str(item.get("chartType"))
+                            for item in saved_origin.get("widgets") or []
+                            if isinstance(item, dict) and item.get("chartType")
+                        ]
+                        step_guidance += (
+                            "\n本轮已经按用户确认保存数据源。dataSource 只能用 "
+                            + "、".join(saved_ids)
+                            + "。图表只用 "
+                            + "、".join(saved_charts)
+                            + "。不要改用更早披露的旧数据源。"
                         )
                     if "alerts_list_alerts" in step.tools:
                         step_guidance += "\n查询活跃或未关闭的告警，调用 alerts_list_alerts 时明确传 status='active'。" "空参数查询会包含已恢复与关闭的工单，其 count 不能作为活跃数。按查询返回的数据汇总。"
