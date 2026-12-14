@@ -5,6 +5,8 @@ import {
   getInstanceSelectTooltip,
   matchInstanceBatchFilter,
   matchInstanceSelectOption,
+  mergeInstanceSelection,
+  removeInstanceSelection,
 } from '../searchQueryLogic';
 
 const pod = {
@@ -27,5 +29,25 @@ describe('批量选择筛选已加载实例', () => {
     expect(matchInstanceBatchFilter('coredns-7db6d8ff4-abcde', pod)).toBe(true);
     expect(matchInstanceBatchFilter('inst-9001', pod)).toBe(true);
     expect(matchInstanceBatchFilter('redis', pod)).toBe(false);
+  });
+});
+
+describe('批量选择草稿', () => {
+  it('并入保持已有顺序，新 id 按命中顺序追加，并保留未命中', () => {
+    expect(
+      mergeInstanceSelection(
+        ['kept', 'already'],
+        ['miss-1', 'already', 'miss-2', 'miss-1']
+      )
+    ).toEqual(['kept', 'already', 'miss-1', 'miss-2']);
+  });
+
+  it('去掉只删除命中', () => {
+    expect(
+      removeInstanceSelection(
+        ['kept', 'hit-a', 'hit-b'],
+        ['hit-b', 'absent', 'hit-a']
+      )
+    ).toEqual(['kept']);
   });
 });

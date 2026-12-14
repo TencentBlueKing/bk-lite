@@ -1,10 +1,12 @@
 import re
 from dataclasses import dataclass
 
+from apps.core.logger import monitor_logger as logger
 from apps.core.utils.permission_utils import get_permission_rules, permission_filter
 from apps.monitor.constants.permission import PermissionConstants
 from apps.monitor.models import Metric, MonitorInstance, MonitorObject
 from apps.monitor.services.metric_query_contract import (
+    QUERY_BYTE_BUDGET,
     AuthorizedMetricQueryError,
     build_instance_matcher_groups,
     escape_metric_label_value,
@@ -250,6 +252,81 @@ def _build_query(metric: Metric, instance_ids: tuple[str, ...], filters, aggrega
     else:
         matcher_groups = [list(base) + extra for base in base_groups for extra in dimension_groups]
     return _render_metric_query(metric, matcher_groups, aggregation, grouping)
+
+
+def _range_query_with_series_limit(query: str, *, card_budget: bool) -> str:
+    """与 get_metrics_range 发给 VM 的外层 limitk 保持同一层包装，用来量字节。"""
+    if card_budget:
+        wrapped, _applied = Metrics.apply_card_series_limit(query)
+        return wrapped
+    return Metrics._apply_range_series_limit(
+        query,
+        Metrics._range_budget_limits(card_budget=False)["series"],
+    )
+
+
+def _range_query_within_budget(query: str, *, card_budget: bool) -> bool:
+    return len(_range_query_with_series_limit(query, card_budget=card_budget).encode("utf-8")) <= QUERY_BYTE_BUDGET
+
+
+def _greedy_range_query_chunks(instance_ids, render, fits) -> list[str]:
+    """按原顺序取最长的、仍在字节预算内的前缀。长度随实例数单调增加，二分和逐个追加是同一组切点。"""
+    chunks: list[str] = []
+    start = 0
+    total = len(instance_ids)
+    while start < total:
+        if not fits(render(instance_ids[start : start + 1])):
+            raise AuthorizedMetricQueryError(
+                "单个实例的指标查询超过长度上限",
+                code="instance_query_too_long",
+            )
+        best = start + 1
+        low = start + 2
+        high = total
+        while low <= high:
+            mid = (low + high) // 2
+            if fits(render(instance_ids[start:mid])):
+                best = mid
+                low = mid + 1
+            else:
+                high = mid - 1
+        chunks.append(render(instance_ids[start:best]))
+        start = best
+    return chunks
+
+
+def _chunk_metric_range_queries(metric, instance_ids, filters, aggregation, grouping, *, card_budget: bool) -> list[str]:
+    def render(ids) -> str:
+        return _build_query(metric, tuple(ids), filters, aggregation, grouping)
+
+    def fits(query: str) -> bool:
+        return _range_query_within_budget(query, card_budget=card_budget)
+
+    return _greedy_range_query_chunks(list(instance_ids), render, fits)
+
+
+def _range_query_argument(prepared: AuthorizedMetricQuery, payload: dict):
+    """未超预算时原样返回已渲染的单条查询。超预算时按实例切块。"""
+    if prepared.metric is None or payload.get("scope") is not None:
+        return prepared.query
+    if _range_query_within_budget(prepared.query, card_budget=prepared.card_budget):
+        return prepared.query
+    chunks = _chunk_metric_range_queries(
+        prepared.metric,
+        prepared.instance_ids,
+        payload.get("filters"),
+        payload.get("aggregation"),
+        payload.get("grouping"),
+        card_budget=prepared.card_budget,
+    )
+    if len(chunks) <= 1:
+        return chunks[0] if chunks else prepared.query
+    logger.debug(
+        "event=metric_range_query_chunked chunk_count=%s instance_count=%s",
+        len(chunks),
+        len(prepared.instance_ids),
+    )
+    return chunks
 
 
 def _normalize_bool(value, *, field: str) -> bool:
@@ -507,7 +584,7 @@ class AuthorizedMetricQueryService:
     def query_range(self, payload: dict) -> dict:
         prepared = self._prepare(payload, bucket_window=True)
         return Metrics.get_metrics_range(
-            prepared.query,
+            _range_query_argument(prepared, payload),
             prepared.start,
             prepared.end,
             prepared.step,

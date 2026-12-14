@@ -1618,7 +1618,12 @@
       "clearQuery": "Clear Query",
       "batchSelect": "Batch select",
       "batchSelectTitle": "Batch select assets",
-      "batchSelectKeyword": "Search name or instance ID"
+      "batchSelectKeyword": "Search name or instance ID",
+      "batchSelectPageSelected": "Selected {count} on this page.",
+      "batchSelectAllResults": "Select all {count} search results",
+      "batchSelectOverLimit": "{hitCount} matches would total {total}, over the {limit} per-query limit. Narrow the keyword.",
+      "batchSelectAllResultsSelected": "All {count} search results are selected.",
+      "batchSelectClearResults": "Clear these results"
     },
     "monitorObject": "Object",
     "object": {
