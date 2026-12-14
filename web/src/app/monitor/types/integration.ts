@@ -188,20 +188,6 @@ export interface PluginGuideDoc {
   name?: string;
 }
 
-export type CollectorPackStatusCode =
-  | 'ready'
-  | 'missing'
-  | 'unknown'
-  | 'not_applicable'
-  | '';
-
-export interface CollectorPackStatus {
-  applicable: boolean;
-  status: CollectorPackStatusCode;
-  collector: string;
-  imported_package_version?: string;
-}
-
 export interface FlowAccessGuideDoc {
   protocol: FlowProtocol;
   endpoint: string;

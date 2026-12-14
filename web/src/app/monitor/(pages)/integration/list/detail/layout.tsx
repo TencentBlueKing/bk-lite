@@ -11,8 +11,6 @@ import { useTranslation } from '@/utils/i18n';
 import type { MenuItem } from '@/types';
 import { getPluginBrandIcon } from '@/app/monitor/utils/common';
 import { resolvePluginSourceBadge } from '@/app/monitor/utils/pluginSourceBadge';
-import { parseIntegrationObjectId } from '@/app/monitor/utils/integrationEntryContext';
-import ExporterPackWarning from './configure/exporterPackWarning';
 
 const IntegrationDetailLayout = ({
   children
@@ -30,7 +28,6 @@ const IntegrationDetailLayout = ({
   const packVersion = searchParams.get('pack_version') || '';
   const resolvedIcon = getPluginBrandIcon(pluginName) || icon || 'cc-default_默认';
   const templateType = searchParams.get('template_type') || '';
-  const pluginId = parseIntegrationObjectId(searchParams.get('plugin_id'));
   const sourceBadge = resolvePluginSourceBadge({
     template_type: templateType,
     pack_version: packVersion
@@ -131,7 +128,6 @@ const IntegrationDetailLayout = ({
       layoutType="sideMenu"
       customMenuItems={detailMenuItems}
     >
-      <ExporterPackWarning pluginId={pluginId} />
       {children}
     </WithSideMenuLayout>
   );
