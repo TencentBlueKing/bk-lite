@@ -43,6 +43,8 @@ monitor_object_metric:
       name: AP Status
       desc: Status of this access point, normalized to 1 = up and 2 = down.
 monitor_object_metric_group:
+  Wireless AP:
+    Wireless: Access Point
   Wireless:
     Base: Base
     CPU: CPU

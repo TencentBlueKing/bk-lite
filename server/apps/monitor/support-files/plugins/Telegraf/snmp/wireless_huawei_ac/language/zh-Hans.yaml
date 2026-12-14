@@ -210,6 +210,8 @@ monitor_object_metric:
       name: AP 在线用户数
       desc: 该接入点当前在线用户数量。
 monitor_object_metric_group:
+  Wireless AP:
+    Wireless: 接入点
   Wireless:
     Base: 基础
     CPU: CPU

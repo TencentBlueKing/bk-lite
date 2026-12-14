@@ -37,6 +37,8 @@ monitor_object_metric:
       name: AP 状态
       desc: 该接入点的状态，归一为 1=up、2=down。
 monitor_object_metric_group:
+  Wireless AP:
+    Wireless: 接入点
   Wireless:
     Base: 基础
     CPU: CPU

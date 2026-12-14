@@ -297,6 +297,8 @@ monitor_object_metric:
       name: AP Online User Count
       desc: Current online user count of this access point.
 monitor_object_metric_group:
+  Wireless AP:
+    Wireless: Access Point
   Wireless:
     Base: Base
     CPU: CPU
