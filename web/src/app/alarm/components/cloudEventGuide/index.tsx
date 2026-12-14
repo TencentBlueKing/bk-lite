@@ -75,6 +75,7 @@ const CloudEventGuide = ({ guide, credentialsSlot, selectedTeamSecret }: CloudEv
   const ready = Boolean(selectedTeamSecret);
   const secret = ready ? selectedTeamSecret : undefined;
   const sourceId = guide.source_id;
+  const isTencent = sourceId === 'tencent_eventbus';
   const showText = (raw?: string) => withSelectedSecret(presentCallbackText(raw, sourceId), secret);
   const queryUrl = showText(guide.webhook_url_with_secret);
   const callbackUrl = showText(guide.webhook_url);
@@ -86,71 +87,8 @@ const CloudEventGuide = ({ guide, credentialsSlot, selectedTeamSecret }: CloudEv
   const python = showText(guide.examples?.Python);
   const base = guide.base_info;
   const mapping = guide.field_mapping || [];
-
-  return (
-    <div className="guide-scroll flex max-h-[calc(100vh-330px)] flex-col gap-4 overflow-y-auto pr-10">
-      {credentialsSlot}
-      {ready ? null : (
-        <Alert type="info" showIcon message={t('integration.cloudGuideSelectSecretHint')} />
-      )}
-
-      <section>
-        <h4 className={headingClassName}>{t('integration.baseInfo')}</h4>
-        {callbackUrl.includes('{url}') ? (
-          <p className={proseClassName}>{t('integration.cloudGuideUrlNote')}</p>
-        ) : null}
-        <Descriptions bordered size="small" column={1} styles={{ label: { width: 120 } }}>
-          <Descriptions.Item label="ID">{base?.id || sourceId}</Descriptions.Item>
-          <Descriptions.Item label="url">{base?.url || `/api/v1/alerts/api/source/${sourceId}/webhook/`}</Descriptions.Item>
-          <Descriptions.Item label="method">{base?.method || 'POST'}</Descriptions.Item>
-          <Descriptions.Item label="headers">
-            {showText(JSON.stringify(base?.headers || { SECRET: '{{TEAM_SECRET}}' }))}
-          </Descriptions.Item>
-          <Descriptions.Item label="params">{JSON.stringify(base?.params || {})}</Descriptions.Item>
-          <Descriptions.Item label="content_type">{base?.content_type || 'application/json'}</Descriptions.Item>
-          <Descriptions.Item label="description">{base?.description || guide.description}</Descriptions.Item>
-        </Descriptions>
-        <div className="mt-3">
-          <ExampleCopyBlock text={callbackUrl} enabled={Boolean(callbackUrl) && !callbackUrl.includes('{url}')} />
-        </div>
-        {guide.webhook_url_with_secret ? (
-          <div className="mt-3">
-            <p className="mb-2 text-[13px] leading-6 text-[var(--color-text-2)]">
-              {t('integration.cloudGuideQueryUrl')}
-            </p>
-            <ExampleCopyBlock text={queryUrl} enabled={ready && Boolean(queryUrl) && !queryUrl.includes('{url}')} />
-          </div>
-        ) : null}
-      </section>
-
-      {(guide.sections || []).map((section) => (
-        <section key={section.title}>
-          <h4 className={headingClassName}>{section.title}</h4>
-          {section.paragraphs.map((paragraph) => (
-            <p key={paragraph} className={proseClassName}>{brand(paragraph)}</p>
-          ))}
-          {section.title === '腾讯云控制台怎么填' ? TENCENT_CONSOLE_FIGURES.map((figure) => (
-            <img
-              key={figure.src}
-              src={figure.src}
-              alt={figure.alt}
-              className="mb-3 w-full rounded-[12px] border border-[var(--color-border-1)]"
-            />
-          )) : null}
-        </section>
-      ))}
-
-      {guide.sections?.length ? null : (
-        <section>
-          <h4 className={headingClassName}>{t('integration.cloudGuideSteps')}</h4>
-          <ol className="list-decimal space-y-2 pl-5 text-[13px] leading-6 text-[var(--color-text-1)]">
-            {(guide.steps || []).map((step, index) => (
-              <li key={`${index}-${stepText(step)}`}>{brand(stepText(step))}</li>
-            ))}
-          </ol>
-        </section>
-      )}
-
+  const referenceSections = (
+    <>
       <section>
         <h4 className={headingClassName}>{t('integration.eventFieldsMapping')}</h4>
         {guide.field_mapping_note ? (
@@ -164,18 +102,16 @@ const CloudEventGuide = ({ guide, credentialsSlot, selectedTeamSecret }: CloudEv
           ))}
         </Descriptions>
       </section>
-
       <section>
         <h4 className={headingClassName}>{t('integration.eventFieldsDescription')}</h4>
         <Descriptions bordered size="small" column={1} styles={{ label: { width: 148 } }}>
           {mapping.map((row) => (
-            <Descriptions.Item key={row.field} label={row.field}>
+            <Descriptions.Item key={`${row.field}-detail`} label={row.field}>
               {brand(row.detail)}
             </Descriptions.Item>
           ))}
         </Descriptions>
       </section>
-
       <section>
         <h4 className={headingClassName}>{t('integration.exampleRequests')}</h4>
         {guide.description ? <p className={proseClassName}>{brand(guide.description)}</p> : null}
@@ -201,7 +137,6 @@ const CloudEventGuide = ({ guide, credentialsSlot, selectedTeamSecret }: CloudEv
           </div>
         ) : null}
       </section>
-
       <section>
         <h4 className={headingClassName}>{t('integration.cloudGuideCatalog')}</h4>
         {guide.catalog_text ? (
@@ -231,6 +166,101 @@ const CloudEventGuide = ({ guide, credentialsSlot, selectedTeamSecret }: CloudEv
           ]}
         />
       </section>
+    </>
+  );
+
+  return (
+    <div className="guide-scroll flex max-h-[calc(100vh-330px)] flex-col gap-4 overflow-y-auto pr-10">
+      {credentialsSlot}
+      {ready ? null : (
+        <Alert type="info" showIcon message={t('integration.cloudGuideSelectSecretHint')} />
+      )}
+
+      {isTencent ? (
+        <section>
+          <h4 className={headingClassName}>{t('integration.cloudGuideQueryUrl')}</h4>
+          <ExampleCopyBlock text={queryUrl || callbackUrl} enabled={ready && Boolean(queryUrl || callbackUrl) && !(queryUrl || callbackUrl).includes('{url}')} />
+          {guide.steps?.length ? (
+            <ol className="mt-3 list-decimal space-y-2 pl-5 text-[13px] leading-6 text-[var(--color-text-1)]">
+              {guide.steps.map((step, index) => (
+                <li key={`${index}-${stepText(step)}`}>{brand(stepText(step))}</li>
+              ))}
+            </ol>
+          ) : null}
+        </section>
+      ) : (
+        <section>
+          <h4 className={headingClassName}>{t('integration.baseInfo')}</h4>
+          {callbackUrl.includes('{url}') ? (
+            <p className={proseClassName}>{t('integration.cloudGuideUrlNote')}</p>
+          ) : null}
+          <Descriptions bordered size="small" column={1} styles={{ label: { width: 120 } }}>
+            <Descriptions.Item label="ID">{base?.id || sourceId}</Descriptions.Item>
+            <Descriptions.Item label="url">{base?.url || `/api/v1/alerts/api/source/${sourceId}/webhook/`}</Descriptions.Item>
+            <Descriptions.Item label="method">{base?.method || 'POST'}</Descriptions.Item>
+            <Descriptions.Item label="headers">
+              {showText(JSON.stringify(base?.headers || { SECRET: '{{TEAM_SECRET}}' }))}
+            </Descriptions.Item>
+            <Descriptions.Item label="params">{JSON.stringify(base?.params || {})}</Descriptions.Item>
+            <Descriptions.Item label="content_type">{base?.content_type || 'application/json'}</Descriptions.Item>
+            <Descriptions.Item label="description">{base?.description || guide.description}</Descriptions.Item>
+          </Descriptions>
+          <div className="mt-3">
+            <ExampleCopyBlock text={callbackUrl} enabled={Boolean(callbackUrl) && !callbackUrl.includes('{url}')} />
+          </div>
+          {guide.webhook_url_with_secret ? (
+            <div className="mt-3">
+              <p className="mb-2 text-[13px] leading-6 text-[var(--color-text-2)]">
+                {t('integration.cloudGuideQueryUrl')}
+              </p>
+              <ExampleCopyBlock text={queryUrl} enabled={ready && Boolean(queryUrl) && !queryUrl.includes('{url}')} />
+            </div>
+          ) : null}
+        </section>
+      )}
+
+      {(guide.sections || []).map((section) => (
+        <section key={section.title}>
+          <h4 className={headingClassName}>{section.title}</h4>
+          {section.paragraphs.map((paragraph) => (
+            <p key={paragraph} className={proseClassName}>{brand(paragraph)}</p>
+          ))}
+          {section.title === '腾讯云控制台怎么填' ? (
+            <div className="mt-3 space-y-3">
+              {TENCENT_CONSOLE_FIGURES.map((figure) => (
+                <figure key={figure.src}>
+                  <img
+                    src={figure.src}
+                    alt={figure.alt}
+                    className="w-full rounded-[12px] border border-[var(--color-border-1)]"
+                  />
+                  <figcaption className="mt-1 text-[12px] leading-5 text-[var(--color-text-3)]">{figure.alt}</figcaption>
+                </figure>
+              ))}
+            </div>
+          ) : null}
+        </section>
+      ))}
+
+      {guide.sections?.length ? null : (
+        <section>
+          <h4 className={headingClassName}>{t('integration.cloudGuideSteps')}</h4>
+          <ol className="list-decimal space-y-2 pl-5 text-[13px] leading-6 text-[var(--color-text-1)]">
+            {(guide.steps || []).map((step, index) => (
+              <li key={`${index}-${stepText(step)}`}>{brand(stepText(step))}</li>
+            ))}
+          </ol>
+        </section>
+      )}
+
+      {isTencent ? (
+        <details className="rounded-[12px] border border-[var(--color-border-1)] px-4 py-3">
+          <summary className="cursor-pointer text-[14px] font-medium text-[var(--color-text-1)]">{t('integration.cloudGuideTroubleshoot')}</summary>
+          <div className="mt-4 flex flex-col gap-4">
+            {referenceSections}
+          </div>
+        </details>
+      ) : referenceSections}
 
       {guide.key_reminders?.length ? (
         <Alert
