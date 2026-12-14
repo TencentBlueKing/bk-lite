@@ -445,6 +445,8 @@
         "custom": "自定义",
         "visible": "可见",
         "hidden": "已隐藏",
+        "showAll": "全部显示",
+        "hideAll": "全部隐藏",
         "discardLayoutConfirm": "当前改动未保存，确认放弃？",
         "fieldUnavailable": "字段不可用",
         "networkTopo": "网络拓扑",
