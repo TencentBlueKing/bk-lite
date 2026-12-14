@@ -1,0 +1,97 @@
+ClickHouse:
+  name: ClickHouse
+  desc: Collects runtime, query, write, storage, and replication metrics from a
+    ClickHouse instance over its HTTP interface.
+monitor_object:
+  ClickHouse: ClickHouse
+monitor_object_type:
+  Database: Database
+monitor_object_metric:
+  ClickHouse:
+    clickhouse_asynchronous_metrics_uptime:
+      name: Uptime
+      desc: Time since the instance last started, used to see whether it has restarted
+    clickhouse_metrics_tcp_connection:
+      name: TCP Connections
+      desc: Current number of TCP connections to the instance
+    clickhouse_metrics_http_connection:
+      name: HTTP Connections
+      desc: Current number of HTTP connections to the instance
+    clickhouse_metrics_query:
+      name: Running Queries
+      desc: Number of queries currently running. This is a current count, not the total
+        number of queries handled
+    clickhouse_events_query:
+      name: Query Rate
+      desc: Rate at which the instance handles queries
+    clickhouse_events_select_query:
+      name: Select Statement Rate
+      desc: Rate at which the instance handles select statements
+    clickhouse_events_insert_query:
+      name: Insert Statement Rate
+      desc: Rate at which the instance handles insert statements
+    clickhouse_events_failed_query:
+      name: Failed Query Rate
+      desc: Rate of queries that failed while running. Failures during statement parsing
+        are not included. Older servers may not provide this count
+    clickhouse_events_inserted_rows:
+      name: Inserted Rows Rate
+      desc: Rate at which rows are written
+    clickhouse_events_inserted_bytes:
+      name: Inserted Data Rate
+      desc: Rate at which data is written
+    clickhouse_metrics_merge:
+      name: Active Merges
+      desc: Number of data-part merges currently in progress
+    clickhouse_metrics_delayed_inserts:
+      name: Delayed Inserts
+      desc: Number of inserts delayed because there are too many data parts
+    clickhouse_metrics_readonly_replica:
+      name: Read-only Replicas
+      desc: Number of replicas currently in read-only state. A standalone instance is
+        often 0
+    clickhouse_asynchronous_metrics_replicas_max_absolute_delay:
+      name: Maximum Replica Delay
+      desc: Longest time a replica is behind the newest data. Usually 0 when there is
+        no replica
+    clickhouse_asynchronous_metrics_max_part_count_for_partition:
+      name: Maximum Parts per Partition
+      desc: Largest number of data parts in a single partition. A high value slows down
+        writes
+    clickhouse_asynchronous_metrics_number_of_tables:
+      name: Table Count
+      desc: Number of tables in the instance
+    clickhouse_tables_bytes:
+      name: Table Data Size
+      desc: Current data size of each table. Can be summed by instance when displayed
+    clickhouse_tables_parts:
+      name: Table Parts
+      desc: Current number of data parts in each table
+    clickhouse_tables_rows:
+      name: Table Rows
+      desc: Current number of rows in each table
+    clickhouse_disks_free_space_percent:
+      name: Disk Free Space Ratio
+      desc: Free space on each data disk as a share of that disk. This is remaining
+        space, not used space
+    clickhouse_mutations_failed:
+      name: Failed Mutations
+      desc: Current number of data changes that failed and are not finished
+    clickhouse_mutations_running:
+      name: Running Mutations
+      desc: Current number of data changes still running
+    clickhouse_detached_parts_detached_parts:
+      name: Detached Parts
+      desc: Number of data parts that have been detached from the normal data set
+    clickhouse_processes_longest_running:
+      name: Longest Running Query
+      desc: Longest time already spent by a query that is still running
+monitor_object_metric_group:
+  ClickHouse:
+    Runtime: Runtime
+    Connection: Connection
+    Query: Query
+    Write: Write
+    Storage: Storage
+    Replication: Replication
+    Mutation: Data Change
