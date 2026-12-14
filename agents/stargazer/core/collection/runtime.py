@@ -426,24 +426,26 @@ class CollectionRuntime:
                 exc_info=safe_exception_info(error),
             )
         finally:
-            heartbeat_task.cancel()
             try:
-                await heartbeat_task
-            except asyncio.CancelledError:
-                pass
-            await self._state_store.finish(lease, status, summary)
-            if status != RunStatus.ABANDONED:
-                await self._publish_manual_progress(request, lease, summary, status)
-            self._forget_formal(request)
-            duration_ms = round((time.monotonic() - run_started_at) * 1000, 2)
-            logger.info(
-                "event=collection_run_terminal %s plugin_ref=%s status=%s duration_ms=%s",
-                _run_log_identity(request),
-                request.plugin_ref,
-                status.value,
-                duration_ms,
-            )
-            await self._release_admission(len(request.targets))
+                heartbeat_task.cancel()
+                try:
+                    await heartbeat_task
+                except asyncio.CancelledError:
+                    pass
+                await self._state_store.finish(lease, status, summary)
+                if status != RunStatus.ABANDONED:
+                    await self._publish_manual_progress(request, lease, summary, status)
+                duration_ms = round((time.monotonic() - run_started_at) * 1000, 2)
+                logger.info(
+                    "event=collection_run_terminal %s plugin_ref=%s status=%s duration_ms=%s",
+                    _run_log_identity(request),
+                    request.plugin_ref,
+                    status.value,
+                    duration_ms,
+                )
+            finally:
+                self._forget_formal(request)
+                await self._release_admission(len(request.targets))
 
     async def shutdown(self, *, grace_seconds: float = 30.0) -> None:
         """停止接纳，宽限等待后取消仍在运行的顶层任务。"""
