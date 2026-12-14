@@ -1,12 +1,20 @@
 import json
+import os
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
+import jwt
 import pytest
+from django.contrib.auth.hashers import make_password
 from django.core.cache import cache
 from django.test import RequestFactory, override_settings
+from django.utils import timezone
 
 from apps.core.views import index_view
+from apps.system_mgmt.models import User
+from apps.system_mgmt.nats.common import _build_jwt_payload
+from apps.system_mgmt.utils.login_session import EXTERNAL_CREDENTIAL_TTL_SECONDS, encode_claims
 
 WHITELIST = "bklite.ai,bklite.cn"
 TOKEN_SENTINEL = "jwt-token-sentinel-value"
@@ -124,19 +132,38 @@ class TestLegacyThirdLoginAuthorizeView:
 @pytest.mark.unit
 @pytest.mark.usefixtures("allow_bklite_hosts")
 class TestLegacyThirdLoginExchangeView:
-    def test_exchange_success_then_reuse_fails(self):
+    @pytest.mark.django_db
+    def test_exchange_success_then_reuse_fails(self, monkeypatch):
+        monkeypatch.setenv("SECRET_KEY", "test-secret")
+        monkeypatch.setenv("JWT_ALGORITHM", "HS256")
+        user = User.objects.create(
+            username="exchange-user",
+            display_name="Exchange",
+            email="exchange-user@example.com",
+            password=make_password("OldP@ssw0rd!"),
+            domain="domain.com",
+            disabled=False,
+            group_list=[],
+            role_list=[],
+        )
+        User.objects.filter(pk=user.pk).update(password_last_modified=timezone.now() - timedelta(days=1))
+        console_token = encode_claims(_build_jwt_payload(user.id))
         authorize = index_view.legacy_third_login_authorize(
             _authorize_request(
                 {
                     "callback_url": "https://bklite.ai/playground",
                     "third_login_code": "state",
-                }
+                },
+                token=console_token,
             )
         )
         code = parse_qs(urlparse(_json(authorize)["redirect_url"]).query)["bk_lite_code"][0]
         first = index_view.legacy_third_login_exchange(_exchange_request({"code": code}))
         assert first.status_code == 200
-        assert _json(first) == {"result": True, "data": {"token": TOKEN_SENTINEL}}
+        issued = _json(first)["data"]["token"]
+        assert issued != console_token
+        claims = jwt.decode(issued, os.environ["SECRET_KEY"], algorithms=["HS256"])
+        assert claims["exp"] - claims["login_time"] == EXTERNAL_CREDENTIAL_TTL_SECONDS
         second = index_view.legacy_third_login_exchange(_exchange_request({"code": code}))
         assert second.status_code == 400
         assert _json(second)["message"] == "Invalid or expired code"

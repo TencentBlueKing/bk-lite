@@ -848,7 +848,7 @@
       "operationType": "Action Type",
       "exportFailed": "Export failed",
       "sourceIp": "Source IP",
-      "loginExpiredTime": "Login Expiration Time",
+      "loginExpiredTime": "Idle Timeout",
       "syncFailed": "Sync failed",
       "errorLogs": "Error Logs",
       "relatedUser": "Related User",
