@@ -38,6 +38,7 @@ import {
   getDerivativeObjectNames
 } from '@/app/monitor/utils/monitorObject';
 import { findByMonitorId, sameMonitorId } from '@/app/monitor/utils/monitorIds';
+import { wirelessApModelKind } from '@/app/monitor/utils/wirelessAp';
 import { shouldSkipPeriodicRefresh } from '@/app/monitor/utils/metricRequestSlot';
 import { fillInstanceListDisplayMetrics } from '@/app/monitor/utils/fillListDisplayMetrics';
 import { getAssetSearchPlaceholderKey } from '@/app/monitor/utils/assetSearchPlaceholder';
@@ -136,22 +137,59 @@ const ViewList: React.FC<ViewListProps> = ({
       title: t('common.action'),
       key: INSTANCE_VIEW_ACTION_KEY,
       dataIndex: INSTANCE_VIEW_ACTION_KEY,
-      width: 180,
+      width: 240,
       fixed: 'right',
-      render: (_, record) => (
-        <>
-          <Button
-            className="mr-[10px]"
-            type="link"
-            onClick={() => openViewModal(record)}
-          >
-            {t('common.detail')}
-          </Button>
-          <Button type="link" onClick={() => linkToDetial(record)}>
-            {t('monitor.views.dashboard')}
-          </Button>
-        </>
-      )
+      render: (_, record) => {
+        const apObject = objects.find((item) => item.name === 'Wireless AP');
+        const parentLabel = record.instance_id_values?.[0];
+        const showApList =
+          currentObjectName === 'Wireless' &&
+          Boolean(apObject && parentLabel) &&
+          wirelessApModelKind(String(record.instance_id || '')) !== 'other';
+        return (
+          <span className="inline-flex items-center">
+            <Button
+              className="h-auto px-0"
+              type="link"
+              onClick={() => openViewModal(record)}
+            >
+              {t('common.detail')}
+            </Button>
+            <span
+              className="mx-2 h-3 w-px shrink-0 bg-[var(--color-border-2)]"
+              aria-hidden
+            />
+            <Button
+              className="h-auto px-0"
+              type="link"
+              onClick={() => linkToDetial(record)}
+            >
+              {t('monitor.views.dashboard')}
+            </Button>
+            {showApList && apObject ? (
+              <>
+                <span
+                  className="mx-2 h-3 w-px shrink-0 bg-[var(--color-border-2)]"
+                  aria-hidden
+                />
+                <Button
+                  className="h-auto px-0"
+                  type="link"
+                  onClick={() => {
+                    const params = new URLSearchParams({
+                      objId: String(apObject.id),
+                      'vm_params.instance_id': String(parentLabel),
+                    });
+                    router.push(`/monitor/view?${params.toString()}`);
+                  }}
+                >
+                  {t('monitor.views.wirelessApList', 'AP 列表')}
+                </Button>
+              </>
+            ) : null}
+          </span>
+        );
+      }
     }
   ];
   const [tableColumn, setTableColumn] = useState<ColumnItem[]>(columns);
@@ -1254,6 +1292,9 @@ const ViewList: React.FC<ViewListProps> = ({
         </Form>
       </OperateModal>
       <div className="min-h-0 flex-1 overflow-hidden">
+      {currentObjectName === 'Wireless AP' && !tableLoading && tableData.length === 0
+        ? renderWirelessApEmpty(colony[0] || '', t)
+        : null}
       <CustomTable
         scroll={{
           x: 'max-content'
@@ -1313,4 +1354,20 @@ const ViewList: React.FC<ViewListProps> = ({
     </div>
   );
 };
+function renderWirelessApEmpty(
+  parentId: string,
+  t: (key: string, fallback?: string) => string
+) {
+  const kind = wirelessApModelKind(parentId);
+  if (!parentId || kind === 'other') return null;
+  const message =
+    kind === 'unsupported'
+      ? t('monitor.views.wirelessApUnsupported', '该型号未采集逐 AP 数据')
+      : t(
+        'monitor.views.wirelessApEmpty',
+        '尚未发现 AP。升级前接入的 AC 需要重新下发采集配置'
+      );
+  return <Alert className="mb-2" type="info" showIcon message={message} />;
+}
+
 export default ViewList;
