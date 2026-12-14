@@ -4,6 +4,7 @@ import React from 'react';
 import { Alert, Descriptions, Empty, Table } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import ExampleCopyBlock from '@/app/alarm/components/exampleCopyBlock';
+import { withProductBrand } from '@/app/alarm/utils/productBrand';
 import {
   AlertSourceIntegrationGuide,
   IntegrationGuideStepItem,
@@ -61,6 +62,7 @@ function stepText(step: string | IntegrationGuideStepItem) {
 
 const CloudEventGuide = ({ guide, credentialsSlot, selectedTeamSecret }: CloudEventGuideProps) => {
   const { t } = useTranslation();
+  const brand = (value?: string | null) => withProductBrand(value || '');
   if (!guide) {
     return <Empty />;
   }
@@ -81,7 +83,7 @@ const CloudEventGuide = ({ guide, credentialsSlot, selectedTeamSecret }: CloudEv
   const mapping = guide.field_mapping || [];
 
   return (
-    <div className="flex max-h-[calc(100vh-330px)] flex-col gap-4 overflow-y-auto">
+    <div className="guide-scroll flex max-h-[calc(100vh-330px)] flex-col gap-4 overflow-y-auto pr-10">
       {credentialsSlot}
       {ready ? null : (
         <Alert type="info" showIcon message={t('integration.cloudGuideSelectSecretHint')} />
@@ -120,7 +122,7 @@ const CloudEventGuide = ({ guide, credentialsSlot, selectedTeamSecret }: CloudEv
         <section key={section.title}>
           <h4 className={headingClassName}>{section.title}</h4>
           {section.paragraphs.map((paragraph) => (
-            <p key={paragraph} className={proseClassName}>{paragraph}</p>
+            <p key={paragraph} className={proseClassName}>{brand(paragraph)}</p>
           ))}
         </section>
       ))}
@@ -130,7 +132,7 @@ const CloudEventGuide = ({ guide, credentialsSlot, selectedTeamSecret }: CloudEv
           <h4 className={headingClassName}>{t('integration.cloudGuideSteps')}</h4>
           <ol className="list-decimal space-y-2 pl-5 text-[13px] leading-6 text-[var(--color-text-1)]">
             {(guide.steps || []).map((step, index) => (
-              <li key={`${index}-${stepText(step)}`}>{stepText(step)}</li>
+              <li key={`${index}-${stepText(step)}`}>{brand(stepText(step))}</li>
             ))}
           </ol>
         </section>
@@ -139,12 +141,12 @@ const CloudEventGuide = ({ guide, credentialsSlot, selectedTeamSecret }: CloudEv
       <section>
         <h4 className={headingClassName}>{t('integration.eventFieldsMapping')}</h4>
         {guide.field_mapping_note ? (
-          <p className={proseClassName}>{guide.field_mapping_note}</p>
+          <p className={proseClassName}>{brand(guide.field_mapping_note)}</p>
         ) : null}
         <Descriptions bordered size="small" column={1} styles={{ label: { width: 148 } }}>
           {mapping.map((row) => (
             <Descriptions.Item key={row.field} label={row.field}>
-              {row.from}
+              {brand(row.from)}
             </Descriptions.Item>
           ))}
         </Descriptions>
@@ -155,7 +157,7 @@ const CloudEventGuide = ({ guide, credentialsSlot, selectedTeamSecret }: CloudEv
         <Descriptions bordered size="small" column={1} styles={{ label: { width: 148 } }}>
           {mapping.map((row) => (
             <Descriptions.Item key={row.field} label={row.field}>
-              {row.detail}
+              {brand(row.detail)}
             </Descriptions.Item>
           ))}
         </Descriptions>
@@ -163,11 +165,11 @@ const CloudEventGuide = ({ guide, credentialsSlot, selectedTeamSecret }: CloudEv
 
       <section>
         <h4 className={headingClassName}>{t('integration.exampleRequests')}</h4>
-        {guide.description ? <p className={proseClassName}>{guide.description}</p> : null}
+        {guide.description ? <p className={proseClassName}>{brand(guide.description)}</p> : null}
         {examples.map((item) => (
           <div key={item.title} className="mb-4">
             <h5 className="mb-2 text-[14px] font-medium text-[var(--color-text-1)]">{item.title}</h5>
-            {item.explain ? <p className={proseClassName}>{item.explain}</p> : null}
+            {item.explain ? <p className={proseClassName}>{brand(item.explain)}</p> : null}
             {item.lands?.length ? (
               <>
                 <div className="mb-2 text-[13px] text-[var(--color-text-3)]">{t('integration.cloudGuideLands')}</div>
@@ -225,7 +227,7 @@ const CloudEventGuide = ({ guide, credentialsSlot, selectedTeamSecret }: CloudEv
           description={(
             <ul className="mb-0 list-disc pl-4">
               {guide.key_reminders.map((item) => (
-                <li key={item}>{item}</li>
+                <li key={item}>{brand(item)}</li>
               ))}
             </ul>
           )}
