@@ -11,6 +11,7 @@ import {
 import Icon from '@/components/icon';
 import AttributesModal from './attributesModal';
 import PublicEnumLibraryModal, { PublicEnumLibraryModalRef } from '../../list/publicEnumLibraryModal';
+import ApplyFieldLibraryModal, { ApplyFieldLibraryModalRef } from '../../list/applyFieldLibraryModal';
 import CustomTable from '@/components/custom-table';
 import OperateModal from '@/components/operate-modal';
 import SearchActionBar from '@/components/search-action-bar';
@@ -87,6 +88,7 @@ const Attributes: React.FC = () => {
   const modelPermission = modelDetail?.permission || [];
 const attrRef = useRef<any>(null);
   const publicEnumLibraryRef = useRef<PublicEnumLibraryModalRef>(null);
+  const applyFieldLibraryRef = useRef<ApplyFieldLibraryModalRef>(null);
   const groupFormRef = useRef<any>(null);
   const [searchText, setSearchText] = useState<string>('');
   const [filterText, setFilterText] = useState<string>('');
@@ -551,6 +553,9 @@ const attrRef = useRef<any>(null);
               <Button onClick={() => showGroupModal()}>
                 {t('Model.addAttrGroup')}
               </Button>
+              <Button onClick={() => applyFieldLibraryRef.current?.showModal()}>
+                {t('PublicFieldLibrary.applyTitle')}
+              </Button>
               <Button type="primary" onClick={() => showAttrModal('add')}>
                 {t('Model.addAttribute')}
               </Button>
@@ -719,6 +724,12 @@ const attrRef = useRef<any>(null);
       <PublicEnumLibraryModal
         ref={publicEnumLibraryRef}
         onSuccess={() => attrRef.current?.refreshPublicLibraries()}
+      />
+
+      <ApplyFieldLibraryModal
+        ref={applyFieldLibraryRef}
+        modelId={modelId}
+        onSuccess={updateAttrList}
       />
 
       <OperateModal

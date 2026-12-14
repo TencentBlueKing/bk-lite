@@ -31,6 +31,7 @@ from apps.cmdb.views.owner_handover import (
 from apps.cmdb.views.port_fingerprint import PortFingerprintViewSet
 from apps.cmdb.views.process_fingerprint import ProcessFingerprintViewSet
 from apps.cmdb.views.public_enum_library import PublicEnumLibraryViewSet
+from apps.cmdb.views.public_field_library import PublicFieldLibraryViewSet
 from apps.cmdb.views.scan import ScanTaskViewSet
 from apps.cmdb.views.scene_view import SceneViewViewSet
 from apps.cmdb.views.service_tree import ServiceTreeViewSet
@@ -60,6 +61,11 @@ router.register(
     r"api/public_enum_libraries",
     PublicEnumLibraryViewSet,
     basename="public_enum_libraries",
+)
+router.register(
+    r"api/public_field_libraries",
+    PublicFieldLibraryViewSet,
+    basename="public_field_libraries",
 )
 router.register(r"api/subscription", SubscriptionViewSet, basename="subscription")
 router.register(r"api/node_mgmt_sync", NodeMgmtSyncViewSet, basename="node_mgmt_sync")
