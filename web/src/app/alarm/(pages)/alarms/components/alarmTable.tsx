@@ -143,7 +143,7 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
         return (
           <EllipsisWithTooltip
             text={text}
-            className="line-clamp-2 min-w-0 max-w-full whitespace-pre-line break-words leading-[22px]"
+            className="line-clamp-2 min-w-0 max-w-full whitespace-pre-line break-words leading-[20px]"
           />
         );
       },
