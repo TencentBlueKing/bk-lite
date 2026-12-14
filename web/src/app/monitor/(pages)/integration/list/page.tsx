@@ -63,8 +63,21 @@ import {
   resolveIntegrationEntryContext
 } from '@/app/monitor/utils/integrationEntryContext';
 import { buildCollectNeedUpdateAssetUrl } from '@/app/monitor/utils/collectNeedUpdate';
-import { resolvePluginSourceBadge } from '@/app/monitor/utils/pluginSourceBadge';
+import {
+  resolveCustomTemplateTypeKey,
+  resolvePluginSourceBadge,
+  type CustomPluginTemplateType
+} from '@/app/monitor/utils/pluginSourceBadge';
 import { downloadPluginConfig } from './exportDownload';
+
+const CUSTOM_TEMPLATE_TYPE_LABEL: Record<
+  Exclude<CustomPluginTemplateType, 'script'>,
+  string
+> = {
+  api: 'API',
+  pull: 'PULL',
+  snmp: 'SNMP'
+};
 
 const { confirm } = Modal;
 
@@ -610,6 +623,7 @@ const Integration = () => {
                   const objectName = parentObject?.name || '';
                   const staleCount = Number(app.stale_instance_count) || 0;
                   const sourceBadge = resolvePluginSourceBadge(app);
+                  const customTemplateType = resolveCustomTemplateTypeKey(app);
                   const packVersionText =
                     sourceBadge.packKind === 'pinned'
                       ? sourceBadge.packVersion
@@ -737,6 +751,13 @@ const Integration = () => {
                                   label={t('monitor.integrations.selfBuilt')}
                                 />
                               )}
+                              {sourceBadge.showSelfBuilt && customTemplateType ? (
+                                <span className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_8%,transparent)] px-2 py-0.5 text-xs font-medium leading-4 text-[var(--color-primary)]">
+                                  {customTemplateType === 'script'
+                                    ? t('monitor.integrations.script')
+                                    : CUSTOM_TEMPLATE_TYPE_LABEL[customTemplateType]}
+                                </span>
+                              ) : null}
                             </div>
                           </div>
                         </div>
