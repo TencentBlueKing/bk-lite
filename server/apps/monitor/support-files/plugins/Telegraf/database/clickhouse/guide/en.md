@@ -49,7 +49,6 @@ After one collection interval, confirm these metrics can be queried:
 - Running Queries
 - Query Rate
 - Disk Free Space Ratio
-- Memory Usage
 
 Table data size, table parts, and table rows are shown per database and table. Disk free space ratio is shown per disk and means remaining space, not used space. Longest running query is shown per query type.
 

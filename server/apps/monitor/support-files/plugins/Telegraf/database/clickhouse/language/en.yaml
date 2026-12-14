@@ -40,9 +40,6 @@ monitor_object_metric:
     clickhouse_events_inserted_bytes:
       name: Inserted Data Rate
       desc: Rate at which data is written
-    clickhouse_metrics_memory_tracking:
-      name: Memory Usage
-      desc: Memory currently tracked by the instance
     clickhouse_metrics_merge:
       name: Active Merges
       desc: Number of data-part merges currently in progress

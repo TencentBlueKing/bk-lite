@@ -37,9 +37,6 @@ monitor_object_metric:
     clickhouse_events_inserted_bytes:
       name: 写入数据速率
       desc: 写入数据量的速率
-    clickhouse_metrics_memory_tracking:
-      name: 内存占用
-      desc: 实例当前跟踪到的内存占用
     clickhouse_metrics_merge:
       name: 正在进行的合并数
       desc: 当前正在进行的数据块合并数量

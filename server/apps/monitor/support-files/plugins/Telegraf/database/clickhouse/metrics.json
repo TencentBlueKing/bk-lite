@@ -11,13 +11,12 @@
   "description": "",
   "default_metric": "any({instance_type='clickhouse'}) by (instance_id)",
   "instance_id_keys": ["instance_id"],
-  "supplementary_indicators": ["clickhouse_metrics_query", "clickhouse_events_query", "clickhouse_events_failed_query", "clickhouse_disks_free_space_percent", "clickhouse_metrics_memory_tracking"],
+  "supplementary_indicators": ["clickhouse_metrics_query", "clickhouse_events_query", "clickhouse_events_failed_query", "clickhouse_disks_free_space_percent"],
   "display_fields": [
     {"name":"正在执行的查询数","sort_order":0,"metrics":[{"plugin":"ClickHouse","metric":"clickhouse_metrics_query"}]},
     {"name":"查询速率","sort_order":1,"metrics":[{"plugin":"ClickHouse","metric":"clickhouse_events_query"}]},
     {"name":"失败查询速率","sort_order":2,"metrics":[{"plugin":"ClickHouse","metric":"clickhouse_events_failed_query"}]},
-    {"name":"磁盘剩余空间比例","sort_order":3,"metrics":[{"plugin":"ClickHouse","metric":"clickhouse_disks_free_space_percent"}]},
-    {"name":"内存占用","sort_order":4,"metrics":[{"plugin":"ClickHouse","metric":"clickhouse_metrics_memory_tracking"}]}
+    {"name":"磁盘剩余空间比例","sort_order":3,"metrics":[{"plugin":"ClickHouse","metric":"clickhouse_disks_free_space_percent"}]}
   ],
   "metrics": [
     {
@@ -129,17 +128,6 @@
       "dimensions": [],
       "description": "Rate at which data is written",
       "query": "rate(clickhouse_events_inserted_bytes{__$labels__}[5m])"
-    },
-    {
-      "metric_group": "Runtime",
-      "name": "clickhouse_metrics_memory_tracking",
-      "display_name": "Memory Usage",
-      "instance_id_keys": ["instance_id"],
-      "data_type": "Number",
-      "unit": "bytes",
-      "dimensions": [],
-      "description": "Memory currently tracked by the instance",
-      "query": "clickhouse_metrics_memory_tracking{__$labels__}"
     },
     {
       "metric_group": "Write",
