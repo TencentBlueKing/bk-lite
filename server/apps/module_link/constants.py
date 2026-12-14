@@ -48,7 +48,7 @@ IP_IDENTITY_MODEL_IDS = frozenset(
         "router",
         "firewall",
         "loadbalance",
-        "physcial_server",
+        "physical_server",
     }
 )
 

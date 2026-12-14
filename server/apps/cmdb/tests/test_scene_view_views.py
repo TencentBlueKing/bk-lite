@@ -74,7 +74,7 @@ def _body(response):
 def _payload(**overrides):
     data = {
         "name": "测试环境 · 计算资产",
-        "model_ids": ["host", "physcial_server"],
+        "model_ids": ["host", "physical_server"],
         "tags": ["env:test"],
         "tag_match": "and",
         "visibility": "personal",
@@ -89,7 +89,7 @@ def _scene(**overrides):
         "name": "测试环境 · 计算资产",
         "visibility": SceneView.Visibility.PERSONAL,
         "organization": None,
-        "model_ids": ["host", "physcial_server"],
+        "model_ids": ["host", "physical_server"],
         "tags": ["env:test"],
         "tag_match": SceneView.TagMatch.AND,
         "created_by": "alice",
@@ -193,7 +193,7 @@ def test_execute_uses_opener_identity_and_strips_graph_ids(monkeypatch):
     assert data["models"][0]["insts"] == [{"inst_uuid": "h1", "inst_name": "host-1"}]
     assert data["models"][0]["columns"] == [{"attr_id": "inst_name", "attr_name": "名称", "attr_type": "str"}]
     assert captured["creator"] == "alice"
-    assert captured["model_ids"] == ["host", "physcial_server"]
+    assert captured["model_ids"] == ["host", "physical_server"]
     assert captured["tags"] == ["env:test"]
     assert captured["tag_match"] == "and"
     assert captured["permission_map_loader"]("host") == {"perm-host": True}
@@ -373,9 +373,7 @@ def test_serializer_accepts_org_when_request_present():
 def test_org_share_without_permission_is_403(monkeypatch):
     monkeypatch.setattr(SceneViewSerializer, "save", lambda self, **kwargs: _scene(visibility="organization"))
     visitor = _user(is_superuser=False, permission={"cmdb": {"asset_info-View"}}, roles=["cmdb_normal"])
-    response = SceneViewViewSet.as_view({"post": "create"})(
-        _req("post", visitor, _payload(visibility="organization"), cookies={"current_team": "1"})
-    )
+    response = SceneViewViewSet.as_view({"post": "create"})(_req("post", visitor, _payload(visibility="organization"), cookies={"current_team": "1"}))
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert _body(response)["message"] == "没有组织共享权限"
 
@@ -442,9 +440,7 @@ def test_org_create_allows_group_list_when_tree_empty(monkeypatch):
 
     monkeypatch.setattr(SceneViewSerializer, "save", fake_save)
     visitor = _org_share_user(group_list=[{"id": 1}], group_tree=[])
-    response = SceneViewViewSet.as_view({"post": "create"})(
-        _req("post", visitor, _payload(visibility="organization"), cookies={"current_team": "1"})
-    )
+    response = SceneViewViewSet.as_view({"post": "create"})(_req("post", visitor, _payload(visibility="organization"), cookies={"current_team": "1"}))
     assert response.status_code == status.HTTP_200_OK
     assert captured["organization"] == 1
 
@@ -474,9 +470,7 @@ def test_org_create_without_current_team_is_400(monkeypatch):
         return _scene(visibility="organization")
 
     monkeypatch.setattr(SceneViewSerializer, "save", fake_save)
-    response = SceneViewViewSet.as_view({"post": "create"})(
-        _req("post", _org_share_user(), _payload(visibility="organization"))
-    )
+    response = SceneViewViewSet.as_view({"post": "create"})(_req("post", _org_share_user(), _payload(visibility="organization")))
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert _body(response)["message"] == "组织共享需要当前组织"
     assert saved["called"] is False
@@ -543,7 +537,7 @@ def test_save_as_always_creates_personal_copy(monkeypatch):
     assert captured["visibility"] == SceneView.Visibility.PERSONAL
     assert captured["created_by"] == "bob"
     assert captured["organization"] is None
-    assert captured["model_ids"] == ["host", "physcial_server"]
+    assert captured["model_ids"] == ["host", "physical_server"]
     assert captured["tags"] == ["env:secret"]
     assert _body(response)["data"]["visibility"] == "personal"
 

@@ -22,7 +22,7 @@ describe('network config file credential descriptors', () => {
 describe('physical server credential descriptors', () => {
   it('uses the explicit Redfish protocol instead of the legacy IPMI model default', () => {
     const descriptor = getCredentialDescriptor({
-      model_id: 'physcial_server',
+      model_id: 'physical_server',
       type: 'protocol',
       credential_protocol: 'redfish',
       credential_default_port: 443,
@@ -35,7 +35,7 @@ describe('physical server credential descriptors', () => {
 
   it('keeps historical protocol tasks on the IPMI descriptor', () => {
     const descriptor = getCredentialDescriptor({
-      model_id: 'physcial_server',
+      model_id: 'physical_server',
       type: 'protocol',
     });
 

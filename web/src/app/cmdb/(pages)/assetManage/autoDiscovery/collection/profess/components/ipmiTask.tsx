@@ -92,7 +92,7 @@ const IPMITask: React.FC<IPMITaskFormProps> = ({
           ...(baseData.params || {}),
           collection_protocol: 'ipmi',
         },
-        // 注意：这里仍然写回现有 physcial_server 模型，但凭据语义已经变成 IPMI/BMC 登录信息。
+        // 注意：这里仍然写回现有 physical_server 模型，但凭据语义已经变成 IPMI/BMC 登录信息。
         credential: buildCredentialPool(values.credentialPool, (item) => ({
           username: trimFormString(item.username),
           password: trimFormString(item.password),

@@ -5,9 +5,9 @@ import traceback
 
 import httpx
 import pytest
-from plugins.inputs.physcial_server import redfish_info
-from plugins.inputs.physcial_server.physcial_server_info import PhyscialServerProtocolInfo
-from plugins.inputs.physcial_server.redfish_info import PhyscialServerRedfishInfo
+from plugins.inputs.physical_server import redfish_info
+from plugins.inputs.physical_server.physical_server_info import PhysicalServerProtocolInfo
+from plugins.inputs.physical_server.redfish_info import PhysicalServerRedfishInfo
 
 pytestmark = pytest.mark.asyncio
 
@@ -48,14 +48,14 @@ async def test_redfish_protocol_collects_one_physical_server_by_target_ip():
             )
         raise AssertionError(f"unexpected path: {request.url.path}")
 
-    collector = PhyscialServerProtocolInfo(
+    collector = PhysicalServerProtocolInfo(
         {
             "collection_protocol": "redfish",
             "host": "10.0.0.8",
             "port": 443,
             "username": "Administrator",
             "password": "secret",
-            "model_id": "physcial_server",
+            "model_id": "physical_server",
         },
         transport=httpx.MockTransport(handler),
     )
@@ -65,7 +65,7 @@ async def test_redfish_protocol_collects_one_physical_server_by_target_ip():
     assert result == {
         "success": True,
         "result": {
-            "physcial_server": [
+            "physical_server": [
                 {
                     "ip_addr": "10.0.0.8",
                     "port": 443,
@@ -96,14 +96,14 @@ async def test_redfish_protocol_rejects_multiple_systems_for_one_ip():
             },
         )
 
-    collector = PhyscialServerProtocolInfo(
+    collector = PhysicalServerProtocolInfo(
         {
             "collection_protocol": "redfish",
             "host": "10.0.0.8",
             "port": 443,
             "username": "Administrator",
             "password": "secret",
-            "model_id": "physcial_server",
+            "model_id": "physical_server",
         },
         transport=httpx.MockTransport(handler),
     )
@@ -125,14 +125,14 @@ async def test_redfish_protocol_does_not_follow_cross_origin_resource_links():
             },
         )
 
-    collector = PhyscialServerProtocolInfo(
+    collector = PhysicalServerProtocolInfo(
         {
             "collection_protocol": "redfish",
             "host": "10.0.0.8",
             "port": 443,
             "username": "Administrator",
             "password": "secret",
-            "model_id": "physcial_server",
+            "model_id": "physical_server",
         },
         transport=httpx.MockTransport(handler),
     )
@@ -157,7 +157,7 @@ async def test_redfish_protocol_accepts_same_origin_absolute_resource_links():
             )
         return _response(request, {"Manufacturer": "Huawei"})
 
-    collector = PhyscialServerProtocolInfo(
+    collector = PhysicalServerProtocolInfo(
         {
             "collection_protocol": "redfish",
             "host": "10.0.0.8",
@@ -190,7 +190,7 @@ async def test_redfish_protocol_counts_members_across_paginated_system_collectio
             },
         )
 
-    collector = PhyscialServerProtocolInfo(
+    collector = PhysicalServerProtocolInfo(
         {
             "collection_protocol": "redfish",
             "host": "10.0.0.8",
@@ -230,7 +230,7 @@ async def test_redfish_protocol_honors_explicitly_disabled_tls_verification(monk
         return real_async_client(**kwargs)
 
     monkeypatch.setattr(redfish_info.httpx, "AsyncClient", client_factory)
-    collector = PhyscialServerProtocolInfo(
+    collector = PhysicalServerProtocolInfo(
         {
             "collection_protocol": "redfish",
             "host": "10.0.0.8",
@@ -253,7 +253,7 @@ async def test_redfish_protocol_honors_explicitly_disabled_tls_verification(monk
 
 
 async def test_redfish_tls_context_keeps_verify_flag_and_offers_rsa_gcm():
-    from plugins.inputs.physcial_server.redfish_info import _tls_verify
+    from plugins.inputs.physical_server.redfish_info import _tls_verify
 
     ctx = _tls_verify(True)
     assert ctx.verify_mode == ssl.CERT_REQUIRED
@@ -289,7 +289,7 @@ async def test_redfish_protocol_uses_canonical_service_root_without_redirects():
             )
         return _response(request, {"Manufacturer": "Huawei"})
 
-    collector = PhyscialServerProtocolInfo(
+    collector = PhysicalServerProtocolInfo(
         {
             "collection_protocol": "redfish",
             "host": "10.0.0.8",
@@ -321,7 +321,7 @@ async def test_redfish_protocol_reports_tls_validation_failure_during_collection
 
     monkeypatch.setattr(redfish_info.logger, "error", capture_error)
 
-    collector = PhyscialServerProtocolInfo(
+    collector = PhysicalServerProtocolInfo(
         {
             "collection_protocol": "redfish",
             "host": "10.0.0.8",
@@ -349,12 +349,12 @@ async def test_redfish_protocol_reports_tls_validation_failure_during_collection
 
 
 async def test_redfish_protocol_rejects_oversized_response():
-    oversized_value = "x" * (PhyscialServerRedfishInfo.MAX_RESPONSE_BYTES + 1)
+    oversized_value = "x" * (PhysicalServerRedfishInfo.MAX_RESPONSE_BYTES + 1)
 
     def handler(request):
         return _response(request, {"oversized": oversized_value})
 
-    collector = PhyscialServerProtocolInfo(
+    collector = PhysicalServerProtocolInfo(
         {
             "collection_protocol": "redfish",
             "host": "10.0.0.8",
@@ -449,14 +449,14 @@ async def test_redfish_protocol_collects_standard_child_inventory():
             raise AssertionError(request.url.path)
         return _response(request, payloads[request.url.path])
 
-    collector = PhyscialServerProtocolInfo(
+    collector = PhysicalServerProtocolInfo(
         {
             "collection_protocol": "redfish",
             "host": "10.0.0.8",
             "port": 443,
             "username": "Administrator",
             "password": "secret",
-            "model_id": "physcial_server",
+            "model_id": "physical_server",
         },
         transport=httpx.MockTransport(handler),
     )
@@ -464,7 +464,7 @@ async def test_redfish_protocol_collects_standard_child_inventory():
     result = await collector.list_all_resources()
 
     assert result["success"] is True
-    server = result["result"]["physcial_server"][0]
+    server = result["result"]["physical_server"][0]
     assert server["cpu_cores"] == 8
     assert server["cpu_arch"] == "x86_64"
     assert server["board_serial"] == "BOARD-SN"
@@ -504,14 +504,14 @@ async def test_redfish_protocol_collects_storage_drives_array():
             raise AssertionError(request.url.path)
         return _response(request, payloads[request.url.path])
 
-    collector = PhyscialServerProtocolInfo(
+    collector = PhysicalServerProtocolInfo(
         {
             "collection_protocol": "redfish",
             "host": "10.0.0.8",
             "port": 443,
             "username": "Administrator",
             "password": "secret",
-            "model_id": "physcial_server",
+            "model_id": "physical_server",
         },
         transport=httpx.MockTransport(handler),
     )
@@ -545,7 +545,7 @@ async def test_redfish_child_collection_failure_keeps_server_identity():
             return httpx.Response(500, json={"error": "boom"}, request=request)
         raise AssertionError(request.url.path)
 
-    collector = PhyscialServerProtocolInfo(
+    collector = PhysicalServerProtocolInfo(
         {
             "collection_protocol": "redfish",
             "host": "10.0.0.8",
@@ -558,7 +558,7 @@ async def test_redfish_child_collection_failure_keeps_server_identity():
     result = await collector.list_all_resources()
 
     assert result["success"] is True
-    assert result["result"]["physcial_server"][0]["serial_number"] == "SERVER-SN-8"
+    assert result["result"]["physical_server"][0]["serial_number"] == "SERVER-SN-8"
     assert "memory" not in result["result"]
     assert "disk" not in result["result"]
 
@@ -588,7 +588,7 @@ async def test_redfish_invalid_child_member_is_skipped():
             return _response(request, {"DeviceLocator": "DIMM_A1", "CapacityMiB": 32768})
         raise AssertionError(request.url.path)
 
-    collector = PhyscialServerProtocolInfo(
+    collector = PhysicalServerProtocolInfo(
         {
             "collection_protocol": "redfish",
             "host": "10.0.0.8",
@@ -633,7 +633,7 @@ async def test_redfish_child_transport_error_keeps_server_identity(monkeypatch):
 
     monkeypatch.setattr(redfish_info.logger, "warning", capture_warning)
 
-    collector = PhyscialServerProtocolInfo(
+    collector = PhysicalServerProtocolInfo(
         {
             "collection_protocol": "redfish",
             "host": "10.0.0.8",
@@ -646,7 +646,7 @@ async def test_redfish_child_transport_error_keeps_server_identity(monkeypatch):
     result = await collector.list_all_resources()
 
     assert result["success"] is True
-    assert result["result"]["physcial_server"][0]["serial_number"] == "SERVER-SN-8"
+    assert result["result"]["physical_server"][0]["serial_number"] == "SERVER-SN-8"
     assert "memory" not in result["result"]
     assert len(log_calls) == 1
     template, args, kwargs = log_calls[0]
@@ -655,7 +655,7 @@ async def test_redfish_child_transport_error_keeps_server_identity(monkeypatch):
 
 
 async def test_redfish_child_member_fetches_use_bounded_concurrency():
-    collector = PhyscialServerRedfishInfo(
+    collector = PhysicalServerRedfishInfo(
         {
             "host": "10.0.0.8",
             "username": "Administrator",
@@ -682,7 +682,7 @@ async def test_redfish_child_member_fetches_use_bounded_concurrency():
 
     assert [item["Id"] for item in resources] == [str(index) for index in range(12)]
     assert peak > 1
-    assert peak <= PhyscialServerRedfishInfo.CHILD_CONCURRENCY
+    assert peak <= PhysicalServerRedfishInfo.CHILD_CONCURRENCY
 
 
 async def test_redfish_missing_power_and_controllers_stay_successful():
@@ -713,7 +713,7 @@ async def test_redfish_missing_power_and_controllers_stay_successful():
             raise AssertionError(request.url.path)
         return _response(request, payloads[request.url.path])
 
-    collector = PhyscialServerProtocolInfo(
+    collector = PhysicalServerProtocolInfo(
         {
             "collection_protocol": "redfish",
             "host": "10.0.0.8",
@@ -726,9 +726,9 @@ async def test_redfish_missing_power_and_controllers_stay_successful():
     result = await collector.list_all_resources()
 
     assert result["success"] is True
-    assert result["result"]["physcial_server"][0]["serial_number"] == "SERVER-SN-8"
-    assert result["result"]["physcial_server"][0]["power_state"] == "On"
-    assert result["result"]["physcial_server"][0]["health"] == "OK"
+    assert result["result"]["physical_server"][0]["serial_number"] == "SERVER-SN-8"
+    assert result["result"]["physical_server"][0]["power_state"] == "On"
+    assert result["result"]["physical_server"][0]["health"] == "OK"
     assert result["result"]["disk"][0]["disk_name"] == "Disk.Bay.0"
     assert result["result"]["disk"][0]["health"] == "OK"
     assert "storage_controller" not in result["result"]
@@ -809,7 +809,7 @@ async def test_redfish_maps_controllers_psu_and_nic_speed_when_present():
             raise AssertionError(request.url.path)
         return _response(request, payloads[request.url.path])
 
-    collector = PhyscialServerProtocolInfo(
+    collector = PhysicalServerProtocolInfo(
         {
             "collection_protocol": "redfish",
             "host": "10.0.0.8",
@@ -822,7 +822,7 @@ async def test_redfish_maps_controllers_psu_and_nic_speed_when_present():
     result = await collector.list_all_resources()
 
     assert result["success"] is True
-    server = result["result"]["physcial_server"][0]
+    server = result["result"]["physical_server"][0]
     assert server["power_state"] == "Off"
     assert server["health"] == "Warning"
     assert result["result"]["disk"][0]["disk_life_percent"] == 90

@@ -25,7 +25,7 @@ def test_cmdb_model_instance_top_uses_request_locale(
         "search_model_classification",
         lambda language: [
             {
-                "classification_id": "harware",
+                "classification_id": "hardware",
                 "classification_name": classification_name if language == locale else "wrong language",
             }
         ],
@@ -37,7 +37,7 @@ def test_cmdb_model_instance_top_uses_request_locale(
             {
                 "model_id": "physical_server",
                 "model_name": model_name if language == locale else "wrong language",
-                "classification_id": "harware",
+                "classification_id": "hardware",
             }
         ],
     )
@@ -55,7 +55,7 @@ def test_cmdb_model_instance_top_uses_request_locale(
                 "model": model_name,
                 "model_id": "physical_server",
                 "classification": classification_name,
-                "classification_id": "harware",
+                "classification_id": "hardware",
                 "count": 63,
             }
         ],
@@ -83,7 +83,7 @@ def test_model_inst_statistics_uses_request_locale(
         "search_model_classification",
         lambda language: [
             {
-                "classification_id": "harware",
+                "classification_id": "hardware",
                 "classification_name": classification_name if language == locale else "wrong language",
             }
         ],
@@ -95,7 +95,7 @@ def test_model_inst_statistics_uses_request_locale(
             {
                 "model_id": "physical_server",
                 "model_name": model_name if language == locale else "wrong language",
-                "classification_id": "harware",
+                "classification_id": "hardware",
             }
         ],
     )

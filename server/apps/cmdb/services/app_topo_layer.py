@@ -39,7 +39,7 @@ APP_TOPO_LAYER_ALIASES = {
 }
 
 _APP_SERVICE_CLASSIFICATIONS = frozenset({"database", "middleware", "directory_mail"})
-_INFRA_CLASSIFICATIONS = frozenset({"harware", "hardware_components", "network_device", "idc"})
+_INFRA_CLASSIFICATIONS = frozenset({"hardware", "hardware_components", "network_device", "idc"})
 _HOST_LAYER_EXPLICIT = frozenset({"host", "manageone_server"})
 _HOST_LAYER_SUFFIXES = ("_vm", "_ecs", "_cvm", "_ec2")
 
@@ -63,7 +63,7 @@ _CLOUD_APP_SERVICE_MODELS = frozenset(
         "qcloud_redis",
         "qcloud_mongodb",
         "qcloud_pgsql",
-        "qcloud_plusar_cluster",
+        "qcloud_pulsar_cluster",
         "qcloud_cmq",
         "qcloud_cmq_topic",
         "hwcloud_rds",
@@ -163,7 +163,7 @@ _APP_SERVICE_MODEL_IDS = (
 
 _INFRA_MODEL_IDS = frozenset(
     {
-        "physcial_server",
+        "physical_server",
         "storage",
         "tape_library",
         "disk",

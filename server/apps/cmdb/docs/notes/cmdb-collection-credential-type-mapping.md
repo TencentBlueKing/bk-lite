@@ -20,7 +20,7 @@
 | 对象分类 | 内置类型 key | 入口数 | 逐项插件 ID |
 |---|---|---|---|
 | 独立接入／无需手工凭据 | — | 2 | `k8s_cluster`、`ip_discovery` |
-| 主机 | SSH `ssh` | 5 | `docker`、`host`、`config_file`、`physcial_server`、`hmc` |
+| 主机 | SSH `ssh` | 5 | `docker`、`host`、`config_file`、`physical_server`、`hmc` |
 | 云平台 | HTTPS 平台账户 `platform_api` | 12 | `vmware_vc`、`zstack`、`h3c_cas`、`winsphere`、`smartx`、`manageone`、`fusioncompute`、`sangforhci`、`sangforscp`、`nutanixhci`、`inspurincloudrail`、`fusioninsight` |
 | 云平台 | OpenStack 账户 `openstack` | 1 | `openstack` |
 | 网络 | SNMP `snmp` | 3 | `network`、`f5`、`security_device` |
@@ -33,8 +33,8 @@
 | 存储 | SNMP `snmp` | 2 | `macrosan`、`tape_library` |
 | 云平台 | AK/SK `cloud` | 4 | `aliyun_account`、`qcloud`、`hwcloud`、`aws` |
 | 云平台 | OAuth 客户端 `oauth_client` | 1 | `azure` |
-| 主机 | IPMI `ipmi` | 1 | `physcial_server_ipmi` |
-| 主机 | Redfish `redfish` | 2 | `physcial_server_redfish`、`server_bmc` |
+| 主机 | IPMI `ipmi` | 1 | `physical_server_ipmi` |
+| 主机 | Redfish `redfish` | 2 | `physical_server_redfish`、`server_bmc` |
 | 主机 | WinRM `winrm` | 1 | `pc` |
 | 中间件 | SSH `ssh` | 36 | `nginx`、`minio`、`zookeeper`、`kafka`、`consul`、`etcd`、`rabbitmq`、`tomcat`、`apache`、`activemq`、`iis`、`tuxedo`、`memcached`、`rocketmq`、`openresty`、`squid`、`haproxy`、`keepalive`、`spark`、`ibmmq`、`tonglinkq`、`tonggtp`、`ihs`、`cics`、`hdfs`、`yarn`、`storm`、`bes`、`apusic`、`inforsuite_as`、`ceph`、`jboss`、`jetty`、`tongweb`、`weblogic`、`websphere` |
 | 中间件 | 用户名密码 `sql` | 2 | `nacos`、`ambari` |

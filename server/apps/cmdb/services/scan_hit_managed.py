@@ -104,7 +104,7 @@ def match_scan_hit_entity(hit, entities: list[dict]) -> dict | None:
     snapshot = _snapshot(hit)
     same_ip = [entity for entity in entities if entity_ip(entity) == host]
 
-    if family == "physcial_server" or model == "physcial_server":
+    if family == "physical_server" or model == "physical_server":
         serial = _text(snapshot.get("serial_number"))
         hardware_uuid = _text(snapshot.get("uuid"))
         if serial:
@@ -115,7 +115,7 @@ def match_scan_hit_entity(hit, entities: list[dict]) -> dict | None:
             for entity in entities:
                 if _text(entity.get("uuid")) == hardware_uuid:
                     return entity
-        return next((entity for entity in same_ip if _text(entity.get("model_id")) == "physcial_server"), None)
+        return next((entity for entity in same_ip if _text(entity.get("model_id")) == "physical_server"), None)
 
     if family == "host" or model == "host":
         return next((entity for entity in same_ip if _text(entity.get("model_id")) == "host"), None)

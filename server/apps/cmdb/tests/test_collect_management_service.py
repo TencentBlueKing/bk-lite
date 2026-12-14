@@ -646,10 +646,10 @@ def test_setting_assos_success(monkeypatch):
 
 
 def test_setting_assos_contains_orients_parent_src_to_child_dst(monkeypatch):
-    """physcial_server_contains_nic：图边 src=父机 dst=nic，而不是 nic→父机。"""
+    """physical_server_contains_nic：图边 src=父机 dst=nic，而不是 nic→父机。"""
     fake = FakeGraph(
         query_entity=lambda _label, c: (
-            [{"_id": 1, "inst_name": "srv-1", "model_id": "physcial_server"}],
+            [{"_id": 1, "inst_name": "srv-1", "model_id": "physical_server"}],
             1,
         )
     )
@@ -657,17 +657,17 @@ def test_setting_assos_contains_orients_parent_src_to_child_dst(monkeypatch):
     current = {"model_id": "nic", "_id": 99, "inst_name": "aa:bb:cc:dd:ee:01"}
     listed = [
         {
-            "model_id": "physcial_server",
+            "model_id": "physical_server",
             "inst_name": "srv-1",
             "asst_id": "contains",
-            "model_asst_id": "physcial_server_contains_nic",
+            "model_asst_id": "physical_server_contains_nic",
         }
     ]
     out = m.setting_assos(current, listed)
     assert len(out["success"]) == 1
     info = out["success"][0]
-    assert info["model_asst_id"] == "physcial_server_contains_nic"
-    assert info["src_model_id"] == "physcial_server"
+    assert info["model_asst_id"] == "physical_server_contains_nic"
+    assert info["src_model_id"] == "physical_server"
     assert info["src_inst_id"] == 1
     assert info["src_inst_name"] == "srv-1"
     assert info["dst_model_id"] == "nic"

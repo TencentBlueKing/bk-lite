@@ -64,7 +64,7 @@ APPLICATION_CONNECT_TARGETS = frozenset(
         "qcloud_redis",
         "qcloud_mongodb",
         "qcloud_pgsql",
-        "qcloud_plusar_cluster",
+        "qcloud_pulsar_cluster",
         "qcloud_cmq",
         "qcloud_cmq_topic",
         "aws_rds",

@@ -13,13 +13,13 @@ def protocol_plugin(monkeypatch):
     monkeypatch.setattr(
         PhysicalServerProtocolCollectionPlugin,
         "model_id",
-        property(lambda self: "physcial_server"),
+        property(lambda self: "physical_server"),
     )
     return PhysicalServerProtocolCollectionPlugin("10.0.0.8", "cmdb_2", 2)
 
 
 def test_redfish_p0_keeps_physical_server_collect_task(protocol_plugin):
-    assert protocol_plugin.supported_model_id == "physcial_server"
+    assert protocol_plugin.supported_model_id == "physical_server"
     assert "storage_controller_info_gauge" in protocol_plugin.metric_names
     assert "psu_info_gauge" in protocol_plugin.metric_names
     assert "fan_info_gauge" not in protocol_plugin.metric_names
@@ -27,7 +27,7 @@ def test_redfish_p0_keeps_physical_server_collect_task(protocol_plugin):
 
 
 def test_redfish_child_gauges_use_ssh_instance_names(protocol_plugin):
-    protocol_plugin.collection_metrics_dict["physcial_server_info_gauge"] = [
+    protocol_plugin.collection_metrics_dict["physical_server_info_gauge"] = [
         {
             "ip_addr": "10.0.0.8",
             "serial_number": "SERVER-SN-8",
@@ -73,7 +73,7 @@ def test_redfish_child_gauges_use_ssh_instance_names(protocol_plugin):
 
     protocol_plugin.format_metrics()
 
-    server = protocol_plugin.result["physcial_server"][0]
+    server = protocol_plugin.result["physical_server"][0]
     assert server["inst_name"] == "10.0.0.8"
     assert server["cpu_core"] == 32
     assert server["cpu_threads"] == 64
@@ -94,7 +94,7 @@ def test_redfish_child_gauges_use_ssh_instance_names(protocol_plugin):
 
 
 def test_parent_only_format_metrics_includes_inst_name(protocol_plugin):
-    protocol_plugin.collection_metrics_dict["physcial_server_info_gauge"] = [
+    protocol_plugin.collection_metrics_dict["physical_server_info_gauge"] = [
         {
             "ip_addr": "10.0.0.8",
             "serial_number": "SERVER-SN-8",
@@ -104,7 +104,7 @@ def test_parent_only_format_metrics_includes_inst_name(protocol_plugin):
 
     protocol_plugin.format_metrics()
 
-    assert protocol_plugin.result["physcial_server"][0]["inst_name"] == "10.0.0.8"
+    assert protocol_plugin.result["physical_server"][0]["inst_name"] == "10.0.0.8"
 
 
 def test_empty_disk_and_mem_size_are_not_stored(protocol_plugin):
@@ -148,7 +148,7 @@ def test_empty_disk_and_mem_size_are_not_stored(protocol_plugin):
 
 
 def test_zero_cpu_core_is_stored(protocol_plugin):
-    protocol_plugin.collection_metrics_dict["physcial_server_info_gauge"] = [
+    protocol_plugin.collection_metrics_dict["physical_server_info_gauge"] = [
         {
             "ip_addr": "10.0.0.8",
             "cpu_cores": 0,
@@ -159,13 +159,13 @@ def test_zero_cpu_core_is_stored(protocol_plugin):
 
     protocol_plugin.format_metrics()
 
-    server = protocol_plugin.result["physcial_server"][0]
+    server = protocol_plugin.result["physical_server"][0]
     assert server["cpu_core"] == 0
     assert server["cpu_threads"] == 0
 
 
 def test_unknown_cpu_arch_is_not_stored(protocol_plugin):
-    protocol_plugin.collection_metrics_dict["physcial_server_info_gauge"] = [
+    protocol_plugin.collection_metrics_dict["physical_server_info_gauge"] = [
         {
             "ip_addr": "10.0.0.8",
             "cpu_arch": "loongarch64",
@@ -175,12 +175,12 @@ def test_unknown_cpu_arch_is_not_stored(protocol_plugin):
 
     protocol_plugin.format_metrics()
 
-    server = protocol_plugin.result["physcial_server"][0]
+    server = protocol_plugin.result["physical_server"][0]
     assert "cpu_arch" not in server
 
 
 def test_redfish_p0_fields_map_to_child_instances(protocol_plugin):
-    protocol_plugin.collection_metrics_dict["physcial_server_info_gauge"] = [
+    protocol_plugin.collection_metrics_dict["physical_server_info_gauge"] = [
         {
             "ip_addr": "10.0.0.8",
             "power_state": "On",
@@ -233,7 +233,7 @@ def test_redfish_p0_fields_map_to_child_instances(protocol_plugin):
 
     protocol_plugin.format_metrics()
 
-    server = protocol_plugin.result["physcial_server"][0]
+    server = protocol_plugin.result["physical_server"][0]
     assert server["power_state"] == "On"
     assert server["health"] == "OK"
 
@@ -249,18 +249,18 @@ def test_redfish_p0_fields_map_to_child_instances(protocol_plugin):
     controller = protocol_plugin.result["storage_controller"][0]
     assert controller["inst_name"] == "0-10.0.0.8"
     assert controller["sc_firmware"] == "5.1"
-    assert controller["assos"][0]["model_asst_id"] == "physcial_server_contains_storage_controller"
+    assert controller["assos"][0]["model_asst_id"] == "physical_server_contains_storage_controller"
     assert controller["assos"][0]["inst_name"] == "10.0.0.8"
 
     psu = protocol_plugin.result["psu"][0]
     assert psu["inst_name"] == "PSU1-10.0.0.8"
     assert psu["psu_capacity_watts"] == 1600
     assert "PowerInputWatts" not in psu
-    assert psu["assos"][0]["model_asst_id"] == "physcial_server_contains_psu"
+    assert psu["assos"][0]["model_asst_id"] == "physical_server_contains_psu"
 
 
 def test_missing_p0_metrics_still_format_parent(protocol_plugin):
-    protocol_plugin.collection_metrics_dict["physcial_server_info_gauge"] = [
+    protocol_plugin.collection_metrics_dict["physical_server_info_gauge"] = [
         {
             "ip_addr": "10.0.0.8",
             "serial_number": "SERVER-SN-8",
@@ -270,5 +270,5 @@ def test_missing_p0_metrics_still_format_parent(protocol_plugin):
 
     protocol_plugin.format_metrics()
 
-    assert set(protocol_plugin.result) == {"physcial_server"}
-    assert protocol_plugin.result["physcial_server"][0]["inst_name"] == "10.0.0.8"
+    assert set(protocol_plugin.result) == {"physical_server"}
+    assert protocol_plugin.result["physical_server"][0]["inst_name"] == "10.0.0.8"

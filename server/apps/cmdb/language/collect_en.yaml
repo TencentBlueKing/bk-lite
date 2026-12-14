@@ -93,13 +93,13 @@ COLLECT_PLUGIN:
   config_file:
     name: Config File
     desc: Collect host OS-level text configuration files
-  physcial_server:
+  physical_server:
     name: Physical Server SSH
     desc: Collect physical server basics such as CPU, memory, and NICs
-  physcial_server_ipmi:
+  physical_server_ipmi:
     name: '[BETA] Physical Server IPMI'
     desc: Collect physical server identity via the IPMI management interface
-  physcial_server_redfish:
+  physical_server_redfish:
     name: '[BETA] Physical Server Redfish'
     desc: Collect physical server identity via the Redfish HTTPS API
   nginx:

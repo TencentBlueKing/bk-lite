@@ -24,7 +24,7 @@
 3. **权限**：组件按当前登录人裁剪。看不到的机房、设备、应用系统、主机不会出现在图上；无权圆心会直接失败，而不是画一张空图。
 4. **监控绑定**：告警叠色、3D 应用健康、机柜设备红光晕都走 CMDB 实例上的 `monitor_id`。资产详情点「建立监控关联」；扫描 / 采集任务里可「推送到监控」。未绑定的节点是灰色「未知 / 未关联监控」，**不会**当成绿色正常。
 
-可同步到监控的常见模型：`host`、`switch`、`router`、`firewall`、`loadbalance`、`physcial_server`，以及部分数据库 / 中间件模型。`k8s_cluster` 等模型没有这条同步入口。
+可同步到监控的常见模型：`host`、`switch`、`router`、`firewall`、`loadbalance`、`physical_server`，以及部分数据库 / 中间件模型。`k8s_cluster` 等模型没有这条同步入口。
 
 ---
 
@@ -66,7 +66,7 @@
 - `router` 路由器
 - `firewall` 防火墙
 - `loadbalance` 负载均衡
-- `physcial_server` 物理服务器（模型 ID 拼写就是 `physcial_server`）
+- `physical_server` 物理服务器（模型 ID 拼写就是 `physical_server`）
 
 上架后必须写：
 

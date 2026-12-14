@@ -87,9 +87,9 @@ agents/stargazer/.venv/bin/python -m unittest discover \
 
 ## 当前插件实现范围
 
-1. 用户入口：已增加与 SSH、IPMI 并列的“物理服务器 Redfish”，插件 ID 为 `physcial_server_redfish`，执行驱动为 `protocol`。
+1. 用户入口：已增加与 SSH、IPMI 并列的“物理服务器 Redfish”，插件 ID 为 `physical_server_redfish`，执行驱动为 `protocol`。
 2. 协议分流：任务通过持久化参数 `collection_protocol=redfish` 进入 Redfish 采集器；新 IPMI 任务显式写 `ipmi`，历史无标记协议任务兼容为 IPMI。
-3. 资产身份：SSH、IPMI、Redfish 都以采集目标 IP 生成同一个 `physcial_server.inst_name`。首次写入任务通过 `collect_task` 取得实例，其他任务受任务过滤与实例名唯一约束，不能更新或重复创建。
+3. 资产身份：SSH、IPMI、Redfish 都以采集目标 IP 生成同一个 `physical_server.inst_name`。首次写入任务通过 `collect_task` 取得实例，其他任务受任务过滤与实例名唯一约束，不能更新或重复创建。
 4. 第一阶段字段：只读取唯一 `ComputerSystem` 的 `SerialNumber`、`Model`、`Manufacturer`、`AssetTag`，连同目标 IP 和端口写入整机；暂不创建内存、磁盘、网卡等子实例。
 5. 安全边界：只允许 HTTPS、Basic Auth、目标 IP 和同源 `/redfish/v1` 相对资源链接；证书校验默认开启并允许任务明确关闭，禁止重定向和系统代理，并限制连接数、超时和响应大小。
 6. 验证状态：模拟目标和采集器自动化测试已完成；尚未获得华为或其他国内品牌真机，因此不能宣称机型兼容认证。

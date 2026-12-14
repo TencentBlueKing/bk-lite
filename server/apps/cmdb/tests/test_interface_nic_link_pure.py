@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""网络拓扑关系计算 Step-2：FDB 学到的 MAC 匹配 physcial_server nic。
+"""网络拓扑关系计算 Step-2：FDB 学到的 MAC 匹配 physical_server nic。
 
 锁定：
 - 匹配的是 FDB 学到的 MAC，不是交换机端口自身 MAC

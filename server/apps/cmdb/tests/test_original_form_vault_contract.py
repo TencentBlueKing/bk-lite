@@ -81,7 +81,7 @@ def test_upgrade_old_categories_restores_all_entries_without_changing_credential
         "docker",
         "host",
         "config_file",
-        "physcial_server",
+        "physical_server",
         "hmc",
         "brocade_fc",
         "cisco_fc",

@@ -29,7 +29,7 @@ class CustomScriptCollect(BaseCollect):
     def _should_filter_collect_task(self, model_id):
         family = target_model_task_type(model_id)
         if family == CollectPluginTypes.HOST:
-            return model_id == "physcial_server"
+            return model_id == "physical_server"
         if family is None:
             return super()._should_filter_collect_task(model_id)
         return True

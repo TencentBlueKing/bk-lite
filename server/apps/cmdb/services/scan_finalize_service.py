@@ -318,7 +318,7 @@ def _snapshot_keys_for_family(model_id: str):
         return _HOST_SNAPSHOT_KEYS
     if model_id == "network":
         return _NETWORK_SNAPSHOT_KEYS
-    if model_id == "physcial_server":
+    if model_id == "physical_server":
         return _PHYSICAL_SNAPSHOT_KEYS
     if model_id in SCAN_MIDDLEWARE_TYPES:
         return _MIDDLEWARE_SNAPSHOT_KEYS
@@ -406,7 +406,7 @@ def attach_snmp_hits_to_physical(execution: ScanExecution):
     physical_by_host = {
         hit.host: hit.inst_uuid
         for hit in execution.hits.filter(
-            family_run__model_id="physcial_server",
+            family_run__model_id="physical_server",
             status=ScanHit.STATUS_SUCCESS,
         ).exclude(inst_uuid="")
     }

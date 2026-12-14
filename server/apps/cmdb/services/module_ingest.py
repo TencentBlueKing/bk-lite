@@ -5,7 +5,7 @@
 
 一期支持模型：
   host（ip+cloud 认领）
-  switch / router / firewall / loadbalance / physcial_server（仅 ip_addr 认领）
+  switch / router / firewall / loadbalance / physical_server（仅 ip_addr 认领）
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import cmdb_logger as logger
 from apps.node_mgmt.services.module_push_contract import EVENT_LIFECYCLE, EVENT_UPSERT, LINK_CONFLICT, IngestResult
 
-# 一期 ingest 支持的模型（physcial_server 拼写与存量模型 id 对齐）
+# 一期 ingest 支持的模型（physical_server 拼写与存量模型 id 对齐）
 SUPPORTED_INGEST_MODELS = frozenset(
     {
         "host",
@@ -34,7 +34,7 @@ SUPPORTED_INGEST_MODELS = frozenset(
         "router",
         "firewall",
         "loadbalance",
-        "physcial_server",
+        "physical_server",
     }
 )
 
@@ -45,7 +45,7 @@ IP_ONLY_CLAIM_MODELS = frozenset(
         "router",
         "firewall",
         "loadbalance",
-        "physcial_server",
+        "physical_server",
     }
 )
 
@@ -60,7 +60,7 @@ HOST_INGEST_UPDATE_FIELDS = (
     "monitor_id",
 )
 
-# 网络设备 / physcial_server：无 cloud/os_type
+# 网络设备 / physical_server：无 cloud/os_type
 IP_ONLY_INGEST_UPDATE_FIELDS = (
     "inst_name",
     "ip_addr",

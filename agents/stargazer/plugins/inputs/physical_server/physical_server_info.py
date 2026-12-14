@@ -1,5 +1,5 @@
 # -- coding: utf-8 --
-# @File: physcial_server_info.py.py
+# @File: physical_server_info.py.py
 # @Time: 2025/12/25 11:14
 # @Author: windyzhao
 import asyncio
@@ -10,11 +10,10 @@ import time
 from typing import Any, Dict, Optional, Tuple
 
 from core.collection.contracts import AccessProbeResult, AccessProbeStatus
-from plugins.inputs.physcial_server.redfish_info import PhyscialServerRedfishInfo
-from plugins.inputs.physcial_server.server_info_parse import parse_server_info
+from plugins.inputs.physical_server.redfish_info import PhysicalServerRedfishInfo
+from plugins.inputs.physical_server.server_info_parse import parse_server_info
 from plugins.script_executor import SSHPlugin
 from sanic.log import logger
-
 
 _IPMI_PRIVILEGE_MAP = {
     "callback": "CALLBACK",
@@ -157,15 +156,15 @@ def _get_fru_field(system_info: Dict[str, Any], field: str, vendor: str) -> str:
     return first_value(system_info, *candidates)
 
 
-class PhyscialServerProtocolInfo:
+class PhysicalServerProtocolInfo:
     """物理服务器带外协议入口；旧任务默认走 IPMI。"""
 
     def __init__(self, kwargs, *, transport=None):
         protocol = str(kwargs.get("collection_protocol") or "ipmi").strip().lower()
         if protocol == "redfish":
-            self.collector = PhyscialServerRedfishInfo(kwargs, transport=transport)
+            self.collector = PhysicalServerRedfishInfo(kwargs, transport=transport)
         elif protocol == "ipmi":
-            self.collector = PhyscialServerIPMIInfo(kwargs)
+            self.collector = PhysicalServerIPMIInfo(kwargs)
         else:
             raise ValueError("physical server protocol must be ipmi or redfish")
 
@@ -179,17 +178,17 @@ class PhyscialServerProtocolInfo:
         return await probe()
 
 
-class PhyscialServerInfo(SSHPlugin):
+class PhysicalServerInfo(SSHPlugin):
     async def list_all_resources(self, need_raw=False):
         """
         Convert collected data to a standard format.
         """
         logger.error(
-            "event=physcial_server_ssh_collect_entry host=%s model_id=%s marker=SSH_PATH",
+            "event=physical_server_ssh_collect_entry host=%s model_id=%s marker=SSH_PATH",
             self.host,
             self.model_id,
         )
-        model_id = self.model_id or "physcial_server"
+        model_id = self.model_id or "physical_server"
         try:
             data = await super().list_all_resources(need_raw=True)
             if "===" in data.get("result", ""):
@@ -211,7 +210,7 @@ class PhyscialServerInfo(SSHPlugin):
                 result = {"success": True, "result": {model_id: [{}]}}
         except Exception as err:
             logger.exception(
-                "event=physcial_server_collect_failed host=%s model_id=%s task_id=%s failed_stage=%s error_type=%s",
+                "event=physical_server_collect_failed host=%s model_id=%s task_id=%s failed_stage=%s error_type=%s",
                 self.host,
                 self.model_id,
                 self.collection_task_id,
@@ -222,7 +221,7 @@ class PhyscialServerInfo(SSHPlugin):
         return result
 
 
-class PhyscialServerIPMIInfo:
+class PhysicalServerIPMIInfo:
     def __init__(self, kwargs):
         self.host = kwargs.get("host", "")
         self.port = int(kwargs.get("port", 623))
@@ -230,7 +229,7 @@ class PhyscialServerIPMIInfo:
         self.password = kwargs.get("password", "")
         self.requested_privilege = kwargs.get("privilege")
         self.privilege = _coerce_privilege(self.requested_privilege)
-        self.model_id = kwargs.get("model_id", "physcial_server")
+        self.model_id = kwargs.get("model_id", "physical_server")
 
     def _run_ipmitool(self, *args: str, timeout: int = 30) -> str:
         """执行 ipmitool 子命令并返回 stdout。"""
@@ -357,6 +356,7 @@ class PhyscialServerIPMIInfo:
     def _extract_cpu_info(frus: Dict[str, Dict[str, str]]) -> Dict[str, str]:
         """从 FRU 记录中提取 CPU 信息；提取核心数、线程数、频率。"""
         import re
+
         cpu_info: Dict[str, str] = {
             "cpu_vendor": "",
             "cpu_model": "",
@@ -417,16 +417,18 @@ class PhyscialServerIPMIInfo:
                 capacity = first_value(data, "SDRAM Capacity")
             # 提取内存类型
             mem_type = first_value(data, "Memory Type", "Technology")
-            memories.append({
-                "self_device": "",  # 由调用方填充
-                "manufacturer": first_value(data, "Manufacturer", "Product Manufacturer"),
-                "manufacture_date": first_value(data, "Manufacture Date"),
-                "sn": first_value(data, "Serial Number", "Product Serial"),
-                "part_number": first_value(data, "Part Number", "Product Part Number"),
-                "capacity": capacity,
-                "type": mem_type,
-                "slot": name,  # 插槽位置，如 DIMM_23
-            })
+            memories.append(
+                {
+                    "self_device": "",  # 由调用方填充
+                    "manufacturer": first_value(data, "Manufacturer", "Product Manufacturer"),
+                    "manufacture_date": first_value(data, "Manufacture Date"),
+                    "sn": first_value(data, "Serial Number", "Product Serial"),
+                    "part_number": first_value(data, "Part Number", "Product Part Number"),
+                    "capacity": capacity,
+                    "type": mem_type,
+                    "slot": name,  # 插槽位置，如 DIMM_23
+                }
+            )
         return memories
 
     @staticmethod
@@ -438,14 +440,16 @@ class PhyscialServerIPMIInfo:
             # 匹配 PSU 1, PSU 2, Power Supply, Power 等
             if not any(k in upper for k in ("PSU", "POWER SUPPLY", "POWER")):
                 continue
-            psus.append({
-                "self_device": "",  # 由调用方填充
-                "manufacturer": first_value(data, "Board Mfg", "Manufacturer", "Product Manufacturer"),
-                "model": first_value(data, "Board Product", "Product Name", "Model"),
-                "part_number": first_value(data, "Board Part Number", "Product Part Number"),
-                "sn": first_value(data, "Board Serial", "Serial Number", "Product Serial"),
-                "slot": name,  # 插槽位置，如 PSU 1
-            })
+            psus.append(
+                {
+                    "self_device": "",  # 由调用方填充
+                    "manufacturer": first_value(data, "Board Mfg", "Manufacturer", "Product Manufacturer"),
+                    "model": first_value(data, "Board Product", "Product Name", "Model"),
+                    "part_number": first_value(data, "Board Part Number", "Product Part Number"),
+                    "sn": first_value(data, "Board Serial", "Serial Number", "Product Serial"),
+                    "slot": name,  # 插槽位置，如 PSU 1
+                }
+            )
         return psus
 
     @staticmethod
@@ -512,7 +516,7 @@ class PhyscialServerIPMIInfo:
             "board_serial": _get_fru_field(system_info, "board_serial", vendor),
             "power_state": power_state,
             "health": health,
-            "physcial_server_memory": json.dumps(
+            "physical_server_memory": json.dumps(
                 [
                     {
                         "manufacturer": mem.get("manufacturer", ""),
@@ -527,7 +531,7 @@ class PhyscialServerIPMIInfo:
                 ],
                 ensure_ascii=False,
             ),
-            "physcial_server_psu": json.dumps(
+            "physical_server_psu": json.dumps(
                 [
                     {
                         "manufacturer": psu.get("manufacturer", ""),
@@ -600,7 +604,11 @@ class PhyscialServerIPMIInfo:
                     "event=physical_server_ipmi_fru_item host=%s fru_name=%s fields=%s",
                     self.host,
                     fru_name,
-                    {k: v for k, v in fru_data.items() if k in ("Product Manufacturer", "Product Version", "Product Asset Tag", "Board Mfg", "Board Product", "Board Serial")},
+                    {
+                        k: v
+                        for k, v in fru_data.items()
+                        if k in ("Product Manufacturer", "Product Version", "Product Asset Tag", "Board Mfg", "Board Product", "Board Serial")
+                    },
                 )
             cpu_info = self._extract_cpu_info(all_frus)
             memories = self._extract_memory_info(all_frus)
@@ -608,7 +616,8 @@ class PhyscialServerIPMIInfo:
             power_state = self._get_power_state_via_ipmitool()
             health = self._get_health_via_sel()
             logger.info(
-                "event=physical_server_ipmi_collect_step host=%s step=read_fru_via_ipmitool elapsed_ms=%.0f fru_items=%s memory_count=%s psu_count=%s cpu_info=%s",
+                "event=physical_server_ipmi_collect_step host=%s step=read_fru_via_ipmitool "
+                "elapsed_ms=%.0f fru_items=%s memory_count=%s psu_count=%s cpu_info=%s",
                 self.host,
                 (time.time() - step_ts) * 1000,
                 list(all_frus.keys()),

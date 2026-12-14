@@ -39,7 +39,7 @@
 | `oceanstor` | 是 | `httpx.AsyncClient` | 登录、分页采集和登出均直接 `await` |
 | `opengauss` | 是 | 继承 `PostgresqlInfo`，使用 `psycopg.AsyncConnection` | PostgreSQL 兼容协议 |
 | `oracle` | 是 | `oracledb.connect_async()` | 仅 Oracle Thin async 模式属于原生异步 |
-| `physcial_server` protocol | 否 | `asyncio.to_thread` + `pyghmi` | IPMI 同步隔离；默认 executor 仍是 remote job |
+| `physical_server` protocol | 否 | `asyncio.to_thread` + `pyghmi` | IPMI 同步隔离；默认 executor 仍是 remote job |
 | `postgresql` | 是 | `psycopg.AsyncConnection.connect()`、异步 cursor | protocol 为异步；同插件 job executor 为远程异步 |
 | `qcloud` | 否 | `asyncio.to_thread` + Tencent/COS 同步 SDK | 同步隔离；TC3、COS 异步 HTTP Adapter 尚未完成等价迁移 |
 | `ssl_cer` | 否 | `asyncio.to_thread` + 标准库 `ssl`/`socket` | TLS 握手在线程中执行，采集入口仍是 async |
@@ -92,7 +92,7 @@ job 插件通过 `SSHPlugin.list_all_resources()` 调用异步 `nats_request()`�
 | `nginx` | 远程异步 | 同上 |
 | `openresty` | 远程异步 | 同上 |
 | `pgsql` | 远程异步 | 同上 |
-| `physcial_server` job | 远程异步 | `PhyscialServerInfo` 继承 `SSHPlugin` |
+| `physical_server` job | 远程异步 | `PhysicalServerInfo` 继承 `SSHPlugin` |
 | `postgresql` job | 远程异步 | `SSHPlugin` → `await nats_request()` |
 | `rabbitmq` | 远程异步 | 同上 |
 | `redis` | 远程异步 | 同上 |

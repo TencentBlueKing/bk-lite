@@ -17,7 +17,7 @@ class BaseNodeParams(metaclass=ABCMeta):
     PLUGIN_MAP = {}  # 插件名称映射
     plugin_name = None
     # registry key = (model_id, driver_type)
-    # 同一个 model（例如 physcial_server）可以同时存在 SSH/job 和 IPMI/protocol 两条下发链路。
+    # 同一个 model（例如 physical_server）可以同时存在 SSH/job 和 IPMI/protocol 两条下发链路。
     _registry = {}  # 自动收集支持的 model_id 对应的子类
     interval = 300  # 默认的采集间隔时间（秒）
     MIN_INTERVAL_SECONDS = 60

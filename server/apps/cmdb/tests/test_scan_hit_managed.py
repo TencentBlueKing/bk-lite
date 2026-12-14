@@ -56,12 +56,12 @@ def test_match_untyped_network_accepts_any_network_model():
 
 def test_match_physical_serial_across_ip():
     hit = _hit(
-        protocol="physcial_server",
-        family_run=SimpleNamespace(model_id="physcial_server"),
+        protocol="physical_server",
+        family_run=SimpleNamespace(model_id="physical_server"),
         host="10.0.1.10",
         snapshot={"serial_number": "SN-1"},
     )
-    entities = [{"inst_uuid": "u-hw", "model_id": "physcial_server", "ip_addr": "10.0.1.8", "serial_number": "SN-1"}]
+    entities = [{"inst_uuid": "u-hw", "model_id": "physical_server", "ip_addr": "10.0.1.8", "serial_number": "SN-1"}]
     assert match_scan_hit_entity(hit, entities)["inst_uuid"] == "u-hw"
 
 

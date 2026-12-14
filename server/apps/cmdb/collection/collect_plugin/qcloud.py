@@ -12,7 +12,7 @@ from apps.core.logger import cmdb_logger as logger
 class QCloudCollectMetrics(CollectBase):
     _MODEL_ID = "qcloud"
     MODEL_ID_ALIASES = {
-        "qcloud_pulsar_cluster": "qcloud_plusar_cluster",
+        "qcloud_pulsar_cluster": "qcloud_pulsar_cluster",
     }
     # 父对象先落库，子对象才能按本轮 inst_name 建边。
     MODEL_ORDER = [

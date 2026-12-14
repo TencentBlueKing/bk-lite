@@ -2,7 +2,7 @@
 """Redfish 标准资源到物理服务器库存字段的纯映射。"""
 from typing import Any, Dict, List, Optional
 
-from plugins.inputs.physcial_server.server_info_parse import normalize_nic_mac
+from plugins.inputs.physical_server.server_info_parse import normalize_nic_mac
 
 _INSTRUCTION_SET_MAP = {
     "x86-64": "x86_64",
@@ -381,7 +381,7 @@ def build_redfish_result(
     if assemblies is not None:
         _map_board_fields(assemblies, mapped_server)
 
-    result: Dict[str, Any] = {"physcial_server": [mapped_server]}
+    result: Dict[str, Any] = {"physical_server": [mapped_server]}
 
     if processors is not None:
         gpu_items = _map_gpu_items(processors, ip_addr)

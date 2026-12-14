@@ -667,7 +667,7 @@ const ScanHitsDrawer: React.FC<ScanHitsDrawerProps> = ({ open, execution, onClos
         credentialCol,
       ];
     }
-    if (familyTab === 'physcial_server') {
+    if (familyTab === 'physical_server') {
       return [
         hostCol,
         {

@@ -25,7 +25,7 @@ EXPECTED_PROTOCOL_EXECUTION_MODES = {
     "oceanstor": "async",
     "opengauss": "async",
     "oracle": "async",
-    "physcial_server": "sync",
+    "physical_server": "sync",
     "postgresql": "async",
     "qcloud": "sync",
     "ssl_cer": "async",

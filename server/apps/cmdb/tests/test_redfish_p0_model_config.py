@@ -66,7 +66,7 @@ def test_redfish_p0_fields_and_contains_edges():
     psu = _attr_map(workbook, "psu")
     disk = _attr_map(workbook, "disk")
     nic = _attr_map(workbook, "nic")
-    server = _attr_map(workbook, "physcial_server")
+    server = _attr_map(workbook, "physical_server")
 
     assert {key: controller[key]["attr_type"] for key in CONTROLLER_FIELDS} == CONTROLLER_FIELDS
     assert {key: psu[key]["attr_type"] for key in PSU_FIELDS} == PSU_FIELDS
@@ -86,11 +86,11 @@ def test_redfish_p0_fields_and_contains_edges():
     assert server["power_state"]["attr_type"] == "str"
     assert server["health"]["attr_type"] == "str"
 
-    associations = {(row["src_model_id"], row["dst_model_id"], row["asst_id"], row["mapping"]) for row in _records(workbook["asso-physcial_server"])}
-    assert ("physcial_server", "storage_controller", "contains", "1:n") in associations
-    assert ("physcial_server", "psu", "contains", "1:n") in associations
-    assert ("physcial_server", "disk", "contains", "1:n") in associations
-    assert ("physcial_server", "nic", "contains", "1:n") in associations
+    associations = {(row["src_model_id"], row["dst_model_id"], row["asst_id"], row["mapping"]) for row in _records(workbook["asso-physical_server"])}
+    assert ("physical_server", "storage_controller", "contains", "1:n") in associations
+    assert ("physical_server", "psu", "contains", "1:n") in associations
+    assert ("physical_server", "disk", "contains", "1:n") in associations
+    assert ("physical_server", "nic", "contains", "1:n") in associations
 
 
 def test_model_init_loader_sees_redfish_p0_sheets():
@@ -101,4 +101,4 @@ def test_model_init_loader_sees_redfish_p0_sheets():
     assert "attr-psu" in sheets
     assert "health" in set(sheets["attr-disk"]["attr_id"].dropna().astype(str))
     assert "nic_speed_mbps" in set(sheets["attr-nic"]["attr_id"].dropna().astype(str))
-    assert "power_state" in set(sheets["attr-physcial_server"]["attr_id"].dropna().astype(str))
+    assert "power_state" in set(sheets["attr-physical_server"]["attr_id"].dropna().astype(str))

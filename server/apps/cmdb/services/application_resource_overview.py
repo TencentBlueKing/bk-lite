@@ -80,7 +80,7 @@ MESSAGE_QUEUE_MODELS = {
     "qcloud_rocketmq",
     "qcloud_cmq",
     "qcloud_cmq_topic",
-    "qcloud_plusar_cluster",
+    "qcloud_pulsar_cluster",
     "aws_msk",
 }
 HOST_MODELS = {
@@ -100,7 +100,7 @@ HOST_MODELS = {
     "nutanixhci_vm",
 }
 HARDWARE_MODELS = {
-    "physcial_server",
+    "physical_server",
     "disk",
     "memory",
     "nic",

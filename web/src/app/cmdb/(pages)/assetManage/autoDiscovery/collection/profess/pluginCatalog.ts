@@ -1,7 +1,7 @@
 import type { TaskStatusMap, TaskStatusStats, TreeNode } from '@/app/cmdb/types/autoDiscovery';
 
 export const CATALOG_PREVIEW_COUNT = 6;
-const PHYSICAL_SERVER_MODEL_ID = 'physcial_server';
+const PHYSICAL_SERVER_MODEL_ID = 'physical_server';
 export const DEFAULT_COLLECTION_ICON = '/assets/icons/cc-default_默认.svg';
 
 export interface CatalogPluginTask {
@@ -335,10 +335,10 @@ export const getTaskStatusKey = (
     return `custom_script__${tab.custom_plugin_pk}`;
   }
   if (tab.model_id && tab.type) {
-    if (tab.id === 'physcial_server_ipmi') {
+    if (tab.id === 'physical_server_ipmi') {
       return `${tab.model_id}__${tab.type}__ipmi`;
     }
-    if (tab.id === 'physcial_server_redfish') {
+    if (tab.id === 'physical_server_redfish') {
       return `${tab.model_id}__${tab.type}__redfish`;
     }
     return `${tab.model_id}__${tab.type}`;
@@ -356,8 +356,8 @@ export const getTaskStatusStats = (
   }
   if (
     specificStats ||
-    tab.id === 'physcial_server_ipmi' ||
-    tab.id === 'physcial_server_redfish'
+    tab.id === 'physical_server_ipmi' ||
+    tab.id === 'physical_server_redfish'
   ) {
     return specificStats;
   }

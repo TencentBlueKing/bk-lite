@@ -86,13 +86,13 @@ COLLECT_PLUGIN:
   config_file:
     name: 配置文件
     desc: 采集主机操作系统层文本配置文件内容
-  physcial_server:
+  physical_server:
     name: 物理服务器 SSH
     desc: 采集物理服务器基础信息CPU、内存、网卡等
-  physcial_server_ipmi:
+  physical_server_ipmi:
     name: 【BETA】物理服务器 IPMI
     desc: 通过 IPMI 管理口采集物理服务器基础身份信息
-  physcial_server_redfish:
+  physical_server_redfish:
     name: 【BETA】物理服务器 Redfish
     desc: 通过 Redfish HTTPS API 采集物理服务器基础身份信息
   nginx:

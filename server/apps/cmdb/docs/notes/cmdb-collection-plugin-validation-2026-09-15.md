@@ -80,9 +80,9 @@
 | P072 | azure | 通过 | Agent 文件可加载；功能可用性待真实目标验证 | 未测 |
 | P073 | host | 通过 | Agent 文件可加载；功能可用性待真实目标验证 | 未测 |
 | P074 | config_file | 通过 | Agent 文件可加载；功能可用性待真实目标验证 | 未测 |
-| P075 | physcial_server | 通过 | Agent 文件可加载；功能可用性待真实目标验证 | 未测 |
-| P076 | physcial_server_ipmi | 通过 | Agent 文件可加载；功能可用性待真实目标验证 | 未测 |
-| P077 | physcial_server_redfish | 通过 | Agent 文件可加载；功能可用性待真实目标验证 | 未测 |
+| P075 | physical_server | 通过 | Agent 文件可加载；功能可用性待真实目标验证 | 未测 |
+| P076 | physical_server_ipmi | 通过 | Agent 文件可加载；功能可用性待真实目标验证 | 未测 |
+| P077 | physical_server_redfish | 通过 | Agent 文件可加载；功能可用性待真实目标验证 | 未测 |
 | P078 | server_bmc | 通过 | Agent 文件可加载；功能可用性待真实目标验证 | 未测 |
 | P079 | hmc | 通过 | 失败：无产品进程仍输出对象 | 未测 |
 | P080 | pc | 通过 | Agent 文件可加载；功能可用性待真实目标验证 | 未测 |

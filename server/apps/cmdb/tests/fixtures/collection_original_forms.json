@@ -1659,9 +1659,9 @@
     "legacy_binding": "host/sql"
   },
   {
-    "id": "physcial_server",
+    "id": "physical_server",
     "name": "物理服务器 SSH",
-    "model_id": "physcial_server",
+    "model_id": "physical_server",
     "task_type": "host",
     "type": "job",
     "credential_protocol": "ssh",
@@ -1679,9 +1679,9 @@
     "legacy_binding": "host/sql"
   },
   {
-    "id": "physcial_server_ipmi",
+    "id": "physical_server_ipmi",
     "name": "【BETA】物理服务器 IPMI",
-    "model_id": "physcial_server",
+    "model_id": "physical_server",
     "task_type": "protocol",
     "type": "protocol",
     "credential_protocol": "ipmi",
@@ -1699,9 +1699,9 @@
     ]
   },
   {
-    "id": "physcial_server_redfish",
+    "id": "physical_server_redfish",
     "name": "【BETA】物理服务器 Redfish",
-    "model_id": "physcial_server",
+    "model_id": "physical_server",
     "task_type": "protocol",
     "type": "protocol",
     "credential_protocol": "redfish",

@@ -167,9 +167,9 @@ cd agents/stargazer
 
 QA 若要 Docker 模拟真实 SSH 采集两次、核对 nic 数量不变，用：
 
-`agents/stargazer/tests/collect_fixtures/physcial_server_ssh_target/README.md`
+`agents/stargazer/tests/collect_fixtures/physical_server_ssh_target/README.md`
 
-- compose：`physcial_server_ssh_target/docker-compose.yaml`
-- 服务：`physcial-server-ssh-target`
+- compose：`physical_server_ssh_target/docker-compose.yaml`
+- 服务：`physical-server-ssh-target`
 - 用户 / 密码：`root` / `testpw`（与本 README 的 SSH fixture 相同）
 - 宿主机端口：`12226`；接到产品栈网络后容器内端口：`22`

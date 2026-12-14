@@ -35,7 +35,7 @@ CMDB_CREATE_ADAPTED_MODEL_IDS = frozenset(
         "router",
         "firewall",
         "loadbalance",
-        "physcial_server",
+        "physical_server",
         "mysql",
         "postgresql",
         "mssql",
@@ -53,7 +53,7 @@ CMDB_MODEL_TO_MONITOR_PLUGIN = {
     "router": "Router SNMP General",
     "firewall": "Firewall SNMP General",
     "loadbalance": "Loadbalance SNMP General",
-    "physcial_server": "Hardware Server IPMI",
+    "physical_server": "Hardware Server IPMI",
     "mysql": "Mysql",
     "postgresql": "Postgres",
     "mssql": "MSSQL",
@@ -777,7 +777,7 @@ class MonitorModuleIngestService:
                 "build_config": lambda **kwargs: cls._build_snmp_config(config_type=model_id, **kwargs),
                 "instance_id": lambda *, cloud, ip, raw: f"{cloud}_{model_id}_snmp_{ip}",
             }
-        if model_id == "physcial_server":
+        if model_id == "physical_server":
             return {
                 "collect_type": "ipmi",
                 "instance_type": "hardware_server",

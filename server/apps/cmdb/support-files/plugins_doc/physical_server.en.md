@@ -5,7 +5,7 @@ Collects hardware inventory of a physical server and syncs it to CMDB in a stand
 2. **[BETA] Physical Server IPMI (protocol)**: collect basic identity information via the BMC management port, for out-of-band asset supplementation.
 3. **[BETA] Physical Server Redfish (protocol)**: collect basic identity information via the BMC's standard HTTPS API.
 
-All three methods build `physcial_server.inst_name` from the collection target IP. The first task that successfully writes a given IP owns that instance; other tasks are constrained by `collect_task` filtering and instance-name uniqueness, and will not update or recreate that instance.
+All three methods build `physical_server.inst_name` from the collection target IP. The first task that successfully writes a given IP owns that instance; other tasks are constrained by `collect_task` filtering and instance-name uniqueness, and will not update or recreate that instance.
 
 ---
 
@@ -32,7 +32,7 @@ This method is a **JOB (script)** type. The execution method is selected automat
 - `port`: SSH port, default `22`.
 
 ### Collected Data (SSH method)
-**Physical server (physcial_server)**
+**Physical server (physical_server)**
 
 | Key | Description |
 | :--- | :--- |

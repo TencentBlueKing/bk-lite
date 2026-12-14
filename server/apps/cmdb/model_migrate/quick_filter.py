@@ -16,7 +16,7 @@ RACK_DEVICE_MODELS = frozenset(
         "router",
         "firewall",
         "loadbalance",
-        "physcial_server",
+        "physical_server",
     }
 )
 

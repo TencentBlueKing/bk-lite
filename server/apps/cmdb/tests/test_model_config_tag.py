@@ -38,7 +38,7 @@ TARGET_CLASSIFICATION_IDS = frozenset(
         # 数据库
         "database",
         # 物理设备
-        "harware",
+        "hardware",
         "hardware_components",
     }
 )
@@ -197,7 +197,7 @@ def test_qcloud_builtin_models_use_free_tag_type():
     assert {
         "qcloud_mongodb",
         "qcloud_pgsql",
-        "qcloud_plusar_cluster",
+        "qcloud_pulsar_cluster",
         "qcloud_cmq",
         "qcloud_cmq_topic",
         "qcloud_clb",
@@ -309,7 +309,7 @@ def test_models_sheet_seeds_app_topo_layer():
     assert by_id["nacos"] == "appService"
     assert by_id["vmware_vm"] == "host"
     assert by_id["aliyun_ecs"] == "host"
-    assert by_id["physcial_server"] == "infrastructure"
+    assert by_id["physical_server"] == "infrastructure"
     assert by_id["rack"] == "infrastructure"
     assert by_id["k8s_cluster"] == "none"
     assert set(by_id.values()) <= {"system", "service", "host", "appService", "infrastructure", "none"}
@@ -317,7 +317,7 @@ def test_models_sheet_seeds_app_topo_layer():
     rows = list(zip(df["model_id"].astype(str), df["classification_id"].astype(str), df["app_topo_layer"].astype(str)))
     assert {layer for _, cid, layer in rows if cid == "database"} == {"appService"}
     assert {layer for _, cid, layer in rows if cid == "middleware"} == {"appService"}
-    assert {layer for _, cid, layer in rows if cid in {"harware", "hardware_components", "network_device", "idc"}} == {"infrastructure"}
+    assert {layer for _, cid, layer in rows if cid in {"hardware", "hardware_components", "network_device", "idc"}} == {"infrastructure"}
     host_ids = {model_id for model_id, layer in by_id.items() if layer == "host"}
     assert "host" in host_ids
     assert all(mid.endswith(("_vm", "_ecs", "_cvm", "_ec2")) or mid in {"host", "manageone_server"} for mid in host_ids)

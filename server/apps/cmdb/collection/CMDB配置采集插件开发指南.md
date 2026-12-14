@@ -1060,8 +1060,8 @@ def model_field_mapping(self):
 
 ```python
 HOST_COLLECT_METRIC = {
-    "physcial_server": [
-        "physcial_server_info_gauge",  # 主机信息
+    "physical_server": [
+        "physical_server_info_gauge",  # 主机信息
         "disk_info_gauge",              # 磁盘组件
         "memory_info_gauge",            # 内存组件
         "nic_info_gauge",               # 网卡组件
@@ -1076,7 +1076,7 @@ HOST_COLLECT_METRIC = {
 @property
 def model_field_mapping(self):
     mapping = {
-        "physcial_server": {
+        "physical_server": {
             "inst_name": self.set_inst_name,
             "serial_number": "serial_number",
             "cpu_model": "cpu_model",

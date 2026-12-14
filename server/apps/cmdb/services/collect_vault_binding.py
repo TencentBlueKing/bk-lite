@@ -7,7 +7,7 @@ from apps.system_mgmt.services.credential_builtin import BUILTIN_TYPES
 # 按插件实际认证通道和对象分类绑定；对象是数据库并不代表使用数据库账户。
 # PC Windows 使用 WinRM，macOS 使用 SSH；协议入口继续按实际认证契约绑定。
 COLLECT_VAULT_BINDINGS = {
-    "host/ssh": "docker host config_file physcial_server hmc".split(),
+    "host/ssh": "docker host config_file physical_server hmc".split(),
     "cloud/platform_api": (
         "vmware_vc zstack h3c_cas winsphere smartx manageone fusioncompute sangforhci sangforscp nutanixhci " "inspurincloudrail fusioninsight"
     ).split(),
@@ -26,8 +26,8 @@ COLLECT_VAULT_BINDINGS = {
     "storage/snmp": "macrosan tape_library".split(),
     "cloud/cloud": "aliyun_account qcloud hwcloud aws volcengine_account".split(),
     "cloud/oauth_client": "azure azurelocal_cmdb".split(),
-    "host/ipmi": "physcial_server_ipmi".split(),
-    "host/redfish": "physcial_server_redfish server_bmc".split(),
+    "host/ipmi": "physical_server_ipmi".split(),
+    "host/redfish": "physical_server_redfish server_bmc".split(),
     "host/winrm": "pc ad_exchange exchange hyperv_host".split(),
     "middleware/ssh": (
         "nginx minio zookeeper kafka consul etcd rabbitmq tomcat apache activemq iis tuxedo memcached rocketmq openresty "
@@ -55,7 +55,7 @@ def binding_for_collect_object(object_id, *, model_id=None, driver_type=None, pr
     # 旧任务 driver 标签可能为 job，但这两个模型的现有 NodeParams 仍按数据库直连构建参数。
     if model_id in {"mysql", "postgresql", "pgsql"} and driver_type == "job":
         return "database/sql"
-    if model_id == "physcial_server":
+    if model_id == "physical_server":
         if driver_type == "protocol":
             return "host/redfish" if protocol == "redfish" else "host/ipmi"
         return "host/ssh"

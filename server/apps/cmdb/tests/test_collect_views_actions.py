@@ -694,7 +694,7 @@ def test_collect_task_names_distinguishes_physical_server_protocol_plugins(super
         name="ssh",
         task_type=CollectPluginTypes.HOST,
         driver_type="job",
-        model_id="physcial_server",
+        model_id="physical_server",
         cycle_value_type="cycle",
         team=[1],
         is_visible=True,
@@ -703,7 +703,7 @@ def test_collect_task_names_distinguishes_physical_server_protocol_plugins(super
     common = {
         "task_type": CollectPluginTypes.PROTOCOL,
         "driver_type": "protocol",
-        "model_id": "physcial_server",
+        "model_id": "physical_server",
         "cycle_value_type": "cycle",
         "team": [1],
         "is_visible": True,
@@ -717,9 +717,9 @@ def test_collect_task_names_distinguishes_physical_server_protocol_plugins(super
                 "id": "host_manage",
                 "name": "主机物理主机",
                 "children": [
-                    {"id": "physcial_server", "name": "物理服务器 SSH"},
-                    {"id": "physcial_server_ipmi", "name": "物理服务器 IPMI"},
-                    {"id": "physcial_server_redfish", "name": "物理服务器 Redfish"},
+                    {"id": "physical_server", "name": "物理服务器 SSH"},
+                    {"id": "physical_server_ipmi", "name": "物理服务器 IPMI"},
+                    {"id": "physical_server_redfish", "name": "物理服务器 Redfish"},
                 ],
             }
         ],
@@ -729,11 +729,11 @@ def test_collect_task_names_distinguishes_physical_server_protocol_plugins(super
     response = CollectModelViewSet.as_view({"get": "collect_task_names"})(request)
 
     by_name = {item["name"]: item for item in _body(response)["data"]}
-    assert by_name["ssh"]["plugin"] == "physcial_server"
+    assert by_name["ssh"]["plugin"] == "physical_server"
     assert by_name["ssh"]["plugin_name"] == "物理服务器 SSH"
-    assert by_name["legacy-ipmi"]["plugin"] == "physcial_server_ipmi"
+    assert by_name["legacy-ipmi"]["plugin"] == "physical_server_ipmi"
     assert by_name["legacy-ipmi"]["plugin_name"] == "【BETA】物理服务器 IPMI"
-    assert by_name["redfish"]["plugin"] == "physcial_server_redfish"
+    assert by_name["redfish"]["plugin"] == "physical_server_redfish"
     assert by_name["redfish"]["plugin_name"] == "【BETA】物理服务器 Redfish"
 
 

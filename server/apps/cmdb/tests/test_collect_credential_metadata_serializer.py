@@ -75,7 +75,7 @@ def test_all_authenticated_entries_accept_pool_metadata_on_create_and_update(mon
     pool = CollectCredentialPoolService.assign_versions([], pool)
     CollectCredentialPoolService.validate_pool_shape(pool)
     params = {}
-    if model_id == "physcial_server" and entry["type"] == "protocol":
+    if model_id == "physical_server" and entry["type"] == "protocol":
         params["collection_protocol"] = entry["credential_protocol"]
     if model_id == "pc":
         params["os_type"] = "windows"

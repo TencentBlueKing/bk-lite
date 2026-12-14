@@ -8,7 +8,7 @@ import {
 import { getAssetColumns } from '@/app/cmdb/utils/common';
 import type { AttrFieldType } from '@/app/cmdb/types/assetManage';
 
-describe('physcial_server Redfish P0 components and fields contract', () => {
+describe('physical_server Redfish P0 components and fields contract', () => {
   it('includes storage_controller and psu in BUILD_IN_MODEL', () => {
     const modelKeys = BUILD_IN_MODEL.map((m) => m.key);
     expect(modelKeys).toContain('storage_controller');
@@ -22,9 +22,9 @@ describe('physcial_server Redfish P0 components and fields contract', () => {
   it('renders child associations (storage_controller and psu) in relationships correctly', () => {
     const assoList = [
       {
-        model_asst_id: 'physcial_server_contains_storage_controller',
+        model_asst_id: 'physical_server_contains_storage_controller',
         asst_id: 'contains',
-        src_model_id: 'physcial_server',
+        src_model_id: 'physical_server',
         dst_model_id: 'storage_controller',
         src_model_name: '物理服务器',
         dst_model_name: '阵列卡',
@@ -44,9 +44,9 @@ describe('physcial_server Redfish P0 components and fields contract', () => {
         ],
       },
       {
-        model_asst_id: 'physcial_server_contains_psu',
+        model_asst_id: 'physical_server_contains_psu',
         asst_id: 'contains',
-        src_model_id: 'physcial_server',
+        src_model_id: 'physical_server',
         dst_model_id: 'psu',
         src_model_name: '物理服务器',
         dst_model_name: '电源模块',
@@ -65,9 +65,9 @@ describe('physcial_server Redfish P0 components and fields contract', () => {
         ],
       },
       {
-        model_asst_id: 'physcial_server_contains_disk',
+        model_asst_id: 'physical_server_contains_disk',
         asst_id: 'contains',
-        src_model_id: 'physcial_server',
+        src_model_id: 'physical_server',
         dst_model_id: 'disk',
         src_model_name: '物理服务器',
         dst_model_name: '服务器磁盘',
@@ -84,14 +84,14 @@ describe('physcial_server Redfish P0 components and fields contract', () => {
 
     const defaultKeys = getDefaultExpandedRelationshipKeys(assoList);
     expect(defaultKeys).toEqual([
-      'physcial_server_contains_storage_controller',
-      'physcial_server_contains_psu',
+      'physical_server_contains_storage_controller',
+      'physical_server_contains_psu',
     ]);
 
     const sections = buildRelationshipMenuSections({
       instances: assoList,
       assoTypes: [{ asst_id: 'contains', asst_name: '包含' }],
-      modelId: 'physcial_server',
+      modelId: 'physical_server',
     });
 
     expect(sections).toHaveLength(1);
@@ -108,7 +108,7 @@ describe('physcial_server Redfish P0 components and fields contract', () => {
     const sections = buildRelationshipMenuSections({
       instances: emptyAssoList,
       assoTypes: [{ asst_id: 'contains', asst_name: '包含' }],
-      modelId: 'physcial_server',
+      modelId: 'physical_server',
     });
     expect(sections).toEqual([]);
   });

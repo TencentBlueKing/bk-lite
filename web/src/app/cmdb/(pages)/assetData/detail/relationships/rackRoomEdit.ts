@@ -5,7 +5,7 @@ export const PLACEABLE_DEVICE_MODELS = [
   'router',
   'firewall',
   'loadbalance',
-  'physcial_server',
+  'physical_server',
 ] as const;
 
 export type PlaceableDeviceModel = (typeof PLACEABLE_DEVICE_MODELS)[number];

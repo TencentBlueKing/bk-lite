@@ -212,11 +212,11 @@ def test_host_shim_copies_scan_cloud_region():
 
 
 def test_finalize_does_not_attach_snmp_before_physical_ci(mocker):
-    task = _scan_task(families=["network", "physcial_server"])
+    task = _scan_task(families=["network", "physical_server"])
     execution, network_run = _execution_with_network_hits(task=task, hosts=["10.0.1.11"])
     physical_run = ScanFamilyRun.objects.create(
         execution=execution,
-        model_id="physcial_server",
+        model_id="physical_server",
         driver_type="protocol",
         admit_status=ScanFamilyRun.ADMIT_ACCEPTED,
     )

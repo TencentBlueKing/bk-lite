@@ -9,7 +9,7 @@ from apps.cmdb.services.instance import InstanceManage
 EXPECTED_CMDB_LICENSE_MODEL_IDS = frozenset(
     {
         "host",
-        "physcial_server",
+        "physical_server",
         "k8s_node",
         "vmware_esxi",
         "vmware_vm",
@@ -82,7 +82,7 @@ def test_cmdb_license_catalog_covers_infrastructure_and_excludes_software():
     assert CMDB_LICENSE_OS_MODEL_ID not in CMDB_LICENSE_VM_MODEL_IDS
     assert "vmware_esxi" not in CMDB_LICENSE_VM_MODEL_IDS
     assert "k8s_node" not in CMDB_LICENSE_VM_MODEL_IDS
-    assert "physcial_server" not in CMDB_LICENSE_VM_MODEL_IDS
+    assert "physical_server" not in CMDB_LICENSE_VM_MODEL_IDS
 
     assert "mysql" not in CMDB_LICENSE_MODEL_IDS
     assert "k8s_cluster" not in CMDB_LICENSE_MODEL_IDS

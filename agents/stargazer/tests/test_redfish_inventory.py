@@ -1,4 +1,4 @@
-from plugins.inputs.physcial_server.redfish_inventory import build_redfish_result
+from plugins.inputs.physical_server.redfish_inventory import build_redfish_result
 
 
 def _mapping_keys(value):
@@ -73,7 +73,7 @@ def test_build_redfish_result_maps_standard_inventory():
         ],
     )
 
-    assert result["physcial_server"] == [
+    assert result["physical_server"] == [
         {
             "ip_addr": "10.0.0.8",
             "port": 443,
@@ -137,9 +137,9 @@ def test_failed_or_empty_child_collections_omit_model_keys():
         assemblies=[],
     )
 
-    assert set(result) == {"physcial_server"}
-    assert "cpu_vendor" not in result["physcial_server"][0]
-    assert "board_serial" not in result["physcial_server"][0]
+    assert set(result) == {"physical_server"}
+    assert "cpu_vendor" not in result["physical_server"][0]
+    assert "board_serial" not in result["physical_server"][0]
 
 
 def test_unknown_instruction_set_omits_cpu_arch():
@@ -152,8 +152,8 @@ def test_unknown_instruction_set_omits_cpu_arch():
         assemblies=None,
     )
 
-    assert result["physcial_server"][0]["cpu_vendor"] == "Vendor"
-    assert "cpu_arch" not in result["physcial_server"][0]
+    assert result["physical_server"][0]["cpu_vendor"] == "Vendor"
+    assert "cpu_arch" not in result["physical_server"][0]
 
 
 def test_sub_gigabyte_capacity_is_omitted():
@@ -188,7 +188,7 @@ def test_board_model_falls_back_to_name():
         ],
     )
 
-    assert result["physcial_server"][0]["board_model"] == "BC11-Name"
+    assert result["physical_server"][0]["board_model"] == "BC11-Name"
 
 
 def test_blank_ip_addr_omits_self_device():
@@ -245,8 +245,8 @@ def test_cpu_zero_counts_are_written_when_present():
         assemblies=None,
     )
 
-    assert result["physcial_server"][0]["cpu_cores"] == 0
-    assert result["physcial_server"][0]["cpu_threads"] == 0
+    assert result["physical_server"][0]["cpu_cores"] == 0
+    assert result["physical_server"][0]["cpu_threads"] == 0
 
 
 def test_cpu_counts_omitted_when_no_processor_has_integer():
@@ -259,8 +259,8 @@ def test_cpu_counts_omitted_when_no_processor_has_integer():
         assemblies=None,
     )
 
-    assert "cpu_cores" not in result["physcial_server"][0]
-    assert "cpu_threads" not in result["physcial_server"][0]
+    assert "cpu_cores" not in result["physical_server"][0]
+    assert "cpu_threads" not in result["physical_server"][0]
 
 
 def test_server_identity_strings_are_stored_stripped():
@@ -273,8 +273,8 @@ def test_server_identity_strings_are_stored_stripped():
         assemblies=None,
     )
 
-    assert result["physcial_server"][0]["ip_addr"] == "10.0.0.8"
-    assert result["physcial_server"][0]["serial_number"] == "SN-8"
+    assert result["physical_server"][0]["ip_addr"] == "10.0.0.8"
+    assert result["physical_server"][0]["serial_number"] == "SN-8"
     assert result["memory"][0]["self_device"] == "10.0.0.8"
 
 
@@ -297,8 +297,8 @@ def test_accelerator_total_cores_excluded_from_cpu_and_emitted_as_gpu():
         assemblies=None,
     )
 
-    assert result["physcial_server"][0]["cpu_cores"] == 16
-    assert result["physcial_server"][0]["cpu_threads"] == 32
+    assert result["physical_server"][0]["cpu_cores"] == 16
+    assert result["physical_server"][0]["cpu_threads"] == 32
     assert result["gpu"] == [
         {
             "gpu_name": "H100",
@@ -344,10 +344,10 @@ def test_non_dict_members_are_skipped_without_error():
         ],
     )
 
-    assert result["physcial_server"][0]["ip_addr"] == "10.0.0.8"
-    assert result["physcial_server"][0]["cpu_cores"] == 8
-    assert result["physcial_server"][0]["cpu_threads"] == 16
-    assert result["physcial_server"][0]["board_model"] == "M1"
+    assert result["physical_server"][0]["ip_addr"] == "10.0.0.8"
+    assert result["physical_server"][0]["cpu_cores"] == 8
+    assert result["physical_server"][0]["cpu_threads"] == 16
+    assert result["physical_server"][0]["board_model"] == "M1"
     assert result["memory"] == [{"mem_locator": "DIMM_A1", "self_device": "10.0.0.8"}]
     assert result["disk"] == [{"disk_name": "Disk.0", "self_device": "10.0.0.8"}]
     assert result["nic"] == [{"nic_mac": "aa:bb:cc:dd:ee:01", "nic_type": "Ethernet", "self_device": "10.0.0.8"}]
@@ -422,8 +422,8 @@ def test_redfish_p0_maps_health_controller_psu_disk_and_nic():
         ],
     )
 
-    assert result["physcial_server"][0]["power_state"] == "On"
-    assert result["physcial_server"][0]["health"] == "OK"
+    assert result["physical_server"][0]["power_state"] == "On"
+    assert result["physical_server"][0]["health"] == "OK"
     assert result["disk"][0]["health"] == "Warning"
     assert result["disk"][0]["disk_life_percent"] == 88
     assert "PowerInputWatts" not in result["disk"][0]
@@ -480,9 +480,9 @@ def test_missing_controller_and_power_collections_omit_keys():
         power_supplies=None,
     )
 
-    assert set(result) == {"physcial_server", "disk"}
-    assert "power_state" not in result["physcial_server"][0]
-    assert "health" not in result["physcial_server"][0]
+    assert set(result) == {"physical_server", "disk"}
+    assert "power_state" not in result["physical_server"][0]
+    assert "health" not in result["physical_server"][0]
     assert "storage_controller" not in result
     assert "psu" not in result
 
@@ -497,5 +497,5 @@ def test_host_snapshot_keeps_on_off_and_known_health_only():
         assemblies=None,
     )
 
-    assert result["physcial_server"][0]["power_state"] == "On"
-    assert "health" not in result["physcial_server"][0]
+    assert result["physical_server"][0]["power_state"] == "On"
+    assert "health" not in result["physical_server"][0]

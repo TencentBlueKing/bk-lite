@@ -146,7 +146,7 @@ const FAMILY_ORDER = [
   'rabbitmq',
   'consul',
   'etcd',
-  'physcial_server',
+  'physical_server',
   'database',
   'mysql',
   'postgresql',

@@ -35,7 +35,7 @@ assert.equal(RACK_ROOM_ASSET_PERMISSION_PATH, '/cmdb/assetData');
 assert.ok(!PLACEABLE_DEVICE_MODELS.includes('host' as never));
 assert.equal(isPlaceableDeviceModel('switch'), true);
 assert.equal(isPlaceableDeviceModel('host'), false);
-assert.equal(isPlaceableDeviceModel('physcial_server'), true);
+assert.equal(isPlaceableDeviceModel('physical_server'), true);
 
 assert.equal(formatRackLocationLabel(2, 1), 'A02');
 assert.equal(formatRackLocationLabel(1, 3), 'C01');

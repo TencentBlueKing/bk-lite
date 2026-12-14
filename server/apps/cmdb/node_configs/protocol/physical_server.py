@@ -4,10 +4,10 @@ from apps.cmdb.node_configs.base import BaseNodeParams
 
 
 class PhysicalServerProtocolNodeParams(BaseNodeParams):
-    supported_model_id = "physcial_server"
+    supported_model_id = "physical_server"
     supported_driver_type = "protocol"
-    # 复用现有 physcial_server 插件目录，通过 protocol executor 分派带外采集协议。
-    plugin_name = "physcial_server_info"
+    # 复用现有 physical_server 插件目录，通过 protocol executor 分派带外采集协议。
+    plugin_name = "physical_server_info"
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

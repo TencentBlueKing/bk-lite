@@ -137,7 +137,7 @@ resolveCredentialHelp(modelItem, translate): CredentialHelpDefinition
 ### 1.4 NodeParams 下发模块
 
 `NodeParamsFactory` 根据 `(model_id, driver_type)` 选择 NodeParams。这个二元组很重要：
-同一个 `physcial_server` 模型可以同时存在 SSH/job 与 IPMI/protocol 两条链路。
+同一个 `physical_server` 模型可以同时存在 SSH/job 与 IPMI/protocol 两条链路。
 
 NodeParams 的稳定接口包括：
 

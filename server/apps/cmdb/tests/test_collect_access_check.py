@@ -49,7 +49,7 @@ class _Hosts:
         "ip_discovery",
         "network_config_file",
         "redis",
-        "physcial_server_ipmi",
+        "physical_server_ipmi",
         "dell_unity",
     ],
 )

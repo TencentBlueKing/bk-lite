@@ -38,7 +38,7 @@ def _serializer(credential, *, protocol="redfish"):
             "name": "redfish-collect",
             "task_type": CollectPluginTypes.PROTOCOL,
             "driver_type": CollectDriverTypes.PROTOCOL,
-            "model_id": "physcial_server",
+            "model_id": "physical_server",
             "access_point": [{"id": 1}],
             "instances": [],
             "ip_range": "10.0.0.8-10.0.0.9",

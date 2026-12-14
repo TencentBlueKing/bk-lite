@@ -1118,14 +1118,14 @@ def test_task_status_splits_same_model_by_driver_type():
 
     status_rows = [
         {
-            "model_id": "physcial_server",
+            "model_id": "physical_server",
             "driver_type": "job",
             "exec_status": CollectRunStatusType.SUCCESS,
             "params__collection_protocol": None,
             "total": 1,
         },
         {
-            "model_id": "physcial_server",
+            "model_id": "physical_server",
             "driver_type": "protocol",
             "exec_status": CollectRunStatusType.RUNNING,
             "params__collection_protocol": None,
@@ -1143,9 +1143,9 @@ def test_task_status_splits_same_model_by_driver_type():
     payload = _response_json(response)
     assert payload["result"] is True
     assert payload["data"] == {
-        "physcial_server__job": {"success": 1, "failed": 0, "running": 0, "partial_success": 0},
-        "physcial_server__protocol": {"success": 0, "failed": 0, "running": 1, "partial_success": 0},
-        "physcial_server__protocol__ipmi": {"success": 0, "failed": 0, "running": 1, "partial_success": 0},
+        "physical_server__job": {"success": 1, "failed": 0, "running": 0, "partial_success": 0},
+        "physical_server__protocol": {"success": 0, "failed": 0, "running": 1, "partial_success": 0},
+        "physical_server__protocol__ipmi": {"success": 0, "failed": 0, "running": 1, "partial_success": 0},
     }
 
 

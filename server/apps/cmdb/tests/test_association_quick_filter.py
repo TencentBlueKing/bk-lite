@@ -32,7 +32,7 @@ def test_blank_and_unknown_cells_stay_off():
 
 def test_seed_turns_on_the_first_batch_only():
     assert seed_quick_filter("rack", "contains", "switch") is True
-    assert seed_quick_filter("rack", "contains", "physcial_server") is True
+    assert seed_quick_filter("rack", "contains", "physical_server") is True
     assert seed_quick_filter("server_room", "run", "rack") is True
     assert seed_quick_filter("application", "run", "host") is True
     assert seed_quick_filter("qcloud_cvm", "belong", "qcloud") is True
