@@ -78,6 +78,7 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
   const [currentNode, setCurrentNode] = useState<TreeDataNode | null>(null);
   const [currentRules, setCurrentRules] = useState<{ [app: string]: number }>({});
   const [leftSearchValue, setLeftSearchValue] = useState<string>('');
+  const [leftSearchDraft, setLeftSearchDraft] = useState<string>('');
   const [rightSearchValue, setRightSearchValue] = useState<string>('');
   const [leftExpandedKeys, setLeftExpandedKeys] = useState<React.Key[]>([]);
   const [rightExpandedKeys, setRightExpandedKeys] = useState<React.Key[]>([]);
@@ -200,11 +201,18 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
               key="header-search"
               prefix={<SearchOutlined />}
               placeholder={t('common.search')}
-              value={leftSearchValue}
-              onChange={(event) => setLeftSearchValue(event.target.value)}
+              value={leftSearchDraft}
               allowClear
               className="w-full"
               onMouseDown={(event) => event.stopPropagation()}
+              onChange={(event) => {
+                const next = event.target.value;
+                setLeftSearchDraft(next);
+                if (!next) {
+                  setLeftSearchValue('');
+                }
+              }}
+              onPressEnter={() => setLeftSearchValue(leftSearchDraft.trim())}
             />,
             titles?.[1],
           ] : titles}

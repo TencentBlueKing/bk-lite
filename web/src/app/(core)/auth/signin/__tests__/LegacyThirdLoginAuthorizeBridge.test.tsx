@@ -10,6 +10,10 @@ vi.mock('@/utils/legacyThirdLogin', () => ({
   requestLegacyThirdLoginAuthorize,
 }));
 
+vi.mock('../SigninClient', () => ({
+  default: () => <form aria-label="signin-form" />,
+}));
+
 vi.mock('@/hooks/usePortalBranding', () => ({
   usePortalBranding: () => ({
     logoUrl: '/logo-site.png',
@@ -84,7 +88,10 @@ describe('LegacyThirdLoginAuthorizeBridge', () => {
   });
 
   it('redirects to the authorized callback when authorize resolves', async () => {
-    requestLegacyThirdLoginAuthorize.mockResolvedValue('https://example.test/playground?bk_lite_code=one-time');
+    requestLegacyThirdLoginAuthorize.mockResolvedValue({
+      status: 'redirect',
+      url: 'https://example.test/playground?bk_lite_code=one-time',
+    });
     renderBridge();
 
     await act(async () => {
@@ -94,5 +101,17 @@ describe('LegacyThirdLoginAuthorizeBridge', () => {
     expect(locationReplace).toHaveBeenCalledWith(
       'https://example.test/playground?bk_lite_code=one-time',
     );
+  });
+
+  it('shows the sign-in form when the stored credential is rejected', async () => {
+    requestLegacyThirdLoginAuthorize.mockResolvedValue({ status: 'unauthenticated' });
+    renderBridge();
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole('form', { name: 'signin-form' })).toBeTruthy();
+    expect(locationReplace).not.toHaveBeenCalled();
   });
 });

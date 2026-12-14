@@ -326,7 +326,6 @@ class AgentNode(BaseNodeExecutor):
             "user_message": final_message,
             "choice_reply_text": self.variable_manager.get_variable("original_user_message") or final_message,
             "conversation_window_size": skill.conversation_window_size,
-            "run_model_call_limit": int(getattr(skill, "run_model_call_limit", 0) or 0),
             "show_think": False,
             "tools": skill.tools,
             "skill_type": skill.skill_type,

@@ -167,7 +167,7 @@
         "phone": "手机号",
         "lastName": "姓名",
         "username": "用户名",
-        "role": "角色",
+        "role": "应用角色",
         "number": "号码"
       },
       "fields": {
@@ -254,12 +254,12 @@
         "createFromRoleTemplate": "以此为模板新建",
         "grantedMenusOnly": "只看已开通",
         "createRole": "新建角色",
-        "createAndGrantUser": "创建并授予该用户",
+        "createAndGrantUser": "创建并分配",
         "copyExistingRoleMenus": "复制角色权限",
         "selectAllView": "一键只读",
         "menuQuickActions": "快捷操作",
         "inheritedRoleCannotEdit": "组织继承的角色不能改定义，可用模板新建",
-        "roleCreatedGrantOnSave": "角色已创建。保存用户后才对这个人生效。",
+        "roleCreatedGrantOnSave": "角色已创建。保存后才会生效。",
         "mergedRoleMenusHint": "按已选角色合并，只读。",
         "permissionUnauthorized": "未授权",
         "permissionSourceFrom": "来自：{roles}",
@@ -848,7 +848,7 @@
       "operationType": "操作类型",
       "exportFailed": "导出失败",
       "sourceIp": "源IP",
-      "loginExpiredTime": "登录过期时间",
+      "loginExpiredTime": "空闲超时时间",
       "syncFailed": "同步失败",
       "errorLogs": "错误日志",
       "relatedUser": "关联用户",
@@ -1595,6 +1595,9 @@
       "rename": "重命名",
       "renameSuccess": "重命名成功",
       "organizationRoles": "组织角色",
+      "parentOrganization": "上级组织",
+      "rootOrganization": "根组织",
+      "organizationKind": "类型",
       "allowInheritRoles": "允许子组织继承角色",
       "form": {
         "name": "名称"

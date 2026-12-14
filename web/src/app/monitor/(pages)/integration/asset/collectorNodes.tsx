@@ -1,4 +1,4 @@
-import { Tooltip } from 'antd';
+import { Button, Tooltip } from 'antd';
 import { StatusToneBadge } from '@/app/monitor/utils/statusTone';
 import type { CollectorNode } from './pluginTooltip';
 
@@ -91,6 +91,13 @@ interface CollectorNodeColumnProps {
   notAssociatedText: string;
   offlineText: string;
   removedText: string;
+  removedDetailText?: string;
+  clearRemovedText?: string;
+  clearRemovedHint?: string;
+  reassignText?: string;
+  reassignHint?: string;
+  onClearRemoved?: () => void;
+  onReassign?: () => void;
 }
 
 export const CollectorNodeColumn = ({
@@ -98,6 +105,13 @@ export const CollectorNodeColumn = ({
   notAssociatedText,
   offlineText,
   removedText,
+  removedDetailText,
+  clearRemovedText,
+  clearRemovedHint,
+  reassignText,
+  reassignHint,
+  onClearRemoved,
+  onReassign,
 }: CollectorNodeColumnProps) => {
   const nodes = summarizeInstanceCollectorNodes(plugins);
   if (!nodes.length) {
@@ -106,35 +120,87 @@ export const CollectorNodeColumn = ({
     );
   }
 
-  const labels = { offline: offlineText, removed: removedText };
+  const labels = {
+    offline: offlineText,
+    removed: removedDetailText || removedText,
+  };
+  const stateRank: Record<CollectorNodeDisplayState, number> = {
+    online: 0,
+    offline: 1,
+    removed: 2,
+  };
+  const ordered = [...nodes].sort(
+    (left, right) => stateRank[left.state] - stateRank[right.state]
+  );
+  const clearAction =
+    clearRemovedText && onClearRemoved
+      ? { text: clearRemovedText, onClick: onClearRemoved }
+      : null;
+  const reassignAction =
+    reassignText && onReassign
+      ? { text: reassignText, onClick: onReassign }
+      : null;
+  const showActions =
+    nodes.some((node) => node.state === 'removed') &&
+    (clearAction || reassignAction);
   return (
-    <div className="flex max-w-full flex-wrap items-center gap-1">
-      {nodes.map((node) => (
-        <Tooltip
-          key={node.id}
-          title={collectorNodeDetailText(node, labels)}
-          classNames={{ root: 'asset-tooltip' }}
-          mouseEnterDelay={0}
-        >
-          <span className="inline-flex min-w-0 max-w-full items-center gap-1">
-            <span className="min-w-0 truncate">{node.name}</span>
-            {node.state === 'offline' ? (
-              <StatusToneBadge
-                className="m-0 shrink-0"
-                tone="warning"
-                label={offlineText}
-              />
-            ) : null}
-            {node.state === 'removed' ? (
-              <StatusToneBadge
-                className="m-0 shrink-0"
-                tone="fail"
-                label={removedText}
-              />
-            ) : null}
-          </span>
-        </Tooltip>
-      ))}
+    <div className="flex min-w-0 max-w-full flex-col items-start gap-1">
+      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
+        {ordered.map((node) => (
+          <Tooltip
+            key={node.id}
+            title={collectorNodeDetailText(node, labels)}
+            classNames={{ root: 'asset-tooltip' }}
+            mouseEnterDelay={0}
+          >
+            <span className="inline-flex w-full min-w-0 max-w-full items-center gap-1">
+              <span className="min-w-0 truncate">{node.name}</span>
+              {node.state === 'offline' ? (
+                <StatusToneBadge
+                  className="m-0 shrink-0 whitespace-nowrap"
+                  tone="warning"
+                  label={offlineText}
+                />
+              ) : null}
+              {node.state === 'removed' ? (
+                <StatusToneBadge
+                  className="m-0 shrink-0 whitespace-nowrap"
+                  tone="fail"
+                  label={removedText}
+                />
+              ) : null}
+            </span>
+          </Tooltip>
+        ))}
+      </div>
+      {showActions ? (
+        <div className="flex max-w-full flex-wrap items-center gap-x-3 gap-y-0.5">
+          {clearAction ? (
+            <Tooltip title={clearRemovedHint} mouseEnterDelay={0}>
+              <Button
+                type="link"
+                size="small"
+                className="h-auto whitespace-nowrap px-0"
+                onClick={clearAction.onClick}
+              >
+                {clearAction.text}
+              </Button>
+            </Tooltip>
+          ) : null}
+          {reassignAction ? (
+            <Tooltip title={reassignHint} mouseEnterDelay={0}>
+              <Button
+                type="link"
+                size="small"
+                className="h-auto whitespace-nowrap px-0"
+                onClick={reassignAction.onClick}
+              >
+                {reassignAction.text}
+              </Button>
+            </Tooltip>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 };

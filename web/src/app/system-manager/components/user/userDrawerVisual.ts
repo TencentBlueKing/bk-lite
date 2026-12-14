@@ -27,9 +27,43 @@ export const USER_ROLE_PILL_INHERITED =
 
 export const USER_EDIT_DRAWER_WIDTH = 850;
 export const USER_ROLE_PREVIEW_WIDTH = 530;
-export const USER_ROLE_APP_COL_WIDTH = 120;
+export const USER_ROLE_APP_COL_WIDTH = 130;
 export const USER_ROLE_TABLE_BODY_HEIGHT = 'calc(100vh - 360px)';
-export const USER_ORG_TRANSFER_HEIGHT = 440;
+/** 组织穿梭框列表：去掉抽屉标题、页签、搜索栏和底栏后的剩余高度。 */
+export const USER_ORG_TRANSFER_VIEWPORT_OFFSET = 240;
+export const USER_ORG_TRANSFER_MIN_HEIGHT = 280;
+
+export function orgTransferListHeight(viewportHeight: number): number {
+  return Math.max(
+    USER_ORG_TRANSFER_MIN_HEIGHT,
+    Math.floor(viewportHeight - USER_ORG_TRANSFER_VIEWPORT_OFFSET),
+  );
+}
+
+export type OrgKind = 'normal' | 'virtual' | 'synced';
+
+export function orgKindOf(syncSource: number | null | undefined, isVirtual?: boolean): OrgKind {
+  if (syncSource != null) {
+    return 'synced';
+  }
+  if (isVirtual) {
+    return 'virtual';
+  }
+  return 'normal';
+}
+
+const ORG_KIND_COLOR: Record<OrgKind, string> = {
+  normal: 'bg-[var(--color-fill-2)] text-[var(--color-text-2)]',
+  virtual: 'bg-[var(--color-count-bg)] text-[var(--color-count)]',
+  synced: 'bg-[color-mix(in_srgb,var(--color-warning)_18%,var(--color-bg))] text-[var(--color-warning)]',
+};
+
+export function orgKindChipClass(kind: OrgKind, size: 'compact' | 'field' = 'compact'): string {
+  const box = size === 'field'
+    ? 'inline-flex items-center rounded px-2 py-0.5 text-xs font-medium'
+    : 'inline-flex shrink-0 items-center whitespace-nowrap rounded px-1.5 py-px text-[11px] font-normal leading-4';
+  return `${box} ${ORG_KIND_COLOR[kind]}`;
+}
 export const ROLE_MANAGE_PERMISSION_PATH = '/system-manager/application/manage/role';
 export const USER_ROLE_CREATE_DRAWER_WIDTH = 720;
 export const USER_RULE_FORM_DRAWER_WIDTH = 720;

@@ -1284,7 +1284,6 @@ def build_skill_chat_params(
         "llm_model": skill.llm_model_id,
         "skill_prompt": skill.skill_prompt or "",
         "conversation_window_size": skill.conversation_window_size,
-        "run_model_call_limit": int(getattr(skill, "run_model_call_limit", 0) or 0),
         "show_think": False,
         "enable_suggest": False,
         "enable_query_rewrite": False,

@@ -27,10 +27,7 @@ from apps.opspilot.metis.llm.common.tool_failure import POLICY_RESULT_MARKER, is
 from apps.opspilot.metis.llm.common.tool_input import tool_input_request
 
 # 兼容旧导入路径（实现见 planned_execution_limits）。
-from apps.opspilot.metis.llm.middleware.planned_execution_limits import (  # noqa: F401
-    get_planned_execution_max_tokens_budget,
-    get_planned_execution_run_model_call_limit,
-)
+from apps.opspilot.metis.llm.middleware.planned_execution_limits import get_planned_execution_max_tokens_budget  # noqa: F401
 from apps.opspilot.services.python_sandbox.result_backend import RESULT_READ_TOOLS, is_result_read
 from apps.opspilot.services.skill_channel_tool_organization import OrganizationChoiceRequired
 from apps.opspilot.services.workflow_attachment_service import MINIO_CONNECTION_FAILURE_MESSAGE

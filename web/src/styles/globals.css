@@ -62,9 +62,56 @@
   --bk-webchat-dock-width: 0px;
 }
 
-/* 行框锁 22px。middle、large 字号 14px，small 字号 13px。 */
+/* 表格文字层级只作用于表。浅色按指定色值，暗色按同一层级用白色透明度。 */
+:root {
+  --table-text: #344054;
+  --table-text-secondary: #667085;
+  --table-text-placeholder: #98a2b3;
+}
+
+html.dark {
+  --table-text: rgba(255, 255, 255, 0.88);
+  --table-text-secondary: rgba(255, 255, 255, 0.55);
+  --table-text-placeholder: rgba(255, 255, 255, 0.38);
+}
+
+/* 行框锁 22px。middle、large 字号 14px，small 字号 13px。表头字重 500，颜色走主题 token。 */
 .ant-table-wrapper .ant-table {
   line-height: 22px;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr > td {
+  color: var(--table-text);
+  font-weight: 400;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr > td [class*='color-text-3']:not(a):not(button):not(.ant-btn):not(.ant-tag) {
+  color: var(--table-text-secondary);
+  font-weight: 400;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr > td [class*='color-text-4']:not(a):not(button):not(.ant-btn):not(.ant-tag),
+.ant-table-wrapper .table-placeholder {
+  color: var(--table-text-placeholder);
+  font-weight: 400;
+}
+
+.ant-table-wrapper .ant-table-thead > tr > th {
+  font-weight: 500 !important;
+  /* 只加表头。large 上下 10→11，small、middle 上下 6→7，行高不动。 */
+  padding-block: 11px !important;
+}
+
+.ant-table-wrapper .ant-table-small .ant-table-thead > tr > th,
+.ant-table-wrapper .ant-table-middle .ant-table-thead > tr > th {
+  padding-block: 7px !important;
+}
+
+/* 排序箭头不继承 22px 行框，否则两个箭头各占一行，对不齐文字。 */
+.ant-table-wrapper .ant-table-column-sorter,
+.ant-table-wrapper .ant-table-column-sorter-up,
+.ant-table-wrapper .ant-table-column-sorter-down {
+  line-height: 1;
 }
 
 /* application3D Screen chrome — dark-scene values; identical in both themes. */

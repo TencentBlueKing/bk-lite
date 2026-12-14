@@ -7,6 +7,7 @@ import { useTranslation } from '@/utils/i18n';
 import { METRIC_SELECT_POPUP_CLASSNAME } from '@/app/monitor/components/metricSelectOptions';
 import { FilterItem } from '@/app/monitor/types';
 import { sanitizeGroupBy } from '@/app/monitor/utils/metricDimensions';
+import { STRATEGY_HINT_TEXT_CLASS } from './alertDurationFields';
 import { MetricExpressionRow } from './metricExpressionTypes';
 import {
   metricSelectOptionMatches,
@@ -157,7 +158,15 @@ const MetricOperandRow: React.FC<MetricOperandRowProps> = ({
           />
         ) : null}
       </div>
+      {showDimension ? (
+        <p className={`mb-0 ml-10 ${STRATEGY_HINT_TEXT_CLASS}`}>
+          {t('monitor.events.groupDimensionTip')}
+        </p>
+      ) : null}
       <div className="ml-10 flex flex-col gap-2">
+        <p className={`mb-0 ${STRATEGY_HINT_TEXT_CLASS}`}>
+          {t('monitor.events.conditionDimensionTip')}
+        </p>
         {row.filters.map((filter, filterIndex) => (
           <div className="flex flex-col gap-2" key={`${row.ref}-${filterIndex}`}>
             <div className="grid grid-cols-[82px_minmax(0,1fr)_2rem] items-center gap-2">

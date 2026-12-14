@@ -19,7 +19,7 @@ import type { TreeSelectNode } from '@/app/system-manager/utils/userFormUtils';
 import UserRolePermissionTab from '@/app/system-manager/components/user/userRolePermissionTab';
 import UserInstancePermissionTab from '@/app/system-manager/components/user/userInstancePermissionTab';
 import CompactEmptyState from '@/components/compact-empty-state';
-import { USER_EDIT_DRAWER_WIDTH, USER_ORG_TRANSFER_HEIGHT, USER_SECTION_TITLE } from '@/app/system-manager/components/user/userDrawerVisual';
+import { USER_EDIT_DRAWER_WIDTH, USER_SECTION_TITLE, orgKindChipClass, orgKindOf, orgTransferListHeight } from '@/app/system-manager/components/user/userDrawerVisual';
 
 const EMPTY_GROUP_IDS: React.Key[] = [];
 const DATA_RULE_PERMISSION_PATH = '/system-manager/application/manage/data';
@@ -106,6 +106,17 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
   const canViewRules = hasDataRulePermission(['View']);
   const canAddRules = hasDataRulePermission(['Add']);
   const canEditRules = hasDataRulePermission(['Edit']);
+  const [orgListHeight, setOrgListHeight] = useState(() => orgTransferListHeight(800));
+
+  useEffect(() => {
+    if (!visible) {
+      return undefined;
+    }
+    const update = () => setOrgListHeight(orgTransferListHeight(window.innerHeight));
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, [visible]);
 
   useEffect(() => {
     if (!visible) {
@@ -368,9 +379,9 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
       destroyOnClose
       classNames={{
         wrapper: '!shadow-none',
-        header: '!px-5 !pt-4 !pb-0 [&_.ant-drawer-title]:text-base [&_.ant-drawer-title]:font-semibold',
-        body: '!px-5 !pt-3 !pb-5',
-        footer: '!px-5 !py-3 border-t border-[var(--color-border-1)]',
+        header: '!px-6 !pt-4 !pb-0 [&_.ant-drawer-title]:text-base [&_.ant-drawer-title]:font-semibold',
+        body: '!px-6 !pt-3 !pb-5',
+        footer: '!px-6 !py-3 border-t border-[var(--color-border-1)]',
       }}
       footer={(
         <div className="flex justify-end gap-2">
@@ -409,7 +420,7 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
                     <RoleTransfer
                       mode="group"
                       enableSubGroupSelect={true}
-                      treeHeight={USER_ORG_TRANSFER_HEIGHT}
+                      treeHeight={orgListHeight}
                       searchInHeader
                       defaultExpandAll
                       treeData={selectableGroupTreeData}
@@ -418,13 +429,24 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
                       disabled={isGroupSelectionLocked}
                       titles={[
                         null,
-                        `${t('system.user.form.joinedOrganizations')} ${selectedOrgNodes.length}`,
+                        <div key="joined-orgs" className="flex w-full items-center justify-end gap-3">
+                          <span>{t('system.user.form.joinedOrganizations')} {selectedOrgNodes.length}</span>
+                          <Button
+                            type="link"
+                            className="h-auto p-0 text-[13px]"
+                            disabled={isGroupSelectionLocked || selectedOrgNodes.length === 0}
+                            onMouseDown={(event) => event.stopPropagation()}
+                            onClick={() => void handleGroupChange([])}
+                          >
+                            {t('common.clear')}
+                          </Button>
+                        </div>,
                       ]}
                         targetContent={(
                           <div
                             data-testid="user-joined-orgs"
                             className="flex flex-col overflow-auto"
-                            style={{ height: USER_ORG_TRANSFER_HEIGHT }}
+                            style={{ height: orgListHeight }}
                           >
                             {selectedOrgNodes.length === 0 ? (
                               <div className="flex min-h-0 flex-1 items-center justify-center">
@@ -434,9 +456,10 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
                               <div className="flex flex-col px-1 pb-1 pt-3">
                                 {selectedOrgNodes.map((org) => {
                                   const path = groupPath(filteredTreeData, org.key) || org.title;
-                                  const chipLabel = org.syncSource != null
+                                  const orgKind = orgKindOf(org.syncSource, org.isVirtual);
+                                  const chipLabel = orgKind === 'synced'
                                     ? t('system.user.detail.syncedGroup')
-                                    : org.isVirtual
+                                    : orgKind === 'virtual'
                                       ? t('system.user.detail.virtualGroup')
                                       : t('system.user.detail.normalGroup');
                                   return (
@@ -445,7 +468,7 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
                                         <span title={path} className="min-w-0 truncate text-sm leading-5 text-[var(--color-text-1)]">
                                           {path}
                                         </span>
-                                        <span className="shrink-0 whitespace-nowrap rounded bg-[var(--color-fill-2)] px-1.5 py-px text-[11px] font-normal leading-4 text-[var(--color-text-3)]">
+                                        <span className={orgKindChipClass(orgKind)}>
                                           {chipLabel}
                                         </span>
                                       </div>

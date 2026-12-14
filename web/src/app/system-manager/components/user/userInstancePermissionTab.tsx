@@ -23,6 +23,8 @@ import {
   USER_INSTANCE_APP_COL_WIDTH,
   USER_INSTANCE_RANGE_COL_WIDTH,
   USER_INSTANCE_RULE_COL_WIDTH,
+  orgKindChipClass,
+  orgKindOf,
 } from './userDrawerVisual';
 
 interface UserInstancePermissionTabProps {
@@ -441,10 +443,13 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
                 </Button>
                 <Button
                   type="link"
-                  className="h-auto p-0 text-[13px]"
+                  className="inline-flex h-auto items-center !gap-0 p-0 text-[13px]"
                   disabled={!canAddRules}
                   onClick={() => openCreate(org.id, '')}
                 >
+                  <svg viewBox="0 0 12 12" className="h-3 w-3 shrink-0" aria-hidden>
+                    <path d="M6 1.25v9.5M1.25 6h9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                  </svg>
                   {t('system.user.form.createRule')}
                 </Button>
                 {rows.length > 0 ? (
@@ -467,7 +472,7 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
               >
                 <div className="mb-2 flex min-h-7 min-w-0 items-center gap-2">
                   <span className="min-w-0 truncate text-sm font-medium leading-5 text-[var(--color-text-1)]">{org.name}</span>
-                  <span className="shrink-0 whitespace-nowrap rounded bg-[var(--color-fill-2)] px-1.5 py-px text-[11px] font-normal leading-4 text-[var(--color-text-3)]">
+                  <span className={orgKindChipClass(orgKindOf(org.syncSource, org.isVirtual))}>
                     {orgKindLabel(org)}
                   </span>
                   {orgActions}

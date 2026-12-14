@@ -25,7 +25,7 @@ import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { GroupInfo } from '@/app/log/types/integration';
 import UserAvatar from '@/components/user-avatar';
-import { formatUserDisplayName } from '@/utils/userDisplay';
+import { userAvatarIdentity } from '@/utils/userDisplay';
 
 const Grouping = () => {
   const { isLoading } = useApiClient();
@@ -93,10 +93,7 @@ const Grouping = () => {
       key: 'created_by',
       render: (_, { created_by }) =>
         created_by ? (
-          <UserAvatar
-            userName={formatUserDisplayName(created_by, userList)}
-            size="small"
-          />
+          <UserAvatar {...userAvatarIdentity(created_by, userList)} />
         ) : (
           <>--</>
         )

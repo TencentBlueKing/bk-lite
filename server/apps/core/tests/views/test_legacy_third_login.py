@@ -1,12 +1,20 @@
 import json
+import os
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
+import jwt
 import pytest
+from django.contrib.auth.hashers import make_password
 from django.core.cache import cache
 from django.test import RequestFactory, override_settings
+from django.utils import timezone
 
 from apps.core.views import index_view
+from apps.system_mgmt.models import User
+from apps.system_mgmt.nats.common import _build_jwt_payload
+from apps.system_mgmt.utils.login_session import EXTERNAL_CREDENTIAL_TTL_SECONDS, encode_claims
 
 WHITELIST = "bklite.ai,bklite.cn"
 TOKEN_SENTINEL = "jwt-token-sentinel-value"
@@ -124,19 +132,38 @@ class TestLegacyThirdLoginAuthorizeView:
 @pytest.mark.unit
 @pytest.mark.usefixtures("allow_bklite_hosts")
 class TestLegacyThirdLoginExchangeView:
-    def test_exchange_success_then_reuse_fails(self):
+    @pytest.mark.django_db
+    def test_exchange_success_then_reuse_fails(self, monkeypatch):
+        monkeypatch.setenv("SECRET_KEY", "test-secret")
+        monkeypatch.setenv("JWT_ALGORITHM", "HS256")
+        user = User.objects.create(
+            username="exchange-user",
+            display_name="Exchange",
+            email="exchange-user@example.com",
+            password=make_password("OldP@ssw0rd!"),
+            domain="domain.com",
+            disabled=False,
+            group_list=[],
+            role_list=[],
+        )
+        User.objects.filter(pk=user.pk).update(password_last_modified=timezone.now() - timedelta(days=1))
+        console_token = encode_claims(_build_jwt_payload(user.id))
         authorize = index_view.legacy_third_login_authorize(
             _authorize_request(
                 {
                     "callback_url": "https://bklite.ai/playground",
                     "third_login_code": "state",
-                }
+                },
+                token=console_token,
             )
         )
         code = parse_qs(urlparse(_json(authorize)["redirect_url"]).query)["bk_lite_code"][0]
         first = index_view.legacy_third_login_exchange(_exchange_request({"code": code}))
         assert first.status_code == 200
-        assert _json(first) == {"result": True, "data": {"token": TOKEN_SENTINEL}}
+        issued = _json(first)["data"]["token"]
+        assert issued != console_token
+        claims = jwt.decode(issued, os.environ["SECRET_KEY"], algorithms=["HS256"])
+        assert claims["exp"] - claims["login_time"] == EXTERNAL_CREDENTIAL_TTL_SECONDS
         second = index_view.legacy_third_login_exchange(_exchange_request({"code": code}))
         assert second.status_code == 400
         assert _json(second)["message"] == "Invalid or expired code"
@@ -160,6 +187,55 @@ class TestLegacyThirdLoginExchangeView:
             HTTP_ORIGIN="https://attacker.example",
         )
         response = index_view.legacy_third_login_exchange(request)
+        assert "Access-Control-Allow-Origin" not in response
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("allow_bklite_hosts")
+class TestLogoutCors:
+    def test_preflight_allows_whitelisted_origin(self):
+        request = RequestFactory().generic(
+            "OPTIONS",
+            "/api/v1/core/api/logout/",
+            HTTP_ORIGIN="https://bklite.ai",
+        )
+        response = index_view.logout(request)
+        assert response.status_code == 200
+        assert response["Access-Control-Allow-Origin"] == "https://bklite.ai"
+        assert response["Access-Control-Allow-Methods"] == "POST, OPTIONS"
+        assert response["Access-Control-Allow-Headers"] == "Content-Type"
+
+    def test_preflight_omits_cors_for_unknown_origin(self):
+        request = RequestFactory().generic(
+            "OPTIONS",
+            "/api/v1/core/api/logout/",
+            HTTP_ORIGIN="https://attacker.example",
+        )
+        response = index_view.logout(request)
+        assert "Access-Control-Allow-Origin" not in response
+
+    def test_post_from_whitelisted_origin_keeps_cors_on_success(self):
+        request = RequestFactory().post(
+            "/api/v1/core/api/logout/",
+            data=json.dumps({"token": "body-tok"}),
+            content_type="application/json",
+            HTTP_ORIGIN="http://bklite.ai:8080",
+        )
+        with patch.object(index_view, "SystemMgmt") as mock_client:
+            response = index_view.logout(request)
+        mock_client.return_value.revoke_token.assert_called_once_with("body-tok")
+        assert response.status_code == 200
+        assert response["Access-Control-Allow-Origin"] == "http://bklite.ai:8080"
+
+    def test_post_without_origin_still_revokes(self):
+        request = RequestFactory().post(
+            "/api/v1/core/api/logout/",
+            data=json.dumps({"token": "body-tok"}),
+            content_type="application/json",
+        )
+        with patch.object(index_view, "SystemMgmt") as mock_client:
+            response = index_view.logout(request)
+        mock_client.return_value.revoke_token.assert_called_once_with("body-tok")
         assert "Access-Control-Allow-Origin" not in response
 
 
