@@ -160,6 +160,374 @@ def test_prepare_keeps_organization_control_and_declared_option_source():
     assert prepared["proposal"]["layout"][0]["valueConfig"]["dataSourceParams"][0]["inputConfig"]["optionsSource"]["sourceRef"]["type"] == "rest_api"
 
 
+_NATS_LINE = "加一个折线图，用 NATS，默认命名空间，接口 alert/get_alert_level_trend"
+_NATS_BRIEFS = [
+    {
+        "id": 10,
+        "name": "近7日告警等级趋势",
+        "chart_type": ["line"],
+        "fields": [{"name": "time", "title": "时间", "type": "time"}, {"name": "level", "title": "等级", "type": "string"}],
+        "rest_api": "alert/get_alert_level_trend",
+        "namespaces": ["默认命名空间", "bklite"],
+        "query": "alert/get_alert_level_trend",
+    },
+    {
+        "id": 39,
+        "name": "告警等级趋势",
+        "chart_type": ["line"],
+        "fields": [{"name": "time", "title": "时间", "type": "time"}, {"name": "level", "title": "等级", "type": "string"}],
+        "rest_api": "alert/get_alert_level_trend",
+        "namespaces": ["默认命名空间", "bklite"],
+        "query": "alert/get_alert_level_trend",
+    },
+]
+
+
+def _line_proposal(source_id, *, ident=None):
+    item = {
+        "name": "告警等级趋势折线图",
+        "valueConfig": {"chartType": "line", "dataSource": source_id, "dimensionField": "time", "valueField": "level"},
+    }
+    if ident:
+        item["i"] = ident
+    return {"schemaVersion": "1.0", "layout": [item], "filters": []}
+
+
+def test_specified_nats_source_is_not_written_before_the_user_chooses():
+    blocked = prepare_dashboard_proposal(_line_proposal(39), _NATS_BRIEFS, utterance=_NATS_LINE)
+    also = prepare_dashboard_proposal(_line_proposal(10), _NATS_BRIEFS, utterance=_NATS_LINE)
+    assert blocked["ok"] is False
+    assert blocked["reason"] == "awaiting_choice"
+    assert "proposal" not in blocked
+    assert also["reason"] == "awaiting_choice"
+
+
+def test_selecting_source_10_rewrites_the_wrong_line_instead_of_adding_another():
+    canvas = {"widgets": [{"i": "wrong-39", "name": "告警等级趋势折线图", "dataSource": 39}]}
+    spoken = _NATS_LINE + "\n数据源 10：近7日告警等级趋势（支持折线图）"
+    prepared = prepare_dashboard_proposal(
+        _line_proposal(10),
+        _NATS_BRIEFS,
+        utterance=spoken,
+        current_utterance="数据源 10：近7日告警等级趋势（支持折线图）",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is True, prepared
+    layout = prepared["proposal"]["layout"]
+    kept = [item for item in layout if item.get("removed") is not True]
+    assert len(kept) == 1
+    assert kept[0]["i"] == "wrong-39"
+    assert kept[0]["valueConfig"]["dataSource"] == 10
+    assert kept[0]["valueConfig"]["chartType"] == "line"
+
+
+def test_two_requested_charts_stay_two_after_selection():
+    utterance = "加两个折线图，用 NATS，默认命名空间，接口 alert/get_alert_level_trend"
+    proposal = {
+        "schemaVersion": "1.0",
+        "layout": [
+            {"name": "甲", "valueConfig": {"chartType": "line", "dataSource": 10, "dimensionField": "time", "valueField": "level"}},
+            {"name": "乙", "valueConfig": {"chartType": "line", "dataSource": 10, "dimensionField": "time", "valueField": "level"}},
+        ],
+        "filters": [],
+    }
+    prepared = prepare_dashboard_proposal(
+        proposal,
+        _NATS_BRIEFS,
+        utterance=utterance + "\n数据源 10：近7日告警等级趋势",
+        current_utterance="数据源 10：近7日告警等级趋势",
+    )
+    assert prepared["ok"] is True, prepared
+    kept = [item for item in prepared["proposal"]["layout"] if item.get("removed") is not True]
+    assert len(kept) == 2
+    assert {item["valueConfig"]["dataSource"] for item in kept} == {10}
+
+
+def test_extra_wrong_widgets_are_removed_and_the_original_widget_stays():
+    canvas = {
+        "widgets": [
+            {"i": "original", "name": "原有卡片", "dataSource": 224},
+            {"i": "wrong-a", "name": "误写入甲", "dataSource": 39},
+            {"i": "wrong-b", "name": "误写入乙", "dataSource": 39},
+        ]
+    }
+    prepared = prepare_dashboard_proposal(
+        _line_proposal(10),
+        _NATS_BRIEFS,
+        utterance=_NATS_LINE + "\n第一个",
+        current_utterance="第一个",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is True, prepared
+    layout = prepared["proposal"]["layout"]
+    assert not any(item.get("i") == "original" and item.get("removed") is True for item in layout)
+    removed = [item["i"] for item in layout if item.get("removed") is True]
+    kept = [item for item in layout if item.get("removed") is not True]
+    assert removed == ["wrong-b"]
+    assert len(kept) == 1
+    assert kept[0]["i"] == "wrong-a"
+    assert kept[0]["valueConfig"]["dataSource"] == 10
+
+
+def test_digits_inside_the_original_request_are_not_a_source_choice():
+    from apps.operation_analysis.services.dashboard_proposal_service import origin_decision
+
+    briefs = [
+        {**_NATS_BRIEFS[0], "id": 7, "name": "七日趋势"},
+        *_NATS_BRIEFS,
+    ]
+    utterance = "加一个折线图，看近7日告警，用 NATS，默认命名空间，接口 alert/get_alert_level_trend"
+    decision = origin_decision(utterance, utterance, briefs)
+    assert decision["status"] == "wait", decision
+    assert decision["selected"] is None
+    named = origin_decision(
+        "加一个折线图，用数据源 10，NATS，默认命名空间，接口 alert/get_alert_level_trend",
+        "加一个折线图，用数据源 10，NATS，默认命名空间，接口 alert/get_alert_level_trend",
+        briefs,
+    )
+    assert named["status"] == "selected", named
+    assert named["selected"]["id"] == 10
+
+
+def test_widget_count_ignores_numbers_that_describe_the_data():
+    from apps.operation_analysis.services.dashboard_proposal_service import requested_widget_count
+
+    assert requested_widget_count("加1个折线图，看最近3个级别") == 1
+    assert requested_widget_count("加一个折线图") == 1
+    assert requested_widget_count("加两个折线图") == 2
+    assert requested_widget_count("加一个折线图和一个柱状图") == 2
+    assert requested_widget_count("第一个") == 1
+
+
+def test_sql_match_excludes_other_sources_at_the_same_address():
+    from apps.operation_analysis.services.dashboard_proposal_service import origin_decision, specified_origin_matches
+
+    briefs = [
+        {
+            "id": 1,
+            "name": "订单",
+            "sql": "select id from orders",
+            "query": "select id from orders",
+            "address": "db.local:5432/app",
+            "chart_type": ["table"],
+            "fields": [{"name": "id", "title": "编号", "type": "string"}],
+        },
+        {
+            "id": 2,
+            "name": "用户",
+            "sql": "select id from users",
+            "query": "select id from users",
+            "address": "db.local:5432/app",
+            "chart_type": ["table"],
+            "fields": [{"name": "id", "title": "编号", "type": "string"}],
+        },
+    ]
+    utterance = "用 db.local:5432/app 的 select id from orders 加一个表格"
+    assert [item["id"] for item in specified_origin_matches(utterance, briefs)] == [1]
+    assert origin_decision(utterance, utterance, briefs)["status"] == "single"
+    address_only = "用 db.local:5432/app 加一个表格"
+    assert {item["id"] for item in specified_origin_matches(address_only, briefs)} == {1, 2}
+
+
+def test_rest_path_waits_before_writing_and_a_vague_request_still_writes():
+    briefs = [
+        {
+            "id": 1,
+            "name": "告警趋势甲",
+            "query": "/api/alerts/trend",
+            "chart_type": ["line"],
+            "fields": [{"name": "time", "title": "时间", "type": "time"}, {"name": "level", "title": "等级", "type": "string"}],
+        },
+        {
+            "id": 2,
+            "name": "告警趋势乙",
+            "query": "/api/alerts/trend",
+            "chart_type": ["line"],
+            "fields": [{"name": "time", "title": "时间", "type": "time"}, {"name": "level", "title": "等级", "type": "string"}],
+        },
+    ]
+    blocked = prepare_dashboard_proposal(_line_proposal(1), briefs, utterance="用 /api/alerts/trend 加一个折线图")
+    assert blocked["ok"] is False
+    assert blocked["reason"] == "awaiting_choice"
+    assert "proposal" not in blocked
+    vague = prepare_dashboard_proposal(_line_proposal(1), briefs, utterance="用 PostgreSQL 的数据加一个表格")
+    assert vague["ok"] is True, vague
+
+
+def test_widgets_present_before_the_question_are_not_rewritten():
+    from django.core.cache import cache
+    from django.test import override_settings
+
+    locmem = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "origin-canvas-baseline"}}
+    caller = {"user": "alice", "team": 1}
+    before = {"widgets": [{"i": "old", "name": "原有趋势", "dataSource": 39}]}
+    after = {
+        "widgets": [
+            {"i": "old", "name": "原有趋势", "dataSource": 39},
+            {"i": "wrong-39", "name": "告警等级趋势折线图", "dataSource": 39},
+            {"i": "wrong-extra", "name": "多写的", "dataSource": 39},
+        ]
+    }
+    with override_settings(CACHES=locmem):
+        cache.clear()
+        blocked = prepare_dashboard_proposal(
+            _line_proposal(39),
+            _NATS_BRIEFS,
+            utterance=_NATS_LINE,
+            canvas=before,
+            conversation_key="conv-103",
+            user_info=caller,
+        )
+        assert blocked["reason"] == "awaiting_choice"
+        prepared = prepare_dashboard_proposal(
+            _line_proposal(10),
+            _NATS_BRIEFS,
+            utterance=_NATS_LINE + "\n数据源 10：近7日告警等级趋势（支持折线图）",
+            current_utterance="数据源 10：近7日告警等级趋势（支持折线图）",
+            canvas=after,
+            conversation_key="conv-103",
+            user_info=caller,
+        )
+    assert prepared["ok"] is True, prepared
+    layout = prepared["proposal"]["layout"]
+    assert not any(item.get("i") == "old" for item in layout)
+    removed = [item["i"] for item in layout if item.get("removed") is True]
+    kept = [item for item in layout if item.get("removed") is not True]
+    assert removed == ["wrong-extra"]
+    assert len(kept) == 1
+    assert kept[0]["i"] == "wrong-39"
+    assert kept[0]["valueConfig"]["dataSource"] == 10
+
+
+def test_canvas_baseline_cache_failure_keeps_the_choice_and_omits_the_error_text(monkeypatch, caplog):
+    import logging
+
+    secret = "canvas-secret-must-stay-out"
+
+    class BrokenCache:
+        def get(self, key):
+            raise RuntimeError(secret)
+
+        def set(self, key, value, timeout=None):
+            raise RuntimeError(secret)
+
+    monkeypatch.setattr("django.core.cache.cache", BrokenCache())
+    caller = {"user": "alice", "team": 1}
+    canvas = {"widgets": [{"i": "old", "name": "原有趋势", "dataSource": 39}]}
+    store_template = "event=dashboard_origin_canvas_store_failed failed_stage=cache error_type=%s"
+    with caplog.at_level(logging.ERROR, logger="operation_analysis"):
+        blocked = prepare_dashboard_proposal(
+            _line_proposal(39),
+            _NATS_BRIEFS,
+            utterance=_NATS_LINE,
+            canvas=canvas,
+            conversation_key="conv-log",
+            user_info=caller,
+        )
+    assert blocked["ok"] is False
+    assert blocked["reason"] == "awaiting_choice"
+    assert "proposal" not in blocked
+    store_records = [record for record in caplog.records if record.msg == store_template]
+    assert len(store_records) == 1
+    assert store_records[0].args == ("RuntimeError",)
+    assert store_records[0].exc_info is None
+    assert store_records[0].getMessage() == "event=dashboard_origin_canvas_store_failed failed_stage=cache error_type=RuntimeError"
+    assert secret not in caplog.text
+    caplog.clear()
+    load_template = "event=dashboard_origin_canvas_load_failed failed_stage=cache error_type=%s"
+    with caplog.at_level(logging.ERROR, logger="operation_analysis"):
+        prepared = prepare_dashboard_proposal(
+            _line_proposal(10),
+            _NATS_BRIEFS,
+            utterance=_NATS_LINE + "\n数据源 10：近7日告警等级趋势（支持折线图）",
+            current_utterance="数据源 10：近7日告警等级趋势（支持折线图）",
+            canvas=canvas,
+            conversation_key="conv-log",
+            user_info=caller,
+        )
+    assert prepared["ok"] is True, prepared
+    kept = [item for item in prepared["proposal"]["layout"] if item.get("removed") is not True]
+    assert [item["i"] for item in kept] == ["old"]
+    assert kept[0]["valueConfig"]["dataSource"] == 10
+    load_records = [record for record in caplog.records if record.msg == load_template]
+    assert len(load_records) == 1
+    assert load_records[0].args == ("RuntimeError",)
+    assert load_records[0].exc_info is None
+    assert load_records[0].getMessage() == "event=dashboard_origin_canvas_load_failed failed_stage=cache error_type=RuntimeError"
+    assert secret not in caplog.text
+
+
+def test_vague_dashboard_request_can_still_be_written():
+    briefs = [
+        {
+            "id": 3,
+            "name": "主机状态",
+            "chart_type": ["line"],
+            "fields": [{"name": "time", "title": "时间", "type": "time"}, {"name": "level", "title": "等级", "type": "string"}],
+        },
+        {
+            "id": 4,
+            "name": "告警列表",
+            "chart_type": ["line"],
+            "fields": [{"name": "time", "title": "时间", "type": "time"}, {"name": "level", "title": "等级", "type": "string"}],
+        },
+    ]
+    for utterance in ("搭建一个监控主机实例、状态、告警的仪表盘", "用 PostgreSQL 的数据加一个表格"):
+        prepared = prepare_dashboard_proposal(_line_proposal(3), briefs, utterance=utterance)
+        assert prepared["ok"] is True, prepared
+
+
+def test_named_nats_interface_is_not_crowded_out():
+    others = [
+        {
+            "id": 100 + index,
+            "name": f"NATS告警{index}",
+            "chart_type": ["line"],
+            "tags": ["告警"],
+            "fields": [{"name": "count", "title": "数量"}],
+            "rest_api": f"alert/other_{index}",
+            "namespaces": ["默认命名空间"],
+        }
+        for index in range(6)
+    ]
+    same_api = [
+        {
+            "id": 10,
+            "name": "近7日告警等级趋势",
+            "chart_type": ["line"],
+            "fields": [{"name": "level", "title": "等级"}],
+            "rest_api": "alert/get_alert_level_trend",
+            "namespaces": ["默认命名空间", "bklite"],
+        },
+        {
+            "id": 39,
+            "name": "告警等级趋势",
+            "chart_type": ["line"],
+            "fields": [{"name": "level", "title": "等级"}],
+            "rest_api": "alert/get_alert_level_trend",
+            "namespaces": ["默认命名空间", "bklite"],
+        },
+    ]
+    other_namespace = {
+        "id": 40,
+        "name": "别的空间趋势",
+        "chart_type": ["line"],
+        "fields": [{"name": "level", "title": "等级"}],
+        "rest_api": "alert/get_alert_level_trend",
+        "namespaces": ["订单空间"],
+    }
+    found = search_briefs(
+        [{"keyword": "NATS", "purpose": "visualization"}],
+        others + [other_namespace, *same_api],
+        utterance="加一个折线图，用 NATS，默认命名空间，接口 alert/get_alert_level_trend",
+    )
+    ids = [item["id"] for item in found]
+
+    assert 10 in ids
+    assert 39 in ids
+    assert 40 not in ids
+
+
 def test_search_returns_matching_visualization_candidates():
     briefs = [
         brief_from_source(
@@ -363,7 +731,9 @@ def test_prepare_accepts_list_param_value_on_second_pass():
     first = prepare_dashboard_proposal(
         {
             "schemaVersion": "1.0",
-            "layout": [{"i": "ai-267", "name": "主机数", "valueConfig": {"chartType": "single", "dataSource": 267, "selectedFields": ["host_count"]}}],
+            "layout": [
+                {"i": "ai-267", "name": "主机数", "valueConfig": {"chartType": "single", "dataSource": 267, "selectedFields": ["host_count"]}}
+            ],
             "filters": [],
         },
         [brief],
@@ -574,6 +944,49 @@ def test_prepare_labels_widget_with_field_title_and_keeps_unsupported_chart():
     assert rejected["reason"] == "chart_type_mismatch"
 
 
+def test_new_widget_accepts_chart_type_written_as_type():
+    briefs = [
+        brief_from_source(
+            {
+                "id": 217,
+                "name": "MySQL测试",
+                "chart_type": ["single"],
+                "field_schema": [{"key": "amount", "title": "金额", "value_type": "number"}],
+            }
+        )
+    ]
+    canvas = {"widgets": [{"i": "old", "name": "原有趋势", "dataSource": 3}], "groups": []}
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [{"i": "amount_card", "type": "single", "dataSource": 217, "selectedFields": ["amount"]}],
+        },
+        briefs,
+        utterance="加一个指标卡",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is True, prepared
+    widget = prepared["proposal"]["layout"][0]
+    assert widget["i"] == "amount_card"
+    assert widget["valueConfig"]["chartType"] == "single"
+    assert widget["valueConfig"]["dataSource"] == 217
+    assert "old" not in {item.get("i") for item in prepared["proposal"]["layout"]}
+    blocked = prepare_dashboard_proposal(
+        {"schemaVersion": "1.0", "layout": [{"i": "amount_card", "dataSource": 217, "selectedFields": ["amount"]}]},
+        briefs,
+        utterance="加一个指标卡",
+        canvas=canvas,
+    )
+    assert blocked["reason"] == "canvas_target"
+    missed = prepare_dashboard_proposal(
+        {"schemaVersion": "1.0", "layout": [{"i": "not-on-canvas", "removed": True}]},
+        briefs,
+        utterance="删掉不存在的图",
+        canvas=canvas,
+    )
+    assert missed["reason"] == "canvas_target"
+
+
 def test_prepare_accepts_root_level_chart_fields():
     briefs = [
         brief_from_source(
@@ -663,8 +1076,25 @@ def test_list_visible_briefs_keeps_only_current_org(monkeypatch):
             assert "is_build_in" in text
             return self
 
+        def select_related(self, *fields):
+            assert fields == ("connection",)
+            return self
+
         def only(self, *fields):
-            assert fields == ("id", "name", "desc", "chart_type", "params", "field_schema", "rest_api")
+            assert fields == (
+                "id",
+                "name",
+                "desc",
+                "chart_type",
+                "params",
+                "field_schema",
+                "rest_api",
+                "source_type",
+                "query_config",
+                "connection_config",
+                "connection_overrides",
+                "connection",
+            )
             return self
 
         def prefetch_related(self, *_args):
@@ -2366,6 +2796,43 @@ def _live_canvas():
         ],
         "groups": [{"i": "group-1", "name": "图表"}],
     }
+
+
+def test_editing_dashboard_id_comes_only_from_the_edit_snapshot():
+    from apps.operation_analysis.services.dashboard_proposal_service import editing_dashboard_id_from_page_context
+    from apps.opspilot.services.skill_channel_chat_service import _remember_dashboard_canvas
+
+    page = {
+        "sections": [
+            {"id": "dashboard-canvas-targets", "content": json.dumps({"widgets": [], "groups": []})},
+            {"id": "dashboard-edit-state", "content": json.dumps({"dashboardId": "7", "layout": []})},
+        ]
+    }
+    assert editing_dashboard_id_from_page_context(page) == 7
+    params = {}
+    _remember_dashboard_canvas(params, page)
+    assert params["editing_dashboard_id"] == 7
+    assert "dashboardId" not in params["dashboard_canvas"]
+
+    short_list = {"sections": [page["sections"][0]]}
+    assert editing_dashboard_id_from_page_context(short_list) is None
+    overflow = {"sections": [{"id": "dashboard-edit-state", "content": "仪表盘编辑配置过长，已省略。"}]}
+    assert editing_dashboard_id_from_page_context(overflow) is None
+    unsaved = {"sections": [{"id": "dashboard-edit-state", "content": json.dumps({"dashboardId": "current", "layout": []})}]}
+    assert editing_dashboard_id_from_page_context(unsaved) is None
+
+    from apps.operation_analysis.services.dashboard_proposal_service import edit_state_too_long_from_page_context
+
+    too_long = "仪表盘编辑配置过长，本轮无法安全搭盘。请先减少组件后再描述调整。"
+    assert edit_state_too_long_from_page_context({"sections": [{"id": "dashboard-edit-state", "content": too_long}]}) is True
+    assert edit_state_too_long_from_page_context(overflow) is False
+    assert edit_state_too_long_from_page_context(unsaved) is False
+    assert edit_state_too_long_from_page_context(short_list) is False
+    remembered = {}
+    _remember_dashboard_canvas(remembered, {"sections": [{"id": "dashboard-edit-state", "content": too_long}]})
+    assert remembered.get("edit_state_too_long") is True
+    assert "editing_dashboard_id" not in remembered
+    assert "dashboardId" not in remembered.get("dashboard_canvas", {})
 
 
 def test_canvas_targets_come_from_the_page_snapshot():
