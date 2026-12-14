@@ -50,8 +50,10 @@ class ExcludeFieldsCache:
     def fulltext_exclude_clause(tokens: list | None, *, parameterized: bool) -> tuple[str, dict]:
         """生成按模型排除原值的 Cypher 条件。
 
-        同一个属性 ID 只在声明它的模型上跳过。参数化查询把 token 放进参数；
-        非参数化回退对 token 做字面量转义。
+        同一个属性 ID 只在声明它的模型上跳过。用 ``NOT (expr IN list)``，
+        每个字段只拼接一次 ``model|attr``；不要用
+        ``none(token IN $list WHERE token = expr)``，那会按排除条数把每个
+        字段放大成嵌套扫描。
         """
         separator = FULLTEXT_EXCLUDE_SCOPE_SEPARATOR
         safe_tokens = []
@@ -62,14 +64,14 @@ class ExcludeFieldsCache:
             if not model_id or not attr_id:
                 continue
             safe_tokens.append(token)
-        comparison = f"token = (n.model_id + '{separator}' + key)"
+        scoped_key = f"(n.model_id + '{separator}' + key)"
         if parameterized:
             return (
-                f"none(token IN $fulltext_exclude_tokens WHERE {comparison})",
+                f"NOT ({scoped_key} IN $fulltext_exclude_tokens)",
                 {"fulltext_exclude_tokens": safe_tokens},
             )
         literals = ", ".join("'" + token.replace("\\", "\\\\").replace("'", "\\'") + "'" for token in safe_tokens)
-        return (f"none(token IN [{literals}] WHERE {comparison})", {})
+        return (f"NOT ({scoped_key} IN [{literals}])", {})
 
     @classmethod
     def get_model_fields_mapping(cls) -> Dict[str, Dict[str, List[str]]]:

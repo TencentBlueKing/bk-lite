@@ -451,7 +451,13 @@ const AssetSearch = () => {
       setActiveTab(firstModelId);
       setCurrentPage(1);
 
-      await loadModelData(firstModelId, 1, pageSize, nextSearchText);
+      await loadModelData(
+        firstModelId,
+        1,
+        pageSize,
+        nextSearchText,
+        stats.model_stats
+      );
     } catch (error) {
       console.error('Search failed:', error);
       setModelStats([]);
@@ -471,7 +477,8 @@ const AssetSearch = () => {
     modelId: string,
     page: number,
     size: number,
-    keyword = searchText
+    keyword = searchText,
+    statsList: ModelStat[] = modelStats
   ) => {
     setPageLoading(true);
     setSearchError(false);
@@ -482,10 +489,14 @@ const AssetSearch = () => {
         page: page,
         page_size: size,
         case_sensitive: caseSensitive,
+        include_count: false,
       });
 
       setCurrentModelData(result.data || []);
-      setTotalCount(result.total);
+      const statsCount = statsList.find((item) => item.model_id === modelId)?.count;
+      setTotalCount(
+        typeof result.total === 'number' ? result.total : statsCount || 0
+      );
 
       const attrList = await getModelAttrList(modelId);
       setPropertyList(attrList);

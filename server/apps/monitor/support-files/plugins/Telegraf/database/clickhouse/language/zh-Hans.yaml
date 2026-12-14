@@ -1,0 +1,90 @@
+ClickHouse:
+  name: ClickHouse
+  desc: 通过 HTTP 接口采集 ClickHouse 实例的运行、查询、写入、存储和复制情况。
+monitor_object:
+  ClickHouse: ClickHouse
+monitor_object_type:
+  Database: 数据库
+monitor_object_metric:
+  ClickHouse:
+    clickhouse_asynchronous_metrics_uptime:
+      name: 运行时长
+      desc: 实例自上次启动以来的运行时间，用来观察是否发生过重启
+    clickhouse_metrics_tcp_connection:
+      name: TCP 连接数
+      desc: 当前通过 TCP 连到实例的连接数
+    clickhouse_metrics_http_connection:
+      name: HTTP 连接数
+      desc: 当前通过 HTTP 连到实例的连接数
+    clickhouse_metrics_query:
+      name: 正在执行的查询数
+      desc: 当前正在执行的查询数量。这是当前值，不是累计查询次数
+    clickhouse_events_query:
+      name: 查询速率
+      desc: 实例处理查询的速率
+    clickhouse_events_select_query:
+      name: 查询语句速率
+      desc: 实例处理查询语句的速率
+    clickhouse_events_insert_query:
+      name: 写入语句速率
+      desc: 实例处理写入语句的速率
+    clickhouse_events_failed_query:
+      name: 失败查询速率
+      desc: 执行失败的查询速率。语法解析失败不计入。较旧版本可能没有这项数据
+    clickhouse_events_inserted_rows:
+      name: 写入行速率
+      desc: 写入数据行的速率
+    clickhouse_events_inserted_bytes:
+      name: 写入数据速率
+      desc: 写入数据量的速率
+    clickhouse_metrics_merge:
+      name: 正在进行的合并数
+      desc: 当前正在进行的数据块合并数量
+    clickhouse_metrics_delayed_inserts:
+      name: 延迟写入数
+      desc: 因数据块过多而被延迟的写入数量
+    clickhouse_metrics_readonly_replica:
+      name: 只读副本数
+      desc: 当前处于只读状态的副本数量。单机通常为 0
+    clickhouse_asynchronous_metrics_replicas_max_absolute_delay:
+      name: 副本最大延迟
+      desc: 副本相对最新数据落后的最长时间。没有副本时通常为 0
+    clickhouse_asynchronous_metrics_max_part_count_for_partition:
+      name: 单分区最大数据块数
+      desc: 单个分区里数据块数量的最大值，过高时写入会被拖慢
+    clickhouse_asynchronous_metrics_number_of_tables:
+      name: 表数量
+      desc: 实例中的表数量
+    clickhouse_tables_bytes:
+      name: 表数据量
+      desc: 各表当前占用的数据量。展示时可按实例汇总
+    clickhouse_tables_parts:
+      name: 表数据块数
+      desc: 各表当前的数据块数量
+    clickhouse_tables_rows:
+      name: 表行数
+      desc: 各表当前的行数
+    clickhouse_disks_free_space_percent:
+      name: 磁盘剩余空间比例
+      desc: 各数据盘剩余空间占该盘总空间的比例。这是剩余比例，不是已用比例
+    clickhouse_mutations_failed:
+      name: 失败的数据变更数
+      desc: 当前失败且尚未完成的数据变更数量
+    clickhouse_mutations_running:
+      name: 进行中的数据变更数
+      desc: 当前仍在执行的数据变更数量
+    clickhouse_detached_parts_detached_parts:
+      name: 分离数据块数
+      desc: 已从正常数据中分离出来的数据块数量
+    clickhouse_processes_longest_running:
+      name: 最长查询耗时
+      desc: 当前正在运行的查询里，已经执行最久的时间
+monitor_object_metric_group:
+  ClickHouse:
+    Runtime: 运行
+    Connection: 连接
+    Query: 查询
+    Write: 写入
+    Storage: 存储
+    Replication: 复制
+    Mutation: 数据变更

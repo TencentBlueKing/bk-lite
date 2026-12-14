@@ -181,7 +181,11 @@ export function materializeNodeTestInputs(
           const resolved = resolveNodeTestReference(expression, workflowInputs, nodeOutputs);
           if (resolved.kind === 'runtime') return binding;
           if (resolved.kind !== 'missing' && isJobExecutionParamValue(resolved.value)) {
-            return resolved.kind === 'workflow' ? binding : { kind: 'literal', value: resolved.value };
+            if (resolved.kind === 'workflow') return binding;
+            const literal: JobExecutionParamBinding = { kind: 'literal', value: resolved.value };
+            if (binding.name) literal.name = binding.name;
+            if (typeof binding.is_modified === 'boolean') literal.is_modified = binding.is_modified;
+            return literal;
           }
         }
         unresolved.add(expression);

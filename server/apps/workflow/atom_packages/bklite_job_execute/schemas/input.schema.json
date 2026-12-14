@@ -19,19 +19,31 @@
         "oneOf": [
           {
             "type": "object",
-            "properties": {"kind": {"const": "literal"}, "value": {"type": ["string", "number", "boolean", "array", "object"]}},
+            "properties": {
+              "kind": {"const": "literal"},
+              "value": {"type": ["string", "number", "boolean", "array", "object"]},
+              "name": {"type": "string", "minLength": 1, "maxLength": 128},
+              "is_modified": {"type": "boolean"}
+            },
             "required": ["kind", "value"], "additionalProperties": false
           },
           {
             "type": "object",
-            "properties": {"kind": {"const": "reference"}, "expression": {"type": "string", "pattern": "^\\$\\{[\\w-]+(?:\\.[\\w-]+)+\\}$"}},
+            "properties": {
+              "kind": {"const": "reference"},
+              "expression": {"type": "string", "pattern": "^\\$\\{[\\w-]+(?:\\.[\\w-]+)+\\}$"},
+              "name": {"type": "string", "minLength": 1, "maxLength": 128},
+              "is_modified": {"type": "boolean"}
+            },
             "required": ["kind", "expression"], "additionalProperties": false
           }
         ]
       }
     },
+    "script_id": {"type": "integer", "title": "脚本模板", "minimum": 1, "x-binding": "literal-only"},
+    "playbook_id": {"type": "integer", "title": "Playbook 模板", "minimum": 1, "x-binding": "literal-only"},
     "timeout_seconds": {"type": "integer", "title": "超时（秒）", "minimum": 30, "maximum": 3600, "default": 600, "x-binding": "literal-only"}
   },
-  "required": ["targets", "script_type", "script_content"],
+  "required": ["targets"],
   "additionalProperties": false
 }

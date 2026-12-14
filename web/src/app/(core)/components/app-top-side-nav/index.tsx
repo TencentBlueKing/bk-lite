@@ -24,7 +24,7 @@ interface AppTopSideNavProps {
 }
 
 const itemClassName = (active: boolean, showLabels: boolean) => (
-  `flex h-8 items-center rounded-[10px] text-[13px] leading-5 ${showLabels ? 'px-2.5' : 'justify-center px-0'} ${
+  `flex h-8 items-center rounded-[10px] text-sm leading-5 ${showLabels ? 'px-2.5' : 'justify-center px-0'} ${
     active
       ? 'bg-[var(--color-components-nav-button-bg-active)] text-[var(--color-components-nav-button-text-active)]'
       : 'text-[var(--color-components-nav-button-text)] hover:bg-[var(--color-components-nav-button-bg-hover)]'

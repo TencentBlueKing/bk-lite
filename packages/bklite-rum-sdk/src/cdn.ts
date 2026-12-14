@@ -120,6 +120,8 @@ export function initCoreRum(config: InitCoreRumConfig): Faro {
     instrumentations,
   });
 
+  if (!faro) throw new TypeError('Faro initialization failed');
+
   installNamedClicks(faro);
 
   // Default view = pathname; pages produce page views out of the box.

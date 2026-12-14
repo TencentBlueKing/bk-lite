@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Form, Input, Select } from 'antd';
+import { flushSync } from 'react-dom';
+import { Button, Form, Input, Select } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useClientData } from '@/context/client';
 import OperateModal from '@/components/operate-modal';
@@ -18,6 +20,7 @@ const PermissionModal: React.FC<PermissionModalProps> = ({
   node,
   onOk,
   onCancel,
+  onCreate,
   clientModules: injectedClientModules,
   fetchGroupDataRule: injectedFetchGroupDataRule,
 }) => {
@@ -29,6 +32,7 @@ const PermissionModal: React.FC<PermissionModalProps> = ({
   const [appDataPermissions, setAppDataPermissions] = useState<{ [key: string]: GroupDataRuleOption[] }>({});
   const [appData, setAppData] = useState<AppPermission[]>([]);
   const [appLoadingStates, setAppLoadingStates] = useState<{ [key: string]: boolean }>({});
+  const [openApp, setOpenApp] = useState<string | null>(null);
 
   const clientModules = useMemo(
     () => injectedClientModules
@@ -152,6 +156,8 @@ const PermissionModal: React.FC<PermissionModalProps> = ({
             loading={isAppLoading}
             disabled={isAppLoading}
             placeholder={t('common.select')}
+            open={openApp === record.app}
+            onOpenChange={(open) => setOpenApp(open ? record.app : null)}
             onChange={(value: number) => {
               setAppData(prevData => {
                 const newData = [...prevData];
@@ -160,7 +166,27 @@ const PermissionModal: React.FC<PermissionModalProps> = ({
                 }
                 return newData;
               });
+              setOpenApp(null);
             }}
+            popupRender={onCreate ? (menu) => (
+              <div>
+                {menu}
+                <div className="border-t border-[var(--color-border)] px-2 py-1">
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<PlusOutlined />}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      flushSync(() => setOpenApp(null));
+                      onCreate(record.app);
+                    }}
+                  >
+                    {t('system.user.form.create')}
+                  </Button>
+                </div>
+              </div>
+            ) : undefined}
           />
         );
       },
@@ -180,6 +206,7 @@ const PermissionModal: React.FC<PermissionModalProps> = ({
     setAppData([]);
     setAppDataPermissions({});
     setAppLoadingStates({});
+    setOpenApp(null);
     onCancel();
   };
 
@@ -191,6 +218,26 @@ const PermissionModal: React.FC<PermissionModalProps> = ({
       onCancel={handleCancel}
       destroyOnClose
       confirmLoading={isAnyAppLoading}
+      width={550}
+      styles={{ body: { overflowY: 'auto', maxHeight: 'calc(52vh - 48px)' } }}
+      footer={onCreate ? (
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            className="flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[13px] leading-5 text-[var(--color-primary)]"
+            onClick={() => onCreate()}
+          >
+            <svg viewBox="0 0 12 12" className="h-3 w-3 shrink-0" aria-hidden>
+              <path d="M6 1.25v9.5M1.25 6h9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+            </svg>
+            {t('system.user.form.createRule')}
+          </button>
+          <div className="flex items-center gap-2">
+            <Button onClick={handleCancel}>{t('common.cancel')}</Button>
+            <Button type="primary" loading={isAnyAppLoading} onClick={handleOk}>{t('common.confirm')}</Button>
+          </div>
+        </div>
+      ) : undefined}
     >
       <Form
         form={form}

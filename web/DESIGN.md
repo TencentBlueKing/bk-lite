@@ -542,7 +542,7 @@ OpsPilot 与系统管理已接入上述抽象。域内差异（置顶、厂商�
 
 ### Navigation
 - **Top Menu:** 顶栏背景跟随主题，active 使用 `var(--color-primary)` 或 active 背景。图标使用统一图标库，不手绘临时 SVG。应用顶栏（app-top）列出全部应用，空间不够时在顶栏内左右滚动，溢出侧只用小箭头提示，不要「详情 / 更多」文字。
-- **Side Menu:** 侧栏默认 `var(--color-components-side-nav-bg)`，hover 用 `var(--color-components-side-nav-hover-bg)`，active 用 `var(--color-components-side-nav-text-active-bg)`。菜单项高 `32px`，字号 `13px`，行高 `20px`，竖向内边距随高度一起收，避免字被裁切。app-top 左栏 200px，可从底部图标按钮收起为 56px 纯图标栏；收起后移入只是浮出完整导航（不挤内容），点展开才真正占位。侧栏外框继续用 `100vh - 90px`，不随项高改外壳减法。
+- **Side Menu:** 侧栏默认 `var(--color-components-side-nav-bg)`，hover 用 `var(--color-components-side-nav-hover-bg)`，active 用 `var(--color-components-side-nav-text-active-bg)`。菜单项高 `32px`，字号 `14px`，行高 `20px`，竖向内边距随高度一起收，避免字被裁切。app-top 左栏 200px，可从底部图标按钮收起为 56px 纯图标栏；收起后移入只是浮出完整导航（不挤内容），点展开才真正占位。侧栏外框继续用 `100vh - 90px`，不随项高改外壳减法。
 - **Segmented:** 二级视图切换优先用 AntD Segmented 或项目 `sub-layout` 约定，保持 `gap-2` 节奏。
 
 ### Modals / Drawers
