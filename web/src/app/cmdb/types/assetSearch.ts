@@ -26,11 +26,12 @@ export interface SearchByModelParams {
   page?: number;
   page_size?: number;
   case_sensitive?: boolean;
+  include_count?: boolean;
 }
 
 export interface SearchByModelResponse {
   model_id: string;
-  total: number;
+  total?: number;
   page: number;
   page_size: number;
   data: AssetListItem[];
