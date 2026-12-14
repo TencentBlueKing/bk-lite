@@ -19,6 +19,11 @@ interface CloudEventGuideProps {
 const headingClassName = 'mb-3 font-medium pl-2 border-l-2 border-[var(--color-primary)] leading-tight';
 const proseClassName = 'mb-2 text-[13px] leading-6 text-[var(--color-text-1)]';
 
+const TENCENT_CONSOLE_FIGURES = [
+  { src: '/alarm/tencent/event-rules.png', alt: '腾讯云事件规则列表，云服务默认事件集上的消息推送规则' },
+  { src: '/alarm/tencent/event-target.png', alt: '添加事件目标：消息推送、通用通知模板、自定义 webhook、CloudEvent 格式' },
+];
+
 const LEVEL_NAME: Record<string, string> = {
   '0': '严重',
   '1': '错误',
@@ -124,6 +129,14 @@ const CloudEventGuide = ({ guide, credentialsSlot, selectedTeamSecret }: CloudEv
           {section.paragraphs.map((paragraph) => (
             <p key={paragraph} className={proseClassName}>{brand(paragraph)}</p>
           ))}
+          {section.title === '腾讯云控制台怎么填' ? TENCENT_CONSOLE_FIGURES.map((figure) => (
+            <img
+              key={figure.src}
+              src={figure.src}
+              alt={figure.alt}
+              className="mb-3 w-full rounded-[12px] border border-[var(--color-border-1)]"
+            />
+          )) : null}
         </section>
       ))}
 
