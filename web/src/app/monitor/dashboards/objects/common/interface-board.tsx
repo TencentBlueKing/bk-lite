@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Empty, Input, Select, Spin, Table } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
+import { Alert, Button, Empty, Input, Select, Spin } from 'antd';
+import type { TableProps } from 'antd/es/table';
 import { Dayjs } from 'dayjs';
 import useApiClient from '@/utils/request';
 import useMonitorApi from '@/app/monitor/api';
@@ -13,17 +13,25 @@ import { CHART_COLORS } from '@/app/monitor/constants';
 import { ChartData, MetricItem } from '@/app/monitor/types';
 import { MetricUnit, TrendLegendItem } from '../../shared/types';
 import { TrendChartPanel, TrendChartPanelStyles } from '../../shared/widgets';
+import type { EntityTableRow } from '../host/entity-series';
+import LayeredEntityTable, { type LayeredColumn } from '../host/layered/entity-table';
 import {
   INTERFACE_TREND_METRICS,
   InterfaceBoardRow,
   OPER_STATUS_OPTIONS,
   TrendMetricSpec,
-  formatBitRate,
-  formatByteRate,
-  formatPair,
+  bitColumnScale,
+  bitUnit,
+  byteColumnScale,
+  byteUnit,
+  columnFlagOn,
+  formatCountPair,
+  formatScaledNumber,
   indexFilter,
+  operStatusCodes,
   operStatusLabel
 } from './interface-board-format';
+import board from './interface-board.module.scss';
 
 export interface InterfaceBoardDashboard {
   monitorObjectId: React.Key;
@@ -39,6 +47,13 @@ interface InterfaceBoardProps {
 }
 
 const SORT_FIELDS = new Set(['if_descr', 'in_rate', 'out_rate', 'error_rate', 'discard_rate']);
+const STATUS_FILTERS = OPER_STATUS_OPTIONS.map((item) => ({
+  text: item.label,
+  value: String(item.value)
+}));
+const ERROR_FILTER = 'has_error';
+const DISCARD_FILTER = 'has_discard';
+const SELECTION_COLUMN_WIDTH = 32;
 
 const pickMetric = (catalog: MetricItem[], spec: TrendMetricSpec) =>
   spec.names.map((name) => catalog.find((item) => item.name === name)).find(Boolean);
@@ -260,107 +275,168 @@ export default function InterfaceBoard({ dashboard, styles }: InterfaceBoardProp
     selectionKey
   ]);
 
-  const columns: ColumnsType<InterfaceBoardRow> = useMemo(() => [
-    { title: '名称', dataIndex: 'if_descr', key: 'if_descr', sorter: true },
-    { title: '索引', dataIndex: 'if_index', key: 'if_index', width: 88 },
-    {
-      title: '带宽',
-      dataIndex: 'bandwidth_bps',
-      key: 'bandwidth_bps',
-      render: (value: number | null) => formatBitRate(value)
+  const entities = useMemo<EntityTableRow[]>(() => rows.map((row) => ({
+    key: row.if_index,
+    labels: {
+      if_descr: row.if_descr,
+      if_index: row.if_index,
+      oper_status: operStatusLabel(row.oper_status)
     },
-    {
-      title: '状态',
-      dataIndex: 'oper_status',
-      key: 'oper_status',
-      width: 140,
-      render: (value: number | null) => operStatusLabel(value)
+    values: {
+      bandwidth_bps: row.bandwidth_bps,
+      in_rate: row.in_rate,
+      out_rate: row.out_rate,
+      in_errors: row.in_errors,
+      out_errors: row.out_errors,
+      in_discards: row.in_discards,
+      out_discards: row.out_discards,
+      active_alert_count: row.active_alert_count
     },
-    {
-      title: '入流量',
-      dataIndex: 'in_rate',
-      key: 'in_rate',
-      sorter: true,
-      render: (value: number | null) => formatByteRate(value)
-    },
-    {
-      title: '出流量',
-      dataIndex: 'out_rate',
-      key: 'out_rate',
-      sorter: true,
-      render: (value: number | null) => formatByteRate(value)
-    },
-    {
-      title: '错包',
-      key: 'error_rate',
-      sorter: true,
-      render: (_value, row) => formatPair(row.in_errors, row.out_errors)
-    },
-    {
-      title: '丢包',
-      key: 'discard_rate',
-      sorter: true,
-      render: (_value, row) => formatPair(row.in_discards, row.out_discards)
-    },
-    {
-      title: '未结束告警',
-      dataIndex: 'active_alert_count',
-      key: 'active_alert_count',
-      width: 120,
-      render: (value: number) => value > 0 && alertHref
-        ? <a href={alertHref}>{value}</a>
-        : value
+    series: {}
+  })), [rows]);
+
+  const columns: LayeredColumn[] = useMemo(() => {
+    const bandwidthIndex = bitColumnScale(rows.map((row) => row.bandwidth_bps));
+    const inIndex = byteColumnScale(rows.map((row) => row.in_rate));
+    const outIndex = byteColumnScale(rows.map((row) => row.out_rate));
+    const rateText = (value: number | null, index: number) => formatScaledNumber(value, index);
+    return [
+      {
+        key: 'if_descr',
+        title: '名称',
+        align: 'left',
+        ellipsis: false,
+        remoteSort: true,
+        render: (row) => row.labels.if_descr
+      },
+      {
+        key: 'if_index',
+        title: '索引',
+        width: 88,
+        align: 'left',
+        ellipsis: false,
+        render: (row) => row.labels.if_index
+      },
+      {
+        key: 'bandwidth_bps',
+        title: `带宽（${bitUnit(bandwidthIndex)}）`,
+        align: 'right',
+        ellipsis: false,
+        render: (row) => rateText(row.values.bandwidth_bps, bandwidthIndex)
+      },
+      {
+        key: 'oper_status',
+        title: '状态',
+        width: 140,
+        align: 'left',
+        ellipsis: false,
+        filters: STATUS_FILTERS,
+        filterMultiple: true,
+        filteredValue: operStatuses.length ? operStatuses.map(String) : null,
+        render: (row) => row.labels.oper_status
+      },
+      {
+        key: 'in_rate',
+        title: `入流量（${byteUnit(inIndex)}）`,
+        align: 'right',
+        ellipsis: false,
+        remoteSort: true,
+        render: (row) => rateText(row.values.in_rate, inIndex)
+      },
+      {
+        key: 'out_rate',
+        title: `出流量（${byteUnit(outIndex)}）`,
+        align: 'right',
+        ellipsis: false,
+        remoteSort: true,
+        render: (row) => rateText(row.values.out_rate, outIndex)
+      },
+      {
+        key: 'error_rate',
+        title: '错包（入/出，/s）',
+        align: 'right',
+        ellipsis: false,
+        remoteSort: true,
+        filters: [{ text: '有错包', value: ERROR_FILTER }],
+        filteredValue: hasError ? [ERROR_FILTER] : null,
+        render: (row) => formatCountPair(row.values.in_errors, row.values.out_errors)
+      },
+      {
+        key: 'discard_rate',
+        title: '丢包（入/出，/s）',
+        align: 'right',
+        ellipsis: false,
+        remoteSort: true,
+        filters: [{ text: '有丢包', value: DISCARD_FILTER }],
+        filteredValue: hasDiscard ? [DISCARD_FILTER] : null,
+        render: (row) => formatCountPair(row.values.in_discards, row.values.out_discards)
+      },
+      {
+        key: 'active_alert_count',
+        title: '告警数量',
+        width: 120,
+        align: 'right',
+        ellipsis: false,
+        render: (row) => {
+          const value = row.values.active_alert_count ?? 0;
+          return value > 0 && alertHref
+            ? <a href={alertHref}>{value}</a>
+            : value;
+        }
+      }
+    ];
+  }, [alertHref, hasDiscard, hasError, operStatuses, rows]);
+
+  const onTableChange: TableProps<EntityTableRow>['onChange'] = (_pagination, filters, sorter, extra) => {
+    if (extra.action === 'filter') {
+      setOperStatuses(operStatusCodes(filters.oper_status));
+      setHasError(columnFlagOn(filters.error_rate, ERROR_FILTER));
+      setHasDiscard(columnFlagOn(filters.discard_rate, DISCARD_FILTER));
+      return;
     }
-  ], [alertHref]);
+    if (extra.action !== 'sort') return;
+    const current = Array.isArray(sorter) ? sorter[0] : sorter;
+    const field = String(current?.columnKey || current?.field || '');
+    if (!SORT_FIELDS.has(field) || !current?.order) return;
+    setOrderBy(field);
+    setOrderDir(current.order === 'ascend' ? 'asc' : 'desc');
+  };
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Input.Search
-          allowClear
-          placeholder="接口名称"
-          value={keyword}
-          onChange={(event) => setKeyword(event.target.value)}
-          onSearch={(value) => setAppliedKeyword(value.trim())}
-          className="w-[240px]"
-        />
-        <Select
-          mode="multiple"
-          allowClear
-          placeholder="操作状态"
-          value={operStatuses}
-          options={OPER_STATUS_OPTIONS.map((item) => ({ value: item.value, label: item.label }))}
-          onChange={setOperStatuses}
-          className="min-w-[220px]"
-          maxTagCount="responsive"
-        />
-        <Checkbox checked={hasError} onChange={(event) => setHasError(event.target.checked)}>有错包</Checkbox>
-        <Checkbox checked={hasDiscard} onChange={(event) => setHasDiscard(event.target.checked)}>有丢包</Checkbox>
-      </div>
       {listError ? <Alert type="error" showIcon message={listError} /> : null}
-      <Table<InterfaceBoardRow>
-        size="small"
-        rowKey="if_index"
-        loading={listLoading}
-        columns={columns}
-        dataSource={rows}
-        pagination={{ pageSize: 20, showSizeChanger: false }}
-        rowSelection={{
-          selectedRowKeys: selectedKeys,
-          onChange: (keys) => setSelectedKeys(keys.map(String))
-        }}
-        onRow={(record) => ({
-          onClick: () => setSelectedKeys([record.if_index])
-        })}
-        onChange={(_pagination, _filters, sorter) => {
-          const current = Array.isArray(sorter) ? sorter[0] : sorter;
-          const field = String(current?.columnKey || current?.field || '');
-          if (!SORT_FIELDS.has(field) || !current?.order) return;
-          setOrderBy(field);
-          setOrderDir(current.order === 'ascend' ? 'asc' : 'desc');
-        }}
-        locale={{ emptyText: listLoading ? <Spin /> : <Empty description="未采集到接口指标" /> }}
-      />
+      <div className={board.tableChrome}>
+        <LayeredEntityTable
+          title="接口列表"
+          rows={entities}
+          columns={columns}
+          loading={false}
+          spinning={listLoading}
+          selectedKey={selectedKeys[0] || ''}
+          activeKeys={selectedKeys}
+          onSelect={(key) => setSelectedKeys([key])}
+          onChange={onTableChange}
+          emptyText={<Empty description="未采集到接口指标" />}
+          rowSelection={{
+            selectedRowKeys: selectedKeys,
+            columnWidth: SELECTION_COLUMN_WIDTH,
+            onChange: (keys) => setSelectedKeys(keys.map(String))
+          }}
+          toolbar={(
+            <Input.Search
+              allowClear
+              size="small"
+              enterButton
+              placeholder="接口名称"
+              aria-label="接口名称"
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+              onSearch={(value) => setAppliedKeyword(value.trim())}
+              className="w-60 max-w-full"
+            />
+          )}
+        />
+      </div>
       {selected.length > 1 ? (
         <Select
           value={compareKey}
@@ -371,7 +447,7 @@ export default function InterfaceBoard({ dashboard, styles }: InterfaceBoardProp
       ) : null}
       {chartError ? <Alert type="warning" showIcon message={chartError} /> : null}
       {selected.length === 1 && selected[0].active_alert_count > 0 && alertHref ? (
-        <a href={alertHref}>该接口有 {selected[0].active_alert_count} 条未结束告警</a>
+        <a href={alertHref}>该接口有 {selected[0].active_alert_count} 条活跃告警</a>
       ) : null}
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
         {visibleSpecs.map((spec) => {
@@ -394,7 +470,7 @@ export default function InterfaceBoard({ dashboard, styles }: InterfaceBoardProp
       </div>
       {selected.length > 1 ? (
         <Button type="link" href={alertHref} className="self-start px-0">
-          查看该设备的未结束告警
+          查看该设备的活跃告警
         </Button>
       ) : null}
     </div>

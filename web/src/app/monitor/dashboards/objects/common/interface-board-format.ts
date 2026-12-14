@@ -24,35 +24,97 @@ export const OPER_STATUS_OPTIONS = [
 
 const RATE_UNITS = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s'];
 const BIT_UNITS = ['bps', 'Kbps', 'Mbps', 'Gbps', 'Tbps'];
+const SCALE_STEP = 1000;
+const OPER_CODES = new Set<number>(OPER_STATUS_OPTIONS.map((item) => item.value));
 
 export const operStatusLabel = (code: number | null) =>
   OPER_STATUS_OPTIONS.find((item) => item.value === code)?.label ?? (code == null ? '--' : String(code));
 
-export const formatScaled = (value: number | null, units: string[]) => {
+/** 按一列里的最大绝对值选单位档。空列停在最小单位。步进与原先逐格换算相同。 */
+export const scaleIndex = (
+  values: ReadonlyArray<number | null | undefined>,
+  unitCount: number
+) => {
+  let max = 0;
+  let seen = false;
+  values.forEach((value) => {
+    if (value == null || !Number.isFinite(value)) return;
+    seen = true;
+    max = Math.max(max, Math.abs(value));
+  });
+  if (!seen || unitCount <= 1) return 0;
+  let index = 0;
+  while (max >= SCALE_STEP && index < unitCount - 1) {
+    max /= SCALE_STEP;
+    index += 1;
+  }
+  return index;
+};
+
+export const bitColumnScale = (values: ReadonlyArray<number | null | undefined>) =>
+  scaleIndex(values, BIT_UNITS.length);
+
+export const byteColumnScale = (values: ReadonlyArray<number | null | undefined>) =>
+  scaleIndex(values, RATE_UNITS.length);
+
+export const bitUnit = (index: number) => BIT_UNITS[index] ?? BIT_UNITS[0];
+
+export const byteUnit = (index: number) => RATE_UNITS[index] ?? RATE_UNITS[0];
+
+/** 数字本身，不含单位。空值仍是 --。 */
+export const formatScaledNumber = (value: number | null, index: number) => {
   if (value == null || !Number.isFinite(value)) return '--';
   const sign = value < 0 ? '-' : '';
   let size = Math.abs(value);
-  let index = 0;
-  while (size >= 1000 && index < units.length - 1) {
-    size /= 1000;
-    index += 1;
-  }
+  for (let step = 0; step < index; step += 1) size /= SCALE_STEP;
   const digits = size >= 100 || index === 0 ? 0 : size >= 10 ? 1 : 2;
-  return `${sign}${size.toFixed(digits)} ${units[index]}`;
+  return `${sign}${size.toFixed(digits)}`;
+};
+
+export const formatScaled = (value: number | null, units: string[]) => {
+  if (value == null || !Number.isFinite(value)) return '--';
+  const index = scaleIndex([value], units.length);
+  return `${formatScaledNumber(value, index)} ${units[index]}`;
 };
 
 export const formatByteRate = (value: number | null) => formatScaled(value, RATE_UNITS);
 
 export const formatBitRate = (value: number | null) => formatScaled(value, BIT_UNITS);
 
-export const formatCountRate = (value: number | null) => {
+export const formatCountNumber = (value: number | null) => {
   if (value == null || !Number.isFinite(value)) return '--';
   const digits = Math.abs(value) >= 100 ? 0 : 2;
-  return `${value.toFixed(digits)} /s`;
+  return value.toFixed(digits);
+};
+
+export const formatCountRate = (value: number | null) => {
+  const number = formatCountNumber(value);
+  return number === '--' ? '--' : `${number} /s`;
 };
 
 export const formatPair = (left: number | null, right: number | null) =>
   `${formatCountRate(left)} / ${formatCountRate(right)}`;
+
+export const formatCountPair = (left: number | null, right: number | null) =>
+  `${formatCountNumber(left)} / ${formatCountNumber(right)}`;
+
+type ColumnFilterValue = readonly unknown[] | null | undefined;
+
+export const operStatusCodes = (value: ColumnFilterValue) => {
+  if (!value?.length) return [];
+  const codes: number[] = [];
+  value.forEach((item) => {
+    if (typeof item !== 'string' && typeof item !== 'number' && typeof item !== 'bigint') return;
+    const code = typeof item === 'number' ? item : Number(item);
+    if (!Number.isInteger(code) || !OPER_CODES.has(code)) return;
+    codes.push(code);
+  });
+  return codes;
+};
+
+export const columnFlagOn = (value: ColumnFilterValue, flag: string) => (
+  Array.isArray(value) && value.some((item) => String(item) === flag)
+);
 
 export interface TrendMetricSpec {
   key: string;
