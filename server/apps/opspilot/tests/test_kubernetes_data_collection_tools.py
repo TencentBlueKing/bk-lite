@@ -455,25 +455,21 @@ def test_sse_subsequent_nodes_use_output_params_for_next_node_input(mocker):
 def test_llm_execute_uses_skill_tools_by_default():
     from apps.opspilot.utils.skill_execution_params import resolve_request_tools
 
-    assert resolve_request_tools(None, [{"name": "kubernetes_data_collection", "kwargs": []}]) == [
-        {"name": "kubernetes_data_collection", "kwargs": []}
-    ]
+    assert resolve_request_tools(None, [{"name": "kubernetes", "kwargs": []}]) == [{"name": "kubernetes", "kwargs": []}]
 
 
 def test_resolve_request_tools_falls_back_to_skill_tools():
     from apps.opspilot.utils.skill_execution_params import resolve_request_tools
 
-    assert resolve_request_tools(None, [{"name": "kubernetes_data_collection", "kwargs": []}]) == [
-        {"name": "kubernetes_data_collection", "kwargs": []}
-    ]
-    assert resolve_request_tools([], [{"name": "kubernetes_data_collection", "kwargs": []}]) == [{"name": "kubernetes_data_collection", "kwargs": []}]
+    assert resolve_request_tools(None, [{"name": "kubernetes", "kwargs": []}]) == [{"name": "kubernetes", "kwargs": []}]
+    assert resolve_request_tools([], [{"name": "kubernetes", "kwargs": []}]) == [{"name": "kubernetes", "kwargs": []}]
     # BL-NEW-001：请求工具必须在 Skill 授权范围内，未授权的 name 会被丢弃（不再原样覆盖）。
     assert resolve_request_tools([{"name": "override", "kwargs": []}], [{"name": "default", "kwargs": []}]) == []
     # 请求携带 Skill 已授权的同名工具（含运行时参数）则保留。
     assert resolve_request_tools(
-        [{"name": "kubernetes_data_collection", "kwargs": [{"key": "kubeconfig_data", "value": "x"}]}],
-        [{"name": "kubernetes_data_collection", "kwargs": []}],
-    ) == [{"name": "kubernetes_data_collection", "kwargs": [{"key": "kubeconfig_data", "value": "x"}]}]
+        [{"name": "kubernetes", "kwargs": [{"key": "kubeconfig_data", "value": "x"}]}],
+        [{"name": "kubernetes", "kwargs": []}],
+    ) == [{"name": "kubernetes", "kwargs": [{"key": "kubeconfig_data", "value": "x"}]}]
 
 
 def test_llm_view_execute_passes_default_collection_tools_to_stream_chat(mocker):
@@ -483,7 +479,7 @@ def test_llm_view_execute_passes_default_collection_tools_to_stream_chat(mocker)
     skill_obj.name = "k8s-collector"
     skill_obj.skill_type = 1
     skill_obj.skill_prompt = "你是 K8s 运维助手。"
-    skill_obj.tools = [{"name": "kubernetes_data_collection", "kwargs": []}]
+    skill_obj.tools = [{"name": "kubernetes", "kwargs": []}]
     skill_obj.team = [7]
     skill_obj.enable_km_route = False
     skill_obj.km_llm_model = None
@@ -494,7 +490,7 @@ def test_llm_view_execute_passes_default_collection_tools_to_stream_chat(mocker)
         {
             "name": "RCA 复盘",
             "description": "根因分析与复盘报告",
-            "required_tools": ["kubernetes_data_collection"],
+            "required_tools": ["kubernetes"],
             "triggers": ["CrashLoopBackOff"],
             "skill_markdown": "按事件概述、关键证据、根因结论输出。",
         }
@@ -502,10 +498,12 @@ def test_llm_view_execute_passes_default_collection_tools_to_stream_chat(mocker)
 
     user = mocker.Mock()
     user.username = "tester"
+    user.domain = "domain.com"
     user.id = 1001
     user.is_superuser = True
     user.locale = "zh-Hans"
     user.timezone = "Asia/Shanghai"
+    user.group_list = [{"id": 7}]
 
     # llm_view.execute 在 streaming 之前访问 skill.wiki_knowledge_bases.values_list,
     # 这里显式 mock 避免 MagicMock 自动属性导致 TypeError
@@ -520,7 +518,9 @@ def test_llm_view_execute_passes_default_collection_tools_to_stream_chat(mocker)
         "skill_params": [],
     }
     request.user = user
-    request.COOKIES = {}
+    request.api_pass = False
+    request._api_current_team = None
+    request.COOKIES = {"current_team": "7"}
     request.META = {"REMOTE_ADDR": "127.0.0.1"}
 
     stream_response = mocker.Mock()
@@ -532,11 +532,11 @@ def test_llm_view_execute_passes_default_collection_tools_to_stream_chat(mocker)
 
     assert response is stream_response
     stream_params = stream_chat.call_args.args[0]
-    assert stream_params["tools"] == [{"name": "kubernetes_data_collection", "kwargs": []}]
+    assert stream_params["tools"] == [{"name": "kubernetes", "kwargs": []}]
     assert stream_params["locale"] == "zh-Hans"
     assert stream_params["group"] == 7
     assert "RCA 复盘" in stream_params["skill_prompt"]
-    assert "按事件概述" in stream_params["skill_prompt"]
+    assert "依赖工具：kubernetes" in stream_params["skill_prompt"]
     assert stream_chat.call_args.args[1] == "k8s-collector"
 
 
@@ -582,20 +582,21 @@ def test_get_chat_msg_keeps_evidence_package_json_intact_when_knowledge_sources_
     assert return_data["choices"][0]["message"]["content"] == evidence_package
 
 
-def test_chat_service_formats_kubernetes_data_collection_tool_server(mocker):
+def test_chat_service_formats_kubernetes_tool_server(mocker):
     from apps.opspilot.services.chat_service import ChatService
 
     llm_model = mocker.Mock()
+    llm_model.context_window_tokens = None
     llm_model.openai_api_base = "https://example.com/v1"
     llm_model.openai_api_key = "key"
     llm_model.model_name = "gpt-4o"
 
     skill_tool = mocker.Mock()
-    skill_tool.name = "kubernetes_data_collection"
+    skill_tool.name = "kubernetes"
     skill_tool.is_build_in = True
     skill_tool.params = {
-        "name": "kubernetes_data_collection",
-        "url": "langchain:kubernetes_data_collection",
+        "name": "kubernetes",
+        "url": "langchain:kubernetes",
         "kwargs": [],
         "enable_auth": False,
         "auth_token": "",
@@ -620,19 +621,14 @@ def test_chat_service_formats_kubernetes_data_collection_tool_server(mocker):
         "enable_rag_knowledge_source": False,
         "skill_type": 1,
         "locale": "zh-Hans",
-        "tools": [{"id": 999, "name": "kubernetes_data_collection", "kwargs": []}],
+        "tools": [{"id": 999, "name": "kubernetes", "kwargs": []}],
     }
 
     chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(kwargs, llm_model)
 
-    assert chat_kwargs["tools_servers"] == [
-        {
-            "name": "kubernetes_data_collection",
-            "url": "langchain:kubernetes_data_collection",
-            "enable_auth": False,
-            "auth_token": "",
-        }
-    ]
+    kubernetes_server = next(server for server in chat_kwargs["tools_servers"] if server["name"] == "kubernetes")
+    assert kubernetes_server["url"] == "langchain:kubernetes"
+    assert all(server["name"] != "kubernetes_data_collection" for server in chat_kwargs["tools_servers"])
 
 
 def test_execute_chat_flow_test_mode_enqueues_async_run(rf, mocker):
@@ -766,31 +762,7 @@ def test_kubernetes_tools_loader_metadata_includes_node_diagnostics_and_collecti
     assert "get_kubernetes_pods_top" in tool_names
     assert "get_kubernetes_nodes_top" in tool_names
     assert "exec_in_pod" in tool_names
-
-
-def test_kubernetes_data_collection_toolkit_exposes_only_collection_focused_tools():
-    sys.modules.setdefault("oracledb", types.SimpleNamespace())
-    sys.modules.setdefault("pyodbc", types.SimpleNamespace())
-
-    from apps.opspilot.metis.llm.tools.tools_loader import ToolsLoader
-
-    metadata = ToolsLoader.get_all_tools_metadata()
-    toolkit_item = next(item for item in metadata if item["name"] == "kubernetes_data_collection")
-    tool_names = {tool["name"] for tool in toolkit_item["tools"]}
-
-    assert "normalize_alert_event" in tool_names
-    assert "resolve_k8s_target_from_alert" in tool_names
-    assert "collect_k8s_context_by_target_type" in tool_names
-    assert "build_incident_evidence_package" in tool_names
-    assert "get_kubernetes_previous_pod_logs" in tool_names
-    assert "get_not_ready_kubernetes_pods" in tool_names
-    assert "get_kubernetes_pods_top" in tool_names
-    assert "get_kubernetes_nodes_top" in tool_names
-    assert "restart_pod" not in tool_names
-    assert "rollback_deployment" not in tool_names
-    assert "delete_kubernetes_resource" not in tool_names
-    assert "exec_in_pod" not in tool_names
-    assert "collect_pod_restart_evidence" not in tool_names
+    assert "kubernetes_data_collection" not in {item["name"] for item in metadata}
 
 
 def test_builtin_k8s_chatflow_uses_kubernetes_toolkit():

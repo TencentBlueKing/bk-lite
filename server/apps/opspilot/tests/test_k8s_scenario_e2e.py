@@ -65,9 +65,9 @@ def _get_gpt4o_model():
 def _get_skill_tool_id() -> int:
     from apps.opspilot.models import SkillTools
 
-    st = SkillTools.objects.filter(name="kubernetes_data_collection").first()
+    st = SkillTools.objects.filter(name="kubernetes").first()
     if not st:
-        logger.error("数据库中未找到 kubernetes_data_collection SkillTools 记录")
+        logger.error("数据库中未找到 kubernetes SkillTools 记录")
         sys.exit(1)
     return st.id
 
@@ -87,7 +87,7 @@ def _build_invoke_params(llm_model, user_message: str, skill_tool_id: int) -> di
         "enable_rag_knowledge_source": False,
         "skill_type": 1,  # BASIC_TOOL 配置值，运行时统一进入 DeepAgent
         "locale": "zh-Hans",
-        "tools": [{"id": skill_tool_id, "name": "kubernetes_data_collection", "kwargs": [{"key": "kubeconfig_data", "value": kubeconfig_data}]}],
+        "tools": [{"id": skill_tool_id, "name": "kubernetes", "kwargs": [{"key": "kubeconfig_data", "value": kubeconfig_data}]}],
         "show_think": False,
     }
 
@@ -522,7 +522,7 @@ def main():
     llm_model = _get_gpt4o_model()
     skill_tool_id = _get_skill_tool_id()
     logger.info("使用模型: %s (id=%s, api_base=%s)", llm_model.name, llm_model.id, llm_model.openai_api_base)
-    logger.info("使用工具集: kubernetes_data_collection (id=%s)", skill_tool_id)
+    logger.info("使用工具集: kubernetes (id=%s)", skill_tool_id)
 
     scenarios = _build_scenarios()
 
