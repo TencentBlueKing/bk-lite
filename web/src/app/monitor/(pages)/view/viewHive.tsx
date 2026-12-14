@@ -34,6 +34,7 @@ import { findByMonitorId } from '@/app/monitor/utils/monitorIds';
 import { shouldSkipPeriodicRefresh } from '@/app/monitor/utils/metricRequestSlot';
 import { fillInstanceListDisplayMetrics } from '@/app/monitor/utils/fillListDisplayMetrics';
 import { ListItem } from '@/types';
+import { GoToIntegrationButton } from './integrationOnboard';
 const { Option } = Select;
 
 const HEXAGON_AREA = 6400; // 格子的面积
@@ -538,6 +539,10 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
     setHexColor(colors);
   };
 
+  const hiveQueryActive = Boolean(node) || unassignedOnly;
+  const showHiveGoToIntegration =
+    pagination.total > 0 || chartData.length > 0 || hiveQueryActive;
+
   return (
     <div className="w-full h-[calc(100vh-216px)]">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-y-3">
@@ -601,6 +606,9 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
               onClick={openHiveModal}
             />
           </div>
+          {showHiveGoToIntegration ? (
+            <GoToIntegrationButton objectId={objectId} />
+          ) : null}
           <TimeSelector
             onlyRefresh
             onFrequenceChange={onFrequenceChange}

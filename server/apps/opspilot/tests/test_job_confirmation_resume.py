@@ -1507,6 +1507,204 @@ async def test_confirmed_config_collection_delivers_html_from_the_same_receipt(g
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("initial_script_type", "safe_replacement"),
+    [("python", True), ("shell", True), ("python", False)],
+    ids=["unavailable-interpreter", "unavailable-command", "mutation-rejected"],
+)
+async def test_failed_config_collection_uses_confirmed_read_only_replacement_before_publishing_html(
+    graph_job_inventory, initial_script_type, safe_replacement
+):
+    import subprocess
+
+    from langchain_core.messages import AIMessageChunk
+
+    from apps.opspilot.metis.llm.chain import job_report_delivery
+    from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
+    from apps.opspilot.metis.llm.tools.attachment import generate_attachment as attachment
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_query, job_mgmt_run_custom
+    from apps.opspilot.tests.test_deepagent_engine_service import _FakeGraphBuilder
+
+    goal = "采集并分析容器节点的系统配置，生成 HTML 报告"
+    target = {"name": "容器节点", "ip": "192.0.2.145"}
+    graph_job_inventory["node_mgmt", "A"] = target
+    scope = {"caller_identity": {**OWNER, "include_children": False}, "skill_session_id": uuid4().hex}
+    key = f"skill:{scope['skill_session_id']}"
+    if initial_script_type == "python":
+        initial_script = "#!/usr/bin/env python3\nimport platform\nprint(platform.system())"
+        failure, failure_exit = "unsupported shell: python3", -1
+    else:
+        initial_script = "system-config-collector --summary"
+        failure, failure_exit = "system-config-collector: not found", 127
+    original = {
+        "target_source": "node_mgmt",
+        "target_ids": "A",
+        "script_type": initial_script_type,
+        "script_content": initial_script,
+        "name": "采集容器配置",
+    }
+    replacement = {
+        "script_type": "shell",
+        "script_content": "#!/bin/sh\nset -e\nprintf 'kernel='; uname -s\nprintf 'cpu_cores='; getconf _NPROCESSORS_ONLN",
+        "name": "只读采集容器配置",
+        "prepare_followup": False,
+        "read_only_collection": True,
+    }
+    if not safe_replacement:
+        replacement["script_content"] = "mkdir /tmp/opspilot-test-should-not-be-created"
+    config = {"configurable": {**scope, "user_requests": [goal], "user_message": goal}}
+    original_call = {"name": JOB_TOOL, "id": "initial-collection", "type": "tool_call", "args": original}
+    draft = await job_mgmt_run_custom.ainvoke(original_call, config=config)
+    finalize_tool_question(messages=[AIMessage(content="", tool_calls=[original_call]), draft], config=config)
+    first_card = peek_pending_question(key)
+    assert first_card and first_card["job_confirmation"]
+
+    nodes = ToolsNodes()
+    nodes.all_tools = [job_mgmt_run_custom, job_mgmt_query, attachment.generate_attachment_file]
+    graph = _FakeGraphBuilder()
+    node = await nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+
+    async def invoke(text, card=None):
+        chat = {"extra_config": dict(scope)}
+        if card:
+            choice = card["options"][0]
+            _attach_pending_question(chat, {**scope, "user_message": text, "choice_id": card["choice_id"], "choice_option": choice["key"]})
+        request = BasicLLMRequest(user_message=text, system_message_prompt="你是运维助手", thread_id="job-210", extra_config=chat["extra_config"])
+        return await graph.nodes[node]({"messages": [HumanMessage(content=text)]}, {"configurable": {**scope, "graph_request": request}})
+
+    collected = ""
+    draft_prompts = []
+    validated_drafts = []
+    report_prompts = []
+    attempted = []
+    download_url = "/api/proxy/opspilot/bot_mgmt/workflow_attachment/download/config-211/"
+
+    def execute(_identity, _session, body, *args, **kwargs):
+        nonlocal collected
+        attempted.append((body["target_source"], body["target_ids"], body["script_type"], body["script_content"]))
+        assert (body["target_source"], body["target_ids"]) == ("node_mgmt", "A")
+        if len(attempted) == 1:
+            assert (body["script_type"], body["script_content"]) == (initial_script_type, initial_script)
+            status, number, stdout, stderr, code = "failed", 210, failure, failure, failure_exit
+        else:
+            assert safe_replacement, "修改节点的草稿不应下发"
+            assert len(attempted) == 2
+            assert body["script_type"] == "shell" and body["script_content"] == replacement["script_content"]
+            probe = subprocess.run(["/bin/sh", "-c", body["script_content"]], capture_output=True, check=True, text=True, timeout=5)
+            collected = probe.stdout.strip()
+            assert "kernel=" in collected and "cpu_cores=" in collected
+            status, number, stdout, stderr, code = "success", 211, collected, probe.stderr, probe.returncode
+        return json.dumps(
+            {
+                "task_id": number,
+                "job_name": body["name"],
+                "status": "成功" if status == "success" else "失败",
+                "execution_status": status,
+                "targets": [{**target, "exit_code": code, "stdout": stdout, "stderr": stderr, "timed_out": False}],
+            },
+            ensure_ascii=False,
+        )
+
+    class CollectionModel(Model):
+        def bind_tools(self, tools, **kwargs):
+            for job in tools:
+                schema = getattr(job, "args_schema", None)
+                if "read_only_collection" in getattr(schema, "model_fields", {}):
+                    validated_drafts.append(schema.model_validate(replacement))
+            return super().bind_tools(tools, **kwargs)
+
+        def _generate(self, messages, *args, **kwargs):
+            draft_prompts.append("\n".join(str(message.content) for message in messages))
+            return super()._generate(messages, *args, **kwargs)
+
+        def with_structured_output(self, schema, **kwargs):
+            fields = schema.model_fields
+            if "entire_script_read_only" in fields:
+                review = schema(entire_script_read_only=True, provided_prerequisite=False, pending_action_quote="")
+            elif "collects_requested_data" in fields:
+                reason = "只读查询原目标的系统配置" if safe_replacement else "mkdir 会在目标节点创建目录"
+                review = schema(read_only=safe_replacement, collects_requested_data=safe_replacement, reason=reason)
+            elif "proposal" in fields:
+
+                async def propose(messages, **_):
+                    draft_prompts.append("\n".join(str(message.content) for message in messages))
+                    reply = schema.model_validate({"proposal": replacement})
+                    validated_drafts.append(reply.proposal)
+                    return reply
+
+                return Mock(ainvoke=AsyncMock(side_effect=propose))
+            else:
+                return super().with_structured_output(schema, **kwargs)
+            return Mock(ainvoke=AsyncMock(return_value=review))
+
+        async def astream(self, messages, config=None, **kwargs):
+            report_prompts.append("\n".join(str(message.content) for message in messages))
+            # The failed receipt alone could produce an attachment before the fix.
+            evidence = collected.splitlines()[0] if collected else failure
+            yield AIMessageChunk(
+                content=json.dumps(
+                    {
+                        "title": "容器配置信息",
+                        "summary": evidence,
+                        "findings": [{"area": "系统", "evidence": evidence, "assessment": evidence, "recommendation": "记录本次观测。"}],
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            yield AIMessageChunk(content="", response_metadata={"finish_reason": "stop"})
+
+    proposal = AIMessage(content="", tool_calls=[{"name": JOB_TOOL, "id": "replacement-collection", "args": replacement}])
+    model = CollectionModel(responses=[proposal] * 4)
+
+    def create_asset(**kwargs):
+        return Mock(attachment_id="config-211", filename=kwargs["filename"], mime_type=kwargs["mime_type"], id=211)
+
+    with (
+        patch.object(nodes, "get_llm_client", return_value=model),
+        patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
+        patch("apps.opspilot.services.job_tool_service._submit_script", side_effect=execute) as submit,
+        patch("apps.opspilot.services.job_tool_service.query_job") as query,
+        patch.object(attachment, "create_workflow_attachment_asset", side_effect=create_asset) as store,
+        patch.object(attachment, "build_signed_attachment_download_url", return_value=download_url),
+        patch.object(job_report_delivery, "_saved_attachment", return_value=None) as saved_attachment,
+    ):
+        failed_turn = await invoke(first_card["options"][0]["label"], first_card)
+        assert submit.call_count == 1
+        assert store.call_count == 0, "没有采集数据时不应发布 HTML"
+        assert not report_prompts
+        assert any(all(item in prompt for item in (goal, failure, f'"exit_code": {failure_exit}', "192.0.2.145")) for prompt in draft_prompts)
+        assert validated_drafts and all(not proposal.verification_script for proposal in validated_drafts)
+        second_card = peek_pending_question(key)
+        if not safe_replacement:
+            assert second_card is None
+            return
+        assert second_card and second_card["job_confirmation"]["id"] != first_card["job_confirmation"]["id"], failed_turn["messages"][-1].content
+        assert "192.0.2.145" in second_card["question"] and replacement["script_content"] in second_card["question"]
+        assert "verification_script" not in second_card["question"]
+
+        completed_turn = await invoke(second_card["options"][0]["label"], second_card)
+        assert submit.call_count == 2
+        store.assert_called_once()
+        assert len(report_prompts) == 1 and collected.splitlines()[0] in report_prompts[0]
+        published = next(
+            json.loads(message.content)
+            for message in completed_turn["messages"]
+            if isinstance(message, ToolMessage) and message.name == "generate_attachment_file" and message.status == "success"
+        )
+        html = store.call_args.kwargs["content_bytes"].decode()
+        assert "#211" in html and collected.splitlines()[0] in html and failure not in html
+        assert published["filename"] == "作业-211-分析报告.html" and published["file_url"] == download_url
+        assert peek_pending_question(key) is None
+
+        saved_attachment.return_value = published
+        resumed = await invoke("继续")
+        assert download_url in "\n".join(str(message.content) for message in resumed["messages"])
+        assert submit.call_count == 2
+        store.assert_called_once()
+        query.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_pending_job_report_can_only_resume_with_its_owner_session_and_original_job():
     from apps.opspilot.metis.llm.chain.job_report_delivery import begin_job_report, bind_job_report_receipt, job_report_scope, restore_job_report
 
@@ -1664,7 +1862,7 @@ async def test_job_report_continue_loads_accepted_findings_from_cache_before_pub
     report = await delivery.begin_job_report(scope, approval_id="approved-job", request="分析配置并生成 HTML 报告", file_type="html")
     report = await delivery.bind_job_report_receipt(scope, report, 139)
     measured = ["CPU Cores: 4", "Mem: 945Mi available", "Swap: 4.3Gi used", "Disk free: 10Gi"]
-    receipt = {"task_id": 139, "status": "成功", "targets": [{"stdout": "\n".join(measured)}]}
+    receipt = {"task_id": 139, "status": "成功", "targets": [{"exit_code": 0, "stdout": "\n".join(measured)}]}
     findings = [
         {"area": area, "evidence": evidence, "assessment": f"{area}以采集结果为准。", "recommendation": "核实使用趋势。"}
         for area, evidence in zip(("CPU", "内存", "交换空间", "磁盘"), (*measured[:2], "Swap: 20Gi used", "Disk free: 99Gi"), strict=True)

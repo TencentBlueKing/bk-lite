@@ -38,6 +38,7 @@ import {
   getDerivativeObjectNames
 } from '@/app/monitor/utils/monitorObject';
 import { findByMonitorId, sameMonitorId } from '@/app/monitor/utils/monitorIds';
+import { wirelessApModelKind } from '@/app/monitor/utils/wirelessAp';
 import { shouldSkipPeriodicRefresh } from '@/app/monitor/utils/metricRequestSlot';
 import { fillInstanceListDisplayMetrics } from '@/app/monitor/utils/fillListDisplayMetrics';
 import { getAssetSearchPlaceholderKey } from '@/app/monitor/utils/assetSearchPlaceholder';
@@ -57,6 +58,10 @@ import {
   readUrlTableSort,
   resolveColonyAfterEnumLoad
 } from './viewListUrlPrefill';
+import {
+  GoToIntegrationButton,
+  hasActiveInstanceQuery
+} from './integrationOnboard';
 const { Option } = Select;
 
 const ViewList: React.FC<ViewListProps> = ({
@@ -108,6 +113,7 @@ const ViewList: React.FC<ViewListProps> = ({
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const openedChainRef = useRef('');
   const [tableLoading, setTableLoading] = useState<boolean>(false);
+  const [instancesLoaded, setInstancesLoaded] = useState(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [selectedInstanceIds, setSelectedInstanceIds] = useState<React.Key[]>([]);
   const [groupChoices, setGroupChoices] = useState<Array<{ id: number; name: string; is_default?: boolean }>>([]);
@@ -131,22 +137,59 @@ const ViewList: React.FC<ViewListProps> = ({
       title: t('common.action'),
       key: INSTANCE_VIEW_ACTION_KEY,
       dataIndex: INSTANCE_VIEW_ACTION_KEY,
-      width: 180,
+      width: 240,
       fixed: 'right',
-      render: (_, record) => (
-        <>
-          <Button
-            className="mr-[10px]"
-            type="link"
-            onClick={() => openViewModal(record)}
-          >
-            {t('common.detail')}
-          </Button>
-          <Button type="link" onClick={() => linkToDetial(record)}>
-            {t('monitor.views.dashboard')}
-          </Button>
-        </>
-      )
+      render: (_, record) => {
+        const apObject = objects.find((item) => item.name === 'Wireless AP');
+        const parentLabel = record.instance_id_values?.[0];
+        const showApList =
+          currentObjectName === 'Wireless' &&
+          Boolean(apObject && parentLabel) &&
+          wirelessApModelKind(String(record.instance_id || '')) !== 'other';
+        return (
+          <span className="inline-flex items-center">
+            <Button
+              className="h-auto px-0"
+              type="link"
+              onClick={() => openViewModal(record)}
+            >
+              {t('common.detail')}
+            </Button>
+            <span
+              className="mx-2 h-3 w-px shrink-0 bg-[var(--color-border-2)]"
+              aria-hidden
+            />
+            <Button
+              className="h-auto px-0"
+              type="link"
+              onClick={() => linkToDetial(record)}
+            >
+              {t('monitor.views.dashboard')}
+            </Button>
+            {showApList && apObject ? (
+              <>
+                <span
+                  className="mx-2 h-3 w-px shrink-0 bg-[var(--color-border-2)]"
+                  aria-hidden
+                />
+                <Button
+                  className="h-auto px-0"
+                  type="link"
+                  onClick={() => {
+                    const params = new URLSearchParams({
+                      objId: String(apObject.id),
+                      'vm_params.instance_id': String(parentLabel),
+                    });
+                    router.push(`/monitor/view?${params.toString()}`);
+                  }}
+                >
+                  {t('monitor.views.wirelessApList', 'AP 列表')}
+                </Button>
+              </>
+            ) : null}
+          </span>
+        );
+      }
     }
   ];
   const [tableColumn, setTableColumn] = useState<ColumnItem[]>(columns);
@@ -507,6 +550,7 @@ const ViewList: React.FC<ViewListProps> = ({
       setFixedColumnPreference(null);
       setTableColumn(columns);
       setTableData([]);
+      setInstancesLoaded(false);
       setPagination((prev: Pagination) => ({
         ...prev,
         current: 1
@@ -932,6 +976,7 @@ const ViewList: React.FC<ViewListProps> = ({
         objectId === currentObjectIdRef.current
       ) {
         setTableLoading(false);
+        setInstancesLoaded(true);
       }
     }
   };
@@ -1065,6 +1110,21 @@ const ViewList: React.FC<ViewListProps> = ({
     }));
   };
 
+  const instanceQueryActive = hasActiveInstanceQuery({
+    searchText,
+    unassignedOnly,
+    colony,
+    node,
+    columnFilters
+  });
+  const showEmptyInstanceGuide =
+    instancesLoaded &&
+    !tableLoading &&
+    tableData.length === 0 &&
+    pagination.total === 0 &&
+    !instanceQueryActive;
+  const showToolbarGoToIntegration = instancesLoaded && !showEmptyInstanceGuide;
+
   const handleNodeChange = (id: string) => {
     setNode(id);
     nodeRef.current = id;
@@ -1177,6 +1237,9 @@ const ViewList: React.FC<ViewListProps> = ({
               ) : null}
             </span>
           </Permission>
+          {showToolbarGoToIntegration ? (
+            <GoToIntegrationButton objectId={objectId} />
+          ) : null}
           <TimeSelector
             onlyRefresh
             className="[&>div]:!ml-0"
@@ -1229,6 +1292,9 @@ const ViewList: React.FC<ViewListProps> = ({
         </Form>
       </OperateModal>
       <div className="min-h-0 flex-1 overflow-hidden">
+      {currentObjectName === 'Wireless AP' && !tableLoading && tableData.length === 0
+        ? renderWirelessApEmpty(colony[0] || '', t)
+        : null}
       <CustomTable
         scroll={{
           x: 'max-content'
@@ -1256,6 +1322,20 @@ const ViewList: React.FC<ViewListProps> = ({
         }}
         onSelectFields={handleSelectFields}
         onChange={handleTableChange}
+        locale={
+          showEmptyInstanceGuide
+            ? {
+              emptyText: (
+                <div className="flex flex-col items-center gap-2 py-6">
+                  <span className="text-xs leading-4 text-[var(--color-text-3)]">
+                    {t('monitor.views.emptyInstanceGuide')}
+                  </span>
+                  <GoToIntegrationButton objectId={objectId} variant="primary" />
+                </div>
+              )
+            }
+            : undefined
+        }
       ></CustomTable>
       </div>
       <ViewModal
@@ -1274,4 +1354,20 @@ const ViewList: React.FC<ViewListProps> = ({
     </div>
   );
 };
+function renderWirelessApEmpty(
+  parentId: string,
+  t: (key: string, fallback?: string) => string
+) {
+  const kind = wirelessApModelKind(parentId);
+  if (!parentId || kind === 'other') return null;
+  const message =
+    kind === 'unsupported'
+      ? t('monitor.views.wirelessApUnsupported', '该型号未采集逐 AP 数据')
+      : t(
+        'monitor.views.wirelessApEmpty',
+        '尚未发现 AP。升级前接入的 AC 需要重新下发采集配置'
+      );
+  return <Alert className="mb-2" type="info" showIcon message={message} />;
+}
+
 export default ViewList;

@@ -798,3 +798,31 @@ def test_full_text_string_sn_survives_other_models_table_sn(ft_token, monkeypatc
     finally:
         probe.delete()
         client._graph = previous_graph
+
+
+def test_full_text_survives_unscoped_list_properties(ft_token, monkeypatch):
+    """采集节点 model_id 对不上排除 token 时，List 属性不得让 toString 把查询打成 500。"""
+    monkeypatch.setattr(
+        ExcludeFieldsCache,
+        "get_exclude_fields",
+        classmethod(lambda cls: ["host|organization"]),
+    )
+    client = FalkorDBClient()
+    assert client.connect()
+    probe = client._client.select_graph("probe_fulltext_list_guard")
+    previous_graph = client._graph
+    client._graph = probe
+    name = ft_token + "-docker"
+    try:
+        _mk_instance(client, name, model_id="docker", organization=[1, 2])
+        # 不匹配的 List 节点必须一起扫到，否则 ANY 可能在字符串命中后提前结束，掩盖 toString(List)。
+        _mk_instance(client, "list-only-noise", model_id="nic", organization=[9, 8], tag=["a", "b"])
+        names = {row.get("inst_name") for row in client.full_text(ft_token)}
+        assert name in names
+        stats = client.full_text_stats(ft_token)
+        assert any(item["model_id"] == "docker" and item["count"] >= 1 for item in stats["model_stats"])
+        page = client.full_text_by_model(ft_token, model_id="docker")
+        assert any(row.get("inst_name") == name for row in page["data"])
+    finally:
+        probe.delete()
+        client._graph = previous_graph

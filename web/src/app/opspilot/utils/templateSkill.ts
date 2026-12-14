@@ -79,7 +79,6 @@ export function buildTemplateSkillPayload(
     guide: template.guide,
     enable_conversation_history: template.enable_conversation_history,
     conversation_window_size: template.conversation_window_size,
-    run_model_call_limit: template.run_model_call_limit,
     temperature: template.temperature,
     show_think: template.show_think,
     enable_suggest: template.enable_suggest,

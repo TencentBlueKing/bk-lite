@@ -303,7 +303,17 @@ class ExecutionService:
         if script is not None and not timeout_explicit:
             # 未显式传 timeout 时回退到脚本库定义的超时时间
             timeout = script.timeout
-        resolved_params = ScriptParamsService.resolve_params(data.get("params", []), script=script)
+        submitted_params = list(data.get("params") or [])
+        default_source = script
+        # Playbook 未改参数按当前定义回填；加密默认值在作业平台解密，不从流程定义读取。
+        if (
+            default_source is None
+            and playbook is not None
+            and submitted_params
+            and all(isinstance(item, dict) and isinstance(item.get("is_modified"), bool) for item in submitted_params)
+        ):
+            default_source = playbook
+        resolved_params = ScriptParamsService.resolve_params(submitted_params, script=default_source)
 
         if playbook is not None:
             # Playbook 模式：params 存为 JSON 字符串，保留完整 key-value 关系

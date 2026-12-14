@@ -3,7 +3,7 @@ CMDB model_config.xlsx 默认 tag 字段回归测试
 
 业务背景:
 - 4 大目标分类(应用主机/中间件/数据库/物理设备)下的内置模型应统一开启 tag 标签属性
-- 192 个 tag 模型:attr_type='tag', option 含 mode=free, attr_group='基本信息',
+- 193 个 tag 模型:attr_type='tag', option 含 mode=free, attr_group='基本信息',
   is_required=False, editable=True, is_only=False
 - 6 个 Azure 已有 tag 模型保持 attr_type='str'
 - 腾讯云相关内置模型统一为 attr_type='tag' 且 mode=free
@@ -81,16 +81,16 @@ def _list_target_models(sheets: dict) -> list:
 
 @pytest.mark.unit
 def test_target_categories_yield_190_models():
-    """4 大目标分类下应为 198 个内置模型(含存储口、Redfish 控制器/电源、TKE/VPN/NAT，不含已下线 BMC)。"""
+    """4 大目标分类下应为 199 个内置模型(含 PolarDB、存储口、Redfish 控制器/电源、TKE/VPN/NAT，不含已下线 BMC)。"""
     sheets = _load_sheets()
     target_models = _list_target_models(sheets)
-    assert len(target_models) == 198, f"4 类目标分类下应为 198 个内置模型,实际 {len(target_models)}"
+    assert len(target_models) == 199, f"4 类目标分类下应为 199 个内置模型,实际 {len(target_models)}"
 
 
 @pytest.mark.unit
 def test_target_models_have_attr_sheets_with_tag_attribute():
     """
-    198 个目标模型在 model_config.xlsx 中都应有 attr-{model_id} sheet,
+    199 个目标模型在 model_config.xlsx 中都应有 attr-{model_id} sheet,
     且含 attr_id='tag' 的属性。
     """
     sheets = _load_sheets()
@@ -118,7 +118,7 @@ def test_target_models_have_attr_sheets_with_tag_attribute():
 @pytest.mark.unit
 def test_new_tag_attributes_use_tag_type_and_free_mode():
     """
-    192 个 tag 模型（含从 str 迁来的腾讯云模型）:
+    193 个 tag 模型（含 PolarDB 与从 str 迁来的腾讯云模型）:
     - attr_type='tag'(专用类型,非 str)
     - option 含 mode=free
     - attr_group='基本信息'
@@ -126,7 +126,7 @@ def test_new_tag_attributes_use_tag_type_and_free_mode():
     sheets = _load_sheets()
     target_models = _list_target_models(sheets)
     new_models = [m for m in target_models if m not in AZURE_STR_TAG_MODELS]
-    assert len(new_models) == 192, f"应为 192 个 tag 模型,实际 {len(new_models)}"
+    assert len(new_models) == 193, f"应为 193 个 tag 模型,实际 {len(new_models)}"
 
     wrong_type = []
     wrong_group = []

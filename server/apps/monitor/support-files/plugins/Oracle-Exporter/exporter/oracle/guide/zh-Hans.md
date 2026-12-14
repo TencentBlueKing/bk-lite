@@ -54,7 +54,8 @@ GRANT SELECT ON V_$ASM_ALIAS TO <monitor_user>;
 GRANT SELECT ON V_$ASM_DISKGROUP TO <monitor_user>;
 GRANT SELECT ON V_$ASM_FILE TO <monitor_user>;
 -- 采集归档日志：V_$ARCHIVE_DEST，以及用于确认归档模式的 V_$DATABASE。单实例已开启归档时也可单独授予。
--- 归档目的地在 ASM 磁盘组时，还需要 V_$ASM_DISKGROUP（磁盘组容量本身已在默认授权里使用 V_$ASM_DISKGROUP_STAT）。
+-- 本地快速恢复区还需要 V_$RECOVERY_FILE_DEST。ASM 磁盘组还需要 V_$ASM_DISKGROUP。
+GRANT SELECT ON V_$RECOVERY_FILE_DEST TO <monitor_user>;
 -- 采集 Data Guard：V_$DATAGUARD_STATS。打开 Data Guard 时同样需要 V_$DATABASE。
 -- 传输延迟和应用延迟只在物理备库上有数。授权仍在配对主库执行，采集要连到备库。
 GRANT SELECT ON V_$DATAGUARD_STATS TO <monitor_user>;
@@ -105,9 +106,9 @@ SELECT database_role, open_mode FROM v$database;
 
 ### RAC 与 ASM
 
-RAC 的用户和授权属于数据库，不属于某个节点。在任一已打开的实例上授权一次即可。每个要单独展示的实例仍按自己的主机和 `service_name` 建采集，账号用同一个。
+RAC 的用户和授权属于数据库，不属于某个节点。在任一已打开的实例上授权一次即可。每个要单独展示的实例仍按自己的主机和 `service_name` 建采集，账号用同一个。Oracle 11.2 及以后打开「采集 RAC」即可，授权仍是 `GV_$INSTANCE`。
 
-ASM 指标通过数据库会话查询 `V$ASM_` 视图，不单独登录 `+ASM`。未使用 ASM 时保持「采集 ASM」关闭。归档目的地在 ASM 磁盘组上时，打开「采集归档日志」还需要 `V_$ASM_DISKGROUP`。
+ASM 指标通过数据库会话查询 `V$ASM_` 视图，不单独登录 `+ASM`。未使用 ASM 时保持「采集 ASM」关闭。归档在 ASM 磁盘组上时授予 `V_$ASM_DISKGROUP`，统计磁盘组容量。归档在本地快速恢复区时授予 `V_$RECOVERY_FILE_DEST`，统计恢复区限额和已用空间。恢复区以外的目录没有归档空间指标。
 
 ## 接入前校验
 
@@ -136,7 +137,7 @@ nc -vz db.example.com 1521
 | 间隔 | 是 | 采集周期，单位秒，默认 `60`。 |
 | 采集 ASM | 否 | 默认关闭。未使用 ASM 时保持关闭。开启前授予对应视图权限，避免无效查询和额外开销。 |
 | 采集 RAC | 否 | 默认关闭。单实例未部署 RAC 时保持关闭。开启前授予对应视图权限，避免无效查询和额外开销。 |
-| 采集归档日志 | 否 | 默认关闭。未开启归档时保持关闭。单实例若已开启归档日志，可单独打开。开启前授予对应视图权限。 |
+| 采集归档日志 | 否 | 默认关闭。未开启归档时保持关闭。单实例若已开启归档日志，可单独打开。ASM 磁盘组授予 `V_$ASM_DISKGROUP`；本地快速恢复区授予 `V_$RECOVERY_FILE_DEST`。 |
 | 采集 Data Guard | 否 | 默认关闭。未部署 Data Guard 时保持关闭。传输延迟和应用延迟只在物理备库上采集；授权在配对主库的同一容器执行，等日志应用到备库后再打开。 |
 | 查询超时 | 否 | 单次查询最长等待时间，单位秒，默认 `5`。 |
 | 最大打开连接 | 否 | 同时打开的数据库连接上限，默认 `10`。 |
@@ -177,6 +178,6 @@ curl --fail --silent --show-error "http://127.0.0.1:9161/metrics"
 
 - 登录成功不等于具备全部动态性能视图权限；按采集日志中的实际查询错误补齐最小读取权限。
 - 磁盘组容量、剩余和使用率随默认采集出现。磁盘读写和按文件类型占用只在「采集 ASM」打开且账号具备视图权限时出现。RAC 和 Data Guard 指标只在对应开关打开且账号具备视图权限时出现。单实例未部署这些组件时保持对应开关关闭。
-- 归档日志指标在「采集归档日志」打开且账号具备视图权限时出现。单实例若已开启归档日志，可单独打开该开关。
+- 归档空间在「采集归档日志」打开后出现。ASM 磁盘组统计磁盘组容量；本地快速恢复区统计恢复区限额。恢复区以外的目录没有这三项。
 - 未启用的特性保持关闭，避免无效查询和额外开销。
 - 表空间、会话和资源指标依赖的视图不同，需分别核对权限与目标实例是否提供数据。物理备库保持 `MOUNTED` 时没有表空间、不可用索引和无效对象，见「不同架构下的授权位置」。

@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import UserInstancePermissionTab, { ruleReplaceConfirmConfig } from '../userInstancePermissionTab';
 
@@ -165,8 +165,9 @@ describe('UserInstancePermissionTab', () => {
       />,
     );
 
-    expect(screen.getByText('system.user.form.pickExistingRule')).not.toBeNull();
-    expect(screen.getByText('system.user.form.createRule')).not.toBeNull();
+    expect(screen.getByText('system.user.form.addRule')).not.toBeNull();
+    expect(screen.queryByText('system.user.form.createRule')).toBeNull();
+    expect(screen.queryByText('system.user.form.pickExistingRule')).toBeNull();
     expect(screen.getAllByText('system.permission.app').length).toBeGreaterThan(0);
     expect(screen.getAllByText('system.user.form.rule').length).toBeGreaterThan(0);
     expect(screen.getAllByText('system.user.form.ruleRange').length).toBeGreaterThan(0);
@@ -223,7 +224,8 @@ describe('UserInstancePermissionTab', () => {
         onApplyOrgRules={vi.fn()}
       />,
     );
-    screen.getByText('system.user.form.createRule').click();
+    fireEvent.click(screen.getByText('system.user.form.addRule'));
+    fireEvent.click(await screen.findByText('system.user.form.createRule'));
     await waitFor(() => {
       expect(screen.getByTestId('user-rule-form')).toBeTruthy();
     });
@@ -261,8 +263,11 @@ describe('UserInstancePermissionTab', () => {
     expect(onApplyOrgRules).toHaveBeenCalledWith('10', {});
   });
 
-  it('opens the original multi-app data permission modal to pick existing rules', async () => {
-    getGroupDataRule.mockResolvedValue([]);
+  it('opens the data permission modal and keeps create at the bottom', async () => {
+    getGroupDataRule.mockResolvedValue([
+      { id: 7, name: '广州主机', app: 'cmdb', rules: {} },
+      { id: 8, name: 'Ops 规则', app: 'opspilot', rules: {} },
+    ]);
     render(
       <UserInstancePermissionTab
         selectedGroups={['10']}
@@ -276,10 +281,24 @@ describe('UserInstancePermissionTab', () => {
         onApplyOrgRules={vi.fn()}
       />,
     );
-    screen.getByText('system.user.form.pickExistingRule').click();
-    await waitFor(() => {
-      expect(screen.getByText('system.permission.setDataPermission')).toBeTruthy();
+    fireEvent.click(screen.getByText('system.user.form.addRule'));
+    expect(await screen.findByText('system.permission.setDataPermission')).toBeTruthy();
+    expect(screen.getByText('system.user.form.createRule')).toBeTruthy();
+    expect(screen.queryByPlaceholderText('system.user.form.searchRule')).toBeNull();
+    await screen.findAllByText('system.permission.fullPermission');
+    const cmdbRow = screen.getByText('cmdb').closest('tr');
+    expect(cmdbRow).toBeTruthy();
+    fireEvent.mouseDown(within(cmdbRow as HTMLElement).getByRole('combobox'));
+    const dropdown = await waitFor(() => {
+      const node = document.querySelector('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+      expect(node).toBeTruthy();
+      return node as HTMLElement;
     });
+    fireEvent.click(within(dropdown).getByText('system.user.form.create'));
+    await waitFor(() => {
+      expect(screen.getByTestId('user-rule-form')).toBeTruthy();
+    });
+    expect(ruleForm.props.app).toBe('cmdb');
   });
 
   it('shows Agent range labels and hides zero-count modules', async () => {

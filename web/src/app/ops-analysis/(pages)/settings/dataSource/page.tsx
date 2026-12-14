@@ -296,7 +296,7 @@ const Datasource: React.FC = () => {
       title: t('dataSource.sourceType'),
       dataIndex: 'source_type',
       key: 'source_type',
-      width: 140,
+      width: 100,
       render: (value: DataSourceSourceType | string) =>
         sourceTypeLabels[(value || 'nats') as DataSourceSourceType] || value || '-',
     },
@@ -311,19 +311,19 @@ const Datasource: React.FC = () => {
       title: t('dataSource.describe'),
       dataIndex: 'desc',
       key: 'desc',
-      width: 200,
+      width: 256,
     },
     {
       title: t('dataSource.createdTime'),
       dataIndex: 'created_at',
       key: 'created_at',
-      width: 180,
+      width: 164,
       render: (text: string) => (text ? convertToLocalizedTime(text) : '-'),
     },
     {
       title: t('common.actions'),
       key: 'operation',
-      width: 150,
+      width: 190,
       fixed: 'right' as const,
       render: (_: unknown, row: DatasourceItem) => (
         <div className="space-x-4">
@@ -427,7 +427,6 @@ const Datasource: React.FC = () => {
       rowKey="id"
       pagination={pagination}
       tableLoading={loading}
-      scroll={{ y: 'calc(100vh - 411px)' }}
       tableProps={{ onChange: handleTableChange }}
       modal={(
         <>

@@ -86,11 +86,22 @@ def test_format_properties_escapes():
 def test_fulltext_exclude_clause_scopes_tokens():
     clause, params = ExcludeFieldsCache.fulltext_exclude_clause(["switch|sn", "bare", "laptop|sn"], parameterized=True)
     assert "n.model_id + '|' + key" in clause
+    assert "NOT (" in clause
+    assert "IN $fulltext_exclude_tokens" in clause
+    assert "none(" not in clause
     assert params["fulltext_exclude_tokens"] == ["switch|sn", "laptop|sn"]
     literal, literal_params = ExcludeFieldsCache.fulltext_exclude_clause(["switch|sn"], parameterized=False)
     assert literal_params == {}
     assert "'switch|sn'" in literal
     assert "bare" not in literal
+    assert "none(" not in literal
+    assert "NOT (" in literal
+
+
+def test_fulltext_exclude_clause_empty_tokens_keeps_membership_check():
+    clause, params = ExcludeFieldsCache.fulltext_exclude_clause([], parameterized=True)
+    assert clause == "NOT ((n.model_id + '|' + key) IN $fulltext_exclude_tokens)"
+    assert params["fulltext_exclude_tokens"] == []
 
 
 def test_format_properties_params():
@@ -947,6 +958,9 @@ def test_full_text_merges_permission_params_dict(patch_exclude):
     assert c._graph.last_params["list1"] == [1]
     assert c._graph.last_params["search_term"] == "nginx"
     assert "n.model_id + '|' + key" in c._graph.last_query
+    assert "NOT (" in c._graph.last_query
+    assert "IN $fulltext_exclude_tokens" in c._graph.last_query
+    assert "none(" not in c._graph.last_query
     assert c._graph.last_params["fulltext_exclude_tokens"] == ["host|organization", "switch|sn"]
 
 
@@ -978,6 +992,20 @@ def test_full_text_by_model(patch_exclude):
     assert out["data"][0]["inst_name"] == "h1"
 
 
+def test_full_text_by_model_skips_count_when_disabled(patch_exclude):
+    nodes = [FakeNode(1, ["instance"], {"inst_name": "h1", "model_id": "host"})]
+
+    def result(cql, params):
+        assert "COUNT(n)" not in cql
+        return _entity_result(nodes)
+
+    c = _client(result)
+    out = c.full_text_by_model("h1", "host", page=1, page_size=10, include_count=False)
+    assert "total" not in out
+    assert out["data"][0]["inst_name"] == "h1"
+    assert len(c._graph.calls) == 1
+
+
 def test_full_text_by_model_requires_model_id(patch_exclude):
     c = _client()
     with pytest.raises(BaseAppException):
@@ -988,6 +1016,44 @@ def test_full_text_by_model_bad_page(patch_exclude):
     c = _client()
     with pytest.raises(BaseAppException):
         c.full_text_by_model("h", "host", page=0)
+
+
+def _assert_fulltext_skips_non_scalars(query: str):
+    assert "toString(CASE WHEN typeof(n[key]) IN" in query
+    assert "'String'" in query
+    assert "THEN n[key] ELSE NULL END" in query
+    assert "toString(n[key])" not in query
+
+
+def test_full_text_skips_list_and_map_before_tostring(patch_exclude):
+    c = _client(_entity_result([]))
+    c.full_text("h1")
+    _assert_fulltext_skips_non_scalars(c._graph.last_query)
+
+    c.full_text_stats("h")
+    _assert_fulltext_skips_non_scalars(c._graph.last_query)
+
+    def result(cql, params):
+        if "COUNT(n)" in cql:
+            return FakeResultSet([("total", "total")], [[0]])
+        return _entity_result([])
+
+    paged = _client(result)
+    paged.full_text_by_model("h1", "host")
+    _assert_fulltext_skips_non_scalars(paged._graph.calls[0][0])
+    _assert_fulltext_skips_non_scalars(paged._graph.calls[1][0])
+
+
+def test_full_text_skips_non_scalars_when_not_parameterized(patch_exclude):
+    c = _client(_entity_result([]))
+    c.ENABLE_PARAMETERIZATION = False
+    c.full_text("h1", case_sensitive=True)
+    _assert_fulltext_skips_non_scalars(c._graph.last_query)
+    assert "CONTAINS 'h1'" in c._graph.last_query
+
+    c.full_text_stats("h", case_sensitive=True)
+    _assert_fulltext_skips_non_scalars(c._graph.last_query)
+    assert "= 'h'" in c._graph.last_query
 
 
 # --------------------------------------------------------------------------

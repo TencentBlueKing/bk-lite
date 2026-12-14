@@ -26,7 +26,8 @@ REPORT_TYPES = frozenset({"html", "md", "txt", "pdf", "docx", "pptx"})
 REPORT_TOOL = "generate_attachment_file"
 REPORT_ATTACHMENT_ID = "job-report"
 _CONTINUE = re.compile(r"(?:go|继续(?:吧|执行|生成(?:报告)?|发布(?:报告)?|完成报告)?|重试(?:发布|生成)?|resume|continue)[。.!！\s]*", re.I)
-_TERMINAL_STATES = {"成功", "失败", "部分失败", "已超时", "已取消"}
+_REPORTABLE_STATES = {"成功", "部分失败"}
+_TERMINAL_STATES = _REPORTABLE_STATES | {"失败", "已超时", "已取消"}
 _COMPLETE_STREAM_REASONS = {"stop", "end_turn", "stop_sequence", "completed"}
 _JSON_FENCE = re.compile(r"```(?:json)?[^\S\n]*\n(.*?)\n?```", re.IGNORECASE | re.DOTALL)
 _EVIDENCE_LENGTH = 550
@@ -40,7 +41,7 @@ class JobReportFindingFields(BaseModel):
 
 
 class JobReportFinding(JobReportFindingFields):
-    evidence: str = Field(min_length=1, max_length=_EVIDENCE_LENGTH, description="逐字引用单个目标的 stdout 或 stderr，保留值与单位")
+    evidence: str = Field(min_length=1, max_length=_EVIDENCE_LENGTH, description="逐字引用单个目标成功采集的 stdout，保留值与单位")
 
 
 class JobReportDraft(BaseModel):
@@ -65,6 +66,8 @@ class JobReportTask(BaseModel):
     file_type: str
     task_id: int | None = None
     job_status: str = ""
+    coverage_note: str = ""
+    collection_verified: bool = False
     draft: JobReportDraft | None = None
     analysis_draft: JobReportDraft | None = None
 
@@ -158,13 +161,16 @@ def _lines(text: str) -> str:
     return " ".join(text.split())
 
 
-def _evidence_sources(receipt: dict) -> list[str]:
+def _collected_report_targets(targets: list) -> list[dict]:
     return [
-        _lines(target[key])
-        for target in receipt.get("targets") or []
+        target
+        for target in targets
         if isinstance(target, dict)
-        for key in ("stdout", "stderr")
-        if isinstance(target.get(key), str) and target[key].strip()
+        and type(target.get("exit_code")) is int
+        and target["exit_code"] == 0
+        and not target.get("timed_out")
+        and isinstance(target.get("stdout"), str)
+        and target["stdout"].strip()
     ]
 
 
@@ -227,16 +233,14 @@ def _indexed_receipt(receipt: dict) -> tuple[dict, dict[int, str]]:
         if not isinstance(target, dict):
             continue
         indexed = dict(target)
-        for key in ("stdout", "stderr"):
-            if not isinstance(target.get(key), str):
-                continue
+        if isinstance(target.get("stdout"), str):
             snippets = []
-            for line in target[key].splitlines():
+            for line in target["stdout"].splitlines():
                 for snippet in wrap(_lines(line), width=_EVIDENCE_LENGTH, break_on_hyphens=False):
                     index = len(evidence) + 1
                     evidence[index] = snippet
                     snippets.append(f"{index}: {snippet}")
-            indexed[key] = snippets
+            indexed["stdout"] = snippets
         targets.append(indexed)
     return {**receipt, "targets": targets}, evidence
 
@@ -347,10 +351,10 @@ def _report_markdown(report: JobReportTask) -> str:
     parts = [
         f"# {_lines(draft.title)}",
         f"数据来源：作业 #{report.task_id} · {report.job_status}",
-        "## 结论",
-        draft.summary,
-        "## 配置分析与建议",
     ]
+    if report.coverage_note:
+        parts.append(report.coverage_note)
+    parts.extend(["## 结论", draft.summary, "## 配置分析与建议"])
     for item in draft.findings:
         evidence = _lines(item.evidence).replace("`", "'")
         parts.extend((f"### {_lines(item.area)}", f"实测证据：`{evidence}`", f"判断：{item.assessment}", f"建议：{item.recommendation}"))
@@ -380,45 +384,27 @@ def _attachment_call(report: JobReportTask, call_id: str) -> AIMessage:
     return AIMessage(content="", tool_calls=[{"name": REPORT_TOOL, "args": args, "id": call_id}])
 
 
+def _no_report_data(job: str, task_id: int, status: str, reason="没有取得可用于报告分析的采集输出") -> tuple[list, str, str]:
+    from apps.opspilot.services.job_tool_service import _job_result_url
+
+    return [], f"{job}回执状态为「{status}」。{reason}，本次未生成报告。\n\n[查看作业记录]({_job_result_url(task_id)})", reason
+
+
+def _delivered_report_answer(job: str, report: JobReportTask) -> str:
+    parts = [f"已根据{job}交付 {report.file_type.upper()} 报告。"]
+    if report.coverage_note:
+        parts.append(f"作业回执状态为「{report.job_status}」。{report.coverage_note}")
+    parts.append(report.draft.summary)
+    return "\n\n".join(parts)
+
+
 async def deliver_job_report(*, scope, report, config, model, publisher, receipt, allow_query, progress) -> tuple[list, str, str]:
     """Return attachment messages, the user conclusion and an optional plan failure reason."""
     job = f"作业 #{report.task_id}"
     if publisher is None:
         return [], f"{job}已返回。当前没有使用附件发布工具的权限。", "附件发布工具不可用"
 
-    if report.draft is None:
-        await progress("analyzing_report")
-        if not allow_query and (not receipt or receipt.get("task_id") != report.task_id):
-            return [], f"{job}的回执需要查询授权，当前无法继续分析。", "缺少作业回执查询授权"
-        try:
-            receipt = receipt if receipt and receipt.get("task_id") == report.task_id else await _read_job_receipt(config, report.task_id)
-        except Exception as exc:
-            reason = f"作业回执查询失败（{type(exc).__name__}）"
-            return [], f"{job}的{reason}。回复「继续」可按原作业号恢复。", reason
-        if receipt.get("status") not in _TERMINAL_STATES:
-            return [], f"{job}尚未取得可分析的终态回执。回复「继续」可查询同一作业。", "尚无作业终态回执"
-        sources = _evidence_sources(receipt)
-        if not sources:
-            return [], f"{job}已返回，回执缺少可分析的标准输出和错误输出。", "回执没有可分析的输出"
-
-        async def save_checkpoint(candidate: JobReportDraft) -> bool:
-            current = await restore_job_report(scope)
-            if current is None or current.execution_id != report.execution_id:
-                return False
-            await sync_to_async(_save_task)(scope, current.model_copy(update={"analysis_draft": candidate}))
-            return True
-
-        draft, reason = await _draft_report(model, config, report, receipt, sources, checkpoint=save_checkpoint)
-        if draft is None:
-            return [], f"{job}已返回，报告分析尚未完成。{reason}。回复「继续」可沿用这份回执。", reason
-        current = await restore_job_report(scope)
-        if current is None or current.execution_id != report.execution_id:
-            return [], f"{job}已返回，本会话已切换到另一项报告任务。", "报告任务已切换"
-        report.draft = draft
-        report.analysis_draft = None
-        report.job_status = receipt["status"]
-        await sync_to_async(_save_task)(scope, report)
-    else:
+    if report.draft is not None:
         saved = await sync_to_async(_saved_attachment)(report)
         if saved:
             call_id = uuid4().hex
@@ -427,7 +413,52 @@ async def deliver_job_report(*, scope, report, config, model, publisher, receipt
                 ToolMessage(content=json.dumps(saved, ensure_ascii=False), name=REPORT_TOOL, tool_call_id=call_id),
             ]
             if attachment_delivery_receipt(messages, report.file_type):
-                return messages, f"已根据{job}交付 {report.file_type.upper()} 报告。\n\n{report.draft.summary}", ""
+                return messages, _delivered_report_answer(job, report), ""
+
+    if report.draft is None or not report.collection_verified:
+        await progress("analyzing_report")
+        if not allow_query and (not receipt or receipt.get("task_id") != report.task_id):
+            return [], f"{job}的回执需要查询授权，当前无法继续分析。", "缺少作业回执查询授权"
+        try:
+            receipt = receipt if receipt and receipt.get("task_id") == report.task_id else await _read_job_receipt(config, report.task_id)
+        except Exception as exc:
+            reason = f"作业回执查询失败（{type(exc).__name__}）"
+            return [], f"{job}的{reason}。回复「继续」可按原作业号恢复。", reason
+        status = receipt.get("status")
+        if status not in _TERMINAL_STATES:
+            return [], f"{job}尚未取得可分析的终态回执。回复「继续」可查询同一作业。", "尚无作业终态回执"
+        targets = receipt.get("targets")
+        if status not in _REPORTABLE_STATES or not isinstance(targets, list) or not (collected := _collected_report_targets(targets)):
+            return _no_report_data(job, report.task_id, status)
+        sources = [_lines(target["stdout"]) for target in collected]
+        draft = report.draft
+        if draft is None:
+            report_receipt = {**receipt, "targets": collected}
+
+            async def save_checkpoint(candidate: JobReportDraft) -> bool:
+                current = await restore_job_report(scope)
+                if current is None or current.execution_id != report.execution_id:
+                    return False
+                await sync_to_async(_save_task)(scope, current.model_copy(update={"analysis_draft": candidate}))
+                return True
+
+            draft, reason = await _draft_report(model, config, report, report_receipt, sources, checkpoint=save_checkpoint)
+            if draft is None:
+                return [], f"{job}已返回，报告分析尚未完成。{reason}。回复「继续」可沿用这份回执。", reason
+        elif not all(_has_report_evidence(finding, sources) for finding in draft.findings):
+            return _no_report_data(job, report.task_id, status, "已保存草稿的引用缺少对应的采集输出")
+
+        current = await restore_job_report(scope)
+        if current is None or current.execution_id != report.execution_id:
+            return [], f"{job}已返回，本会话已切换到另一项报告任务。", "报告任务已切换"
+        report.draft = draft
+        report.analysis_draft = None
+        report.job_status = status
+        report.collection_verified = True
+        report.coverage_note = ""
+        if status == "部分失败" or len(collected) < len(targets):
+            report.coverage_note = f"本报告覆盖 {len(collected)}/{len(targets)} 个目标的采集数据，逐目标结果详见作业记录。"
+        await sync_to_async(_save_task)(scope, report)
 
     await progress("publishing_report")
     call_id = uuid4().hex
@@ -460,4 +491,4 @@ async def deliver_job_report(*, scope, report, config, model, publisher, receipt
     if not attachment_delivery_receipt(messages, report.file_type):
         reason = "附件工具未返回匹配格式的下载回执"
         return messages, f"{job}的分析已保存。{reason}。回复「继续」可恢复发布。", reason
-    return messages, f"已根据{job}交付 {report.file_type.upper()} 报告。\n\n{report.draft.summary}", ""
+    return messages, _delivered_report_answer(job, report), ""

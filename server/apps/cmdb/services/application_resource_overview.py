@@ -35,6 +35,7 @@ DATABASE_MODELS = {
     "influxdb",
     "aliyun_mysql",
     "aliyun_pgsql",
+    "aliyun_polardb",
     "aliyun_redis",
     "aliyun_mongodb",
     "qcloud_mysql",

@@ -1,15 +1,27 @@
-import React from 'react';
-import { Button, Popconfirm, Popover, Tag } from 'antd';
-import { ColumnsType } from 'antd/es/table';
+import React, { Fragment } from 'react';
+import { Button, Popconfirm, Popover } from 'antd';
+import { ColumnType } from 'antd/es/table';
 import PermissionWrapper from '@/components/permission';
-import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
+import UserAvatar from '@/components/user-avatar';
 import type { Key } from 'react';
 import type { ChangeUserStatusAction, UserDataType } from '@/app/system-manager/types/user';
-import { getRandomColor } from '@/app/system-manager/utils';
 import { isModuleBuiltinRole, moduleRoleLabel } from '@/app/system-manager/utils/moduleRoles';
 import { canDirectlyDeleteUser } from '@/app/system-manager/utils/userDeleteGuards';
 
 const VISIBLE_APP_ROLE_ROWS = 2;
+const APP_ADMIN_ROLE = 'admin';
+const PLATFORM_AUDITOR_ROLE = 'auditor';
+
+const platformIdentityLabel = (
+  name: string,
+  t: TableColumnsProps['t'],
+) => {
+  if (name === APP_ADMIN_ROLE) return t('system.user.form.superuser', '超级管理员');
+  if (name === PLATFORM_AUDITOR_ROLE) return t('system.user.form.auditor', '超级审计员');
+  return null;
+};
+
+const isPlatformIdentity = (name: string) => name === APP_ADMIN_ROLE || name === PLATFORM_AUDITOR_ROLE;
 
 type EncodedRole = string | { name?: string };
 
@@ -25,16 +37,19 @@ interface AppRoleLine {
   tags: AppRoleTag[];
 }
 
+const UNSCOPED_APP_KEY = 'default';
+
 const splitEncodedRole = (role: EncodedRole) => {
   const encoded = (typeof role === 'string' ? role : role.name || '').trim();
   const parts = encoded.split('@@');
   if (parts.length >= 2) {
+    const appKey = parts.slice(0, -1).join('@@');
     return {
-      appKey: parts.slice(0, -1).join('@@'),
+      appKey: appKey || UNSCOPED_APP_KEY,
       roleName: parts[parts.length - 1],
     };
   }
-  return { appKey: 'default', roleName: encoded };
+  return { appKey: UNSCOPED_APP_KEY, roleName: encoded };
 };
 
 const collectAppRoleLines = (
@@ -61,69 +76,143 @@ const collectAppRoleLines = (
   return order.map((appKey) => ({
     appKey,
     appLabel: appDisplayNameMap.get(appKey) || appKey,
-    tags: (namesByApp.get(appKey) || []).map((name) => ({
-      name,
-      label: moduleRoleLabel(name, t),
-      module: isModuleBuiltinRole(name),
-    })),
+    tags: (namesByApp.get(appKey) || [])
+      .map((name) => ({
+        name,
+        label: (appKey === UNSCOPED_APP_KEY ? platformIdentityLabel(name, t) : null) || moduleRoleLabel(name, t),
+        module: isModuleBuiltinRole(name),
+      }))
+      .sort((left, right) => {
+        const rank = (tag: AppRoleTag) => (isPlatformIdentity(tag.name) ? 0 : tag.module ? 1 : 2);
+        return rank(left) - rank(right);
+      }),
   }));
 };
 
-function AppRoleTags({ tags, grow = false }: { tags: AppRoleTag[]; grow?: boolean }) {
+const APP_NAME_CLASS = 'text-xs leading-5 text-[var(--color-text-1)]';
+const ROLE_CHIP_CLASS = 'inline-flex h-5 items-center rounded bg-[var(--color-fill-2)] px-1.5 text-xs leading-5 text-[var(--color-text-2)]';
+const SUPERUSER_CHIP_CLASS = 'inline-flex h-5 items-center gap-1 rounded px-1.5 text-xs font-medium leading-5';
+const SUPERUSER_CHIP_STYLE = { backgroundColor: '#F1F3F5', color: '#475569' };
+const POPOVER_NAME_CLASS = 'text-xs leading-[22px] text-[var(--color-text-1)]';
+const POPOVER_CHIP_CLASS = 'inline-flex h-[22px] items-center rounded bg-[var(--color-fill-2)] px-1.5 text-xs leading-[22px] text-[var(--color-text-2)]';
+const POPOVER_SUPERUSER_CLASS = 'inline-flex h-[22px] items-center gap-1 rounded px-1.5 text-xs font-medium leading-[22px]';
+
+function ShieldCheckIcon() {
   return (
-    <span className={grow ? 'flex min-w-0 flex-1 flex-wrap items-center gap-1' : 'flex flex-wrap items-center gap-1'}>
-      {tags.map((tag) => (
-        tag.module ? (
-          <span key={tag.name} className="text-xs leading-5 text-[var(--color-primary)]">{tag.label}</span>
-        ) : (
-          <Tag
-            key={tag.name}
-            className="m-0 border-0 bg-[var(--color-fill-2)] text-xs text-[var(--color-text-2)]"
-          >
-            {tag.label}
-          </Tag>
-        )
-      ))}
-    </span>
+    <svg
+      viewBox="0 0 24 24"
+      className="h-3 w-3 shrink-0"
+      aria-hidden
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+      <path d="m9 12 2 2 4-4" />
+    </svg>
+  );
+}
+
+function EyeIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-3 w-3 shrink-0"
+      aria-hidden
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
   );
 }
 
 function AppRoleLines({
   lines,
-  expandLabel,
+  t,
   fitContent = false,
 }: {
   lines: AppRoleLine[];
-  expandLabel?: string;
+  t: TableColumnsProps['t'];
   fitContent?: boolean;
 }) {
-  const visible = expandLabel ? lines.slice(0, VISIBLE_APP_ROLE_ROWS) : lines;
-  const showExpand = Boolean(expandLabel) && lines.length > VISIBLE_APP_ROLE_ROWS;
+  const hiddenCount = Math.max(0, lines.length - VISIBLE_APP_ROLE_ROWS);
+  const showExpand = !fitContent && hiddenCount > 0;
+  const visible = showExpand ? lines.slice(0, VISIBLE_APP_ROLE_ROWS) : lines;
   return (
-    <div className={fitContent ? 'flex w-max flex-col gap-1' : 'flex w-full flex-col gap-1'}>
-      {visible.map((line, index) => (
-        <div key={line.appKey} className={fitContent ? 'flex items-start gap-2' : 'flex w-full items-start gap-2'}>
-          <span className="shrink-0 text-xs leading-5 text-[var(--color-text-1)]">{line.appLabel}</span>
-          <AppRoleTags tags={line.tags} grow={!fitContent} />
-          {showExpand && index === visible.length - 1 && (
-            <Popover
-              placement="bottomRight"
-              trigger="click"
-              arrow={false}
-              autoAdjustOverflow={false}
-              content={<AppRoleLines lines={lines} fitContent />}
+    <div
+      className="w-max"
+      style={{
+        display: 'inline-grid',
+        gridTemplateColumns: 'max-content max-content',
+        columnGap: 16,
+        rowGap: 4,
+        alignItems: 'center',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {visible.map((line, index) => {
+        const expand = showExpand && index === visible.length - 1 ? (
+          <Popover
+            placement="bottomRight"
+            trigger="hover"
+            arrow={false}
+            autoAdjustOverflow
+            getPopupContainer={() => document.body}
+            content={<AppRoleLines lines={lines} t={t} fitContent />}
+          >
+            <button
+              type="button"
+              className="ml-1 cursor-pointer border-0 bg-transparent p-0 text-xs leading-5 text-[var(--color-primary)]"
+              onClick={(event) => event.stopPropagation()}
             >
-              <button
-                type="button"
-                className="ml-auto shrink-0 cursor-pointer border-0 bg-transparent p-0 text-xs leading-5 text-[var(--color-primary)]"
-                onClick={(event) => event.stopPropagation()}
-              >
-                {expandLabel}
-              </button>
-            </Popover>
-          )}
-        </div>
-      ))}
+              {t('common.expand', '展开')}
+            </button>
+          </Popover>
+        ) : null;
+        const unscoped = line.appKey === UNSCOPED_APP_KEY;
+        const platformTags = unscoped ? line.tags.filter((tag) => isPlatformIdentity(tag.name)) : [];
+        const roleTags = platformTags.length > 0
+          ? line.tags.filter((tag) => !isPlatformIdentity(tag.name))
+          : line.tags;
+        const chipClass = fitContent ? POPOVER_CHIP_CLASS : ROLE_CHIP_CLASS;
+        const superuserClass = fitContent ? POPOVER_SUPERUSER_CLASS : SUPERUSER_CHIP_CLASS;
+        const identityLabel = (tag: AppRoleTag) => (
+          <span key={tag.name} className={superuserClass} style={SUPERUSER_CHIP_STYLE}>
+            {tag.name === APP_ADMIN_ROLE ? <ShieldCheckIcon /> : <EyeIcon />}
+            {tag.label}
+          </span>
+        );
+        const tags = (
+          <span className="flex items-center gap-1">
+            {roleTags.map((tag) => (
+              <span key={tag.name} className={chipClass}>{tag.label}</span>
+            ))}
+            {expand}
+          </span>
+        );
+        const platformLabel = platformTags.length === 1 ? (
+          identityLabel(platformTags[0])
+        ) : platformTags.length > 1 ? (
+          <span className="flex items-center gap-1">
+            {platformTags.map((tag) => identityLabel(tag))}
+          </span>
+        ) : null;
+        return (
+          <Fragment key={line.appKey}>
+            {platformLabel || (unscoped ? tags : (
+              <span className={fitContent ? POPOVER_NAME_CLASS : APP_NAME_CLASS}>{line.appLabel}</span>
+            ))}
+            {platformLabel || !unscoped ? tags : <span />}
+          </Fragment>
+        );
+      })}
     </div>
   );
 }
@@ -150,37 +239,21 @@ export const createUserTableColumns = ({
   onChangeUserStatus,
   otpEnabled = false,
   convertToLocalizedTime,
-}: TableColumnsProps): ColumnsType<UserDataType> => {
+}: TableColumnsProps): Array<ColumnType<UserDataType> & { lockWidth?: boolean }> => {
   return [
     {
       title: t('system.user.table.username'),
       dataIndex: 'username',
       width: 200,
       fixed: 'left',
-      render: (text: string, record: UserDataType) => {
-        const color = getRandomColor();
-        return (
-          <div className="flex h-[17px] min-w-0 items-center">
-            <span
-              className="mr-1 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-[10px] text-center leading-5 text-[var(--color-bg)]"
-              style={{ backgroundColor: color }}
-            >
-              {text?.substring(0, 1)}
-            </span>
-            <div
-              className="min-w-0 cursor-pointer truncate text-[var(--color-primary)]"
-              role="button"
-              tabIndex={0}
-              onClick={() => onOpenDetail(record.key)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') onOpenDetail(record.key);
-              }}
-            >
-              <EllipsisWithTooltip text={text} className="min-w-0 truncate" />
-            </div>
-          </div>
-        );
-      },
+      render: (text: string, record: UserDataType) => (
+        <UserAvatar
+          userId={record.id || record.key}
+          userName={text}
+          avatarUrl={record.avatar_url}
+          onNameClick={() => onOpenDetail(record.key)}
+        />
+      ),
     },
     {
       title: t('system.user.table.lastName'),
@@ -252,6 +325,7 @@ export const createUserTableColumns = ({
       title: t('system.user.table.role'),
       dataIndex: 'roles',
       width: 300,
+      lockWidth: true,
       render: (_roles: UserDataType['roles'], record: UserDataType) => {
         const lines = collectAppRoleLines(
           record.roles,
@@ -260,12 +334,7 @@ export const createUserTableColumns = ({
           t,
         );
         if (lines.length === 0) return null;
-        return (
-          <AppRoleLines
-            lines={lines}
-            expandLabel={lines.length > VISIBLE_APP_ROLE_ROWS ? t('common.expand', '展开') : undefined}
-          />
-        );
+        return <AppRoleLines lines={lines} t={t} />;
       },
     },
     {

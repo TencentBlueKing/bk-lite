@@ -29,7 +29,7 @@ import {
   LogPolicyType
 } from './policyRouteUtils';
 import { useCommon } from '@/app/log/context/common';
-import { formatUserDisplayName } from '@/utils/userDisplay';
+import { userAvatarIdentity } from '@/utils/userDisplay';
 
 const Strategy: React.FC = () => {
   const { t } = useTranslation();
@@ -78,10 +78,7 @@ const Strategy: React.FC = () => {
       key: 'created_by',
       render: (_, { created_by }) =>
         created_by ? (
-          <UserAvatar
-            userName={formatUserDisplayName(created_by, userList)}
-            size="small"
-          />
+          <UserAvatar {...userAvatarIdentity(created_by, userList)} />
         ) : (
           <>--</>
         )

@@ -37,6 +37,19 @@ def _kwargs(history):
     }
 
 
+def test_format_chat_server_kwargs_keeps_the_editing_dashboard_id():
+    model = LLMModel.objects.create(name="chat-edit-id", vendor=_vendor(), model="gpt-4", context_window_tokens=200_000)
+    kwargs = _kwargs([])
+    kwargs["skill_type"] = SkillTypeChoices.BASIC_TOOL
+    kwargs["editing_dashboard_id"] = 7
+    kwargs["dashboard_canvas"] = {"widgets": [], "groups": []}
+
+    chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(kwargs, model)
+
+    assert chat_kwargs["extra_config"]["editing_dashboard_id"] == 7
+    assert chat_kwargs["extra_config"]["dashboard_canvas"] == {"widgets": [], "groups": []}
+
+
 def test_format_chat_server_kwargs_injects_derived_budget_and_keeps_count_window():
     model = LLMModel.objects.create(name="chat-200k", vendor=_vendor(), model="gpt-4", context_window_tokens=200_000)
     history = [{"event": "user", "message": f"turn-{index}"} for index in range(11)]
@@ -103,14 +116,14 @@ def test_knowledge_chat_does_not_include_attachment_tool():
     assert "【附件生成】" not in chat_kwargs["system_message_prompt"]
 
 
-def test_format_chat_server_kwargs_passes_run_model_call_limit():
+def test_format_chat_server_kwargs_ignores_legacy_run_model_call_limit():
     model = LLMModel.objects.create(name="chat-call-limit", vendor=_vendor(), model="gpt-4", context_window_tokens=8_000)
     kwargs = _kwargs([])
     kwargs["run_model_call_limit"] = 6
 
     chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(kwargs, model)
 
-    assert chat_kwargs["run_model_call_limit"] == 6
+    assert "run_model_call_limit" not in chat_kwargs
 
 
 def test_file_injection_truncates_inside_knowledge_budget_and_keeps_derived_budget():

@@ -62,9 +62,38 @@
   --bk-webchat-dock-width: 0px;
 }
 
+/* 表格文字层级只作用于表。浅色按指定色值，暗色按同一层级用白色透明度。 */
+:root {
+  --table-text: #344054;
+  --table-text-secondary: #667085;
+  --table-text-placeholder: #98a2b3;
+}
+
+html.dark {
+  --table-text: rgba(255, 255, 255, 0.88);
+  --table-text-secondary: rgba(255, 255, 255, 0.55);
+  --table-text-placeholder: rgba(255, 255, 255, 0.38);
+}
+
 /* 行框锁 22px。middle、large 字号 14px，small 字号 13px。表头字重 500，颜色走主题 token。 */
 .ant-table-wrapper .ant-table {
   line-height: 22px;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr > td {
+  color: var(--table-text);
+  font-weight: 400;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr > td [class*='color-text-3']:not(a):not(button):not(.ant-btn):not(.ant-tag) {
+  color: var(--table-text-secondary);
+  font-weight: 400;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr > td [class*='color-text-4']:not(a):not(button):not(.ant-btn):not(.ant-tag),
+.ant-table-wrapper .table-placeholder {
+  color: var(--table-text-placeholder);
+  font-weight: 400;
 }
 
 .ant-table-wrapper .ant-table-thead > tr > th {

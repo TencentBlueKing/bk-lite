@@ -18,6 +18,7 @@ vi.mock('@/app/opspilot/api/skill', () => ({
   useSkillApi: () => ({
     fetchSkillDetail: async () => ({
       name: '巡检助手', introduction: '集群巡检', team: [1], usage_team: [1], llm_model: 4,
+      run_model_call_limit: 5,
       tools: [{ id: 7, name: 'kubernetes', kwargs: [{ key: 'kubernetes_instances', value: 'saved-clusters' }] }],
     }),
     fetchSkillTools: async () => [{ id: 8, name: 'ssh', params: { kwargs: [] } }],
@@ -42,6 +43,7 @@ afterEach(cleanup);
 it('saves added management and usage organizations without submitting the unavailable Kubernetes binding', async () => {
   render(<SkillSettingsPage />);
   await screen.findByDisplayValue('巡检助手');
+  expect(screen.queryByText('skill.runModelCallLimit')).toBeNull();
   const exportButton = screen.getByRole('button', { name: 'common.export' });
   const saveButton = screen.getByRole('button', { name: 'common.save' });
   expect(exportButton.compareDocumentPosition(saveButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -53,11 +55,13 @@ it('saves added management and usage organizations without submitting the unavai
   expect(id).toBe('17');
   expect(payload).toMatchObject({ team: [1, 2], usage_team: [1, 2, 3] });
   expect(payload).not.toHaveProperty('tools');
+  expect(payload).not.toHaveProperty('run_model_call_limit');
 });
 
 it('shows import notes left by the agent list', async () => {
   sessionStorage.setItem('opspilot-agent-import-notes', JSON.stringify(['名称已调整为「助手 2」']));
   render(<SkillSettingsPage />);
+  await screen.findByDisplayValue('巡检助手');
   expect(await screen.findByText('名称已调整为「助手 2」')).toBeTruthy();
   expect(sessionStorage.getItem('opspilot-agent-import-notes')).toBeNull();
 });

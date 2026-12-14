@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from apps.workflow.services.job_execution_inputs import job_execution_source
 from apps.workflow.services.job_operations import execute_custom_script
 from apps.workflow.services.target_resolver import RpcTargetGateway, TargetGateway, resolve_target_fields
 
@@ -38,12 +39,14 @@ def _trusted_execution_context(inputs: dict[str, Any]) -> tuple[int, dict[str, s
 
 def execute(inputs: dict[str, Any], *, gateway: TargetGateway | None = None, executor=None) -> dict[str, Any]:
     team, actor = _trusted_execution_context(inputs)
+    mode, _script_id, _playbook_id = job_execution_source(inputs, require_temporary_script=True)
     targets = inputs.get("targets")
     if not isinstance(targets, list):
         raise ValueError("作业执行目标非法")
-    script_type = str(inputs.get("script_type") or "")
-    if script_type not in {"shell", "python", "bat", "powershell"}:
-        raise ValueError("脚本类型非法")
+    if mode == "temporary":
+        script_type = str(inputs.get("script_type") or "")
+        if script_type not in {"shell", "python", "bat", "powershell"}:
+            raise ValueError("脚本类型非法")
     references = [_target_reference(target) for target in targets]
     authoritative_gateway = gateway or RpcTargetGateway(
         team=team,

@@ -33,7 +33,7 @@ import Permission from '@/components/permission';
 import { cloneDeep } from 'lodash';
 import { useCommon } from '@/app/monitor/context/common';
 import usePermissions from '@/hooks/usePermissions';
-import { formatUserDisplayName } from '@/utils/userDisplay';
+import { userAvatarIdentity } from '@/utils/userDisplay';
 import {
   getPolicyNameDisambiguation
 } from '@/app/monitor/utils/policyDisplayName';
@@ -140,10 +140,7 @@ const Strategy: React.FC = () => {
       key: 'created_by',
       render: (_, { created_by }) =>
         created_by ? (
-          <UserAvatar
-            userName={formatUserDisplayName(created_by, userList)}
-            size="small"
-          />
+          <UserAvatar {...userAvatarIdentity(created_by, userList)} />
         ) : (
           <>--</>
         )

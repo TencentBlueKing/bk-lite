@@ -451,31 +451,6 @@ def test_progressive_tools_env_defaults_enabled(monkeypatch):
     assert is_progressive_tools_enabled() is True
 
 
-def test_run_model_call_limit_env(monkeypatch):
-    from apps.opspilot.metis.llm.middleware.tool_runtime import get_planned_execution_run_model_call_limit
-
-    monkeypatch.delenv("OPSPILOT_DEEPAGENT_RUN_MODEL_CALL_LIMIT", raising=False)
-    assert get_planned_execution_run_model_call_limit() == 10
-    monkeypatch.setenv("OPSPILOT_DEEPAGENT_RUN_MODEL_CALL_LIMIT", "12")
-    assert get_planned_execution_run_model_call_limit() == 12
-    monkeypatch.setenv("OPSPILOT_DEEPAGENT_RUN_MODEL_CALL_LIMIT", "0")
-    assert get_planned_execution_run_model_call_limit() == 10
-    monkeypatch.setenv("OPSPILOT_DEEPAGENT_RUN_MODEL_CALL_LIMIT", "abc")
-    assert get_planned_execution_run_model_call_limit() == 10
-
-
-def test_run_model_call_limit_prefers_skill_config(monkeypatch):
-    from apps.opspilot.metis.llm.middleware.planned_execution_limits import resolve_planned_execution_run_model_call_limit
-
-    monkeypatch.setenv("OPSPILOT_DEEPAGENT_RUN_MODEL_CALL_LIMIT", "12")
-    assert resolve_planned_execution_run_model_call_limit(SimpleNamespace(run_model_call_limit=6)) == 6
-    assert resolve_planned_execution_run_model_call_limit(SimpleNamespace(run_model_call_limit=0)) == 12
-    assert resolve_planned_execution_run_model_call_limit(SimpleNamespace()) == 12
-    monkeypatch.delenv("OPSPILOT_DEEPAGENT_RUN_MODEL_CALL_LIMIT", raising=False)
-    assert resolve_planned_execution_run_model_call_limit(SimpleNamespace(run_model_call_limit=0)) == 10
-    assert resolve_planned_execution_run_model_call_limit(SimpleNamespace(run_model_call_limit=8)) == 8
-
-
 def test_max_tokens_budget_env_and_request(monkeypatch):
     from apps.opspilot.metis.llm.middleware.planned_execution_limits import (
         get_planned_execution_max_tokens_budget,
@@ -492,31 +467,18 @@ def test_max_tokens_budget_env_and_request(monkeypatch):
     assert get_planned_execution_max_tokens_budget() == 0
 
 
-def test_planned_execution_limit_middleware_messages_and_continue():
-    from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
+def test_planned_execution_resume_ignores_historical_model_call_limit():
     from apps.opspilot.metis.llm.middleware.planned_execution_limits import (
         LIMIT_MARKER_MODEL_CALLS,
-        LIMIT_MARKER_TOKEN_BUDGET,
-        PlannedExecutionLimitMiddleware,
-        build_limit_exceeded_message,
         detect_limit_kind,
+        scrub_exhausted_limit_claims,
         scrub_limit_markers_from_summary,
     )
 
-    model_msg = build_limit_exceeded_message("model_calls", used=10, limit=10)
-    assert LIMIT_MARKER_MODEL_CALLS in model_msg
-    assert "模型调用次数已达上限" in model_msg
-    token_msg = build_limit_exceeded_message("token_budget", used=100, limit=100)
-    assert LIMIT_MARKER_TOKEN_BUDGET in token_msg
-
-    from langchain_core.messages import AIMessage
-
+    model_msg = f"当前步骤模型调用次数已达上限（10/10），本步骤暂时停止。{LIMIT_MARKER_MODEL_CALLS}"
     assert detect_limit_kind([AIMessage(content=model_msg)]) == "model_calls"
-    assert detect_limit_kind([AIMessage(content=token_msg)]) == "token_budget"
     assert LIMIT_MARKER_MODEL_CALLS not in scrub_limit_markers_from_summary(model_msg)
     assert "暂时停止" not in scrub_limit_markers_from_summary(model_msg)
-
-    from apps.opspilot.metis.llm.middleware.planned_execution_limits import scrub_exhausted_limit_claims
 
     history = (
         "趋势已汇总。\n" "步骤「预测」已达模型调用次数上限，是否继续执行？\n\n" "已有结论：22 台主机命中数为 0。\n" "1. 继续\n" "2. 结束本步骤\n" "唯一路径是按 instance_id 再拉时序，但本会话工具调用次数已达上限，这一步未能执行。"
@@ -530,81 +492,63 @@ def test_planned_execution_limit_middleware_messages_and_continue():
     assert "按 instance_id 再拉时序" in scrubbed
     assert "这一步未能执行" not in scrubbed
 
+
+def test_planned_execution_token_budget_warns_and_stops():
+    from apps.opspilot.metis.llm.middleware.planned_execution_limits import PlannedExecutionLimitMiddleware, detect_limit_kind
+
     accumulator = TokenUsageAccumulator()
+    middleware = PlannedExecutionLimitMiddleware(token_budget=100, soft_budget_ratio=0.8, accumulator=accumulator)
+    state = {"messages": []}
+    accumulator.total_tokens = 79
+    assert middleware.before_model(state, None) is None
+
+    accumulator.total_tokens = 80
+    warning = middleware.before_model(state, None)
+    assert isinstance(warning["messages"][0], HumanMessage)
+    assert "累计 token 已接近上限" in warning["messages"][0].content
+    assert middleware.before_model(state, None) is None
+
     accumulator.total_tokens = 100
-    middleware = PlannedExecutionLimitMiddleware(
-        run_limit=2,
-        token_budget=100,
-        soft_budget_ratio=0.8,
-        accumulator=accumulator,
-    )
-    hard = middleware.before_model({"run_model_call_count": 0, "messages": []}, None)
-    assert hard is not None
-    assert hard["jump_to"] == "end"
-    assert LIMIT_MARKER_TOKEN_BUDGET in hard["messages"][0].content
+    hard_stop = middleware.before_model(state, None)
+    assert hard_stop["jump_to"] == "end"
+    assert detect_limit_kind(hard_stop["messages"]) == "token_budget"
 
     middleware.enforce_limits = False
-    assert middleware.before_model({"run_model_call_count": 99, "messages": []}, None) is None
-    middleware.enforce_limits = True
-
-    middleware2 = PlannedExecutionLimitMiddleware(run_limit=2, token_budget=0)
-    hard2 = middleware2.before_model({"run_model_call_count": 2, "messages": []}, None)
-    assert hard2 is not None
-    assert LIMIT_MARKER_MODEL_CALLS in hard2["messages"][0].content
-
-    assert middleware2.effective_run_limit == 2
-    assert not hasattr(middleware2, "grant_continue")
-
-    from apps.opspilot.metis.llm.middleware.planned_execution_limits import records_planned_model_calls
-
-    assert records_planned_model_calls(["prepare_conversation_skill_package"]) is False
-    assert records_planned_model_calls(["prepare_conversation_skill_package", "grep"]) is True
-    assert records_planned_model_calls([]) is True
-    middleware2.record_model_calls = False
-    assert middleware2.before_model({"run_model_call_count": 10, "messages": []}, None) is None
-    assert middleware2.after_model({"run_model_call_count": 10, "messages": []}, None) is None
-    middleware2.record_model_calls = True
-    assert middleware2.after_model({"run_model_call_count": 0, "messages": []}, None)["run_model_call_count"] == 1
-    middleware.record_model_calls = False
-    token_still_stops = middleware.before_model({"run_model_call_count": 0, "messages": []}, None)
-    assert LIMIT_MARKER_TOKEN_BUDGET in token_still_stops["messages"][0].content
+    assert middleware.before_model(state, None) is None
 
 
-def test_one_skill_invocation_counts_prepare_and_first_script_once():
-    """读技能、列目录、装依赖和第一次跑脚本是同一次技能调用。再跑脚本或改跑别的工具才再计一次。"""
-    from langchain_core.messages import AIMessage
+def test_planned_execution_continues_tool_calls_past_retired_model_call_limit(monkeypatch):
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 
-    from apps.opspilot.metis.llm.middleware.planned_execution_limits import PlannedExecutionLimitMiddleware
+    from apps.opspilot.metis.llm.chain.deepagent_assembly import DeepAgentAssemblyMixin
 
-    middleware = PlannedExecutionLimitMiddleware(run_limit=10, token_budget=0)
-    package = "7c223d18d4594d628da9b24ba29a8314"
+    class Model(FakeMessagesListChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
 
-    def turn(state, name, args):
-        state = dict(state)
-        state["messages"] = [AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": name}])]
-        update = middleware.after_model(state, None) or {}
-        state.update(update)
-        return state
+    monkeypatch.setenv("OPSPILOT_DEEPAGENT_RUN_MODEL_CALL_LIMIT", "1")
+    monkeypatch.setenv("OPSPILOT_DEEPAGENT_MAX_TOKENS_BUDGET", "0")
+    tool = _tool("query_evidence")
+    calls = [AIMessage(content="", tool_calls=[{"name": tool.name, "args": {}, "id": str(index)}]) for index in range(12)]
+    model = Model(responses=[*calls, AIMessage(content="已汇总查询结果")])
+    node = SimpleNamespace(get_llm_client=lambda *args, **kwargs: model)
+    _, _, middleware, _ = DeepAgentAssemblyMixin._build_planned_execution_runtime_middleware(
+        node,
+        registered_tools=[tool],
+        active_tools=[tool],
+        always_visible=set(),
+        hidden_tools=set(),
+        skills_only_plan=False,
+        graph_request=SimpleNamespace(run_model_call_limit=2),
+        token_usage_accumulator=None,
+    )
+    agent = create_agent(model, tools=[tool], middleware=[middleware])
 
-    state = {"run_model_call_count": 0, "messages": []}
-    state = turn(state, "read_file", {"file_path": f"/skills/{package}/SKILL.md"})
-    state = turn(state, "execute", {"command": f"ls /skills/{package}"})
-    state = turn(state, "execute", {"command": f"python -m pip install -r /skills/{package}/requirements.txt"})
-    state = turn(state, "execute", {"command": f"python /skills/{package}/scripts/roll.py"})
-    assert state["run_model_call_count"] == 1
+    messages = agent.invoke({"messages": [HumanMessage(content="逐项核对证据并汇总")]}, config={"recursion_limit": 100})["messages"]
 
-    state = turn(state, "execute", {"command": f"python /skills/{package}/scripts/roll.py"})
-    assert state["run_model_call_count"] == 2
-
-    state = turn(state, "execute", {"command": "python /tmp/other.py"})
-    assert state["run_model_call_count"] == 3
-
-    probing = {"run_model_call_count": 0, "messages": []}
-    for _ in range(8):
-        probing = turn(probing, "execute", {"command": f"ls /skills/{package}"})
-    assert probing["run_model_call_count"] == 1
-    probing = turn(probing, "execute", {"command": f"ls /skills/{package}"})
-    assert probing["run_model_call_count"] == 2
+    assert [message.tool_call_id for message in messages if isinstance(message, ToolMessage)] == [str(index) for index in range(12)]
+    assert messages[-1].content == "已汇总查询结果"
 
 
 @pytest.mark.asyncio
@@ -2466,11 +2410,11 @@ def test_merge_replanned_pending_steps_skips_already_covered_followups():
             ToolExecutionStep(objective="检查存储", tools=["check_pvc_capacity", "list_kubernetes_events"]),
         ],
         [
-            ToolExecutionStep(objective="检查 PVC", tools=["check_pvc_capacity"]),
+            ToolExecutionStep(objective="检查存储", tools=["check_pvc_capacity"]),
             ToolExecutionStep(objective="评估业务影响", tools=["list_kubernetes_events"]),
         ],
     )
-    assert [step.tools for step in merged] == [["check_pvc_capacity", "list_kubernetes_events"]]
+    assert [step.objective for step in merged] == ["检查存储", "评估业务影响"]
 
 
 @pytest.mark.asyncio

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -117,17 +118,55 @@ def _params(source: dict) -> list[dict]:
     return summarized
 
 
-def brief_from_source(source: dict) -> dict | None:
-    """声明不足的数据源不进入推荐。选项数据源可以没有图表类型。"""
+def displayable_query(source: dict) -> str:
+    """给模型和用户看的查询正文。凭据先按手建回显打码，超长查询再截断。"""
+    from apps.operation_analysis.serializers.datasource_serializers import redact_sensitive_config
+
+    source_type = str(source.get("source_type") or "")
+    query_config = redact_sensitive_config(source.get("query_config") if isinstance(source.get("query_config"), dict) else {})
+    params = source.get("params") if isinstance(source.get("params"), list) else []
+    overrides = source.get("connection_overrides") if isinstance(source.get("connection_overrides"), dict) else {}
+    text = ""
+    if source_type == "prometheus":
+        for param in params:
+            if isinstance(param, dict) and param.get("name") == "query" and param.get("value") not in (None, ""):
+                text = str(param.get("value"))
+                break
+        if not text:
+            text = str(query_config.get("query") or "")
+    elif source_type in {"mysql", "postgresql"}:
+        text = str(query_config.get("sql") or "")
+    elif source_type == "elasticsearch":
+        body = query_config.get("body")
+        text = json.dumps(body, ensure_ascii=False, sort_keys=True) if isinstance(body, (dict, list)) else ""
+    elif source_type == "rest_api":
+        text = str(overrides.get("path") or "")
+    elif source_type == "nats":
+        text = str(source.get("rest_api") or "")
+    elif source_type == "excel":
+        text = str(query_config.get("sheet_name") or "")
+    text = " ".join(text.split())
+    if len(text) > 500:
+        text = text[:500]
+    return text
+
+
+def _is_ai_chart_type(value) -> bool:
+    return isinstance(value, str) and value in AI_CHART_TYPES
+
+
+def brief_from_source(source: dict, *, bindable: bool = False) -> dict | None:
+    """声明不足的数据源不进入推荐。bindable 时仍可按编号绑定，选项数据源可以没有图表类型。"""
     fields = _fields(source)
     chart_types = [item for item in (source.get("chart_type") or []) if item in AI_CHART_TYPES]
     field_names = {item["name"] for item in fields}
     option_ready = len(field_names) >= 2
     if not chart_types and not option_ready:
         return None
-    if chart_types and not fields and not set(chart_types) & {"line", "bar"}:
+    undeclared = bool(chart_types) and not fields and not set(chart_types) & {"line", "bar"}
+    if undeclared and not bindable:
         return None
-    return {
+    brief = {
         "id": source.get("id"),
         "name": source.get("name") or "",
         "desc": source.get("desc") or "",
@@ -149,7 +188,39 @@ def brief_from_source(source: dict) -> dict | None:
         "fields": fields,
         "option_ready": option_ready,
         **({"rest_api": str(source.get("rest_api")).strip()} if str(source.get("rest_api") or "").strip() else {}),
+        **({"namespaces": list(source.get("namespaces"))} if source.get("namespaces") else {}),
     }
+    query = displayable_query(source)
+    if query:
+        brief["query"] = query
+    address = _address_without_userinfo(source.get("address") or "")
+    if address:
+        brief["address"] = address
+    index = _brief_index(source)
+    if index:
+        brief["index"] = index
+    if undeclared:
+        brief["recommendable"] = False
+    return brief
+
+
+def _address_without_userinfo(value) -> str:
+    text = str(value or "").strip().rstrip("/")
+    if "://" not in text or "@" not in text.split("://", 1)[1]:
+        return text
+    scheme, rest = text.split("://", 1)
+    return f"{scheme}://{rest.split('@', 1)[1]}"
+
+
+def _brief_index(source: dict) -> str:
+    explicit = str(source.get("index") or "").strip()
+    if explicit:
+        return explicit
+    if str(source.get("source_type") or "") != "elasticsearch":
+        return ""
+    overrides = source.get("connection_overrides") if isinstance(source.get("connection_overrides"), dict) else {}
+    query_config = source.get("query_config") if isinstance(source.get("query_config"), dict) else {}
+    return str(overrides.get("index") or query_config.get("index") or "").strip()
 
 
 def _tokens(text: str) -> set[str]:
@@ -264,11 +335,59 @@ def _brief_search_text(brief: dict) -> tuple[str, str, str, str]:
     body = " ".join(
         [
             str(brief.get("desc") or ""),
+            str(brief.get("rest_api") or ""),
+            str(brief.get("query") or ""),
             " ".join(f"{item.get('alias_name') or ''} {item.get('desc') or ''}" for item in (brief.get("params") or []) if isinstance(item, dict)),
             " ".join(str(item) for item in (brief.get("chart_type") or [])),
         ]
     ).casefold()
     return name, tags, field_names, body
+
+
+def _mentioned_namespace_labels(utterance: str, briefs: list[dict]) -> set[str]:
+    """原话里出现的命名空间名称或编码。较短的名称被更长的名称盖住，避免「命名空间」误中「默认命名空间」。"""
+    text = str(utterance or "")
+    found = set()
+    for brief in briefs:
+        if not isinstance(brief, dict):
+            continue
+        for label in brief.get("namespaces") or []:
+            name = str(label or "").strip()
+            if name and name in text:
+                found.add(name)
+    return {name for name in found if not any(name != other and name in other for other in found)}
+
+
+def _interface_pins(briefs: list[dict], utterance: str, chart_types: set[str] | None) -> list[dict]:
+    """用户点名的接口必须留下，不能被每项 5 条上限挤掉。原话点了命名空间时只留这个空间。"""
+    text = str(utterance or "")
+    if not text.strip():
+        return []
+    labels = _mentioned_namespace_labels(text, briefs)
+    named = {str(brief.get("rest_api") or "").strip() for brief in briefs if isinstance(brief, dict)}
+    named = {api for api in named if api and api in text}
+    named = {api for api in named if not any(api != other and api in other for other in named)}
+    pins = []
+    seen = set()
+    for brief in briefs:
+        if not isinstance(brief, dict):
+            continue
+        api = str(brief.get("rest_api") or "").strip()
+        if api not in named:
+            continue
+        if chart_types and not chart_types.intersection(brief.get("chart_type") or []):
+            continue
+        if labels:
+            own = {str(item or "").strip() for item in (brief.get("namespaces") or [])}
+            if not own & labels:
+                continue
+        source_id = brief.get("id")
+        if source_id in seen:
+            continue
+        seen.add(source_id)
+        pins.append(brief)
+    pins.sort(key=lambda item: item.get("id") or 0)
+    return pins
 
 
 def _requested_subject_tokens(requirement: dict, requested_domains: set[str]) -> set[str]:
@@ -357,8 +476,16 @@ def _accepted_chart_types(raw) -> set[str] | None:
     return accepted or None
 
 
-def search_briefs(requirements: list[dict], briefs: list[dict], *, limit_per_requirement: int = 5, total_limit: int = 20) -> list[dict]:
+def search_briefs(
+    requirements: list[dict],
+    briefs: list[dict],
+    *,
+    limit_per_requirement: int = 5,
+    total_limit: int = 20,
+    utterance: str = "",
+) -> list[dict]:
     """按语义领域和数据契约检索 brief。指定图表时每项最多 5 个，概览会补齐不同图表。"""
+    briefs = [brief for brief in briefs if isinstance(brief, dict) and brief.get("recommendable") is not False]
     chosen: list[dict] = []
     seen: set[int] = set()
     for requirement in requirements:
@@ -416,11 +543,15 @@ def search_briefs(requirements: list[dict], briefs: list[dict], *, limit_per_req
         if catalog and not ranked and not requested_domains:
             ranked = [(1, brief) for brief in briefs if isinstance(brief, dict)]
         ranked.sort(key=lambda item: (-item[0], item[1].get("id") or 0))
+        pins = [] if catalog or purpose != "visualization" else _interface_pins(briefs, utterance, chart_types)
         if overview and not chart_types and not catalog:
             picked = _prefer_chart_families(ranked, min(8, max(limit_per_requirement, 8)))
         else:
             cap = total_limit if catalog else limit_per_requirement
             picked = [brief for _, brief in ranked[:cap]]
+        if pins:
+            pinned_ids = {item.get("id") for item in pins}
+            picked = pins + [item for item in picked if item.get("id") not in pinned_ids]
         for brief in picked:
             source_id = brief.get("id")
             if source_id in seen:
@@ -1093,7 +1224,7 @@ def _coerce_widget_item(item: dict) -> dict:
         if found not in (None, "", []):
             config[key] = found
     if not config.get("chartType"):
-        kind = item.get("type")
+        kind = config.get("type") if _is_ai_chart_type(config.get("type")) else item.get("type")
         if isinstance(kind, str) and kind not in {"row", "group", "container"}:
             config["chartType"] = kind
     if "valueFields" not in config and isinstance(item.get("valueFields"), list):
@@ -2716,10 +2847,11 @@ def _take_datasource_widget(
     config["dataSource"] = source.get("id")
     if chart_type not in (source.get("chart_type") or []):
         return _chart_type_mismatch(index, chart_type, source)
-    known_fields = {field["name"] for field in source.get("fields") or []}
-    unknown = sorted(name for name in _widget_fields(config) if name not in known_fields)
-    if unknown:
-        return {"ok": False, "reason": "unknown_field", "pending": [{"index": index, "fields": unknown, "allowedFields": sorted(known_fields)}]}
+    known_fields = {field["name"] for field in source.get("fields") or [] if isinstance(field, dict)}
+    if known_fields:
+        unknown = sorted(name for name in _widget_fields(config) if name not in known_fields)
+        if unknown:
+            return {"ok": False, "reason": "unknown_field", "pending": [{"index": index, "fields": unknown, "allowedFields": sorted(known_fields)}]}
     _fill_missing_role_fields(config, chart_type, source)
     _apply_display_format(config, source)
     provided = {param.get("name"): param for param in _params_on(config) if param.get("name")}
@@ -3065,6 +3197,37 @@ def _targets_from_layout(layout) -> dict:
     return {"widgets": widgets, "groups": groups}
 
 
+_EDIT_STATE_TOO_LARGE = "仪表盘编辑配置过长，本轮无法安全搭盘。请先减少组件后再描述调整。"
+
+
+def edit_state_too_long_from_page_context(page_context) -> bool:
+    """快照被换成这条固定提示句时为真。缺编号、current 和短名单都不是过长。"""
+    if not isinstance(page_context, dict):
+        return False
+    for section in page_context.get("sections") or []:
+        if not isinstance(section, dict) or section.get("id") != "dashboard-edit-state":
+            continue
+        content = section.get("content")
+        return isinstance(content, str) and content.strip() == _EDIT_STATE_TOO_LARGE
+    return False
+
+
+def editing_dashboard_id_from_page_context(page_context) -> int | None:
+    """当前已保存盘的编号。只读 dashboard-edit-state。短名单和过长提示句没有这个编号。"""
+    snapshot = _canvas_from_section(page_context, "dashboard-edit-state")
+    if not isinstance(snapshot, dict):
+        return None
+    value = snapshot.get("dashboardId")
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, str) and value.strip().isdigit():
+        number = int(value.strip())
+        return number if number > 0 else None
+    return None
+
+
 def dashboard_canvas_targets(page_context) -> dict | None:
     """从本轮页面状态抽出组件编号、名称、数据源和已存参数。
 
@@ -3191,9 +3354,12 @@ def _assign_ids(entries: list[dict], pool: list[dict], utterance: str, taken: se
 
 
 def _has_chart_type(entry: dict) -> bool:
+    """新组件可以把图表类型写在 type。已有组件编号的校验不看这个字段。"""
     config = entry.get("valueConfig") if isinstance(entry.get("valueConfig"), dict) else {}
     chart = config.get("chartType") or entry.get("chartType")
-    return isinstance(chart, str) and bool(chart)
+    if isinstance(chart, str) and chart:
+        return True
+    return _is_ai_chart_type(config.get("type")) or _is_ai_chart_type(entry.get("type"))
 
 
 def _canvas_miss(widgets: list[dict], groups: list[dict]) -> dict:
@@ -3366,6 +3532,319 @@ def _organization_choices_for_caller(user_info) -> list[dict]:
     return operable_organization_choices(username.strip(), domain.strip())
 
 
+_CN_COUNT = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+_WIDGET_COUNT_RE = re.compile(
+    r"(?<!第)(?:(?P<add>加|再加|新增|增加|添加)\s*)?(?P<num>\d+|[一二两三四五六七八九十])\s*[个张幅]"
+    r"(?:\s*(?P<widget>折线|柱状|饼|雷达|排行|表格|图表|组件|卡片|图|表))?"
+)
+_EXPLICIT_SOURCE_ID_RE = re.compile(r"(?:数据源|编号|(?<![A-Za-z])id(?![A-Za-z]))\s*[:：]?\s*(\d+)", re.I)
+_CANVAS_BASELINE_TTL = 12 * 60 * 60
+_SQL_MARK_RE = re.compile(r"select\s+.+?\sfrom\s", re.I)
+_ORIGIN_LOCATION_RE = re.compile(
+    r"https?://|\b\d{1,3}(?:\.\d{1,3}){3}\b|(?<![\w])[\w.-]+:\d{2,5}(?![\w])|[A-Za-z][\w.-]*/[A-Za-z0-9_][\w./-]*",
+    re.I,
+)
+_BARE_PICK_RE = re.compile(r"^(?:[1-9]\d?|第[1-9]\d?个|第[一二三四五六七八九十]个|第一个|第二个|第三个)$")
+_ORDINAL_INDEX = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5, "七": 6, "八": 7, "九": 8, "十": 9}
+
+
+def _brief_labels(brief: dict) -> list[str]:
+    return [str(item).strip() for item in brief.get("namespaces") or [] if str(item).strip()]
+
+
+def _mentioned_brief_labels(text: str, briefs: list[dict]) -> set[str]:
+    found = set()
+    for brief in briefs:
+        for label in _brief_labels(brief):
+            if label and label in text:
+                found.add(label)
+    return {label for label in found if not any(label != other and label in other for other in found)}
+
+
+def _unique_briefs(rows: list[dict]) -> list[dict]:
+    seen = set()
+    unique = []
+    for row in rows:
+        source_id = row.get("id")
+        if source_id in seen:
+            continue
+        seen.add(source_id)
+        unique.append(row)
+    unique.sort(key=lambda item: item.get("id") or 0)
+    return unique
+
+
+def _explicit_source_ids(text: str) -> set[int]:
+    """「数据源 10」「编号 10」才是点名。原话里的日期和数量不算编号。"""
+    return {int(match.group(1)) for match in _EXPLICIT_SOURCE_ID_RE.finditer(str(text or ""))}
+
+
+def _names_in_text(rows: list[dict], utterance: str) -> list[dict]:
+    named = [row for row in rows if str(row.get("name") or "") and str(row["name"]) in utterance]
+    return [
+        row
+        for row in named
+        if not any(row is not other and str(row.get("name")) in str(other.get("name")) and str(other.get("name")) in utterance for other in named)
+    ]
+
+
+def utterance_supplies_origin(text: str) -> bool:
+    """原话里有网址、IP、主机端口或 SQL。单独的「字母/字母」不是地址，也不算接口。"""
+    raw = str(text or "")
+    if _SQL_MARK_RE.search(raw):
+        return True
+    for match in _ORIGIN_LOCATION_RE.finditer(raw):
+        token = match.group(0)
+        if "/" in token and token.count("/") == 1 and "_" not in token:
+            continue
+        return True
+    return False
+
+
+def specified_origin_matches(text: str, briefs: list[dict]) -> list[dict] | None:
+    """用户原话给出了能定位来源的内容时，返回对上的已有源。没有这种内容时返回 None，表示模糊场景。"""
+    utterance = str(text or "")
+    rows = [item for item in briefs if isinstance(item, dict) and item.get("id") is not None]
+    if not utterance.strip() or not rows:
+        return None
+    specified = False
+    found = []
+    apis = []
+    for row in rows:
+        api = str(row.get("rest_api") or "").strip()
+        if api and api in utterance:
+            apis.append(row)
+    labels = _mentioned_brief_labels(utterance, rows)
+    if apis and (labels or not any(_brief_labels(row) for row in apis)):
+        specified = True
+        if labels:
+            found.extend(row for row in apis if set(_brief_labels(row)) & labels)
+        else:
+            found.extend(apis)
+    elif apis:
+        specified = True
+        found.extend(apis)
+    paths = []
+    for row in rows:
+        query = str(row.get("query") or "").strip()
+        if query.startswith("/") and len(query) > 1 and query in utterance:
+            paths.append(row)
+    if paths:
+        specified = True
+        longest = max(len(str(row.get("query") or "").strip()) for row in paths)
+        found.extend(row for row in paths if len(str(row.get("query") or "").strip()) == longest)
+    sql_hits = []
+    if _SQL_MARK_RE.search(utterance):
+        specified = True
+        folded = " ".join(utterance.split())
+        for row in rows:
+            stored = " ".join(str(row.get("sql") or row.get("query") or "").split())
+            if stored.startswith("/"):
+                continue
+            if stored and stored in folded:
+                sql_hits.append(row)
+        found.extend(sql_hits)
+    if not sql_hits:
+        for row in rows:
+            address = str(row.get("address") or "").strip().rstrip("/")
+            if address and address in utterance:
+                specified = True
+                found.append(row)
+    index = str(utterance)
+    for row in rows:
+        stored_index = str(row.get("index") or "").strip()
+        if stored_index and stored_index in index and ("查询" in utterance or "{" in utterance):
+            specified = True
+            found.append(row)
+    if not specified:
+        names = _names_in_text(rows, utterance)
+        if not names:
+            return None
+        groups: dict[str, list[dict]] = {}
+        for row in names:
+            groups.setdefault(str(row["name"]), []).append(row)
+        if len(groups) > 1 and all(len(group) == 1 for group in groups.values()):
+            return None
+        found.extend(names)
+    return _unique_briefs(found)
+
+
+def _ordinal_index(text: str) -> int | None:
+    compact = "".join(str(text or "").split())
+    if not _BARE_PICK_RE.fullmatch(compact):
+        return None
+    if compact.isdigit():
+        return int(compact) - 1
+    digits = re.search(r"\d+", compact)
+    if digits:
+        return int(digits.group(0)) - 1
+    for name, index in _ORDINAL_INDEX.items():
+        if name in compact:
+            return index
+    return None
+
+
+def utterance_selects_source(text: str, candidates: list[dict]) -> dict | None:
+    """只有用户这一句对上编号、全名或「第一个」才算选定。"""
+    if not candidates:
+        return None
+    ordinal = _ordinal_index(text)
+    if ordinal is not None:
+        if 0 <= ordinal < len(candidates):
+            return candidates[ordinal]
+        return None
+    utterance = str(text or "")
+    by_name = _names_in_text(candidates, utterance)
+    explicit_ids = _explicit_source_ids(utterance)
+    by_id = []
+    for row in candidates:
+        try:
+            number = int(row.get("id"))
+        except (TypeError, ValueError):
+            continue
+        if number in explicit_ids:
+            by_id.append(row)
+    if len(by_name) == 1:
+        return by_name[0]
+    if len(by_id) == 1 and not by_name:
+        return by_id[0]
+    if len(by_name) == 1 and len(by_id) == 1 and by_name[0].get("id") == by_id[0].get("id"):
+        return by_name[0]
+    return None
+
+
+def origin_decision(context: str, current: str, briefs: list[dict]) -> dict:
+    matches = specified_origin_matches(context, briefs)
+    if matches is None:
+        return {"status": "vague", "matches": [], "selected": None}
+    if not matches:
+        return {"status": "open", "matches": [], "selected": None}
+    selected = utterance_selects_source(current, matches) or utterance_selects_source(context, matches)
+    if len(matches) == 1:
+        return {"status": "single", "matches": matches, "selected": matches[0]}
+    if selected is not None:
+        return {"status": "selected", "matches": matches, "selected": selected}
+    return {"status": "wait", "matches": matches, "selected": None}
+
+
+def requested_widget_count(text: str) -> int:
+    """只统计要新增的组件。「3个级别」这类数据内容里的数量不算。"""
+    numbers = []
+    for match in _WIDGET_COUNT_RE.finditer(str(text or "")):
+        if not match.group("add") and not match.group("widget"):
+            continue
+        raw = match.group("num")
+        numbers.append(int(raw) if raw.isdigit() else _CN_COUNT.get(raw, 1))
+    if numbers:
+        return sum(numbers)
+    return 1
+
+
+def _widget_source_id(item: dict):
+    config = item.get("valueConfig") if isinstance(item.get("valueConfig"), dict) else {}
+    raw = item.get("dataSource")
+    if raw in (None, ""):
+        raw = config.get("dataSource")
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def align_selected_proposal(proposal: dict, canvas, selected: dict, matches: list[dict], count: int, prior_ids: set[str] | None = None) -> dict:
+    """选定后按用户要求的数量改询问前误写入的候选组件。prior_ids 是等待时画布上已有的编号。"""
+    match_ids = {item.get("id") for item in matches}
+    selected_id = selected.get("id")
+    canvas_widgets = []
+    for item in (canvas or {}).get("widgets") or []:
+        if not isinstance(item, dict) or not isinstance(item.get("i"), str) or _widget_source_id(item) not in match_ids:
+            continue
+        if prior_ids is not None and item["i"] in prior_ids:
+            continue
+        canvas_widgets.append(item)
+    layout = [item for item in proposal.get("layout") or [] if isinstance(item, dict)]
+    templates = [item for item in layout if item.get("removed") is not True]
+    template = templates[0] if templates else {"valueConfig": {"chartType": "line"}}
+    kept = canvas_widgets[:count]
+    extras = canvas_widgets[count:]
+    fresh = []
+    for widget in kept:
+        copied = json.loads(json.dumps(template))
+        copied["i"] = widget["i"]
+        copied.pop("removed", None)
+        config = dict(copied.get("valueConfig") or {})
+        config["dataSource"] = selected_id
+        copied["valueConfig"] = config
+        fresh.append(copied)
+    need = max(count - len(kept), 0)
+    added = 0
+    canvas_ids = {item.get("i") for item in canvas_widgets}
+    for item in templates:
+        if added >= need:
+            break
+        ident = item.get("i")
+        if isinstance(ident, str) and ident in canvas_ids:
+            continue
+        copied = json.loads(json.dumps(item))
+        copied.pop("removed", None)
+        config = dict(copied.get("valueConfig") or {})
+        config["dataSource"] = selected_id
+        copied["valueConfig"] = config
+        fresh.append(copied)
+        added += 1
+    for widget in extras:
+        fresh.append({"i": widget["i"], "removed": True})
+    updated = dict(proposal)
+    updated["layout"] = fresh
+    return updated
+
+
+def _canvas_baseline_key(conversation_key: str, user_info) -> str:
+    identity = user_info if isinstance(user_info, dict) else {}
+    user = str(identity.get("user") or identity.get("username") or "")
+    team = str(identity.get("team") or "")
+    material = "\0".join((str(conversation_key or ""), user, team))
+    return f"operation_analysis:dashboard_origin_canvas:{hashlib.sha256(material.encode()).hexdigest()}"
+
+
+def _canvas_ids(canvas) -> list[str]:
+    ids = []
+    for item in (canvas or {}).get("widgets") or []:
+        if isinstance(item, dict) and isinstance(item.get("i"), str) and item["i"]:
+            ids.append(item["i"])
+    return ids
+
+
+def _remember_canvas_baseline(conversation_key: str, user_info, canvas) -> None:
+    """记下第一次等待选定时画布上的组件编号。之后新出现的才是误写入。"""
+    if not str(conversation_key or "").strip():
+        return
+    from django.core.cache import cache
+
+    key = _canvas_baseline_key(conversation_key, user_info)
+    try:
+        if cache.get(key) is not None:
+            return
+        cache.set(key, _canvas_ids(canvas), _CANVAS_BASELINE_TTL)
+    except Exception as exc:
+        logger.error("event=dashboard_origin_canvas_store_failed failed_stage=cache error_type=%s", type(exc).__name__)
+
+
+def _recall_canvas_baseline(conversation_key: str, user_info) -> set[str] | None:
+    if not str(conversation_key or "").strip():
+        return None
+    from django.core.cache import cache
+
+    try:
+        value = cache.get(_canvas_baseline_key(conversation_key, user_info))
+    except Exception as exc:
+        logger.error("event=dashboard_origin_canvas_load_failed failed_stage=cache error_type=%s", type(exc).__name__)
+        return None
+    if not isinstance(value, list):
+        return None
+    return {item for item in value if isinstance(item, str) and item}
+
+
 def prepare_dashboard_proposal(
     proposal: dict,
     briefs: list[dict],
@@ -3373,12 +3852,28 @@ def prepare_dashboard_proposal(
     utterance: str = "",
     canvas=None,
     user_info=None,
+    current_utterance: str = "",
+    conversation_key: str = "",
 ) -> dict:
     """补全固定参数并校验方案。参数值按该参数自己的选项核对，不预览图表数据。"""
     if not isinstance(proposal, dict) or proposal.get("schemaVersion") != SCHEMA_VERSION:
         return {"ok": False, "reason": "schema", "pending": []}
     if not isinstance(proposal.get("layout"), list):
         return {"ok": False, "reason": "layout", "pending": []}
+    decision = origin_decision(utterance or "", current_utterance or utterance or "", briefs)
+    if decision["status"] == "wait":
+        _remember_canvas_baseline(conversation_key, user_info, canvas)
+        missing = [f"{item.get('name')}：{item.get('query') or item.get('rest_api') or ''}" for item in decision["matches"]]
+        return {"ok": False, "reason": "awaiting_choice", "pending": [{"missing": missing}]}
+    if decision["status"] == "selected" and len(decision["matches"]) > 1:
+        proposal = align_selected_proposal(
+            proposal,
+            canvas,
+            decision["selected"],
+            decision["matches"],
+            requested_widget_count(utterance or current_utterance or ""),
+            _recall_canvas_baseline(conversation_key, user_info),
+        )
     if "filters" in proposal and not isinstance(proposal.get("filters"), list):
         return {"ok": False, "reason": "filter", "pending": []}
     if "groups" in proposal and (not isinstance(proposal.get("groups"), list) or any(not isinstance(group, dict) for group in proposal["groups"])):
@@ -3571,6 +4066,36 @@ def static_param_choices(declared: dict) -> list[dict]:
 VISIBLE_BRIEF_LIMIT = 500
 
 
+def _namespace_labels(source) -> list[str]:
+    """检索只用命名空间的名称和编码，不带账号或密码。"""
+    relation = getattr(source, "namespaces", None)
+    if relation is None:
+        return []
+    labels = []
+    for item in relation.all():
+        for value in (getattr(item, "name", ""), getattr(item, "namespace", "")):
+            text = str(value or "").strip()
+            if text and text not in labels:
+                labels.append(text)
+    return labels
+
+
+def _stored_source_address(source) -> str:
+    """判断用的地址。不带账号和密码。"""
+    source_type = getattr(source, "source_type", "") or ""
+    config = source.connection_config if isinstance(getattr(source, "connection_config", None), dict) else {}
+    if source_type == "prometheus":
+        return _address_without_userinfo(config.get("url") or "")
+    if source_type == "rest_api":
+        return _address_without_userinfo(config.get("base_url") or config.get("url") or "")
+    connection = getattr(source, "connection", None)
+    if connection is None:
+        return ""
+    from apps.operation_analysis.services.dashboard_datasource_acquisition import _address_text, _decrypt
+
+    return _address_without_userinfo(_address_text(connection.connection_type, _decrypt(connection.config or {})))
+
+
 def list_visible_briefs(team_id: int, group_ids: list[int] | None = None) -> list[dict]:
     from django.db.models import Q
 
@@ -3593,8 +4118,22 @@ def list_visible_briefs(team_id: int, group_ids: list[int] | None = None) -> lis
     visible = expand_datasource_org_query(membership, include_all_builtins=False)
     queryset = (
         DataSourceAPIModel.objects.filter(visible)
-        .only("id", "name", "desc", "chart_type", "params", "field_schema", "rest_api")
-        .prefetch_related("tag")
+        .select_related("connection")
+        .only(
+            "id",
+            "name",
+            "desc",
+            "chart_type",
+            "params",
+            "field_schema",
+            "rest_api",
+            "source_type",
+            "query_config",
+            "connection_config",
+            "connection_overrides",
+            "connection",
+        )
+        .prefetch_related("tag", "namespaces")
         .order_by("id")[:VISIBLE_BRIEF_LIMIT]
     )
     for source in queryset:
@@ -3608,7 +4147,14 @@ def list_visible_briefs(team_id: int, group_ids: list[int] | None = None) -> lis
                 "params": source.params or [],
                 "field_schema": source.field_schema or [],
                 "rest_api": source.rest_api or "",
-            }
+                "source_type": getattr(source, "source_type", "") or "",
+                "query_config": getattr(source, "query_config", None) or {},
+                "connection_overrides": getattr(source, "connection_overrides", None) or {},
+                "connection_config": getattr(source, "connection_config", None) or {},
+                "namespaces": _namespace_labels(source),
+                "address": _stored_source_address(source),
+            },
+            bindable=True,
         )
         if brief:
             briefs.append(brief)
@@ -3713,6 +4259,7 @@ _BUILD_RE = re.compile(r"搭盘|搭一个|搭建|搞一个|帮我.*仪表盘|加
 _DASHBOARD_CREATE_ACTION_RE = re.compile(r"搭建|创建|新建|新增|增加|生成|制作|配置|搞一个|做一个")
 _DASHBOARD_NOUN_RE = re.compile(r"仪表盘|看板|大屏")
 _EXTEND_ACTION_RE = re.compile(r"新增|增加|添加|加上|再加|补充")
+_ADD_ONE_RE = re.compile(r"加一个")
 _WIDGET_NOUN_RE = re.compile(r"图表|组件|卡片")
 _IMPLICIT_WIDGET_GOAL_RE = re.compile(
     r"top\s*\d*|趋势|变化|走势|时间序列|分布|占比|比例|构成|明细|列表|清单|详情|" r"排行|排名|榜单|统计|计数|总数|数量|总量|概览|总览|概况|关系|依赖|拓扑",
@@ -3785,7 +4332,8 @@ def classify_dashboard_request(message: str) -> str:
     if _creates_new_dashboard(utterance):
         return "build"
     implicit_widget = _WIDGET_NOUN_RE.search(utterance) or _IMPLICIT_WIDGET_GOAL_RE.search(utterance)
-    if _EXTEND_ACTION_RE.search(utterance) and implicit_widget:
+    chart_request = bool(_chart_type_from_text(utterance))
+    if (_EXTEND_ACTION_RE.search(utterance) or _ADD_ONE_RE.search(utterance)) and (implicit_widget or chart_request):
         return "extend"
     editing = bool(_EDIT_RE.search(compact) or _REMOVE_RE.search(compact))
     if _REMOVE_RE.search(compact) and _SPLIT_RE.search(utterance):
