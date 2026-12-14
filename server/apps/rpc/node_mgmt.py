@@ -203,6 +203,10 @@ class NodeMgmt(object):
         """按节点一次读取本页采集器的展示状态，不返回配置正文。"""
         return self.client.run("get_collector_process_facts", pairs)
 
+    def get_collector_pack_status(self, collector_names):
+        """按采集器名称查询是否存在、是否已导入探针包。"""
+        return self.client.run("get_collector_pack_status", collector_names)
+
     def get_authorized_nodes_by_ids(self, node_ids, permission_data=None):
         return_data = self.client.run(
             "get_authorized_nodes_by_ids",
