@@ -17,7 +17,7 @@ class NodeParamsFactory:
         if task_type == CollectPluginTypes.CUSTOM_SCRIPT:
             model_id = CollectPluginTypes.CUSTOM_SCRIPT
         model_id = model_id.replace("_account", "")
-        # 优先按 (model_id, driver_type) 分流，确保 physcial_server 的 SSH/job 与 IPMI/protocol
+        # 优先按 (model_id, driver_type) 分流，确保 physical_server 的 SSH/job 与 IPMI/protocol
         # 可以命中不同的 NodeParams 实现。
         params_cls = BaseNodeParams._registry.get((model_id, driver_type))
         if params_cls is None:

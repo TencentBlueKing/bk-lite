@@ -91,7 +91,7 @@ def _resolve_plugin(model_id: str):
         "qcloud_mongodb": "qcloud",
         "qcloud_mysql": "qcloud",
         "qcloud_pgsql": "qcloud",
-        "qcloud_plusar_cluster": "qcloud",
+        "qcloud_pulsar_cluster": "qcloud",
         "qcloud_pulsar_cluster": "qcloud",
         "qcloud_redis": "qcloud",
         "qcloud_rocketmq": "qcloud",
@@ -103,8 +103,8 @@ def _resolve_plugin(model_id: str):
         # Task 3.6 / 3.7:dameng_enterprise / redis_sentinel_enterprise 复用底层 plugin
         # 注:redis_sentinel 的实际 plugin 模块是 db/redis.py(因为 bk_obj_id='redis')
         # 所以 redis_sentinel_enterprise 也要 alias 到 redis 才能找到 plugin
-        "dameng_enterprise":          "dameng",  # 复用社区版 dameng plugin
-        "redis_sentinel_enterprise":  "redis",  # 复用 redis plugin(db/redis.py)
+        "dameng_enterprise": "dameng",  # 复用社区版 dameng plugin
+        "redis_sentinel_enterprise": "redis",  # 复用 redis plugin(db/redis.py)
     }
     module_alias = _PLUGIN_MODULE_ALIAS.get(model_id, model_id)
 
@@ -129,6 +129,7 @@ def _resolve_plugin(model_id: str):
     for mod_path in candidate_modules:
         try:
             import importlib
+
             mod = importlib.import_module(mod_path)
         except ModuleNotFoundError as e:
             last_err = e
@@ -170,89 +171,89 @@ def _resolve_plugin(model_id: str):
 # 大类决定用哪个 runner
 _MODEL_RUNNER_MAP = {
     # protocol 大类(业务字段平铺,无 metric.result 解析)
-    "influxdb":     ("protocol",   None),
-    "mssql":        ("protocol",   None),
-    "oracle":       ("protocol",   None),
-    "elasticsearch": ("db",         None),  # alias:es(同 db 平铺)
-    "es":           ("db",         None),
+    "influxdb": ("protocol", None),
+    "mssql": ("protocol", None),
+    "oracle": ("protocol", None),
+    "elasticsearch": ("db", None),  # alias:es(同 db 平铺)
+    "es": ("db", None),
     "redis_sentinel": ("middleware", {"result": True}),  # 走 middleware(redis + sentinel 双端口)
     # db 大类(平铺,runner 用 DatabasesCollectMetrics,实际类是 DBCollectCollectMetrics)
-    "mysql":        ("db",         None),
-    "postgresql":   ("db",         None),
-    "redis":        ("db",         None),
-    "mongodb":      ("db",         None),
-    "es":           ("db",         None),
-    "hbase":        ("db",         None),
-    "dameng":       ("db",         None),
-    "tongweb":      ("db",         None),
+    "mysql": ("db", None),
+    "postgresql": ("db", None),
+    "redis": ("db", None),
+    "mongodb": ("db", None),
+    "es": ("db", None),
+    "hbase": ("db", None),
+    "dameng": ("db", None),
+    "tongweb": ("db", None),
     # middleware 大类(业务字段经 metric.result JSON 编码)
-    "nginx":        ("middleware", {"result": True}),
-    "openresty":    ("middleware", {"result": True}),
-    "apache":       ("middleware", {"result": True}),
-    "tomcat":       ("middleware", {"result": True}),
-    "jboss":        ("middleware", {"result": True}),
-    "jetty":        ("middleware", {"result": True}),
-    "iis":          ("middleware", {"result": True}),
-    "rabbitmq":     ("middleware", {"result": True}),
-    "kafka":        ("middleware", {"result": True}),
-    "rocketmq":     ("middleware", {"result": True}),
-    "activemq":     ("middleware", {"result": True}),
-    "zookeeper":    ("middleware", {"result": True}),
-    "etcd":         ("middleware", {"result": True}),
-    "consul":       ("middleware", {"result": True}),
-    "haproxy":      ("middleware", {"result": True}),
-    "keepalived":   ("middleware", {"result": True}),
-    "memcached":    ("middleware", {"result": True}),
-    "minio":        ("middleware", {"result": True}),
-    "squid":        ("middleware", {"result": True}),
-    "docker":       ("middleware", {"result": True}),
+    "nginx": ("middleware", {"result": True}),
+    "openresty": ("middleware", {"result": True}),
+    "apache": ("middleware", {"result": True}),
+    "tomcat": ("middleware", {"result": True}),
+    "jboss": ("middleware", {"result": True}),
+    "jetty": ("middleware", {"result": True}),
+    "iis": ("middleware", {"result": True}),
+    "rabbitmq": ("middleware", {"result": True}),
+    "kafka": ("middleware", {"result": True}),
+    "rocketmq": ("middleware", {"result": True}),
+    "activemq": ("middleware", {"result": True}),
+    "zookeeper": ("middleware", {"result": True}),
+    "etcd": ("middleware", {"result": True}),
+    "consul": ("middleware", {"result": True}),
+    "haproxy": ("middleware", {"result": True}),
+    "keepalived": ("middleware", {"result": True}),
+    "memcached": ("middleware", {"result": True}),
+    "minio": ("middleware", {"result": True}),
+    "squid": ("middleware", {"result": True}),
+    "docker": ("middleware", {"result": True}),
     # Task 3:云采集 plugin 走各自云厂商 collector(HwCloud / QCloud / FusionInsight)
     # model_field_mapping 由 plugin.field_mappings 字典提供(每个 sub-model 各自 bind)
-    "hwcloud_ecs":     ("cloud_hwcloud",   None),
-    "hwcloud_vpc":     ("cloud_hwcloud",   None),
-    "qcloud_cvm":      ("cloud_qcloud",    None),
-    "qcloud_clb":      ("cloud_qcloud",    None),
-    "qcloud_redis":    ("cloud_qcloud",    None),
-    "qcloud_bucket":   ("cloud_qcloud",    None),
-    "qcloud_cmq":      ("cloud_qcloud",    None),
-    "qcloud_mysql":    ("cloud_qcloud",    None),
-    "qcloud_mongodb":  ("cloud_qcloud",    None),
+    "hwcloud_ecs": ("cloud_hwcloud", None),
+    "hwcloud_vpc": ("cloud_hwcloud", None),
+    "qcloud_cvm": ("cloud_qcloud", None),
+    "qcloud_clb": ("cloud_qcloud", None),
+    "qcloud_redis": ("cloud_qcloud", None),
+    "qcloud_bucket": ("cloud_qcloud", None),
+    "qcloud_cmq": ("cloud_qcloud", None),
+    "qcloud_mysql": ("cloud_qcloud", None),
+    "qcloud_mongodb": ("cloud_qcloud", None),
     "fusioninsight_cluster": ("cloud_fusioninsight", None),
-    "fusioninsight_host":    ("cloud_fusioninsight", None),
+    "fusioninsight_host": ("cloud_fusioninsight", None),
     # zstack / h3c_cas:stub plugin,云厂商特定 collector 也不存在,先用 cloud_generic stub
-    "zstack":  ("cloud_stub", None),
+    "zstack": ("cloud_stub", None),
     "h3c_cas": ("cloud_stub", None),
     # dameng_enterprise / redis_sentinel_enterprise 复用底层 plugin
-    "dameng_enterprise":         ("db",         None),  # 复用 db runner + dameng plugin
+    "dameng_enterprise": ("db", None),  # 复用 db runner + dameng plugin
     "redis_sentinel_enterprise": ("middleware", {"result": True}),  # 复用 redis_sentinel
     # Task 4:22 个 archived placeholder 对象(17 license + 3 cluster + 1 host 平台 + 1 host 集群)
     # license 类:全部 MIDDLEWARE task_type,走 middleware runner
-    "apusic":        ("middleware", {"result": True}),
-    "bes":           ("middleware", {"result": True}),
-    "informix":      ("middleware", {"result": True}),
-    "ihs":           ("middleware", {"result": True}),
+    "apusic": ("middleware", {"result": True}),
+    "bes": ("middleware", {"result": True}),
+    "informix": ("middleware", {"result": True}),
+    "ihs": ("middleware", {"result": True}),
     "inforsuite_as": ("middleware", {"result": True}),
-    "iris":          ("middleware", {"result": True}),
-    "couchbase":     ("middleware", {"result": True}),
-    "oceanbase":     ("middleware", {"result": True}),
-    "oscar":         ("middleware", {"result": True}),
-    "sap_hana":      ("middleware", {"result": True}),
-    "sybase":        ("middleware", {"result": True}),
-    "tonggtp":       ("middleware", {"result": True}),
-    "tonglinkq":     ("middleware", {"result": True}),
-    "tongrds":       ("middleware", {"result": True}),
-    "tuxedo":        ("middleware", {"result": True}),
-    "weblogic":      ("middleware", {"result": True}),
-    "websphere":     ("middleware", {"result": True}),
+    "iris": ("middleware", {"result": True}),
+    "couchbase": ("middleware", {"result": True}),
+    "oceanbase": ("middleware", {"result": True}),
+    "oscar": ("middleware", {"result": True}),
+    "sap_hana": ("middleware", {"result": True}),
+    "sybase": ("middleware", {"result": True}),
+    "tonggtp": ("middleware", {"result": True}),
+    "tonglinkq": ("middleware", {"result": True}),
+    "tongrds": ("middleware", {"result": True}),
+    "tuxedo": ("middleware", {"result": True}),
+    "weblogic": ("middleware", {"result": True}),
+    "websphere": ("middleware", {"result": True}),
     # cluster 类:PROTOCOL task_type(hdfs/storm/yarn),HOST task_type(mycat)
     # 全部用 protocol runner(archived plugin 无 metric_names,protocol runner 在 step2 push_to_vm
     # 仍能产出主 metric;B 端对齐由 _placeholder_reason 跳过 pipeline 验证)
-    "hdfs":          ("protocol",   None),
-    "storm":         ("protocol",   None),
-    "yarn":          ("protocol",   None),
-    "mycat":         ("protocol",   None),
+    "hdfs": ("protocol", None),
+    "storm": ("protocol", None),
+    "yarn": ("protocol", None),
+    "mycat": ("protocol", None),
     # platform 类:HOST task_type(domestic_linux 国产 Linux 平台约束)
-    "domestic_linux": ("protocol",  None),
+    "domestic_linux": ("protocol", None),
 }
 
 
@@ -275,25 +276,32 @@ def load_runner_plugin_for_model_id(model_id: str) -> Tuple[type, type, Optional
     runner_type, extra_payload_keys = _MODEL_RUNNER_MAP[model_id]
     if runner_type == "protocol":
         from apps.cmdb.collection.collect_plugin.protocol import ProtocolCollectMetrics
+
         runner_cls = ProtocolCollectMetrics
     elif runner_type == "db":
         from apps.cmdb.collection.collect_plugin.databases import DBCollectCollectMetrics
+
         runner_cls = DBCollectCollectMetrics
     elif runner_type == "middleware":
         from apps.cmdb.collection.collect_plugin.middleware import MiddlewareCollectMetrics
+
         runner_cls = MiddlewareCollectMetrics
     elif runner_type == "cloud_hwcloud":
         from apps.cmdb.collection.collect_plugin.hwcloud import HwCloudCollectMetrics
+
         runner_cls = HwCloudCollectMetrics
     elif runner_type == "cloud_qcloud":
         from apps.cmdb.collection.collect_plugin.qcloud import QCloudCollectMetrics
+
         runner_cls = QCloudCollectMetrics
     elif runner_type == "cloud_fusioninsight":
         from apps.cmdb.collection.collect_plugin.fusioninsight import FusionInsightCollectMetrics
+
         runner_cls = FusionInsightCollectMetrics
     elif runner_type == "cloud_stub":
         # zstack / h3c_cas:无云厂商特定 collector,用 ProtocolCollectMetrics 作 stub 载体
         from apps.cmdb.collection.collect_plugin.protocol import ProtocolCollectMetrics
+
         runner_cls = ProtocolCollectMetrics
     else:
         raise KeyError(f"未知的 runner_type={runner_type!r}(model_id={model_id!r})")
@@ -363,46 +371,46 @@ ALIGNMENT_COVERED_MODEL_IDS = [
     "network",
     "config_file",
     # P1 云采集新增(7) — Task 3
-    "hwcloud_ecs",     # Task 3.1
-    "hwcloud_vpc",     # Task 3.1
-    "qcloud_cvm",      # Task 3.2
-    "qcloud_clb",      # Task 3.2
-    "qcloud_redis",    # Task 3.2
-    "qcloud_bucket",   # Task 3.2
-    "qcloud_cmq",      # Task 3.2
-    "qcloud_mysql",    # Task 3.2
+    "hwcloud_ecs",  # Task 3.1
+    "hwcloud_vpc",  # Task 3.1
+    "qcloud_cvm",  # Task 3.2
+    "qcloud_clb",  # Task 3.2
+    "qcloud_redis",  # Task 3.2
+    "qcloud_bucket",  # Task 3.2
+    "qcloud_cmq",  # Task 3.2
+    "qcloud_mysql",  # Task 3.2
     "qcloud_mongodb",  # Task 3.2
     "fusioninsight_cluster",  # Task 3.3
-    "fusioninsight_host",     # Task 3.3
-    "zstack",          # Task 3.4
-    "h3c_cas",         # Task 3.5
-    "dameng_enterprise",         # Task 3.6
-    "redis_sentinel_enterprise", # Task 3.7
+    "fusioninsight_host",  # Task 3.3
+    "zstack",  # Task 3.4
+    "h3c_cas",  # Task 3.5
+    "dameng_enterprise",  # Task 3.6
+    "redis_sentinel_enterprise",  # Task 3.7
     # P2 archived placeholder(22) — Task 4
     # 17 license 类(MIDDLEWARE task_type)
-    "apusic",        # Task 4.1
-    "bes",           # Task 4.2
-    "informix",      # Task 4.3
-    "ihs",           # Task 4.4
-    "inforsuite_as", # Task 4.5
-    "iris",          # Task 4.6
-    "couchbase",     # Task 4.7
-    "oceanbase",     # Task 4.8
-    "oscar",         # Task 4.9
-    "sap_hana",      # Task 4.10
-    "sybase",        # Task 4.11
-    "tonggtp",       # Task 4.12
-    "tonglinkq",     # Task 4.13
-    "tongrds",       # Task 4.14
-    "tuxedo",        # Task 4.15
-    "weblogic",      # Task 4.16
-    "websphere",     # Task 4.17
+    "apusic",  # Task 4.1
+    "bes",  # Task 4.2
+    "informix",  # Task 4.3
+    "ihs",  # Task 4.4
+    "inforsuite_as",  # Task 4.5
+    "iris",  # Task 4.6
+    "couchbase",  # Task 4.7
+    "oceanbase",  # Task 4.8
+    "oscar",  # Task 4.9
+    "sap_hana",  # Task 4.10
+    "sybase",  # Task 4.11
+    "tonggtp",  # Task 4.12
+    "tonglinkq",  # Task 4.13
+    "tongrds",  # Task 4.14
+    "tuxedo",  # Task 4.15
+    "weblogic",  # Task 4.16
+    "websphere",  # Task 4.17
     # 5 集群/平台类
-    "hdfs",          # Task 4.18
-    "storm",         # Task 4.19
-    "yarn",          # Task 4.20
-    "mycat",         # Task 4.21
-    "domestic_linux", # Task 4.22
+    "hdfs",  # Task 4.18
+    "storm",  # Task 4.19
+    "yarn",  # Task 4.20
+    "mycat",  # Task 4.21
+    "domestic_linux",  # Task 4.22
 ]
 
 

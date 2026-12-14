@@ -52,7 +52,7 @@ def test_format_params_ip_range_mode_uses_team():
 def test_physical_server_ssh_filters_existing_instances_by_collect_task():
     """物理服务器三种采集方式都遵循“首任务占有”规则。"""
     t = _task(
-        model_id="physcial_server",
+        model_id="physical_server",
         instances=[],
         team=[7],
         is_host=True,

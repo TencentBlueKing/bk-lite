@@ -35,7 +35,7 @@ MONITOR_OBJECT_TO_CMDB_MODEL = {
     "Firewall": "firewall",
     "loadbalance": "loadbalance",
     "LoadBalance": "loadbalance",
-    "physcial_server": "physcial_server",
+    "physical_server": "physical_server",
 }
 
 

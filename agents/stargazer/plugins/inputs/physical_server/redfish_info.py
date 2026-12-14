@@ -7,7 +7,7 @@ from urllib.parse import unquote, urlsplit
 import httpx
 from core.collection.contracts import AccessProbeResult, AccessProbeStatus
 from core.logger import logger, safe_exception_info, safe_log_value
-from plugins.inputs.physcial_server.redfish_inventory import build_redfish_result
+from plugins.inputs.physical_server.redfish_inventory import build_redfish_result
 
 # 部分 BMC（如 H3C HDM）仅提供 TLS_RSA_WITH_AES_256_GCM_SHA384；OpenSSL 3 默认 SECLEVEL 不含该套件。
 _TLS_CIPHERS = ("DEFAULT:@SECLEVEL=0", "DEFAULT:@SECLEVEL=1", "DEFAULT")
@@ -34,7 +34,7 @@ class RedfishCollectionError(ValueError):
     pass
 
 
-class PhyscialServerRedfishInfo:
+class PhysicalServerRedfishInfo:
     """只读 Redfish 整机基础信息与可选子资源清单采集器。"""
 
     MAX_RESPONSE_BYTES = 1024 * 1024
@@ -46,7 +46,7 @@ class PhyscialServerRedfishInfo:
         self.port = int(kwargs.get("port", 443))
         self.username = str(kwargs.get("username", kwargs.get("user", "")))
         self.password = str(kwargs.get("password", ""))
-        self.model_id = kwargs.get("model_id", "physcial_server")
+        self.model_id = kwargs.get("model_id", "physical_server")
         self.collection_task_id = kwargs.get("collection_task_id")
         raw_verify_tls = kwargs.get("verify_tls", True)
         self.verify_tls = (

@@ -1,4 +1,4 @@
-"""CMDB module ingest：网络设备 + physcial_server IPMI 认领。"""
+"""CMDB module ingest：网络设备 + physical_server IPMI 认领。"""
 
 import json
 
@@ -302,10 +302,10 @@ def test_ingest_switch_creates_when_miss(mocker):
     assert "os_type" not in payload
 
 
-# ----- physcial_server (typo preserved) -----
+# ----- physical_server (typo preserved) -----
 
 
-def test_ingest_physcial_server_upserts_by_node_id(mocker):
+def test_ingest_physical_server_upserts_by_node_id(mocker):
     mocker.patch(
         "apps.cmdb.services.module_ingest.ensure_model_node_id_attr",
         return_value=True,
@@ -317,7 +317,7 @@ def test_ingest_physcial_server_upserts_by_node_id(mocker):
             "_id": 40,
             "node_id": "ps-n1",
             "ip_addr": "192.168.1.10",
-            "model_id": "physcial_server",
+            "model_id": "physical_server",
         },
     )
     update = mocker.patch(
@@ -329,7 +329,7 @@ def test_ingest_physcial_server_upserts_by_node_id(mocker):
         _ingest_params(
             node_id="ps-n1",
             raw={
-                "model_id": "physcial_server",
+                "model_id": "physical_server",
                 "ip_addr": "192.168.1.10",
                 "organization_ids": [1],
                 "name": "ps-bmc-1",
@@ -339,22 +339,22 @@ def test_ingest_physcial_server_upserts_by_node_id(mocker):
 
     assert result["id"] == INST_UUID
     assert result["updated"] is True
-    assert query.call_args.args[0] == "physcial_server"
+    assert query.call_args.args[0] == "physical_server"
     update.assert_called_once()
 
 
-def test_ingest_physcial_server_claims_by_ip_addr(mocker):
+def test_ingest_physical_server_claims_by_ip_addr(mocker):
     mocker.patch(
         "apps.cmdb.services.module_ingest.ensure_model_node_id_attr",
         return_value=True,
     )
 
     def _query(model_id, identity):
-        assert model_id == "physcial_server"
+        assert model_id == "physical_server"
         if "node_id" in identity:
             return {}
         if identity.get("ip_addr") == "192.168.1.10":
-            return {"_id": 41, "ip_addr": "192.168.1.10", "model_id": "physcial_server"}
+            return {"_id": 41, "ip_addr": "192.168.1.10", "model_id": "physical_server"}
         return {}
 
     mocker.patch(
@@ -370,7 +370,7 @@ def test_ingest_physcial_server_claims_by_ip_addr(mocker):
         _ingest_params(
             node_id="ps-n2",
             raw={
-                "model_id": "physcial_server",
+                "model_id": "physical_server",
                 "bmc_ip": "192.168.1.10",
                 "organization_ids": [1],
             },
@@ -383,14 +383,14 @@ def test_ingest_physcial_server_claims_by_ip_addr(mocker):
     assert "cloud" not in update.call_args.kwargs["update_attr"]
 
 
-def test_ingest_physcial_server_conflict_when_existing_different_node_id(mocker):
+def test_ingest_physical_server_conflict_when_existing_different_node_id(mocker):
     mocker.patch(
         "apps.cmdb.services.module_ingest.ensure_model_node_id_attr",
         return_value=True,
     )
 
     def _query(model_id, identity):
-        assert model_id == "physcial_server"
+        assert model_id == "physical_server"
         if "node_id" in identity:
             return {}
         return {
@@ -398,7 +398,7 @@ def test_ingest_physcial_server_conflict_when_existing_different_node_id(mocker)
             "inst_uuid": INST_UUID,
             "ip_addr": "192.168.1.10",
             "node_id": "other-ps",
-            "model_id": "physcial_server",
+            "model_id": "physical_server",
         }
 
     mocker.patch(
@@ -411,7 +411,7 @@ def test_ingest_physcial_server_conflict_when_existing_different_node_id(mocker)
         _ingest_params(
             node_id="ps-n2",
             raw={
-                "model_id": "physcial_server",
+                "model_id": "physical_server",
                 "ip": "192.168.1.10",
                 "organization_ids": [1],
             },
@@ -424,7 +424,7 @@ def test_ingest_physcial_server_conflict_when_existing_different_node_id(mocker)
     update.assert_not_called()
 
 
-def test_ingest_physcial_server_creates_when_miss(mocker):
+def test_ingest_physical_server_creates_when_miss(mocker):
     mocker.patch(
         "apps.cmdb.services.module_ingest.ensure_model_node_id_attr",
         return_value=True,
@@ -442,7 +442,7 @@ def test_ingest_physcial_server_creates_when_miss(mocker):
         _ingest_params(
             node_id="ps-n3",
             raw={
-                "model_id": "physcial_server",
+                "model_id": "physical_server",
                 "ip_addr": "192.168.1.11",
                 "organization_ids": [1],
                 "name": "ps-new",
@@ -452,7 +452,7 @@ def test_ingest_physcial_server_creates_when_miss(mocker):
 
     assert result["id"] == INST_UUID
     assert result["created"] is True
-    assert create.call_args.kwargs["model_id"] == "physcial_server"
+    assert create.call_args.kwargs["model_id"] == "physical_server"
     payload = create.call_args.kwargs["instance_info"]
     assert payload["ip_addr"] == "192.168.1.11"
     assert "cloud" not in payload

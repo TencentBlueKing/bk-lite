@@ -1,4 +1,4 @@
-PHYSICAL_SERVER_MODEL_ID = "physcial_server"
+PHYSICAL_SERVER_MODEL_ID = "physical_server"
 PHYSICAL_SERVER_PROTOCOLS = frozenset({"ipmi", "redfish"})
 DEFAULT_PHYSICAL_SERVER_PROTOCOL = "ipmi"
 

@@ -11,7 +11,7 @@ pytestmark = pytest.mark.unit
 def _task(collection_protocol, credential):
     return SimpleNamespace(
         id=42,
-        model_id="physcial_server",
+        model_id="physical_server",
         driver_type=CollectDriverTypes.PROTOCOL,
         decrypt_credentials=credential,
         timeout=30,
@@ -19,7 +19,7 @@ def _task(collection_protocol, credential):
         instances=[
             {
                 "_id": "physical-1",
-                "model_id": "physcial_server",
+                "model_id": "physical_server",
                 "inst_name": "10.0.0.8",
                 "ip_addr": "10.0.0.8",
             }

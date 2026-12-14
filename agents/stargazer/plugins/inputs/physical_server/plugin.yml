@@ -1,4 +1,4 @@
-name: physcial_server
+name: physical_server
 version: 2.0.0
 category: infrastructure
 metadata:
@@ -10,18 +10,18 @@ metadata:
   - server
   - hardware
   cloud_protocol: false
-  model_id: physcial_server
+  model_id: physical_server
 executors:
   job:
     type: job
     execution_mode: remote
     capacity_group: remote_job
     scripts:
-      linux: plugins/inputs/physcial_server/physcial_server_default_discover.sh
-      windows: plugins/inputs/physcial_server/physcial_server_discover.ps1
+      linux: plugins/inputs/physical_server/physical_server_default_discover.sh
+      windows: plugins/inputs/physical_server/physical_server_discover.ps1
     collector:
-      module: plugins.inputs.physcial_server.physcial_server_info
-      class: PhyscialServerInfo
+      module: plugins.inputs.physical_server.physical_server_info
+      class: PhysicalServerInfo
     default_script: linux
     target_policy:
       mode: remote_channel
@@ -30,8 +30,8 @@ executors:
     execution_mode: sync
     capacity_group: sync_sdk
     collector:
-      module: plugins.inputs.physcial_server.physcial_server_info
-      class: PhyscialServerProtocolInfo
+      module: plugins.inputs.physical_server.physical_server_info
+      class: PhysicalServerProtocolInfo
     target_policy:
       mode: none
 default_executor: job

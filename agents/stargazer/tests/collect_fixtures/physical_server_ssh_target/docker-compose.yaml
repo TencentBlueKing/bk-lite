@@ -9,13 +9,13 @@
 # 用法见同目录 README.md。
 
 services:
-  physcial-server-ssh-target:
+  physical-server-ssh-target:
     build:
       context: .
       network: host
-    image: physcial-server-ssh-target:qa
-    container_name: physcial-server-ssh-target
-    hostname: physcial-server-ssh-target
+    image: physical-server-ssh-target:qa
+    container_name: physical-server-ssh-target
+    hostname: physical-server-ssh-target
     privileged: true
     ports:
       - "12226:22"

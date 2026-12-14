@@ -413,7 +413,7 @@ def _format_credential_label(model_id: str, item: dict) -> str:
         if username:
             return f"SNMP {version} · {username}"
         return f"SNMP {version}"
-    if model_id == "physcial_server":
+    if model_id == "physical_server":
         username = str(item.get("username") or "").strip() or "ipmi"
         port = str(item.get("port") or item.get("ipmi_port") or "623").strip()
         return f"{username}@{port}"

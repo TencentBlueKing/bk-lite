@@ -35,17 +35,17 @@ const categories: TreeNode[] = [
     name: '主机服务器',
     tabItems: [
       {
-        id: 'physcial_server_ipmi',
-        key: 'physcial_server_ipmi',
+        id: 'physical_server_ipmi',
+        key: 'physical_server_ipmi',
         name: 'IPMI',
-        model_id: 'physcial_server',
+        model_id: 'physical_server',
         type: 'protocol',
       },
       {
-        id: 'physcial_server_redfish',
-        key: 'physcial_server_redfish',
+        id: 'physical_server_redfish',
+        key: 'physical_server_redfish',
         name: 'Redfish',
-        model_id: 'physcial_server',
+        model_id: 'physical_server',
         type: 'protocol',
       },
     ],
@@ -73,17 +73,17 @@ describe('plugin catalog', () => {
     ).toBe('MySQL');
     expect(
       resolveCollectPlugin(categories, {
-        model_id: 'physcial_server',
+        model_id: 'physical_server',
         driver_type: 'protocol',
         params: { collection_protocol: 'redfish' },
       })?.name,
     ).toBe('Redfish');
     expect(
       resolveCollectPlugin(categories, {
-        model_id: 'physcial_server',
+        model_id: 'physical_server',
         driver_type: 'protocol',
       })?.id,
-    ).toBe('physcial_server_ipmi');
+    ).toBe('physical_server_ipmi');
   });
 
   it('resolves a custom script task to its plugin, not the builtin model plugin', () => {

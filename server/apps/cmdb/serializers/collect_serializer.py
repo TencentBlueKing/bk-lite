@@ -703,7 +703,7 @@ class CollectModelSerializer(AuthSerializer):
                     entry_errors[port_field] = "端口必须在 1 到 65535 之间"
                 else:
                     item[port_field] = port
-            if model_id == "physcial_server" and self._get_attr_or_instance_value(attrs, "driver_type") == CollectDriverTypes.PROTOCOL:
+            if model_id == "physical_server" and self._get_attr_or_instance_value(attrs, "driver_type") == CollectDriverTypes.PROTOCOL:
                 params = self._get_effective_params(attrs)
                 protocol = normalize_physical_server_protocol(params.get("collection_protocol"))
                 if protocol not in PHYSICAL_SERVER_PROTOCOLS:
@@ -905,7 +905,7 @@ class CollectModelSerializer(AuthSerializer):
         ):
             raise serializers.ValidationError({"model_id": "当前版本未启用该采集能力"})
         self._reject_masked_secrets_on_create(attrs, model_id)
-        if model_id == "physcial_server" and not has_vault:
+        if model_id == "physical_server" and not has_vault:
             self._normalize_physical_server_protocol(attrs)
         if has_vault:
             self._validate_vault_dynamic_credential(attrs, model_id)

@@ -68,11 +68,11 @@ export const DEVICE_TYPE_COLOR: Record<string, string> = {
   router: '#2ec1c8',
   firewall: '#ff5a6a',
   loadbalance: '#f2a93b',
-  physcial_server: '#3f8cff',
+  physical_server: '#3f8cff',
 };
 export const DEVICE_TYPE_NAME: Record<string, string> = {
   switch: '交换机', router: '路由器', firewall: '防火墙',
-  loadbalance: '负载均衡', physcial_server: '物理服务器',
+  loadbalance: '负载均衡', physical_server: '物理服务器',
 };
 export const deviceColor = (m: string): string => DEVICE_TYPE_COLOR[m] || '#6b7280';
 export const deviceTypeName = (m: string): string => DEVICE_TYPE_NAME[m] || m;

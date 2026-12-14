@@ -12,7 +12,7 @@ def _create_task(name, params):
         name=name,
         task_type=CollectPluginTypes.PROTOCOL,
         driver_type=CollectDriverTypes.PROTOCOL,
-        model_id="physcial_server",
+        model_id="physical_server",
         cycle_value_type="cycle",
         params=params,
     )

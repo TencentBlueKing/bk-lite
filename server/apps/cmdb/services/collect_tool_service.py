@@ -216,7 +216,7 @@ class CollectToolService:
             candidate = dict(credential)
             candidate["vault_actor_context"] = actor_context
             debug_task = SimpleNamespace(
-                model_id="network" if protocol == "snmp" else "physcial_server",
+                model_id="network" if protocol == "snmp" else "physical_server",
                 driver_type="protocol",
                 params={"collection_protocol": protocol},
                 decrypt_credentials=[candidate],

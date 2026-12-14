@@ -309,7 +309,7 @@ class QCloudCollectionPlugin(AutoRegisterCollectionPluginMixin, QCloudCollectMet
             "volume_mb": "volume_mb",
             "charge_type": "charge_type",
         },
-        "qcloud_plusar_cluster": {
+        "qcloud_pulsar_cluster": {
             "inst_name": QCloudCollectMetrics.set_instance_inst_name,
             "assos": QCloudCollectMetrics.set_asso_instances,
             "resource_name": "resource_name",

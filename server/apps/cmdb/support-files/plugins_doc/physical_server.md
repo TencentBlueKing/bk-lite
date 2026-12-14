@@ -5,7 +5,7 @@
 2. **【BETA】物理服务器 IPMI（protocol）**：经 BMC 管理口采集基础身份信息，用于带外资产补充。
 3. **【BETA】物理服务器 Redfish（protocol）**：经 BMC 的标准 HTTPS API 采集基础身份信息。
 
-三种方式统一以采集目标 IP 构建 `physcial_server.inst_name`。同一 IP 首次成功写入的任务拥有该实例；其他任务受 `collect_task` 过滤和实例名唯一约束，不会更新或重复创建该实例。
+三种方式统一以采集目标 IP 构建 `physical_server.inst_name`。同一 IP 首次成功写入的任务拥有该实例；其他任务受 `collect_task` 过滤和实例名唯一约束，不会更新或重复创建该实例。
 
 ---
 
@@ -32,7 +32,7 @@
 - `port`：SSH 端口，默认 `22`。
 
 ### 采集内容（SSH 方式）
-**物理服务器（physcial_server）**
+**物理服务器（physical_server）**
 
 | Key 名称 | 含义 |
 | :--- | :--- |

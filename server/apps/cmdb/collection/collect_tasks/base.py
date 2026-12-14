@@ -97,7 +97,7 @@ class BaseCollect(object):
     def _should_filter_collect_task(self, model_id):
         # 物理服务器以 IP 作为模型唯一实例名，并由首个成功创建它的任务持续更新。
         # 因此 SSH/host 也必须像 IPMI/Redfish protocol 一样按 collect_task 对账。
-        return model_id == "physcial_server" or not self.task.is_host
+        return model_id == "physical_server" or not self.task.is_host
 
     @property
     def task_id(self):

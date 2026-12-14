@@ -549,7 +549,7 @@ class Management:
         （rack_contains_switch：src=容器 dst=设备）以及 belong/run
         （vm_run_host：src=当前 dst=对端）一致。
 
-        contains 如 physcial_server_contains_nic：listed(parent) → current(nic)。
+        contains 如 physical_server_contains_nic：listed(parent) → current(nic)。
         belong/run 如 vm_run_host：current → listed。无法从 model_asst_id
         判向时保持 current → listed，兼容历史自定义 asst id。
         """

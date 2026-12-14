@@ -42,7 +42,7 @@ def test_host_connects_physical_server_one_to_one_without_auto_rule():
         row
         for row in rows
         if str(row.get("src_model_id")).strip() == "host"
-        and str(row.get("dst_model_id")).strip() == "physcial_server"
+        and str(row.get("dst_model_id")).strip() == "physical_server"
         and str(row.get("asst_id")).strip() == "connect"
     ]
 

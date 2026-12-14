@@ -8,7 +8,7 @@ PLACEABLE_DEVICE_MODELS = (
     "router",
     "firewall",
     "loadbalance",
-    "physcial_server",
+    "physical_server",
 )
 
 SCOPE_ROOM = "room"

@@ -16,7 +16,7 @@ CLASSIFICATION:
   certificate: Certificate
   domain: Domain
   network_device: Network Device
-  harware: Hardware Device
+  hardware: Hardware Device
   business_manage: Business Manage
   idc: Data Centers
   manageone: ManageOne
@@ -147,7 +147,7 @@ MODEL:
   pc: PC
   peripherals: Peripherals
   physical_server: Physical Server
-  physcial_server: Physical Server
+  physical_server: Physical Server
   qcloud_bucket: Tencent Cloud Object Storage Bucket
   qcloud_clb: Tencent Cloud Load Balancing
   qcloud_cmq: Tencent Cloud CMQ Queue
@@ -164,7 +164,7 @@ MODEL:
   qcloud_mongodb: Tencent Cloud MongoDB
   qcloud_mysql: Tencent Cloud MySQL
   qcloud_pgsql: Tencent Cloud PgSQL
-  qcloud_plusar_cluster: Tencent Cloud Plusar Cluster
+  qcloud_pulsar_cluster: Tencent Cloud Pulsar Cluster
   qcloud_redis: Tencent Cloud Redis
   qcloud_rocketmq: Tencent Cloud RocketMQ
   rack: Rack
@@ -1232,7 +1232,7 @@ ATTR:
     asset_status: Asset Status
     rack_u_start: Start U
     u_size: U Size
-  physcial_server:
+  physical_server:
     inst_name: Name
     organization: Organization
     ip_addr: IP Address
@@ -1839,7 +1839,7 @@ ATTR:
     auto_collect: Auto Collect
     collect_time: Last Updated Time
     collect_task: Collect Task
-  qcloud_plusar_cluster:
+  qcloud_pulsar_cluster:
     inst_name: Name
     organization: Organization
     resource_name: Resource Name

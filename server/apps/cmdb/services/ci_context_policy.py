@@ -8,11 +8,23 @@ APPLICATION_MODEL = "application"
 SYSTEM_MODEL = "system"
 LAYER1_ASST = frozenset({"run", "connect"})
 LAYER2_ASST = frozenset({"run"})
-DENYLIST = frozenset({
-    "switch", "router", "firewall", "loadbalance", "security_device",
-    "rack", "physcial_server", "nic", "interface",
-    "k8s_cluster", "k8s_namespace", "k8s_node", "k8s_pod",
-})
+DENYLIST = frozenset(
+    {
+        "switch",
+        "router",
+        "firewall",
+        "loadbalance",
+        "security_device",
+        "rack",
+        "physical_server",
+        "nic",
+        "interface",
+        "k8s_cluster",
+        "k8s_namespace",
+        "k8s_node",
+        "k8s_pod",
+    }
+)
 
 
 @dataclass(frozen=True)

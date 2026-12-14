@@ -34,7 +34,7 @@ const FAMILY_COLORS: Record<string, { bg: string; text: string; border: string }
     text: 'var(--color-success)',
     border: 'color-mix(in srgb, var(--color-success) 24%, transparent)',
   },
-  physcial_server: {
+  physical_server: {
     bg: 'color-mix(in srgb, var(--color-warning) 10%, transparent)',
     text: 'var(--color-warning)',
     border: 'color-mix(in srgb, var(--color-warning) 24%, transparent)',

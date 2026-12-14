@@ -110,7 +110,7 @@ const CREDENTIAL_TASK_COMPONENTS: Partial<Record<
 
 const getCollectToolProtocol = (pluginId?: string | null) => {
   const normalizedPluginId = (pluginId || '').toLowerCase();
-  if (normalizedPluginId === 'physcial_server_ipmi') {
+  if (normalizedPluginId === 'physical_server_ipmi') {
     return 'ipmi';
   }
   if (normalizedPluginId === 'network') {
@@ -317,10 +317,10 @@ const ProfessionalCollection: React.FC = () => {
       ...listParams,
       model_id: plugin.model_id || currentPluginId,
       ...(plugin.type && { driver_type: plugin.type }),
-      ...(plugin.id === 'physcial_server_ipmi' && {
+      ...(plugin.id === 'physical_server_ipmi' && {
         collection_protocol: 'ipmi',
       }),
-      ...(plugin.id === 'physcial_server_redfish' && {
+      ...(plugin.id === 'physical_server_redfish' && {
         collection_protocol: 'redfish',
       }),
       ...(plugin.task_type === 'custom_script' && plugin.custom_plugin_pk
@@ -832,11 +832,11 @@ const ProfessionalCollection: React.FC = () => {
       return <WinSphereTask {...taskProps} />;
     }
 
-    if (formPlugin.id === 'physcial_server_ipmi') {
+    if (formPlugin.id === 'physical_server_ipmi') {
       return <IPMITask {...taskProps} />;
     }
 
-    if (formPlugin.id === 'physcial_server_redfish') {
+    if (formPlugin.id === 'physical_server_redfish') {
       return <RedfishTask {...taskProps} />;
     }
 

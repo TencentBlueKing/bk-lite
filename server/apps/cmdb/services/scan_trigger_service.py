@@ -36,7 +36,7 @@ SCAN_DEFAULT_PLUGIN_TIMEOUT = 60
 SCAN_ADMIT_CONCURRENCY = 16
 SCAN_JOB_BATCH_STUCK_FACTOR = 3
 SCAN_RECOVER_BATCH = 50
-_PROTOCOL_DISCOVERY_FAMILIES = frozenset({"network", "physcial_server"})
+_PROTOCOL_DISCOVERY_FAMILIES = frozenset({"network", "physical_server"})
 
 _TERMINAL = frozenset(
     {

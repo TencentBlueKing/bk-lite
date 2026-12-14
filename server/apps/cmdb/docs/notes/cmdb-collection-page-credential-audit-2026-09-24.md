@@ -116,9 +116,9 @@
 | 069 | Azure `azure` | `username`、`port`、`verify_tls`、`tenant_id`、`subscription_id`、`password` | `cloud/oauth_client`；`port`、`verify_tls`、`subscription_id` | 两模式通过；连接选项缺口见上表 |
 | 070 | 主机 `host` | `username`、`password`、`port` | `host/ssh`；`port` | 两模式通过 |
 | 071 | 配置文件 `config_file` | `username`、`password`、`port` | `host/ssh`；`port` | 两模式通过 |
-| 072 | 物理服务器 SSH `physcial_server` | `username`、`password`、`port` | `host/ssh`；`port` | 两模式通过 |
-| 073 | 【BETA】物理服务器 IPMI `physcial_server_ipmi` | `username`、`password`、`port`、`privilege` | `host/ipmi`；`port`、`privilege` | 两模式通过 |
-| 074 | 【BETA】物理服务器 Redfish `physcial_server_redfish` | `username`、`port`、`verify_tls`、`password` | `host/redfish`；`port`、`verify_tls` | 两模式通过 |
+| 072 | 物理服务器 SSH `physical_server` | `username`、`password`、`port` | `host/ssh`；`port` | 两模式通过 |
+| 073 | 【BETA】物理服务器 IPMI `physical_server_ipmi` | `username`、`password`、`port`、`privilege` | `host/ipmi`；`port`、`privilege` | 两模式通过 |
+| 074 | 【BETA】物理服务器 Redfish `physical_server_redfish` | `username`、`port`、`verify_tls`、`password` | `host/redfish`；`port`、`verify_tls` | 两模式通过 |
 | 075 | HMC `hmc` | `username`、`password`、`port` | `host/ssh`；`port` | 两模式通过 |
 | 076 | PC发现 `pc` | `username`、`port`、`password` | `host/winrm`；`port`、`scheme` | 两模式通过 |
 | 077 | Nginx `nginx` | `username`、`password`、`port` | `middleware/ssh`；`port` | 两模式通过 |

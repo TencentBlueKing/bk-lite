@@ -2,7 +2,7 @@
 
 本目录**不是**一套并行 BK-Lite 产品栈。产品进程仍用现场已有 compose；这里只补一个可 SSH 的物理服务器替身，接线方式对齐 `agents/stargazer/tests/collect_fixtures`（ubuntu:22.04、root / `testpw`、宿主机端口映射）。
 
-discover 脚本 `physcial_server_default_discover.sh` 只扫 PCI 网卡（`lspci` + `/sys/bus/pci/devices/.../net`）。容器默认 privileged，以便看到宿主机 virtio/PCI 网卡；若 PCI 下没有任何 net iface，entrypoint 会种一张 MAC=`0a:00:00:00:00:01` 的 QA 网卡，避免「两次采集 nic 数都是 0」的空断言。
+discover 脚本 `physical_server_default_discover.sh` 只扫 PCI 网卡（`lspci` + `/sys/bus/pci/devices/.../net`）。容器默认 privileged，以便看到宿主机 virtio/PCI 网卡；若 PCI 下没有任何 net iface，entrypoint 会种一张 MAC=`0a:00:00:00:00:01` 的 QA 网卡，避免「两次采集 nic 数都是 0」的空断言。
 
 ## 1. 拉起 BK-Lite 产品栈（已有 compose，不要另起一套）
 
@@ -26,7 +26,7 @@ docker compose ps
 在**本仓库**执行（可与产品栈并行）：
 
 ```bash
-cd agents/stargazer/tests/collect_fixtures/physcial_server_ssh_target
+cd agents/stargazer/tests/collect_fixtures/physical_server_ssh_target
 docker compose up -d --build
 docker compose ps
 # sshd 在镜像内已装好；容器起来后几乎立刻可连 12226
@@ -45,15 +45,15 @@ sshd / pciutils 在 **镜像构建** 时安装（compose `build.network: host`�
 ```bash
 # 查产品栈网络名（常见 *default / *bk-lite*）
 docker network ls
-docker network connect <bklite_network> physcial-server-ssh-target
+docker network connect <bklite_network> physical-server-ssh-target
 ```
 
 此时采集节点 SSH：
 
 | 项 | 值 |
 |----|----|
-| 服务/容器 | `physcial-server-ssh-target` |
-| 主机（instances.ip_addr） | `physcial-server-ssh-target` |
+| 服务/容器 | `physical-server-ssh-target` |
+| 主机（instances.ip_addr） | `physical-server-ssh-target` |
 | 端口 | `22` |
 | 用户 | `root` |
 | 密码 | `testpw` |
@@ -74,12 +74,12 @@ docker network connect <bklite_network> physcial-server-ssh-target
 ```bash
 sshpass -p testpw ssh -o StrictHostKeyChecking=no -p 12226 root@127.0.0.1 'echo ok'
 # 或（同一 compose 网络内）
-sshpass -p testpw ssh -o StrictHostKeyChecking=no -p 22 root@physcial-server-ssh-target 'echo ok'
+sshpass -p testpw ssh -o StrictHostKeyChecking=no -p 22 root@physical-server-ssh-target 'echo ok'
 ```
 
 ## 3. 在 CMDB 里建 SSH JOB，指向该容器
 
-1. 采集对象选 **物理服务器 SSH**（树节点 id / `model_id` = `physcial_server`，driver = `job`，`task_type=HOST`）。不要选「物理服务器 IPMI」。
+1. 采集对象选 **物理服务器 SSH**（树节点 id / `model_id` = `physical_server`，driver = `job`，`task_type=HOST`）。不要选「物理服务器 IPMI」。
 2. 实例：`ip_addr` = 上一节主机名或 IP。
 3. 凭据：协议 SSH；账户 `root`；密码 `testpw`；端口 `22` 或 `12226`（与上一节一致）。
 4. 接入点选能访问该 SSH 目标的采集节点。
@@ -97,22 +97,22 @@ sshpass -p testpw ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/nul
 ```bash
 cd server
 DB_ENGINE=sqlite DB_NAME=:memory: SECRET_KEY=cursor-cloud-dev ENABLE_CELERY=true \
-  uv run python ../agents/stargazer/tests/collect_fixtures/physcial_server_ssh_target/run_twice_collect.py
+  uv run python ../agents/stargazer/tests/collect_fixtures/physical_server_ssh_target/run_twice_collect.py
 ```
 
-在 CMDB 对该 `physcial_server` 实例执行采集 **一次**，记下：
+在 CMDB 对该 `physical_server` 实例执行采集 **一次**，记下：
 
 - `nic` 实例数（按 `inst_name` = 规范化 MAC）
-- contains 边：`model_asst_id=physcial_server_contains_nic`，**src = physcial_server 实例，dst = nic 实例**
+- contains 边：`model_asst_id=physical_server_contains_nic`，**src = physical_server 实例，dst = nic 实例**
 
 再执行 **第二次** 采集：
 
 - `nic` 实例数必须与第一次相同
-- 不得出现 src=nic、dst=physcial_server 的 contains 边
+- 不得出现 src=nic、dst=physical_server 的 contains 边
 
 ## 5. 停掉目标（产品栈保持不动）
 
 ```bash
-cd agents/stargazer/tests/collect_fixtures/physcial_server_ssh_target
+cd agents/stargazer/tests/collect_fixtures/physical_server_ssh_target
 docker compose down
 ```

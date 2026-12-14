@@ -246,7 +246,7 @@ def test_serializer_rejects_invalid_dynamic_port_for_vault_reference(monkeypatch
         ("influxdb", "sql", {"credential_source": "inline", "scheme": "http", "port": 8086, "verify_tls": True, "token": "fixture-token"}, {}),
         ("storage", "storage", {"credential_source": "inline", "username": "ops", "password": "fixture-secret", "port": 443, "verify_tls": True}, {}),
         (
-            "physcial_server",
+            "physical_server",
             "host",
             {"credential_source": "inline", "username": "admin", "password": "fixture-secret", "port": 443, "verify_tls": True},
             {"collection_protocol": "redfish"},

@@ -11,7 +11,7 @@ export const BUILD_IN_MODEL: Array<{
   { key: 'loadbalance', icon: 'cc-balance' },
   { key: 'k8s_node', icon: 'cc-node' },
   { key: 'system', icon: 'cc-business' },
-  { key: 'physcial_server', icon: 'cc-hard-server' },
+  { key: 'physical_server', icon: 'cc-hard-server' },
   { key: 'interface', icon: 'cc-ip' },
   // 复用现有图标
   { key: 'ssl_cer', icon: 'cc-certificate' },
@@ -74,7 +74,7 @@ export const BUILD_IN_MODEL: Array<{
   { key: 'qcloud_mongodb', icon: 'cc-mongodb' },
   { key: 'qcloud_mysql', icon: 'cc-mysql' },
   { key: 'qcloud_pgsql', icon: 'cc-postgresql' },
-  { key: 'qcloud_plusar_cluster', icon: 'cc-kafka' },
+  { key: 'qcloud_pulsar_cluster', icon: 'cc-kafka' },
   { key: 'qcloud_redis', icon: 'cc-redis' },
   { key: 'qcloud_rocketmq', icon: 'cc-rocketmq' },
   { key: 'smartx', icon: 'cc-cloud-smartx' },

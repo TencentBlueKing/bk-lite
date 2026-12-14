@@ -91,7 +91,7 @@ def test_tree_returns_actual_builtin_credential_key_and_category(monkeypatch):
     assert by_id["host"]["credential_category"] == "host"
     assert by_id["host"]["credential_binding"] == "host/ssh"
     assert by_id["host"]["credential_type_keys"] == ["ssh"]
-    assert by_id["physcial_server_redfish"]["credential_type_keys"] == ["redfish_bmc"]
+    assert by_id["physical_server_redfish"]["credential_type_keys"] == ["redfish_bmc"]
     assert by_id["ip_discovery"]["credential_type_keys"] == []
     assert by_id["ip_discovery"]["credential_binding"] is None
 
@@ -165,16 +165,16 @@ def test_get_collect_obj_tree_exposes_separate_ipmi_and_redfish_plugins(monkeypa
         child["id"]: child
         for group in tree
         for child in group.get("children", [])
-        if child.get("id") in {"physcial_server_ipmi", "physcial_server_redfish"}
+        if child.get("id") in {"physical_server_ipmi", "physical_server_redfish"}
     }
 
-    assert objects["physcial_server_ipmi"]["model_id"] == "physcial_server"
-    assert objects["physcial_server_ipmi"]["credential_protocol"] == "ipmi"
-    assert objects["physcial_server_ipmi"]["credential_default_port"] == 623
-    assert objects["physcial_server_redfish"] == {
-        "id": "physcial_server_redfish",
+    assert objects["physical_server_ipmi"]["model_id"] == "physical_server"
+    assert objects["physical_server_ipmi"]["credential_protocol"] == "ipmi"
+    assert objects["physical_server_ipmi"]["credential_default_port"] == 623
+    assert objects["physical_server_redfish"] == {
+        "id": "physical_server_redfish",
         "supports_host_discovery": False,
-        "model_id": "physcial_server",
+        "model_id": "physical_server",
         "name": "【BETA】物理服务器 Redfish",
         "task_type": CollectPluginTypes.PROTOCOL,
         "type": CollectDriverTypes.PROTOCOL,

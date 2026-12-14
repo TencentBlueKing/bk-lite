@@ -34,7 +34,7 @@ CMDB_LICENSE_VM_MODEL_IDS = frozenset(
 CMDB_LICENSE_MODEL_IDS = frozenset(
     {
         "host",
-        "physcial_server",
+        "physical_server",
         "k8s_node",
         "vmware_esxi",
         "vmware_vm",

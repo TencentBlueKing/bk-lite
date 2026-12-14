@@ -6,7 +6,7 @@
 - FC 口至少有 wwpn、name/location，可选 speed、运行状态；
 - inst_name 建议：以太口用与 nic 相同的归一化 MAC（aa:bb:cc:dd:ee:ff），FC 口用归一化 WWPN；
 - 关联：storage contains 两口（1:n）、interface connect storage_eth_port（n:n，仅预留）；
-- 既有 nic 关联（interface connect nic、physcial_server contains nic）不变；
+- 既有 nic 关联（interface connect nic、physical_server contains nic）不变；
 - 不引入 interface_belong_storage、rack_contains_storage，也不把 FC 口接入 interface connect。
 """
 
@@ -51,7 +51,7 @@ FC_REQUIRED_FIELDS = {
 
 EXISTING_NIC_ASSOCIATIONS = {
     ("interface", "nic", "connect", "n:n"),
-    ("physcial_server", "nic", "contains", "1:n"),
+    ("physical_server", "nic", "contains", "1:n"),
 }
 
 NEW_PORT_ASSOCIATIONS = {
@@ -168,12 +168,12 @@ def test_model_init_xlsx_loader_sees_storage_port_sheets():
 
     asso_storage = _pairs(sheets["asso-storage"])
     asso_interface = _pairs(sheets["asso-interface"])
-    asso_server = _pairs(sheets["asso-physcial_server"])
+    asso_server = _pairs(sheets["asso-physical_server"])
     assert ("storage", "storage_eth_port", "contains", "1:n") in asso_storage
     assert ("storage", "storage_fc_port", "contains", "1:n") in asso_storage
     assert ("interface", "storage_eth_port", "connect", "n:n") in asso_interface
     assert ("interface", "nic", "connect", "n:n") in asso_interface
-    assert ("physcial_server", "nic", "contains", "1:n") in asso_server
+    assert ("physical_server", "nic", "contains", "1:n") in asso_server
 
 
 def test_storage_port_associations_are_seeded_and_nic_associations_unchanged():

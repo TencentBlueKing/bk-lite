@@ -10,7 +10,7 @@ CMDB_MODEL_TO_MONITOR_OBJECT = {
     "router": "Router",
     "firewall": "Firewall",
     "loadbalance": "Loadbalance",
-    "physcial_server": "Hardware Server",
+    "physical_server": "Hardware Server",
     "mysql": "Mysql",
     "postgresql": "Postgres",
     "mssql": "MSSQL",

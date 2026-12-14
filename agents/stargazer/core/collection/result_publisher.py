@@ -1180,7 +1180,7 @@ class NatsResultPublisher:
             "system",
             "network_system",
             "host",
-            "physcial_server",
+            "physical_server",
             "physical_server",
         )
         for key in preferred:

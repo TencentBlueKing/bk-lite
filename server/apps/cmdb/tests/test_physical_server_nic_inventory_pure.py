@@ -4,8 +4,8 @@
 锁定：
 - lo / 空 MAC 不入库；MAC 规范为小写冒号分隔，并作为 nic.inst_name
 - 同一台机器采集两次不产生重复 nic
-- contains 图边 src=physcial_server、dst=nic（父 → 网卡），不是 nic → 父
-- 不走 IPMI/BMC 网卡清单；不改 physcial_server 拼写
+- contains 图边 src=physical_server、dst=nic（父 → 网卡），不是 nic → 父
+- 不走 IPMI/BMC 网卡清单；不改 physical_server 拼写
 """
 
 import pandas as pd
@@ -41,7 +41,7 @@ def runner(monkeypatch):
     monkeypatch.setattr(
         PhysicalServerCollectionPlugin,
         "model_id",
-        property(lambda self: "physcial_server"),
+        property(lambda self: "physical_server"),
     )
     plugin = PhysicalServerCollectionPlugin("srv-1", "cmdb_1", 1)
     plugin.inst_name = "srv-1"
@@ -146,7 +146,7 @@ def test_format_data_then_metrics_simulates_one_ssh_collect(runner):
     runner.format_metrics()
     nics = runner.result["nic"]
     assert [item["inst_name"] for item in nics] == ["aa:bb:cc:dd:ee:01"]
-    assert nics[0]["assos"][0]["model_asst_id"] == "physcial_server_contains_nic"
+    assert nics[0]["assos"][0]["model_asst_id"] == "physical_server_contains_nic"
     assert nics[0]["assos"][0]["inst_name"] == "10.0.0.8"
 
 
@@ -180,10 +180,10 @@ def test_format_metrics_ingests_nics_with_mac_identity(runner):
     assert nics[0]["nic_iface"] == "enp125s0f0"
     assert nics[0]["assos"] == [
         {
-            "model_id": "physcial_server",
+            "model_id": "physical_server",
             "inst_name": "10.0.0.8",
             "asst_id": "contains",
-            "model_asst_id": "physcial_server_contains_nic",
+            "model_asst_id": "physical_server_contains_nic",
         }
     ]
 
@@ -245,10 +245,10 @@ def test_ipmi_metrics_without_child_gauges_do_not_create_nic(monkeypatch):
     monkeypatch.setattr(
         PhysicalServerProtocolCollectionPlugin,
         "model_id",
-        property(lambda self: "physcial_server"),
+        property(lambda self: "physical_server"),
     )
     plugin = PhysicalServerProtocolCollectionPlugin("10.0.0.8", "cmdb_2", 2)
-    plugin.collection_metrics_dict["physcial_server_info_gauge"] = [
+    plugin.collection_metrics_dict["physical_server_info_gauge"] = [
         {
             "ip_addr": "10.0.0.8",
             "serial_number": "SERVER-SN-8",
@@ -258,7 +258,7 @@ def test_ipmi_metrics_without_child_gauges_do_not_create_nic(monkeypatch):
     plugin.format_metrics()
 
     assert "nic" not in plugin.result
-    assert plugin.result["physcial_server"][0]["serial_number"] == "SERVER-SN-8"
+    assert plugin.result["physical_server"][0]["serial_number"] == "SERVER-SN-8"
 
 
 def test_ssh_and_ipmi_build_same_instance_name_from_collection_target(monkeypatch):
@@ -266,12 +266,12 @@ def test_ssh_and_ipmi_build_same_instance_name_from_collection_target(monkeypatc
     monkeypatch.setattr(
         PhysicalServerCollectionPlugin,
         "model_id",
-        property(lambda self: "physcial_server"),
+        property(lambda self: "physical_server"),
     )
     monkeypatch.setattr(
         PhysicalServerProtocolCollectionPlugin,
         "model_id",
-        property(lambda self: "physcial_server"),
+        property(lambda self: "physical_server"),
     )
     ssh = PhysicalServerCollectionPlugin("legacy-name", "cmdb_1", 1)
     ipmi = PhysicalServerProtocolCollectionPlugin("legacy-name", "cmdb_2", 2)
@@ -283,7 +283,7 @@ def test_ssh_and_ipmi_build_same_instance_name_from_collection_target(monkeypatc
         "model": "2288H V5",
     }
 
-    ssh_name = ssh.model_field_mapping["physcial_server"]["inst_name"](metric)
+    ssh_name = ssh.model_field_mapping["physical_server"]["inst_name"](metric)
     ipmi_name = ipmi.get_inst_name(metric)
 
     assert ssh_name == "2001:db8::8"
@@ -294,7 +294,7 @@ def test_physical_server_children_use_canonical_ipv6_parent_identity(monkeypatch
     monkeypatch.setattr(
         PhysicalServerCollectionPlugin,
         "model_id",
-        property(lambda self: "physcial_server"),
+        property(lambda self: "physical_server"),
     )
     plugin = PhysicalServerCollectionPlugin("legacy-name", "cmdb_1", 1)
     disk_mapping = plugin.model_field_mapping["disk"]
@@ -309,11 +309,11 @@ def test_physical_server_children_use_canonical_ipv6_parent_identity(monkeypatch
     assert disk_mapping["assos"](disk, model_id="disk")[0]["inst_name"] == "2001:db8::8"
 
 
-def test_model_config_already_has_physcial_server_contains_nic():
-    rows = pd.read_excel(MODEL_CONFIG, sheet_name="asso-physcial_server", header=1)
+def test_model_config_already_has_physical_server_contains_nic():
+    rows = pd.read_excel(MODEL_CONFIG, sheet_name="asso-physical_server", header=1)
     records = rows[["src_model_id", "dst_model_id", "asst_id"]].to_dict("records")
     assert {
-        "src_model_id": "physcial_server",
+        "src_model_id": "physical_server",
         "dst_model_id": "nic",
         "asst_id": "contains",
     } in records
@@ -332,10 +332,10 @@ def _nic_instance(mac, iface="eth0"):
         "self_device": "srv-1",
         "assos": [
             {
-                "model_id": "physcial_server",
+                "model_id": "physical_server",
                 "inst_name": "srv-1",
                 "asst_id": "contains",
-                "model_asst_id": "physcial_server_contains_nic",
+                "model_asst_id": "physical_server_contains_nic",
             }
         ],
     }
@@ -358,8 +358,8 @@ def test_second_collect_does_not_duplicate_nics_and_keeps_contains(monkeypatch):
 
     def query_entity(label, conds):
         fields = {item["field"]: item.get("value") for item in conds}
-        if fields.get("model_id") == "physcial_server":
-            return ([{"_id": 1, "inst_name": "srv-1", "model_id": "physcial_server"}], 1)
+        if fields.get("model_id") == "physical_server":
+            return ([{"_id": 1, "inst_name": "srv-1", "model_id": "physical_server"}], 1)
         return ([], 0)
 
     def create_edge(*args, **kwargs):
@@ -406,11 +406,11 @@ def test_second_collect_does_not_duplicate_nics_and_keeps_contains(monkeypatch):
     assert len(first_result["add"]["success"]) == 2
     assert len(existing_nics) == 2
     assert len(created_edges) == 2
-    assert all(edge[0] == "physcial_server_contains_nic" for edge in created_edges)
-    # src = 父 physcial_server(_id=1)，dst = nic（非父 id）
+    assert all(edge[0] == "physical_server_contains_nic" for edge in created_edges)
+    # src = 父 physical_server(_id=1)，dst = nic（非父 id）
     assert all(edge[1] == 1 for edge in created_edges)
     assert all(edge[2] != 1 for edge in created_edges)
-    assert all(edge[3] == "physcial_server" for edge in created_edges)
+    assert all(edge[3] == "physical_server" for edge in created_edges)
     assert all(edge[4] == "nic" for edge in created_edges)
     assert all(edge[5] == 1 and edge[6] != 1 for edge in created_edges)
     # 旧实现把 nic 当 src、父机当 dst；下列方向不得再被当成正确

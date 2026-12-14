@@ -386,7 +386,7 @@ export const CREDENTIAL_DESCRIPTORS = {
         },
       ],
     },
-    physcial_server: {
+    physical_server: {
       formKind: 'ipmi',
       protocolKey: 'ipmi',
       credentialKindKey: 'bmcAccount',
@@ -559,7 +559,7 @@ type CredentialModel = Partial<
 export function getCredentialDescriptor(
   model: CredentialModel,
 ): CredentialDescriptor | null {
-  if (model.model_id === 'physcial_server' && model.type !== 'protocol') {
+  if (model.model_id === 'physical_server' && model.type !== 'protocol') {
     return CREDENTIAL_DESCRIPTORS.protocols.ssh;
   }
   const withPort = (descriptor: CredentialDescriptor): CredentialDescriptor => {

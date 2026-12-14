@@ -37,14 +37,14 @@ def test_task_status_splits_ipmi_and_redfish_while_preserving_protocol_total():
     visible_queryset.values.return_value = values_queryset
     status_rows = [
         {
-            "model_id": "physcial_server",
+            "model_id": "physical_server",
             "driver_type": "protocol",
             "exec_status": CollectRunStatusType.RUNNING,
             "params__collection_protocol": None,
             "total": 1,
         },
         {
-            "model_id": "physcial_server",
+            "model_id": "physical_server",
             "driver_type": "protocol",
             "exec_status": CollectRunStatusType.ERROR,
             "params__collection_protocol": "redfish",
@@ -70,12 +70,12 @@ def test_task_status_splits_ipmi_and_redfish_while_preserving_protocol_total():
         "params__collection_protocol",
         "params__custom_plugin_pk",
     )
-    assert payload["physcial_server__protocol"]["running"] == 1
-    assert payload["physcial_server__protocol"]["failed"] == 1
-    assert payload["physcial_server__protocol__ipmi"]["running"] == 1
-    assert payload["physcial_server__protocol__ipmi"]["failed"] == 0
-    assert payload["physcial_server__protocol__redfish"]["failed"] == 1
-    assert payload["physcial_server__protocol__redfish"]["running"] == 0
+    assert payload["physical_server__protocol"]["running"] == 1
+    assert payload["physical_server__protocol"]["failed"] == 1
+    assert payload["physical_server__protocol__ipmi"]["running"] == 1
+    assert payload["physical_server__protocol__ipmi"]["failed"] == 0
+    assert payload["physical_server__protocol__redfish"]["failed"] == 1
+    assert payload["physical_server__protocol__redfish"]["running"] == 0
 
 
 def test_task_status_counts_unstarted_custom_plugin_tasks_apart_from_host():

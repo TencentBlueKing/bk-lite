@@ -114,7 +114,7 @@ def test_build_room_layout_partial_position_is_unplaced():
 def test_build_rack_layout_placed_unplaced_overflow_overlap():
     devices = [
         {"inst_uuid": _uuid(10), "inst_name": "sw", "model_id": "switch", "rack_u_start": 41, "u_size": 2},
-        {"inst_uuid": _uuid(11), "inst_name": "srv", "model_id": "physcial_server", "rack_u_start": 42, "u_size": 2},
+        {"inst_uuid": _uuid(11), "inst_name": "srv", "model_id": "physical_server", "rack_u_start": 42, "u_size": 2},
         {"inst_uuid": _uuid(12), "inst_name": "no-u", "model_id": "switch", "rack_u_start": None, "u_size": None},
     ]
     out = build_rack_layout(42, devices)
@@ -130,7 +130,7 @@ def test_build_rack_layout_placed_unplaced_overflow_overlap():
 def test_build_rack_layout_free_and_max_contiguous():
     # u_count=10，设备占 U3-5；空闲 = {1,2,6,7,8,9,10}=7，最大连续空闲 = 6-10 = 5
     devices = [
-        {"inst_uuid": _uuid(1), "inst_name": "srv", "model_id": "physcial_server", "rack_u_start": 3, "u_size": 3},
+        {"inst_uuid": _uuid(1), "inst_name": "srv", "model_id": "physical_server", "rack_u_start": 3, "u_size": 3},
     ]
     out = build_rack_layout(10, devices)
     assert out["free_u"] == 7

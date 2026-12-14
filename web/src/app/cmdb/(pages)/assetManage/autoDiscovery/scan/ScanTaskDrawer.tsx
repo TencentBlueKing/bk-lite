@@ -32,7 +32,7 @@ export const SCAN_FAMILIES: Array<{
   { modelId: 'network', labelKey: 'Scan.familyNetwork', shape: 'snmp' },
   { modelId: 'host', labelKey: 'Scan.familyHost', shape: 'ssh' },
   { modelId: 'middleware', labelKey: 'Scan.familyMiddleware', shape: 'ssh' },
-  { modelId: 'physcial_server', labelKey: 'Scan.familyPhysical', shape: 'ipmi' },
+  { modelId: 'physical_server', labelKey: 'Scan.familyPhysical', shape: 'ipmi' },
   { modelId: 'database', labelKey: 'Scan.familyDatabase', shape: 'sql' },
   { modelId: 'influxdb', labelKey: 'Scan.familyInfluxdb', shape: 'influxdb' },
 ];

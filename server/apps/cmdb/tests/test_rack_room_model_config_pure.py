@@ -7,7 +7,7 @@ DEVICE_SHEETS = [
     "attr-router",
     "attr-firewall",
     "attr-loadbalance",
-    "attr-physcial_server",
+    "attr-physical_server",
 ]
 
 

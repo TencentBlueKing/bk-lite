@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from plugins.inputs.physcial_server.server_info_parse import normalize_nic_mac, parse_server_info  # noqa: E402
+from plugins.inputs.physical_server.server_info_parse import normalize_nic_mac, parse_server_info  # noqa: E402
 
 SAMPLE_OUTPUT = """
 === NIC info ===

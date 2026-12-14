@@ -9,7 +9,7 @@ REMAINING_MODEL_CLASSES = [
     ("tonggtp", "middleware"),
     ("ihs", "middleware"),
     ("cics", "middleware"),
-    ("tape_library", "harware"),
+    ("tape_library", "hardware"),
     ("informix", "database"),
     ("sybase", "database"),
     ("couchbase", "database"),

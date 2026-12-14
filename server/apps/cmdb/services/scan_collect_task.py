@@ -31,7 +31,7 @@ SINGLE_ENDPOINT_FAMILIES = frozenset({"influxdb"})
 _COLLECT_FORM_DEFAULTS = {
     "network": {"timeout": 5, "cycle_minutes": 30},
     "host": {"timeout": 20, "cycle_minutes": 30},
-    "physcial_server": {"timeout": 20, "cycle_minutes": 30},
+    "physical_server": {"timeout": 20, "cycle_minutes": 30},
     "mysql": {"timeout": 20, "cycle_minutes": 30},
     "postgresql": {"timeout": 20, "cycle_minutes": 30},
     "mssql": {"timeout": 20, "cycle_minutes": 30},

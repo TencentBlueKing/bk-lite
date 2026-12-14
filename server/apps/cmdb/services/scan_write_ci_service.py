@@ -103,7 +103,7 @@ def _map_host_row(hit: ScanHit, snapshot: dict, host: str) -> tuple[str, dict]:
 def _map_physical_row(snapshot: dict, host: str) -> tuple[str, dict]:
     serial = str(snapshot.get("serial_number") or "").strip()
     inst_name = str(snapshot.get("inst_name") or serial or host).strip() or host
-    return "physcial_server", {
+    return "physical_server", {
         "ip_addr": host,
         "host": host,
         "inst_name": inst_name,
@@ -176,7 +176,7 @@ def mapping_row_from_hit(hit: ScanHit) -> tuple[str, dict] | None:
         return _map_network_row(hit, snapshot, host)
     if family == "host":
         return _map_host_row(hit, snapshot, host)
-    if family == "physcial_server":
+    if family == "physical_server":
         return _map_physical_row(snapshot, host)
     if family in SCAN_WRITE_DATABASE_TYPES:
         return _map_database_row(hit, snapshot, host, family)

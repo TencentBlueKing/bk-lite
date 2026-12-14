@@ -106,14 +106,14 @@ assert.equal(
 );
 assert.equal(
   getCredentialDescriptor({
-    model_id: 'physcial_server',
+    model_id: 'physical_server',
     type: 'protocol',
   })?.defaultPort,
   623,
 );
 assert.equal(
   getCredentialDescriptor({
-    model_id: 'physcial_server',
+    model_id: 'physical_server',
     type: 'job',
   })?.formKind,
   'ssh',

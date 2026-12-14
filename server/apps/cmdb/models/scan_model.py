@@ -25,7 +25,7 @@ SCAN_ALLOWED_FAMILIES = frozenset(
     {
         "network",
         "host",
-        "physcial_server",
+        "physical_server",
         SCAN_DATABASE_FAMILY,
         SCAN_MIDDLEWARE_FAMILY,
         "influxdb",
