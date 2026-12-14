@@ -87,7 +87,17 @@ const PushSourceSearchValue = ({
   );
 };
 
-const SearchFilter: React.FC<SearchFilterProps> = ({ onSearch, attrList, condition }) => {
+const readStoredField = (key?: string) => {
+  if (!key || typeof window === 'undefined') return '';
+  return window.localStorage.getItem(key) || '';
+};
+
+const SearchFilter: React.FC<SearchFilterProps> = ({
+  onSearch,
+  attrList,
+  condition,
+  fieldStorageKey,
+}) => {
   const { t } = useTranslation();
   const [searchAttr, setSearchAttr] = useState<string>('');
   const [searchValue, setSearchValue] = useState<any>('');
@@ -100,10 +110,14 @@ const SearchFilter: React.FC<SearchFilterProps> = ({ onSearch, attrList, conditi
       );
       return;
     }
-    if (attrList.length) {
-      setSearchAttr(attrList[0].attr_id);
-    }
-  }, [attrList.length, condition]);
+    if (!attrList.length) return;
+    setSearchAttr((current) => {
+      if (current && attrList.some((attr) => attr.attr_id === current)) return current;
+      const stored = readStoredField(fieldStorageKey);
+      if (stored && attrList.some((attr) => attr.attr_id === stored)) return stored;
+      return attrList[0].attr_id;
+    });
+  }, [attrList, condition, fieldStorageKey]);
 
   const onSearchValueChange = (value: any) => {
     setSearchValue(value);
@@ -118,6 +132,7 @@ const SearchFilter: React.FC<SearchFilterProps> = ({ onSearch, attrList, conditi
 
   const onSearchAttrChange = (attr: string) => {
     setSearchAttr(attr);
+    if (fieldStorageKey) window.localStorage.setItem(fieldStorageKey, attr);
     const nextType = attrList.find((item) => item.attr_id === attr)?.attr_type;
     setSearchValue(nextType === 'push_source' ? [] : '');
   };
