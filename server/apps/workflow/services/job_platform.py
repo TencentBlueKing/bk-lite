@@ -4,6 +4,7 @@ import time
 from typing import Any, Callable
 
 from apps.rpc.job_mgmt import JobMgmt
+from apps.workflow.services.job_execution_inputs import PLAYBOOK_NODE_TARGET_ERROR
 
 TERMINAL_STATUSES = {"success", "failed", "timeout", "cancelled", "canceled"}
 
@@ -28,21 +29,8 @@ class JobPlatformExecutor:
             "authorized_team_ids": [team],
         }
 
-    def submit(
-        self,
-        *,
-        name: str,
-        nodes: list[dict[str, Any]],
-        team: int,
-        target_source: str,
-        script_type: str,
-        script_content: str,
-        timeout: int,
-        actor: dict[str, Any],
-        params: list[dict[str, str]] | None = None,
-        idempotency_key: str | None = None,
-        workflow_execution_id: str | None = None,
-    ) -> int:
+    @staticmethod
+    def _target_list(nodes: list[dict[str, Any]], target_source: str) -> list[dict[str, Any]]:
         if target_source not in {"node_mgmt", "manual"}:
             raise JobPlatformError("不支持的作业目标来源")
         id_field = "node_id" if target_source == "node_mgmt" else "target_id"
@@ -59,6 +47,24 @@ class JobPlatformExecutor:
                     "os": str(node.get("operating_system") or node.get("os_type") or ""),
                 }
             )
+        return target_list
+
+    def submit(
+        self,
+        *,
+        name: str,
+        nodes: list[dict[str, Any]],
+        team: int,
+        target_source: str,
+        script_type: str,
+        script_content: str,
+        timeout: int,
+        actor: dict[str, Any],
+        params: list[dict[str, str]] | None = None,
+        idempotency_key: str | None = None,
+        workflow_execution_id: str | None = None,
+    ) -> int:
+        target_list = self._target_list(nodes, target_source)
         actor_context = self._actor_context(actor, team)
         payload = {
             "name": name[:100],
@@ -85,6 +91,45 @@ class JobPlatformExecutor:
         )
         if not response.get("result") or not (response.get("data") or {}).get("task_id"):
             raise JobPlatformError(str(response.get("message") or "作业平台拒绝了巡检任务"))
+        return int(response["data"]["task_id"])
+
+    def submit_template(
+        self,
+        *,
+        name: str,
+        nodes: list[dict[str, Any]],
+        team: int,
+        target_source: str,
+        timeout: int,
+        actor: dict[str, Any],
+        script_id: int | None = None,
+        playbook_id: int | None = None,
+        params: list[dict[str, Any]] | None = None,
+        workflow_execution_id: str | None = None,
+    ) -> int:
+        if bool(script_id) == bool(playbook_id):
+            raise JobPlatformError("作业模板必须且只能指定一种")
+        if playbook_id and target_source != "manual":
+            raise JobPlatformError(PLAYBOOK_NODE_TARGET_ERROR)
+        target_list = self._target_list(nodes, target_source)
+        actor_context = self._actor_context(actor, team)
+        payload = {
+            "name": name[:100],
+            "target_source": target_source,
+            "target_list": target_list,
+            "params": params or [],
+            "timeout": max(30, min(int(timeout), 3600)),
+            "team": [int(team)],
+        }
+        if script_id:
+            payload["script_id"] = int(script_id)
+        else:
+            payload["playbook_id"] = int(playbook_id)
+        if workflow_execution_id not in (None, ""):
+            payload["workflow_execution_id"] = str(workflow_execution_id)[:64]
+        response = self.client.execute_automation_template(payload, actor_context) or {}
+        if not response.get("result") or not (response.get("data") or {}).get("task_id"):
+            raise JobPlatformError(str(response.get("message") or "作业平台拒绝了模板执行"))
         return int(response["data"]["task_id"])
 
     def submit_file_distribute(
