@@ -227,6 +227,8 @@
         "normalUser": "Normal User",
         "groupSelectionRequired": "Please select at least one organization",
         "normalGroupRequired": "Please select at least one normal organization",
+        "roleSelectionRequired": "Please select at least one role",
+        "appendedOrgAccessWarning": "After a disable or delete status syncs to the platform, the user also loses access to appended organizations.",
         "tempTooltip": "If enabled, the user must change the password on next login",
         "initialPasswordEmailSent": "The user has been notified of the initial password by email",
         "initialPasswordEmailFailed": "The initial password email could not be delivered",

@@ -227,6 +227,8 @@
         "normalUser": "普通用户",
         "groupSelectionRequired": "请至少选择一个组织",
         "normalGroupRequired": "请至少选择一个普通组织",
+        "roleSelectionRequired": "请至少选择一个角色",
+        "appendedOrgAccessWarning": "账号禁用或删除状态同步到平台后，用户对追加组织的访问也随之失效。",
         "tempTooltip": "如果开启，用户必须在下一次登录的时候改变密码",
         "initialPasswordEmailSent": "已通过邮件通知用户初始密码",
         "initialPasswordEmailFailed": "初始密码邮件发送失败",

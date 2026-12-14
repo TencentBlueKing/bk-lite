@@ -77,7 +77,7 @@ interface UseUserModalDataReturn {
   handleUserKindChange: (value: UserKind) => void;
   showModal: (config: ModalConfig) => void;
   handleCancel: () => void;
-  handleConfirm: (onSuccess: () => void) => Promise<void>;
+  handleConfirm: (onSuccess: () => void, options?: { onMissingRole?: () => void }) => Promise<void>;
   handleGroupChange: (newGroupIds: React.Key[]) => Promise<void>;
   handleReplaceApp: (orgId: string, app: string, ruleId: number) => void;
   handleRemoveApp: (orgId: string, app: string) => void;
@@ -313,7 +313,7 @@ export function useUserModalData(): UseUserModalDataReturn {
   }, []);
 
   const handleConfirm = useCallback(
-    async (onSuccess: () => void) => {
+    async (onSuccess: () => void, options?: { onMissingRole?: () => void }) => {
       try {
         if (isAnyFieldEditing()) {
           message.error(t('system.user.form.pendingSensitiveEdit'));
@@ -338,7 +338,8 @@ export function useUserModalData(): UseUserModalDataReturn {
             ? organizationRoleIdsRef.current
             : await loadOrgRolesIfNeeded();
           if (mergeRoles(personalRoleIdsRef.current, orgIds).length === 0) {
-            message.error(t('common.inputRequired'));
+            options?.onMissingRole?.();
+            message.error(t('system.user.form.roleSelectionRequired'));
             return;
           }
         }
