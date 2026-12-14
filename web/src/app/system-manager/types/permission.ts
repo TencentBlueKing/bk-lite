@@ -178,6 +178,7 @@ export interface PermissionModalProps {
   node: TreeDataNode | null;
   onOk: (values: PermissionFormValues) => void;
   onCancel: () => void;
+  onCreate?: (app?: string) => void;
   clientModules?: string[];
   fetchGroupDataRule?: (params: { params: { group_id: string } }) => Promise<GroupDataRuleOption[]>;
 }

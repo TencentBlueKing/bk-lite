@@ -124,8 +124,12 @@ describe('user role labels', () => {
     const platform = screen.getByText('超级管理员');
     const app = screen.getByText('配置平台');
     const appAdmin = screen.getByText('admin');
-    expect(platform.className).toContain('text-[color-mix(in_srgb,var(--color-primary)_78%,var(--color-bg))]');
-    expect(platform.className).not.toContain('text-[var(--color-primary)]');
+    expect(platform.style.backgroundColor.replace(/\s/g, '')).toBe('rgb(241,243,245)');
+    expect(platform.style.color.replace(/\s/g, '')).toBe('rgb(71,85,105)');
+    expect(platform.className).toContain('font-medium');
+    expect(platform.className).toContain('h-5');
+    expect(platform.querySelector('svg')?.getAttribute('class')).toContain('h-3');
+    expect(platform.className).not.toContain('color-mix');
     expect(platform.className).not.toBe(app.className);
     expect(platform.parentElement).toBe(app.parentElement);
     expect(platform.parentElement?.children[0]).toBe(platform);
@@ -134,13 +138,17 @@ describe('user role labels', () => {
     expect(screen.queryByText('管理员')).toBeNull();
   });
 
-  it('labels an auditor role with no application as the platform auditor and uses the superuser style', () => {
+  it('labels an auditor role with no application as the platform auditor and uses the superuser chip', () => {
     renderRoles(['@@auditor', 'cmdb@@auditor']);
     const platform = screen.getByText('超级审计员');
     const app = screen.getByText('配置平台');
     const appAuditor = screen.getByText('auditor');
-    expect(platform.className).toContain('text-[color-mix(in_srgb,var(--color-primary)_78%,var(--color-bg))]');
-    expect(platform.className).toContain('bg-[color-mix(in_srgb,var(--color-primary)_14%,var(--color-bg))]');
+    expect(platform.style.backgroundColor.replace(/\s/g, '')).toBe('rgb(241,243,245)');
+    expect(platform.style.color.replace(/\s/g, '')).toBe('rgb(71,85,105)');
+    expect(platform.className).toContain('font-medium');
+    expect(platform.className).toContain('h-5');
+    expect(platform.querySelector('circle')).not.toBeNull();
+    expect(platform.className).not.toContain('color-mix');
     expect(platform.parentElement).toBe(app.parentElement);
     expect(platform.parentElement?.children[0]).toBe(platform);
     expect(appAuditor.className).toContain('text-[var(--color-text-2)]');
@@ -149,6 +157,8 @@ describe('user role labels', () => {
 
   it('opens the full app list under the expand control, aligned to its right edge', () => {
     renderRoles([
+      { id: '0', name: '@@admin' },
+      { id: '4', name: '@@auditor' },
       { id: '1', name: 'cmdb@@normal' },
       { id: '2', name: 'monitor@@normal' },
       { id: '3', name: 'custom-app@@module_admin' },
@@ -167,6 +177,15 @@ describe('user role labels', () => {
     expect(fullList.getByText('监控中心')).toBeTruthy();
     expect(fullList.getByText('真实自定义应用')).toBeTruthy();
     expect(fullList.getByText('模块管理员').className).toContain('h-[22px]');
+    const popoverSuperuser = fullList.getByText('超级管理员');
+    expect(popoverSuperuser.className).toContain('h-[22px]');
+    expect(popoverSuperuser.style.backgroundColor.replace(/\s/g, '')).toBe('rgb(241,243,245)');
+    expect(popoverSuperuser.style.color.replace(/\s/g, '')).toBe('rgb(71,85,105)');
+    expect(popoverSuperuser.querySelector('svg')).not.toBeNull();
+    expect(fullList.getByText('超级审计员').style.backgroundColor.replace(/\s/g, '')).toBe('rgb(241,243,245)');
+    expect(fullList.getByText('超级审计员').querySelector('circle')).not.toBeNull();
+    expect(fullList.getByText('超级管理员').querySelector('circle')).toBeNull();
+    expect(fullList.getByText('模块审计员').className).not.toContain('color-mix');
     expect(screen.getAllByText('normal')[0].className).toContain('h-5');
     expect(fullList.getByText('模块审计员')).toBeTruthy();
     expect(screen.queryByText(/module_admin|module_auditor/)).toBeNull();
