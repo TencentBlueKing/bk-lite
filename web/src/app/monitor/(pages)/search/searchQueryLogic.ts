@@ -70,15 +70,19 @@ export const getInstanceSelectLabel = (
   return String(item.instance_name || item.instance_id || '--');
 };
 
-/** 选项和已选标签的完整身份，悬停才能看清长 ID。 */
+/** 悬停展示名称和拆开的身份段。存储用的元组字符串不出现在界面上。 */
 export const getInstanceSelectTooltip = (
   item: Pick<InstanceItem, 'instance_id' | 'instance_name' | 'instance_id_values'>
-): string =>
-  uniqueNonEmptyTexts([
-    getInstanceSelectLabel(item),
-    item.instance_name,
-    item.instance_id,
-  ]).join('\n');
+): string => {
+  const segments = uniqueNonEmptyTexts(item.instance_id_values || []);
+  const name = String(item.instance_name ?? '').trim();
+  const storageKey = String(item.instance_id ?? '').trim();
+  const friendlyName =
+    name && name !== storageKey && !segments.includes(name) ? name : '';
+  const identity =
+    segments.join(' / ') || (name && name !== storageKey ? name : '');
+  return uniqueNonEmptyTexts([friendlyName, identity]).join('\n');
+};
 
 export const matchInstanceSelectOption = (
   input: string,

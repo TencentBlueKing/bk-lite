@@ -18,6 +18,9 @@ import {
 
 const DEFAULT_PAGE_SIZE = 20;
 const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
+/** 少于此行数时按内容撑开，避免一行数据也占满固定表体。 */
+const COMPACT_ROW_LIMIT = 8;
+const TABLE_BODY_MAX = 320;
 
 interface InstanceBatchSelectModalProps {
   instances: InstanceItem[];
@@ -68,18 +71,18 @@ const InstanceBatchSelectModal: React.FC<InstanceBatchSelectModalProps> = ({
     <OperateModal
       open
       title={t('monitor.search.batchSelectTitle')}
-      width={720}
+      width={480}
       destroyOnHidden
       okText={t('common.confirm')}
       cancelText={t('common.cancel')}
       onOk={() => onConfirm(draftIds)}
       onCancel={onCancel}
     >
-      <div className="mb-4 flex justify-end">
+      <div className="mb-3">
         <Input
           allowClear
           value={keyword}
-          className="w-80"
+          className="w-full"
           placeholder={t('monitor.search.batchSelectKeyword')}
           aria-label={t('monitor.search.batchSelectKeyword')}
           onChange={(event) => {
@@ -180,14 +183,13 @@ const InstanceBatchSelectModal: React.FC<InstanceBatchSelectModalProps> = ({
               />
             ),
           },
-          {
-            title: t('monitor.instance'),
-            dataIndex: 'instance_id',
-            key: 'instance_id',
-          },
         ]}
         dataSource={pageRows}
-        scroll={{ y: 320 }}
+        scroll={
+          pageRows.length > COMPACT_ROW_LIMIT
+            ? { y: TABLE_BODY_MAX }
+            : { y: 'auto' }
+        }
         pagination={{
           current: currentPage,
           pageSize,

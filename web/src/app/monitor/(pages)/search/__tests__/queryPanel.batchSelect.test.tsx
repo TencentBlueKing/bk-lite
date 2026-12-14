@@ -185,6 +185,32 @@ describe('搜索页资产批量选择', () => {
     expect(screen.getByText('coredns-bbb')).toBeTruthy();
   });
 
+  it('弹框展示实例名称，不展示存储 ID', async () => {
+    const user = userEvent.setup();
+    installPodApi([
+      {
+        instance_id: "('MTVmOTFiYTM5ODZk',)",
+        instance_name: '10.10.41.149',
+        instance_id_values: ['MTVmOTFiYTM5ODZk'],
+      },
+      {
+        instance_id: "('bk-lite-737-cluster', 'orders-7f9')",
+        instance_name: 'orders-7f9',
+        instance_id_values: ['bk-lite-737-cluster', 'orders-7f9'],
+      },
+    ]);
+    const { container } = render(<QueryPanel onSearch={vi.fn()} />);
+    const dialog = await openBatchDialog(user, container);
+
+    expect(within(dialog).getByText('10.10.41.149')).toBeTruthy();
+    expect(within(dialog).getByText('orders-7f9')).toBeTruthy();
+    expect(within(dialog).queryByText("('MTVmOTFiYTM5ODZk',)")).toBeNull();
+    expect(
+      within(dialog).queryByText("('bk-lite-737-cluster', 'orders-7f9')")
+    ).toBeNull();
+    expect(within(dialog).queryByText('monitor.instance')).toBeNull();
+  });
+
   it('打开弹框带入已选，确认替换该组资产，取消不改', async () => {
     const user = userEvent.setup();
     installPodApi(segmentPods);
